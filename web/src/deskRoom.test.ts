@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentShowDesk, clearFromList, forgetFromList, revealInList, showViews, takeReveal, toggleLeft, closeSide, deskFindPlace, deskThread, editAutomationOver, leftSession, openAutomationSide, openBot, openSettings, openWeek, rightSide, toggleProjectFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, roomWidths, showDesk, takeAnswer, takeReply, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
+import { agentShowDesk, clearFromList, forgetFromList, revealInList, showViews, takeReveal, toggleLeft, closeSide, deskFindPlace, deskThread, editAutomationOver, leftSession, openAutomationSide, openBot, openSettings, openWeek, rightSide, toggleProjectFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, roomWidths, showDesk, takeAnswer, takeReply, takeSeek, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -19,6 +19,20 @@ function typedPage(target: string, viewId: string | null = null): DeskOutput {
 const output = (id: string, kind: DeskOutput["kind"] = "image"): DeskOutput => ({ id, kind, label: `${id}.png`, thumb: null, seen: false, pr_state: null, device_id: "local", checkout: "/repo", path: `/repo/${id}.png`, url: null });
 
 describe("Desk's room", () => {
+  // PRD bot-thread-analysis B10: a record line's source chip asks for an item of its thread, on the thread already open
+  // too; its replies spend the press, and any other open or leaving the room lets it go.
+  it("carries a source chip's item to the thread until its replies go there", () => {
+    const sought = openThread(DESK_ROOM_CLOSED, 75, "jekyll", { item: 12 });
+    expect(sought).toMatchObject({ bot: "jekyll", thread: 75, seek: { thread: 75, item: 12 } });
+    const again = openThread(sought, 75, "jekyll", { item: 3 });
+    expect(again.seek).toEqual({ thread: 75, item: 3 });
+    expect(takeSeek(again, again.seek!).seek).toBeNull();
+    expect(takeSeek(again, { thread: 75, item: 12 }), "a press already replaced is not spent").toBe(again);
+    expect(openThread(sought, 80, "jekyll").seek).toBeNull();
+    expect(leaveRoom(sought).seek).toBeNull();
+    expect(openThread(DESK_ROOM_CLOSED, 75).seek).toBeNull();
+  });
+
   // Operator decision 2026-12-09, thread #66: a session opens at the left, and the thread stays at the right.
   it("opens a session at the left and keeps the thread at the right", () => {
     const thread = openThread(DESK_ROOM_CLOSED, 12);

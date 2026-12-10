@@ -19,7 +19,7 @@ import { formatDateTime } from "../../i18n/format";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { requireInterfaceLanguage } from "../../i18n/locale";
 import { THREAD_STATE, groupsWith, previewText, sameDay, threadStateWord, threadWash, writerOf } from "../../deskThreads";
-import type { DeskJob, DeskThreadProject, DeskThreadRow } from "../../snapshot";
+import type { DeskJob, DeskThreadProject, DeskThreadRow, SessionPull } from "../../snapshot";
 import { rowProjectNames } from "../../deskBots";
 import { cn } from "../../lib/utils";
 import { PicturePreview } from "../conversation/image-preview";
@@ -39,6 +39,8 @@ import { callDeskThreads } from "../../deskThreadCall";
 import { useShellStore } from "../../store";
 import { threadTurnLine } from "../../desk";
 import { WorkingLine } from "./working-line";
+import { ThreadChildWork, type ChildWorkActions, type RowPulls } from "./thread-child-work";
+import { AgentPrMark } from "../pr-mark";
 
 /** The face a room with no bot named stands its replies under: the default bot's, Hide's. */
 const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: null };
@@ -54,7 +56,7 @@ const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: n
  * not read on a faint yellow (`threadWash`; with-hide/hide issue 3819, operator 2026-12-10), laid over the pointer's
  * fill, never on the open thread's post, which keeps the selection's fill and edge.
  */
-export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO_NAMES, grouped = false, cancelFailed = false, found = null, size = "desktop", onOpen, onCancel, onFilter }: {
+export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO_NAMES, grouped = false, cancelFailed = false, found = null, size = "desktop", child = null, pulls = null, onOpen, onCancel, onFilter }: {
   row: DeskThreadRow;
   /** The phone's room: its reply bar a finger's height (DESIGN_GUIDE, The phone). */
   size?: ListSize;
@@ -68,6 +70,13 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
   cancelFailed?: boolean;
   /** A find's term while the find shows this post: lit in its words. */
   found?: string | null;
+  /**
+   * Where the lines under its bar press to, which draw what its missions and sessions do now (`ThreadChildWork`); null
+   * where none is drawn (the phone, which the Mac sends no `child_work`).
+   */
+  child?: ChildWorkActions | null;
+  /** Where the bar reads the thread's pull requests, drawn at its right end, and what a press opens; null draws none. */
+  pulls?: RowPulls | null;
   onOpen: () => void;
   onCancel?: () => void;
   /** A press on the project at the bar's right end: the room shows that project's threads (B11). */
@@ -81,7 +90,7 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
   const wash = selected ? null : threadWash(row);
   return (
     <div
-      className={cn("group/thread relative grid grid-cols-[var(--size-control)_1fr] gap-md px-xl pb-[calc(var(--spacing-sm)+var(--spacing-xxs))]", grouped ? "pt-none" : "pt-[calc(var(--spacing-sm)+var(--spacing-xxs))]", selected ? "bg-selected shadow-[inset_var(--size-selected-edge)_0_0_var(--primary)]" : cn(wash, "hover:bg-accent"))}
+      className={cn("group/thread relative grid grid-cols-[var(--size-control)_1fr] gap-md px-xl pb-md", grouped ? "pt-none" : "pt-md", selected ? "bg-selected shadow-[inset_var(--size-selected-edge)_0_0_var(--primary)]" : cn(wash, "hover:bg-accent"))}
       data-desk-thread-row={row.number}
       // The room's place, kept by its foot (`useConversationFoot`) while a thread or another bot is open, is this row.
       data-scroll-anchor={`t${row.number}`}
@@ -107,7 +116,7 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
             <SentFiles attachments={row.attachments} small row more={row.files - shownFiles} />
           </div>
         ) : row.files > 0 ? <p className="mt-xxs text-caption text-muted-foreground" data-desk-thread-files={row.files}>{t("desk.list.files", { count: row.files })}</p> : null}
-        <ReplyBar row={row} places={places} jobs={jobs} bot={bot ?? HIDE_FACE} selected={selected} cancelFailed={cancelFailed} size={size} onOpen={onOpen} onCancel={onCancel} onFilter={onFilter} />
+        <ReplyBar row={row} places={places} jobs={jobs} bot={bot ?? HIDE_FACE} selected={selected} cancelFailed={cancelFailed} size={size} child={child} pulls={pulls} onOpen={onOpen} onCancel={onCancel} onFilter={onFilter} />
       </div>
     </div>
   );
@@ -122,12 +131,17 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
  * `대기 n번째`, `생각 중`, `명령 실행 중` and the time from the send, `WorkingLine`) in place of what follows (operator
  * 2026-12-05, mission-132); at rest, `답글 n` in bold, a seat's
  * wait in its words `대기 중 · n번째`, a stopped thread's red `멈춤`, the last reply's time, Hide AI's
- * line about it, `취소` on a post still waiting for a seat, and where its sessions went at the right end. A press, or
- * Enter or Space on it, opens the thread, a post with no reply yet too; hovered it lights with a thin edge and `›`.
+ * line about it, `취소` on a post still waiting for a seat, and where its sessions went at the right end. Under it, while
+ * its missions or the sessions it started work or wait on the operator, their lines (`ThreadChildWork`, operator
+ * decision 2026-12-10), which leave its dot and its words as they are. A press, or Enter or Space on it, opens the
+ * thread, a post with no reply yet too, and so does the lines' room between their own presses; hovered, the bar and its
+ * lines light with a thin edge and `›`.
  */
-function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, size, onOpen, onCancel, onFilter }: {
+function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, size, child, pulls, onOpen, onCancel, onFilter }: {
   row: DeskThreadRow;
   size: ListSize;
+  child: ChildWorkActions | null;
+  pulls: RowPulls | null;
   places: RowNames;
   jobs: Readonly<Record<string, DeskJob>>;
   bot: DeskBotFaceOf;
@@ -147,19 +161,34 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, size, onOpen
   const waiting = row.state === "waiting";
   const showReplyDetails = !waiting && !turn && row.replies > 0;
   const replyAt = showReplyDetails ? row.last_reply_at_unix_ms : undefined;
+  const work = child && row.child_work ? row.child_work : null;
+  // The face wears its agent's logo at its corner, whose overhang the bar's words start after (`BotFaceWithDot`).
+  const agent = showReplyDetails || turn ? row.agent : null;
+  const shownPulls = pulls?.of(row) ?? NO_PULLS;
+  // The pull requests of its sessions and their descendants as every row's one mark draws them, right after `답글 n` or
+  // the working line's word and before the time, never cut, so Hide AI's line after them is what shortens (operator
+  // 2026-12-10). The mark's own press pads it by `xxs`, which `-mx-xxs` takes back, so its dots stand as the time's do.
+  const prMark = pulls && shownPulls.length > 0 ? (
+    <span className="pointer-events-auto relative -mx-xxs flex shrink-0" data-desk-thread-pr={row.number}>
+      <AgentPrMark agent={null} pulls={shownPulls} side="bottom" size={size === "phone" ? "phone" : undefined} onOpen={pulls.onOpen} />
+    </span>
+  ) : null;
+  const prBeside = prMark ? <><span aria-hidden="true">·</span>{prMark}</> : null;
   return (
-    <div className={cn("group/bar relative mt-xs -ml-xs flex min-w-0 items-center gap-sm rounded-sm px-xs text-caption text-muted-foreground", size === "phone" ? "min-h-(--size-touch-target)" : "h-(--size-control)")} data-desk-thread-bar={row.number}>
+    <div className={cn("group/bar relative mt-xs -ml-xs flex min-w-0 flex-col rounded-sm px-xs text-caption text-muted-foreground", size === "phone" && "min-h-(--size-touch-target)")} data-desk-thread-bar={row.number}>
       <RowOverlayButton aria-label={row.title || t("deskBots.row.open")} aria-current={selected ? "true" : undefined} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-open={row.number} />
-      <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-xs">
+      <span className={cn("pointer-events-none relative flex min-w-0 items-center gap-xs", size === "phone" ? "flex-1" : "h-(--size-control)")}>
         <ThreadMark row={row} data-desk-thread-state={row.state} />
-        <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails || turn ? row.agent : null} badge={null} />
-        {turn ? <span className="flex min-w-0 items-center" data-desk-thread-working={turn.phase}><WorkingLine phase={turn.phase} since={turn.since} place={turn.place} owl={false} /></span> : row.replies > 0 ? (
-          // The reply time's hover title needs the pointer, so the words take it and open the thread as the bar does.
+        <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={agent} badge={null} />
+        {turn ? <span className="flex min-w-0 items-center" data-desk-thread-working={turn.phase}><WorkingLine phase={turn.phase} since={turn.since} place={turn.place} line={turn.line} owl={false} beside={prBeside} /></span> : row.replies > 0 ? (
+          // The reply time's hover title needs the pointer, so the words take it and open the thread as the bar does; the
+          // PR mark's own press keeps its press from reaching them.
           <RowOverlayPress className="flex shrink-0 items-center gap-xxs" onClick={onOpen}>
             <span className="font-semibold text-subtle-foreground" data-desk-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span>
+            {prBeside}
             {replyAt != null ? <><span aria-hidden="true">·</span><AgoWords at={replyAt} /></> : null}
           </RowOverlayPress>
-        ) : null}
+        ) : prMark}
         {waiting && !turn ? <span className="shrink-0" data-desk-thread-preview="state">{threadStateWord("waiting", row.wait, t)}</span> : null}
         {stopped ? <span className={cn("shrink-0 font-medium", THREAD_STATE.stopped.tone)} data-desk-thread-stopped="true">{threadStateWord("stopped", null, t)}</span> : null}
         {preview ? <span className="min-w-0 flex-1 truncate text-subtle-foreground" data-desk-thread-preview={preview.summary ? "summary" : "line"}>{preview.text}</span> : <span className="flex-1" />}
@@ -170,6 +199,7 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, size, onOpen
         {places.projects.length > 0 ? <RowProjects places={places} onFilter={onFilter} /> : null}
         <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 opacity-0 group-hover/bar:opacity-100" />
       </span>
+      {work && child ? <ThreadChildWork work={work} asking={row.asking_missions ?? NO_MISSIONS} faced={agent !== null} onThread={onOpen} actions={child} /> : null}
     </div>
   );
 }
@@ -226,6 +256,10 @@ type RowNames = { add: boolean; projects: readonly DeskThreadProject[] };
 
 const NO_NAMES: RowNames = { add: false, projects: [] };
 
+const NO_MISSIONS: readonly string[] = [];
+
+const NO_PULLS: readonly SessionPull[] = [];
+
 /**
  * The projects at the bar's right end (drawing ⑫): `+ herdr-ide` when the thread also worked where its bot works,
  * the names alone otherwise, a project gone from Hide dimmed; a press shows the first one's threads (B11).
@@ -281,6 +315,8 @@ export type RoomFound = { thread: number; term: string; at: string };
 const ThreadListRow = memo(function ThreadListRow({ row, working, onOpen, onCancel, onFilter, onAction, ...view }: {
   row: DeskThreadRow;
   size: ListSize;
+  child: ChildWorkActions | null;
+  pulls: RowPulls | null;
   selected: boolean;
   jobs: Readonly<Record<string, DeskJob>>;
   bot: DeskBotFaceOf | null;
@@ -315,9 +351,13 @@ const ThreadListRow = memo(function ThreadListRow({ row, working, onOpen, onCanc
 /** A press on the list the core refused: a 취소 too late, or older threads it could not read. */
 export type ListFailure = { kind: "cancel"; thread: number } | { kind: "read" };
 
-export function DeskThreadList({ rows, more, loading = false, failure = null, open, jobs, bot = null, working = null, empty, filtered = null, found = null, size = "desktop", onMore, onOpen, onCancel, onFilter, onAction }: {
+export function DeskThreadList({ rows, more, loading = false, failure = null, open, jobs, bot = null, working = null, empty, filtered = null, found = null, size = "desktop", child = null, pulls = null, onMore, onOpen, onCancel, onFilter, onAction }: {
   rows: readonly DeskThreadRow[];
   size?: ListSize;
+  /** Where the lines under each bar press to (`ThreadChildWork`); null where none is drawn. */
+  child?: ChildWorkActions | null;
+  /** Where each bar reads its thread's pull requests and what a press on them opens; null where none is drawn. */
+  pulls?: RowPulls | null;
   more: boolean;
   /** The room's bot (PRD Hide Bot 2 D-06). */
   bot?: DeskBotFaceOf | null;
@@ -374,7 +414,7 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
         return (
           <Fragment key={row.number}>
             {day ? <DayCaption at={row.at_unix_ms} /> : null}
-            <ThreadListRow row={row} size={size} selected={open === row.number} jobs={jobs} bot={bot} working={working} grouped={!day && sameWriter && groupsWith(before!.at_unix_ms, row.at_unix_ms)} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} found={found?.thread === row.number ? found.term : null} onOpen={onOpen} onCancel={onCancel} onFilter={onFilter} onAction={onAction} />
+            <ThreadListRow row={row} size={size} child={child} pulls={pulls} selected={open === row.number} jobs={jobs} bot={bot} working={working} grouped={!day && sameWriter && groupsWith(before!.at_unix_ms, row.at_unix_ms)} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} found={found?.thread === row.number ? found.term : null} onOpen={onOpen} onCancel={onCancel} onFilter={onFilter} onAction={onAction} />
           </Fragment>
         );
       })}

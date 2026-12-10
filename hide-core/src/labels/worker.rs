@@ -46,12 +46,47 @@ use super::record::{MetadataWrite, RecordBinding, RecordConnection};
 use super::store::{LabelStore, PaneRecord};
 use crate::agent_state::agent_turn::{self, Screen, ScreenRead};
 use crate::links::ledger::{
-    FlowChange, LedgerAnswer, LedgerCall, LedgerContext, LedgerUpdate, RecordedRequest,
-    RequestSummary, SUMMARY_BATCH, SessionIdentity, SessionMetadata, WorkAuthor,
+    Conversation, FlowChange, LedgerAnswer, LedgerCall, LedgerContext, LedgerUpdate,
+    RecordedRequest, RequestSummary, SUMMARY_BATCH, SessionIdentity, SessionMetadata, WorkAuthor,
     without_attachments,
 };
 use crate::links::worker::LinkClient;
 use crate::suggestions::ledger::{ImprovementKind, Signal};
+
+mod threads;
+
+/// A conversation the worker judges: a pane's session, by the pane's id, or
+/// a Hide Bot thread, by its number (PRD bot-thread-analysis D-01, D-02).
+pub(crate) type Unit = Conversation<String>;
+
+/// A unit's name in what the worker writes (its diagnostics, its requests'
+/// ids, a thread record's owner): a pane's id, or `thread:<number>`, which
+/// no pane's id is. Never read back.
+fn unit_name(unit: &Unit) -> std::borrow::Cow<'_, str> {
+    match unit {
+        Conversation::Session(id) => std::borrow::Cow::Borrowed(id),
+        Conversation::Thread(number) => std::borrow::Cow::Owned(format!("thread:{number}")),
+    }
+}
+
+/// Whether `unit` is pane `pane_id`'s.
+fn is_pane(unit: &Unit, pane_id: &str) -> bool {
+    matches!(unit, Conversation::Session(id) if id == pane_id)
+}
+
+/// `unit`'s record: a pane's in `panes`, a thread's in `threads`. A free
+/// function, so it borrows only the two maps beside a unit's turns.
+fn record_of<'a>(
+    panes: &'a mut BTreeMap<String, PaneRecord>,
+    threads: &'a mut BTreeMap<u64, PaneRecord>,
+    unit: &Unit,
+) -> Option<&'a mut PaneRecord> {
+    match unit {
+        Conversation::Session(id) => panes.get_mut(id),
+        Conversation::Thread(number) => threads.get_mut(number),
+    }
+}
+pub(crate) use threads::{THREAD_GONE, ThreadLabel};
 
 /// The minimum interval between native-file current-metadata reads, also
 /// used for the single follow-up when a starting turn has no prompt yet and
@@ -138,6 +173,17 @@ pub(crate) trait TranscriptSource: Send + Sync {
     /// has those stops read again on the clock.
     fn node(&self) -> Result<Arc<dyn crate::node_access::NodeLink>, String> {
         Err("session_watch_unavailable".to_owned())
+    }
+    /// Hide Bot thread `number`'s record after item `after` (`super::thread`),
+    /// which only the core that keeps the thread holds.
+    fn read_thread(
+        &self,
+        _number: u64,
+        _after: Option<u64>,
+    ) -> Result<super::thread::ThreadTranscript, ReadFailure> {
+        Err(ReadFailure::Unavailable(
+            "thread_read_unavailable".to_owned(),
+        ))
     }
 }
 
@@ -240,13 +286,16 @@ pub(crate) type SuggestionsHandle =
 /// Hands what went wrong in a pane's turn (a tool call left failed, a stop
 /// for the operator) to the suggestion worker as records of the pane's
 /// session in its folder; without a session or a folder there is nothing to
-/// count them by. A time of zero is now.
+/// count them by. A time of zero is now. A Hide Bot thread's are its
+/// conversation's, in each of its projects, at the message its turn
+/// answered (`item`, PRD bot-thread-analysis D-10, B15).
 fn send_suggestion_records(
     suggestions: &SuggestionsHandle,
     target: &str,
-    agent: Agent,
+    agent: &str,
     session: Option<&str>,
     cwd: Option<&str>,
+    item: Option<u64>,
     facts: Vec<(Signal, String, u64, Option<ImprovementKind>)>,
 ) {
     use crate::suggestions::ledger::{Observation, SessionRef};
@@ -268,7 +317,7 @@ fn send_suggestion_records(
             signal,
             tag,
             session: Some(SessionRef {
-                agent: agent.as_str().to_owned(),
+                agent: agent.to_owned(),
                 id: session.to_owned(),
             }),
             pr: None,
@@ -278,6 +327,7 @@ fn send_suggestion_records(
             head: None,
             improvement,
             said: None,
+            item,
         })
         .collect();
     client.send(Command::Observe {
@@ -334,6 +384,13 @@ enum WorkerResult {
         state_change_seq: Option<u64>,
         result: Box<Result<LabelTranscript, ReadFailure>>,
     },
+    /// A Hide Bot thread's read (`threads`).
+    ThreadRead {
+        number: u64,
+        generation: u64,
+        from_start: bool,
+        result: Box<Result<super::thread::ThreadTranscript, ReadFailure>>,
+    },
     Analysis(Box<AnalysisOutcome>),
     Metadata {
         write: Box<MetadataWrite>,
@@ -359,13 +416,18 @@ struct AnalysisMeta {
     /// The turn began with the operator's `/goal`, which opens a flow
     /// whatever the answer says (D-09, B15).
     goal_command: bool,
+    /// For a thread, the ids the context gave its sessions' questions and
+    /// the questions they stand for (PRD bot-thread-analysis D-12).
+    relay: Vec<(String, (String, u64))>,
+    /// The newest reply the context holds, which a thread's verdict is of.
+    reply: Option<u64>,
     offset: Option<u64>,
     at_unix_ms: u64,
     request_at_unix_ms: u64,
     /// When the operator's first request in this turn arrived: a flow this
     /// turn opens starts there, before a letter that landed later (B14).
     flow_at_unix_ms: u64,
-    pane: String,
+    unit: Unit,
     generation: u64,
     state_change_seq: u64,
     owner: String,
@@ -441,21 +503,9 @@ struct PaneState {
     /// The account every read of the pane's session names.
     account: hide_agent_adapter::AccountKey,
     generation: u64,
-    /// The conversation since the anchor, bounded; empty until the first
-    /// read of this process.
-    events: VecDeque<LabelEvent>,
-    events_loaded: bool,
-    needs_read: bool,
-    next_analysis_at: Option<Instant>,
-    /// The turn whose start is held back and when it falls due.
-    start_held: Option<(u64, Instant)>,
-    follow_up_at: Option<Instant>,
+    /// When its conversation is read and judged, as a thread's is.
+    schedule: Schedule,
     follow_up_armed: bool,
-    /// Retries spent in this transient read episode, counted against
-    /// `READ_RETRY_BACKOFF`; a new state, a new session or a success resets it.
-    read_retries: u8,
-    /// The last failure logged, so a repeating one is logged once.
-    last_failure: Option<String>,
     /// Why the current session's last read refused, when reading again
     /// cannot answer (`refusal_clears_by_itself`): letters to the pane wait
     /// on a read that will not come. A read that lands and another session
@@ -465,13 +515,6 @@ struct PaneState {
     input_observed_since_unix_ms: u64,
     /// The newest operator submit matched to a message.
     claimed_submit: Option<Submit>,
-    /// The turn whose end already had its one retry after a timeout (D-33).
-    end_retried: Option<u64>,
-    /// The turn whose end waits for its ledger context, and since when; see
-    /// [`CONTEXT_WAIT_LIMIT`]. It counts only time spent waiting: the turn
-    /// working again, the switch going off or the generator role changing
-    /// hands starts it over.
-    context_wait: Option<(u64, Instant)>,
     /// The stop whose turn's answer its session file did not hold yet when
     /// it was read; see [`LabelWorker::await_answer`].
     answer_unwritten: Option<AnswerWait>,
@@ -484,6 +527,44 @@ struct PaneState {
     /// The session whose waits were handed on as suggestion records, and
     /// which kinds, so a wait is sent once a session.
     waits_sent: Option<(String, Vec<&'static str>)>,
+}
+
+/// When one conversation the worker follows is read and judged, a pane's
+/// and a Hide Bot thread's alike (PRD bot-thread-analysis D-01).
+#[derive(Default)]
+struct Schedule {
+    /// The conversation since the anchor, bounded; empty until the first
+    /// read of this process.
+    events: VecDeque<LabelEvent>,
+    events_loaded: bool,
+    needs_read: bool,
+    next_analysis_at: Option<Instant>,
+    /// The turn whose start is held back and when it falls due.
+    start_held: Option<(u64, Instant)>,
+    follow_up_at: Option<Instant>,
+    /// The turn whose end waits for its ledger context, and since when; see
+    /// [`CONTEXT_WAIT_LIMIT`]. It counts only time spent waiting: the turn
+    /// working again, the switch going off or the generator role changing
+    /// hands starts it over.
+    context_wait: Option<(u64, Instant)>,
+    /// The turn whose end already had its one retry after a timeout (D-33).
+    end_retried: Option<u64>,
+    /// Retries spent in this transient read episode, counted against
+    /// `READ_RETRY_BACKOFF`; a new state, a new session or a success resets it.
+    read_retries: u8,
+    /// The last failure logged, so a repeating one is logged once.
+    last_failure: Option<String>,
+}
+
+impl Schedule {
+    /// Schedules the next read of a transient failure and says whether one
+    /// was left in `READ_RETRY_BACKOFF`.
+    fn retry_later(&mut self, now: Instant) -> bool {
+        let wait = READ_RETRY_BACKOFF.get(usize::from(self.read_retries));
+        self.follow_up_at = wait.map(|wait| now + *wait);
+        self.read_retries = self.read_retries.saturating_add(1);
+        wait.is_some()
+    }
 }
 
 /// A stop read before its turn's answer was written, and the reads again it
@@ -506,14 +587,33 @@ struct AnswerWait {
     watched: Option<String>,
 }
 
+/// What `decide` reads and moves of one conversation, a pane's or a Hide
+/// Bot thread's (`threads`): borrowed field by field, so its events stay
+/// borrowed while its waits move.
+struct Turns<'a> {
+    schedule: &'a mut Schedule,
+    working: bool,
+    generation: u64,
+    reference: Option<String>,
+    tools: Option<&'a hide_session::tools::ToolTracker>,
+    /// The pane's agent, which names its session in the record and says
+    /// whether it has `/goal`; none for a thread.
+    agent: Option<Agent>,
+    /// For a thread, the reply its sessions' questions were handed with.
+    relay: Option<&'a (u64, Vec<super::thread::RelayQuestion>)>,
+}
+
 impl PaneState {
-    /// Schedules the next read of a transient failure and says whether one
-    /// was left in `READ_RETRY_BACKOFF`.
-    fn retry_later(&mut self, now: Instant) -> bool {
-        let wait = READ_RETRY_BACKOFF.get(usize::from(self.read_retries));
-        self.follow_up_at = wait.map(|wait| now + *wait);
-        self.read_retries = self.read_retries.saturating_add(1);
-        wait.is_some()
+    fn turns(&mut self) -> Turns<'_> {
+        Turns {
+            schedule: &mut self.schedule,
+            working: self.status == ScreenRead::Working,
+            generation: self.generation,
+            reference: self.reference_token.clone(),
+            tools: self.tools.as_ref(),
+            agent: Some(self.agent),
+            relay: None,
+        }
     }
 }
 
@@ -526,6 +626,13 @@ pub(crate) struct LabelWorker {
     input: Arc<OperatorInput>,
     records: BTreeMap<String, PaneRecord>,
     panes: BTreeMap<String, PaneState>,
+    /// The Hide Bot threads followed beside the panes, by their number.
+    threads: BTreeMap<u64, threads::ThreadState>,
+    /// Their records, by number, which `labels.json` keeps beside the
+    /// panes' (`LabelStore::threads`); this machine's worker alone has any.
+    thread_records: BTreeMap<u64, PaneRecord>,
+    /// What judgments said of threads since the desk last took it.
+    thread_labels: Vec<ThreadLabel>,
     /// What names the account of each of this machine's panes, with the
     /// edits it was taken at (`Runtime::account_launches`).
     account_launches: Option<((u64, u64), crate::runtime::agent_choice::AccountReads)>,
@@ -534,12 +641,12 @@ pub(crate) struct LabelWorker {
     results: Receiver<WorkerResult>,
     sender: Sender<WorkerResult>,
     wake: Wake,
-    read_in_flight: Option<String>,
-    analysis_in_flight: Option<String>,
+    read_in_flight: Option<Unit>,
+    analysis_in_flight: Option<Unit>,
     metadata_in_flight: bool,
     pending_metadata: BTreeMap<SessionIdentity, MetadataWrite>,
     /// Panes owing an analysis while another runs, in arrival order.
-    waiting: VecDeque<String>,
+    waiting: VecDeque<Unit>,
     next_generation: u64,
     dirty: bool,
     /// GitHub's creation time of each pull request the core has read.
@@ -598,6 +705,11 @@ impl LabelWorker {
         for record in records.values_mut() {
             record.forget_engine_state();
         }
+        let thread_records = if config.target == store.node() {
+            store.threads()
+        } else {
+            BTreeMap::new()
+        };
         let reader = Reader::spawn(
             Arc::clone(&source),
             sender.clone(),
@@ -616,6 +728,9 @@ impl LabelWorker {
             store,
             analyzer,
             panes: BTreeMap::new(),
+            threads: BTreeMap::new(),
+            thread_records,
+            thread_labels: Vec::new(),
             account_launches: None,
             reader,
             results,
@@ -832,23 +947,19 @@ impl LabelWorker {
                             cwd: observed.cwd.clone(),
                             account: observed.account.clone(),
                             generation: self.next_generation,
-                            events: VecDeque::new(),
-                            events_loaded: false,
-                            needs_read: !resumable || has_ledger,
-                            next_analysis_at: None,
-                            start_held: None,
-                            // Native-file titles and waits can change without
-                            // an engine lifecycle transition, including at EOF.
-                            follow_up_at: (resumable && agent.requires_native_file_proof())
-                                .then_some(now + FOLLOW_UP_READ),
+                            schedule: Schedule {
+                                needs_read: !resumable || has_ledger,
+                                // Native-file titles and waits can change
+                                // without an engine lifecycle transition,
+                                // including at EOF.
+                                follow_up_at: (resumable && agent.requires_native_file_proof())
+                                    .then_some(now + FOLLOW_UP_READ),
+                                ..Schedule::default()
+                            },
                             follow_up_armed: status_moved,
-                            read_retries: 0,
-                            last_failure: None,
                             refused: None,
                             input_observed_since_unix_ms: now_unix_ms,
                             claimed_submit: None,
-                            end_retried: None,
-                            context_wait: None,
                             answer_unwritten: None,
                             skip_reasons_logged: Default::default(),
                             tools: None,
@@ -865,14 +976,14 @@ impl LabelWorker {
                         // for the old one is dropped when it lands.
                         self.next_generation += 1;
                         pane.generation = self.next_generation;
-                        pane.events.clear();
-                        pane.events_loaded = false;
-                        pane.next_analysis_at = None;
-                        pane.follow_up_at = None;
+                        pane.schedule.events.clear();
+                        pane.schedule.events_loaded = false;
+                        pane.schedule.next_analysis_at = None;
+                        pane.schedule.follow_up_at = None;
                         pane.answer_unwritten = None;
-                        pane.read_retries = 0;
+                        pane.schedule.read_retries = 0;
                         pane.refused = None;
-                        pane.needs_read = true;
+                        pane.schedule.needs_read = true;
                         pane.record_connection = RecordConnection::Checking;
                         // A newly reported session supersedes the provisional
                         // locator at once, before its asynchronous read lands.
@@ -885,7 +996,8 @@ impl LabelWorker {
                         pane.metadata_loaded = false;
                         pane.reference_token = reference_token.clone();
                         pane.reference = observed.reference.clone();
-                        self.waiting.retain(|id| id != &observed.pane_id);
+                        self.waiting
+                            .retain(|unit| !is_pane(unit, &observed.pane_id));
                         changed = true;
                         crate::diagnostic!(json!({
                             "component": "labels",
@@ -897,14 +1009,14 @@ impl LabelWorker {
                         }));
                     }
                     if seq_moved || status_moved {
-                        pane.read_retries = 0;
-                        pane.needs_read = true;
+                        pane.schedule.read_retries = 0;
+                        pane.schedule.needs_read = true;
                         pane.follow_up_armed = status == ScreenRead::Working;
                     }
                     // The turn works again: its end, when it comes, waits
                     // for its context afresh.
                     if status == ScreenRead::Working {
-                        pane.context_wait = None;
+                        pane.schedule.context_wait = None;
                     }
                     // A stop waiting for its answer ends when the agent works
                     // again or another stop comes, and its read with it.
@@ -1091,8 +1203,8 @@ impl LabelWorker {
         let mut asked = false;
         for pane_id in panes {
             if let Some(pane) = self.panes.get_mut(pane_id) {
-                pane.needs_read |= pane.reference_token.is_some();
-                asked |= pane.needs_read;
+                pane.schedule.needs_read |= pane.reference_token.is_some();
+                asked |= pane.schedule.needs_read;
             }
         }
         asked
@@ -1106,22 +1218,41 @@ impl LabelWorker {
         let ids: Vec<String> = self.panes.keys().cloned().collect();
         for id in ids {
             let pane = self.panes.get_mut(&id).expect("listed above");
-            if pane.follow_up_at.is_some_and(|at| now >= at) {
-                pane.follow_up_at = None;
-                pane.needs_read = true;
+            if pane.schedule.follow_up_at.is_some_and(|at| now >= at) {
+                pane.schedule.follow_up_at = None;
+                pane.schedule.needs_read = true;
             }
             if let Some(wait) = pane.answer_unwritten.as_mut()
                 && wait.due.is_some_and(|at| now >= at)
             {
                 wait.due = None;
-                pane.needs_read = true;
+                pane.schedule.needs_read = true;
             }
-            if pane.next_analysis_at.is_some_and(|at| now >= at) {
-                pane.next_analysis_at = None;
-                if pane.events_loaded {
-                    changed |= self.decide(&id, now);
+            if pane.schedule.next_analysis_at.is_some_and(|at| now >= at) {
+                pane.schedule.next_analysis_at = None;
+                if pane.schedule.events_loaded {
+                    changed |= self.decide(&Unit::Session(id), now);
                 } else {
-                    pane.needs_read |= pane.reference_token.is_some();
+                    pane.schedule.needs_read |= pane.reference_token.is_some();
+                }
+            }
+        }
+        let numbers: Vec<u64> = self.threads.keys().copied().collect();
+        for number in numbers {
+            let thread = self.threads.get_mut(&number).expect("listed above");
+            if thread.schedule.follow_up_at.is_some_and(|at| now >= at) {
+                thread.schedule.follow_up_at = None;
+                thread.schedule.needs_read = true;
+            }
+            if thread.schedule.next_analysis_at.is_some_and(|at| now >= at) {
+                thread.schedule.next_analysis_at = None;
+                // A running turn is read again first, so its start reads
+                // what the turn has written by now, as a pane's start reads
+                // its session file as it stands.
+                if thread.schedule.events_loaded && !thread.turn.working {
+                    changed |= self.decide(&Unit::Thread(number), now);
+                } else {
+                    thread.schedule.needs_read = true;
                 }
             }
         }
@@ -1156,6 +1287,12 @@ impl LabelWorker {
                     *result,
                     (now, now_unix_ms),
                 ),
+                WorkerResult::ThreadRead {
+                    number,
+                    generation,
+                    from_start,
+                    result,
+                } => self.accept_thread_read(number, generation, from_start, *result, now),
                 WorkerResult::Analysis(outcome) => self.handle_analysis(*outcome, now),
                 WorkerResult::Watch(super::session_watch::Told::Written(path)) => {
                     self.read_written(path.as_deref());
@@ -1217,7 +1354,7 @@ impl LabelWorker {
 
     /// What these labels lay onto a projection; see [`LabelOverlay`].
     pub(crate) fn overlay(&self) -> LabelOverlay {
-        LabelOverlay::of_records(&self.records, self.generator.shows(), self.summaries)
+        LabelOverlay::of_records(self.records.iter(), self.generator.shows(), self.summaries)
             .with_refusals(self.panes.iter().filter_map(|(id, pane)| {
                 pane.refused
                     .clone()
@@ -1353,15 +1490,31 @@ impl LabelWorker {
         self.restart_context_waits();
         if on {
             self.summaries_on_since = crate::links::now_ms();
-            for (id, pane) in &self.panes {
-                if pane.events_loaded && !self.waiting.contains(id) {
-                    self.waiting.push_back(id.clone());
+            let loaded = self
+                .panes
+                .iter()
+                .filter(|(_, pane)| pane.schedule.events_loaded)
+                .map(|(id, _)| Unit::Session(id.clone()))
+                .chain(
+                    self.threads
+                        .iter()
+                        .filter(|(_, thread)| thread.schedule.events_loaded)
+                        .map(|(number, _)| Unit::Thread(*number)),
+                )
+                .collect::<Vec<_>>();
+            for id in loaded {
+                if !self.waiting.contains(&id) {
+                    self.waiting.push_back(id);
                 }
             }
             self.schedule(now);
         } else {
             self.waiting.clear();
-            for record in self.records.values_mut() {
+            for record in self
+                .records
+                .values_mut()
+                .chain(self.thread_records.values_mut())
+            {
                 record.finalize_notice();
             }
             if self.analysis_in_flight.is_some() {
@@ -1381,7 +1534,11 @@ impl LabelWorker {
             && !self
                 .panes
                 .values()
-                .any(|pane| pane.needs_read && pane.reference_token.is_some())
+                .any(|pane| pane.schedule.needs_read && pane.reference_token.is_some())
+            && !self
+                .threads
+                .values()
+                .any(|thread| thread.schedule.needs_read)
     }
 
     #[cfg(test)]
@@ -1401,7 +1558,10 @@ impl LabelWorker {
         let (changed, took_over) = self.generator.ensure(now);
         if took_over {
             for pane in self.panes.values_mut() {
-                pane.needs_read |= pane.reference_token.is_some();
+                pane.schedule.needs_read |= pane.reference_token.is_some();
+            }
+            for thread in self.threads.values_mut() {
+                thread.schedule.needs_read = true;
             }
         }
         if changed {
@@ -1414,13 +1574,35 @@ impl LabelWorker {
     /// meanwhile) starts over rather than spending its limit at once.
     fn restart_context_waits(&mut self) {
         for pane in self.panes.values_mut() {
-            pane.context_wait = None;
+            pane.schedule.context_wait = None;
+        }
+        for thread in self.threads.values_mut() {
+            thread.schedule.context_wait = None;
+        }
+    }
+
+    /// The pane's or the thread's record.
+    fn record(&self, unit: &Unit) -> Option<&PaneRecord> {
+        match unit {
+            Conversation::Session(id) => self.records.get(id),
+            Conversation::Thread(number) => self.thread_records.get(number),
+        }
+    }
+
+    /// The pane's or the thread's turns `decide` and `handle_analysis` read.
+    fn unit_turns(&mut self, unit: &Unit) -> Option<Turns<'_>> {
+        match unit {
+            Conversation::Session(id) => self.panes.get_mut(id).map(PaneState::turns),
+            Conversation::Thread(number) => self
+                .threads
+                .get_mut(number)
+                .map(|thread| thread.turns(*number)),
         }
     }
 
     fn forget_pane(&mut self, pane_id: &str) {
         if self.panes.remove(pane_id).is_some() {
-            self.waiting.retain(|id| id != pane_id);
+            self.waiting.retain(|unit| !is_pane(unit, pane_id));
         }
         if let Some(record) = self.records.get_mut(pane_id) {
             record.turn_end_owed = None;
@@ -1517,6 +1699,9 @@ impl LabelWorker {
                 pane.metadata_observed = Some(metadata);
             }
             self.store.save_target(&self.target, &self.records);
+            if self.target == self.store.node() {
+                self.store.save_threads(&self.thread_records);
+            }
         }
     }
 
@@ -1555,13 +1740,14 @@ impl LabelWorker {
         let next = self
             .panes
             .iter()
-            .find(|(_, pane)| pane.needs_read)
+            .find(|(_, pane)| pane.schedule.needs_read)
             .map(|(id, _)| id.clone());
         let Some(id) = next else {
+            self.schedule_thread_read();
             return;
         };
         let pane = self.panes.get_mut(&id).expect("found above");
-        pane.needs_read = false;
+        pane.schedule.needs_read = false;
         let record = self.records.get(&id);
         let reference = pane.reference_token.clone().unwrap_or_default();
         let same_file =
@@ -1575,7 +1761,7 @@ impl LabelWorker {
         // last human record.
         let checkpoint = if !same_file {
             None
-        } else if pane.events_loaded {
+        } else if pane.schedule.events_loaded {
             record.and_then(|record| record.checkpoint.clone())
         } else if self.summaries && record.is_some_and(PaneRecord::needs_initial_context) {
             None
@@ -1594,7 +1780,7 @@ impl LabelWorker {
             pane: id.clone(),
             generation: pane.generation,
             reference,
-            from_start: !pane.events_loaded || checkpoint.is_none(),
+            from_start: !pane.schedule.events_loaded || checkpoint.is_none(),
             state_change_seq: record.map(|record| record.state_change_seq),
             request: LabelTranscriptRequest {
                 agent: pane.agent,
@@ -1615,7 +1801,7 @@ impl LabelWorker {
                 })
                 .and_then(|record| Some((record.owner.clone()?, pane.metadata.clone()?))),
         };
-        self.read_in_flight = Some(id);
+        self.read_in_flight = Some(Unit::Session(id));
         self.reader.submit(job);
     }
 
@@ -1628,15 +1814,36 @@ impl LabelWorker {
         }
     }
 
-    fn log_failure(&mut self, pane_id: &str, kind: &str, reason: &str) {
+    fn log_failure(&mut self, unit: &Unit, kind: &str, reason: &str) {
+        let pane_id = match unit {
+            Conversation::Session(id) => id,
+            Conversation::Thread(number) => {
+                let Some(thread) = self.threads.get_mut(number) else {
+                    return;
+                };
+                let key = format!("{kind}:{reason}");
+                if thread.schedule.last_failure.as_deref() != Some(key.as_str()) {
+                    thread.schedule.last_failure = Some(key);
+                    crate::diagnostic!(json!({
+                        "component": "labels",
+                        "kind": kind,
+                        "target": self.target,
+                        "pane_id": unit_name(unit),
+                        "generation": thread.generation,
+                        "reason": reason,
+                    }));
+                }
+                return;
+            }
+        };
         let Some(pane) = self.panes.get_mut(pane_id) else {
             return;
         };
         let key = format!("{kind}:{reason}");
-        if pane.last_failure.as_deref() == Some(key.as_str()) {
+        if pane.schedule.last_failure.as_deref() == Some(key.as_str()) {
             return;
         }
-        pane.last_failure = Some(key);
+        pane.schedule.last_failure = Some(key);
         crate::diagnostic!(json!({
             "component": "labels",
             "kind": kind,
@@ -1660,7 +1867,11 @@ impl LabelWorker {
         result: Result<LabelTranscript, ReadFailure>,
         clock: (Instant, u64),
     ) -> bool {
-        if self.read_in_flight.as_deref() == Some(pane_id) {
+        if self
+            .read_in_flight
+            .as_ref()
+            .is_some_and(|unit| is_pane(unit, pane_id))
+        {
             self.read_in_flight = None;
         }
         let Some(pane) = self
@@ -1682,7 +1893,7 @@ impl LabelWorker {
         });
         if !success {
             pane.record_connection = RecordConnection::Unconfirmed;
-            pane.follow_up_at = Some(clock.0 + UNAVAILABLE_RETRY);
+            pane.schedule.follow_up_at = Some(clock.0 + UNAVAILABLE_RETRY);
             let changed = previous.0 != pane.record_connection;
             let current = pane.reference_token.clone();
             if let Err(error) = &result {
@@ -1691,7 +1902,11 @@ impl LabelWorker {
                     | ReadFailure::Pending(v)
                     | ReadFailure::Refused(v) => v,
                 };
-                self.log_failure(pane_id, "session.unconfirmed", reason);
+                self.log_failure(
+                    &Unit::Session(pane_id.to_owned()),
+                    "session.unconfirmed",
+                    reason,
+                );
             }
             // Retain display history even when the current native read
             // revokes turn/control proof. A missing locator has no such proof.
@@ -1716,14 +1931,14 @@ impl LabelWorker {
             // A -> B -> A walk with no hook reporting either transition.
             self.next_generation += 1;
             pane.generation = self.next_generation;
-            pane.events.clear();
-            pane.events_loaded = false;
-            pane.next_analysis_at = None;
+            pane.schedule.events.clear();
+            pane.schedule.events_loaded = false;
+            pane.schedule.next_analysis_at = None;
             pane.answer_unwritten = None;
             pane.metadata_saved = None;
             pane.metadata_observed = None;
             pane.metadata_loaded = false;
-            self.waiting.retain(|id| id != pane_id);
+            self.waiting.retain(|unit| !is_pane(unit, pane_id));
         }
         pane.reference_token = Some(reference.clone());
         if let Some(resolved) = resolved {
@@ -1768,7 +1983,7 @@ impl LabelWorker {
             }
             pane.record_connection = RecordConnection::Unconfirmed;
             pane.metadata = Some(display);
-            pane.follow_up_at = Some(clock.0 + UNAVAILABLE_RETRY);
+            pane.schedule.follow_up_at = Some(clock.0 + UNAVAILABLE_RETRY);
             return previous != (pane.record_connection, pane.metadata.clone());
         }
         let mut changed = self.handle_read(
@@ -1814,7 +2029,11 @@ impl LabelWorker {
         pane.metadata = Some(display);
         if metadata_failed {
             let retry = clock.0 + UNAVAILABLE_RETRY;
-            pane.follow_up_at = Some(pane.follow_up_at.map_or(retry, |due| due.min(retry)));
+            pane.schedule.follow_up_at = Some(
+                pane.schedule
+                    .follow_up_at
+                    .map_or(retry, |due| due.min(retry)),
+            );
         }
         changed |= previous != (pane.record_connection, pane.metadata.clone());
         changed
@@ -1831,7 +2050,11 @@ impl LabelWorker {
         saved: Option<&SessionMetadata>,
         (now, now_unix_ms): (Instant, u64),
     ) -> bool {
-        if self.read_in_flight.as_deref() == Some(pane_id) {
+        if self
+            .read_in_flight
+            .as_ref()
+            .is_some_and(|unit| is_pane(unit, pane_id))
+        {
             self.read_in_flight = None;
         }
         let asks = self.asks();
@@ -1844,22 +2067,26 @@ impl LabelWorker {
         let transcript = match result {
             Ok(transcript) => transcript,
             Err(ReadFailure::Unavailable(reason)) => {
-                self.log_failure(pane_id, "read.unavailable", &reason);
+                self.log_failure(
+                    &Unit::Session(pane_id.to_owned()),
+                    "read.unavailable",
+                    &reason,
+                );
                 if let Some(pane) = self.panes.get_mut(pane_id) {
-                    pane.follow_up_at = Some(now + UNAVAILABLE_RETRY);
+                    pane.schedule.follow_up_at = Some(now + UNAVAILABLE_RETRY);
                 }
                 return self.invalidate_turn_read(pane_id);
             }
             Err(ReadFailure::Pending(reason)) => {
                 let pane = self.panes.get_mut(pane_id).expect("checked above");
-                if !pane.retry_later(now) {
+                if !pane.schedule.retry_later(now) {
                     // Met the writer on every retry: no write lasts that
                     // long, but a writer that died holding its database
                     // leaves it held for good, and the row would go on
                     // naming a conversation no read can prove is still there.
                     return self.refuse_read(pane_id, READ_STALE, now);
                 }
-                self.log_failure(pane_id, "read.pending", &reason);
+                self.log_failure(&Unit::Session(pane_id.to_owned()), "read.pending", &reason);
                 // A transaction in flight says nothing about session identity.
                 // Its previous wait is not proof of the current turn, however.
                 let released = self.release_turn_end(pane_id);
@@ -1914,7 +2141,7 @@ impl LabelWorker {
             }
             record.reset_session(Some(owner));
             record.forget_position();
-            self.waiting.retain(|id| id != pane_id);
+            self.waiting.retain(|unit| !is_pane(unit, pane_id));
             verdicts_forgotten = true;
             changed = true;
         } else if transcript.rescanned.is_some()
@@ -2066,9 +2293,10 @@ impl LabelWorker {
             send_suggestion_records(
                 &self.suggestions,
                 &target,
-                pane.agent,
+                pane.agent.as_str(),
                 session,
                 pane.cwd.as_deref(),
+                None,
                 facts,
             );
         }
@@ -2253,24 +2481,24 @@ impl LabelWorker {
             pane.skip_reasons_logged
                 .extend(transcript.skipped_reasons.keys().cloned());
         }
-        pane.last_failure = None;
+        pane.schedule.last_failure = None;
         pane.refused = None;
-        pane.read_retries = 0;
+        pane.schedule.read_retries = 0;
         if from_start || transcript.rescanned.is_some() {
-            pane.events.clear();
+            pane.schedule.events.clear();
         }
-        pane.events.extend(transcript.events);
-        retain_bounded(&mut pane.events);
-        pane.events_loaded = true;
+        pane.schedule.events.extend(transcript.events);
+        retain_bounded(&mut pane.schedule.events);
+        pane.schedule.events_loaded = true;
         if transcript.has_more {
             // Finish the backlog before naming a task from part of it.
-            pane.needs_read = true;
+            pane.schedule.needs_read = true;
             return changed;
         }
         // A line and its end belong to the Human turn that was analyzed.
         // A new turn can begin while the engine still reports Working, or while
         // the old turn's end analysis is in flight.
-        if let Some(turn) = turn_key(pane.events.make_contiguous())
+        if let Some(turn) = turn_key(pane.schedule.events.make_contiguous())
             && let Some(record) = self.records.get_mut(pane_id)
             && record.analysis_turn_start != Some(turn)
             && (record.end.is_some() || !record.line.is_empty())
@@ -2282,20 +2510,20 @@ impl LabelWorker {
         }
         let armed = std::mem::take(&mut pane.follow_up_armed);
         let submitted_before = self.analysis_in_flight.clone();
-        changed |= self.decide(pane_id, now);
+        changed |= self.decide(&Unit::Session(pane_id.to_owned()), now);
         // The turn started but its prompt was not written yet: one more
         // read shortly after, rather than naming the task at its end.
         if armed
             && let Some(pane) = self.panes.get_mut(pane_id)
             && pane.status == ScreenRead::Working
             && self.analysis_in_flight == submitted_before
-            && !self.waiting.iter().any(|id| id == pane_id)
+            && !self.waiting.iter().any(|unit| is_pane(unit, pane_id))
         {
             let record = &self.records[pane_id];
-            let start_owed = turn_key(pane.events.make_contiguous())
+            let start_owed = turn_key(pane.schedule.events.make_contiguous())
                 .is_none_or(|turn| record.analysis_turn_start == Some(turn));
             if start_owed {
-                pane.follow_up_at = Some(now + FOLLOW_UP_READ);
+                pane.schedule.follow_up_at = Some(now + FOLLOW_UP_READ);
             }
         }
         self.await_answer(pane_id, now);
@@ -2305,7 +2533,7 @@ impl LabelWorker {
         if let Some(pane) = self.panes.get_mut(pane_id)
             && pane.agent.requires_native_file_proof()
         {
-            pane.follow_up_at = Some(now + FOLLOW_UP_READ);
+            pane.schedule.follow_up_at = Some(now + FOLLOW_UP_READ);
         }
         changed
     }
@@ -2336,7 +2564,7 @@ impl LabelWorker {
             !pane.agent.requires_native_file_proof()
                 && stop_unwritten(
                     pane.status,
-                    pane.events.make_contiguous(),
+                    pane.schedule.events.make_contiguous(),
                     record.turns.as_ref(),
                 )
         });
@@ -2394,7 +2622,7 @@ impl LabelWorker {
                 continue;
             };
             if path.is_none_or(|path| path == watched) {
-                pane.needs_read = true;
+                pane.schedule.needs_read = true;
             }
         }
     }
@@ -2532,16 +2760,20 @@ impl LabelWorker {
     /// A read that refused: what it proved of the session is gone, and the
     /// pane is read again when its refusal can clear.
     fn refuse_read(&mut self, pane_id: &str, reason: &str, now: Instant) -> bool {
-        self.log_failure(pane_id, "read.refused", reason);
+        self.log_failure(&Unit::Session(pane_id.to_owned()), "read.refused", reason);
         let mut changed = false;
         if let Some(pane) = self.panes.get_mut(pane_id) {
             let refused = (!refusal_clears_by_itself(reason)).then(|| reason.to_owned());
             changed = pane.refused != refused;
             pane.refused = refused;
             if pane.agent.requires_native_file_proof() {
-                pane.follow_up_at = Some(now + UNAVAILABLE_RETRY);
-            } else if refusal_clears_by_itself(reason) && !pane.retry_later(now) {
-                self.log_failure(pane_id, "read.retry_capped", reason);
+                pane.schedule.follow_up_at = Some(now + UNAVAILABLE_RETRY);
+            } else if refusal_clears_by_itself(reason) && !pane.schedule.retry_later(now) {
+                self.log_failure(
+                    &Unit::Session(pane_id.to_owned()),
+                    "read.retry_capped",
+                    reason,
+                );
             }
         }
         self.invalidate_turn_read(pane_id) || changed
@@ -2591,12 +2823,12 @@ impl LabelWorker {
                 record.forget_position();
             }
             if let Some(pane) = self.panes.get_mut(pane_id) {
-                pane.events.clear();
-                pane.events_loaded = false;
+                pane.schedule.events.clear();
+                pane.schedule.events_loaded = false;
                 pane.claimed_submit = None;
                 pane.answer_unwritten = None;
             }
-            self.waiting.retain(|id| id != pane_id);
+            self.waiting.retain(|unit| !is_pane(unit, pane_id));
             self.dirty |= changed;
             return changed;
         }
@@ -2611,21 +2843,32 @@ impl LabelWorker {
 
     /// Whether the pane owes an analysis now and, if the analyzer is free
     /// for this server, hands it in. Returns whether anything shown changed.
-    fn decide(&mut self, pane_id: &str, now: Instant) -> bool {
+    fn decide(&mut self, unit: &Unit, now: Instant) -> bool {
         if !self.asks() {
             return false;
         }
-        let Some(pane) = self.panes.get_mut(pane_id) else {
+        // A pane's conversation or a Hide Bot thread's, judged alike (PRD
+        // bot-thread-analysis D-01).
+        let thread = unit.thread();
+        let name = unit_name(unit);
+        let pane_id: &str = &name;
+        let pane = match unit {
+            Conversation::Session(id) => self.panes.get_mut(id).map(PaneState::turns),
+            Conversation::Thread(number) => self
+                .threads
+                .get_mut(number)
+                .map(|state| state.turns(*number)),
+        };
+        let Some(pane) = pane else {
             return false;
         };
-        let Some(record) = self.records.get_mut(pane_id) else {
+        let Some(record) = record_of(&mut self.records, &mut self.thread_records, unit) else {
             return false;
         };
-        let (Some(owner), Some(reference)) = (record.owner.clone(), pane.reference_token.clone())
-        else {
+        let (Some(owner), Some(reference)) = (record.owner.clone(), pane.reference.clone()) else {
             return false;
         };
-        if !record.proven_for(Some(&reference)) || !pane.events_loaded {
+        if !record.proven_for(Some(&reference)) || !pane.schedule.events_loaded {
             return false;
         }
         // A previous turn's cached events cannot settle a new stop while
@@ -2633,8 +2876,8 @@ impl LabelWorker {
         if record.notice_owed.is_some() && record.turns_seq != record.notice_owed {
             return false;
         }
-        let events = pane.events.make_contiguous();
-        let working = pane.status == ScreenRead::Working;
+        let events = pane.schedule.events.make_contiguous();
+        let working = pane.working;
         // An interruption is the user's own act, not a new task: the turn is
         // settled and no request is spent on it. How the turn ended is the
         // session record's one answer, the one the turn reads (ADR 0064). A
@@ -2663,17 +2906,17 @@ impl LabelWorker {
             record.analysis_turn_start == Some(turn),
             record.analysis_turn_end == Some(turn),
         ) else {
-            pane.next_analysis_at = None;
+            pane.schedule.next_analysis_at = None;
             return record.notice_owed.take().is_some();
         };
         // The turn ended while its start was held: the end is due now.
         if phase == AnalysisPhase::TurnEnd
-            && let Some((_, due)) = pane.start_held.take()
-            && pane.next_analysis_at == Some(due)
+            && let Some((_, due)) = pane.schedule.start_held.take()
+            && pane.schedule.next_analysis_at == Some(due)
         {
-            pane.next_analysis_at = None;
+            pane.schedule.next_analysis_at = None;
         }
-        if pane.next_analysis_at.is_some_and(|at| now < at) {
+        if pane.schedule.next_analysis_at.is_some_and(|at| now < at) {
             return false;
         }
         // A turn's start waits for the turn to have worked a while: most
@@ -2685,16 +2928,16 @@ impl LabelWorker {
             && record.task_input_cursor.is_some()
             && !self.start_delay.is_zero()
         {
-            let due = match pane.start_held {
+            let due = match pane.schedule.start_held {
                 Some((held, due)) if held == turn => due,
                 _ => {
                     let due = now + self.start_delay;
-                    pane.start_held = Some((turn, due));
+                    pane.schedule.start_held = Some((turn, due));
                     due
                 }
             };
             if now < due {
-                pane.next_analysis_at = Some(due);
+                pane.schedule.next_analysis_at = Some(due);
                 return false;
             }
         }
@@ -2702,8 +2945,8 @@ impl LabelWorker {
             // A newer read can finish before this pane's older analysis.
             // Reconsider it when that analysis lands, just like another
             // pane; otherwise no further read may wake the owed turn.
-            if !self.waiting.iter().any(|id| id == pane_id) {
-                self.waiting.push_back(pane_id.to_owned());
+            if !self.waiting.contains(unit) {
+                self.waiting.push_back(unit.clone());
             }
             return false;
         }
@@ -2717,15 +2960,18 @@ impl LabelWorker {
         let operator_turn = turn_events
             .iter()
             .any(|event| event.kind == LabelEventKind::Human && operator(event));
-        let ledger_session = record.native_session_id.as_ref().map(|id| SessionIdentity {
-            device_id: self
-                .target
-                .strip_prefix("device:")
-                .unwrap_or(&self.target)
-                .to_owned(),
-            agent: pane.agent.as_str().to_owned(),
-            session_id: id.clone(),
-        });
+        let device = self.target.strip_prefix("device:").unwrap_or(&self.target);
+        // A thread is one conversation of the record, named by its number
+        // whichever session its bot ran it in (D-03, B19).
+        let ledger_session = match (thread, pane.agent) {
+            (Some(number), _) => Some(SessionIdentity::thread(device, number)),
+            (None, Some(agent)) => record.native_session_id.as_ref().map(|id| SessionIdentity {
+                device_id: device.to_owned(),
+                agent: agent.as_str().to_owned(),
+                session_id: id.clone(),
+            }),
+            (None, None) => None,
+        };
         let ledger_client = self.ledger.lock().ok().and_then(|client| client.clone());
         let ledger = ledger_session.as_ref().and_then(|session| {
             ledger_client
@@ -2841,22 +3087,22 @@ impl LabelWorker {
         {
             // The link worker will fill a cold/evicted context. Never settle
             // the turn with a fabricated root author or empty open work.
-            let since = match pane.context_wait {
+            let since = match pane.schedule.context_wait {
                 Some((waiting, since)) if waiting == turn => since,
                 _ => {
-                    pane.context_wait = Some((turn, now));
+                    pane.schedule.context_wait = Some((turn, now));
                     now
                 }
             };
             let waited = now.saturating_duration_since(since);
             if waited < CONTEXT_WAIT_LIMIT {
-                pane.next_analysis_at = Some(now + CONTEXT_READ_RETRY);
+                pane.schedule.next_analysis_at = Some(now + CONTEXT_READ_RETRY);
                 return false;
             }
             // It never came: the turn is a failure like any other, its line
             // and end cleared rather than the last turn's left standing.
-            pane.context_wait = None;
-            pane.next_analysis_at = None;
+            pane.schedule.context_wait = None;
+            pane.schedule.next_analysis_at = None;
             let cleared = record.end.is_some() || !record.line.is_empty();
             let released = record.finalize_notice().is_some();
             record.end = None;
@@ -2889,7 +3135,7 @@ impl LabelWorker {
             }));
             return cleared || released;
         }
-        pane.context_wait = None;
+        pane.schedule.context_wait = None;
         let ledger = ledger.unwrap_or_default();
         let work_author = events
             .iter()
@@ -2944,22 +3190,64 @@ impl LabelWorker {
                     .rfind(|event| event.kind == LabelEventKind::Human)
             })
             .map_or(0, |event| event.at_unix_ms);
-        let goal_command = goal_command_agent(pane.agent.as_str())
+        let goal_command = pane
+            .agent
+            .is_some_and(|agent| goal_command_agent(agent.as_str()))
             && turn_events.iter().any(|event| {
                 event.kind == LabelEventKind::Human && operator(event) && goal_command(&event.text)
             });
+        // The questions of the sessions a thread started that its reply was
+        // handed are judged in the same turn end (D-12, B8): whether the
+        // reply put each to the operator.
+        let relay: Vec<(String, (String, u64))> = match pane.relay {
+            Some((reply, questions))
+                if phase == AnalysisPhase::TurnEnd
+                    && events
+                        .iter()
+                        .rfind(|event| event.kind == LabelEventKind::Assistant)
+                        .is_some_and(|event| event.offset == *reply) =>
+            {
+                // Every question handed: one at most for each of the
+                // thread's sessions that asks on its own screen, so the
+                // thread's sessions bound them (D-12, B8).
+                questions
+                    .iter()
+                    .enumerate()
+                    .map(|(at, question)| (format!("child-{at}"), question.key.clone()))
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
         if phase == AnalysisPhase::TurnEnd {
             context.insert_str(0, context_label::session_role(ledger.parent_name.is_some()));
-            context.push_str(&super::analysis::work_context(&ledger));
+            let relayed: Vec<(String, String)> = relay
+                .iter()
+                .zip(
+                    pane.relay
+                        .map(|(_, questions)| questions.as_slice())
+                        .unwrap_or_default(),
+                )
+                .map(|((id, _), question)| {
+                    (id.clone(), format!("{}: {}", question.name, question.text))
+                })
+                .collect();
+            context.push_str(&super::analysis::work_context(&ledger, &relayed));
+            if !relay.is_empty() {
+                // A relayed question can be anywhere in the reply, which the
+                // turn's context reads at both ends only.
+                context.push_str("\n<complete-reply>");
+                context.push_str(&super::analysis::turn_answer(events));
+                context.push_str("</complete-reply>");
+            }
             let summary = events
                 .iter()
                 .rfind(|event| event.kind == LabelEventKind::Human)
-                .zip(pane.tools.as_ref())
+                .zip(pane.tools)
                 .and_then(|(request, tools)| tools.summary(request.offset));
             context.push_str(&super::analysis::tool_use_context(summary.as_ref()));
         }
         let generation = pane.generation;
-        let retry = if phase == AnalysisPhase::TurnEnd && pane.end_retried == Some(turn) {
+        let retry = if phase == AnalysisPhase::TurnEnd && pane.schedule.end_retried == Some(turn) {
             ":retry"
         } else {
             ""
@@ -2970,13 +3258,16 @@ impl LabelWorker {
             phase.label(),
             context_fingerprint(&context)
         );
-        let request = context_label::request(
+        let mut request = context_label::request(
             phase,
             self.language,
             &format!("{}/{pane_id}", self.target),
             request_id,
             &context,
         );
+        if !relay.is_empty() {
+            context_label::relay_children(&mut request, relay.len());
+        }
         let meta = AnalysisMeta {
             state_change_seq: record.state_change_seq,
             ledger_session,
@@ -2990,6 +3281,11 @@ impl LabelWorker {
                 .map(|(line, offset)| (line.id.clone(), *offset))
                 .collect(),
             goal_command,
+            relay,
+            reply: events
+                .iter()
+                .rfind(|event| event.kind == LabelEventKind::Assistant)
+                .map(|event| event.offset),
             offset: events
                 .iter()
                 .rfind(|event| event.kind == LabelEventKind::Human)
@@ -3000,7 +3296,7 @@ impl LabelWorker {
                 .rfind(|event| event.kind == LabelEventKind::Human)
                 .map_or(0, |event| event.at_unix_ms),
             flow_at_unix_ms,
-            pane: pane_id.to_owned(),
+            unit: unit.clone(),
             generation,
             owner,
             turn,
@@ -3017,7 +3313,7 @@ impl LabelWorker {
                 String::new()
             },
         };
-        self.analysis_in_flight = Some(pane_id.to_owned());
+        self.analysis_in_flight = Some(unit.clone());
         let sender = self.sender.clone();
         let wake = Arc::clone(&self.wake);
         self.analyzer.submit(AnalysisJob {
@@ -3039,18 +3335,20 @@ impl LabelWorker {
             meta: outcome,
             result,
         } = outcome;
-        if self.analysis_in_flight.as_deref() == Some(outcome.pane.as_str()) {
+        if self.analysis_in_flight.as_ref() == Some(&outcome.unit) {
             self.analysis_in_flight = None;
         }
-        let pane_id = outcome.pane.as_str();
-        let current = self.panes.get(pane_id).is_some_and(|pane| {
-            pane.generation == outcome.generation
-                && self
-                    .records
-                    .get(pane_id)
-                    .and_then(|record| record.owner.as_deref())
-                    == Some(outcome.owner.as_str())
-        });
+        let unit = outcome.unit.clone();
+        let name = unit_name(&unit);
+        let pane_id: &str = &name;
+        let thread = unit.thread();
+        let current = self
+            .unit_turns(&unit)
+            .is_some_and(|turns| turns.generation == outcome.generation)
+            && self
+                .record(&unit)
+                .and_then(|record| record.owner.as_deref())
+                == Some(outcome.owner.as_str());
         if !current {
             crate::diagnostic!(json!({
                 "component": "labels",
@@ -3059,8 +3357,8 @@ impl LabelWorker {
                 "pane_id": pane_id,
                 "generation": outcome.generation,
             }));
-            if self.panes.contains_key(pane_id) && !self.waiting.iter().any(|id| id == pane_id) {
-                self.waiting.push_back(pane_id.to_owned());
+            if self.unit_turns(&unit).is_some() && !self.waiting.contains(&unit) {
+                self.waiting.push_back(unit.clone());
             }
             return false;
         }
@@ -3073,21 +3371,18 @@ impl LabelWorker {
         // turn's judgment in the record, but never publish its sentence over
         // a newer Human turn that the reader has already proven.
         let stale_turn = self
-            .panes
-            .get_mut(pane_id)
-            .and_then(|pane| turn_key(pane.events.make_contiguous()))
+            .unit_turns(&unit)
+            .and_then(|unit| turn_key(unit.schedule.events.make_contiguous()))
             .is_some_and(|turn| turn != outcome.turn);
         // A TurnEnd request was made for a stopped agent. If it has since
         // resumed, its old sentence cannot describe the running turn, even
         // before the new transcript read has completed (or if that read fails).
         let stale_display = stale_turn
             || (outcome.phase == AnalysisPhase::TurnEnd
-                && self
-                    .panes
-                    .get(pane_id)
-                    .is_some_and(|pane| pane.status == ScreenRead::Working));
+                && self.unit_turns(&unit).is_some_and(|unit| unit.working));
         match result {
             Ok((provider, mut analysis)) => {
+                let relayed = take_relayed(analysis.work.as_mut(), &outcome.relay, &outcome.answer);
                 // How the stopped turn ends, settled once against the turn's
                 // own answer (`stopped_end`): a question needs its action
                 // stated or a new ask quoted from the answer, one only asked
@@ -3148,7 +3443,8 @@ impl LabelWorker {
                     }
                     judgment
                 });
-                let record = self.records.get_mut(pane_id).expect("checked above");
+                let record = record_of(&mut self.records, &mut self.thread_records, &unit)
+                    .expect("checked above");
                 record.provider_waiting = false;
                 let previous_goal = record.goal.clone();
                 // Only the operator's turn moves the goal; another agent's
@@ -3302,7 +3598,6 @@ impl LabelWorker {
                 // hide-ai-suggestions D-30), and so is each improvement.
                 if outcome.phase == AnalysisPhase::TurnEnd
                     && let Some(judgment) = judgment.as_ref()
-                    && let Some(pane) = self.panes.get(pane_id)
                 {
                     // Each point where the turn lost time is a record of
                     // its own, with its kind (D-54, D-55).
@@ -3327,15 +3622,38 @@ impl LabelWorker {
                             )
                         }))
                         .collect::<Vec<_>>();
-                    if !problems.is_empty() {
+                    if problems.is_empty() {
+                        // Nothing to hand on.
+                    } else if let Conversation::Session(id) = &unit
+                        && let Some(pane) = self.panes.get(id)
+                    {
                         send_suggestion_records(
                             &self.suggestions,
                             &self.target,
-                            pane.agent,
+                            pane.agent.as_str(),
                             record.native_session_id.as_deref(),
                             pane.cwd.as_deref(),
+                            None,
                             problems,
                         );
+                    } else if let Some(number) = thread
+                        && let Some(facts) = self
+                            .threads
+                            .get(&number)
+                            .and_then(|state| state.facts.as_ref())
+                    {
+                        let session = number.to_string();
+                        for (device, place) in &facts.places {
+                            send_suggestion_records(
+                                &self.suggestions,
+                                device,
+                                crate::links::ledger::THREAD_AGENT,
+                                Some(&session),
+                                Some(place),
+                                outcome.offset,
+                                problems.clone(),
+                            );
+                        }
                     }
                 }
                 // The summary belongs to the message at its own offset, so a
@@ -3387,7 +3705,18 @@ impl LabelWorker {
                         "target": self.target, "pane_id": pane_id,
                         "turn": format!("{:016x}", outcome.turn),
                     }));
-                    // A late summary still reaches the header it names.
+                    // A late summary still reaches the header it names, and
+                    // a thread's title and relayed questions their desk.
+                    if let Some(number) = thread {
+                        self.note_thread_label(threads::thread_label(
+                            number,
+                            self.record(&unit).expect("checked above"),
+                            outcome.phase,
+                            outcome.reply,
+                            relayed,
+                            false,
+                        ));
+                    }
                     return goal_changed || turns_changed;
                 }
                 if outcome.phase == AnalysisPhase::TurnEnd
@@ -3450,8 +3779,19 @@ impl LabelWorker {
                     "turn": format!("{:016x}", outcome.turn),
                     "provider": provider.to_string(),
                 }));
-                if let Some(pane) = self.panes.get_mut(pane_id) {
-                    pane.next_analysis_at = None;
+                if let Some(unit) = self.unit_turns(&unit) {
+                    unit.schedule.next_analysis_at = None;
+                }
+                if let Some(number) = thread {
+                    let record = self.record(&unit).expect("checked above");
+                    self.note_thread_label(threads::thread_label(
+                        number,
+                        record,
+                        outcome.phase,
+                        outcome.reply,
+                        relayed,
+                        true,
+                    ));
                 }
                 true
             }
@@ -3459,7 +3799,8 @@ impl LabelWorker {
             Err(AnalysisFailure::Stopped) => false,
             Err(failure) => {
                 if stale_display {
-                    let record = self.records.get_mut(pane_id).expect("checked above");
+                    let record = record_of(&mut self.records, &mut self.thread_records, &unit)
+                        .expect("checked above");
                     record.task_input_cursor =
                         outcome.task_input_cursor.or(record.task_input_cursor);
                     record.analysis_turn_start = Some(outcome.turn);
@@ -3483,7 +3824,7 @@ impl LabelWorker {
                         );
                     }
                     self.log_failure(
-                        pane_id,
+                        &unit,
                         "analysis.discarded_old_turn_failure",
                         &failure.detail(),
                     );
@@ -3492,7 +3833,8 @@ impl LabelWorker {
                 // The turn's own line and end are unknown now: the row shows
                 // its facts and never stops on a guess; the goal stays
                 // (D-33, B20).
-                let record = self.records.get_mut(pane_id).expect("checked above");
+                let record = record_of(&mut self.records, &mut self.thread_records, &unit)
+                    .expect("checked above");
                 let mut cleared = record.end.is_some() || !record.line.is_empty();
                 if cleared {
                     record.end = None;
@@ -3504,14 +3846,14 @@ impl LabelWorker {
                 {
                     self.dirty = true;
                 }
-                let pane = self.panes.get_mut(pane_id).expect("checked above");
+                let turns = self.unit_turns(&unit).expect("checked above");
                 if outcome.phase == AnalysisPhase::TurnEnd
                     && failure.timed_out()
-                    && pane.end_retried != Some(outcome.turn)
+                    && turns.schedule.end_retried != Some(outcome.turn)
                 {
-                    pane.end_retried = Some(outcome.turn);
-                    pane.next_analysis_at = Some(now);
-                    self.log_failure(pane_id, "analysis.retried", &failure.detail());
+                    turns.schedule.end_retried = Some(outcome.turn);
+                    turns.schedule.next_analysis_at = Some(now);
+                    self.log_failure(&unit, "analysis.retried", &failure.detail());
                     return cleared;
                 }
                 // Only a turn the session's own work began is recorded as
@@ -3533,27 +3875,25 @@ impl LabelWorker {
                 }
                 match failure.retry_after() {
                     Some(wait) => {
-                        let record = self.records.get_mut(pane_id).expect("checked above");
+                        let record = record_of(&mut self.records, &mut self.thread_records, &unit)
+                            .expect("checked above");
                         record.provider_waiting = true;
                         cleared |= settle_recovery_notice(record, &self.target, pane_id);
-                        if let Some(pane) = self.panes.get_mut(pane_id) {
-                            pane.next_analysis_at = Some(now + wait);
+                        if let Some(unit) = self.unit_turns(&unit) {
+                            unit.schedule.next_analysis_at = Some(now + wait);
                         }
-                        self.log_failure(
-                            pane_id,
-                            "analysis.provider_unavailable",
-                            &failure.detail(),
-                        );
+                        self.log_failure(&unit, "analysis.provider_unavailable", &failure.detail());
                     }
                     None => {
                         // Park the turn so it is not asked again until the
                         // user takes the next one.
-                        let record = self.records.get_mut(pane_id).expect("checked above");
+                        let record = record_of(&mut self.records, &mut self.thread_records, &unit)
+                            .expect("checked above");
                         record.analysis_turn_start = Some(outcome.turn);
                         record.analysis_turn_end = Some(outcome.turn);
                         cleared |= record.finalize_notice().is_some();
                         self.dirty = true;
-                        self.log_failure(pane_id, "analysis.abandoned", &failure.detail());
+                        self.log_failure(&unit, "analysis.abandoned", &failure.detail());
                     }
                 }
                 cleared
@@ -3573,6 +3913,31 @@ fn settle_recovery_notice(record: &mut PaneRecord, target: &str, pane_id: &str) 
         "target": target, "pane_id": pane_id, "state_change_seq": seq,
     }));
     true
+}
+
+/// A thread's turn end judged the questions of its sessions as
+/// `child-<n>` lines (`relay`): those its reply put to the operator are
+/// relayed (PRD bot-thread-analysis D-12, B8), and none of them is a line of
+/// the thread's own, so the judgment the record keeps and the turn's end are
+/// read without them.
+fn take_relayed(
+    work: Option<&mut context_label::JudgedWork>,
+    relay: &[(String, (String, u64))],
+    answer: &str,
+) -> Vec<(String, u64)> {
+    let Some(work) = work.filter(|_| !relay.is_empty()) else {
+        return Vec::new();
+    };
+    let mut relayed: Vec<(String, u64)> = work
+        .relayed_questions(answer)
+        .filter_map(|id| relay.iter().find(|(child, _)| child == id))
+        .map(|(_, key)| key.clone())
+        .collect();
+    relayed.sort_unstable();
+    relayed.dedup();
+    let ids: Vec<&str> = relay.iter().map(|(id, _)| id.as_str()).collect();
+    work.forget_same_as(&ids);
+    relayed
 }
 
 /// Whether the agent has a `/goal` command: Claude Code and Codex.
@@ -3743,6 +4108,13 @@ fn provider(kind: Option<&str>) -> Option<Agent> {
 enum ReaderJob {
     Read(Box<ReadJob>),
     Write(Box<MetadataWrite>),
+    /// A Hide Bot thread's record after item `after`.
+    Thread {
+        number: u64,
+        generation: u64,
+        after: Option<u64>,
+        from_start: bool,
+    },
 }
 
 struct Reader {
@@ -3787,6 +4159,33 @@ impl Reader {
                 while let Ok(job) = receiver.recv() {
                     let job = match job {
                         ReaderJob::Read(job) => *job,
+                        ReaderJob::Thread {
+                            number,
+                            generation,
+                            after,
+                            from_start,
+                        } => {
+                            let result =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    source.read_thread(number, after)
+                                }))
+                                .unwrap_or_else(|_| {
+                                    Err(ReadFailure::Refused("reader_panicked".to_owned()))
+                                });
+                            if results
+                                .send(WorkerResult::ThreadRead {
+                                    number,
+                                    generation,
+                                    from_start,
+                                    result: Box::new(result),
+                                })
+                                .is_err()
+                            {
+                                return;
+                            }
+                            wake();
+                            continue;
+                        }
                         ReaderJob::Write(write) => {
                             let result =
                                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -3972,6 +4371,11 @@ impl Reader {
     fn submit(&self, job: ReadJob) {
         if let Some(jobs) = self.jobs.as_ref() {
             let _ = jobs.send(ReaderJob::Read(Box::new(job)));
+        }
+    }
+    fn submit_thread(&self, job: ReaderJob) {
+        if let Some(jobs) = self.jobs.as_ref() {
+            let _ = jobs.send(job);
         }
     }
     fn write(&self, write: MetadataWrite) {

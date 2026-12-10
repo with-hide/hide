@@ -714,7 +714,7 @@ export type PhoneBot = {
 };
 
 /** A thread's row in its bot's room (the desktop's `DeskThreadRow`, its first post cut to its title and its files to their count). */
-export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last_at_unix_ms" | "last_reply_at_unix_ms" | "agent" | "title" | "files" | "replies" | "sessions" | "state" | "wait" | "unread" | "mark" | "mark_read" | "blocked" | "rev"> &
+export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last_at_unix_ms" | "last_reply_at_unix_ms" | "agent" | "title" | "working_line" | "files" | "replies" | "sessions" | "state" | "wait" | "unread" | "mark" | "mark_read" | "blocked" | "rev"> &
   /** The work its agent runs in the background, the desktop row's counts and names, which the tray's 도는 중 lists; absent while none and from a Mac that predates it. */
   Pick<DeskThreadRow, "subagents" | "subagent_rows" | "background" | "background_rows"> & {
   bot: string;
@@ -722,6 +722,11 @@ export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last
   automation?: string;
   /** The outside connection that posted it, by its name then (PRD external-connections B11); absent for the operator's and an automation's post. */
   connection?: string;
+  /**
+   * Its first post's first line, the title it had before Hide AI named it, which the room's list shows as the post while
+   * `title` is Hide AI's (PRD bot-thread-analysis B5, B22); absent from a Mac before it, whose title is that line.
+   */
+  text?: string;
   /** The last reply's line: Hide AI's one line, else its first line of words, else the letter it handed. */
   line: { kind: "text"; text: string } | { kind: "handed"; name: string; line: string } | null;
   /** What the sessions it started made (`DeskThreadMade`, mission-135), absent while they made nothing and from a computer before it. */

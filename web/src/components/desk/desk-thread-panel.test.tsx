@@ -182,3 +182,28 @@ it("leaves a diagnostic for the chord on a thread with no project, which draws n
     useShellStore.setState(saved, true);
   }
 });
+
+// PRD bot-thread-analysis B1, B2: the head names the thread by Hide AI's title, and its first post shows on the
+// title's hover, its start and `…` when the row holds only part of it.
+it("shows the first post on the title's hover, the title on the head", async () => {
+  vi.useFakeTimers();
+  try {
+    const host = await head({ title: "봇 스레드 대화분석", post: "세션처럼 봇 스레드에도 같은 분석을 붙여 줘\n목차는 빼고…" });
+    const title = host.querySelector<HTMLElement>("[data-desk-thread-title]")!;
+    expect(title.textContent).toBe("#11 봇 스레드 대화분석");
+    await act(async () => { title.dispatchEvent(new MouseEvent("pointermove", { bubbles: true })); vi.advanceTimersByTime(1_000); });
+    const hint = document.querySelector<HTMLElement>("[data-thread-post-hint]")!;
+    expect(hint.textContent).toBe("First post세션처럼 봇 스레드에도 같은 분석을 붙여 줘\n목차는 빼고…");
+  } finally { vi.useRealTimers(); }
+});
+
+it("keeps the title's own hint while the row holds no words of its post", async () => {
+  vi.useFakeTimers();
+  try {
+    const host = await head({ title: "봇 스레드 대화분석", post: null });
+    const title = host.querySelector<HTMLElement>("[data-desk-thread-title]")!;
+    await act(async () => { title.dispatchEvent(new MouseEvent("pointermove", { bubbles: true })); vi.advanceTimersByTime(1_000); });
+    expect(document.querySelector("[data-thread-post-hint]")).toBeNull();
+    expect(document.querySelector("[role=tooltip]")?.textContent).toBe("#11 봇 스레드 대화분석");
+  } finally { vi.useRealTimers(); }
+});

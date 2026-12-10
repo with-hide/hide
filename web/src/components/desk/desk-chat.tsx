@@ -3,7 +3,7 @@ import { createContext, Fragment, memo, useCallback, useContext, useEffect, useM
 import { sameData, useSteady } from "../../steady";
 import { BotFace, HideBotFace, type DeskBotFaceOf } from "../bot-mark";
 import { AuthorFace, AuthorName, authorKey, type PostAuthor } from "./post-author";
-import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine, DeskCompaction } from "../../desk";
+import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, ThreadTurnLine, DeskQueuedMessage, DeskSessionRef, DeskTurnLine, DeskCompaction } from "../../desk";
 import { answeredLine, approvalButtons, chipMention, deskSessionEnd, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses, textMentions, unquotedMentions } from "../../desk";
 import { sentAttachment, type SentAttachment } from "../../deskComposer";
 import { splitQuote, type SentQuote } from "../../deskQuote";
@@ -864,7 +864,7 @@ type RowContext = {
   open: ReadonlySet<string>;
   onToggle: (key: string) => void;
   items: DeskRowItems;
-  working: { phase: WorkingPhase; since: number | null; place?: number } | null;
+  working: ThreadTurnLine | null;
   actions: DeskChatActions;
   /** A kept reply's post by its turn's key (`r<id>`), with the menu its words carry; none in a conversation with no post menu. */
   post: (key: string) => { post: QuotedPost; actions: DeskPostMenu } | undefined;
@@ -926,7 +926,7 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
     case "foot":
       return context.working ? (
         <div className="flex min-w-0 flex-col" data-desk-item="working">
-          <WorkingLine phase={context.working.phase} since={context.working.since} place={context.working.place} owl={false} />
+          <WorkingLine phase={context.working.phase} since={context.working.since} place={context.working.place} line={context.working.line} owl={false} />
           {row.live ? <LiveToolLine line={row.live} /> : null}
         </div>
       ) : null;
@@ -967,7 +967,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   /** The answer being written, after the last item. */
   live?: DeskLiveAnswer | null;
   /** The turn under way, which the working line says (feedback 1 c3): what it does now and when it started; none once it ends or while it waits on the operator. */
-  working?: { phase: WorkingPhase; since: number | null; place?: number } | null;
+  working?: ThreadTurnLine | null;
   /** A find's hit the conversation holds: kept lit while the find shows it, each step bringing it to the middle. */
   found?: DeskFound | null;
   /**

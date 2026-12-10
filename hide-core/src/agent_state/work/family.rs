@@ -730,6 +730,7 @@ mod tests {
                     ended_at_unix_ms: Some(1),
                     open_missed: 0,
                     subtree_open_missed: 0,
+                    thread: None,
                     missed: Vec::new(),
                     asks: Vec::new(),
                     last_line: None,

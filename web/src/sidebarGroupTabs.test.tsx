@@ -75,7 +75,7 @@ it("draws a bot's group under the operator's own tabs with no ungrouped header, 
   const checkout: Checkout = { id: "checkout", workspace_id: "project", path: "/fixture", label: "Fixture", branch: null, purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, active_tab_id: "mine", strip: [], next_tab_label: "3", tabs: [tab("mine", 1, "내 탭"), tab("thread-12", 2, null)], agent_scope: emptyScope(), agent_groups: { selected: null, drafts: [], groups: [{ id: null, name: null, tabs: ["mine"] }, botGroup] } };
   const workspace: Workspace = { id: "project", label: "Fixture", path: "/fixture", device_id: "local", registered: true, temporary: false, pinned: false, is_git: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] };
   const bot = { id: "b1", name: "리뷰 봇", default: false, look: null, photo: null } as unknown as DeskBot;
-  const thread = { number: 12, bot: "b1", title: "1.3.3 릴리스 점검", mark: "turn", mark_read: false } as unknown as DeskThreadRow;
+  const thread = { number: 12, bot: "b1", title: "1.3.3 릴리스 점검", text: "1.3.3 나가기 전에 서명이랑 공증 다 봐 줘", text_cut: true, mark: "turn", mark_read: false } as unknown as DeskThreadRow;
   const shell = useShellStore.getState(), ui = useUiStore.getState(), folds = useGroupFolds.getState();
   const actions = createActions(() => true);
   const container = document.createElement("div"); document.body.append(container); const root = createRoot(container);
@@ -98,6 +98,12 @@ it("draws a bot's group under the operator's own tabs with no ungrouped header, 
     expect(line.textContent).toContain("#12");
     expect(line.textContent).toContain("1.3.3 릴리스 점검");
     expect(line.querySelector('[data-sidebar-thread-mark="turn"]')).not.toBeNull();
+    // Its title is Hide AI's, and its first post shows on the line's hover, cut with `…` (PRD bot-thread-analysis B1, B2).
+    vi.useFakeTimers();
+    try {
+      await act(async () => { line.querySelector("[data-sidebar-tab]")!.dispatchEvent(new MouseEvent("pointermove", { bubbles: true })); vi.advanceTimersByTime(1_000); });
+      expect(document.querySelector("[data-thread-post-hint]")?.textContent).toBe("First post1.3.3 나가기 전에 서명이랑 공증 다 봐 줘…");
+    } finally { vi.useRealTimers(); }
     // At rest the head wears no ring: it says a state the thread has, never that it has none (final.html ⑤).
     await act(async () => useShellStore.setState({ deskThreads: { rows: [{ ...thread, mark: "quiet" }], live_rows: [] } as unknown as DeskThreadsSection }));
     expect(group.querySelector('[data-sidebar-thread-tab="12"] [data-sidebar-thread-mark]')).toBeNull();

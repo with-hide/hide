@@ -437,6 +437,32 @@ it("draws a room with the desktop's list: one dot per thread, the core's mark le
   }
 });
 
+// PRD bot-thread-analysis B1, B5, B6, B22: the phone names a thread by Hide AI's title in its head, keeps the post's own
+// words in the room's list, and says Hide AI's turn line on the reply bar and at the conversation's foot while it works.
+it("keeps the post in the room, the AI title in the head, and Hide AI's turn line while the bot answers", async () => {
+  const { q, serve, click, answer, unmount } = await connect();
+  try {
+    const working = row(12, { title: "서명 키 점검", text: "Check the 1.3.1 signing and the notarization", state: "thinking", mark: "going", replies: 0, working_line: "서명 키 비교하는 중" });
+    await serve({ ...BOTS, rows: [working], asks: [] });
+    await click('[data-phone-tab="agents"]');
+    await click('[data-phone-bot="deploy"] button');
+    const thread = () => q('[data-desk-thread-row="12"]')!;
+    expect(thread().querySelector("[data-desk-thread-text]")?.textContent).toContain("and the notarization");
+    expect(thread().querySelector("[data-desk-thread-bar] [data-working-line]")?.textContent).toBe("서명 키 비교하는 중");
+    await click('[data-desk-thread-open="12"]');
+    await answer({ ok: true, value: { ...page(), row: working, items: [] } satisfies PhoneThreadPage });
+    expect(q("[data-desk-thread-title]")?.textContent).toBe("#12 서명 키 점검");
+    expect(q('[data-desk-item="working"] [data-working-line]')?.textContent).toBe("서명 키 비교하는 중");
+    // A Mac before the post rode the row sends its first line as the title, which the room shows as the post.
+    // Back goes to the room it was opened from.
+    await click('[data-desk-thread-close="back"]');
+    await serve({ ...BOTS, rows: [row(12, { title: "Check the 1.3.1 signing", rev: 4 })], asks: [] });
+    expect(thread().querySelector("[data-desk-thread-text]")?.textContent).toContain("Check the 1.3.1 signing");
+  } finally {
+    await unmount();
+  }
+});
+
 it("draws a thread's question as one line of 내 차례 that opens the thread at its card, and answers it by a choice", async () => {
   const { q, serve, click, calls, answer, unmount } = await connect();
   try {
@@ -756,6 +782,27 @@ const MADE_MISSION: PhoneMission = {
   landing_order: [], created_at_unix_ms: NOW - 60_000, started_at_unix_ms: NOW - 60_000, closed_at_unix_ms: null, stale: false,
   conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: null }, nodes: [],
 };
+
+// child-working-10 (operator 2026-12-10): a room's reply bar ends in the PR mark of what the thread's sessions made, as its
+// head draws it, those the phone's PR list holds, and a press opens that pull request's page.
+it("ends a room's reply bar in the PR mark of its sessions' pull requests the phone holds, which opens its page", async () => {
+  const { q, serve, click, store, unmount } = await connect();
+  try {
+    await serve({ type: "prs", projects: [project()], items: [pr(3733)], feedback: null });
+    const made = { pulls: [madePull(pr(3733).url, 3733, "Fix login"), madePull("https://github.com/o/r/pull/9", 9, "Not listed")] };
+    await serve({ ...BOTS, rows: [row(11), row(12, { made })] } as ServerFrame);
+    await click('[data-phone-tab="agents"]');
+    await click('[data-phone-bot="deploy"] button');
+    expect(q('[data-desk-thread-pr="11"]')).toBeNull();
+    const mark = q('[data-desk-thread-pr="12"] [data-agent-pr]')!;
+    expect(mark.textContent).toContain("3733");
+    expect(mark.textContent).not.toContain("9");
+    await click('[data-desk-thread-pr="12"] [data-agent-pr]');
+    expect(store.usePhone.getState()).toMatchObject({ prOpen: pr(3733).key });
+  } finally {
+    await unmount();
+  }
+});
 
 // mission-135: a thread's head draws what its sessions made as the core decided it on its row (`made`): `뷰 N` opens the
 // thread's 볼 것, read and opened by the thread alone, and a mission and a pull request the phone holds, in the desktop's chip

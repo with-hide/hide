@@ -413,6 +413,8 @@
   --size-chip-track: 64px;
   --size-chip-track-h: 5px;
   --size-chip-edge-bar: 2px;
+  --size-child-progress: 34px;
+  --size-child-progress-h: 3px;
   --size-mission-card-min: 168px;
   --size-mission-document-thumb: 96px;
   --size-mission-card-max: 280px;

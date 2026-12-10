@@ -53,6 +53,7 @@ fn summaries(asks: Vec<MissedWork>) -> std::collections::BTreeMap<String, Projec
         ended_at_unix_ms: None,
         open_missed: 0,
         subtree_open_missed: 0,
+        thread: None,
         missed: Vec::new(),
         asks,
         last_line: None,
