@@ -2015,7 +2015,7 @@ impl Runtime {
     /// or one closed for Reopen closed, whose letters the store's next pass
     /// ends with no recipient (`Runtime::delivery_closed`). Never another
     /// agent in the same pane.
-    fn delivery_target(&self, target: &Target, asleep: bool) -> Option<Observation> {
+    pub(super) fn delivery_target(&self, target: &Target, asleep: bool) -> Option<Observation> {
         let record = match target {
             Target::Observed(observation) => return Some((**observation).clone()),
             Target::Spawn | Target::Core(_) => return None,
@@ -2935,6 +2935,7 @@ impl Runtime {
                     == Actor::hide(super::unreadable_letters::DELIVERY_ROLE, self.node.as_str())
                 || *actor == Actor::hide(super::blocked_children::BLOCKED_ROLE, self.node.as_str())
                 || *actor == Actor::hide(super::heal_letters::HEAL_ROLE, self.node.as_str())
+                || *actor == Actor::hide(super::mission_net::SAFETY_NET_ROLE, self.node.as_str())
                 || (*actor == Actor::hide(crate::delivery::HIDE_DESK_ROLE, self.node.as_str())
                     && self.desk_installed())
                 || (actor.desk_thread_number().is_some_and(|thread| {

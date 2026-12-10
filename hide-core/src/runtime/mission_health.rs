@@ -70,15 +70,21 @@ impl PartialEq for HealthMadeFrom {
     }
 }
 
-/// What the operator chose for a raised node (`mission_attention`).
+/// What the operator chose for a raised node, or on the safety net's card
+/// (`mission_attention`, mission-144 D4).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct MissionAttentionPayload {
     pub(super) mission: String,
+    /// The node the choice is about; none for `hand_back`, which is about
+    /// the safety net's card as a whole.
+    #[serde(default)]
     pub(super) node: String,
     pub(super) action: OperatorAction,
-    /// The raise the choice was made on (its `since`); every choice but
-    /// `resume` names one.
+    /// What the choice was made on: a raise's `since`, a held row's
+    /// (`HeldNodeView::since_unix_ms`), or for `hand_back` the card's
+    /// (`SafetyNetView::since_unix_ms`). Every choice but `resume` from a
+    /// node's own panel names one.
     #[serde(default)]
     pub(super) since_unix_ms: Option<u64>,
 }
@@ -194,6 +200,7 @@ pub(super) fn raise_for(
                 opened_seq: None,
                 round: None,
                 owed: Vec::new(),
+                handed_back: None,
             },
         );
     }
@@ -295,6 +302,7 @@ pub(super) fn ensure_raise_cells(mission: &mut Mission) -> bool {
                 opened_seq: None,
                 round: None,
                 owed: Vec::new(),
+                handed_back: None,
             },
         );
     }
@@ -425,6 +433,7 @@ fn tell_warnings(mission: &mut Mission, now: u64) -> bool {
                 opened_seq: None,
                 round: None,
                 owed: Vec::new(),
+                handed_back: None,
             };
             // A full queue refuses the rest too; it is logged once a pass.
             if super::missions::push_wake(mission, wake).is_none() {
@@ -775,6 +784,9 @@ impl Runtime {
         // A review's failure or a push moves a node's warnings now; the
         // quiet that only time makes is the minute decision's.
         changed |= self.warn_missions(now);
+        // A net that stands now tells its Conductor's parent, and one whose
+        // nodes are settled ends its episode.
+        changed |= self.drive_safety_net_parents(now);
         // A node this evaluation finished is looked at in the same pass.
         self.drive_mission_cleanup(true);
         changed | rest_moved
@@ -1595,6 +1607,7 @@ impl Runtime {
                 opened_seq: None,
                 round: None,
                 owed: Vec::new(),
+                handed_back: None,
             },
         );
         if pushed.is_none() {
@@ -1779,6 +1792,7 @@ impl Runtime {
                         opened_seq: None,
                         round: None,
                         owed: Vec::new(),
+                        handed_back: None,
                     },
                 );
                 vec![MissionEvent::new(now, EventKind::HideClosed)]
@@ -1880,9 +1894,10 @@ impl Runtime {
         if !mission.status.open() || !self.conductor_present(&mission.conductor.actor) {
             return refused("mission_not_conducted");
         }
+        let ledger = self.delivery_state().ok();
         if self
-            .mission_safety_net(mission, now)
-            .is_none_or(|net| !net.conductor_present)
+            .operator_safety_net(mission, ledger.as_deref(), now)
+            .is_none_or(|(net, _)| !net.conductor_present)
         {
             return refused("mission_handover_not_due");
         }
@@ -1959,6 +1974,9 @@ impl Runtime {
         payload: &MissionAttentionPayload,
         now: u64,
     ) -> Result<bool, String> {
+        if payload.action == OperatorAction::HandBack {
+            return self.mission_hand_back(payload, now);
+        }
         let decision = operator_decision(self.interface_language());
         let mission = self
             .missions
@@ -1976,15 +1994,40 @@ impl Runtime {
         let attention = node.attention.clone();
         // A choice made on a raise that has since gone, or been replaced,
         // is refused rather than applied to a node that no longer waits.
-        // The screen names a raise by when it reached whom it waits on.
+        // The screen names a raise by when it reached whom it waits on, and
+        // a row of the safety net's card by when that row's cell began,
+        // while the card stands for the operator with the node on it.
         let names_it = |attention: &crate::missions::Attention| {
             payload.since_unix_ms == Some(attention.since_unix_ms)
         };
-        if payload.action != OperatorAction::Resume && !attention.as_ref().is_some_and(names_it) {
+        let ledger = self.delivery_state().ok();
+        let held = crate::mission_health::held_of(mission, node)
+            .filter(|(_, since, _)| payload.since_unix_ms == Some(*since))
+            .filter(|_| {
+                self.operator_safety_net(mission, ledger.as_deref(), now)
+                    .is_some_and(|(net, _)| net.nodes.contains(&at))
+            });
+        let conductor = self.conductor_present(&mission.conductor.actor);
+        if let Some((reason, ..)) = held
+            && !attention.as_ref().is_some_and(names_it)
+        {
+            // Only what the card's row offers.
+            if !super::mission_net::held_choices(reason, conductor).contains(&payload.action) {
+                return Err("mission_attention_choice_refused".into());
+            }
+        } else if (payload.action != OperatorAction::Resume || payload.since_unix_ms.is_some())
+            && !attention.as_ref().is_some_and(names_it)
+        {
             return Err("mission_attention_moved".into());
         }
+        // The cell the card's row lifts, on a node no raise holds.
+        let cell = match held {
+            Some((crate::mission_health::HeldReason::Cell(cell), ..)) if attention.is_none() => {
+                Some(cell)
+            }
+            _ => None,
+        };
         // Only a choice the raise offers now: the screen draws the same list.
-        let conductor = self.conductor_present(&mission.conductor.actor);
         if payload.action != OperatorAction::Resume
             && attention.as_ref().is_some_and(|attention| {
                 !attention
@@ -1997,6 +2040,8 @@ impl Runtime {
         }
         let mut events = Vec::new();
         let mut next = node.state.clone();
+        // The warning a lifted cell stood on, whose cell goes with it.
+        let mut lifted = None;
         // The nodes whose gate the choice goes past, passed through the
         // gate's own entry once the nodes are in the book.
         let mut gated = Vec::new();
@@ -2045,6 +2090,27 @@ impl Runtime {
                     next.finished_at_unix_ms = Some(now);
                 }
             }
+            OperatorAction::Resume if cell.is_some() => {
+                // 다시 진행 on a held cell lifts it, the node going on as it
+                // is (mission-144 D4): a stopped worker's warning goes, so
+                // its stop is timed again from the next judgment; a review
+                // round limit's warning goes with a fresh round budget, so
+                // the next check opens a round.
+                let limit = crate::mission_health::review_limit(mission);
+                let kind = match cell {
+                    Some(crate::mission_health::CellReason::WarningReviewFails) => {
+                        for line in &mut next.criteria {
+                            if line.budget_spent(limit) {
+                                line.fresh_budget();
+                            }
+                        }
+                        crate::missions::WarningKind::ReviewFails
+                    }
+                    _ => crate::missions::WarningKind::Stopped,
+                };
+                next.warnings.retain(|warning| warning.kind != kind);
+                lifted = Some(kind);
+            }
             OperatorAction::Resume => {
                 // The operator setting to work a node not at work goes past
                 // its start gate as their own word, as done goes past an end
@@ -2073,6 +2139,7 @@ impl Runtime {
                 }
             }
             OperatorAction::Leave => {}
+            OperatorAction::HandBack => return Err("mission_attention_choice_refused".into()),
         }
         if payload.action != OperatorAction::Done {
             let mut event = MissionEvent::new(now, EventKind::Resolved).node(&next.key);
@@ -2112,8 +2179,15 @@ impl Runtime {
         }
         mission.updated_at_unix_ms = now;
         prune_attention_wakes(mission);
+        if let Some(kind) = lifted {
+            mission.wakes.retain(|wake| {
+                wake.node != payload.node
+                    || wake.event != WakeEvent::Warning
+                    || wake.warning != Some(kind)
+            });
+        }
         // The Conductor is told what the operator settled (B17).
-        if attention.is_some() || reopen {
+        if attention.is_some() || reopen || cell.is_some() {
             mission.wake_seq += 1;
             super::missions::push_wake(
                 mission,
@@ -2136,10 +2210,17 @@ impl Runtime {
                     opened_seq: None,
                     round: None,
                     owed: Vec::new(),
+                    handed_back: None,
                 },
             );
         }
         self.record_mission_events(&payload.mission, events);
+        if lifted == Some(crate::missions::WarningKind::Stopped) {
+            // The worker's stop is timed again from the next judgment.
+            self.missions
+                .stop_clock
+                .retain(|(id, at, _), _| *id != payload.mission || *at != payload.node);
+        }
         // A gate gone past is the operator's answer from the card, passed
         // through the one entry every gate answer takes (PRD
         // mission-human-gate D-21), which records it and tells the Conductor.

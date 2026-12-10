@@ -2139,6 +2139,7 @@ fn a_ci_result_refused_by_a_full_queue_is_told_once_there_is_room() {
             opened_seq: None,
             round: None,
             owed: Vec::new(),
+            handed_back: None,
         })
         .collect();
     let failed = checked(7, "b2", PullRequestChecks::Failed, &["verify"]);
@@ -9520,6 +9521,7 @@ fn a_full_wake_queue_keeps_what_waits() {
         opened_seq: None,
         round: None,
         owed: Vec::new(),
+        handed_back: None,
     };
     assert!(crate::runtime::missions::push_wake(mission, worker).is_some());
 }
@@ -10782,6 +10784,7 @@ fn a_warning_raised_while_the_letters_are_full_is_told_once_there_is_room() {
             opened_seq: None,
             round: None,
             owed: Vec::new(),
+            handed_back: None,
         })
         .collect();
     runtime.warn_missions(worked + 90 * minute);
@@ -19251,6 +19254,7 @@ fn a_stall_letter_asks_for_a_move_and_a_failed_review_promises_no_stall() {
                 opened_seq: None,
                 round: None,
                 owed: Vec::new(),
+                handed_back: None,
             },
         )
     };
@@ -19915,6 +19919,7 @@ fn warn_stopped(runtime: &mut Runtime, node: &str, since: u64, cell_since: Optio
         opened_seq: None,
         round: None,
         owed: Vec::new(),
+        handed_back: None,
     };
     crate::runtime::missions::push_wake(mission, wake).unwrap();
     runtime.save_missions();
@@ -23658,4 +23663,441 @@ fn a_scope_pr_node_waiting_on_a_required_approval_is_not_done_but_told_ready() {
             ),
         "{ready:?}"
     );
+}
+
+/// Who first hears of a mission's safety net (mission-144 D1): the seat that
+/// started the Conductor, as the coordination ledger records it.
+#[derive(Clone, Copy, Debug)]
+enum Starter {
+    /// The operator started it in a pane: no parent, no origin.
+    Operator,
+    /// A pane agent spawned it with `--parent`.
+    Parent,
+    /// A pane agent started it with `--beside`: no parent, the agent its
+    /// origin.
+    Beside,
+    /// A Hide Bot thread handed it off: no parent, the thread its origin.
+    Thread,
+    /// Its parent's registration ended with no agent after it.
+    Ended,
+}
+
+const NET_MINUTE: u64 = 60_000;
+
+/// A registration of `actor` under `id`.
+fn net_registration(id: &str, actor: &Actor) -> crate::coordination::AgentRecord {
+    crate::coordination::AgentRecord {
+        id: id.into(),
+        name: Some(actor.name.clone()),
+        machine: crate::node::TEST_NODE.into(),
+        host_scope: crate::node::TEST_NODE.into(),
+        native_machine: crate::node::TEST_NODE.into(),
+        session: id.into(),
+        instance: "i".into(),
+        terminal_id: None,
+        pane: actor.pane_id.clone(),
+        parent: None,
+        origin: None,
+        project: None,
+        actor: actor.clone(),
+        ended: false,
+        forked: false,
+        successor: None,
+        end: None,
+        said_at: None,
+        child_turn: None,
+    }
+}
+
+/// mission-1 running, its Conductor at rest since 40 minutes ago with the
+/// node `cause` raised as long, and the Conductor's registration started by
+/// `starter`; the seat's registration id when it has one.
+fn net_standing(runtime: &mut Runtime, starter: Starter) -> Option<String> {
+    use crate::missions::AttentionReason;
+    runtime.snapshot.navigator.agents = vec![conductor_row()];
+    running(runtime);
+    let now = crate::runtime::unix_milliseconds();
+    let then = now - 40 * NET_MINUTE;
+    runtime.drive_mission_health(then);
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    assert!(
+        !crate::runtime::mission_health::raise(
+            mission,
+            "cause",
+            AttentionReason::PrClosed,
+            None,
+            then
+        )
+        .is_empty()
+    );
+    runtime.save_missions();
+    let mut conductor = net_registration(
+        "agent-1",
+        &runtime
+            .missions
+            .book
+            .get("mission-1")
+            .unwrap()
+            .conductor
+            .actor,
+    );
+    let recipient = runtime.delivery_observations["recipient"].actor.clone();
+    let mut agents = Vec::new();
+    let seat = match starter {
+        Starter::Operator => None,
+        Starter::Parent | Starter::Beside | Starter::Ended => {
+            let mut parent = net_registration("agent-2", &recipient);
+            parent.ended = matches!(starter, Starter::Ended);
+            agents.push(parent);
+            Some("agent-2".to_owned())
+        }
+        Starter::Thread => {
+            runtime.start_test_desk();
+            let thread = runtime.test_new_thread();
+            agents.push(net_registration(
+                "agent-3",
+                &Actor::desk_thread(thread, crate::node::TEST_NODE),
+            ));
+            Some("agent-3".to_owned())
+        }
+    };
+    match starter {
+        Starter::Parent | Starter::Ended => conductor.parent = seat.clone(),
+        Starter::Beside | Starter::Thread => conductor.origin = seat.clone(),
+        Starter::Operator => {}
+    }
+    agents.insert(0, conductor);
+    let ledger = crate::delivery::ledger::Ledger {
+        version: 1,
+        next_id: 4,
+        agents,
+        ..Default::default()
+    };
+    runtime.hide_started = crate::coordination::started::hide_started(&ledger);
+    runtime.delivery_ledger = Ok(Arc::new(ledger));
+    seat.filter(|_| !matches!(starter, Starter::Ended))
+}
+
+fn net_view(runtime: &Runtime) -> Option<crate::runtime::missions::SafetyNetView> {
+    runtime.mission_view_of("mission-1").unwrap().safety_net
+}
+
+fn net_asks(runtime: &Runtime) -> bool {
+    runtime
+        .mission_view_of("mission-1")
+        .unwrap()
+        .asks
+        .iter()
+        .any(|ask| ask.kind == crate::runtime::mission_asks::MissionAskKind::SafetyNet)
+}
+
+fn net_parent(runtime: &Runtime) -> Option<crate::missions::NetParent> {
+    runtime
+        .missions
+        .book
+        .get("mission-1")
+        .unwrap()
+        .net_parent
+        .clone()
+}
+
+/// Moves the parent's notice `minutes` back.
+fn told_minutes_ago(runtime: &mut Runtime, minutes: u64) {
+    let now = crate::runtime::unix_milliseconds();
+    runtime
+        .missions
+        .book
+        .get_mut("mission-1")
+        .unwrap()
+        .net_parent
+        .as_mut()
+        .unwrap()
+        .told_at_unix_ms = now - minutes * NET_MINUTE;
+}
+
+/// mission-144 D1, D2, D3: once the net stands, a Conductor's `--parent`
+/// agent, the pane agent that started it `--beside`, and the Hide Bot
+/// thread that handed it off each get one notice and the operator no card;
+/// the operator's card stands once the net still stands 20 minutes after
+/// that notice, naming the parent told first, and the parent is not told
+/// again in the episode.
+#[test]
+fn a_conductors_parent_hears_of_its_safety_net_first_and_the_operator_twenty_minutes_later() {
+    for starter in [Starter::Parent, Starter::Beside, Starter::Thread] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        let seat = net_standing(&mut runtime, starter).unwrap();
+        let now = crate::runtime::unix_milliseconds();
+        assert_eq!(net_view(&runtime), None, "{starter:?}: the parent's turn");
+        assert!(!net_asks(&runtime), "{starter:?}");
+        assert!(runtime.drive_safety_net_parents(now), "{starter:?}");
+        let told = net_parent(&runtime).expect("the parent is told");
+        assert_eq!(
+            (told.agent_id.as_str(), told.told_at_unix_ms, &told.letter),
+            (seat.as_str(), now, &crate::missions::NetLetter::Owed),
+            "{starter:?}"
+        );
+        assert_eq!(told.thread.is_some(), matches!(starter, Starter::Thread));
+        assert!(
+            !runtime.drive_safety_net_parents(now + NET_MINUTE),
+            "{starter:?}: told once"
+        );
+        assert!(runtime.settle_net_letter("mission-1", now, Ok("letter-9".into())));
+        assert_eq!(net_view(&runtime), None, "{starter:?}: 0 minutes after");
+        told_minutes_ago(&mut runtime, 19);
+        assert_eq!(net_view(&runtime), None, "{starter:?}: 19 minutes after");
+        told_minutes_ago(&mut runtime, 21);
+        let card = net_view(&runtime).expect("the operator's card");
+        let parent = card.parent_told.expect("the parent told first");
+        assert_eq!(parent.agent_id, seat, "{starter:?}");
+        assert_eq!(card.choices, [OperatorAction::HandBack]);
+        assert!(net_asks(&runtime), "{starter:?}");
+        let told = net_parent(&runtime).unwrap().told_at_unix_ms;
+        assert!(!runtime.drive_safety_net_parents(now));
+        assert_eq!(net_parent(&runtime).unwrap().told_at_unix_ms, told);
+    }
+}
+
+/// mission-144 D1: a Conductor the operator started, one whose parent
+/// ended, and one whose parent's letter was refused reach the operator at
+/// 20 minutes as before, with no parent named.
+#[test]
+fn a_conductor_with_no_parent_or_an_unreachable_one_reaches_the_operator_at_twenty_minutes() {
+    for starter in [Starter::Operator, Starter::Ended] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        assert_eq!(net_standing(&mut runtime, starter), None);
+        let now = crate::runtime::unix_milliseconds();
+        let card = net_view(&runtime).expect("the operator's card at once");
+        assert_eq!(card.parent_told, None, "{starter:?}");
+        assert!(net_asks(&runtime));
+        assert!(!runtime.drive_safety_net_parents(now), "{starter:?}");
+        assert_eq!(net_parent(&runtime), None, "{starter:?}");
+    }
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    net_standing(&mut runtime, Starter::Parent);
+    let now = crate::runtime::unix_milliseconds();
+    runtime.drive_safety_net_parents(now);
+    assert_eq!(net_view(&runtime), None);
+    runtime.settle_net_letter("mission-1", now, Err("target_unavailable".into()));
+    let card = net_view(&runtime).expect("a refused letter asks the operator at once");
+    assert_eq!(card.parent_told, None);
+}
+
+/// mission-144 D2, D4: the operator's hand-back keeps every raise, tells the
+/// Conductor in one cell of its own episode which nodes and which parent
+/// was told first, and starts the net's 20 minutes again, so the card
+/// leaves at once; a stale press is refused; after the Conductor rests 20
+/// minutes more the card is the operator's again, the parent not told twice.
+#[test]
+fn a_hand_back_keeps_the_raises_and_the_card_comes_back_after_another_rest() {
+    use crate::runtime::mission_health::MissionAttentionPayload;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    net_standing(&mut runtime, Starter::Parent);
+    let now = crate::runtime::unix_milliseconds();
+    runtime.drive_safety_net_parents(now);
+    runtime.settle_net_letter("mission-1", now, Ok("letter-9".into()));
+    told_minutes_ago(&mut runtime, 21);
+    let card = net_view(&runtime).unwrap();
+    let back = |since| MissionAttentionPayload {
+        mission: "mission-1".into(),
+        node: String::new(),
+        action: OperatorAction::HandBack,
+        since_unix_ms: Some(since),
+    };
+    assert_eq!(
+        runtime
+            .mission_attention_act(&back(card.since_unix_ms - 1), now)
+            .unwrap_err(),
+        "mission_attention_moved"
+    );
+    let seq = runtime.missions.book.get("mission-1").unwrap().wake_seq;
+    assert!(
+        runtime
+            .mission_attention_act(&back(card.since_unix_ms), now)
+            .unwrap()
+    );
+    let mission = runtime.missions.book.get("mission-1").unwrap();
+    assert!(
+        mission.node("cause").unwrap().attention.is_some(),
+        "every raise stands"
+    );
+    let wake = mission
+        .wakes
+        .iter()
+        .find(|wake| wake.action == Some(OperatorAction::HandBack))
+        .expect("the Conductor is told");
+    assert_eq!(wake.seq, seq + 1);
+    assert_eq!(wake.opened_seq, Some(wake.seq), "its own episode rings");
+    let handed = wake.handed_back.clone().unwrap();
+    assert_eq!(handed.nodes, ["cause"]);
+    assert_eq!(handed.parent.as_deref(), Some("recipient"));
+    let words = crate::runtime::missions::wake_words(mission, wake, runtime.mission_unit(mission));
+    assert!(words.contains("node cause") && words.contains("recipient was told first"));
+    assert_eq!(net_view(&runtime), None, "the card leaves at once");
+    assert_eq!(
+        runtime
+            .mission_attention_act(&back(card.since_unix_ms), now)
+            .unwrap_err(),
+        "mission_attention_moved",
+        "a second press on the card that left"
+    );
+    // The Conductor rests 21 minutes with the raise still standing.
+    let rested = now - 21 * NET_MINUTE;
+    runtime
+        .missions
+        .conductor_seen
+        .insert("mission-1".into(), rested);
+    runtime
+        .missions
+        .conductor_rest_seen
+        .insert("mission-1".into(), rested);
+    let card = net_view(&runtime).expect("the operator's again");
+    assert_eq!(card.since_unix_ms, rested);
+    assert!(card.parent_told.is_some());
+    assert!(!runtime.drive_safety_net_parents(now), "told once");
+}
+
+/// mission-144 D4: `다시 진행` and `이 단계 빼기` on the card's rows clear a
+/// node in one press, on a raise and on a held cell alike, and the
+/// Conductor is told; a stopped worker's cell is lifted with its warning,
+/// a round limit's with a fresh round budget; a row that moved is refused.
+#[test]
+fn the_cards_row_choices_clear_a_raise_and_a_held_cell_in_one_press() {
+    use crate::mission_health::{CellReason, HeldReason};
+    use crate::missions::{NodeStatus, WarningKind};
+    use crate::runtime::mission_health::MissionAttentionPayload;
+    let press = |runtime: &mut Runtime, node: &str, action, since| {
+        let now = crate::runtime::unix_milliseconds();
+        runtime.mission_attention_act(
+            &MissionAttentionPayload {
+                mission: "mission-1".into(),
+                node: node.into(),
+                action,
+                since_unix_ms: Some(since),
+            },
+            now,
+        )
+    };
+    let rows = |runtime: &Runtime| {
+        net_view(runtime)
+            .map(|net| {
+                net.nodes
+                    .into_iter()
+                    .map(|node| (node.key, node.reason, node.since_unix_ms, node.choices))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let resolved = |runtime: &Runtime, node: &str| {
+        runtime
+            .missions
+            .book
+            .get("mission-1")
+            .unwrap()
+            .wakes
+            .iter()
+            .filter(|wake| wake.node == node && wake.event == WakeEvent::Resolved)
+            .count()
+    };
+    for action in [OperatorAction::Resume, OperatorAction::Drop] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        net_standing(&mut runtime, Starter::Operator);
+        let now = crate::runtime::unix_milliseconds();
+        let stopped = now - 30 * NET_MINUTE;
+        warn_stopped(&mut runtime, "fix", stopped, Some(stopped));
+        let held = rows(&runtime);
+        assert_eq!(held.len(), 2, "{held:?}");
+        let (_, reason, since, choices) = held[1].clone();
+        assert_eq!(
+            (reason, since),
+            (HeldReason::Cell(CellReason::WarningStopped), stopped)
+        );
+        assert_eq!(choices, [OperatorAction::Resume, OperatorAction::Drop]);
+        assert_eq!(
+            press(&mut runtime, "fix", action, since - 1).unwrap_err(),
+            "mission_attention_moved"
+        );
+        assert!(press(&mut runtime, "fix", action, since).unwrap());
+        assert_eq!(rows(&runtime).len(), 1, "{action:?}: one press clears it");
+        assert_eq!(resolved(&runtime, "fix"), 1, "{action:?}");
+        let fix = runtime
+            .missions
+            .book
+            .get("mission-1")
+            .unwrap()
+            .node("fix")
+            .unwrap();
+        match action {
+            OperatorAction::Resume => assert!(
+                fix.warnings
+                    .iter()
+                    .all(|warning| warning.kind != WarningKind::Stopped)
+            ),
+            _ => assert_eq!(fix.status, NodeStatus::Dropped),
+        }
+        assert_eq!(
+            press(&mut runtime, "fix", action, since).unwrap_err(),
+            "mission_attention_moved",
+            "{action:?}: the row left"
+        );
+        // The raise's row, by its held time.
+        let (_, _, since, choices) = rows(&runtime)[0].clone();
+        assert!(choices.contains(&action));
+        assert!(press(&mut runtime, "cause", action, since).unwrap());
+        assert!(rows(&runtime).is_empty(), "{action:?}");
+        assert_eq!(resolved(&runtime, "cause"), 1);
+    }
+    // A round limit's cell: 다시 진행 gives a fresh budget.
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    net_standing(&mut runtime, Starter::Operator);
+    let now = crate::runtime::unix_milliseconds();
+    let since = now - 30 * NET_MINUTE;
+    {
+        let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+        let limit = crate::mission_health::review_limit(mission);
+        let fix = mission
+            .nodes
+            .iter_mut()
+            .find(|node| node.key == "fix")
+            .unwrap();
+        fix.status = NodeStatus::Working;
+        let review = crate::mission_criteria::Criterion {
+            state: crate::mission_criteria::CriterionState::Fail,
+            rounds: limit,
+            ..crate::mission_criteria::Criterion::new(
+                "review",
+                crate::mission_criteria::CriterionKind::Review,
+            )
+        };
+        fix.criteria.push(review);
+        fix.warnings.push(crate::missions::NodeWarning {
+            kind: WarningKind::ReviewFails,
+            from_unix_ms: since,
+            since_unix_ms: since,
+            told_unix_ms: Some(since),
+            cause: None,
+        });
+    }
+    runtime.save_missions();
+    let held = rows(&runtime);
+    let (_, reason, since, _) = held
+        .iter()
+        .find(|row| row.0 == "fix")
+        .cloned()
+        .expect("held at its round limit");
+    assert_eq!(reason, HeldReason::Cell(CellReason::WarningReviewFails));
+    assert!(press(&mut runtime, "fix", OperatorAction::Resume, since).unwrap());
+    let mission = runtime.missions.book.get("mission-1").unwrap();
+    let fix = mission.node("fix").unwrap();
+    assert_eq!(
+        fix.round_hold(crate::mission_health::review_limit(mission)),
+        None,
+        "a fresh round budget"
+    );
+    assert!(rows(&runtime).iter().all(|row| row.0 != "fix"));
 }

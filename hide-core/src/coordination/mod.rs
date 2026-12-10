@@ -1655,6 +1655,23 @@ impl<'a> ParentSeat<'a> {
     }
 }
 
+/// The registration that started `record`, which hears first about its work
+/// before the operator (mission-144 D1, a mission's safety net): its parent
+/// when it was spawned under one (a pane agent or a Hide Bot thread), else,
+/// for a handoff (no parent, not a fork), its origin (a thread that handed a
+/// Conductor off, or a pane agent that started it with `--beside`); either
+/// read as the live registration in its place now (`live_successor`). None
+/// for a registration the operator started, a fork, and one whose starter's
+/// line ended. Whether the seat it takes can be addressed is the caller's.
+pub(crate) fn starter<'a>(ledger: &'a Ledger, record: &AgentRecord) -> Option<&'a AgentRecord> {
+    let named = match (&record.parent, &record.origin) {
+        (Some(parent), _) => parent,
+        (None, Some(origin)) if !record.forked => origin,
+        _ => return None,
+    };
+    live_successor(ledger, named)?.ok()
+}
+
 /// The id `hide agent show` and `--parent` take for the caller itself.
 pub const HERE: &str = "here";
 

@@ -12061,6 +12061,7 @@ mod wire_enum_tests {
                 OperatorAction::Attach,
                 OperatorAction::Leave,
                 OperatorAction::Resume,
+                OperatorAction::HandBack,
             ];
             for variant in chosen {
                 match variant {
@@ -12068,7 +12069,8 @@ mod wire_enum_tests {
                     | OperatorAction::Drop
                     | OperatorAction::Attach
                     | OperatorAction::Leave
-                    | OperatorAction::Resume => {}
+                    | OperatorAction::Resume
+                    | OperatorAction::HandBack => {}
                 }
             }
             assert_wire(&contract, "mission_operator_action", &chosen);

@@ -1,0 +1,539 @@
+//! Who a mission's safety net reaches first (mission-144; with-hide/
+//! hide-private docs/missions.md, The safety net).
+//!
+//! The net stands as `mission_health::safety_net` says. With a Conductor
+//! present, the registration that started that Conductor hears first
+//! (`coordination::starter`): a pane agent or a Hide Bot thread it was
+//! spawned under, or one that handed it off. Hide tells it with one letter
+//! at the moment the net stands, and the operator's card stands only once
+//! the net still stands 20 minutes (`SAFETY_NET_AFTER_MS`) after that
+//! notice. A Conductor with no such seat, or one that cannot be addressed
+//! (ended, Hide's or a tool's own identity, another machine's agent), and a
+//! mission with no Conductor present reach the operator as before.
+//!
+//! The notice is the mission's own record (`Mission::net_parent`), kept for
+//! the net's episode, which runs until no node is held: the parent is told
+//! once per episode, across a restart too, and its letter's intent names
+//! the notice's time, so a send repeated converges on the first letter
+//! (engineering #11). Because the net itself needs 20 minutes from the
+//! latest of its raise, the Conductor's arrival and its rest, a net that
+//! stands again after the Conductor moved and rested, or after the
+//! operator's hand-back, stands at least 20 minutes after the notice, so
+//! the one rule above brings it to the operator then.
+//!
+//! The letter is a `report` from Hide's own `hide:safety-net` identity: it
+//! rings an awake pane agent, wakes a Hide Bot thread at rest
+//! (`desk/parent.rs`), and owes no answer, so it never raises the parent
+//! itself the way an unanswered `request` would; a pane agent Hide put to
+//! sleep reads it at its next wake, and the operator is asked 20 minutes
+//! later either way.
+
+use serde::Serialize;
+use serde_json::json;
+
+use super::Runtime;
+use super::delivery::Target;
+use crate::coordination::{AgentRecord, ParentSeat};
+use crate::delivery::ledger::Ledger;
+use crate::delivery::mailbox::Command;
+use crate::mission_health::{HeldReason, SAFETY_NET_AFTER_MS, SafetyNet};
+use crate::missions::{Mission, NetLetter, NetParent, OperatorAction};
+
+/// The Hide role that tells a Conductor's parent of its mission's safety
+/// net. Its words are letters, not status cells (`runtime::hide_notice`):
+/// a Hide Bot thread reads only letters.
+pub(crate) const SAFETY_NET_ROLE: &str = "safety-net";
+
+/// How long one letter to a parent may take to be kept.
+const SEND_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The seat that hears first, as the notice names it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Seat {
+    agent_id: String,
+    name: String,
+    thread: Option<u64>,
+}
+
+/// Who a standing safety net reaches now.
+#[derive(Debug)]
+pub(crate) enum NetReach<'a> {
+    /// The parent hears first: Hide tells `seat` now, or told it (`told`)
+    /// less than `SAFETY_NET_AFTER_MS` ago and the operator waits.
+    Parent {
+        seat: Option<Seat>,
+        told: Option<&'a NetParent>,
+    },
+    /// The operator's card, with the parent told first in this episode.
+    Operator {
+        net: SafetyNet,
+        told: Option<&'a NetParent>,
+    },
+}
+
+/// The parent a card names as told first (`SafetyNetView::parent_told`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ParentToldView {
+    pub agent_id: String,
+    /// A pane agent's registration name; for a thread, `#<n>`, which the
+    /// screen words by `thread`.
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<u64>,
+    pub told_at_unix_ms: u64,
+}
+
+impl From<&NetParent> for ParentToldView {
+    fn from(told: &NetParent) -> Self {
+        Self {
+            agent_id: told.agent_id.clone(),
+            name: told.name.clone(),
+            thread: told.thread,
+            told_at_unix_ms: told.told_at_unix_ms,
+        }
+    }
+}
+
+impl Runtime {
+    /// The registration of `mission`'s Conductor in `ledger`: the one the
+    /// mission names, else the newest of its identity.
+    fn conductor_record<'a>(
+        &self,
+        mission: &Mission,
+        ledger: &'a Ledger,
+    ) -> Option<&'a AgentRecord> {
+        let conductor = &mission.conductor;
+        match &conductor.agent_id {
+            Some(id) => ledger.agents.iter().find(|record| record.id == *id),
+            None => ledger
+                .agents
+                .iter()
+                .rev()
+                .find(|record| record.actor.same_identity(&conductor.actor)),
+        }
+    }
+
+    /// The seat that hears first for `mission`'s Conductor when a letter
+    /// reaches it now (D1): a live Hide Bot thread this machine keeps, or a
+    /// pane agent, awake or asleep, that is no code-owned identity. None
+    /// for a Conductor the operator started, and for one whose starter
+    /// cannot be addressed.
+    fn net_seat(&self, mission: &Mission, ledger: &Ledger) -> Option<Seat> {
+        let conductor = self.conductor_record(mission, ledger)?;
+        let starter = crate::coordination::starter(ledger, conductor)?;
+        let thread = match ParentSeat::of(starter) {
+            ParentSeat::Thread(thread) => Some(thread),
+            ParentSeat::Agent(record) if record.actor.code_owned() => return None,
+            ParentSeat::Agent(_) => None,
+        };
+        self.delivery_target(&Target::Agent(Box::new(starter.clone())), true)?;
+        Some(Seat {
+            agent_id: starter.id.clone(),
+            name: match thread {
+                Some(thread) => format!("#{thread}"),
+                None => starter
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| starter.actor.name.clone()),
+            },
+            thread,
+        })
+    }
+
+    /// Who `mission`'s safety net reaches now (D1, D2); none while it does
+    /// not stand. With no Conductor present it is the operator's at once;
+    /// with one, its first seat's until 20 minutes after that seat was told,
+    /// or at once when there is no seat, or the letter was refused.
+    pub(crate) fn net_reach<'a>(
+        &self,
+        mission: &'a Mission,
+        ledger: Option<&Ledger>,
+        now: u64,
+    ) -> Option<NetReach<'a>> {
+        let net = self.mission_safety_net(mission, now)?;
+        if !net.conductor_present {
+            return Some(NetReach::Operator { net, told: None });
+        }
+        Some(match &mission.net_parent {
+            Some(told) if matches!(told.letter, NetLetter::Refused { .. }) => {
+                NetReach::Operator { net, told: None }
+            }
+            Some(told) if now.saturating_sub(told.told_at_unix_ms) >= SAFETY_NET_AFTER_MS => {
+                NetReach::Operator {
+                    net,
+                    told: Some(told),
+                }
+            }
+            Some(told) => NetReach::Parent {
+                seat: None,
+                told: Some(told),
+            },
+            None => match ledger.and_then(|ledger| self.net_seat(mission, ledger)) {
+                Some(seat) => NetReach::Parent {
+                    seat: Some(seat),
+                    told: None,
+                },
+                None => NetReach::Operator { net, told: None },
+            },
+        })
+    }
+
+    /// The safety net as the operator's card reads it, and the parent told
+    /// first; none while it does not stand or is its parent's still.
+    pub(crate) fn operator_safety_net<'a>(
+        &self,
+        mission: &'a Mission,
+        ledger: Option<&Ledger>,
+        now: u64,
+    ) -> Option<(SafetyNet, Option<&'a NetParent>)> {
+        match self.net_reach(mission, ledger, now)? {
+            NetReach::Operator { net, told } => Some((net, told)),
+            NetReach::Parent { .. } => None,
+        }
+    }
+
+    /// When the operator's card of a mission whose parent was told comes
+    /// up, if it has not: 20 minutes after the notice.
+    pub(super) fn net_parent_due(&self, mission: &Mission, now: u64) -> Option<u64> {
+        let told = mission.net_parent.as_ref()?;
+        if matches!(told.letter, NetLetter::Refused { .. }) {
+            return None;
+        }
+        let due = told.told_at_unix_ms.saturating_add(SAFETY_NET_AFTER_MS);
+        (due > now).then_some(due)
+    }
+
+    /// Tells each mission's first seat once its safety net stands (D2, D3),
+    /// sends each notice still owed (after a restart), and ends the episode
+    /// of each mission that holds no node any more. Run where a mission's
+    /// facts are judged and when a mission view comes due. Whether the
+    /// book changed.
+    pub(crate) fn drive_safety_net_parents(&mut self, now: u64) -> bool {
+        if self.missions.book.missions.is_empty() || self.missions.unreadable.is_some() {
+            return false;
+        }
+        let ledger = self.delivery_state().ok();
+        let mut ended = Vec::new();
+        let mut due = Vec::new();
+        for mission in &self.missions.book.missions {
+            if self.mission_stale(mission) {
+                continue;
+            }
+            let held = mission.status.asks()
+                && !crate::mission_health::held_nodes(mission, &self.operator_waits(mission))
+                    .is_empty();
+            if !held {
+                if mission.net_parent.is_some() {
+                    ended.push(mission.id.clone());
+                }
+                continue;
+            }
+            if let Some(NetReach::Parent {
+                seat: Some(seat), ..
+            }) = self.net_reach(mission, ledger.as_deref(), now)
+            {
+                due.push((mission.id.clone(), seat));
+            }
+        }
+        let changed = !ended.is_empty() || !due.is_empty();
+        for id in ended {
+            if let Some(mission) = self.missions.book.get_mut(&id) {
+                mission.net_parent = None;
+                crate::diagnostic!(json!({
+                    "component": "missions", "kind": "mission.net_episode_ended", "mission": id,
+                }));
+            }
+        }
+        for (id, seat) in due {
+            if let Some(mission) = self.missions.book.get_mut(&id) {
+                crate::diagnostic!(json!({
+                    "component": "missions", "kind": "mission.net_parent_owed",
+                    "mission": id, "parent": seat.agent_id, "thread": seat.thread,
+                }));
+                mission.net_parent = Some(NetParent {
+                    agent_id: seat.agent_id,
+                    name: seat.name,
+                    thread: seat.thread,
+                    told_at_unix_ms: now,
+                    letter: NetLetter::Owed,
+                });
+                mission.updated_at_unix_ms = now;
+            }
+        }
+        if changed {
+            self.save_missions();
+        }
+        self.send_net_letters(ledger.as_deref());
+        changed
+    }
+
+    /// Sends each owed notice not on its way already, off the lock, and
+    /// settles it by what became of it (`settle_net_letter`). One whose
+    /// parent cannot be addressed now is refused at once.
+    fn send_net_letters(&mut self, ledger: Option<&Ledger>) {
+        let owed: Vec<(String, NetParent)> = self
+            .missions
+            .book
+            .missions
+            .iter()
+            .filter(|mission| !self.missions.net_sending.contains(&mission.id))
+            .filter_map(|mission| {
+                let told = mission.net_parent.as_ref()?;
+                matches!(told.letter, NetLetter::Owed).then(|| (mission.id.clone(), told.clone()))
+            })
+            .collect();
+        for (id, told) in owed {
+            let prepared = self.net_letter(&id, &told, ledger);
+            let prepared = match prepared {
+                Ok(prepared) => prepared,
+                Err(code) => {
+                    self.settle_net_letter(&id, told.told_at_unix_ms, Err(code));
+                    continue;
+                }
+            };
+            let at = told.told_at_unix_ms;
+            let mission = id.clone();
+            let started = self.spawn_issue_worker(
+                "safety-net-letter",
+                move || {
+                    prepared.run(SEND_WITHIN).and_then(|letter| {
+                        letter["id"]
+                            .as_str()
+                            .map(str::to_owned)
+                            .ok_or_else(|| "letter_unavailable".to_owned())
+                    })
+                },
+                move |runtime, kept| runtime.settle_net_letter(&mission, at, kept),
+            );
+            match started {
+                Ok(()) => {
+                    self.missions.net_sending.insert(id);
+                }
+                // A core with no worker to send on keeps it owed.
+                Err(reason) => crate::diagnostic!(json!({
+                    "component": "missions", "kind": "mission.net_parent_unsent",
+                    "mission": id, "reason": reason,
+                })),
+            }
+        }
+    }
+
+    /// The letter that tells `told`'s parent of mission `id`'s net, ready to
+    /// send as Hide's own; refused when the parent cannot be addressed now.
+    fn net_letter(
+        &self,
+        id: &str,
+        told: &NetParent,
+        ledger: Option<&Ledger>,
+    ) -> Result<crate::delivery::worker::Prepared, String> {
+        let ledger = ledger.ok_or("ledger_unavailable")?;
+        let mission = self.missions.book.get(id).ok_or("mission_unknown")?;
+        let parent = crate::coordination::live_successor(ledger, &told.agent_id)
+            .and_then(Result::ok)
+            .ok_or("target_unavailable")?;
+        let target = self
+            .delivery_target(&Target::Agent(Box::new(parent.clone())), true)
+            .ok_or("target_unavailable")?;
+        let conductor = self.conductor_record(mission, ledger).map_or_else(
+            || mission.conductor.actor.name.clone(),
+            |record| record.id.clone(),
+        );
+        let (client, authority, actor) = self.hide_delivery(SAFETY_NET_ROLE)?;
+        Ok(crate::delivery::worker::Prepared::new(
+            client,
+            authority,
+            actor,
+            Some(target),
+            Command::Send {
+                target: parent.id.clone(),
+                intent: format!("safety-net:{id}:{}", told.told_at_unix_ms),
+                body: self.net_letter_body(mission, &conductor),
+                kind: "report".into(),
+                now: false,
+                force: false,
+            },
+        ))
+    }
+
+    /// What the parent reads: what it is, the mission, the Conductor, each
+    /// held node and why, and the two ways on (D3).
+    fn net_letter_body(&self, mission: &Mission, conductor: &str) -> String {
+        let operator_waits = self.operator_waits(mission);
+        let held: Vec<String> = crate::mission_health::held_nodes(mission, &operator_waits)
+            .into_iter()
+            .filter_map(|at| {
+                let node = mission.node_at(at);
+                let (reason, _, _) = crate::mission_health::held_of(mission, node)?;
+                Some(format!(
+                    "- node {} \"{}\": {}",
+                    node.key,
+                    node.title(),
+                    held_words(reason)
+                ))
+            })
+            .collect();
+        let minutes = SAFETY_NET_AFTER_MS / 60_000;
+        format!(
+            "The Conductor you started, {conductor}, has rested {minutes} minutes with work of mission {} \"{}\" it has not settled.\n\
+             Held:\n{}\n\
+             Two ways on:\n\
+             - Wake it: `hide letter send {conductor} --kind request --intent <key> --body \"<what to do>\"`.\n\
+             - Leave it: the operator is asked {minutes} minutes from now.",
+            mission.id,
+            mission.title(),
+            held.join("\n"),
+        )
+    }
+
+    /// The operator's `Conductor에게 다시 맡기기` on the safety net's card
+    /// (mission-144 D4): every raise stays, since one cleared that the
+    /// Conductor then ignored (a worker that ended) would reach no one
+    /// again; the Conductor is told, in one news cell of its own episode
+    /// so it rings even after the raises did, the held nodes and the parent
+    /// told first; and the net's 20 minutes start again from now, as at the
+    /// Conductor's arrival, so the card leaves at once and comes back to the
+    /// operator if the Conductor rests 20 minutes with them still held. A
+    /// card that has since moved (the net gone, or standing since another
+    /// time) is refused, as is one with no Conductor present.
+    pub(super) fn mission_hand_back(
+        &mut self,
+        payload: &super::mission_health::MissionAttentionPayload,
+        now: u64,
+    ) -> Result<bool, String> {
+        let ledger = self.delivery_state().ok();
+        let mission = self
+            .missions
+            .book
+            .get(&payload.mission)
+            .ok_or("mission_unknown")?;
+        let (net, told) = self
+            .operator_safety_net(mission, ledger.as_deref(), now)
+            .ok_or("mission_attention_moved")?;
+        if payload.since_unix_ms != Some(net.since_unix_ms) {
+            return Err("mission_attention_moved".into());
+        }
+        if !net.conductor_present {
+            return Err("mission_not_conducted".into());
+        }
+        let nodes: Vec<String> = net
+            .nodes
+            .iter()
+            .map(|&at| mission.node_at(at).key.clone())
+            .collect();
+        let parent = told.map(|told| match told.thread {
+            Some(thread) => format!("Hide Bot thread #{thread}"),
+            None => told.name.clone(),
+        });
+        let first = nodes.first().cloned().ok_or("mission_attention_moved")?;
+        let mut wake = super::missions::wake_about(
+            first,
+            None,
+            crate::missions::WakeEvent::Resolved,
+            None,
+            Some(format!("hand-back:{now}")),
+        );
+        wake.action = Some(OperatorAction::HandBack);
+        wake.handed_back = Some(crate::missions::HandedBack {
+            nodes: nodes.clone(),
+            parent,
+        });
+        let mission = self
+            .missions
+            .book
+            .get_mut(&payload.mission)
+            .ok_or("mission_unknown")?;
+        if super::missions::record(mission, wake).is_none() {
+            return Err("mission_wakes_full".into());
+        }
+        mission.updated_at_unix_ms = now;
+        let events = nodes
+            .iter()
+            .map(|node| {
+                let mut event = crate::mission_events::MissionEvent::new(
+                    now,
+                    crate::mission_events::EventKind::Resolved,
+                )
+                .node(node);
+                event.action = Some(OperatorAction::HandBack);
+                event
+            })
+            .collect();
+        crate::diagnostic!(json!({
+            "component": "missions", "kind": "mission.handed_back",
+            "mission": payload.mission, "nodes": nodes.len(),
+        }));
+        self.save_missions();
+        self.record_mission_events(&payload.mission, events);
+        self.note_conductor_arrived(&payload.mission, now);
+        Ok(true)
+    }
+
+    /// What became of the notice of mission `id` told at `at`: kept as a
+    /// letter, or refused, when the operator is asked at once. A notice of
+    /// another episode since is left as it is. Whether the book changed.
+    pub(super) fn settle_net_letter(
+        &mut self,
+        id: &str,
+        at: u64,
+        kept: Result<String, String>,
+    ) -> bool {
+        self.missions.net_sending.remove(id);
+        let Some(told) = self
+            .missions
+            .book
+            .get_mut(id)
+            .and_then(|mission| mission.net_parent.as_mut())
+            .filter(|told| told.told_at_unix_ms == at && told.letter == NetLetter::Owed)
+        else {
+            return false;
+        };
+        match kept {
+            Ok(letter) => {
+                crate::diagnostic!(json!({
+                    "component": "missions", "kind": "mission.net_parent_told",
+                    "mission": id, "parent": told.agent_id, "letter_id": letter,
+                }));
+                told.letter = NetLetter::Sent { letter };
+            }
+            Err(reason) => {
+                crate::diagnostic!(json!({
+                    "component": "missions", "kind": "mission.net_parent_refused",
+                    "mission": id, "parent": told.agent_id, "code": reason,
+                }));
+                told.letter = NetLetter::Refused { reason };
+            }
+        }
+        self.save_missions();
+        true
+    }
+}
+
+/// A held node's reason in the parent's letter.
+fn held_words(reason: HeldReason) -> String {
+    match reason {
+        HeldReason::Raise(reason) => {
+            format!("raised as {}", reason.as_str().replace('_', " "))
+        }
+        HeldReason::Cell(crate::mission_health::CellReason::WarningStopped) => {
+            "its worker stopped and was warned".to_owned()
+        }
+        HeldReason::Cell(crate::mission_health::CellReason::WarningReviewFails) => {
+            "stopped at its review round limit, waiting on the Conductor's choice".to_owned()
+        }
+    }
+}
+
+/// The choices on the row of a node the safety net holds for `reason`
+/// (mission-144 D4): `resume` always, and `drop` on a cell and on a raise
+/// whose own choices take it (`AttentionReason::choices`), so a refused
+/// close, an unproven merge or an unplanned pull request offers `resume`
+/// only.
+pub(crate) fn held_choices(reason: HeldReason, conductor: bool) -> Vec<OperatorAction> {
+    let drops = match reason {
+        HeldReason::Raise(reason) => reason.choices(conductor).contains(&OperatorAction::Drop),
+        HeldReason::Cell(_) => true,
+    };
+    std::iter::once(OperatorAction::Resume)
+        .chain(drops.then_some(OperatorAction::Drop))
+        .collect()
+}

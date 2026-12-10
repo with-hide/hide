@@ -98,6 +98,7 @@ pub(crate) mod mission_events;
 pub(crate) mod mission_gates;
 mod mission_health;
 pub(crate) mod mission_landing;
+pub(crate) mod mission_net;
 mod mission_outside;
 mod mission_pull;
 mod mission_report;
