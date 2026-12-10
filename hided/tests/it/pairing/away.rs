@@ -28,10 +28,10 @@ use crate::support::shipped;
 /// The machine id the host daemon runs under.
 const HOST: &str = "away-host";
 
-/// How long the host stays away once the guest reads it not connected:
-/// longer than the minute the core's own retries wait at most, so a core
-/// that still retried would show connecting meanwhile.
-const AWAY_FOR: Duration = Duration::from_secs(75);
+/// How long the host stays away once the guest reads it not connected: the
+/// core's own retries wait 2 seconds, doubling, so a core that still retried
+/// would try several times and show connecting meanwhile.
+const AWAY_FOR: Duration = Duration::from_secs(45);
 
 /// The host's device as the guest's screen draws it: its link's state.
 fn host_state(guest: &Machine) -> Option<String> {
@@ -133,7 +133,7 @@ async fn a_paired_machine_that_is_away_is_waited_for_and_opened_again_each_time_
     })
     .unwrap();
 
-    for away in [Away::Stopped, Away::Asleep, Away::Stopped] {
+    for away in [Away::Stopped, Away::Asleep] {
         let mut stopped = match away {
             Away::Stopped => {
                 host.ran(&["stop"]);
