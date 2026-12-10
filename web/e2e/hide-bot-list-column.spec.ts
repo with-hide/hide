@@ -2,9 +2,13 @@
 // hided, thread 1 holding the sessions it started (`hide-bot-stack.ts`): the column's edge drags the column alone over
 // what the left shows and lands its width once on release, by the sidebar's rule; past the floor it snaps to the icon
 // rail of the rows' marks; a reload keeps the width and the fold; opening a session from the rail leaves it folded; and
-// a double-click on the rail's edge unfolds it to the width it had. Captures land in HIDE_E2E_SCREENSHOT_DIR.
+// a double-click on the rail's edge unfolds it to the width it had. A View the thread's session opened and no one looked
+// at wears the 볼 것 dot in the list's left column, where a session's state mark stands, and in the rail the same.
+// Captures land in HIDE_E2E_SCREENSHOT_DIR.
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
 import { startRooms } from "./hide-bot-stack";
 import { countSent, rest, screenshot } from "./wire";
 
@@ -26,7 +30,7 @@ test("a thread's list column drags its width, folds to its rail past the floor, 
   await page.setViewportSize({ width: 1440, height: 900 });
   const last = new Map<string, Record<string, unknown>>();
   const sent = countSent(page, last);
-  const { engine, daemon } = await startRooms(page, "hide-bot-list-column", true);
+  const { engine, daemon, agent } = await startRooms(page, "hide-bot-list-column", true);
   const openLeft = async () => {
     await page.locator('[data-sidebar-bot="hide"]').click();
     // The room comes back with thread 1 at its right once it stood there.
@@ -37,13 +41,21 @@ test("a thread's list column drags its width, folds to its rail past the floor, 
   };
   const lands = (before: Map<string, number>) => (sent.get("desk_lane") ?? 0) - (before.get("desk_lane") ?? 0);
   try {
+    // The live session opens a file as an agent does, while the operator is in Hide Bot's room.
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    fs.writeFileSync(path.join(engine.root, "fixture", "install-check.md"), "# install check\n");
+    const opened = await agent!(["file", "open", "install-check.md"]);
+    expect(opened.status, opened.out).toBe(0);
     await openLeft();
     const column = page.locator("[data-desk-tab-panel] [data-desk-tool-column='list']");
     const drawn = column.locator("[data-desk-list-drawn]");
     const edge = column.locator("[data-desk-list-edge]");
-    // What the left shows beside the column: the thread's desk, empty here.
-    const content = page.locator("[data-desk-tab-panel] [data-desk-panel-empty]");
+    // What the left shows beside the column: the thread's desk, the View its session opened.
+    const content = page.locator("[data-desk-tab-panel] [data-desk-left] > div").nth(1);
     await expect(column.locator("[data-thread-list-session]").first()).toBeVisible();
+    // The 볼 것 dot stands in the left column a session's state mark stands in, and on no kind mark.
+    await expect(column.locator("[data-thread-list-view] [data-thread-list-mark]")).toHaveAttribute("data-thread-list-mark", "look");
+    await expect(column.locator("[data-thread-list] [data-corner-dot]")).toHaveCount(0);
     await rest(page);
     expect(await width(column), "the first width is the one it had before it could be dragged").toBe(240);
 
@@ -83,6 +95,7 @@ test("a thread's list column drags its width, folds to its rail past the floor, 
     expect(lands(before)).toBe(1);
     const items = column.locator("[data-thread-list-rail-session]");
     await expect(items.first()).toBeVisible();
+    await expect(column.locator("[data-thread-list-rail-view] [data-mark]")).toHaveAttribute("data-mark", "look");
     expect(await column.locator("[data-thread-list]").count(), "the list's words wait for it to unfold").toBe(0);
     // Each item is named by its row's words, shown on hover.
     await items.last().hover();

@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import tokensText from "../../../../design/tokens.json?raw";
+import type { DeskOutput } from "../../desk";
 import type { ListColumnChange } from "../../listColumn";
 import type { DeskLane, Mission, MissionNode } from "../../snapshot";
 import { threadList, type ListSession } from "../../threadList";
@@ -31,14 +32,15 @@ afterEach(async () => {
 const line = (pane: string, extra: Partial<ListSession> = {}): ListSession => ({ pane, name: `session ${pane}`, mark: "going", read: false, words: "Working", ended: false, agent: "claude", ...extra });
 const mission = { id: "mission-141", title: "Open list", conductor: { pane_id: "cond" }, nodes: [{ key: "a", status: "done", pane_id: "w1" }, { key: "b", status: "working", pane_id: null }] } as unknown as Mission & { nodes: MissionNode[] };
 const lines = new Map([line("cond", { name: "Conductor" }), line("w1", { name: "worker" }), line("mine", { name: "Windows check", mark: "turn", words: "Needs you" }), line("old", { name: "arrow key", ended: true, mark: null, words: "Ended" })].map((one) => [one.pane, one]));
-const model = threadList({ more: false, stamps: new Map(), outputs: [], missions: [mission], started: ["cond", "mine", "old"], opened: ["w1"], lines, cleared: new Set(), pulls: [], displays: [] });
+const output = (id: string, seen: boolean): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen, pr_state: null, device_id: "mac", checkout: "/repo", path: `/repo/${id}.md`, url: null });
+const model = threadList({ more: false, stamps: new Map(), outputs: [output("report", false), output("notes", true)], missions: [mission], started: ["cond", "mine", "old"], opened: ["w1"], lines, cleared: new Set(), pulls: [], displays: [] });
 
 async function draw(lane: DeskLane) {
   const calls: string[] = [];
   const changes: ListColumnChange[] = [];
   const none = () => undefined;
   const actions: ThreadListActions = {
-    onView: none, onViewClose: none, onViewsAll: none, onClear: none, onWorkspace: none, onEnd: none, onPull: none, onBrowser: none, onRevealed: none,
+    onView: (one) => calls.push(`view:${one.id}`), onViewClose: none, onViewsAll: none, onClear: none, onWorkspace: none, onEnd: none, onPull: none, onBrowser: none, onRevealed: none,
     onMission: (id) => calls.push(`mission:${id}`), onSession: (pane) => calls.push(`session:${pane}`),
   };
   const host = document.createElement("div");
@@ -57,7 +59,7 @@ async function draw(lane: DeskLane) {
   return { host, calls, changes, doubleClick };
 }
 
-it("folded, draws each mission's mark and each session's state and agent marks, named by its row's words, pressed as its row", async () => {
+it("folded, draws each View's 볼 것 dot and kind mark, each mission's mark and each session's state and agent marks, named by its line's words, pressed as its line", async () => {
   const { host, calls } = await draw({ view_width: null, session_width: null, list_width: 300, list_folded: true });
   expect(host.querySelector("[data-desk-list-column]")?.getAttribute("data-desk-list-column")).toBe("rail");
   expect(host.querySelector("[data-thread-list]"), "the list waits for the column to unfold").toBeNull();
@@ -67,9 +69,12 @@ it("folded, draws each mission's mark and each session's state and agent marks, 
   expect(mine.querySelector("[data-mark]")?.getAttribute("data-mark"), "the turn's dot, as its row draws it").toBe("turn");
   expect(mine.getAttribute("aria-current"), "the session the left shows").toBe("true");
   expect(host.querySelector("[data-thread-list-rail-mission] [data-kind-icon='mission']")).not.toBeNull();
+  const views = [...host.querySelectorAll<HTMLElement>("[data-thread-list-rail-view]")];
+  expect(views.map((item) => [item.getAttribute("aria-label"), item.querySelector("[data-mark]")?.getAttribute("data-mark") ?? null])).toEqual([["report.md · Not seen yet", "look"], ["notes.md", null]]);
+  await act(async () => views[0]!.click());
   await act(async () => host.querySelector<HTMLElement>("[data-thread-list-rail-mission]")!.click());
   await act(async () => mine.click());
-  expect(calls).toEqual(["mission:mission-141", "session:mine"]);
+  expect(calls).toEqual(["view:report", "mission:mission-141", "session:mine"]);
 });
 
 it("unfolds to its width on a double-click of the rail's edge, and an open column's double-click returns it to the first width", async () => {
