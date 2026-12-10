@@ -492,6 +492,12 @@ pub(super) struct LanePayload {
     view_width: Option<u32>,
     #[serde(default)]
     session_width: Option<u32>,
+    /// The thread's list column's width.
+    #[serde(default)]
+    list_width: Option<u32>,
+    /// The thread's list column folded to its rail or unfolded.
+    #[serde(default)]
+    list_folded: Option<bool>,
     /// One bot room's 개요 folded (`▯|`) or unfolded.
     #[serde(default)]
     glance_fold: Option<GlanceFoldPayload>,
@@ -1185,8 +1191,9 @@ impl Runtime {
         true
     }
 
-    /// The widths the operator dragged Desk's panels to (B22, B23), whether
-    /// a bot room's 개요 is folded, and 한눈에's tab and session groups'
+    /// The widths the operator dragged Desk's panels and a thread's list
+    /// column to (B22, B23), whether the list column is folded to its rail,
+    /// whether a bot room's 개요 is folded, and 한눈에's tab and session groups'
     /// folds. One that names nothing, or a width outside what the core
     /// keeps, is refused. What each bot room's right side shows comes with
     /// the room in front (`desk_front`).
@@ -1196,6 +1203,8 @@ impl Runtime {
         };
         if payload.view_width.is_none()
             && payload.session_width.is_none()
+            && payload.list_width.is_none()
+            && payload.list_folded.is_none()
             && payload.glance_fold.is_none()
             && payload.glance_tab.is_none()
             && payload.glance_group.is_none()
@@ -1203,6 +1212,7 @@ impl Runtime {
             && payload.bot_filter.is_none()
             || !valid(payload.view_width)
             || !valid(payload.session_width)
+            || !valid(payload.list_width)
         {
             return refused("desk_lane_width_invalid");
         }
@@ -1231,6 +1241,8 @@ impl Runtime {
         let before = lane.clone();
         lane.view_width = payload.view_width.or(lane.view_width);
         lane.session_width = payload.session_width.or(lane.session_width);
+        lane.list_width = payload.list_width.or(lane.list_width);
+        lane.list_folded = payload.list_folded.unwrap_or(lane.list_folded);
         if let Some(GlanceFoldPayload { bot, folded }) = payload.glance_fold {
             lane.change_side(bot, |side| side.glance_folded = folded);
         }
@@ -8244,6 +8256,50 @@ mod tests {
     }
 
     #[test]
+    fn the_list_columns_width_and_fold_are_kept_across_a_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _) = runtime(root.path());
+        assert!(event(&mut runtime, "desk_lane", json!({"list_width": 200})));
+        assert!(event(
+            &mut runtime,
+            "desk_lane",
+            json!({"list_folded": true})
+        ));
+        assert!(!event(
+            &mut runtime,
+            "desk_lane",
+            json!({"list_folded": true})
+        ));
+        let folded = crate::model::DeskLane {
+            list_width: Some(200),
+            list_folded: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            lane(&runtime),
+            folded,
+            "folding keeps the width it unfolds to"
+        );
+        let read =
+            crate::desk::decode_for_test(&crate::desk::encode_for_test(&runtime.desk.stored))
+                .unwrap();
+        assert_eq!(read.lane, folded, "a restart keeps the width and the fold");
+        // A drag out of the rail lands its width and the unfold as one event.
+        assert!(event(
+            &mut runtime,
+            "desk_lane",
+            json!({"list_width": 260, "list_folded": false})
+        ));
+        assert_eq!(
+            lane(&runtime),
+            crate::model::DeskLane {
+                list_width: Some(260),
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
     fn folding_glance_is_kept_with_the_widths_and_leaves_them_as_they_were() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _) = runtime(root.path());
@@ -8357,6 +8413,7 @@ mod tests {
             json!({}),
             json!({"view_width": 0}),
             json!({"session_width": crate::model::DESK_LANE_WIDTH_MAX + 1}),
+            json!({"list_width": 0}),
         ] {
             assert!(
                 !event(&mut runtime, "desk_lane", payload.clone()),

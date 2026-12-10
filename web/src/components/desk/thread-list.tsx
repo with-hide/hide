@@ -11,7 +11,7 @@ import { cn } from "../../lib/utils";
 import { missionCounts, missionNumber } from "../../missions";
 import { pullLabel } from "../../codeHost";
 import type { ListReveal } from "../../deskRoom";
-import type { SessionPull, ViewDisplaySnapshot } from "../../snapshot";
+import type { RowMark, SessionPull, ViewDisplaySnapshot } from "../../snapshot";
 import { FOLD_LINES, type ListMission, type ListSession, type ThreadListModel } from "../../threadList";
 import { PrMark } from "../pr-mark";
 import { StatusMark } from "../status-mark";
@@ -20,8 +20,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { RowButton, RowOverlayButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
 import { AgentMark } from "../../AgentMark";
-import { MarkWithCornerDot } from "../bot-mark";
-import { UnseenMark } from "./desk-job-card";
+import { KindIcon } from "../kind-mark";
 import { outputLines, type ViewLine as ViewLineValue } from "./output-shelf";
 
 /** What a line of the list does when pressed, and what the left shows now, which its line wears as picked. */
@@ -55,7 +54,16 @@ export type ListPicked = { session: string | null; views: boolean };
 const GROUP_HEAD = "flex h-(--size-sidebar-line) min-w-0 items-center gap-xs px-xs text-caption text-muted-foreground";
 const LINE = "h-(--size-sidebar-line) rounded-sm text-caption";
 /** A line the content shows, as a sidebar row the Workspace shows is drawn: the selection's fill, which a hover does not change. */
-const PICKED = "bg-selected hover:bg-selected";
+export const PICKED = "bg-selected hover:bg-selected";
+
+/**
+ * The list's left column, the same on every line (operator 2026-12-10): the mark of what waits on the operator there, a
+ * session's state, a View's 볼 것 dot (`look`) until it is looked at, or nothing, in the one size and colours every
+ * status mark has; the line's own mark and words stand after it, so the dots and the marks each make one column.
+ */
+export function LineMark({ mark = null, read = false }: { mark?: RowMark | null; read?: boolean }) {
+  return <span className="pointer-events-none relative flex w-(--size-icon) shrink-0 justify-center" data-thread-list-mark={mark ?? "none"}><StatusMark mark={mark} read={read} /></span>;
+}
 
 export function ThreadList({ model, picked, reveal, actions }: { model: ThreadListModel; picked: ListPicked; reveal: ListReveal | null; actions: ThreadListActions }) {
   const { t } = useInterfaceTranslation();
@@ -80,7 +88,8 @@ export function ThreadList({ model, picked, reveal, actions }: { model: ThreadLi
           {/* Each line is the one every list of Views draws from (`outputLines`); the list adds its place and its ×. */}
           {outputLines(model.views.lines, actions.onView).map((line, at) => <ViewLine key={line.id} line={line} onClose={() => actions.onViewClose(model.views!.lines[at]!)} />)}
           {model.views.older > 0 || model.views.more ? (
-            <RowButton className={cn(LINE, "pl-lg text-muted-foreground")} onClick={actions.onViewsAll} data-thread-list-older={model.views.older}>
+            <RowButton className={cn(LINE, "pl-xs text-muted-foreground")} onClick={actions.onViewsAll} data-thread-list-older={model.views.older}>
+              <LineMark />
               {model.views.more ? `${t("desk.opened.older", { count: model.views.older })}+` : t("desk.opened.older", { count: model.views.older })}
               <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" />
             </RowButton>
@@ -102,7 +111,8 @@ export function ThreadList({ model, picked, reveal, actions }: { model: ThreadLi
       {model.pulls.length > 0 ? (
         <Folded group="pulls" label={t("desk.opened.pulls")} count={model.pulls.length} open={pullsOpen} onOpen={setPullsOpen}>
           {(all) => (all ? model.pulls : model.pulls.slice(0, FOLD_LINES)).map((pull) => (
-            <RowButton key={pull.url} className={cn(LINE, "pl-lg")} onClick={() => actions.onPull(pull)} data-thread-list-pull={pull.number}>
+            <RowButton key={pull.url} className={cn(LINE, "pl-xs")} onClick={() => actions.onPull(pull)} data-thread-list-pull={pull.number}>
+              <LineMark />
               <PrMark state={pull.state} label={pullLabel(pull)} stale={pull.stale} />
               <span className="min-w-0 flex-1 truncate text-foreground">{pull.title}</span>
             </RowButton>
@@ -122,7 +132,8 @@ function BrowserGroup({ displays, actions }: { displays: readonly ViewDisplaySna
   return (
     <Folded group="browser" label={t("desk.opened.browser")} count={displays.length} open={open} onOpen={setOpen}>
       {(all) => (all ? displays : displays.slice(0, FOLD_LINES)).map((display) => (
-        <RowButton key={display.id} className={cn(LINE, "pl-lg")} onClick={() => actions.onBrowser(display)} data-thread-list-browser={display.id}>
+        <RowButton key={display.id} className={cn(LINE, "pl-xs")} onClick={() => actions.onBrowser(display)} data-thread-list-browser={display.id}>
+          <LineMark />
           <GlobeIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate text-foreground" title={display.url ?? display.label}>{display.title || display.label}</span>
         </RowButton>
@@ -155,15 +166,16 @@ function Folded({ group, label, count, open, onOpen, children }: { group: string
 }
 
 /**
- * A 볼 것 line as `outputLines` makes it: its kind's mark wearing the 볼 것 dot at its upper right while not looked at
- * (operator, mission-141 gate d1), its name dimmed once looked at, and `×`, which takes it off the list (decision D-C).
+ * A 볼 것 line as `outputLines` makes it: the 볼 것 dot in the list's left column while not looked at (`LineMark`,
+ * operator 2026-12-10), its kind's mark, its name dimmed once looked at, and `×`, which takes it off the list (decision D-C).
  */
 function ViewLine({ line, onClose }: { line: ViewLineValue; onClose: () => void }) {
   const { t } = useInterfaceTranslation();
   return (
-    <div className={cn("group relative flex min-w-0 items-center gap-xs pr-xxs pl-lg", LINE)} data-thread-list-view={line.id} data-thread-list-view-unseen={line.unseen ? "true" : undefined}>
+    <div className={cn("group relative flex min-w-0 items-center gap-xs pr-xxs pl-xs", LINE)} data-thread-list-view={line.id} data-thread-list-view-unseen={line.unseen ? "true" : undefined}>
       <RowOverlayButton className="rounded-sm" aria-label={line.unseen ? `${line.label} · ${t("desk.outputs.unseen")}` : line.label} onClick={line.open} />
-      <MarkWithCornerDot dot={line.unseen ? <UnseenMark /> : null} className="pointer-events-none items-center">{line.mark}</MarkWithCornerDot>
+      <LineMark mark={line.unseen ? "look" : null} />
+      <span className="pointer-events-none relative flex shrink-0 items-center">{line.mark}</span>
       <span className={cn("pointer-events-none relative min-w-0 flex-1 truncate", line.unseen ? "text-foreground" : "text-muted-foreground")}>{line.label}</span>
       <Hint label={t("desk.opened.close")}>
         <Button variant="row-action" size="icon-xs" className="relative opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`${t("desk.opened.close")}: ${line.label}`} onClick={onClose} data-thread-list-view-close={line.id}><XIcon /></Button>
@@ -172,14 +184,19 @@ function ViewLine({ line, onClose }: { line: ViewLineValue; onClose: () => void 
   );
 }
 
-/** A mission's line (`M141 · 1/3`, its map in the content), and under it, indented, its Conductor and the workers opened here (D-A, D-B). */
+/**
+ * A mission's line (the mission's mark and `M141 · 1/3`, its map in the content), its left column empty, and under it its
+ * Conductor and the workers opened here, their dots in the same column and the rest indented (D-A, D-B).
+ */
 function MissionLines({ entry, picked, actions }: { entry: ListMission; picked: ListPicked; actions: ThreadListActions }) {
   const { mission, sessions } = entry;
   const { done, total } = missionCounts(mission);
   const number = missionNumber(mission.id);
   return (
     <>
-      <RowButton className={cn(LINE, "pl-lg")} title={mission.title} onClick={() => actions.onMission(mission.id)} data-thread-list-mission={mission.id}>
+      <RowButton className={cn(LINE, "pl-xs")} title={mission.title} onClick={() => actions.onMission(mission.id)} data-thread-list-mission={mission.id}>
+        <LineMark />
+        <KindIcon kind="mission" className="size-(--size-icon)" />
         <span className="shrink-0 font-mono text-foreground">{number ?? mission.title}</span>
         <span aria-hidden="true" className="text-muted-foreground">·</span>
         <span className="shrink-0 font-mono tabular-nums text-subtle-foreground">{done}/{total}</span>
@@ -200,10 +217,12 @@ function SessionLine({ session, picked, indent = false, conductor = false, actio
   const { t } = useInterfaceTranslation();
   const name = session.name;
   return (
-    <div className={cn("group relative flex min-w-0 items-center gap-xs pr-xxs", indent ? "pl-xl" : "pl-xs", LINE, picked && PICKED, session.ended && "opacity-(--opacity-dimmed)")} data-thread-list-session={session.pane} data-thread-list-session-ended={session.ended ? "true" : undefined} data-thread-list-session-mark={session.mark ?? "none"} data-thread-list-conductor={conductor ? "true" : undefined}>
+    <div className={cn("group relative flex min-w-0 items-center gap-xs pr-xxs pl-xs", LINE, picked && PICKED, session.ended && "opacity-(--opacity-dimmed)")} data-thread-list-session={session.pane} data-thread-list-session-ended={session.ended ? "true" : undefined} data-thread-list-session-mark={session.mark ?? "none"} data-thread-list-conductor={conductor ? "true" : undefined}>
       <RowOverlayButton className="rounded-sm" hover={!picked} aria-label={[name, conductor ? t("mission.conductor") : null, session.words].filter(Boolean).join(" · ")} aria-current={picked ? "true" : undefined} onClick={() => actions.onSession(session.pane)} />
-      <span className="pointer-events-none relative flex w-(--size-icon) shrink-0 justify-center"><StatusMark mark={session.mark} read={session.read} /></span>
-      {/* After the state's dot, the agent's mark, as a session reads everywhere in Desk (DESIGN_GUIDE, Desk; operator, mission-141 gate d1). */}
+      <LineMark mark={session.mark} read={session.read} />
+      {/* After the state's dot, the agent's mark, as a session reads everywhere in Desk (DESIGN_GUIDE, Desk; operator, mission-141 gate d1);
+          under a mission the session steps in after the dot, the dots keeping one column. */}
+      {indent ? <span aria-hidden="true" className="w-(--size-icon) shrink-0" /> : null}
       {session.agent ? <span className="pointer-events-none relative flex shrink-0" data-thread-list-session-agent={session.agent}><AgentMark kind={session.agent} /></span> : null}
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-baseline gap-xs">
         <span className="min-w-0 truncate text-foreground">{name}</span>

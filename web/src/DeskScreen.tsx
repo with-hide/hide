@@ -32,6 +32,9 @@ import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-
 import { useThreadRowMenu } from "./components/desk/thread-row-menu";
 import { standingSessions, ThreadFilesButton, ThreadHead, ThreadPanelToggle, threadSessions, useDeskThreadPage, useThreadFilesRequest, type ThreadFolder, type ThreadSession, type ThreadSessionLine } from "./components/desk/desk-thread-panel";
 import { ThreadList, type ThreadListActions } from "./components/desk/thread-list";
+import { ThreadListRail } from "./components/desk/thread-list-rail";
+import { DeskListColumn } from "./components/desk/list-column";
+import type { ListColumnChange } from "./listColumn";
 import { ThreadViews, type ViewOrigin } from "./components/desk/thread-views";
 import { layoutDisplays, listKey, staleListKeys, threadList, type ListSession, type ThreadListModel } from "./threadList";
 import { PartsMark } from "./components/pr-mark";
@@ -754,7 +757,10 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
   const listActions = useThreadListActions(actions, room, here?.openOutput ?? null, here?.list.viewKey ?? null);
   const origin = useViewOrigin();
   // A thread's left has its list in the column, unless the file tree took the column's place (frame 2, 파일 찾기).
-  const column = here && place.left && !tree ? <ThreadList model={here.list} picked={{ session: session?.pane ?? null, views: place.left.views }} reveal={place.reveal} actions={listActions} /> : null;
+  const picked = { session: session?.pane ?? null, views: place.left?.views ?? false };
+  const column = here && place.left && !tree ? <ThreadList model={here.list} picked={picked} reveal={place.reveal} actions={listActions} /> : null;
+  // The list folded to its rail, which the operator alone folds and unfolds (operator decision 2026-12-10).
+  const rail = here && place.left && !tree ? <ThreadListRail model={here.list} picked={picked} actions={listActions} /> : null;
   const views = here && place.left?.views ? <ThreadViews outputs={here.list.views?.all ?? NO_OUTPUTS} more={here.list.views?.more ?? false} origin={origin} onOpen={here.openOutput} /> : null;
   const side = rightSide(place, lane.bot_sides?.[place.bot]?.glance_folded ?? false);
   // A session at the left keeps Escape for itself (its ■, its terminal), so it is no Escape layer and Escape never folds
@@ -781,7 +787,7 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
       glance={side === "glance"}
       side={side === "settings" && place.settings ? <BotSettingsPanel key={place.settings.id} open={place.settings} actions={actions} onClose={() => actions.closeBotSettings(place.settings!)} standing={() => useUiStore.getState().deskRoom.settings === place.settings} /> : side === "automation" && place.automation !== null ? <DeskAutomationSide key={place.automation} id={place.automation} actions={actions} /> : side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} older={older} actions={actions} room={room} onThread={onThread} /> : side === "glance" ? <DeskGlance key={place.bot} actions={actions} room={room} bot={place.bot} older={older} /> : null}
       panel={shown ? (
-        <DeskDeskView view={view} actions={deskActions} scope={tree ? scope : null} column={column} expanded={place.left?.expanded ?? false} session={session}>
+        <DeskDeskView view={view} actions={deskActions} scope={tree ? scope : null} column={column} rail={rail} lane={lane} onColumn={(change) => actions.deskListColumn(change)} expanded={place.left?.expanded ?? false} session={session}>
           {session ? <DeskSessionPanel key={session.pane} session={session} records={records} expanded={place.left?.expanded ?? false} actions={actions} deskActions={deskActions} room={room} /> : views}
         </DeskDeskView>
       ) : null}
@@ -1576,12 +1582,12 @@ function useDeskAgentOpens() {
  * a Workspace's Agent tab's, kept by the core. The keyboard owner names the desk as Desk's (`DESK_SCREEN`), so ⌘W and
  * the area keys act on it, and never while a session stands in its place.
  */
-function DeskDeskView({ view, actions, scope, column, expanded, session, children }: { view: import("./snapshot").DeskViewSnapshot | null; actions: Actions; scope: ExplorerScope | null; /** A thread's list, in the column while no tree takes it. */ column: ReactNode; expanded: boolean; session: DeskLeftSession | null; /** One session, or 볼 것 all; none for the desk's View areas. */ children: ReactNode }) {
+function DeskDeskView({ view, actions, scope, column, rail, lane, onColumn, expanded, session, children }: { view: import("./snapshot").DeskViewSnapshot | null; actions: Actions; scope: ExplorerScope | null; /** A thread's list, in the column while no tree takes it. */ column: ReactNode; /** The list folded to its rail. */ rail: ReactNode; /** The column's width and fold, the core's. */ lane: import("./snapshot").DeskLane; onColumn: (change: ListColumnChange) => void; expanded: boolean; session: DeskLeftSession | null; /** One session, or 볼 것 all; none for the desk's View areas. */ children: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const ends = useMemo(() => ({ onClose: () => actions.deskHideDesk(), expanded, onExpand: () => actions.deskToggleExpanded() }), [actions, expanded]);
   return (
     <div className="flex min-h-0 min-w-0 flex-1" data-workspace-screen={session ? undefined : DESK_SCREEN} data-desk-desk={view?.layout.display_count ?? 0} data-desk-left={session ? "session" : children ? "all_views" : "views"}>
-      {scope ? <div className="flex w-(--size-tree-ideal) min-w-0 shrink-0 flex-col border-r border-border bg-sidebar" data-desk-tool-column="explorer"><ExplorerTree actions={actions} scope={scope} /></div> : column ? <div className="flex w-(--size-tree-ideal) min-w-0 shrink-0 flex-col border-r border-border bg-sidebar" data-desk-tool-column="list">{column}</div> : null}
+      {scope ? <DeskListColumn tool="explorer" lane={lane} rail={null} onChange={onColumn}><ExplorerTree actions={actions} scope={scope} /></DeskListColumn> : column ? <DeskListColumn tool="list" lane={lane} rail={rail} onChange={onColumn}>{column}</DeskListColumn> : null}
       {children && !session ? <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div> : session ? (
         // One place for Escape and ⌘F, as the right side is (`ESCAPE_PLACE`): the ■ standing in the session, its find.
         <div className="flex min-h-0 min-w-0 flex-1 flex-col outline-none" tabIndex={-1} {...{ [ESCAPE_PLACE]: "true" }} data-desk-find-scope="left" data-desk-left-session={session.pane}>{children}</div>

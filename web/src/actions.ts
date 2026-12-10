@@ -144,6 +144,7 @@ import {
 import { frontCard, workspaceViewOf, type LaneView, type Tool } from "./workspace";
 import { drawnPair, pairBesideDesk, pairModeOn } from "./pairView";
 import { startRequestId } from "./startAnswer";
+import type { ListColumnChange } from "./listColumn";
 
 /** The `device_id` an event carries: none for the core's own node, which the core takes as the default. */
 function deviceField(device: string, node: string): { device_id?: string } {
@@ -3399,6 +3400,16 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     deskLaneWidth(panel: "view_width" | "session_width", width: number) {
       const whole = Math.min(8192, Math.max(1, Math.round(width)));
       dispatch({ schema_version: 2, kind: "desk_lane", payload: { [panel]: whole } });
+    },
+
+    /**
+     * A thread's list column let go after a drag or a double-click on its edge (`listColumn.ts`): its width, whether it
+     * is folded to its rail, or both, as one event, a width in whole CSS pixels from 1 to 8192, which the core keeps
+     * across a restart.
+     */
+    deskListColumn(change: ListColumnChange) {
+      const payload = change.list_width === undefined ? change : { ...change, list_width: Math.min(8192, Math.max(1, Math.round(change.list_width))) };
+      dispatch({ schema_version: 2, kind: "desk_lane", payload });
     },
 
     /** The row whose evidence is open, read again masked (PRD memory-self-improve B7); null when none is. */
