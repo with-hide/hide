@@ -49,43 +49,49 @@ describe("the session panel's head (Doop H 다, operator decision 2026-11-25)", 
     return container;
   }
 
-  it("is one title line with files and terminal as icons when there is nothing more to know", async () => {
+  it("is the pane head's one row, files as an icon and the conversation toggle pressed while the conversation shows", async () => {
     const container = await head(null);
-    expect(container.querySelector("[data-desk-session-meta]")).toBeNull();
-    expect(container.querySelector("[data-desk-session-files]")?.textContent).toBe("");
-    expect(container.querySelector("[data-desk-session-terminal]")?.textContent).toBe("");
+    const header = container.querySelector<HTMLElement>("header[data-desk-session-head]")!;
+    expect(header.querySelector("[data-pane-move-row] [data-desk-session-title]")?.textContent).toBe("끊긴 뒤 로그인 고치기");
+    expect(container.querySelectorAll("header")).toHaveLength(1);
+    expect(header.querySelector("[data-desk-session-files]")?.textContent).toBe("");
+    const toggle = header.querySelector("[data-desk-session-terminal]")!;
+    expect([toggle.textContent, toggle.getAttribute("aria-label"), toggle.getAttribute("aria-pressed")]).toEqual(["", "View conversation", "true"]);
   });
 
-  it("adds a quiet second line naming another device, and that it is not connected", async () => {
+  it("names another device, and that it is not connected, on the same row", async () => {
     const container = await head("Windows 노트북", true);
-    const meta = container.querySelector("[data-desk-session-meta]");
-    expect(meta?.querySelector("[data-device-chip]")?.textContent).toBe("Windows 노트북");
-    expect(meta?.querySelector("[data-desk-session-disconnected]")).not.toBeNull();
+    const row = container.querySelector("header [data-pane-move-row]");
+    expect(row?.querySelector("[data-device-chip]")?.textContent).toBe("Windows 노트북");
+    expect(row?.querySelector("[data-desk-session-disconnected]")).not.toBeNull();
   });
 
-  it("names the mission a worker's session works, by its number and name, and settles", async () => {
+  it("names the mission a worker's session works by the pane head's chip, with no Conductor mark, and settles", async () => {
     const saved = useShellStore.getState();
-    const worker = { status: "working", agent_id: "agent-7", pane_id: "w1:p2", machine: null } as Partial<MissionNode>;
-    const missions = { items: [{ id: "mission-101", title: "Desk 2차", device_id: "mac", status: "running", nodes: [worker] }] };
+    const worker = { key: "n1", title: "head", status: "working", depends_on: [], agent_id: "agent-7", pane_id: "w1:p2", machine: null } as Partial<MissionNode>;
+    const missions = { items: [{ id: "mission-101", title: "Desk 2차", device_id: "mac", status: "running", nodes: [worker], conductor: { pane_id: "w1:p1", present: true, session: null }, decision: null, question: null, delay: null, closed_at_unix_ms: null, created_at_unix_ms: 1 }] };
     useShellStore.setState({ rest: { missions } as unknown as SnapshotRest });
     try {
       const container = await head(null, false, { id: "row-1", pane_id: "w1:p2", device_id: "mac" } as AgentRow, "agent-7");
-      const named = container.querySelector('[data-desk-session-meta] [data-desk-session-mission="mission-101"]');
-      expect(named?.textContent).toContain("101");
-      expect(named?.textContent).toContain("Desk 2차");
+      const chip = container.querySelector('header [data-desk-session-mission="mission-101"] [data-pane-mission-chip="mission-101"]');
+      expect(chip?.textContent).toContain("M101");
+      expect(chip?.getAttribute("aria-label")).toContain("Desk 2차");
+      expect(container.querySelector("[data-desk-session-conductor]")).toBeNull();
     } finally {
       useShellStore.setState(saved, true);
     }
   });
 
-  it("draws the mission it conducts as the two-line chip with the pane's hover card, which a press still opens as the map", async () => {
+  it("marks a Conductor and draws the mission it conducts as the pane head's chip, whose hover card is the pane's", async () => {
     const saved = useShellStore.getState();
     const mission = { id: "mission-101", title: "Desk 2차", device_id: "mac", status: "running", nodes: [], conductor: { pane_id: "w1:p2", present: true, session: null }, decision: null, question: null, delay: null, closed_at_unix_ms: null, created_at_unix_ms: 1 };
     useShellStore.setState({ rest: { missions: { items: [mission] } } as unknown as SnapshotRest, agents: [{ pane_id: "w1:p2", device_id: "mac" } as AgentRow] });
     try {
       const container = await head(null);
-      const chip = container.querySelector<HTMLElement>("[data-desk-session-meta] [data-mission-chip]")!;
-      expect([chip.dataset.missionChipCard, chip.textContent]).toEqual(["true", "M101Desk 2차0/0"]);
+      expect(container.querySelector("header [data-desk-session-title] ~ [data-desk-session-conductor]")?.textContent).toBe("Conductor");
+      const work = container.querySelector('header [data-desk-session-mission="mission-101"]')!;
+      const chip = work.querySelector<HTMLElement>('[data-pane-mission-chip="mission-101"]')!;
+      expect(chip.textContent).toContain("M101");
       expect(document.body.querySelector("[data-pane-mission]")).toBeNull();
       await act(async () => chip.dispatchEvent(new MouseEvent("pointerover", { bubbles: true, relatedTarget: null })));
       const card = document.body.querySelector<HTMLElement>("[data-pane-mission='mission-101']")!;
@@ -95,4 +101,5 @@ describe("the session panel's head (Doop H 다, operator decision 2026-11-25)", 
       useShellStore.setState(saved, true);
     }
   });
+
 });
