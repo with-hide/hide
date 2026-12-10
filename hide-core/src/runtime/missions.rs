@@ -948,10 +948,10 @@ pub(crate) struct MissionRuntime {
     pub(crate) reports_owed: Vec<String>,
     pub(crate) reporting: bool,
     pub(crate) reports_again_unix_ms: u64,
-    /// The missions whose safety-net letter to the Conductor's parent is on
-    /// its way now (`mission_net.rs`), so a tick sends it once at a time. At
-    /// most one entry per mission of the book.
-    pub(crate) net_sending: std::collections::BTreeSet<String>,
+    /// Whether the one worker that sends the safety net's owed letters to
+    /// Conductors' parents runs now (`mission_net.rs`): at most one at a
+    /// time for the whole core.
+    pub(crate) net_sending: bool,
     /// The answers the doorbell tried and held, by mission: shown as
     /// waiting for the Conductor's turn (B28). Memory only; a restart shows
     /// an answer as sending until the next pass holds it again.
