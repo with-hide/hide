@@ -84,6 +84,11 @@ export type BrowserSync = {
    * has the core's tabs, so a reload lets go of nothing (PRD outside-path-in-hide B15).
    */
   external_grants?: string[];
+  /**
+   * The grants of the outside files this window draws now, which the host
+   * counts as seen and never puts to sleep; absent from an older shell.
+   */
+  external_shown?: string[];
 };
 
 /** `zoom_in`, `zoom_out` and `zoom_reset` step the page's zoom the way Chrome's ⌘= / ⌘- / ⌘0 do, without moving the keyboard. */
@@ -154,11 +159,29 @@ export type ExternalBridge = {
   open(path: string, mode: "auto" | "source"): Promise<ExternalGrant | null>;
   /** The granted file's bytes, read from the disk now. */
   read(grant: string): Promise<ExternalRead>;
-  /** The granted file's path and kind for this window's badge; null when this window's host does not hold it. */
+  /** The granted file's path and kind for this window's badge, awake or asleep; null when this window's host does not hold it. */
   describe(grant: string): Promise<{ path: string; name: string; kind: ExternalKind } | null>;
-  /** Every grant the host holds now. */
+  /**
+   * The operator shows the file's tab: the host counts it seen and wakes an
+   * asleep file, judging it again as at its first open, or says why it cannot
+   * show it. Absent from an older host, whose files never sleep.
+   */
+  wake?(grant: string): Promise<ExternalWake>;
+  /** Every file the host remembers now, awake or asleep. */
   live(): Promise<string[]>;
+  /** Called with the grants of the files the host forgot, so the core closes their tabs; returns the unsubscribe. Absent from an older host. */
+  onForgot?(listener: (grants: string[]) => void): () => void;
+  /** Called with a file's name when an agent's open of it was refused because no more outside files can be open; returns the unsubscribe. Absent from an older host. */
+  onRefused?(listener: (name: string) => void): () => void;
 };
+
+/**
+ * Why a shown outside file cannot be shown (`ExternalFiles.wake` in
+ * `desktop/src/main/externalFiles.ts`): gone from its place, no longer a file
+ * its viewer shows, unreadable, no room to wake it, or not this host's.
+ */
+export type ExternalWakeFailure = "missing" | "changed" | "unreadable" | "full" | "gone";
+export type ExternalWake = { awake: true } | { failure: ExternalWakeFailure };
 
 export type HostBridge = {
   kind: "electron";
