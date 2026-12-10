@@ -1549,13 +1549,23 @@ impl Runtime {
         shown.dedup();
         let mut changed = false;
         if shown != self.terminal_intents.shown {
-            // A released pane back on screen attaches again (B10).
+            // A pane on screen whose session the core does not hold attaches
+            // (B10): one it released, and one coming on screen that it never
+            // asked for, whose holder attached it at its start while no
+            // layout the core had read held it, so the core dropped that one
+            // report (`ingest_terminal_report`) and holds it neither attached
+            // nor released, which would leave its wheel held for a frame that
+            // never comes (`scroll_pane`). The node answers an attach with
+            // the pane's state, an unchanged one too.
+            let before = self.terminal_intents.shown.iter().collect::<HashSet<_>>();
             let returning = shown
                 .iter()
-                .filter(|pane_id| {
-                    self.terminal_states
-                        .get(*pane_id)
-                        .is_some_and(|state| state.state == "released")
+                .filter(|pane_id| match self.terminal_states.get(*pane_id) {
+                    Some(state) => state.state == "released",
+                    None => {
+                        !before.contains(pane_id)
+                            && !self.terminal_attach_requested.contains(*pane_id)
+                    }
                 })
                 .cloned()
                 .collect::<Vec<_>>();
