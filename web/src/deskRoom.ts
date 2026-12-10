@@ -17,11 +17,27 @@ export type DeskLeftSession = { pane: string; terminal: boolean };
 export type DeskTree = { project: string } | { pane: string };
 
 /**
- * What the left shows over the room while it is not folded (operator decision 2026-12-09, thread #66): one session, or
- * with none the thread's desk, its View tabs; a file tree column at its edge or none; and whether it covers the room
- * whole (`⤢`, B40). A desk with no tab and no tree has nothing to draw (`deskShown`).
+ * What the left shows over the room while it is not folded (operator decision 2026-12-09, thread #66): in its content
+ * one session, or 볼 것 all as picture cards (`views`), or with neither the thread's desk, its View tabs; in its column
+ * a file tree, or in a thread with no tree the thread's list (`ThreadList`); and whether it covers the room whole (`⤢`,
+ * B40). `opened` holds the sessions opened at this left, newest last, so a mission's worker opened from its node's
+ * summary stays under its mission in the list (mission-141 decision D-B); `cleared` the lines the operator took off the
+ * list with `×`, an ended session's and a View's (`listKey`), which this left forgets with it (decision D-C). The room's own desk, which has no list, with
+ * no tab and no tree has nothing to draw (`deskShown`).
  */
-export type DeskLeft = { session: DeskLeftSession | null; tree: DeskTree | null; expanded: boolean };
+export type DeskLeft = { session: DeskLeftSession | null; tree: DeskTree | null; expanded: boolean; views: boolean; opened: readonly string[]; cleared: readonly string[] };
+
+/** A thread's left as it first opens: its list beside the desk, nothing opened from it yet. */
+export const LEFT_OPENED: DeskLeft = { session: null, tree: null, expanded: false, views: false, opened: [], cleared: [] };
+
+/** The sessions a left remembers opening; past it the one opened longest ago is let go. */
+const OPENED_PANES = 16;
+
+/** The lines a left remembers clearing; past it the one cleared longest ago comes back. */
+const CLEARED_LINES = 64;
+
+/** Where a head chip asks the thread's list to stand (operator decision 2026-12-09, thread #66): a mission's line, or the PR group. */
+export type ListReveal = { mission: string } | "pulls";
 
 export type DeskRoomWindow = {
   /**
@@ -34,6 +50,11 @@ export type DeskRoomWindow = {
   thread: number | null;
   /** What the left shows, for the desk of `thread` (the room's own while it is null); null while the left is folded. */
   left: DeskLeft | null;
+  /**
+   * The thread list's item a head chip (the mission chip, the PR chip) asked for and the list has not scrolled to yet:
+   * the list scrolls it into view and lets it go (`takeReveal`); any move of the right side lets it go too.
+   */
+  reveal: ListReveal | null;
   /**
    * The pane whose input box a `답하기` or `직접 쓰기` press asked for and has not given the keyboard yet: that
    * session's panel takes it once its box stands (`takeAnswer`), whether the session was open at the press or
@@ -87,7 +108,7 @@ const KEPT_DESKS = 32;
 /** The default bot's id, Hide (`hide_core::desk::bots::DEFAULT_BOT`). */
 export const DEFAULT_BOT = "hide";
 
-export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, left: null, answer: null, reply: null, kept: [], settings: null, week: false, automation: null, editing: null };
+export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, left: null, reveal: null, answer: null, reply: null, kept: [], settings: null, week: false, automation: null, editing: null };
 
 /**
  * The thread whose desk the room shows (operator decision 2026-12-04): the thread at the right; null for the room's
@@ -113,7 +134,7 @@ function withLeft(room: DeskRoomWindow, next: DeskRoomWindow): DeskRoomWindow {
 }
 
 /** Every move of the right side starts from this: nothing at the right asks for a keyboard any more. */
-const RIGHT_CLEARED = { answer: null, reply: null, settings: null, week: false, automation: null } as const;
+const RIGHT_CLEARED = { answer: null, reply: null, settings: null, week: false, automation: null, reveal: null } as const;
 
 /**
  * A bot's tile pressed (B7): its room, its right side as it was left (`side`, operator 2026-12-04), 개요 where nothing
@@ -125,10 +146,19 @@ export function openBot(room: DeskRoomWindow, bot: string, side?: DeskBotSide): 
   return withLeft(room, { ...room, ...RIGHT_CLEARED, bot, thread: side?.thread ?? null });
 }
 
-/** Whether the left is drawn: not folded, and holding a session, a tree or a tab (B6). */
+/**
+ * Whether the left is drawn: not folded, and in a thread, whose list it always holds, or holding a session, a tree or a
+ * tab (B6).
+ */
 export function deskShown(room: DeskRoomWindow, tabs: number): boolean {
   const left = room.left;
-  return left !== null && (left.session !== null || left.tree !== null || tabs > 0);
+  return left !== null && (room.thread !== null || left.session !== null || left.tree !== null || tabs > 0);
+}
+
+/** `pane` remembered as opened at `left`, the newest, once. */
+function withOpened(opened: readonly string[], pane: string): readonly string[] {
+  if (opened[opened.length - 1] === pane) return opened;
+  return [...opened.filter((one) => one !== pane), pane].slice(-OPENED_PANES);
 }
 
 /** The session the left shows, while it shows one. */
@@ -153,7 +183,7 @@ export function openSession(room: DeskRoomWindow, pane: string, options: { answe
     return { ...room, answer, left: { ...left, session: { pane, terminal: next } } };
   }
   const tree = left?.tree && "pane" in left.tree ? null : (left?.tree ?? null);
-  return { ...room, left: { session: { pane, terminal: terminal ?? false }, tree, expanded: left?.expanded ?? false }, answer, reply: null };
+  return { ...room, left: { ...(left ?? LEFT_OPENED), session: { pane, terminal: terminal ?? false }, tree, views: false, opened: withOpened(left?.opened ?? [], pane) }, answer, reply: null };
 }
 
 /**
@@ -255,8 +285,60 @@ export function findsIn(find: { bot?: BotConversation } | null | undefined, bot:
  */
 export function showDesk(room: DeskRoomWindow): DeskRoomWindow {
   const left = room.left;
-  if (left !== null && left.session === null) return room;
-  return { ...room, left: { session: null, tree: left?.tree ?? null, expanded: left?.expanded ?? false }, answer: left?.session && room.answer === left.session.pane ? null : room.answer };
+  if (left !== null && left.session === null && !left.views) return room;
+  return { ...room, left: { ...(left ?? LEFT_OPENED), session: null, views: false }, answer: left?.session && room.answer === left.session.pane ? null : room.answer };
+}
+
+/**
+ * `볼 것 N` pressed on the thread's list, or its `이전 N개 ›` (operator decision 2026-12-09, thread #66): 볼 것 all, as
+ * picture cards, in the content's place, a session there giving way.
+ */
+export function showViews(room: DeskRoomWindow): DeskRoomWindow {
+  const left = room.left ?? LEFT_OPENED;
+  if (room.left !== null && left.views) return room;
+  return { ...room, left: { ...left, session: null, views: true }, answer: left.session && room.answer === left.session.pane ? null : room.answer };
+}
+
+/**
+ * The thread head's panel toggle (operator decision 2026-12-09, thread #66): the left opens on the thread's list, or
+ * folds. Only a thread has a list, so with none at the right it does nothing.
+ */
+export function toggleLeft(room: DeskRoomWindow): DeskRoomWindow {
+  if (room.thread === null) return room;
+  return room.left === null ? { ...room, left: LEFT_OPENED } : hideDesk(room);
+}
+
+/**
+ * A head chip pressed (the mission chip, the PR chip): the left opens, or stays, with the list in its column in place
+ * of a tree, scrolled to `item` (`reveal`).
+ */
+export function revealInList(room: DeskRoomWindow, item: ListReveal): DeskRoomWindow {
+  if (room.thread === null) return room;
+  const left = room.left ?? LEFT_OPENED;
+  return { ...room, left: left.tree === null ? left : { ...left, tree: null }, reveal: item };
+}
+
+/**
+ * `×` on a line of the thread's list (decision D-C): an ended session's row, whose record stays where it is, or a 볼 것
+ * line, whose View stays open where it stands and whose file stays as it is; the line's key (`listKey` in
+ * `threadList.ts`) is kept with the left, so with no left open there is no line to clear.
+ */
+export function clearFromList(room: DeskRoomWindow, key: string): DeskRoomWindow {
+  const left = room.left;
+  if (left === null || left.cleared.includes(key)) return room;
+  return { ...room, left: { ...left, cleared: [...left.cleared, key].slice(-CLEARED_LINES) } };
+}
+
+/** Cleared lines whose View changed since (`staleListKeys`): let go, so that View's line stays on the list. */
+export function forgetFromList(room: DeskRoomWindow, keys: readonly string[]): DeskRoomWindow {
+  const left = room.left;
+  if (left === null || !keys.some((key) => left.cleared.includes(key))) return room;
+  return { ...room, left: { ...left, cleared: left.cleared.filter((key) => !keys.includes(key)) } };
+}
+
+/** The list scrolled to what a chip asked for: nothing asks again. */
+export function takeReveal(room: DeskRoomWindow): DeskRoomWindow {
+  return room.reveal === null ? room : { ...room, reveal: null };
 }
 
 /**
@@ -299,10 +381,11 @@ export function toggleExplorer(room: DeskRoomWindow): DeskRoomWindow {
  */
 export function toggleProjectFiles(room: DeskRoomWindow, project: string, tabs: number): DeskRoomWindow {
   if (room.settings !== null || room.automation !== null) return room;
-  const left = room.left ?? { session: null, tree: null, expanded: false };
+  const left = room.left ?? LEFT_OPENED;
   const open = left.tree !== null && "project" in left.tree && left.tree.project === project;
   if (!open) return { ...room, left: { ...left, tree: { project } } };
-  return left.session === null && tabs === 0 ? hideDesk(room) : { ...room, left: { ...left, tree: null } };
+  // A thread's left keeps its list in the column the tree gave back.
+  return room.thread === null && left.session === null && tabs === 0 ? hideDesk(room) : { ...room, left: { ...left, tree: null } };
 }
 
 /** `left` with its session and its tree following the pane a gone session runs in now; the same value when none moved. */
@@ -310,7 +393,9 @@ function leftFollowing(left: DeskLeft, moved: readonly DeskMoved[]): DeskLeft {
   const live = (pane: string) => livePane(moved, pane);
   const session = left.session && live(left.session.pane) !== left.session.pane ? { pane: live(left.session.pane), terminal: false } : left.session;
   const tree = left.tree && "pane" in left.tree && live(left.tree.pane) !== left.tree.pane ? { pane: live(left.tree.pane) } : left.tree;
-  return session === left.session && tree === left.tree ? left : { ...left, session, tree };
+  const movedOpened = left.opened.some((pane) => live(pane) !== pane);
+  const opened = movedOpened ? [...new Set(left.opened.map(live))] : left.opened;
+  return session === left.session && tree === left.tree && opened === left.opened ? left : { ...left, session, tree, opened };
 }
 
 /**
@@ -367,7 +452,7 @@ export function closeSide(room: DeskRoomWindow): DeskRoomWindow {
  * yet is let go with the room, and a session's terminal goes back to its tab.
  */
 export function leaveRoom(room: DeskRoomWindow): DeskRoomWindow {
-  return room.left !== null || room.answer !== null || room.reply !== null || room.kept.length > 0 || room.settings !== null || room.week || room.automation !== null || room.editing !== null ? { ...room, left: null, answer: null, reply: null, kept: [], settings: null, week: false, automation: null, editing: null } : room;
+  return room.left !== null || room.reveal !== null || room.answer !== null || room.reply !== null || room.kept.length > 0 || room.settings !== null || room.week || room.automation !== null || room.editing !== null ? { ...room, left: null, reveal: null, answer: null, reply: null, kept: [], settings: null, week: false, automation: null, editing: null } : room;
 }
 
 /**
@@ -428,9 +513,10 @@ function pageAsFile(made: DeskOutput): DeskOutput {
 /**
  * The panels' first widths before the operator drags one, and their floors
  * (B24), in CSS pixels. The desk's first width reaches left over the
- * sidebar until `panelMargin` of the window is left (Doop ③-다).
+ * sidebar until `panelMargin` of the window is left (Doop ③-다); `strip` is
+ * a thread's width in a narrow room (`--size-rail`).
  */
-export const DESK_WIDTHS = { session: 500, panelMargin: 140, sessionMin: 360, viewMin: 360, chatMin: 420 } as const;
+export const DESK_WIDTHS = { session: 500, panelMargin: 140, sessionMin: 360, viewMin: 360, chatMin: 420, strip: 48 } as const;
 
 /**
  * The widths the room draws (B22-B24): the remembered ones, else the first
@@ -439,10 +525,10 @@ export const DESK_WIDTHS = { session: 500, panelMargin: 140, sessionMin: 360, vi
  * width gives way first, down to its floor; while the left shows (`desk`),
  * the right side then gives way down to its own floor so the left's floor
  * fits beside it, over the sidebar too (operator decision 2026-12-09); with no room for both floors the desk
- * covers Desk's place whole. A session panel that would leave Desk's chat
+ * covers Desk's place whole, and a side that has a strip (`strip`, a thread's) shrinks to it (`stripped`). A session panel that would leave Desk's chat
  * under its floor floats over the chat.
  */
-export function roomWidths(available: number, reach: number, stored: { view_width: number | null; session_width: number | null }, session: boolean, desk = false): { session: number; view: number; viewMax: number; panelCovers: boolean; sessionFloats: boolean } {
+export function roomWidths(available: number, reach: number, stored: { view_width: number | null; session_width: number | null }, session: boolean, desk = false, strip: number | null = null): { session: number; view: number; viewMax: number; panelCovers: boolean; sessionFloats: boolean; stripped: boolean } {
   const sessionWant = Math.max(DESK_WIDTHS.sessionMin, stored.session_width ?? DESK_WIDTHS.session);
   const yields = desk ? available + reach - DESK_WIDTHS.viewMin : available;
   const sessionWidth = session ? Math.min(sessionWant, Math.max(DESK_WIDTHS.sessionMin, Math.min(available, yields))) : 0;
@@ -451,6 +537,11 @@ export function roomWidths(available: number, reach: number, stored: { view_widt
   const viewMax = Math.max(0, left + reach);
   const viewWant = Math.max(DESK_WIDTHS.viewMin, stored.view_width ?? viewMax - DESK_WIDTHS.panelMargin);
   const panelCovers = viewMax < DESK_WIDTHS.viewMin;
+  // Too narrow for both floors, a side that can shrink to its strip does (a thread, `‹` bringing it back), so the left
+  // takes the rest of the room's width (operator decision 2026-12-09, thread #66, frame 2 좁은 창).
+  // A room not measured yet (0 wide) shrinks nothing. The left reaches over the sidebar too, as it does at its first
+  // width, so a narrow window gives it the window's width less the strip.
+  if (panelCovers && desk && session && strip !== null && available > strip) return { session: strip, view: Math.max(0, available - strip + reach), viewMax, panelCovers, sessionFloats: false, stripped: true };
   const view = panelCovers ? Math.max(0, left) : Math.min(viewWant, viewMax);
-  return { session: sessionWidth, view, viewMax, panelCovers, sessionFloats };
+  return { session: sessionWidth, view, viewMax, panelCovers, sessionFloats, stripped: false };
 }

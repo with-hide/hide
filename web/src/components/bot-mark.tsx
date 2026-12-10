@@ -249,6 +249,21 @@ export function BotFaceWithDot({ face, badge, agent, size = "tile", className }:
 }
 
 /**
+ * A small mark (an icon, a file's kind) wearing a dot on its upper-right corner, cut out of the mark the way a bot's face
+ * wears its dot (`badge-corner-reply-dot`, `badge-hole-top`), so the dot never covers the glyph: a Hide Bot thread's panel
+ * toggle and its list's 볼 것 lines (operator, mission-141 gate d1). `dot` is the mark drawn there (a `StatusMark`), sized
+ * by the corner; none draws the mark alone.
+ */
+export function MarkWithCornerDot({ dot, children, className }: { dot: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <span className={cn("relative flex shrink-0", dot ? CORNER.replyDot : null, className)} data-corner-dot={dot ? "true" : undefined}>
+      <span className={cn("flex", dot ? "badge-hole-top" : null)}>{children}</span>
+      {dot ? <span className="absolute -top-(--badge-top-out) -right-(--badge-top-out) flex size-(--badge-top-size) items-center justify-center [&>*]:size-full">{dot}</span> : null}
+    </span>
+  );
+}
+
+/**
  * The default Hide Bot's face as a line glyph, at an icon's size in the text colour: the rounded head and its two eyes, drawn as a
  * lucide icon is, so it stands among them, as the phone bar's 봇 tab does (mission-131, operator 2026-12-05). Decorative.
  */

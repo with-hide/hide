@@ -8,7 +8,7 @@
 // and the room's window state (`deskRoom.ts`), which the core keeps only the
 // widths of.
 
-import { LoaderCircleIcon, PlayIcon, XIcon } from "lucide-react";
+import { ChevronLeftIcon, LoaderCircleIcon, PlayIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Actions } from "./actions";
@@ -30,7 +30,13 @@ import { useDeskTyping, type DeskTypingBox } from "./deskTyping";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
 import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-list";
 import { useThreadRowMenu } from "./components/desk/thread-row-menu";
-import { standingSessions, ThreadFilesButton, ThreadHead, threadSessions, useDeskThreadPage, useThreadFilesRequest, type ThreadFolder, type ThreadSession, type ThreadSessionLine } from "./components/desk/desk-thread-panel";
+import { ENDED_STATES, standingSessions, ThreadFilesButton, ThreadHead, ThreadPanelToggle, threadSessions, useDeskThreadPage, useThreadFilesRequest, type ThreadFolder, type ThreadSession, type ThreadSessionLine } from "./components/desk/desk-thread-panel";
+import { ThreadList, type ThreadListActions } from "./components/desk/thread-list";
+import { ThreadViews, type ViewOrigin } from "./components/desk/thread-views";
+import { layoutDisplays, listKey, staleListKeys, threadList, type ListSession, type ThreadListModel } from "./threadList";
+import { PartsMark } from "./components/pr-mark";
+import { prMarkParts } from "./prMark";
+import { StoredMissionChip } from "./components/mission-chip";
 import { agentProductName } from "./agentAdapters";
 import type { DeskDraft } from "./ui";
 import { agentOpenedHere, deskViewOf, DESK_SCREEN, type DeskOpenOptions, type DeskOpenSeen } from "./deskDesk";
@@ -46,8 +52,7 @@ import { conversationSleep } from "./sleep";
 import { LineButton } from "./LinkSessions";
 import { resumeBlock, resumeCheckout } from "./linkPanel";
 import { resumeFailureText, resumeReason, resumeRequest, useSessionResume } from "./useSessionResume";
-import { OutputShelf, ShelfChips, outputTrayViews, shelfCount, type TrayViews } from "./components/desk/output-shelf";
-import { PaneMissionChip } from "./PaneMissionChip";
+import { OutputShelf, outputTrayViews, type TrayViews } from "./components/desk/output-shelf";
 import { botGlance, GlanceCrumb, GlancePanel } from "./components/desk/glance-panel";
 import { AutomationForm } from "./AutomationForm";
 import { AutomationDialog, botAutomations, GlanceAutomations } from "./components/desk/glance-automations";
@@ -73,7 +78,6 @@ import { useThreadMission } from "./components/desk/thread-mission";
 import { threadRunningWork, type RunningItem } from "./components/desk/running-work";
 import { useThreadTray } from "./components/desk/thread-tray";
 import { JOINED_ROOM, ThreadMessage, useMessageHover } from "./components/conversation/thread-message";
-import { BotFace } from "./components/bot-mark";
 import { AuthorFace, AuthorName, authorKey } from "./components/desk/post-author";
 import { botConnections, outsideReaches } from "./externalTools";
 import { GlanceConnections } from "./components/desk/glance-connections";
@@ -91,7 +95,8 @@ import { FileDropZone } from "./components/desk/file-drop";
 import { useEscapeLayer } from "./components/ui/layer";
 import { useInterfaceTranslation } from "./i18n/client";
 import { machineName } from "./screenMachine";
-import { catalogOf, catalogWorkspaces, checkoutOfPane, localDeviceId, paneRowOf, type DeskAgent, type DeskAttachment, type DeskBotPart, type DeskGlanceFile, type DeskMention, type DetailPlace, type DeskThreadMade, type DeskThreadRow, type SessionPull, type SleepingSession, type SnapshotRest } from "./snapshot";
+import type { TFunction } from "i18next";
+import { catalogOf, catalogWorkspaces, checkoutOfPane, localDeviceId, paneRowOf, type AgentRow, type ViewDisplaySnapshot, type DeskAgent, type DeskAttachment, type DeskBotPart, type DeskGlanceFile, type DeskMention, type DeskThreadMade, type DeskThreadRow, type SessionPull, type SleepingSession, type SnapshotRest } from "./snapshot";
 import { askingSession } from "./sessionWork";
 import { taskListWord } from "./agentRow";
 import { jobStateWords } from "./components/desk/desk-job-card";
@@ -105,8 +110,6 @@ import { pageLooked } from "./viewFocus";
 
 const NO_JOBS: DeskJob[] = [];
 const NO_GLANCE_FILES: readonly DeskGlanceFile[] = [];
-/** A pull request opens beside the session it belongs to, as from that session's tab. */
-const shelfPlace = (pane: string | undefined): DetailPlace => (pane ? { pane } : "owner");
 
 /** Settings › 봇 (B4, B19, B21; hide-bot-threads B27; external-connections B43). */
 export function DeskSettingsPage({ actions }: { actions: Actions }) {
@@ -740,12 +743,18 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
   const scope = useMemo<ExplorerScope | null>(() => (scopeCheckout && scopeDevice ? { device: scopeDevice, checkout: scopeCheckout } : null), [scopeCheckout, scopeDevice]);
   const deskActions = useDeskPartActions(actions, room, scope);
   const shown = deskShown(place, view?.layout.display_count ?? 0);
-  // The gone sessions the thread at the right knows past the snapshot's caps (its page's records), so one it names
-  // opens its record at the left too.
-  const [threadRecords, setThreadRecords] = useState<{ thread: number; records: readonly DeskRecord[] } | null>(null);
-  const records = threadRecords !== null && threadRecords.thread === place.thread ? threadRecords.records : NO_RECORDS;
-  const onRecords = useCallback((thread: number, records: readonly DeskRecord[]) => setThreadRecords((was) => (was?.thread === thread && was.records === records ? was : { thread, records })), []);
+  // What the thread at the right tells the left: its list, and the gone sessions it knows past the snapshot's caps (its
+  // page's records), so one it names opens its record at the left too.
+  const [known, setKnown] = useState<ThreadKnown | null>(null);
+  const here = known !== null && known.thread === place.thread ? known : null;
+  const records = here?.records ?? NO_RECORDS;
+  const onThread = useCallback((next: ThreadKnown) => setKnown((was) => (was !== null && was.thread === next.thread && was.records === next.records && was.list === next.list && was.openOutput === next.openOutput ? was : next)), []);
   const session = place.left?.session ?? null;
+  const listActions = useThreadListActions(actions, room, here?.openOutput ?? null, here?.list.viewKey ?? null);
+  const origin = useViewOrigin();
+  // A thread's left has its list in the column, unless the file tree took the column's place (frame 2, 파일 찾기).
+  const column = here && place.left && !tree ? <ThreadList model={here.list} picked={{ session: session?.pane ?? null, views: place.left.views }} reveal={place.reveal} actions={listActions} /> : null;
+  const views = here && place.left?.views ? <ThreadViews outputs={here.list.views?.all ?? NO_OUTPUTS} more={here.list.views?.more ?? false} origin={origin} onOpen={here.openOutput} /> : null;
   const side = rightSide(place, lane.bot_sides?.[place.bot]?.glance_folded ?? false);
   // A session at the left keeps Escape for itself (its ■, its terminal), so it is no Escape layer and Escape never folds
   // it (keyboard.ts); its `✕`, the dim and ⌘E do. The desk's tabs dim the rest and Escape hides them first; they are
@@ -769,17 +778,80 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
       widths={lane}
       expanded={place.left?.expanded ?? false}
       glance={side === "glance"}
-      side={side === "settings" && place.settings ? <BotSettingsPanel key={place.settings.id} open={place.settings} actions={actions} onClose={() => actions.closeBotSettings(place.settings!)} standing={() => useUiStore.getState().deskRoom.settings === place.settings} /> : side === "automation" && place.automation !== null ? <DeskAutomationSide key={place.automation} id={place.automation} actions={actions} /> : side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} older={older} actions={actions} deskActions={deskActions} room={room} onRecords={onRecords} /> : side === "glance" ? <DeskGlance key={place.bot} actions={actions} room={room} bot={place.bot} older={older} /> : null}
+      side={side === "settings" && place.settings ? <BotSettingsPanel key={place.settings.id} open={place.settings} actions={actions} onClose={() => actions.closeBotSettings(place.settings!)} standing={() => useUiStore.getState().deskRoom.settings === place.settings} /> : side === "automation" && place.automation !== null ? <DeskAutomationSide key={place.automation} id={place.automation} actions={actions} /> : side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} older={older} actions={actions} room={room} onThread={onThread} /> : side === "glance" ? <DeskGlance key={place.bot} actions={actions} room={room} bot={place.bot} older={older} /> : null}
       panel={shown ? (
-        <DeskDeskView view={view} actions={deskActions} scope={tree ? scope : null} expanded={place.left?.expanded ?? false} session={session}>
-          {session ? <DeskSessionPanel key={session.pane} session={session} records={records} expanded={place.left?.expanded ?? false} actions={actions} deskActions={deskActions} room={room} /> : null}
+        <DeskDeskView view={view} actions={deskActions} scope={tree ? scope : null} column={column} expanded={place.left?.expanded ?? false} session={session}>
+          {session ? <DeskSessionPanel key={session.pane} session={session} records={records} expanded={place.left?.expanded ?? false} actions={actions} deskActions={deskActions} room={room} /> : views}
         </DeskDeskView>
       ) : null}
+      strip={side === "thread" ? <ThreadStrip onBack={() => actions.deskHideDesk()} /> : null}
       onDim={() => actions.deskHideDesk()}
       onWidth={(panel, width) => actions.deskLaneWidth(panel, width)}
     />
     <DeskAutomationEdit bot={place.bot} editing={place.editing} actions={actions} />
     </>
+  );
+}
+
+/** What the thread at the right tells the room's left: its list, the gone sessions its page knows, and how one of its Views opens. */
+type ThreadKnown = { thread: number; records: readonly DeskRecord[]; list: ThreadListModel; openOutput: (output: DeskOutput) => void };
+
+/** What a line of the thread's list opens, each as the same press elsewhere in the room opens it. */
+function useThreadListActions(actions: Actions, room: RoomActions, openOutput: ((output: DeskOutput) => void) | null, key: ((output: DeskOutput) => string) | null): ThreadListActions {
+  return useMemo(() => ({
+    onView: (output) => {
+      if (!openOutput) return useShellStore.getState().noteDiagnostic("desk list: no thread to open the View of");
+      openOutput(output);
+    },
+    onViewClose: (output) => {
+      if (!key) return useShellStore.getState().noteDiagnostic("desk list: no thread list to clear the View from");
+      actions.deskListClear(key(output));
+    },
+    onViewsAll: () => actions.deskShowViews(),
+    onMission: room.mission,
+    onSession: (pane) => room.pane(pane),
+    onClear: (pane) => actions.deskListClear(listKey({ session: pane })),
+    onWorkspace: (pane) => actions.openAgent(pane),
+    onEnd: (pane) => actions.closeSession(pane),
+    onPull: (pull) => openPullRequest(actions, pull.url, `#${pull.number}`),
+    onBrowser: (display) => actions.deskFocusTab(display.id),
+    onRevealed: () => actions.deskListRevealed(),
+  }), [actions, room, openOutput, key]);
+}
+
+/**
+ * Who opened a View and when, for 볼 것 all's cards, as the core's record of its Views says (`desk_jobs.glance.files`):
+ * the session by its sidebar row's name, else its card's, the bot for one its own agent opened; nothing for a View the
+ * record does not hold, so no name or time is made up.
+ */
+function useViewOrigin(): (output: DeskOutput) => ViewOrigin | null {
+  const files = useShellStore((s) => s.deskJobs?.glance.files ?? NO_GLANCE_FILES);
+  const jobs = useShellStore((s) => s.deskJobs);
+  const agents = useShellStore((s) => s.agents);
+  const remote = useShellStore((s) => s.rest?.status?.remote);
+  const desk = useShellStore((s) => s.desk);
+  return useMemo(() => {
+    const rows = agentsByPane(allAgents(agents, remote));
+    const cards = laneCards(jobs);
+    return (output: DeskOutput) => {
+      const file = files.find((one) => one.id === output.id && one.device_id === output.device_id && one.checkout === output.checkout);
+      if (!file) return null;
+      const bot = file.bot ? desk?.bots?.find((one) => one.id === file.bot)?.name ?? null : null;
+      const who = file.pane_id === null ? bot : (rows.get(file.pane_id)?.identity_label ?? cards.find((card) => card.pane_id === file.pane_id)?.title ?? null);
+      return { who, at: file.opened_at_unix_ms ?? null };
+    };
+  }, [files, jobs, agents, remote, desk]);
+}
+
+/** A thread shrunk to its strip in a narrow room while the left takes the rest (frame 2, 좁은 창): `‹` folds the left and the thread stands again. */
+function ThreadStrip({ onBack }: { onBack: () => void }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <div className="flex min-h-0 flex-1 flex-col items-center bg-sidebar pt-xs" data-desk-thread-strip="true">
+      <Hint label={t("desk.opened.back")} side="left">
+        <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={t("desk.opened.back")} onClick={onBack} data-desk-thread-strip-back="true"><ChevronLeftIcon /></Button>
+      </Hint>
+    </div>
   );
 }
 
@@ -832,7 +904,7 @@ function DeskAutomationEdit({ bot, editing, actions }: { bot: string; editing: s
  * the Workspace (operator decision 2026-12-09, thread #66). A thread the core no longer keeps closes, and 한눈에 stands
  * there again (B45).
  */
-function DeskThreadView({ thread, older, actions, deskActions, room, onRecords }: { thread: number; older: readonly DeskThreadRow[]; actions: Actions; deskActions: Actions; room: RoomActions; /** Hears the gone sessions its page knows, which the left opens their records from. */ onRecords: (thread: number, records: readonly DeskRecord[]) => void }) {
+function DeskThreadView({ thread, older, actions, room, onThread }: { thread: number; older: readonly DeskThreadRow[]; actions: Actions; room: RoomActions; /** Hears what the left draws of the thread: its list, and the gone sessions its page knows, which the left opens their records from. */ onThread: (known: ThreadKnown) => void }) {
   const { t } = useInterfaceTranslation();
   const section = useShellStore((s) => s.deskThreads);
   const listed = useMemo(() => threadRow(thread, section, older), [thread, section, older]);
@@ -854,7 +926,6 @@ function DeskThreadView({ thread, older, actions, deskActions, room, onRecords }
   }, [read.page, live]);
   const sessions = useMemo(() => threadSessions(read.page, cards), [read.page, cards]);
   const records = read.page?.records ?? NO_RECORDS;
-  useEffect(() => onRecords(thread, records), [onRecords, thread, records]);
   const open = useMemo(() => ({ sessions, records }), [sessions, records]);
   const gone = read.state === "gone";
   // A thread no longer kept is dimmed wherever this thread names it, its first post too (B20).
@@ -876,8 +947,8 @@ function DeskThreadView({ thread, older, actions, deskActions, room, onRecords }
   const folders = useMemo(() => latest, [foldersKey]);
   const findPlace = useMemo(() => ({ bot: { thread } }), [thread]);
   const lines = useThreadSessionLines(sessions);
-  // What the thread's sessions made, as the core decided it on its row (`made`), read for its head's chips and for the tray
-  // over its box (볼 것); a View opens in the project its session works in, as the core listed it.
+  // What the thread's sessions made, as the core decided it on its row (`made`), read for its list, its head's chips and
+  // the tray over its box (볼 것); a View opens in the project its session works in, as the core listed it.
   const madeOutputs = row?.made?.outputs ?? NO_MADE_OUTPUTS;
   const openOutput = useCallback((output: DeskOutput) => {
     const listed = madeOutputs.find((one) => outputKey(one) === outputKey(output));
@@ -885,6 +956,16 @@ function DeskThreadView({ thread, older, actions, deskActions, room, onRecords }
     actions.deskOpen({ kind: "output", ...madeView(listed) });
   }, [actions, madeOutputs]);
   const views = useMemo<TrayViews | null>(() => outputTrayViews(madeOutputs, openOutput), [madeOutputs, openOutput]);
+  const list = useThreadListModel(thread, row, sessions);
+  // A cleared View that changed since (opened again, or looked at) is let go, so it does not leave the list again once read.
+  const cleared = useUiStore((s) => s.deskRoom.left?.cleared ?? NO_PANES);
+  const viewKey = list.viewKey;
+  useEffect(() => {
+    const stale = staleListKeys(cleared, madeOutputs, viewKey);
+    if (stale.length > 0) actions.deskListForget(stale);
+  }, [cleared, madeOutputs, viewKey, actions]);
+  useEffect(() => onThread({ thread, records, list, openOutput }), [onThread, thread, records, list, openOutput]);
+  const leftOpen = useUiStore((s) => s.deskRoom.left !== null);
   // Its chips read the gone sessions its page keeps past the snapshot's caps too, so an ended one still opens (D-28).
   const chips = useSessionChipSource(room.session, null, records);
   if (!row) return <p className="m-auto px-md text-caption text-muted-foreground" data-desk-thread-reading={thread}>{t(read.state === "failed" ? "desk.panel.readFailed" : "desk.panel.reading")}</p>;
@@ -895,16 +976,14 @@ function DeskThreadView({ thread, older, actions, deskActions, room, onRecords }
     <GoneThreads.Provider value={goneThreads}>
     <SessionChipProvider source={chips}>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-hide-bot-thread={thread}>
-      <ThreadMade made={row.made} projects={projects} actions={actions} deskActions={deskActions} onOpen={openOutput}>
-        {(made, files) => (
+      <ThreadMade made={row.made} projects={projects} actions={actions}>
+        {(chips, files) => (
           <ThreadHead
             thread={thread}
             title={row.title}
-            face={<BotFace bot={rowBotFace(row, desk)} size="row" />}
-            replies={row.replies}
-            at={row.last_reply_at_unix_ms ?? row.last_at_unix_ms}
+            panel={<ThreadPanelToggle open={leftOpen} count={list.count} asks={row.mark === "turn" && !row.mark_read} unseen={madeOutputs.some((output) => !output.seen)} onToggle={() => actions.deskToggleList()} />}
             workspace={workspace}
-            made={made}
+            chips={chips}
             files={files}
             onClose={() => actions.deskCloseSession()}
           />
@@ -919,6 +998,16 @@ function DeskThreadView({ thread, older, actions, deskActions, room, onRecords }
   );
 }
 
+/** A session as a list draws it: its sidebar row's name, the mark its card or row wears, and that mark in the task list's words; an ended one in its card's words. */
+function sessionLine(t: TFunction<"translation">, pane: string, card: DeskJob | null, row: AgentRow | undefined): ListSession | null {
+  if (!card && !row) return null;
+  const ended = card !== null && ENDED_STATES.has(card.state);
+  const mark = ended ? null : (card?.mark ?? row?.mark ?? null);
+  const read = card?.mark_read ?? false;
+  const words = (ended ? null : taskListWord(t, mark, read)) ?? (card ? jobStateWords(t, card) : "");
+  return { pane, name: row?.identity_label ?? card?.title ?? pane, mark, read, words, ended, agent: card?.agent_kind ?? row?.agent_kind ?? null };
+}
+
 /**
  * The sessions `작업공간 ↗` marks, standing somewhere, each named by its sidebar row, a device's row included, and its
  * state said in the task list's words (`taskListWord`); one whose mark says no state says what its card says.
@@ -929,27 +1018,75 @@ function useThreadSessionLines(sessions: readonly ThreadSession[]): ThreadSessio
   const remote = useShellStore((s) => s.rest?.status?.remote);
   return useMemo(() => {
     const rows = agentsByPane(allAgents(agents, remote));
-    return standingSessions(sessions).map((session) => {
-      const row = session.pane ? rows.get(session.pane) : undefined;
-      // The words say the state its dot draws (the card's mark), in the task list's words (final.html ⑦).
-      const mark = session.card?.mark ?? row?.mark ?? null;
-      const words = taskListWord(t, mark, session.card?.mark_read ?? false) ?? (session.card ? jobStateWords(t, session.card) : "");
-      return { session, name: row?.identity_label ?? session.card?.title ?? session.job, words };
+    return standingSessions(sessions).flatMap((session) => {
+      const line = session.pane ? sessionLine(t, session.pane, session.card, rows.get(session.pane)) : null;
+      return line ? [{ session, name: line.name, words: line.words }] : [];
     });
   }, [sessions, agents, remote, t]);
 }
 
 /**
- * What the thread's sessions made, for its head (PRD Hide Bot 2 D-43, B47; final.html ⑦), as the core decided it on its row
- * (`DeskThreadRow.made`): `뷰 N` over their Views and the ones the bot opened in this thread, each mission they lead as its
- * Conductor's pane head draws it, with its card, then their pull requests; and `파일` for the projects the catalog lists of
- * those its sessions went to. Each opens as it would from its session's pane, and with nothing made there is nothing drawn.
+ * The thread's list (`threadList`, operator decision 2026-12-09, thread #66): its Views, the missions it records with
+ * their Conductors and the workers opened at its left, the sessions it started, its pull requests and its desk's
+ * browser tabs, each session with the state its card or row already says.
  */
-function ThreadMade({ made, projects, actions, deskActions, onOpen, children }: { made: DeskThreadMade | undefined; projects: readonly ThreadProject[]; actions: Actions; deskActions: Actions; onOpen: (output: DeskOutput) => void; children: (made: ReactNode, files: ReactNode) => ReactNode }) {
+function useThreadListModel(thread: number, row: DeskThreadRow | null, sessions: readonly ThreadSession[]): ThreadListModel {
+  const { t } = useInterfaceTranslation();
+  const agents = useShellStore((s) => s.agents);
+  const remote = useShellStore((s) => s.rest?.status?.remote);
+  const jobs = useShellStore((s) => s.deskJobs);
+  const kept = useShellStore((s) => (s.rest?.missions?.failed ? null : s.rest?.missions?.items));
+  const view = useShellStore((s) => deskViewOf(s.rest, thread));
+  const left = useUiStore((s) => s.deskRoom.left);
+  const glance = useShellStore((s) => s.deskJobs?.glance.files ?? NO_GLANCE_FILES);
+  return useMemo(() => {
+    const rows = agentsByPane(allAgents(agents, remote));
+    const cards = new Map(laneCards(jobs).flatMap((card) => (card.pane_id ? [[card.pane_id, card] as const] : [])));
+    // A mission is drawn from the core's record of it, so none is listed while the record cannot be read.
+    const missions = (row?.missions ?? row?.made?.missions ?? NO_MADE_MISSIONS).flatMap((id) => kept?.find((one) => one.id === id) ?? []);
+    const opened = left?.opened ?? NO_PANES;
+    const lines = new Map<string, ListSession>();
+    for (const session of sessions) {
+      const line = session.pane ? sessionLine(t, session.pane, session.card, rows.get(session.pane)) : null;
+      if (line) lines.set(line.pane, line);
+    }
+    for (const pane of [...missions.map((mission) => mission.conductor.pane_id), ...opened]) {
+      const line = lines.has(pane) ? null : sessionLine(t, pane, cards.get(pane) ?? null, rows.get(pane));
+      if (line) lines.set(pane, line);
+    }
+    // When an agent last opened each of the thread's Views, as the core's record of Views stamps it, which keeps a line
+    // cleared with × apart from the same View opened again.
+    const stamps = new Map((row?.made?.outputs ?? NO_MADE_OUTPUTS).flatMap((output) => {
+      const at = glance.find((file) => file.id === output.id && file.device_id === output.device_id && file.checkout === output.checkout)?.opened_at_unix_ms;
+      return at ? [[output.id, at] as const] : [];
+    }));
+    return threadList({
+      outputs: row?.made?.outputs ?? NO_MADE_OUTPUTS,
+      more: row?.made?.more ?? false,
+      stamps,
+      missions,
+      started: sessions.flatMap((session) => (session.pane ? [session.pane] : [])),
+      opened,
+      lines,
+      cleared: new Set(left?.cleared ?? NO_PANES),
+      pulls: row?.made?.pulls ?? NO_MADE_PULLS,
+      displays: view ? layoutDisplays<ViewDisplaySnapshot>(view.layout.root) : [],
+    });
+  }, [agents, remote, jobs, kept, view, left, glance, row, sessions, t]);
+}
+
+const NO_PANES: readonly string[] = [];
+
+/**
+ * The head's chips and `파일` (PRD Hide Bot 2 D-43, B47; operator decision 2026-12-09, thread #66): each mission the
+ * thread's sessions lead, as the core decided it on its row (`DeskThreadRow.made`), drawn as Desk's chip from the
+ * core's record of it, and one PR chip over their pull requests, each opening the left with its list at that line; and
+ * `파일` for the projects the catalog lists of those its sessions went to.
+ */
+function ThreadMade({ made, projects, actions, children }: { made: DeskThreadMade | undefined; projects: readonly ThreadProject[]; actions: Actions; children: (chips: ReactNode, files: ReactNode) => ReactNode }) {
   const kept = useShellStore((s) => (s.rest?.missions?.failed ? null : s.rest?.missions?.items));
   // A mission is drawn from the core's record of it, as its Conductor's pane head draws it, so no count is invented while the record cannot be read.
   const missions = (made?.missions ?? NO_MADE_MISSIONS).flatMap((id) => kept?.find((one) => one.id === id) ?? []);
-  const outputs = made?.outputs ?? NO_MADE_OUTPUTS;
   const pulls = made?.pulls ?? NO_MADE_PULLS;
   const snapshot = useShellStore((s) => s.rest);
   // A project the catalog no longer lists (removed, its machine away) has no folder to show, so it is left out.
@@ -962,18 +1099,28 @@ function ThreadMade({ made, projects, actions, deskActions, onOpen, children }: 
   const chord = useShellStore((s) => commandLabel("toggle_lane_explorer", s.rest?.ui_state)) || null;
   const toggle = useCallback((project: string) => actions.deskToggleProjectFiles(project), [actions]);
   const { picking, onPicking } = useThreadFilesRequest(request, folders, toggle);
-  const shelf = missions.length === 0 && shelfCount(outputs, pulls) === 0 ? null : (
-    <ShelfChips
-      outputs={outputs}
-      more={made?.more ?? false}
-      pulls={pulls}
-      size="head"
-      work={missions.map((mission) => <PaneMissionChip key={mission.id} paneId={mission.conductor.pane_id} mission={mission} actions={deskActions} />)}
-      onOpen={onOpen}
-      onPull={(pull, external) => (external ? actions.openLink(pull.url, true) : deskActions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, shelfPlace(pulls.find((one) => one.url === pull.url)?.pane)))}
-    />
+  const chips = missions.length === 0 && pulls.length === 0 ? null : (
+    <>
+      {missions.map((mission) => <StoredMissionChip key={mission.id} mission={mission} lines={1} onOpen={(id) => actions.deskRevealInList({ mission: id })} />)}
+      {pulls.length > 0 ? <PullsChip pulls={pulls} onOpen={() => actions.deskRevealInList("pulls")} /> : null}
+    </>
   );
-  return children(shelf, folders.length > 0 ? <ThreadFilesButton folders={folders} shown={shown} chord={chord} picking={picking} onPicking={onPicking} onToggle={toggle} /> : null);
+  return children(chips, folders.length > 0 ? <ThreadFilesButton folders={folders} shown={shown} chord={chord} picking={picking} onPicking={onPicking} onToggle={toggle} /> : null);
+}
+
+/** The head's PR chip: the PR mark every row draws over the thread's pull requests, opening the left's list at its PR group. */
+function PullsChip({ pulls, onOpen }: { pulls: readonly SessionPull[]; onOpen: () => void }) {
+  const { t } = useInterfaceTranslation();
+  const parts = prMarkParts(pulls);
+  if (!parts) return null;
+  const label = t("agentSessions.pr.count", { count: pulls.length });
+  return (
+    <Hint label={label}>
+      <Button variant="ghost" size="sm" className="h-(--size-sidebar-line-detail) shrink-0 rounded-xs bg-secondary px-xs hover:fill-hovered" aria-label={label} onClick={onOpen} data-desk-thread-pulls={pulls.length}>
+        <PartsMark parts={parts} />
+      </Button>
+    </Hint>
+  );
 }
 
 const NO_MADE_MISSIONS: readonly string[] = [];
@@ -1426,13 +1573,13 @@ function useDeskAgentOpens() {
  * a Workspace's Agent tab's, kept by the core. The keyboard owner names the desk as Desk's (`DESK_SCREEN`), so ⌘W and
  * the area keys act on it, and never while a session stands in its place.
  */
-function DeskDeskView({ view, actions, scope, expanded, session, children }: { view: import("./snapshot").DeskViewSnapshot | null; actions: Actions; scope: ExplorerScope | null; expanded: boolean; session: DeskLeftSession | null; children: ReactNode }) {
+function DeskDeskView({ view, actions, scope, column, expanded, session, children }: { view: import("./snapshot").DeskViewSnapshot | null; actions: Actions; scope: ExplorerScope | null; /** A thread's list, in the column while no tree takes it. */ column: ReactNode; expanded: boolean; session: DeskLeftSession | null; /** One session, or 볼 것 all; none for the desk's View areas. */ children: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const ends = useMemo(() => ({ onClose: () => actions.deskHideDesk(), expanded, onExpand: () => actions.deskToggleExpanded() }), [actions, expanded]);
   return (
-    <div className="flex min-h-0 min-w-0 flex-1" data-workspace-screen={session ? undefined : DESK_SCREEN} data-desk-desk={view?.layout.display_count ?? 0} data-desk-left={session ? "session" : "views"}>
-      {scope ? <div className="flex w-(--size-tree-ideal) min-w-0 shrink-0 flex-col border-r border-border bg-sidebar" data-desk-tool-column="explorer"><ExplorerTree actions={actions} scope={scope} /></div> : null}
-      {session ? (
+    <div className="flex min-h-0 min-w-0 flex-1" data-workspace-screen={session ? undefined : DESK_SCREEN} data-desk-desk={view?.layout.display_count ?? 0} data-desk-left={session ? "session" : children ? "all_views" : "views"}>
+      {scope ? <div className="flex w-(--size-tree-ideal) min-w-0 shrink-0 flex-col border-r border-border bg-sidebar" data-desk-tool-column="explorer"><ExplorerTree actions={actions} scope={scope} /></div> : column ? <div className="flex w-(--size-tree-ideal) min-w-0 shrink-0 flex-col border-r border-border bg-sidebar" data-desk-tool-column="list">{column}</div> : null}
+      {children && !session ? <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div> : session ? (
         // One place for Escape and ⌘F, as the right side is (`ESCAPE_PLACE`): the ■ standing in the session, its find.
         <div className="flex min-h-0 min-w-0 flex-1 flex-col outline-none" tabIndex={-1} {...{ [ESCAPE_PLACE]: "true" }} data-desk-find-scope="left" data-desk-left-session={session.pane}>{children}</div>
       ) : (
