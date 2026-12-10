@@ -718,6 +718,13 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
             <PaneThreadChipView thread={17} name="#17 mention 버튼 정리" face={<HideBotFace className="size-(--size-hide-badge)" />} onOpen={noop} />
             <span className="min-w-0 truncate">@ 버튼을 hover에서만 보이게 바꾸는 중</span>
           </div>
+          {/* PRD bot-thread-analysis D-09, D-14: the same chip where a record line names the thread it came from, the bot's
+              name before `#n`, and dimmed once that thread was deleted. */}
+          <div className="flex h-(--size-pane-header) shrink-0 items-center gap-xs border-b border-border bg-card px-sm text-caption text-muted-foreground" data-desk-scene-thread-source="true">
+            <span className="min-w-0 truncate">앱 tray 동작을 실제 앱에서 확인</span>
+            <PaneThreadChipView thread={75} name="지킬 #75 봇 스레드 대화분석" bot="지킬" face={<HideBotFace className="size-(--size-hide-badge)" />} label="지킬 #75 해당 대목 열기" onOpen={noop} />
+            <PaneThreadChipView thread={72} name="지킬 #72 계속 노란 점 원인" bot="지킬" face={<HideBotFace className="size-(--size-hide-badge)" />} label="지운 스레드 · 지킬 #72" gone onOpen={noop} />
+          </div>
           <pre className="min-h-0 flex-1 overflow-hidden bg-background p-md font-mono text-caption text-subtle-foreground">{"⏺ PaneHeader의 @ 버튼을 hover에서만 보이게 바꿀게요.\n  Edit web/src/PaneHeader.tsx\n  Ran bash scripts/verify-web.sh --filter PaneHeader\n\n❯ 아이콘 크기도 14로 줄여 주세요\n\n⏺ 14로 줄일게요…"}</pre>
         </div>
       );

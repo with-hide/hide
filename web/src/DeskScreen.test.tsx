@@ -2388,6 +2388,26 @@ describe("Hide Bot's room", () => {
     expect(tray(), "the tray's row goes out with the go the quote took over").toBeNull();
   });
 
+  // PRD bot-thread-analysis B10, B15: a record line's source chip opens the thread at the message its turn answered, the
+  // reply that follows it brought into view and lit once, on the thread already open too; the press is then spent.
+  it("goes to the reply that follows a source chip's item and lights it, each press again", async () => {
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
+    const asked: DeskItem = { kind: "user", id: 3, text: "tray 동작도 봐 줘", at_ms: 0, mentions: [] };
+    const answered: DeskItem = { kind: "reply", id: 4, agent: "claude", text: "tray 동작은 직접 확인하지 못했어요.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    const next: DeskItem = { kind: "user", id: 5, text: "고마워", at_ms: 0, mentions: [] };
+    const last: DeskItem = { kind: "reply", id: 6, agent: "claude", text: "네.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    await render(desk(), undefined, thread([asked, answered, next, last]));
+    const lit = () => [...document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-desk-quoted='true']`)].map((one) => one.dataset.scrollAnchor);
+    expect(lit()).toEqual([]);
+    await act(async () => createActions(() => true).openDeskThread(1, "hide", { item: 3 }));
+    await settle();
+    expect(lit()).toEqual(["4"]);
+    expect(useUiStore.getState().deskRoom.seek, "the press is spent").toBeNull();
+    await act(async () => createActions(() => true).openDeskThread(1, "hide", { item: 5 }));
+    await settle();
+    expect(lit()).toEqual(["6"]);
+  });
+
   it("keeps the earlier replies on a sweep and dims a chip there to a thread the sweep took", async () => {
     let gone = new Set<number>();
     fakeThreads(() => earlierPage([naming]), () => gone);

@@ -72,7 +72,7 @@ export function useThreadTray<C extends RunningChild>({ question, folds, held, h
   onOpen: (item: RunningItem<C>) => void;
   face: SessionFace<C>;
   onMissing?: (question: string) => void;
-}): { asks: readonly AskLine[]; gone: ReadonlySet<string>; onGo: (ask: AskLine) => void; lit: string | null; running: TrayRunning<C> | null; goTo: { item: number; press: number } | null; onGoEnd: () => void } {
+}): { asks: readonly AskLine[]; gone: ReadonlySet<string>; onGo: (ask: AskLine) => void; lit: string | null; running: TrayRunning<C> | null; goTo: { item: number; press: number } | null; onGoEnd: () => void; goItem: (item: number) => void } {
   const { t } = useInterfaceTranslation();
   // A mission's question the screen's own card draws is not listed again.
   const first = question && !(question.ask.kind === "mission" && onMission === null) ? question : null;
@@ -138,5 +138,8 @@ export function useThreadTray<C extends RunningChild>({ question, folds, held, h
     if (more) earlier();
     else setSeek(null);
   }, [seek, seekHeld, head, items, more, earlier]);
-  return { asks, gone, onGo, lit, running, goTo: seekHeld ? { item: destination!, press: seek!.press } : null, onGoEnd: () => setSeek(null) };
+  // A record line's source chip goes to the item its turn answered, the reply that follows it in view (PRD
+  // bot-thread-analysis B10), paging back as a question's press does.
+  const goItem = (item: number) => go(item, `item:${item}`, true);
+  return { asks, gone, onGo, lit, running, goTo: seekHeld ? { item: destination!, press: seek!.press } : null, onGoEnd: () => setSeek(null), goItem };
 }

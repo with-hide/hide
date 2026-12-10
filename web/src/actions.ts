@@ -3028,9 +3028,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * A Hide Bot thread opened at the right on its replies tab (PRD hide-bot-threads B9, B12, B19, B54), from any
      * screen: a row of the center list, a head count, a chip, a Needs You row or its notice; in its bot's room
      * (PRD Hide Bot 2 B7, B18). `reply` puts the keyboard in its reply box once it stands: a press on its line in
-     * 내 차례 is the operator's turn to answer it (operator 2026-12-03).
+     * 내 차례 is the operator's turn to answer it (operator 2026-12-03). `item` goes to that item of the thread, the reply that
+     * follows it in view and lit once: a record line's source chip (PRD bot-thread-analysis B10, B15).
      */
-    openDeskThread(thread: number, bot?: string, options: { reply?: boolean } = {}) {
+    openDeskThread(thread: number, bot?: string, options: { reply?: boolean; item?: number } = {}) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       const owner = bot ?? knownThreadBot(thread) ?? undefined;
       ui().setDeskRoom((room) => openDeskThread(room, thread, owner, options));

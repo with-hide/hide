@@ -21,7 +21,7 @@ import { useConversationFoot } from "./useConversationFoot";
 import { threadPost, threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
 import { deskOn, threadTurnLine, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
-import { agentShowDesk, DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, leftSession, openSession, outputNamed, rightSide, takeAnswer, takeReply, type DeskLeftSession } from "./deskRoom";
+import { agentShowDesk, DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, leftSession, openSession, outputNamed, rightSide, takeAnswer, takeReply, takeSeek, type DeskLeftSession } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
 import { roomSent, threadSent } from "./components/desk/recall";
@@ -1297,6 +1297,17 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
     onOpen: openRunning, face: ROW_FACE,
     onMissing: (id) => useShellStore.getState().noteDiagnostic(`desk thread question: ${id} names no item`),
   });
+  // A record line's source chip pressed (PRD bot-thread-analysis B10, B15): once the page stands, the replies go to its item
+  // as a question's press does, lit once, and the press is spent; the conversation stops following its foot.
+  const seek = useUiStore((s) => (s.deskRoom.seek?.thread === thread ? s.deskRoom.seek : null));
+  const goItem = trayLines.goItem;
+  const pageHeld = page !== null;
+  useEffect(() => {
+    if (seek === null || !pageHeld) return;
+    stick.current = false;
+    goItem(seek.item);
+    useUiStore.getState().setDeskRoom((room) => takeSeek(room, seek));
+  }, [seek, pageHeld]);
   return (
     // A file dropped anywhere on the replies attaches to the thread's box, as on the center column.
     <FileDropZone tray={tray} className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread-drop={String(thread)}>
