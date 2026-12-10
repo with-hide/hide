@@ -565,6 +565,12 @@ export function paneKey(paneId: string): string {
   return `pane\u0000${paneId}`;
 }
 
+/** The pane a `paneKey` names; null for any other key. */
+export function paneOfKey(key: string): string | null {
+  const prefix = paneKey("");
+  return key.startsWith(prefix) ? key.slice(prefix.length) : null;
+}
+
 /**
  * An Agent pane row, for a pane that runs an agent: called by that agent,
  * with the place and the device chip as Recent Panels reads them. A pane with

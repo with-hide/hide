@@ -71,7 +71,7 @@ export function keyboardDeskPlace(): DeskKeyboardPlace { return deskPlace; }
  * to type into (ended, asleep) leaves it on the page, still in the left.
  */
 export function moveKeyboardToDeskLeft(): void {
-  const held = globalThis.document?.activeElement;
+  const held = typeof document === "undefined" ? null : document.activeElement;
   if (held instanceof HTMLElement && held !== document.body) held.blur();
   deskPlace = "left";
 }

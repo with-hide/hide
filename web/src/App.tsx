@@ -11,7 +11,7 @@ import { pruneDrafts, settleDraft } from "./editor/draft";
 import { ConnectionBadge } from "./badge";
 import { configureFileBytes } from "./fileBytes";
 import { installKeyboard, observeRecent, reconcileHeldCycle } from "./keyboard";
-import { observeThreadVisit } from "./areaCycle";
+import { observeThreadRoom, observeThreadVisit } from "./areaCycle";
 import { installWindowScreen } from "./windowScreen";
 import { noteOperatorPointer, observeInputRequests } from "./keyTarget";
 import { OverviewModal, OverviewPage } from "./Overview";
@@ -195,8 +195,7 @@ export function App() {
         || state.automations.form !== previous.automations.form
         || state.automations.arriving !== previous.automations.arriving;
       if (moved) observeRecent(useShellStore.getState().rest, true);
-      // A session opened at a thread's left, or another thread at the right, is a visit of the thread's order there.
-      if (state.deskRoom.thread !== previous.deskRoom.thread || state.deskRoom.left?.session?.pane !== previous.deskRoom.left?.session?.pane) observeThreadVisit(useShellStore.getState().rest);
+      if (state.deskRoom !== previous.deskRoom) observeThreadRoom(useShellStore.getState().rest, state.deskRoom, previous.deskRoom);
       // A held thread cycle ends with its thread at the right, and a session it holds leaves with its line.
       if (state.cycle?.kind === "thread" && (state.deskRoom !== previous.deskRoom || state.screen !== previous.screen)) state.setCycle(reconcileHeldCycle(state.cycle, useShellStore.getState().rest));
       if (state.screen !== previous.screen || state.deskRoom.thread !== previous.deskRoom.thread || state.deskRoom.left?.session?.pane !== previous.deskRoom.left?.session?.pane) {

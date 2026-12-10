@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
-import { observeThreadVisit } from "./areaCycle";
+import { observeThreadRoom, observeThreadVisit } from "./areaCycle";
 import { DESK_ROOM_CLOSED, LEFT_OPENED, type DeskLeft } from "./deskRoom";
 import { closeCovering, installKeyboard, pressBotTile } from "./keyboard";
 import { resetRecent } from "./recent";
@@ -367,6 +367,25 @@ describe("the recent chord in a Hide Bot thread", () => {
     expect(room().left?.session?.pane).toBe("s1");
     emit("keydown", "Tab", { ctrlKey: true });
     expect(keys()?.slice(0, 2)).toEqual(["pane\u0000s1", "display\u0000hide:desk/thread/7\u0000p1"]);
+    emit("keyup", "Control");
+  });
+
+  it("takes a session opened at the left for a visit, but not the tab the desk shows while a file it opens is on its way", () => {
+    use("side", null);
+    // The session pressed in the list: the room's move is its visit.
+    keyboard.place = "left";
+    const before = room();
+    useUiStore.setState({ deskRoom: { ...before, left: session("s1") } });
+    observeThreadRoom(useShellStore.getState().rest, room(), before);
+    // The session opens the preview: the desk shows in its place with the file still in front until the core brings the
+    // preview there, and the keyboard lands in it then.
+    const shown = room();
+    useUiStore.setState({ deskRoom: { ...shown, left: LEFT_OPENED } });
+    observeThreadRoom(useShellStore.getState().rest, room(), shown);
+    useShellStore.setState({ rest: rest("p1") });
+    observeThreadVisit(useShellStore.getState().rest);
+    emit("keydown", "Tab", { ctrlKey: true });
+    expect(keys()).toEqual(["display\u0000hide:desk/thread/7\u0000p1", "pane\u0000s1", "thread\u00007", "display\u0000hide:desk/thread/7\u0000f1"]);
     emit("keyup", "Control");
   });
 

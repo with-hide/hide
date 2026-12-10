@@ -10,10 +10,10 @@ import { activeDisplay, areasOf, findArea } from "./areaLayout";
 import { ENDED_JOB_STATES, laneCards, livePane } from "./desk";
 import { botOf } from "./deskBots";
 import { DESK_SCREEN, deskViewOf } from "./deskDesk";
-import { rightSide } from "./deskRoom";
+import { rightSide, type DeskRoomWindow } from "./deskRoom";
 import { threadRow } from "./deskThreads";
 import { translate } from "./i18n/client";
-import { displayLabel, displaySurface, observeThreadItem, panelItem, paneItem, paneKey, placeItem, placeKey, recentEntries, recentPlaces, recentThreadItems, tabSurface, threadItemKey, threadViewKey, type CycleItem, type Surface } from "./recent";
+import { displayLabel, displaySurface, observeThreadItem, panelItem, paneItem, paneKey, paneOfKey, placeItem, placeKey, recentEntries, recentPlaces, recentThreadItems, tabSurface, threadItemKey, threadViewKey, type CycleItem, type Surface } from "./recent";
 import { frontCheckout, type RecentPlace, type SnapshotRest } from "./snapshot";
 import { focusedPaneOf, useShellStore } from "./store";
 import { listKey } from "./threadList";
@@ -195,9 +195,19 @@ export function observeThreadVisit(rest: SnapshotRest | null, owner: KeyboardOwn
   if (scope && key) observeThreadItem(scope.thread, key);
 }
 
+/**
+ * A move of the room is a visit of the thread's order there: a session opened at a thread's left, or another thread at
+ * the right. A session giving way to the desk is not: the desk shows the tab an open asked for only once the core brings
+ * it in front, so the tab it shows until then was never used; the keyboard landing in the new tab is its visit.
+ */
+export function observeThreadRoom(rest: SnapshotRest | null, room: DeskRoomWindow, previous: DeskRoomWindow): void {
+  const opened = room.left?.session && room.left.session.pane !== previous.left?.session?.pane;
+  if (room.thread !== previous.thread || opened) observeThreadVisit(rest);
+}
+
 /** A session's key as the thread's order keeps it, the pane it runs in now once it moved (`desk_jobs.moved`); any other key as it is. */
 function liveKey(key: string): string {
-  const pane = key.startsWith(paneKey("")) ? key.slice(paneKey("").length) : null;
+  const pane = paneOfKey(key);
   return pane === null ? key : paneKey(livePane(useShellStore.getState().deskJobs?.moved, pane));
 }
 
@@ -214,8 +224,9 @@ export function threadItems(rest: SnapshotRest | null, scope: ThreadScope): Map<
   items.set(conversation, { key: conversation, title: row?.title || `#${scope.thread}`, detail: { kind: "thread", unread: row?.unread ?? false, bot: botOf(state.desk, scope.bot) }, kind: "thread", chip: null, agent: null, target: { kind: "thread", item: { kind: "conversation" } } });
   const opened = [...recentThreadItems(scope.thread), ...(room.left?.session ? [paneKey(room.left.session.pane)] : [])];
   for (const key of opened.map(liveKey)) {
-    if (items.has(key) || !key.startsWith(paneKey(""))) continue;
-    const item = threadSessionItem(rest, key.slice(paneKey("").length), room.left?.cleared ?? []);
+    const pane = paneOfKey(key);
+    if (items.has(key) || pane === null) continue;
+    const item = threadSessionItem(rest, pane, room.left?.cleared ?? []);
     if (item) items.set(key, item);
   }
   const view = deskViewOf(rest, scope.thread);
