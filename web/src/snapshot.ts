@@ -293,9 +293,9 @@ export type UserTurnFact = {
   content: { text: string; choices: string[]; notes?: string[]; pick_one?: boolean; truncated: boolean } | null;
 };
 
-export const ASK_SUBJECT_CAUSES = ["plan_review", "mission_decision", "mission_attention", "input_unconfirmed", "human_turn", "open_ask"] as const;
+export const ASK_SUBJECT_CAUSES = ["plan_review", "mission_decision", "mission_attention", "input_unconfirmed", "human_turn", "open_ask", "child_unanswered"] as const;
 /** A question the core asks on a row for the agent (`AskSubject`), which every surface words in the interface language: a plan waiting for review, the decision a Conductor's mission waits on, a mission node waiting on the operator to look (its title and why), a brief or letter Hide typed that the agent never took, or a step only a person can take that the agent declared (`hide agent ask-human`, PRD ask-human): its declaration, kind, place and the device's name, absent for this machine. */
-export type AskSubject = { cause: "plan_review"; steps: number } | { cause: "mission_decision"; line: string; views?: number } | { cause: "mission_attention"; node: string; reason: MissionAttentionReason; unmet?: number } | { cause: "input_unconfirmed"; input: "brief" | "letter"; spent: boolean; held: boolean } | { cause: "human_turn"; id: string; kind: HumanKind; place: string; device?: string } | { cause: "open_ask"; id: string; line: string; quote?: string };
+export type AskSubject = { cause: "plan_review"; steps: number } | { cause: "mission_decision"; line: string; views?: number } | { cause: "mission_attention"; node: string; reason: MissionAttentionReason; unmet?: number } | { cause: "input_unconfirmed"; input: "brief" | "letter"; spent: boolean; held: boolean } | { cause: "human_turn"; id: string; kind: HumanKind; place: string; device?: string } | { cause: "open_ask"; id: string; line: string; quote?: string } | { cause: "child_unanswered"; child: string; answer_here?: boolean };
 /** The questions a row's session put to the operator that still wait (`OpenAsksSnapshot`). */
 export type OpenAsks = { session: WorkSession; items: OpenAsk[] };
 /** One question that still waits on the operator; `id` is the record's, which 무시하기 names; `quote` is the sentence of the agent's answer that asks it, absent on one recorded before Hide kept it. */
@@ -3964,10 +3964,18 @@ export type DeskBot = {
 };
 
 /**
- * One bot's threads over all of them (B2, B7): its tile's dots, its room's head and its 개요's parts, which the core
- * composes from every thread of the bot (absent from a core before them).
+ * How many threads stand in each of the groups a session's row stands in (operator decision 2026-12-10, thread #85),
+ * each thread in one: 내 차례 (`asking`), 읽을 것 (`reads`) and 작업 중 (`active`), as the section's lists of the same
+ * names hold them. The core counts them in one place (`desk_thread_counts`, `hide-core/src/runtime/desk/threads.rs`);
+ * a screen reads them and counts nothing itself.
  */
-export type DeskBotThreads = { bot: string; unread: boolean; turn: boolean; counts: { asking: number; active: number }; more: boolean; parts?: DeskBotPart[]; parts_more?: number };
+export type DeskThreadCounts = { asking: number; reads: number; active: number };
+
+/**
+ * One bot's threads over all of them (B2, B7): its tile's dots, its room's head, 개요's first line and `개요 › 지금`
+ * (`counts`) and its 개요's parts, which the core composes from every thread of the bot (absent from a core before them).
+ */
+export type DeskBotThreads = { bot: string; unread: boolean; turn: boolean; counts: DeskThreadCounts; more: boolean; parts?: DeskBotPart[]; parts_more?: number };
 
 /**
  * A project a thread worked in as every screen names it (operator 2026-12-04, drawing ⑫): the catalog's name while
@@ -4244,15 +4252,18 @@ export type DeskThreadsSection = {
   live_more: number;
   /** Moves when the sweep deletes threads: read again every thread held in neither list. */
   sweep_rev: number;
-  counts: { asking: number; active: number };
+  /** Every bot's threads in each group; each bot's own are its `bots[].counts`. */
+  counts: DeskThreadCounts;
+  /** 내 차례: the threads whose 내 차례 line asks (`asks`), when each began asking, oldest first; a line read (`resting`) is in no group. */
   asking: number[];
+  /** 작업 중: the threads thinking, waiting for a seat or with a session they started at work that stand in neither 내 차례 nor 읽을 것 (`reads`), oldest first. */
   active: number[];
   unread: boolean;
   /** The threads' 내 차례 lines, oldest first. */
   asks: DeskThreadAsk[];
   /** The lines the operator read, which left 내 차례 and rest in the 태스크 list's 쉬는 중 (a question Hide AI read), oldest first; absent from a core before 2026-12-04. */
   resting?: DeskThreadAsk[];
-  /** The threads with a finished reply no window has read, each a line to read as a session's finished turn (mission-132 bot-reads), by when that reply came, oldest first; absent from a core before them. */
+  /** 읽을 것: the threads with a finished reply no window has read and no 내 차례 line, each a line to read as a session's finished turn (mission-132 bot-reads), one over a session it started at work included, by when that reply came, oldest first; absent from a core before them. */
   reads?: number[];
   /** The thread folder holds an index this build cannot read: nothing can be posted or read. */
   unreadable: boolean;

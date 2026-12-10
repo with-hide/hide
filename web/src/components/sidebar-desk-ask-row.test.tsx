@@ -64,7 +64,7 @@ it("opens its thread asking for the reply box's keyboard", async () => {
 });
 
 const threadRowOf = (unread: boolean): DeskThreadRow => ({ number: 7, opener: { kind: "operator" }, at_unix_ms: 1, last_at_unix_ms: 1, agent: "claude", title: "1.3.1 서명 확인해 줘", text: "1.3.1 서명 확인해 줘", text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 1, sessions: 1, state: "asking", wait: null, unread, mark: "turn", mark_read: !unread, blocked: null, rev: 1 });
-const threadsWith = (row: DeskThreadRow): DeskThreadsSection => ({ rows: [row], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 1, active: 0 }, asking: [7], active: [], unread: row.unread, asks: [], unreadable: false });
+const threadsWith = (row: DeskThreadRow): DeskThreadsSection => ({ rows: [row], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 1, reads: 0, active: 0 }, asking: [7], active: [], unread: row.unread, asks: [], unreadable: false });
 
 async function renderLine(one: DeskAsk, threads: DeskThreadsSection, props: { rest?: boolean; task?: boolean }, send: (event: { kind: string; payload: unknown }) => boolean) {
   await act(async () => {

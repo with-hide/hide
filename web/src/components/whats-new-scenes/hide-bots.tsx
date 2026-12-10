@@ -44,6 +44,7 @@ import { BotWeekLine } from "../desk/bot-week";
 import { DeskAgentBar, DeskComposer } from "../desk/desk-composer";
 import { DESK_MENU_DROPDOWN } from "../desk/desk-menu";
 import { DeskChatHead } from "../desk/desk-room";
+import { nowParts } from "../../deskNow";
 import { GlanceAutomations } from "../desk/glance-automations";
 import { botGlance, GlancePanel, sceneProjects } from "../desk/glance-panel";
 import { DeskThreadList } from "../desk/desk-thread-list";
@@ -263,7 +264,7 @@ export function HideBotsScene({ at }: SceneProps) {
       </div>
       <div className="flex min-w-0 flex-1 flex-col" data-scene-room={INVEST_ID}>
         <div className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border px-md">
-          <DeskChatHead bot={told.invest} counts={{ active, asking: asks ? 1 : 0 }} />
+          <DeskChatHead bot={told.invest} now={nowParts({ asking: asks ? 1 : 0, reads: 0, active })} />
         </div>
         {/* Held to the bottom as the room is: a new post comes in under the others, and those past the top move out of view. */}
         <div className="relative flex min-h-0 flex-1 flex-col justify-end overflow-hidden" data-scene-posts={rows.map((one) => one.number).join(",")}>

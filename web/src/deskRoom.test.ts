@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentShowDesk, clearFromList, forgetFromList, revealInList, showViews, takeReveal, toggleLeft, closeSide, deskFindPlace, deskThread, editAutomationOver, leftSession, openAutomationSide, openBot, openSettings, openWeek, rightSide, toggleProjectFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, roomWidths, showDesk, takeAnswer, takeReply, takeSeek, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
+import { agentShowDesk, clearFromList, forgetFromList, revealInList, showViews, takeReveal, toggleLeft, closeSide, deskFindPlace, deskThread, editAutomationOver, leftSession, openAutomationSide, openBot, openNow, openSettings, openWeek, rightSide, toggleProjectFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, roomWidths, showDesk, takeAnswer, takeReply, takeSeek, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -339,6 +339,21 @@ describe("a thread at the right", () => {
     expect(editing).toMatchObject({ automation: "a7", editing: "a7" });
     expect(editAutomationOver(editing, null).editing).toBeNull();
     expect(leaveRoom(editing)).toMatchObject({ automation: null, editing: null });
+  });
+
+  // Operator decision 2026-12-10 (thread #85): the head's counts and 개요's first line stand `개요 › 지금` at the right in
+  // place of whatever stood there, 개요 folded or not; `‹ 개요`, every other open at the right and leaving the room close it.
+  it("stands 개요 › 지금 at the right over a thread or a folded 개요, closed by ‹ 개요 and every other open there", () => {
+    const thread = openThread(DESK_ROOM_CLOSED, 12, "b1");
+    const now = openNow(thread);
+    expect(now).toMatchObject({ bot: "b1", thread: null, settings: null, automation: null, week: false, now: true });
+    expect(rightSide(now, true), "a folded 개요 does not hide it").toBe("now");
+    expect(openNow(now)).toBe(now);
+    expect(openWeek(now), "the week's detail opens only over 개요").toBe(now);
+    expect(openNow(openWeek(DESK_ROOM_CLOSED))).toMatchObject({ week: false, now: true });
+    expect(openNow(openAutomationSide(thread, "a7"))).toMatchObject({ automation: null, now: true });
+    expect(rightSide(closeSide(now), false)).toBe("glance");
+    for (const moved of [openThread(now, 3), openSettings(now, { id: "b1" }), openAutomationSide(now, "a7"), openBot(now, "b2"), leaveRoom(now), closeSide(now)]) expect(moved.now).toBe(false);
   });
 
   // Doop 12-04 ⑨, 3: a thread's 파일 lists a project's folder in the left's tree column, toggled.

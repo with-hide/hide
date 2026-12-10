@@ -359,7 +359,7 @@ impl Runtime {
             .iter()
             .filter(|letter| {
                 letter.state == State::Pending
-                    && letter.wakes_a_sleeper()
+                    && ledger.wakes(letter, |recipient| self.turn_asks(recipient))
                     && !self.letter_wakes.failed.contains_key(&letter.id)
                     // A letter a prompt hook took, or that woke its
                     // recipient once, waits for it to look, as one to an
@@ -646,14 +646,14 @@ impl Runtime {
         }
     }
 
-    /// The pending letters that wake the agent asleep on `route` (`Letter::wakes_a_sleeper`).
+    /// The pending letters that wake the agent asleep on `route` (`Ledger::wakes`).
     fn route_letters(&self, ledger: &Ledger, route: &Route) -> Vec<String> {
         ledger
             .letters
             .iter()
             .filter(|letter| {
                 letter.state == State::Pending
-                    && letter.wakes_a_sleeper()
+                    && ledger.wakes(letter, |recipient| self.turn_asks(recipient))
                     && self
                         .asleep_route(&letter.recipient)
                         .is_some_and(|(sleeps, _)| sleeps == *route)

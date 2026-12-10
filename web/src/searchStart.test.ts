@@ -17,9 +17,9 @@ const row: DeskThreadRow = {
 const desk = { bots: [{ id: "hide", default: true, name: "Hide", look: null, photo: null },
   { id: "deploy", default: false, name: "Deploy", look: null, photo: null }] } as DeskSection;
 const threads: DeskThreadsSection = {
-  rows: [row], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, active: 1 },
+  rows: [row], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, reads: 0, active: 1 },
   asking: [], active: [8], unread: true, asks: [], unreadable: false,
-  bots: [{ bot: "deploy", unread: true, turn: true, counts: { asking: 0, active: 1 }, more: false }],
+  bots: [{ bot: "deploy", unread: true, turn: true, counts: { asking: 0, reads: 0, active: 1 }, more: false }],
 };
 
 describe("command palette start and bot matches", () => {
