@@ -56,8 +56,8 @@ it("offers take over and 확인하기 on the mission's own Needs You item, and �
 });
 
 // A mission whose Conductor is at work offers no 지휘 다시 열기: there it read as a second, unrelated thing to do (operator report on M41).
-// Its safety net offers the Conductor's terminal, where the raises it left are settled.
-it("offers no take over while a Conductor holds the mission, and its terminal for a safety net it left unsettled", async () => {
+// From an older core, which lists no choice on the net, its safety net offers the Conductor's terminal, as it always did.
+it("offers no take over while a Conductor holds the mission, and from an older core its terminal for a safety net it left unsettled", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   await clientI18n.changeLanguage("ko");
   const { mission, rest } = missionFixture("no-conductor", Date.UTC(2026, 10, 1));
@@ -78,6 +78,36 @@ it("offers no take over while a Conductor holds the mission, and its terminal fo
   }
 });
 
+
+// mission-144 E3: the row carries the card's one way out, `Conductor에게 다시 맡기기`, where 터미널로 이동 stood, and no node's choice
+// (M41); its line names the parent that got the net first. A press is the card's one `hand_back` event, and nothing else.
+it("hands the safety net back to its Conductor in one press from the row, which names the parent told first and offers no node's choice", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await clientI18n.changeLanguage("ko");
+  const { mission, rest } = missionFixture("no-conductor", Date.UTC(2026, 10, 1));
+  const net = { ...mission.safety_net!, conductor_present: true, choices: ["hand_back" as const], nodes: mission.safety_net!.nodes.map((held) => ({ ...held, choices: ["resume" as const, "drop" as const] })), parent_told: { agent_id: "agent-86", name: "#86", thread: 86, told_at_unix_ms: 1 } };
+  const present = { ...mission, decision: null, question: null, conductor: { ...mission.conductor, present: true }, safety_net: net };
+  const held = { ...present, asks: fixtureAsks(present) };
+  useShellStore.setState({ rest, connection: "live" });
+  const [ask] = missionAsks([held], [held.id]);
+  const sent: { kind: string; payload: unknown }[] = [];
+  const container = document.createElement("ul");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<TooltipProvider><SidebarMissionRow ask={ask!} inset="0" actions={createActions((event) => sent.push(event as { kind: string; payload: unknown }))} /></TooltipProvider>));
+  try {
+    const buttons = [...container.querySelectorAll<HTMLButtonElement>("[data-mission-ask-choices] button")];
+    expect(buttons.map((button) => button.textContent)).toEqual(["Conductor에게 다시 맡기기", "확인하기"]);
+    expect(container.querySelector("[data-mission-held-more]")).toBeNull();
+    expect(container.querySelector("[data-mission-ask-net]")?.textContent).toContain(`걸린 일 ${net.nodes.length}건 · 봇 스레드 #86에서 먼저 받았지만 풀리지 않았어요`);
+    await act(async () => buttons[0]!.click());
+    await act(async () => buttons[0]!.click());
+    expect(sent.map((event) => [event.kind, event.payload])).toEqual([["mission_attention", { mission: held.id, node: "", action: "hand_back", since_unix_ms: net.since_unix_ms }]]);
+    expect(buttons[0]!.disabled).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
 
 // PRD mission-destination B21, D-22: a ready pull request the plan left to the operator makes the mission its own
 // Needs You item, its line naming the node and the pull request to merge, with 확인하기 opening the mission.

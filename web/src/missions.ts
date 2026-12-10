@@ -1012,15 +1012,10 @@ export function safetyNetUnsettledText(net: MissionSafetyNet, t: TFunction<"tran
   if (net.notice_held) return t("mission.net.untold", { why: t(`mission.net.heldFor.${net.notice_held}`) });
   const parent = net.parent_told;
   if (!parent) return t("mission.net.unsettled");
-  // A Hide Bot thread is named by its number, whose Korean reading picks the particle after it (`#86이`, `#82가`); an agent's name is
-  // caller data, so its words put a fixed word between the name and the particle.
-  if (parent.thread != null) return t(numberReadsWithFinalConsonant(parent.thread) ? "mission.net.parentThread" : "mission.net.parentThreadVowel", { thread: parent.thread });
+  // A Hide Bot thread is named by its number (`#86`), an agent by its name: both are inserted values, so the words after them take no
+  // particle that depends on their last sound (docs/LOCALIZATION.md, Writing the copy).
+  if (parent.thread != null) return t("mission.net.parentThread", { thread: parent.thread });
   return t("mission.net.parentAgent", { name: parent.name });
-}
-
-/** Whether a number read in Sino-Korean ends in a consonant (`육`, `십`), which takes `이`, or a vowel (`이`, `사`, `오`, `구`), which takes `가`. */
-export function numberReadsWithFinalConsonant(value: number): boolean {
-  return ![2, 4, 5, 9].includes(Math.abs(Math.trunc(value)) % 10);
 }
 
 /**

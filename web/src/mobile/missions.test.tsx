@@ -441,6 +441,52 @@ it("draws the raises its Conductor has not settled as one safety net card with a
   }
 });
 
+// mission-144 E4, E5: the phone's card draws the held rows with their ⋯, the card's `Conductor에게 다시 맡기기` on its own line under
+// them where 대화 stood, and the parent told first; each press is one `settle_mission_net`, which hided turns into the desktop's one
+// event, and a refusal from hided is told on the card with its choices back. An older core lists no choice and keeps today's card.
+it("settles the safety net from the phone in one press each, says the parent told first, and tells hided's refusal on the card", async () => {
+  const now = Date.now();
+  const held = [{ key: "a", title: "Step a", reason: "warning_stopped" as const, pr: null, since_unix_ms: now - 43 * 60_000, choices: ["resume" as const, "drop" as const] }];
+  const nodes = [node("a", "working")];
+  const net = { conductor_present: true, since_unix_ms: now - 43 * 60_000, nodes: held, choices: ["hand_back" as const], parent_told: { agent_id: "agent-86", name: "#86", thread: 86, told_at_unix_ms: now - 23 * 60_000 } };
+  const offered = mission("m-net", { nodes, safety_net: net });
+  const older = mission("m-old", { nodes, safety_net: { conductor_present: true, since_unix_ms: net.since_unix_ms, nodes: held.map(({ choices: _, ...one }) => one) } });
+  const { container, click, serve, socket, unmount } = await connect([offered, older]);
+  const settles = () => socket.sent.filter((message) => message.type === "settle_mission_net");
+  try {
+    await click('[data-phone-tab="missions"]');
+    await click('[data-phone-mission="m-net"]');
+    const card = () => container.querySelector('[data-phone-safety-net="present"]')!;
+    expect(card().querySelector("[data-phone-safety-net-line]")?.textContent).toBe("Bot thread #86 heard first but it is still stuck");
+    expect(card().querySelector("[data-phone-safety-net-chat]")).toBeNull();
+    // The way out stands under the held rows.
+    const parts = [...card().querySelectorAll<HTMLElement>("[data-phone-held-step], [data-mission-net-choice]")].map((part) => part.dataset.phoneHeldStep ?? part.dataset.missionNetChoice);
+    expect(parts).toEqual(["a", "hand_back"]);
+    const handBack = () => card().querySelector<HTMLButtonElement>('[data-mission-net-choice="hand_back"]')!;
+    await click('[data-mission-net-choice="hand_back"]');
+    expect(settles()).toEqual([{ type: "settle_mission_net", request_id: expect.any(String), mission: "m-net", action: "hand_back", since_unix_ms: net.since_unix_ms }]);
+    expect(handBack().disabled).toBe(true);
+    // hided refused it: nothing reached the core, the card says why and its choices come back.
+    await serve({ type: "mission_result", request_id: settles()[0]!.request_id as string, mission: "m-net", ok: false, reason: "gone" });
+    expect(card().querySelector("[data-phone-safety-net-error]")?.textContent).toBe("This card has already changed.");
+    expect(handBack().disabled).toBe(false);
+    // A row's ⋯ offers what the core lists; `resume` goes with the row's node and since.
+    await act(async () => card().querySelector('[data-mission-held-more="a"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(items.map((item) => item.textContent)).toEqual(["Resume", "Remove this step"]);
+    await act(async () => items[0]!.click());
+    expect(settles().slice(1)).toEqual([{ type: "settle_mission_net", request_id: expect.any(String), mission: "m-net", action: "resume", since_unix_ms: held[0]!.since_unix_ms, node: "a" }]);
+    expect(card().querySelector("[data-phone-safety-net-error]")).toBeNull();
+    await click('[data-phone-back="missions"]');
+    await click('[data-phone-mission="m-old"]');
+    expect(card().querySelector("[data-mission-net-choice]")).toBeNull();
+    expect(card().querySelector("[data-mission-held-more]")).toBeNull();
+    expect(card().querySelector("[data-phone-safety-net-line]")?.textContent).toBe("The Conductor has not settled them yet");
+  } finally {
+    await unmount();
+  }
+});
+
 it("answers a decision with one request once a marked choice is sent with 답하기, and the same answer again reuses that request id (PRD mission-human-gate B19)", async () => {
   const { container, click, answers, connection, unmount } = await connect([deciding()]);
   try {

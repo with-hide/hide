@@ -163,3 +163,21 @@ it("lists the files and pages the question shows, and a press opens one beside t
   expect(useUiStore.getState().deskRoom.left).toEqual({ session: null, tree: null, expanded: false, views: false, opened: [], cleared: [] });
   expect(useUiStore.getState().screen).toEqual(screen);
 });
+
+// mission-144 E1, E5: the mission a thread's session conducts holds its safety net in the thread as the map's 내 차례 draws it,
+// `Conductor에게 다시 맡기기` and a held row's `⋯`, and a press there is the map's one `mission_attention` event.
+it("holds the mission's safety net in the thread as the map draws it, and its hand-back is the map's one event", async () => {
+  const since = Date.now() - 43 * 60_000;
+  const net = mission({
+    nodes: [{ key: "screen", title: "화면", status: "working" } as unknown as Mission["nodes"][number]],
+    safety_net: { conductor_present: true, since_unix_ms: since, nodes: [{ key: "screen", title: "화면", reason: "warning_stopped", pr: null, since_unix_ms: since, choices: ["resume", "drop"] }], choices: ["hand_back"], parent_told: { agent_id: "t", name: "#86", thread: 86, told_at_unix_ms: since } },
+    asks: [{ kind: "safety_net", since_unix_ms: since }],
+  });
+  const { sent, host } = await mount(net);
+  const card = host.querySelector("[data-thread-mission-ask='mission-140'] [data-mission-turn-item='safety_net']")!;
+  expect(card.textContent).toContain("봇 스레드 #86에서 먼저 받았지만 풀리지 않았어요");
+  expect(card.querySelector("[data-mission-conversation]")).toBeNull();
+  expect(card.querySelector("[data-mission-held-more='screen']")).not.toBeNull();
+  await act(async () => (card.querySelector("[data-mission-net-choice='hand_back']") as HTMLButtonElement).click());
+  expect(sent).toEqual([{ schema_version: 2, kind: "mission_attention", payload: { mission: "mission-140", node: "", action: "hand_back", since_unix_ms: since } }]);
+});

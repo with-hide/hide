@@ -130,7 +130,7 @@ function SafetyNet({ mission, net, conductor }: { mission: PhoneMission; net: Mi
         <StatusMark mark="turn" />
         <span className="min-w-0 break-keep" data-phone-safety-net-head="true">{head}</span>
       </p>
-      {net.conductor_present && age ? <p className={cn("break-keep text-body", net.parent_told && !net.notice_held ? "text-foreground" : "text-muted-foreground")} data-phone-safety-net-untold={net.notice_held ?? undefined}>{safetyNetUnsettledText(net, t)}</p> : null}
+      {net.conductor_present && age ? <p className={cn("break-keep text-body", net.parent_told && !net.notice_held ? "text-foreground" : "text-muted-foreground")} data-phone-safety-net-line="true" data-phone-safety-net-untold={net.notice_held ?? undefined}>{safetyNetUnsettledText(net, t)}</p> : null}
       <ul className="flex min-w-0 flex-col gap-xs">
         {net.nodes.map((held) => <HeldStep key={held.key} mission={mission} held={held} disabled={off} onChoose={(choice) => settle(choice, held.since_unix_ms, held.key)} />)}
       </ul>
