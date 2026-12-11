@@ -33,7 +33,7 @@ const line = (pane: string, extra: Partial<ListSession> = {}): ListSession => ({
 const mission = { id: "mission-141", title: "Open list", conductor: { pane_id: "cond" }, nodes: [{ key: "a", status: "done", pane_id: "w1" }, { key: "b", status: "working", pane_id: null }] } as unknown as Mission & { nodes: MissionNode[] };
 const lines = new Map([line("cond", { name: "Conductor" }), line("w1", { name: "worker" }), line("mine", { name: "Windows check", mark: "turn", words: "Needs you" }), line("old", { name: "arrow key", ended: true, mark: null, words: "Ended" })].map((one) => [one.pane, one]));
 const output = (id: string, seen: boolean): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen, pr_state: null, device_id: "mac", checkout: "/repo", path: `/repo/${id}.md`, url: null });
-const model = threadList({ more: false, stamps: new Map(), outputs: [output("report", false), output("notes", true)], missions: [mission], started: ["cond", "mine", "old"], opened: ["w1"], lines, cleared: new Set(), pulls: [], displays: [] });
+const model = threadList({ more: false, stamps: new Map(), outputs: [output("report", false), output("notes", true)], missions: [mission], started: ["cond", "mine", "old"], opened: ["w1"], lines, cleared: new Set(), pulls: [], desk: null });
 
 async function draw(lane: DeskLane) {
   const calls: string[] = [];

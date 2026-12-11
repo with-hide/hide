@@ -1086,7 +1086,7 @@ function useThreadListModel(thread: number, row: DeskThreadRow | null, sessions:
       lines,
       cleared: new Set(left?.cleared ?? NO_PANES),
       pulls: row?.made?.pulls ?? NO_MADE_PULLS,
-      displays: view ? layoutDisplays<ViewDisplaySnapshot>(view.layout.root) : [],
+      desk: view ? { device_id: view.device_id, path: view.path, displays: layoutDisplays<ViewDisplaySnapshot>(view.layout.root) } : null,
     });
   }, [agents, remote, jobs, kept, view, left, glance, row, sessions, t]);
 }
@@ -1637,7 +1637,10 @@ function DeskDeskView({ view, actions, scope, column, rail, lane, onColumn, expa
             <CardOnDesk.Provider value={true}>
               <DeskViewAreas view={view} ends={ends} actions={actions} />
             </CardOnDesk.Provider>
-          ) : <p className="m-auto px-md text-caption text-muted-foreground" data-desk-panel-empty="true">{t("desk.room.explorerEmpty")}</p>}
+          ) : (
+            // What stands at the left, a tree or the thread's list, is where a file is picked; with neither, the thread opened nothing yet.
+            <p className="m-auto px-md text-caption text-muted-foreground" data-desk-panel-empty={scope || column ? "pick" : "none"}>{t(scope || column ? "desk.room.explorerEmpty" : "desk.room.threadEmpty")}</p>
+          )}
         </div>
       )}
     </div>

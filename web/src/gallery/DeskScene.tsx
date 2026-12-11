@@ -962,7 +962,7 @@ function ThreadLeftStates() {
     display("list", { kind: "file", label: "thread-list.tsx", path: "/repo/web/src/components/desk/thread-list.tsx", origin: { device_id: "local", path: "/repo" } }),
     display("plan-beside", { kind: "file", label: "PLAN.md", path: "/repo/PLAN.md", origin: { device_id: "local", path: "/repo" } }),
   ];
-  const model = threadList({ outputs, more: false, stamps: new Map(), missions: [mission], started: sessions.map((one) => one.pane), opened: [], lines: new Map(sessions.map((one) => [one.pane, one])), cleared: new Set(), pulls, displays: tabs });
+  const model = threadList({ outputs, more: false, stamps: new Map(), missions: [mission], started: sessions.map((one) => one.pane), opened: [], lines: new Map(sessions.map((one) => [one.pane, one])), cleared: new Set(), pulls, desk: { device_id: "local", path: "hide:desk/thread/62", displays: tabs } });
   const head = (open: boolean, asks: boolean) => (
     <ThreadHead thread={62} title="이슈 레이징 여기다 좀 할 예정" panel={<ThreadPanelToggle open={open} count={model.count} asks={asks} unseen onToggle={noop} />} files={null} chips={null} workspace={{ lines: [], onOpen: noop, onSession: noop }} onClose={noop} />
   );

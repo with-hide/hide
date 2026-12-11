@@ -32,7 +32,7 @@ const mission = { id: "mission-141", title: "Open list", conductor: { pane_id: "
 
 function model(extra: Partial<ThreadListInput> = {}) {
   const lines = new Map([line("cond", { name: "hide issues" }), line("w1", { name: "worker" }), line("mine", { name: "Windows check", mark: "turn", words: "Needs you" }), line("old", { name: "arrow key", ended: true, mark: null, words: "Ended" })].map((one) => [one.pane, one]));
-  return threadList({ more: false, stamps: new Map(), outputs: [output("report"), output("mock"), output("a", true), output("b", true), output("c", true), output("d", true)], missions: [mission], started: ["cond", "mine", "old"], opened: ["w1"], lines, cleared: new Set(), pulls: [pull(1), pull(2), pull(3), pull(4)], displays: [tab("b1"), tab("b2"), file("plan")], ...extra });
+  return threadList({ more: false, stamps: new Map(), outputs: [output("report"), output("mock"), output("a", true), output("b", true), output("c", true), output("d", true)], missions: [mission], started: ["cond", "mine", "old"], opened: ["w1"], lines, cleared: new Set(), pulls: [pull(1), pull(2), pull(3), pull(4)], desk: { device_id: "mac", path: "hide:desk/thread/1", displays: [tab("b1"), tab("b2"), file("plan")] }, ...extra });
 }
 
 async function draw(props: Partial<Parameters<typeof ThreadList>[0]> = {}) {
@@ -129,7 +129,7 @@ it("scrolls to the line a head chip asked for and says so once", async () => {
 });
 
 it("draws no empty group", async () => {
-  const { host } = await draw({ model: threadList({ outputs: [], more: false, stamps: new Map(), missions: [], started: [], opened: [], lines: new Map(), cleared: new Set(), pulls: [pull(1)], displays: [] }) });
+  const { host } = await draw({ model: threadList({ outputs: [], more: false, stamps: new Map(), missions: [], started: [], opened: [], lines: new Map(), cleared: new Set(), pulls: [pull(1)], desk: null }) });
   expect([...host.querySelectorAll("[data-thread-list-group]")].map((group) => group.getAttribute("data-thread-list-group"))).toEqual(["pulls"]);
 });
 

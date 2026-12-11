@@ -101,7 +101,7 @@ export function groupsWith(before: number, at: number): boolean {
 }
 
 /** One View wherever it is listed: its id on its machine and checkout. */
-export const outputKey = (output: DeskOutput) => `${output.device_id}:${output.checkout}:${output.id}`;
+export const outputKey = (output: Pick<DeskOutput, "device_id" | "checkout" | "id">) => `${output.device_id}:${output.checkout}:${output.id}`;
 
 /**
  * What a View shows, whoever opened it: the file on its machine, the page, or with neither the View itself. A

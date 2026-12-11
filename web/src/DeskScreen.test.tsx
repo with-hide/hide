@@ -1121,6 +1121,8 @@ describe("Hide Bot's room", () => {
     await press(`${OPEN} [data-desk-thread-toggle]`);
     expect(useUiStore.getState().deskRoom.left, "the left is open").not.toBeNull();
     expect(document.body.querySelector("[data-desk-tab-panel] [data-desk-tool-column]")).toBeNull();
+    // Nothing stands at the left to pick a file from: the desk says the thread opened nothing yet.
+    expect(document.body.querySelector("[data-desk-panel-empty]")?.textContent).toBe("Nothing is open in this thread yet");
     expect(sent("desk_lane"), "the column's width and fold stay the operator's").toEqual([]);
 
     await show({ ...desk(), lane: { view_width: null, session_width: null, list_width: 320 } }, thread([], { row: { made: { outputs: [{ ...view, project: "w-repo" }], pulls: [] } } }));
