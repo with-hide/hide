@@ -1117,7 +1117,7 @@ describe("Hide Bot's room", () => {
   // thread 1 keeping the left it had.
   it("brings another row's thread to the right on a press on its PR mark or its sessions' line, opening that at its left, the open thread keeping its own", async () => {
     const pull = { url: "https://github.com/o/r/pull/7", number: 7, title: "Fix", state: "pending" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null, pane: "w1:p5" };
-    const listing = { ...rest, navigator: { ...rest.navigator, workspaces: rest.navigator!.workspaces.map((workspace) => ({ ...workspace, pull_requests: [{ url: pull.url, number: 7 }] })) } } as unknown as SnapshotRest;
+    const listing = { ...rest, navigator: { ...rest.navigator, workspaces: rest.navigator!.workspaces!.map((workspace) => ({ ...workspace, pull_requests: [{ url: pull.url, number: 7 }] })) } } as unknown as SnapshotRest;
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk(), undefined, thread());
     const second: DeskThreadRow = { ...threadRowOf(thread(), rev), number: 2, made: { outputs: [], pulls: [pull] }, child_work: { sessions: [{ job: "job-p5", pane_id: "w1:p5", title: "fixer", agent_kind: "claude", mark: "going", started_at_unix_ms: 1 }] } };
