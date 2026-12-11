@@ -249,6 +249,10 @@ impl Runtime {
             || self.settings_observed() && self.local_kit_next_status.is_none_or(|next| now >= next)
         {
             self.local_kit_next_status = Some(now + LOCAL_STATUS_INTERVAL);
+            // A read answers a start that asked for one
+            // (`Runtime::ask_start_read`), as a pass answers its own.
+            let node = self.node.clone();
+            self.start_pass_taken(node.as_str());
             return Some(KitJob::Status);
         }
         None
@@ -1474,9 +1478,8 @@ impl Runtime {
                 connect_attempt: None,
             });
         };
-        if matches!(job, KitJob::Apply(_)) {
-            self.start_pass_taken(device_id);
-        }
+        // A read answers a start that asked for one, as a pass does.
+        self.start_pass_taken(device_id);
         let daemon_off_run =
             matches!(&job, KitJob::Apply(scope) if scope.codex_daemon_off).then(|| {
                 self.codex_daemon_off_runs += 1;
@@ -2428,5 +2431,31 @@ mod tests {
                 .merge(KitJob::Apply(Scope::agents(["pi"], []))),
             KitJob::Apply(Scope::agents(["pi"], []))
         );
+    }
+
+    /// A start that its machine's last report lets through asks for one
+    /// read of the kit, and is answered by the read the worker takes after
+    /// the ask, never by one taken before it (with-hide/hide#2741).
+    #[test]
+    fn a_starts_read_is_answered_by_the_kit_read_taken_after_it() {
+        let mut runtime = super::super::tests::runtime();
+        let node = runtime.node.clone();
+        let now = Instant::now();
+        runtime.set_kit_state(
+            node.as_str(),
+            KitSnapshot::from_report(&KitReport::default()),
+        );
+        assert!(runtime.start_read_wanted(node.as_str()));
+
+        let asked = runtime.ask_start_read(node.as_str()).unwrap();
+        assert!(!runtime.start_pass_answered(node.as_str(), asked));
+        assert_eq!(runtime.take_local_kit_job(now), Some(KitJob::Status));
+        assert!(!runtime.start_pass_answered(node.as_str(), asked));
+        runtime.ingest_kit_report(node.as_str(), &KitReport::default());
+        assert!(runtime.start_pass_answered(node.as_str(), asked));
+
+        // A second ask waits for a read of its own.
+        let again = runtime.ask_start_read(node.as_str()).unwrap();
+        assert!(!runtime.start_pass_answered(node.as_str(), again));
     }
 }

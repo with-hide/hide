@@ -178,6 +178,36 @@ pub fn status<'h>(
     }
 }
 
+/// Whether `runtime`'s file in the account `at` holds a Hide entry that the
+/// installation `install` does not own ([`hook_is_mine`]): another Hide
+/// installation on this account writes the file. An installation whose own
+/// entry is missing beside one reads it as taken by that Hide, never as the
+/// operator's removal (docs/agent-hooks.md, More than one Hide on an
+/// account). A file that does not read holds none.
+pub fn others_hold<'h>(
+    runtime: AgentRuntime,
+    at: impl Into<AccountAt<'h>>,
+    install: Option<&str>,
+) -> bool {
+    let path = runtime.config_path(at.into());
+    let Ok(Some(document)) = read_document(&path) else {
+        return false;
+    };
+    let Ok(Some(hooks)) = hooks_object(&document, &path) else {
+        return false;
+    };
+    runtime.events().any(|event| {
+        hooks
+            .get(event.name())
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|group| group.get("hooks").and_then(Value::as_array))
+            .flatten()
+            .any(|hook| hook_marker_version(hook).is_some() && !hook_is_mine(hook, install))
+    })
+}
+
 /// Appends Hide's entries to every event it registers, preserving everything
 /// already there.
 ///

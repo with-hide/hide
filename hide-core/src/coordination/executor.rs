@@ -1458,11 +1458,15 @@ fn judge_there(client: &Client, device: &str, folder: &str) -> Result<(), String
     ask.map_or(Ok(()), |ask| ask.run(TARGET_CHECK_TIMEOUT))
 }
 
-/// Judges whether `kind` on `machine` has Hide's hook in place, from that
-/// machine's kit report, before anything is made for the spawn
-/// (`runtime::start_hook`). Where a pass may put it in place, one runs on
-/// the machine's own kit worker, off the runtime lock, and the spawn judges
-/// again from its answer.
+/// Judges whether `kind` on `machine` has Hide's hook in place before
+/// anything is made for the spawn (`runtime::start_hook`). A report that lets
+/// the start through is read again first, since another Hide on the account
+/// may have taken the hook out since it was made, and a child started then
+/// never registers (with-hide/hide#2741); where a pass may put the hook in
+/// place, one runs on the machine's own kit worker, off the runtime lock, and
+/// the spawn judges again from its answer. The read and the pass share one
+/// wait, and a read that does not answer in its own leaves the last report
+/// to judge by, as before the read was asked.
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
 fn check_hook(
     client: &Client,
@@ -1480,30 +1484,61 @@ fn check_hook(
         refusal.code().to_owned()
     };
     let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
-    let asked = {
+    let started = Instant::now();
+    let (mut asked, mut reading) = {
         let mut locked = runtime.lock().map_err(|_| "delivery_unavailable")?;
         match locked.start_hook(machine, kind, profile) {
-            StartHook::Ready => {
+            StartHook::Ready if !locked.start_read_wanted(machine) => {
                 return locked
                     .start_hook_proof(machine, profile)
                     .map_err(|refusal| refused(refusal, "report"));
             }
+            StartHook::Ready => (locked.ask_start_read(machine)?, true),
             StartHook::Refused(refusal) => return Err(refused(refusal, "report")),
-            StartHook::Pass(_) => locked.ask_start_pass(machine)?,
+            StartHook::Pass(_) => (locked.ask_start_pass(machine)?, false),
         }
     };
-    let deadline = Instant::now() + super::HOOK_PASS_WAIT;
+    let deadline = started + super::HOOK_PASS_WAIT;
     loop {
         {
-            let locked = runtime.lock().map_err(|_| "delivery_unavailable")?;
+            let mut locked = runtime.lock().map_err(|_| "delivery_unavailable")?;
             if locked.start_pass_answered(machine, asked) {
-                return locked
-                    .start_hook_after_pass(machine, kind, profile)
-                    .and_then(|()| locked.start_hook_proof(machine, profile))
-                    .map_err(|refusal| refused(refusal, "pass"));
+                if !reading {
+                    return locked
+                        .start_hook_after_pass(machine, kind, profile)
+                        .and_then(|()| locked.start_hook_proof(machine, profile))
+                        .map_err(|refusal| refused(refusal, "pass"));
+                }
+                match locked.start_hook(machine, kind, profile) {
+                    StartHook::Ready => {
+                        return locked
+                            .start_hook_proof(machine, profile)
+                            .map_err(|refusal| refused(refusal, "read"));
+                    }
+                    StartHook::Refused(refusal) => return Err(refused(refusal, "read")),
+                    StartHook::Pass(_) => {
+                        crate::diagnostic!(json!({
+                            "component": "spawn", "kind": "hook.read_found_missing",
+                            "device": machine, "agent_kind": kind, "intent": intent,
+                        }));
+                        asked = locked.ask_start_pass(machine)?;
+                        reading = false;
+                        continue;
+                    }
+                }
             }
             if !locked.kit_reachable(machine) {
                 return Err("machine_unavailable".into());
+            }
+            if reading && started.elapsed() >= HOOK_READ_WAIT {
+                crate::diagnostic!(json!({
+                    "component": "spawn", "kind": "hook.read_unanswered", "device": machine,
+                    "agent_kind": kind, "intent": intent,
+                    "waited_ms": HOOK_READ_WAIT.as_millis(),
+                }));
+                return locked
+                    .start_hook_proof(machine, profile)
+                    .map_err(|refusal| refused(refusal, "report"));
             }
         }
         if Instant::now() >= deadline {
@@ -1516,6 +1551,11 @@ fn check_hook(
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+/// How long a start waits for the read of its machine's kit it asked
+/// before a report let it through; past it the start goes on by that
+/// report, as it did before it asked.
+const HOOK_READ_WAIT: Duration = Duration::from_secs(10);
 
 fn spawn(
     client: &Client,

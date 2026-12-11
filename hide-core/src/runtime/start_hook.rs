@@ -358,6 +358,50 @@ impl Runtime {
         Ok(asked)
     }
 
+    /// Whether a start of an agent on `machine` reads the machine's kit
+    /// again before it trusts a report that lets it through: the machine's
+    /// kit is judged (it has a report and runs there) and can answer now.
+    /// Another Hide on the account can take the hook out after that report
+    /// was made, and a child started then never registers
+    /// (with-hide/hide#2741).
+    pub(crate) fn start_read_wanted(&self, machine: &str) -> bool {
+        let judged = self
+            .kit_states
+            .get(machine)
+            .is_some_and(|kit| kit.unavailable.is_none());
+        let answers = machine == self.node.as_str()
+            || (self.device_kit_declined(machine).is_none()
+                && matches!(
+                    self.device_hosts.get(machine).map(|host| &host.phase),
+                    Some(HostPhase::Ready { .. })
+                ));
+        judged && answers
+    }
+
+    /// Queues one read of `machine`'s kit for a start and answers the
+    /// request it waits on (`start_pass_answered`), as
+    /// [`Self::ask_start_pass`] does for a pass: the read writes nothing, and
+    /// a pass already queued or running answers it too.
+    pub(crate) fn ask_start_read(&mut self, machine: &str) -> Result<u64, &'static str> {
+        if machine == self.node.as_str() {
+            self.local_kit_check_requested = true;
+        } else if matches!(
+            self.device_hosts.get(machine).map(|host| &host.phase),
+            Some(HostPhase::Ready { .. })
+        ) {
+            self.queue_device_kit(machine, super::kit::KitJob::Status);
+        } else {
+            return Err("machine_unavailable");
+        }
+        let passes = self.start_passes.entry(machine.to_owned()).or_default();
+        passes.asked += 1;
+        let asked = passes.asked;
+        if let Some(context) = self.worker_context.as_ref() {
+            context.notifier.notify();
+        }
+        Ok(asked)
+    }
+
     /// Whether a pass that started after request `asked` has answered, with
     /// a report or a failure.
     pub(crate) fn start_pass_answered(&self, machine: &str, asked: u64) -> bool {
