@@ -121,3 +121,51 @@ test("a bot thread's reply bar shows its sessions and mission at work under it, 
     engine.stop();
   }
 });
+
+// Operator, thread #94, 2026-12-11: with thread 2 open at the right, a press on thread 1's sessions' line or its mission's
+// chip opened the session or the map beside thread 2. A press on a part of a reply bar brings its thread to the right, as
+// a press on the bar does, and opens what it names at that thread's left; thread 2 keeps the left it had, and coming back
+// to thread 1 finds its session.
+test("a press on another thread's line under its reply bar brings that thread to the right and opens its session or mission at its left (operator, thread #94, 2026-12-11) @platform", async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { daemon, engine, agent } = await startRooms(page, "bot-thread-row-opens", true, true, null, true);
+  const [other, live] = engine.panes;
+  const shown = (thread: number) => page.locator(`[data-hide-bot-thread="${thread}"]`);
+  try {
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    await setAgentState(daemon, other, "working");
+    await setAgentState(daemon, live, "working");
+    const sessions = bar(page).locator('[data-desk-thread-child="sessions"]');
+    await expect(sessions).toHaveAttribute("data-desk-thread-child-count", "2");
+    await page.locator('[data-desk-thread-open="2"]').click();
+    await expect(shown(2)).toBeVisible();
+
+    await sessions.locator(`[data-desk-thread-child-session="${live}"]`).click();
+    await expect(shown(1)).toBeVisible();
+    await expect(shown(2)).toHaveCount(0);
+    await expect(page.locator(`[data-desk-left-session="${live}"]`)).toBeVisible();
+    await screenshot(page, "bot-thread-row-session-opens-its-thread");
+    await page.locator('[data-desk-thread-open="2"]').click();
+    await expect(shown(2)).toBeVisible();
+    await expect(page.locator("[data-desk-left-session]"), "thread 2's left as it was left: folded").toHaveCount(0);
+
+    // The live session leads a mission, whose chip opens its map on thread 1's desk, thread 1 coming to the right.
+    await expect.poll(async () => (await agent!(["mission", "create", "--title", "1.3.1 릴리스"])).out, { timeout: 20_000 }).toContain('"ok":true'); // wait-ok: the core has read this machine's projects
+    await mission(agent!, ["mission", "plan", "--json", JSON.stringify({ scope: "pr", nodes: [{ key: "notes", title: "릴리스 노트", kind: "general", criteria: ["노트가 있다"] }] })]);
+    await mission(agent!, ["mission", "start"]);
+    const chip = bar(page).locator('[data-desk-thread-child="mission"] [data-desk-thread-child-chip]');
+    await expect(chip).toContainText("1.3.1 릴리스");
+    await chip.click();
+    await expect(shown(1)).toBeVisible();
+    await expect(shown(2)).toHaveCount(0);
+    await expect(page.locator("[data-desk-tab-panel] [data-mission-map]")).toBeVisible();
+    await screenshot(page, "bot-thread-row-mission-opens-its-thread");
+    await page.locator('[data-desk-thread-open="2"]').click();
+    await expect(shown(2)).toBeVisible();
+    await expect(page.locator("[data-desk-tab-panel] [data-mission-map]"), "thread 2's desk holds no map").toHaveCount(0);
+  } finally {
+    daemon.stop();
+    engine.stop();
+  }
+});
