@@ -1846,6 +1846,7 @@ mod tests {
                 path: "/repo/alpha".to_owned(),
                 device_id: "local".to_owned(),
                 pinned: true,
+                temporary: None,
             }],
             ..UiStateSnapshot::default()
         };

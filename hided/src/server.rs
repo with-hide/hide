@@ -2856,6 +2856,7 @@ async fn scoped_client_loop(
                                         &cap.context.device_id,
                                         &path,
                                         &command_request_id,
+                                        Some(&cap.pane_id),
                                     )?,
                                     ScopedRequest::WorktreeRemove(command) => core
                                         .worktree_remove(

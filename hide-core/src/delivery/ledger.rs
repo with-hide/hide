@@ -704,6 +704,20 @@ pub(crate) struct Addressed {
 }
 
 impl Ledger {
+    /// The newest live registration in pane `pane` of `machine` (that
+    /// machine's own pane id): the agent a command from that pane is. None
+    /// for a pane no agent is registered in, a shell's.
+    pub(crate) fn live_in_pane(
+        &self,
+        machine: &str,
+        pane: &str,
+    ) -> Option<&crate::coordination::AgentRecord> {
+        self.agents
+            .iter()
+            .rev()
+            .find(|record| !record.ended && record.machine == machine && record.pane == pane)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.version != 1 || self.next_id == 0 {
             return Err("ledger_unavailable".into());

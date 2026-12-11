@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initializeInterfaceI18n } from "./i18n/instance";
-import { addProjectHosts, alreadyRegistered, childPath, cloneUrlDraft, defaultProjectParent, filterEntries, folderCrumbs, hostWays, initialHost, onCDrive, parseCloneUrl, projectNameProblem, projectPath, refusalText, rememberedFolder, trimFolder, typedPlace, wslDrivePath } from "./addProject";
+import { addedProject, addProjectHosts, alreadyRegistered, childPath, cloneUrlDraft, defaultProjectParent, filterEntries, folderCrumbs, hostWays, initialHost, onCDrive, parseCloneUrl, projectIdsOn, projectNameProblem, projectPath, refusalText, rememberedFolder, trimFolder, typedPlace, wslDrivePath } from "./addProject";
 import type { Device, WorkspaceRegistration } from "./snapshot";
 
 const { t } = initializeInterfaceI18n("en");
@@ -112,6 +112,18 @@ describe("Add a project", () => {
     expect(alreadyRegistered("/home/me/hide", "mini", rows)).toBe(false);
     expect(alreadyRegistered(trimFolder("/home/me/app//"), "mini", rows)).toBe(true);
     expect(alreadyRegistered("/home/me/other", "local", rows)).toBe(false);
+  });
+
+  it("offers to add the folder of a project an agent added for now, so adding it keeps it", () => {
+    const rows = [{ ...registration("/home/me/measure"), temporary: { opener: "agent-1" } }];
+    expect(alreadyRegistered("/home/me/measure", "local", rows)).toBe(false);
+  });
+
+  it("answers an add of a temporary project's folder once the project becomes the operator's", () => {
+    const temporary = { ...registration("/home/me/measure"), temporary: { opener: "agent-1" } };
+    const known = projectIdsOn("local", [registration("/home/me/hide"), temporary]);
+    expect(addedProject("local", known, [registration("/home/me/hide"), temporary])).toBeUndefined();
+    expect(addedProject("local", known, [registration("/home/me/hide"), registration("/home/me/measure")])?.id).toBe("/home/me/measure");
   });
 
   it("names the folder a clone lands in the way Git does", () => {

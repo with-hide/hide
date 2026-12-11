@@ -129,9 +129,25 @@ export function folderLabel(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
 }
 
-/** The project `path` already is on `device`, if any; no event goes out for it, the dialog goes to it. */
+/**
+ * The project `path` already is on `device`, if any; no event goes out for it, the dialog goes to it.
+ * A temporary project (one an agent added) is not one yet: adding its folder sends the add, which takes it as the operator's.
+ */
 export function registeredProject(path: string, device: string, registrations: readonly WorkspaceRegistration[]): WorkspaceRegistration | undefined {
-  return registrations.find((row) => row.device_id === device && trimFolder(row.path) === path);
+  return registrations.find((row) => row.device_id === device && trimFolder(row.path) === path && !row.temporary);
+}
+
+/**
+ * The ids of `device`'s projects when an add is sent there. A temporary project is not one yet, so an add of its
+ * folder is answered when it becomes the operator's, as a new project is.
+ */
+export function projectIdsOn(device: string, registrations: readonly WorkspaceRegistration[]): ReadonlySet<string> {
+  return new Set(registrations.filter((row) => row.device_id === device && !row.temporary).map((row) => row.id));
+}
+
+/** The project an add sent to `device` added: one of its projects whose id was not among `known` then. */
+export function addedProject(device: string, known: ReadonlySet<string>, registrations: readonly WorkspaceRegistration[]): WorkspaceRegistration | undefined {
+  return registrations.find((row) => row.device_id === device && !row.temporary && !known.has(row.id));
 }
 
 /** True when `path` is already a project on `device`. */

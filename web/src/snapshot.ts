@@ -1374,6 +1374,8 @@ export type WorkspaceRegistration = {
   path: string;
   device_id: string;
   pinned: boolean;
+  /** Present while the project is one an agent added with `hide <path>` and nobody took as theirs: it leaves the list once nothing works there, and adding its folder takes it. */
+  temporary?: { opener?: string | null } | null;
 };
 
 export type PaneFind = {

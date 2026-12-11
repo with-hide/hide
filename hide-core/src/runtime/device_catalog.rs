@@ -1149,6 +1149,7 @@ impl Runtime {
         path: String,
         label: String,
         confirmed_outside_home: Option<String>,
+        temporary: Option<crate::model::TemporaryProject>,
     ) -> bool {
         let channel = match self.node_link(device) {
             Ok(channel) => channel,
@@ -1192,7 +1193,7 @@ impl Runtime {
         };
         let Some(context) = self.worker_context.clone() else {
             let answer = ask();
-            return self.ingest_device_registration(device, &requested, label, answer);
+            return self.ingest_device_registration(device, &requested, label, temporary, answer);
         };
         let (target, folder) = (device.to_owned(), requested.clone());
         let spawned = thread::Builder::new()
@@ -1204,7 +1205,7 @@ impl Runtime {
                 };
                 let changed = match runtime.lock() {
                     Ok(mut guard) => {
-                        guard.ingest_device_registration(&target, &folder, label, answer)
+                        guard.ingest_device_registration(&target, &folder, label, temporary, answer)
                     }
                     Err(_) => return,
                 };
@@ -1315,7 +1316,7 @@ impl Runtime {
                         "target": device, "message": git_error,
                     }));
                 }
-                self.create_device_registration(device, created.path, label, None)
+                self.create_device_registration(device, created.path, label, None, None)
             }
             Err(failure) => {
                 crate::diagnostic!(serde_json::json!({
@@ -1336,6 +1337,7 @@ impl Runtime {
         device: &str,
         requested: &str,
         label: String,
+        temporary: Option<crate::model::TemporaryProject>,
         answer: Result<hide_node_link::register::Registrable, RegistrationRefusal>,
     ) -> bool {
         // A device removed while its helper judged the folder takes no
@@ -1375,7 +1377,11 @@ impl Runtime {
             .any(|registration| registration.id == id)
         {
             // Registering the same project again reaches the same state;
-            // only a read of what it brought forward is news.
+            // only a read of what it brought forward is news. The operator
+            // adding a temporary project takes it as theirs.
+            if temporary.is_none() {
+                self.take_temporary_project(&id);
+            }
             return self.settle_project_open(device, requested, Ok(()), Forward::Checkout);
         }
         let label = Some(label.trim())
@@ -1397,13 +1403,18 @@ impl Runtime {
                 path: registrable.root,
                 device_id: device.to_owned(),
                 pinned: false,
+                temporary: temporary.clone(),
             });
         self.persist_ui_state();
         crate::diagnostic!(serde_json::json!({
             "component": "registration", "kind": "workspace.registered",
             "target": device, "workspace_id": id,
         }));
-        self.want_registration_terminal(device, &path);
+        // A temporary project opens no terminal of its own, as on this
+        // machine (`spawn_workspace_creation`).
+        if temporary.is_none() {
+            self.want_registration_terminal(device, &path);
+        }
         self.request_device_facts(device);
         self.refresh_device_catalog(device);
         self.open_registration_terminals(device);

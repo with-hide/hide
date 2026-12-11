@@ -1622,20 +1622,23 @@ impl Core {
     /// `hide <path>` for a caller on `device`: brings the project holding
     /// `path` in front, or starts its registration, under `request_id`,
     /// whose receipt [`Self::project_open_receipt`] reads; `unheld` says
-    /// whether a folder no registered checkout holds may be registered.
+    /// whether a folder no registered checkout holds may be registered, and
+    /// `caller` is the pane the command ran in, when it ran in one (an
+    /// agent's adds a temporary project).
     pub fn project_open(
         &self,
         device: &str,
         path: &str,
         request_id: &str,
         unheld: crate::project_open::Unheld,
+        caller: Option<&str>,
     ) -> Result<(), String> {
         if !check_owner_thread(self, "project.open") {
             return Err("project_open_unavailable".into());
         }
         let (changed, retired_syncs) = {
             let mut runtime = lock_recover(&self.runtime);
-            let changed = runtime.project_open(device, path, request_id, unheld);
+            let changed = runtime.project_open(device, path, request_id, unheld, caller);
             (changed, runtime.take_retired_remote_syncs())
         };
         drop(retired_syncs);

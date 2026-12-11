@@ -6967,6 +6967,23 @@ pub struct WorkspaceRegistration {
     /// takes the pin with it; nothing else about the pin is stored.
     #[serde(default)]
     pub pinned: bool,
+    /// Set while the project is one an agent added with `hide <path>` and
+    /// the operator has not taken as theirs: it leaves the list once nothing
+    /// works in it (`Runtime::settle_temporary_projects`). The operator's
+    /// pin, add, own `hide <path>`, new tab or agent start there clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temporary: Option<TemporaryProject>,
+}
+
+/// What keeps a temporary project listed before an agent works in it.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct TemporaryProject {
+    /// The registration of the agent that added the project, until an agent
+    /// is first registered working there: until then the project stays
+    /// while that registration lives, and after it the project leaves once
+    /// no live (running or asleep) registration works in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opener: Option<String>,
 }
 
 /// A device's old Home registration (`~/hide`) whose retirement the helper has
