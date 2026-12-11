@@ -43,6 +43,14 @@ describe("the list beside a Workspace's desk", () => {
     expect(list.model.browser.map((one) => one.id)).toEqual(["docs"]);
   });
 
+  // The core's snapshot of the verifier's case (review of #3917, R1): the operator opened a file's changes from Changes.
+  it("lists the changes the operator opened, even of a file the session's View shows, under 파일", () => {
+    const changes: ViewDisplaySnapshot = { ...tab("d9", "diff", null, "/repo/operator.txt"), label: "operator.txt", committed: false };
+    const sameFile: ViewDisplaySnapshot = { ...tab("d10", "diff", null, "/repo/a.md"), label: "a.md", committed: false };
+    const list = paneList(input({ rows: rows(row("p1")), views: [view("p1", "a")], desk: { device_id: "mac", path: "/repo", displays: [changes, sameFile] } }))!;
+    expect(list.model.files.map((one) => one.id)).toEqual(["d10", "d9"]);
+  });
+
   it("names a shell by its title, its Views opened from its links listed", () => {
     const list = paneList(input({ views: [view("p1", "page")] }))!;
     expect([list.name, list.agent, list.views.length]).toEqual(["zsh", null, 1]);

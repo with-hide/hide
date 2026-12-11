@@ -127,12 +127,20 @@ describe("a thread's list", () => {
     expect(model.work).toEqual([]);
     expect(model.pulls.map((one) => one.number)).toEqual([4, 3, 2, 1]);
     expect(model.browser.map((one) => one.id)).toEqual(["b2", "b1"]);
-    expect(model.files).toEqual([]);
-    expect(model.count).toBe(6);
+    // The operator's changes tab is a document of its own in 파일 (review of #3917, R1); the card is a line's content.
+    expect(model.files.map((one) => one.id)).toEqual(["diff"]);
+    expect(model.count).toBe(7);
   });
 
   // Operator, thread #94, 2026-12-11: a file the operator opened on the thread's desk, such as a file name pressed in
   // the conversation, stood only as a tab, so the list stood empty beside it.
+  it("lists the operator's change and outside-file tabs in 파일 as themselves, a View of the same file not hiding its changes, and leaves a card tab out (review of #3917, R1)", () => {
+    const outputs = [output("plan")];
+    const displays = [tab("changes", "diff", "/repo/plan.md"), tab("outside", "external"), tab("map", "card"), tab("notes", "file", "/repo/notes.md")];
+    const model = threadList(input({ outputs, desk: desk(displays) }));
+    expect(model.files.map((one) => [one.id, one.kind])).toEqual([["notes", "file"], ["outside", "external"], ["changes", "diff"]]);
+  });
+
   it("lists the desk's file tabs no View of the thread shows, each file once, the last placed first", () => {
     // The session's View of a.md in its checkout, and the bot's own View of b.md on this desk (named by the desk's
     // place, on a device's checkout), both in 볼 것.

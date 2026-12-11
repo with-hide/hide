@@ -17,6 +17,7 @@ import type { ListReveal } from "../../deskRoom";
 import type { RowMark, SessionPull, ViewDisplaySnapshot } from "../../snapshot";
 import { FIRST_LINES, type ListMission, type ListSession, type ThreadListModel } from "../../threadList";
 import { displayName } from "../../viewLayout";
+import { ViewKindMark } from "../../viewMark";
 import { FileMark } from "../file-mark";
 import { PrMark } from "../pr-mark";
 import { StatusMark } from "../status-mark";
@@ -184,8 +185,9 @@ export function ThreadList({ model, views, picked, reveal, actions }: { model: T
       {model.files.length > 0 ? (
         <Group group="files" label={t("desk.opened.files")} items={model.files}>
           {(display) => (
-            <TabLine key={display.id} label={displayName(display, t)} title={display.path} onOpen={() => actions.onTab(display)} data-thread-list-file={display.id}>
-              <FileMark icon={fileIcon(display.label)} className={TAB_MARK} />
+            <TabLine key={display.id} label={displayName(display, t)} title={display.path || display.label} onOpen={() => actions.onTab(display)} data-thread-list-file={display.id} data-thread-list-file-kind={display.kind}>
+              {/* A file's type, or the mark its tab wears on the strip for its changes (`±`) or an outside file. */}
+              {display.kind === "file" ? <FileMark icon={fileIcon(display.label)} className={TAB_MARK} /> : <ViewKindMark kind={display.kind} label={display.label} />}
             </TabLine>
           )}
         </Group>

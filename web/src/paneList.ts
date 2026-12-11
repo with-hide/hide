@@ -53,9 +53,10 @@ export function paneList(input: PaneListInput): PaneList | null {
   const missions = row && input.mission ? [input.mission] : [];
   const pulls = row ? rowPulls(row) : [];
   if (views.length + missions.length + children.length + pulls.length === 0) return null;
-  // The tabs no pane owns are the operator's, at the foot as a thread's own files are; one its Views already show is left out.
+  // The tabs no pane owns are the operator's, at the foot as a thread's own files are; a file its Views already show is
+  // left out, its changes and the rest kept.
   const shown = new Set(views.map((view) => view.path).filter(Boolean));
-  const desk = input.desk ? { ...input.desk, displays: input.desk.displays.filter((display) => !display.owner_pane && !shown.has(display.path)) } : null;
+  const desk = input.desk ? { ...input.desk, displays: input.desk.displays.filter((display) => !display.owner_pane && !(display.kind === "file" && shown.has(display.path))) } : null;
   const model = threadList({ outputs: [], more: false, stamps: new Map(), missions, started: children.map((child) => child.pane_id), opened: [], lines, cleared: new Set(), pulls, desk });
   return { pane, name: row?.identity_label ?? input.pane.title, agent: row?.agent_kind ?? null, model, views, count: model.count + views.length };
 }

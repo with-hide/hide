@@ -136,6 +136,14 @@ it("draws 작업 like PR, its first three sessions and then 모두 보기, stand
   expect(opened.host.querySelector("[data-thread-list-more='work']")).toBeNull();
 });
 
+it("draws an operator's change tab in 파일 with the ± its tab wears on the strip, and brings that tab to the front", async () => {
+  const changes: ViewDisplaySnapshot = { id: "c1", tab_id: null, path: "/repo/plan.md", label: "plan.md", kind: "diff", committed: false, preview: false, state: "open", reason: null };
+  const { host, calls, press } = await draw({ model: model({ desk: { device_id: "mac", path: "hide:desk/thread/1", displays: [changes] } }) });
+  expect(host.querySelector("[data-thread-list-file='c1'] [data-view-mark='diff']")?.textContent?.trim()).toBe("±");
+  await press("[data-thread-list-file='c1']");
+  expect(calls).toEqual(["tab:c1"]);
+});
+
 it("scrolls to the line a head chip asked for and says so once", async () => {
   const { calls } = await draw({ reveal: "pulls" });
   expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
