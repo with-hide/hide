@@ -240,7 +240,7 @@ async function recentChord(page: Page, presses = 1, before?: () => Promise<void>
   for (const key of recent.modifiers) await page.keyboard.up(key);
 }
 
-test("the recent chord in a thread walks its conversation, the session opened at its left and the file on its desk, the one used last first, and outside the thread the places, Hide Bot's room one (operator decision 2026-12-10) @platform", async ({ page }) => {
+test("the recent chord in a thread's left walks the session opened there and the file on its desk, the one used last first, and from the thread's conversation the places, Hide Bot's room one (operator, thread #94, 2026-12-11) @platform", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const { engine, daemon, agent } = await startRooms(page, "hide-bot-rooms-ctrl-tab", true);
@@ -259,8 +259,7 @@ test("the recent chord in a thread walks its conversation, the session opened at
     const session = panel.locator(`[data-desk-left-session="${live}"] [data-desk-session-terminal-view="${live}"]`);
     const file = panel.locator('[role="tab"][aria-selected="true"][data-tab-kind="file"]');
 
-    // The conversation, then the session from the thread's list, then the file its agent opened, from the list too.
-    await box.click();
+    // The session from the thread's list, then the file its agent opened, from the list too.
     await thread.locator("[data-desk-thread-toggle]").click();
     await panel.locator(`[data-thread-list-session="${live}"] [data-slot="row-overlay-button"]`).click();
     await expect(session).toBeVisible();
@@ -268,36 +267,30 @@ test("the recent chord in a thread walks its conversation, the session opened at
     await expect(file).toHaveAttribute("aria-label", /install-check\.md/);
     await expect(session).toHaveCount(0);
 
-    // One chord goes back to the session, the next to the file again, the thread standing at the right throughout.
-    await recentChord(page);
+    // Held in the left, the chord walks the left's own items alone, the conversation not among them, and moves nothing
+    // until the release; one chord goes back to the session, the next to the file again, the thread standing at the
+    // right throughout.
+    await recentChord(page, 1, async () => {
+      const rows = page.locator('[data-cycle="thread"] [data-cycle-row]');
+      await expect(rows).toHaveCount(2);
+      expect(await rows.evaluateAll((all) => all.map((one) => one.getAttribute("data-cycle-kind")))).toEqual(["file", "engine"]);
+      await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+      await expect(file).toBeVisible();
+      await screenshot(page, "hide-bot-rooms-ctrl-tab-held");
+    });
     await expect(session).toBeVisible();
     await expect(file).toHaveCount(0);
     await recentChord(page);
     await expect(file).toHaveAttribute("aria-label", /install-check\.md/);
     await expect(thread).toBeVisible();
 
-    // Held, the chord walks the thread's own items alone and moves nothing until the release; two presses from the
-    // file reach the conversation, whose reply box the release gives the keyboard.
-    await recentChord(page, 2, async () => {
-      const rows = page.locator('[data-cycle="thread"] [data-cycle-row]');
-      await expect(rows).toHaveCount(3);
-      expect(await rows.evaluateAll((all) => all.map((one) => one.getAttribute("data-cycle-kind")))).toEqual(["file", "engine", "thread"]);
-      await expect(rows.nth(2)).toHaveAttribute("aria-selected", "true");
-      await expect(file).toBeVisible();
-      await screenshot(page, "hide-bot-rooms-ctrl-tab-held");
-    });
-    await expect(box).toBeFocused();
-    await expect(page.locator("[data-cycle]")).toHaveCount(0);
-    await expect(file).toBeVisible();
-
-    // The dim over the chat folds the left (pressed at its edge, the left covering its middle), the keyboard going back
-    // to the thread's toggle that opened it, still in the thread; in the room's own box, outside every thread, the
-    // chord walks the places, Hide Bot's room among them, and its first press leaves the room for the pane before it.
-    await page.locator("[data-desk-dim]").click({ position: { x: 20, y: 450 } });
-    await expect(panel).toHaveCount(0);
-    await page.locator("[data-desk-chat-column] [data-desk-composer-input]").click();
+    // In the thread's reply box, the left still open beside it, the chord walks the places, Hide Bot's room among them,
+    // and its first press leaves the room for the pane before it.
+    await box.click();
     await recentChord(page, 1, async () => {
+      await expect(page.locator('[data-cycle="thread"]')).toHaveCount(0);
       await expect(page.locator('[data-cycle="places"] [data-cycle-kind="desk"]')).toHaveCount(1);
+      await expect(panel).toBeVisible();
       await screenshot(page, "hide-bot-rooms-ctrl-tab-places");
     });
     await expect(page.locator("[data-desk-screen]")).toHaveCount(0);

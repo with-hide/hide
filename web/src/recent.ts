@@ -400,10 +400,9 @@ const THREAD_ITEMS = 64;
 /** The threads whose order is remembered; past it the thread used longest ago forgets its order. */
 const THREAD_ORDERS = 32;
 /**
- * Each Hide Bot thread's own recent order (operator decision 2026-12-10), the one used last first: its conversation,
- * the sessions opened at its left and the tabs of its desk, by their keys (`threadItemKey`, `paneKey`,
- * `threadViewKey`). The thread cycle walks it as the View area cycle walks the surface order; the page's own, as that
- * one is.
+ * Each Hide Bot thread's own recent order of its left (operator, thread #94, 2026-12-11), the one used last first: the
+ * sessions opened at its left and the tabs of its desk, by their keys (`paneKey`, `threadViewKey`). The thread cycle
+ * walks it as the View area cycle walks the surface order; the page's own, as that one is.
  */
 let threadOrders: { thread: number; keys: string[] }[] = [];
 
@@ -418,11 +417,6 @@ export function observeThreadItem(thread: number, key: string) {
 /** The items of `thread` the operator has used, the one used last first. */
 export function recentThreadItems(thread: number): readonly string[] {
   return threadOrders.find((one) => one.thread === thread)?.keys ?? [];
-}
-
-/** A thread's conversation in its own order. */
-export function threadItemKey(thread: number): string {
-  return `thread\u0000${thread}`;
 }
 
 /** A tab of a thread's desk in that thread's order: the desk's folder, then the display. */
@@ -490,11 +484,11 @@ export type CycleTarget =
   | { kind: "screen"; screen: PageScreen; deviceId: string }
   /** A project with no surface to restore, on its checkout and device. */
   | { kind: "checkout"; deviceId: string; workspaceId: string; checkoutId: string }
-  /** One item of the Hide Bot thread at the room's right, in its room (`threadCycle` in `areaCycle.ts`). */
+  /** One item of the left of the Hide Bot thread at the room's right, in its room (`threadCycle` in `areaCycle.ts`). */
   | { kind: "thread"; item: ThreadItem };
 
-/** What a thread holds that its cycle walks: its conversation, a session opened at its left, a tab of its desk. */
-export type ThreadItem = { kind: "conversation" } | { kind: "session"; pane: string } | { kind: "view"; displayId: string };
+/** What a thread's left holds that its cycle walks: a session opened there, a tab of its desk. */
+export type ThreadItem = { kind: "session"; pane: string } | { kind: "view"; displayId: string };
 
 /** What a switcher row says under its title; the overlay words it in the interface language. */
 export type CycleDetail =
@@ -507,8 +501,6 @@ export type CycleDetail =
   | { kind: "automation"; unseen: number }
   /** Whether a thread of the room's bot holds an unread reply, and the bot, whose face the row wears (PRD Hide Bot 2 D-19). */
   | { kind: "desk"; unread: boolean; bot: DeskBot | null }
-  /** A thread's conversation: whether it holds an unread reply, and its bot, whose face the row wears. */
-  | { kind: "thread"; unread: boolean; bot: DeskBot | null }
   /** A tab of a thread's desk: what it shows. */
   | { kind: "view"; surface: SurfaceKind }
   | { kind: "text"; text: string };
@@ -519,7 +511,7 @@ export type CycleItem = {
   /** The row's name; empty on a device's Home page (kind `main`), which the overlay names in the interface language. */
   title: string;
   detail: CycleDetail;
-  kind: SurfaceKind | "project" | PageScreen["kind"] | Exclude<RecentPlace["kind"], "pane"> | "thread";
+  kind: SurfaceKind | "project" | PageScreen["kind"] | Exclude<RecentPlace["kind"], "pane">;
   /** The device's name when the row is not on the device in front, drawn as a chip (PRD home-device-rail D-16); null otherwise. */
   chip: DeviceChipView | null;
   /** The one agent a tab holds, drawn with its status mark and its own mark. */

@@ -165,11 +165,11 @@ export function commitCycle(cycle: Cycle, actions: Actions): boolean {
 }
 
 /**
- * A thread cycle's commit (operator decision 2026-12-10): the thread's own move to the chosen item, in its room, the
- * keyboard going with it. The conversation is the reply box, as a press on the thread's row in 내 차례 puts it there; a
- * session opens at the left as its row in the thread's list opens it, on its terminal, or takes the keyboard where it
- * already stands; a tab comes to the front of the thread's desk as its browser line brings it. The item left and the
- * item chosen are the two newest of the thread's order. False when the thread or the item is no longer there.
+ * A thread cycle's commit (operator, thread #94, 2026-12-11): the thread's own move to the chosen item of its left, the
+ * keyboard going with it. A session opens at the left as its row in the thread's list opens it, on its terminal, or
+ * takes the keyboard where it already stands; a tab comes to the front of the thread's desk as its browser line brings
+ * it. The item left and the item chosen are the two newest of the thread's order. False when the thread or the item is
+ * no longer there.
  */
 function commitThreadItem(chosen: CycleItem, scope: ThreadScope, originKey: string | null, actions: Actions): boolean {
   const rest = useShellStore.getState().rest;
@@ -178,9 +178,6 @@ function commitThreadItem(chosen: CycleItem, scope: ThreadScope, originKey: stri
   if (originKey) observeThreadItem(scope.thread, originKey);
   observeThreadItem(scope.thread, chosen.key);
   switch (target.item.kind) {
-    case "conversation":
-      actions.openDeskThread(scope.thread, scope.bot, { reply: true });
-      return true;
     case "session": {
       // The session takes the keyboard where it is answered, its terminal or its box (`DeskRoomWindow.answer`).
       moveKeyboardToDeskLeft();
@@ -391,8 +388,8 @@ export function installKeyboard(actions: Actions): () => void {
         if (event && current && !held) return;
         const owner = keyboardCommandOwner();
         // A View area holding the keyboard is the one place the place cycle steps aside, so at most one of these is a
-        // cycle; in a Hide Bot thread the thread's own items take its place, never widened to the places.
-        const thread = family === "area" ? threadScope() : null;
+        // cycle; in a Hide Bot thread's left that left's own items take its place, never widened to the places.
+        const thread = family === "area" ? threadScope(rest) : null;
         const fresh = () => thread ? threadCycle(rest, thread, owner) : family === "area" ? (placeCycle(rest, owner) ?? areaCycle(rest, owner)) : family === "panels" ? panelCycle(rest) : projectCycle(rest);
         const cycle = event && held ? reconcileHeldCycle(current, rest) : fresh();
         if (!cycle) return;
