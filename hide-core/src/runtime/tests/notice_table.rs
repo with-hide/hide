@@ -373,13 +373,20 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
                 None
             };
             cells.insert(Surface::Sidebar, line);
+            let at = |place: &NoticePlace| matches!(place, NoticePlace::Bot { thread, .. } if thread == number);
+            let list = notices(runtime);
             let rests = listed(
-                &notices(runtime),
+                &list,
                 NoticeKind::BotThreadReadQuestion,
                 AgentGroup::Seen,
-                |place| matches!(place, NoticePlace::Bot { thread, .. } if thread == number),
+                at,
             );
-            cells.insert(Surface::Tasks, line.or(rests.then_some(Place::SEEN)));
+            let works = listed(&list, NoticeKind::BotThreadWorking, AgentGroup::Working, at);
+            cells.insert(
+                Surface::Tasks,
+                line.or(rests.then_some(Place::SEEN))
+                    .or(works.then_some(Place::WORKING)),
+            );
             let row = section
                 .rows
                 .iter()
@@ -404,13 +411,12 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
             let phone_bots = bots(runtime);
             let ask = phone_bots.asks.iter().find(|ask| ask.thread == *number);
             // Each group's line draws its words from its own part of the
-            // bots frame: a question its ask, a reply its row, a read
-            // question its resting line.
+            // bots frame: a question its ask, a reply and work its row, a
+            // read question its resting line.
             let framed = |group| match group {
                 AgentGroup::NeedsYou => ask.is_some(),
-                AgentGroup::Done => phone_bots.row(*number).is_some(),
+                AgentGroup::Done | AgentGroup::Working => phone_bots.row(*number).is_some(),
                 AgentGroup::Seen => phone_bots.resting.iter().any(|line| line.thread == *number),
-                AgentGroup::Working => false,
             };
             cells.insert(
                 Surface::Phone,

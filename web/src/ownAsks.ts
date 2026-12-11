@@ -7,7 +7,9 @@
 // ended and waits to be opened (mission-104 S-4), a result to read rather
 // than the operator's turn (operator decision 2026-12-03), or a Hide Bot
 // thread whose finished reply no window has read, a session whose parent is
-// its bot (mission-132 bot-reads). The device's
+// its bot (mission-132 bot-reads). In 작업 중 it is a Hide Bot thread at work,
+// its one row for itself and the sessions it started, which have no row of
+// their own (operator decision 2026-12-11, `listedWorks`). The device's
 // scope names those, counts each in its group's number and says which group
 // that is (`own_groups`), and each item carries that group, so each list
 // that draws the number draws these rows with its agents. In the
@@ -22,7 +24,7 @@ import { tileDevices } from "./devices";
 import type { ConnectionRequestLine, OwnGroup, OwnGroups, PeerUpdateLine } from "./agentScope";
 import type { Automation, AutomationPauseReason, AutomationRecord, AutomationRun, AutomationsSection, DeskCardKind, DeskThreadAsk, DeskThreadRow, DeskThreadsSection, Device, SnapshotRest } from "./snapshot";
 import { threadRow } from "./deskThreads";
-import { restingOn, type Notices } from "./notices";
+import { restingOn, threadsAtWorkOn, type Notices } from "./notices";
 
 /** An automation stopped for a person to fix (B23): why, since when, and the machine that runs it. */
 export type AutomationAsk = { automation: Automation; reason: AutomationPauseReason; since_unix_ms: number; device_id: string };
@@ -34,10 +36,11 @@ export type AutomationLook = { automation: Automation; run: Extract<AutomationRe
 export type DeskAsk = DeskThreadAsk & { device_id: string };
 
 /**
- * A Hide Bot thread whose finished reply no window has read (mission-132 bot-reads): its row as the section carries it,
- * when that reply came, and the machine that runs Hide Bot.
+ * A Hide Bot thread's row as its own line, in the group the core stands it in: its finished reply no window has read
+ * (mission-132 bot-reads), since that reply came, or at work, since it last moved; its row as the section carries it, and
+ * the machine that runs Hide Bot.
  */
-export type DeskRead = { thread: number; row: DeskThreadRow; since_unix_ms: number; device_id: string };
+export type DeskThreadLine = { thread: number; row: DeskThreadRow; since_unix_ms: number; device_id: string };
 
 /** A connection request that waits for the operator (B21), and the core's machine, where it is approved. */
 export type ConnectionAsk = ConnectionRequestLine & { device_id: string };
@@ -55,7 +58,7 @@ export type OwnAsk =
   | { kind: "automation_look"; ask: AutomationLook; group: OwnGroup }
   | { kind: "automation_rest"; ask: AutomationLook }
   | { kind: "desk"; ask: DeskAsk; group: OwnGroup | null }
-  | { kind: "desk_read"; ask: DeskRead; group: OwnGroup }
+  | { kind: "desk_thread"; ask: DeskThreadLine; group: OwnGroup }
   | { kind: "connection"; ask: ConnectionAsk; group: OwnGroup }
   | { kind: "peer_update"; ask: PeerUpdateAsk; group: OwnGroup };
 
@@ -92,10 +95,10 @@ export function automationOwnAsks(groups: OwnGroups | undefined, asks: readonly 
 }
 
 /** A Hide Bot thread's lines: those that ask, and those to read, which a core before them names no group for. */
-export function deskOwnAsks(groups: OwnGroups | undefined, asks: readonly DeskAsk[], reads: readonly DeskRead[] = []): OwnAsk[] {
+export function deskOwnAsks(groups: OwnGroups | undefined, asks: readonly DeskAsk[], reads: readonly DeskThreadLine[] = []): OwnAsk[] {
   if (!groups) return [];
   const read = groups.desk_reads;
-  return [...asks.map((ask): OwnAsk => ({ kind: "desk", ask, group: groups.desk_asks })), ...(read ? reads.map((ask): OwnAsk => ({ kind: "desk_read", ask, group: read })) : [])];
+  return [...asks.map((ask): OwnAsk => ({ kind: "desk", ask, group: groups.desk_asks })), ...(read ? reads.map((ask): OwnAsk => ({ kind: "desk_thread", ask, group: read })) : [])];
 }
 
 /** The group the core counts it in; null for a resting item, which stands in no group's band. */
@@ -166,7 +169,7 @@ export function ownAskProject(own: OwnAsk): string | null {
 export function ownAskKey(own: OwnAsk): string {
   if (own.kind === "mission") return `mission:${own.ask.mission.id}`;
   if (own.kind === "desk") return `desk:${own.ask.thread}`;
-  if (own.kind === "desk_read") return `desk_read:${own.ask.thread}`;
+  if (own.kind === "desk_thread") return `desk_thread:${own.ask.thread}`;
   // The request, so a newer one of the name draws its own row and a menu opened on the old one closes with it.
   if (own.kind === "connection") return `connection:${own.ask.id}`;
   if (own.kind === "peer_update") return `peer_update:${own.ask.peer}`;
@@ -212,16 +215,16 @@ export function deskReadSince(row: Pick<DeskThreadRow, "last_reply_at_unix_ms" |
   return row.last_reply_at_unix_ms ?? row.last_at_unix_ms;
 }
 
-export function deskReads(section: DeskThreadsSection | null, ids: readonly number[], deviceId: string): DeskRead[] {
+export function deskReads(section: DeskThreadsSection | null, ids: readonly number[], deviceId: string): DeskThreadLine[] {
   if (!section || ids.length === 0) return [];
-  return ids.flatMap((id): DeskRead[] => {
+  return ids.flatMap((id): DeskThreadLine[] => {
     const row = threadRow(id, section);
     return row ? [{ thread: id, row, since_unix_ms: deskReadSince(row), device_id: deviceId }] : [];
   });
 }
 
 /** The Hide Bot threads to read `frontId`'s tile counts (`tileDevices`), which the sidebar's 읽을 것 lists while it is in front. */
-export function frontDeskReads(rest: SnapshotRest | null, section: DeskThreadsSection | null, frontId: string): DeskRead[] {
+export function frontDeskReads(rest: SnapshotRest | null, section: DeskThreadsSection | null, frontId: string): DeskThreadLine[] {
   return tileDevices(rest, frontId).flatMap((device) => deskReads(section, device.agent_scope.desk_reads ?? [], device.id));
 }
 
@@ -324,6 +327,19 @@ export function listedRests(notices: Notices, section: AutomationsSection | null
   });
 }
 
+/**
+ * The Hide Bot threads at work on `deviceId`, each its one row in the 태스크 list's 작업 중, for itself and every session it
+ * started, which have no row of their own (operator decision 2026-12-11), where and in the order the notice list stands them
+ * (`threadsAtWorkOn`), each since it last moved (`last_at_unix_ms`); a thread whose row this window's section no longer
+ * carries is left out.
+ */
+export function listedWorks(notices: Notices, threads: DeskThreadsSection | null, deviceId: string): OwnAsk[] {
+  return threadsAtWorkOn(notices, deviceId).flatMap((item): OwnAsk[] => {
+    const row = item.place.kind === "bot" ? threadRow(item.place.thread, threads) : null;
+    return row ? [{ kind: "desk_thread", ask: { thread: row.number, row, since_unix_ms: row.last_at_unix_ms, device_id: deviceId }, group: item.group }] : [];
+  });
+}
+
 /** The once lines `frontId`'s tile counts (`tileDevices`), which the sidebar's 내 차례 lists while it is in front. */
 export function frontLooks(rest: SnapshotRest | null, section: AutomationsSection | null, frontId: string): AutomationLook[] {
   return devicesLooks(tileDevices(rest, frontId), section);
@@ -334,14 +350,14 @@ function devicesLooks(devices: readonly Device[], section: AutomationsSection | 
 }
 
 /** An item's line as a press reads it: its kind and what it asks, whatever group it stands in. */
-export type OwnAskPress = { kind: "mission"; ask: MissionAsk } | { kind: "automation"; ask: AutomationAsk } | { kind: "automation_look" | "automation_rest"; ask: AutomationLook } | { kind: "desk"; ask: DeskAsk } | { kind: "desk_read"; ask: DeskRead } | { kind: "connection"; ask: ConnectionAsk } | { kind: "peer_update"; ask: PeerUpdateAsk };
+export type OwnAskPress = { kind: "mission"; ask: MissionAsk } | { kind: "automation"; ask: AutomationAsk } | { kind: "automation_look" | "automation_rest"; ask: AutomationLook } | { kind: "desk"; ask: DeskAsk } | { kind: "desk_thread"; ask: DeskThreadLine } | { kind: "connection"; ask: ConnectionAsk } | { kind: "peer_update"; ask: PeerUpdateAsk };
 
 /** The id a sidebar line of `own` is numbered by (⌥n, `numbering.ts`), apart from every pane id. */
 export function ownAskRowId(own: OwnAsk): string {
   return `ask:${ownAskKey(own)}`;
 }
 
-/** What pressing an item's line does, the one place its row and its ⌥n read it: a mission or an automation opens on its screen, a once automation's on the run it asks to look at, a Hide Bot thread, asking or to read, on its replies, the keyboard in the reply box, a connection request in Settings › 외부 연결, where it is approved, and a paired machine's failed update on that machine's screen, whose `?` asks again. */
+/** What pressing an item's line does, the one place its row and its ⌥n read it: a mission or an automation opens on its screen, a once automation's on the run it asks to look at, a Hide Bot thread, asking, to read or at work, on its replies, the keyboard in the reply box, a connection request in Settings › 외부 연결, where it is approved, and a paired machine's failed update on that machine's screen, whose `?` asks again. */
 export function pressOwnAsk(actions: Pick<import("./actions").Actions, "openMission" | "openAutomation" | "openDeskThread" | "openSettings" | "showScreen">, own: OwnAskPress): void {
   switch (own.kind) {
     case "mission":
@@ -352,7 +368,7 @@ export function pressOwnAsk(actions: Pick<import("./actions").Actions, "openMiss
     case "automation_rest":
       return actions.openAutomation(own.ask.automation.id, own.ask.run?.number ?? own.ask.automation.look_run ?? null);
     case "desk":
-    case "desk_read":
+    case "desk_thread":
       return actions.openDeskThread(own.ask.thread, undefined, { reply: true });
     case "connection":
       return actions.openSettings("externalTools");

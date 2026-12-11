@@ -509,15 +509,19 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: None,
             device_tile: None,
         },
+        // A thread at work stands in the 태스크 list's 작업 중 and the
+        // phone's as its own row, for itself and every session it started,
+        // which have no row of their own (operator decision 2026-12-11);
+        // the 프로젝트 list has no 작업 중 and draws it as its thread tab.
         BotThreadWorking => Row {
             sidebar: None,
-            tasks: None,
+            tasks: WORKING,
             row_mark: WORKING,
             bot_tile: WORKING,
             automation_count: None,
             missions: None,
             phone_missions: None,
-            phone: None,
+            phone: WORKING,
             phone_tab: None,
             push: None,
             app_badge: None,

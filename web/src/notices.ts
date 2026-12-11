@@ -61,6 +61,11 @@ export function restingOn(notices: Notices, device: string): Notice[] {
   return notices.items.filter((item) => item.group === "seen" && item.place.device === device);
 }
 
+/** The Hide Bot threads at work on `device`, each its one row in the 태스크 list's 작업 중, in the core's order. */
+export function threadsAtWorkOn(notices: Notices, device: string): Notice[] {
+  return notices.items.filter((item) => item.group === "working" && item.place.kind === "bot" && item.place.device === device);
+}
+
 /** What `device`'s tile counts; nothing for a device the core lists no tile for. */
 export function tileOf(notices: Notices, device: string): { needs_you: number; done: number } {
   const tile = notices.tiles.find((one) => one.device === device);

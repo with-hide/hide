@@ -356,11 +356,22 @@ impl Memo {
                     automation_rests(section, id)
                 }));
                 // While Hide Bot is off the section rests no ask
-                // (`desk_threads_call`).
-                items.extend_from_slice(
-                    self.threads.of(snapshot.desk_threads.as_ref(), |section| {
-                        thread_items(section, id)
-                    }),
+                // (`desk_threads_call`), and no thread works for the
+                // operator: the sessions it started are theirs again, on
+                // their own rows (`Runtime::bot_work_kept`), so the thread's
+                // row would stand for them twice.
+                let on = snapshot
+                    .desk
+                    .as_deref()
+                    .is_some_and(|desk| desk.settings.enabled);
+                items.extend(
+                    self.threads
+                        .of(snapshot.desk_threads.as_ref(), |section| {
+                            thread_items(section, id)
+                        })
+                        .iter()
+                        .filter(|item| on || item.kind != NoticeKind::BotThreadWorking)
+                        .cloned(),
                 );
             }
         }
@@ -447,7 +458,9 @@ fn thread_items(section: &DeskThreadsSection, device: &str) -> Vec<Notice> {
     // second its reply bar draws as the still dot of a parent waiting on its
     // child); a wait for a seat is not work, and a finished reply not read
     // over a session's work stands to read instead, as a session's turn
-    // over its children does (`thread_mark`, with-hide/hide#3821).
+    // over its children does (`thread_mark`, with-hide/hide#3821). One item
+    // is the bot tile's working dot and the thread's one row in 작업 중, so
+    // the two come and go together.
     let working = section
         .rows
         .iter()

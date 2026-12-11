@@ -108,6 +108,44 @@ fn row_3_a_session_at_work_under_its_bot_at_rest_stands_still() {
     assert!(needs_you(&runtime).is_empty());
 }
 
+/// The thread items of the notice list as a window gets it, after Desk
+/// publishes its sections: a reply to read and a thread at work.
+fn thread_kinds(runtime: &mut Runtime) -> Vec<crate::agent_state::notice_table::NoticeKind> {
+    use crate::agent_state::notice_table::NoticeKind;
+    runtime.compose_desk_sections();
+    runtime.snapshot_delta_payload(0);
+    crate::agent_state::notices::Memo::default()
+        .compose(&runtime.snapshot)
+        .items
+        .iter()
+        .map(|item| item.kind)
+        .filter(|kind| {
+            matches!(
+                kind,
+                NoticeKind::BotThreadUnreadReply | NoticeKind::BotThreadWorking
+            )
+        })
+        .collect()
+}
+
+/// Hide Bot on, the bot's turn under way in the thread's seat, as tag 1,
+/// says a word and ends as `outcome` says while the session it started works.
+fn turn_ends(outcome: TurnOutcome) -> (tempfile::TempDir, Runtime, u64) {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, thread) = with_session(root.path(), session_row("p0", "s-b0", false, true));
+    runtime.test_desk_stored().settings.enabled = true;
+    runtime.test_turn_start();
+    assert!(runtime.test_seat_report(SeatReport::Text {
+        tag: 1,
+        text: "세션을 띄웠어요".into(),
+    }));
+    if matches!(outcome, TurnOutcome::Cancelled) {
+        call(&mut runtime, json!({"stop": {"thread": thread}})).unwrap();
+    }
+    runtime.test_seat_report(SeatReport::TurnEnded { tag: 1, outcome });
+    (root, runtime, thread)
+}
+
 /// Row 3 with its reply not read (with-hide/hide#3821): the bot's turn ends
 /// while the session it started works, its reply not read. A reply it
 /// finished stands green over that work, as a session's finished turn stands
@@ -118,50 +156,16 @@ fn row_3_a_session_at_work_under_its_bot_at_rest_stands_still() {
 #[test]
 fn row_3_a_finished_reply_not_read_stands_over_its_session_at_work_until_read() {
     use crate::agent_state::notice_table::NoticeKind;
-    // The notice list as a window gets it, after Desk publishes its sections.
-    let kinds = |runtime: &mut Runtime| -> Vec<NoticeKind> {
-        runtime.compose_desk_sections();
-        runtime.snapshot_delta_payload(0);
-        crate::agent_state::notices::Memo::default()
-            .compose(&runtime.snapshot)
-            .items
-            .iter()
-            .map(|item| item.kind)
-            .filter(|kind| {
-                matches!(
-                    kind,
-                    NoticeKind::BotThreadUnreadReply | NoticeKind::BotThreadWorking
-                )
-            })
-            .collect()
-    };
-    // The bot's turn under way in the thread's seat, as tag 1, says a word and
-    // ends as `outcome` says while the session it started works.
-    let turn_ends = |outcome: TurnOutcome| {
-        let root = tempfile::tempdir().unwrap();
-        let (mut runtime, thread) =
-            with_session(root.path(), session_row("p0", "s-b0", false, true));
-        // Hide Bot on, so its threads stand on the notice list.
-        runtime.test_desk_stored().settings.enabled = true;
-        runtime.test_turn_start();
-        assert!(runtime.test_seat_report(SeatReport::Text {
-            tag: 1,
-            text: "세션을 띄웠어요".into(),
-        }));
-        if matches!(outcome, TurnOutcome::Cancelled) {
-            call(&mut runtime, json!({"stop": {"thread": thread}})).unwrap();
-        }
-        runtime.test_seat_report(SeatReport::TurnEnded { tag: 1, outcome });
-        (root, runtime, thread)
-    };
-
     let (_root, mut runtime, thread) = turn_ends(TurnOutcome::Done);
     let row = thread_row(&runtime, thread);
     assert_eq!(
         (row.state, row.mark, row.unread),
         (DeskThreadState::Working, RowMark::Done, true)
     );
-    assert_eq!(kinds(&mut runtime), vec![NoticeKind::BotThreadUnreadReply]);
+    assert_eq!(
+        thread_kinds(&mut runtime),
+        vec![NoticeKind::BotThreadUnreadReply]
+    );
     assert!(event(
         &mut runtime,
         "desk_thread_seen",
@@ -171,7 +175,10 @@ fn row_3_a_finished_reply_not_read_stands_over_its_session_at_work_until_read() 
         dot(&runtime, thread),
         (DeskThreadState::Working, RowMark::Waiting)
     );
-    assert_eq!(kinds(&mut runtime), vec![NoticeKind::BotThreadWorking]);
+    assert_eq!(
+        thread_kinds(&mut runtime),
+        vec![NoticeKind::BotThreadWorking]
+    );
     assert!(needs_you(&runtime).is_empty());
 
     let (_root, mut runtime, thread) = turn_ends(TurnOutcome::Cancelled);
@@ -180,7 +187,30 @@ fn row_3_a_finished_reply_not_read_stands_over_its_session_at_work_until_read() 
         (row.state, row.mark, row.unread),
         (DeskThreadState::Working, RowMark::Waiting, true)
     );
-    assert_eq!(kinds(&mut runtime), vec![NoticeKind::BotThreadWorking]);
+    assert_eq!(
+        thread_kinds(&mut runtime),
+        vec![NoticeKind::BotThreadWorking]
+    );
+}
+
+/// A thread whose session works is the one item at work that stands in the
+/// 태스크 list's and the phone's 작업 중 for it (operator decision
+/// 2026-12-11); Hide Bot switched off gives the session back to the operator,
+/// on its own row, so the thread stands there no more.
+#[test]
+fn a_thread_at_work_stands_for_its_sessions_only_while_hide_bot_is_on() {
+    use crate::agent_state::notice_table::NoticeKind;
+    let (_root, mut runtime, _thread) = turn_ends(TurnOutcome::Cancelled);
+    assert_eq!(
+        thread_kinds(&mut runtime),
+        vec![NoticeKind::BotThreadWorking]
+    );
+    assert!(event(
+        &mut runtime,
+        "desk_settings_set",
+        json!({"enabled": false})
+    ));
+    assert_eq!(thread_kinds(&mut runtime), Vec::<NoticeKind>::new());
 }
 
 /// Row 4: a session that asks its bot wakes the bot, which takes it up;

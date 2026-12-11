@@ -154,6 +154,7 @@ mod tests {
             [
                 NoticeKind::MissionAsk,
                 NoticeKind::BotThreadReadQuestion,
+                NoticeKind::BotThreadWorking,
                 NoticeKind::MissionAsk
             ]
         );

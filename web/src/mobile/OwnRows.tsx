@@ -19,9 +19,10 @@ export function OwnRows({ own, computer }: { own: KindRows; computer?: string })
         </ul>
       );
     case "desk_reads":
+    case "desk_works":
       return (
-        <ul data-phone-bot-reads={own.rows.length}>
-          {own.rows.map(({ row, bot }) => <BotReadRow key={row.number} row={row} bot={bot} computer={computer} onOpen={() => openThread(bot.id, row.number)} />)}
+        <ul {...{ [own.kind === "desk_works" ? "data-phone-bot-works" : "data-phone-bot-reads"]: own.rows.length }}>
+          {own.rows.map(({ row, bot }) => <BotReadRow key={row.number} row={row} bot={bot} work={own.kind === "desk_works"} computer={computer} onOpen={() => openThread(bot.id, row.number)} />)}
         </ul>
       );
     case "automation_asks":

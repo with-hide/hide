@@ -12,7 +12,7 @@ import { missionListed, type Notice, type NoticePlace } from "./notices";
 import { missionEntries } from "./mobile/missionModel";
 import { ownRowsOf, type OwnFrames } from "./mobile/gather";
 import type { PhoneAutomation, PhoneBot, PhoneBotAsk, PhoneMission, PhoneNotices, PhoneThreadRow } from "./mobile/protocol";
-import { listedRests, ownAskGroup } from "./ownAsks";
+import { listedRests, listedWorks, ownAskGroup } from "./ownAsks";
 import type { Automation, DeskThreadsSection, Mission, SnapshotRest } from "./snapshot";
 import { taskList } from "./taskList";
 import { frontOwnAsks } from "./useSidebarAsks";
@@ -238,11 +238,12 @@ function observe({ family, world }: Fixture): Record<string, Cell> {
   const asks = frontOwnAsks({ rest, automations, deskThreads }, LOCAL);
   const notices = rest.navigator!.notices!;
   const rests = listedRests(notices, automations, deskThreads, LOCAL);
+  const works = listedWorks(notices, deskThreads, LOCAL);
   const peers = [...peerEntries(rest, "needs_you").map(() => "needs_you"), ...peerEntries(rest, "done").map(() => "done")];
   if (family !== "agent") {
-    const listed = taskList(null, LOCAL, new Map(), [], "status", [], asks, [], rests);
+    const listed = taskList(null, LOCAL, new Map(), [], "status", [], [...asks, ...works], [], rests);
     cells.sidebar = groupOf([...asks.map(ownAskGroup), ...peers]);
-    cells.tasks = groupOf([...asks.map(ownAskGroup), ...listed.rests.map(() => "seen"), ...peers]);
+    cells.tasks = groupOf([...listed.groups.flatMap((group) => group.bands.flatMap((band) => band.asks.map(ownAskGroup))), ...listed.rests.map(() => "seen"), ...peers]);
   }
   const missions = world.missions ?? [];
   const phoneMissions = (phone.missions ?? []) as unknown as PhoneMission[];

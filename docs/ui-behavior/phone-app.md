@@ -306,6 +306,7 @@ The room updates its older rows even if the operator goes back before the read r
 If the room cannot update its older rows, it tries the same refresh once more and offers `다시 시도` if it still fails.
 A native question or approval stays until answered; the phone makes the same decision from the core's state as the desktop.
 A question the operator read and left rests in the 에이전트 tab's 쉬는 중, its mark read, until answered; a thread with an unread finished reply, a bot automation's run included, is one line of 읽을 것 per thread, in neither 내 차례's count nor a notification, until read; the phone has no thread row menu.
+A thread at work is one line of 작업 중, ahead of its agents and counted in its number, for itself and every session it started, which have no line of their own, as the desktop's 태스크 list draws it ([bots-and-notices.md](hide-bot/bots-and-notices.md#the-sidebars-bots-and-내-차례)): its own mark, its bot's face, `#N`, its first post and how long since it last moved, and no second line; a tap opens the thread (operator decision 2026-12-11).
 In 모두 the questions of this computer and of every other one whose frames came stand there with their computer's mark and count in 내 차례's number; another computer's opens that computer at the card. The 에이전트 tab's number adds each core's count of 내 차례: every computer's in 모두.
 An open room or thread stays in the address (`?bot=&thread=`) for a reload, and comes back on the 에이전트 tab's press after another tab's page; back closes it.
 
