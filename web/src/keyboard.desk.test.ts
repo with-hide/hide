@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
 import { observeThreadRoom, observeThreadVisit } from "./areaCycle";
 import { DESK_ROOM_CLOSED, LEFT_OPENED, type DeskLeft } from "./deskRoom";
-import { closeCovering, installKeyboard, pressBotTile } from "./keyboard";
+import { closeCovering, installKeyboard, pressBotTile, reconcileHeldCycle } from "./keyboard";
 import { resetRecent } from "./recent";
 import type { AgentRow, DeskJobsSection, DeskSection, DeskThreadsSection, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
@@ -371,6 +371,15 @@ describe("the recent chord in a Hide Bot thread", () => {
     emit("keydown", "Tab", { ctrlKey: true });
     expect(keys()?.slice(0, 2)).toEqual(["pane\u0000s1", preview]);
     emit("keyup", "Control");
+
+    // The left folding while the chord is held ends the cycle, as a View area leaving does, the page reconciling the
+    // held cycle on each move of the room (`App.tsx`); nothing moves on the release.
+    emit("keydown", "Tab", { ctrlKey: true });
+    useUiStore.setState({ deskRoom: { ...room(), left: null } });
+    useUiStore.getState().setCycle(reconcileHeldCycle(useUiStore.getState().cycle!, useShellStore.getState().rest));
+    expect(useUiStore.getState().cycle).toBeNull();
+    emit("keyup", "Control");
+    expect(room().left).toBeNull();
   });
 
   it("takes a session opened at the left for a visit wherever the keyboard is, but not the tab the desk shows while a file it opens is on its way", () => {

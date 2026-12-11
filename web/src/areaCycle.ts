@@ -159,16 +159,18 @@ export type ThreadScope = { bot: string; thread: number };
 
 export function threadScope(rest: SnapshotRest | null): ThreadScope | null {
   const room = useUiStore.getState().deskRoom;
-  if (!keyboardInDeskLeft() || !threadStanding(room) || room.thread === null) return null;
-  return deskShown(room, deskViewOf(rest, room.thread)?.layout.display_count ?? 0) ? { bot: room.bot, thread: room.thread } : null;
+  if (!keyboardInDeskLeft() || room.thread === null) return null;
+  const scope = { bot: room.bot, thread: room.thread };
+  return leftStanding(rest, scope) ? scope : null;
 }
 
-/** Whether the room in front shows `scope`'s thread at its right, on Desk's screen of this window, nothing over it. */
-function threadStanding(room = useUiStore.getState().deskRoom, scope?: ThreadScope): boolean {
+/** Whether the room in front shows `scope`'s thread at its right, on Desk's screen of this window, nothing over it, with its left drawn beside it. */
+function leftStanding(rest: SnapshotRest | null, scope: ThreadScope): boolean {
   const ui = useUiStore.getState();
+  const room = ui.deskRoom;
   if (ui.overviewOpen || ui.remoteScreen !== null || ui.screen?.kind !== "desk") return false;
-  if (room.thread === null || rightSide(room, false) !== "thread") return false;
-  return !scope || (room.thread === scope.thread && room.bot === scope.bot);
+  if (room.thread !== scope.thread || room.bot !== scope.bot || rightSide(room, false) !== "thread") return false;
+  return deskShown(room, deskViewOf(rest, scope.thread)?.layout.display_count ?? 0);
 }
 
 /**
@@ -273,9 +275,9 @@ export function threadCycle(rest: SnapshotRest | null, scope: ThreadScope, owner
   return { kind: "thread", thread: scope, originKey: origin?.key, items: order, index: origin ? 0 : -1 };
 }
 
-/** The keys a held thread cycle can still go to; null once its thread no longer stands at the room's right. */
+/** The keys a held thread cycle can still go to; null once its thread no longer stands at the room's right with its left drawn. */
 export function threadMembers(rest: SnapshotRest | null, scope: ThreadScope): Set<string> | null {
-  return threadStanding(undefined, scope) ? new Set(threadItems(rest, scope).keys()) : null;
+  return leftStanding(rest, scope) ? new Set(threadItems(rest, scope).keys()) : null;
 }
 
 /** Whether a native page holding the keyboard is a tab of the desk of the thread whose left the keyboard is in, so its chord walks that left. */
