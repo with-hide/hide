@@ -1128,7 +1128,8 @@ describe("Hide Bot's room", () => {
     await show({ ...desk(), lane: { view_width: null, session_width: null, list_width: 320 } }, thread([], { row: { made: { outputs: [{ ...view, project: "w-repo" }], pulls: [] } } }));
     const column = document.body.querySelector<HTMLElement>("[data-desk-tab-panel] [data-desk-tool-column='list']");
     expect(column?.querySelector("[data-thread-list-view='draft']")).not.toBeNull();
-    expect(column?.style.width).toBe("320px");
+    expect(column?.getAttribute("data-desk-list-column")).toBe("list");
+    expect(Number.parseFloat(column!.style.width), "the width the core kept").toBe(320);
   });
 
   // mission-135 tray-views (Doop 볼 것 더 잘 보이게 ⑥): the Views the thread's sessions opened that the operator has not

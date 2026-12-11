@@ -140,18 +140,18 @@ describe("a thread's list", () => {
     const displays = [
       tab("d1", "file", "/repo/a.md"),
       // A tab of this desk whose id another desk's View has: ids are each desk's own, so it is still the operator's.
-      tab("d2", "file", "/repo/c.md"),
+      tab("d2", "file", "/repo/e.md"),
       tab("d3", "browser"),
       { ...tab("d4", "file", "/repo/b.md"), origin: { device_id: "mini", path: "/repo" } },
       tab("d5", "file", "/repo/d.md"),
       tab("d6", "file", "/repo/c.md"),
     ];
     const model = threadList(input({ outputs: [session, bot], desk: desk(displays) }));
-    expect(model.files.map((one) => one.id)).toEqual(["d6", "d5"]);
-    expect(model.count).toBe(2 + 1 + 2);
+    expect(model.files.map((one) => one.id)).toEqual(["d6", "d5", "d2"]);
+    expect(model.count).toBe(2 + 1 + 3);
     // A View cleared from 볼 것 with × is still the thread's, so its file does not move to 파일.
     const cleared = new Set([listKey({ view: session, stamp: null }), listKey({ view: bot, stamp: null })]);
-    expect(threadList(input({ outputs: [session, bot], desk: desk(displays), cleared })).files.map((one) => one.id)).toEqual(["d6", "d5"]);
+    expect(threadList(input({ outputs: [session, bot], desk: desk(displays), cleared })).files.map((one) => one.id)).toEqual(["d6", "d5", "d2"]);
     // The same path on another machine is another file.
     const elsewhere = { ...tab("d7", "file", "/repo/a.md"), origin: { device_id: "mini", path: "/repo" } };
     expect(threadList(input({ outputs: [session], desk: desk([elsewhere]) })).files.map((one) => one.id)).toEqual(["d7"]);
