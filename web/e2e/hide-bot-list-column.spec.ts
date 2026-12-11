@@ -26,8 +26,11 @@ async function dragEdge(page: Page, edge: Locator, dx: number): Promise<() => Pr
   return () => page.mouse.up();
 }
 
-test("a thread's list column drags its width, folds to its rail past the floor, keeps both through a reload and unfolds on a double-click (operator decision 2026-12-10) @platform", async ({ page }) => {
-  test.setTimeout(150_000);
+/**
+ * Thread 1's left open on an isolated engine and hided, its live session having opened a file as an agent does; the
+ * desk_lane events counted from the start, and a way to open the left again after a reload.
+ */
+async function threadLeft(page: Page) {
   await page.setViewportSize({ width: 1440, height: 900 });
   const last = new Map<string, Record<string, unknown>>();
   const sent = countSent(page, last);
@@ -41,7 +44,10 @@ test("a thread's list column drags its width, folds to its rail past the floor, 
     await toggle.click();
     await expect(toggle).toHaveAttribute("data-desk-thread-toggle", "open");
   };
-  const lands = (before: Map<string, number>) => (sent.get("desk_lane") ?? 0) - (before.get("desk_lane") ?? 0);
+  const stop = () => {
+    daemon.stop();
+    engine.stop();
+  };
   try {
     // The live session opens a file as an agent does, while the operator is in Hide Bot's room.
     await page.locator('[data-sidebar-bot="hide"]').click();
@@ -49,11 +55,22 @@ test("a thread's list column drags its width, folds to its rail past the floor, 
     const opened = await agent!(["file", "open", "install-check.md"]);
     expect(opened.status, opened.out).toBe(0);
     await openLeft();
-    const column = page.locator("[data-desk-tab-panel] [data-desk-tool-column='list']");
-    const edge = column.locator("[data-desk-list-edge]");
+  } catch (error) {
+    stop();
+    throw error;
+  }
+  const column = page.locator("[data-desk-tab-panel] [data-desk-tool-column='list']");
+  await expect(column.locator("[data-thread-list-session]").first()).toBeVisible();
+  const lands = (before: Map<string, number>) => (sent.get("desk_lane") ?? 0) - (before.get("desk_lane") ?? 0);
+  return { column, edge: column.locator("[data-desk-list-edge]"), sent, last, lands, openLeft, stop };
+}
+
+test("a thread's list column follows its edge live and stores its width once on release, stopping at its floor (operator decisions 2026-12-10, 2026-12-12) @platform", async ({ page }) => {
+  test.setTimeout(150_000);
+  const { column, edge, sent, last, lands, stop } = await threadLeft(page);
+  try {
     // What the left shows beside the column: the thread's desk, the View its session opened.
     const content = page.locator("[data-desk-tab-panel] [data-desk-left] > div").nth(1);
-    await expect(column.locator("[data-thread-list-session]").first()).toBeVisible();
     // The 볼 것 dot stands in the left column a session's state mark stands in, and on no kind mark.
     await expect(column.locator("[data-thread-list-view] [data-thread-list-mark]")).toHaveAttribute("data-thread-list-mark", "look");
     await expect(column.locator("[data-thread-list] [data-corner-dot]")).toHaveCount(0);
@@ -88,15 +105,23 @@ test("a thread's list column drags its width, folds to its rail past the floor, 
     expect(lands(before)).toBe(1);
     await rest(page);
     await screenshot(page, "list-column-narrow");
+  } finally {
+    stop();
+  }
+});
 
+test("a thread's list column folds to its rail of one line per group past the floor, keeps it through a reload, and unfolds on a double-click and from 작업's line (operator decisions 2026-12-10, 2026-12-12) @platform", async ({ page }) => {
+  test.setTimeout(150_000);
+  const { column, edge, sent, last, lands, openLeft, stop } = await threadLeft(page);
+  try {
+    await rest(page);
     // Past halfway to the rail the column is the rail at once, and the release stores the fold, keeping the width it
     // unfolds to.
-    before = new Map(sent);
+    let before = new Map(sent);
     const fold = await dragEdge(page, edge, -100);
     await expect(column).toHaveAttribute("data-desk-list-column", "rail");
     expect(lands(before)).toBe(0);
     await fold();
-    await expect(column).toHaveAttribute("data-desk-list-column", "rail");
     // The list rail is its own, 40 wide (operator, 2026-12-12, mission-148 mockup v2).
     await expect.poll(() => width(column)).toBe(40);
     expect(last.get("desk_lane")).toEqual({ list_folded: true });
@@ -115,7 +140,7 @@ test("a thread's list column drags its width, folds to its rail past the floor, 
     await expect(page.getByRole("tooltip")).toHaveText((await work.getAttribute("aria-label"))!);
     await screenshot(page, "list-column-rail");
 
-    // A reload keeps both.
+    // A reload keeps the fold.
     await page.reload();
     await openLeft();
     await expect.poll(() => width(column)).toBe(40);
@@ -139,7 +164,6 @@ test("a thread's list column drags its width, folds to its rail past the floor, 
     expect(lands(before)).toBe(1);
     await expect(column.locator("[data-thread-list-session]").first()).toBeVisible();
   } finally {
-    daemon.stop();
-    engine.stop();
+    stop();
   }
 });
