@@ -4738,7 +4738,11 @@ impl Runtime {
         thread: u64,
         held: Vec<crate::desk::thread_store::MissionAnswerToDraw>,
     ) {
-        self.desk.threads.line_mut(thread).expect("the thread").answers_to_draw = held;
+        self.desk
+            .threads
+            .line_mut(thread)
+            .expect("the thread")
+            .answers_to_draw = held;
     }
 
     /// A session of thread `thread` ended at `at_ms`, its end held on the
