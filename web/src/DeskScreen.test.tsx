@@ -1126,9 +1126,11 @@ describe("Hide Bot's room", () => {
     // The map and the card take the keyboard in their area once the desk shows them, which names the area by its id.
     vi.stubGlobal("CSS", { escape: (value: string) => value });
     const pull = { url: "https://github.com/o/r/pull/7", number: 7, title: "Fix", state: "pending" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null, pane: "w1:p5" };
-    const listing = { ...rest, missions: { items: [missionOf("mission-7")] }, navigator: { ...rest.navigator, workspaces: rest.navigator!.workspaces!.map((workspace) => ({ ...workspace, pull_requests: [{ url: pull.url, number: 7 }] })) } } as unknown as SnapshotRest;
+    const second = { ...pull, url: "https://github.com/o/r/pull/8", number: 8, title: "Docs" };
+    const listing = { ...rest, missions: { items: [missionOf("mission-7")] }, navigator: { ...rest.navigator, workspaces: rest.navigator!.workspaces!.map((workspace) => ({ ...workspace, pull_requests: [{ url: pull.url, number: 7 }, { url: second.url, number: 8 }] })) } } as unknown as SnapshotRest;
+    const made = (pulls: (typeof pull)[]) => thread([], { row: { missions: ["mission-7"], made: { outputs: [], pulls, missions: ["mission-7"] } } });
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
-    await render(desk(), undefined, thread([], { row: { missions: ["mission-7"], made: { outputs: [], pulls: [pull], missions: ["mission-7"] } } }));
+    await render(desk(), undefined, made([pull]));
     await act(async () => useShellStore.setState({ rest: listing }));
     expect(useUiStore.getState().deskRoom.left, "the left starts folded").toBeNull();
 
@@ -1143,6 +1145,16 @@ describe("Hide Bot's room", () => {
     expect(sent("desk_view_open").at(-1), "the card opens on the thread's desk").toMatchObject({ kind: "card", card: { kind: "pull_request", workspace_id: "w-repo", number: 7 }, thread: 1 });
     await deskInFront({ kind: "pull_request", workspace_id: "w-repo", number: 7 });
     expect(picked(), "the pull request's line reads picked").toEqual(["7"]);
+
+    // Several pull requests: the mark every row draws lists them under it, the thread's list staying as it is, and a
+    // pick opens that one's card.
+    await show(desk(), made([pull, second]));
+    const left = useUiStore.getState().deskRoom.left;
+    await act(async () => document.body.querySelector<HTMLElement>(`${OPEN} [data-desk-thread-pulls] button`)!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })));
+    expect([...document.body.querySelectorAll("[data-pr-list] [data-pr-list-item]")].map((item) => item.getAttribute("data-pr-list-item")), "in the row's order").toEqual(["7", "8"]);
+    expect(useUiStore.getState().deskRoom.left, "the list under the mark moves nothing at the left").toEqual(left);
+    await press("[data-pr-list-item='8']");
+    expect(sent("desk_view_open").at(-1)).toMatchObject({ kind: "card", card: { kind: "pull_request", workspace_id: "w-repo", number: 8 }, thread: 1 });
   });
 
   // Operator, thread #94, 2026-12-11: the mission's card over the thread's box and its end at the conversation's foot opened

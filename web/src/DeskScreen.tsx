@@ -1137,9 +1137,10 @@ const NO_PANES: readonly string[] = [];
 /**
  * The head's chips and `파일` (PRD Hide Bot 2 D-43, B47; operator decision 2026-12-09, thread #66): each mission the
  * thread's sessions lead, as the core decided it on its row (`DeskThreadRow.made`), drawn as Desk's chip from the
- * core's record of it, and one PR mark over their pull requests, each opening what it names at the thread's left at
- * once, as its line of the thread's list does (`room`; operator, thread #94, 2026-12-11), several pull requests listed
- * first as every PR mark lists them; and `파일` for the projects the catalog lists of those its sessions went to.
+ * core's record of it, and one PR mark over their pull requests, the one a sidebar row and a reply bar draw, each
+ * opening what it names at the thread's left at once, as its line of the thread's list does (`room`; operator, thread
+ * #94, 2026-12-11): one pull request its card, several a small list under the mark first, a pick opening that card;
+ * and `파일` for the projects the catalog lists of those its sessions went to.
  */
 function ThreadMade({ made, projects, actions, room, children }: { made: DeskThreadMade | undefined; projects: readonly ThreadProject[]; actions: Actions; room: RoomActions; children: (chips: ReactNode, files: ReactNode) => ReactNode }) {
   const kept = useShellStore((s) => (s.rest?.missions?.failed ? null : s.rest?.missions?.items));
@@ -1160,7 +1161,7 @@ function ThreadMade({ made, projects, actions, room, children }: { made: DeskThr
   const chips = missions.length === 0 && pulls.length === 0 ? null : (
     <>
       {missions.map((mission) => <StoredMissionChip key={mission.id} mission={mission} lines={1} onOpen={room.mission} />)}
-      {pulls.length > 0 ? <span className="flex shrink-0" data-desk-thread-pulls={pulls.length}><AgentPrMark agent={null} pulls={pulls} side="bottom" chip onOpen={room.pull} /></span> : null}
+      {pulls.length > 0 ? <span className="flex shrink-0" data-desk-thread-pulls={pulls.length}><AgentPrMark agent={null} pulls={pulls} side="bottom" onOpen={room.pull} /></span> : null}
     </>
   );
   return children(chips, folders.length > 0 ? <ThreadFilesButton folders={folders} shown={shown} chord={chord} picking={picking} onPicking={onPicking} onToggle={toggle} /> : null);

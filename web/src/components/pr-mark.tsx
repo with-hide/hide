@@ -106,9 +106,6 @@ function useMarkLabel(parts: PrMarkParts | null, stale: PrStaleness | undefined)
 /** The class that makes a mark pressable: the fill under the pointer, the focus ring. */
 export const PR_MARK_PRESS = "flex shrink-0 items-center rounded-xs px-xxs outline-none not-data-[state=open]:hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring data-[state=open]:bg-secondary data-[state=open]:hover:fill-hovered disabled:opacity-(--opacity-disabled)";
 
-/** The same press drawn as a chip among a head's chips: the chip's fill, the hover laid over it. */
-const PR_CHIP_PRESS = "flex h-(--size-sidebar-line-detail) shrink-0 items-center rounded-xs bg-secondary px-xs outline-none hover:fill-hovered focus-visible:ring-1 focus-visible:ring-ring data-[state=open]:fill-hovered disabled:opacity-(--opacity-disabled)";
-
 /**
  * A row's pull requests as one mark (PRD sidebar-task-lens B14): the core's
  * list (`AgentRow.pulls`), its session's and every descendant's, or a
@@ -118,12 +115,11 @@ const PR_CHIP_PRESS = "flex h-(--size-sidebar-line-detail) shrink-0 items-center
  * shows: the PR card for one PR, the list for several. With no `agent` it is
  * the same mark over pull requests no one row holds: a Hide Bot thread's,
  * gathered across its sessions, and those only a View showed; its words and
- * its list then name no session; `chip` draws it as a chip beside the
- * mission chips of that thread's head. At the phone's size (`phone`,
- * mission-135) it is the same mark at the phone's text size in a press a
- * finger's height, with no card under a pointer the phone has not.
+ * its list then name no session. At the phone's size (`phone`, mission-135)
+ * it is the same mark at the phone's text size in a press a finger's height,
+ * with no card under a pointer the phone has not.
  */
-export function AgentPrMark({ agent, pulls, disabled = false, side, size, chip = false, onOpen, onExternal }: { agent: AgentRow | null; pulls: readonly SessionPull[]; disabled?: boolean; side?: "right" | "bottom"; size?: "phone"; chip?: boolean; onOpen: (pull: SessionPull) => void; onExternal?: (pull: SessionPull) => void }) {
+export function AgentPrMark({ agent, pulls, disabled = false, side, size, onOpen, onExternal }: { agent: AgentRow | null; pulls: readonly SessionPull[]; disabled?: boolean; side?: "right" | "bottom"; size?: "phone"; onOpen: (pull: SessionPull) => void; onExternal?: (pull: SessionPull) => void }) {
   const { t } = useInterfaceTranslation();
   const parts = prMarkParts(pulls);
   const staleness = pullsStaleness(pulls);
@@ -140,7 +136,7 @@ export function AgentPrMark({ agent, pulls, disabled = false, side, size, chip =
   };
   const only = pulls.length === 1 ? pulls[0]! : null;
   const phone = size === "phone";
-  const press = cn(chip ? PR_CHIP_PRESS : PR_MARK_PRESS, phone && "-my-sm min-h-(--size-touch-target)", pending && "opacity-(--opacity-dimmed)");
+  const press = cn(PR_MARK_PRESS, phone && "-my-sm min-h-(--size-touch-target)", pending && "opacity-(--opacity-dimmed)");
   const face = <PartsMark parts={parts} stale={staleness?.stale} className={phone ? "text-body" : undefined} />;
   const hover = (trigger: ReactNode) => (phone ? trigger : <PrHoverCard agent={agent} pulls={pulls} staleness={staleness} side={side} onOpenPullRequest={openUrl}>{trigger}</PrHoverCard>);
   if (only) {

@@ -967,7 +967,7 @@ function ThreadLeftStates() {
     display("plan-beside", { kind: "file", label: "PLAN.md", path: "/repo/PLAN.md", origin: { device_id: "local", path: "/repo" } }),
   ];
   const model = threadList({ outputs, more: false, stamps: new Map(), missions: [mission], started: sessions.map((one) => one.pane), opened: [], lines: new Map(sessions.map((one) => [one.pane, one])), cleared: new Set(), pulls, desk: { device_id: "local", path: "hide:desk/thread/62", displays: tabs } });
-  const chips = <><MissionChipOf mission={mission} listed={false} lines={1} onOpen={noop} /><AgentPrMark agent={null} pulls={pulls} side="bottom" chip onOpen={noop} /></>;
+  const chips = <><MissionChipOf mission={mission} listed={false} lines={1} onOpen={noop} /><AgentPrMark agent={null} pulls={pulls} side="bottom" onOpen={noop} /></>;
   const head = (open: boolean, asks: boolean) => (
     <ThreadHead thread={62} title="이슈 레이징 여기다 좀 할 예정" panel={<ThreadPanelToggle open={open} count={model.count} asks={asks} unseen chord="⌘E" onToggle={noop} />} files={<ThreadFilesButton folders={[{ id: "w1", label: "hide", path: "/repo" }]} shown={null} chord="⇧⌘E" picking={false} onPicking={noop} onToggle={noop} />} chips={open ? chips : null} workspace={{ lines: [], onOpen: noop, onSession: noop }} onClose={noop} />
   );
