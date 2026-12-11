@@ -11,7 +11,9 @@ import { screenshot } from "./wire";
 // and moving to another thread and back finds each desk as it was left,
 // folded or shown. Only a live core and window together show that the
 // window's thread reaches the core and the desk the core puts in front comes
-// back for that thread.
+// back for that thread. Closing a desk's last tab folds a left the file
+// opened, while one ⌘E opened stays on the thread's list with nothing in it
+// (operator, thread #94, 2026-12-11).
 
 test("each thread keeps its own desk: a file opened in one stands only on its desk, and coming back finds it folded as it was left (operator decision 2026-12-04) @platform", async ({ page }) => {
   // Before the first press the stack starts an engine, two stand-in agents and hided twice (the restart that writes the
@@ -61,7 +63,8 @@ test("each thread keeps its own desk: a file opened in one stands only on its de
     await expect(tabs).toHaveCount(1);
     await expect(tabs).toContainText("beta-notes.md");
     await screenshot(page, "hide-bot-thread-desk-2");
-    await page.keyboard.press(chord("toggle_lane"));
+    // Its last tab closing folds the left the file opened: the core's desk of thread 2 holds no tab now.
+    await page.keyboard.press(chord("close_tab"));
     await expect(panel).toHaveCount(0);
 
     // Back in thread 1, its desk is folded, as it was left, and holds its own tab only; ⌘E shows it.
@@ -71,6 +74,11 @@ test("each thread keeps its own desk: a file opened in one stands only on its de
     await expect(tabs).toHaveCount(1);
     await expect(tabs).toContainText("alpha-notes.md");
     await screenshot(page, "hide-bot-thread-desk-1");
+    // Opened by ⌘E, the left stays once its last tab closes, an empty desk beside the thread's list.
+    await page.keyboard.press(chord("close_tab"));
+    await expect(tabs).toHaveCount(0);
+    await expect(panel.locator("[data-desk-panel-empty]")).toBeVisible();
+    await expect(page.locator('[data-hide-bot-thread="1"] [data-desk-thread-toggle]')).toHaveAttribute("data-desk-thread-toggle", "open");
   } finally {
     daemon.stop();
     engine.stop();

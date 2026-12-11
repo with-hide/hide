@@ -28,7 +28,7 @@ import { StartFolder } from "../components/desk/start-folder";
 import { BotWeekLine } from "../components/desk/bot-week";
 import { LineButton } from "../LinkSessions";
 import { SessionPrMark, SessionViews } from "../components/desk/output-shelf";
-import { ThreadHead, ThreadPanelToggle } from "../components/desk/desk-thread-panel";
+import { ThreadFilesButton, ThreadHead, ThreadPanelToggle } from "../components/desk/desk-thread-panel";
 import { ThreadList, type ThreadListActions } from "../components/desk/thread-list";
 import { ThreadListRail } from "../components/desk/thread-list-rail";
 import { DeskListColumn } from "../components/desk/list-column";
@@ -964,7 +964,7 @@ function ThreadLeftStates() {
   ];
   const model = threadList({ outputs, more: false, stamps: new Map(), missions: [mission], started: sessions.map((one) => one.pane), opened: [], lines: new Map(sessions.map((one) => [one.pane, one])), cleared: new Set(), pulls, desk: { device_id: "local", path: "hide:desk/thread/62", displays: tabs } });
   const head = (open: boolean, asks: boolean) => (
-    <ThreadHead thread={62} title="이슈 레이징 여기다 좀 할 예정" panel={<ThreadPanelToggle open={open} count={model.count} asks={asks} unseen onToggle={noop} />} files={null} chips={null} workspace={{ lines: [], onOpen: noop, onSession: noop }} onClose={noop} />
+    <ThreadHead thread={62} title="이슈 레이징 여기다 좀 할 예정" panel={<ThreadPanelToggle open={open} count={model.count} asks={asks} unseen chord="⌘E" onToggle={noop} />} files={<ThreadFilesButton folders={[{ id: "w1", label: "hide", path: "/repo" }]} shown={null} chord="⇧⌘E" picking={false} onPicking={noop} onToggle={noop} />} chips={null} workspace={{ lines: [], onOpen: noop, onSession: noop }} onClose={noop} />
   );
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-lg overflow-y-auto p-xl" data-desk-scene-thread-left="true">
