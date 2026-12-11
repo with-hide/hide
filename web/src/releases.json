@@ -27,15 +27,6 @@
         {
           "kind": "change",
           "text": {
-            "en": "Sessions a bot thread starts show in Working and Idle like any other delegated session; their questions still reach Needs You only as the thread's one line.",
-            "ko": "봇 스레드가 시작한 세션도 다른 위임 세션처럼 작업 중과 쉬는 중에 보여요. 그 세션의 질문은 지금처럼 스레드 한 줄로만 내 차례에 떠요.",
-            "zh-CN": "机器人线程启动的会话现在会像其他委派会话一样显示在“工作中”和“空闲”里；它们的问题仍只以该线程的一行出现在“轮到你”中。",
-            "ja": "ボットのスレッドが始めたセッションも、ほかの委任セッションと同じく作業中とアイドルに表示されます。その質問は今までどおりスレッドの1行として自分の番に出ます。"
-          }
-        },
-        {
-          "kind": "change",
-          "text": {
             "en": "In a bot room, a thread's reply bar shows its sessions and mission while they work, and the pull requests they opened.",
             "ko": "봇 방의 답글줄에 그 스레드의 세션과 미션이 일하는 모습과 그들이 연 PR이 보여요.",
             "zh-CN": "在机器人房间里，线程的回复栏会显示其会话和任务的工作状态，以及它们打开的拉取请求。",
