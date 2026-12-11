@@ -307,7 +307,7 @@ async function mission(agent: AgentRunner, args: string[]): Promise<void> {
   expect(ran.out.trim().split("\n").at(-1) ?? "", args.join(" ")).toContain('"ok":true');
 }
 
-test("a thread's session that leads a mission puts its chip in the thread head's row and its line in the thread's list, 개요's mission row opens the thread with the mission beside, and a node pressed on the map opens only its summary, whose 대화 and 터미널 open the worker at the left (PRD Hide Bot 2 B47, B50; final.html ⑦; operator decision 2026-12-09) @platform", async ({ page }) => {
+test("a thread's session that leads a mission puts its chip in the thread head's row, which opens its map at the left at once, and its line in the thread's list, 개요's mission row opens the thread with the mission beside, and a node pressed on the map opens only its summary, whose 대화 and 터미널 open the worker at the left (PRD Hide Bot 2 B47, B50; final.html ⑦; operator decision 2026-12-09) @platform", async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const { daemon, engine, agent } = await startRooms(page, "hide-bot-rooms-mission", true);
@@ -340,14 +340,18 @@ test("a thread's session that leads a mission puts its chip in the thread head's
     await expect(page.locator("[data-desk-tab-panel] [data-mission-map]")).toBeVisible();
     await screenshot(page, "hide-bot-rooms-mission-map");
 
-    // The head's one row draws the mission's chip, named by the mission; pressed, the list stands at its line (operator
-    // decision 2026-12-09, thread #66), the map staying in the left's content.
+    // The head's one row draws the mission's chip, named by the mission. With the map closed and the left folded, its
+    // press opens the map at the left at once, as the list's mission line does, and that line reads picked (operator,
+    // thread #94, 2026-12-11: it only opened the list at its line, the content standing empty).
     const chip = thread.locator("[data-desk-thread-chips] [data-mission-chip]");
     await expect(chip).toHaveAttribute("aria-label", /1\.3\.1 릴리스/);
+    await page.keyboard.press(chord("close_tab"));
+    await expect(page.locator("[data-desk-tab-panel]")).toHaveCount(0);
     await chip.click();
-    const missionLine = page.locator("[data-desk-tab-panel] [data-thread-list-group='missions'] [data-thread-list-mission]");
-    await expect(missionLine).toBeVisible();
     await expect(page.locator("[data-desk-tab-panel] [data-mission-map]")).toBeVisible();
+    const missionLine = page.locator("[data-desk-tab-panel] [data-thread-list-group='missions'] [data-thread-list-mission]");
+    await expect(missionLine).toHaveAttribute("aria-current", "true");
+    await screenshot(page, "hide-bot-rooms-mission-chip");
 
     // A node pressed on the map opens only its summary beside the map; nothing else moves.
     const node = page.locator('[data-desk-tab-panel] [data-mission-map] [data-mission-node="notes"]');
