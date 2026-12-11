@@ -93,9 +93,8 @@ pub enum Ownership {
     /// whose `bot_thread` names its thread. The thread is the session's
     /// parent seat and answers it first, so nothing on the row calls the
     /// operator, a person's turn included: the thread's own Needs You line
-    /// does when the thread cannot or did not answer (B17, B19, B45). It
-    /// groups as a delegated row does, Working or Seen, under the thread as
-    /// its root (operator decision 2026-12-10).
+    /// does when the thread cannot or did not answer (B17, B19, B45). It is
+    /// Seen, never Working or Done.
     Bot,
 }
 
@@ -788,11 +787,10 @@ pub fn ownership_of(agent: &SidebarAgentSnapshot) -> Ownership {
 }
 
 /// Whether a row's work is kept by someone other than the operator: Hide
-/// AI's home. A Hide Bot thread's work is listed as a delegated child's is,
-/// in Working or Seen, while its thread's one line calls the operator
-/// (operator decision 2026-12-10).
+/// AI's home or a Hide Bot thread. A delegated row the thread keeps is
+/// still `Delegated` for its group; this keeps it off the lists too.
 pub fn kept_elsewhere(agent: &SidebarAgentSnapshot) -> bool {
-    matches!(ownership_of(agent), Ownership::HideAi { .. })
+    matches!(ownership_of(agent), Ownership::HideAi { .. }) || agent.bot_thread.is_some()
 }
 
 /// Whether a row belongs in the lists that enumerate the operator's own work

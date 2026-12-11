@@ -27,15 +27,6 @@
         {
           "kind": "change",
           "text": {
-            "en": "Sessions a bot thread starts show in Working and Idle like any other delegated session; their questions still reach Needs You only as the thread's one line.",
-            "ko": "봇 스레드가 시작한 세션도 다른 위임 세션처럼 작업 중과 쉬는 중에 보여요. 그 세션의 질문은 지금처럼 스레드 한 줄로만 내 차례에 떠요.",
-            "zh-CN": "机器人线程启动的会话现在会像其他委派会话一样显示在“工作中”和“空闲”里；它们的问题仍只以该线程的一行出现在“轮到你”中。",
-            "ja": "ボットのスレッドが始めたセッションも、ほかの委任セッションと同じく作業中とアイドルに表示されます。その質問は今までどおりスレッドの1行として自分の番に出ます。"
-          }
-        },
-        {
-          "kind": "change",
-          "text": {
             "en": "In a bot room, a thread's reply bar shows its sessions and mission while they work, and the pull requests they opened.",
             "ko": "봇 방의 답글줄에 그 스레드의 세션과 미션이 일하는 모습과 그들이 연 PR이 보여요.",
             "zh-CN": "在机器人房间里，线程的回复栏会显示其会话和任务的工作状态，以及它们打开的拉取请求。",
@@ -184,6 +175,15 @@
             "ko": "미션의 Conductor가 일을 20분 동안 그대로 두면 먼저 그 Conductor를 시작한 에이전트나 봇 스레드에 알리고, 20분 뒤에 나에게 알려요. 카드에서 Conductor에게 다시 맡기기를 한 번 누르면 되고, 멈춘 단계마다 다시 진행하거나 뺄 수 있어요.",
             "zh-CN": "任务的 Conductor 把工作搁置 20 分钟后，会先通知启动它的代理或机器人线程，20 分钟后才通知你；你的卡片一键就能把工作交回 Conductor，每个卡住的步骤也可以继续或移除。",
             "ja": "ミッションの Conductor が作業を20分そのままにすると、まずその Conductor を始めたエージェントかボットのスレッドに知らせ、20分後に自分に知らせます。カードのワンクリックで Conductor に作業を任せ直せ、止まった各ステップは再開するか外せます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Markdown files in Live read as a page: calmer line spacing, a rule for `---`, struck-out words, and framed tables whose long cells no longer widen the page.",
+            "ko": "Live에서 Markdown 파일이 문서 페이지처럼 보여요. 줄 간격이 편해지고, `---`는 구분선으로, 취소선도 그려지며, 표에는 테두리가 생기고 긴 칸 때문에 페이지가 옆으로 넓어지지 않아요.",
+            "zh-CN": "在 Live 中，Markdown 文件像页面一样显示：行距更舒适，`---` 显示为分隔线，删除线文字会被划掉，表格带边框，长单元格不再把页面撑宽。",
+            "ja": "Live の Markdown ファイルがページのように表示されます。行間が読みやすくなり、`---` は区切り線に、取り消し線も描かれ、表には枠が付き、長いセルでページが横に広がらなくなります。"
           }
         },
         {

@@ -515,7 +515,7 @@ fn a_conductor_a_thread_handed_off_names_its_thread_and_bot_on_its_row() {
     );
     assert_eq!(
         of("w-order:t3:p").bot_conductor,
-        Some(crate::model::BotThreadSnapshot {
+        Some(crate::model::BotConductorSnapshot {
             bot: Some("planner".into()),
             thread
         })

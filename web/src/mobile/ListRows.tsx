@@ -30,7 +30,7 @@ import { groupFolds, groupLines, ownRunKey, type GatheredRow, type KindRows } fr
 import { OwnRows } from "./OwnRows";
 import { hostLink } from "./hosts";
 import { humanTurnText } from "../humanTurn";
-import { AgentLead, AgentTitle, DeviceTag, PhoneChip, PhoneHumanTurn, PlaceParts, useThreadBot } from "./parts";
+import { AgentLead, AgentTitle, DeviceTag, PhoneChip, PhoneHumanTurn, PlaceParts, useConductorBot } from "./parts";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../components/ui/sheet";
 import { TreeChipFace } from "../components/tree-chip";
 import { agentSince, agentWorking, keyTag, type AgentGroup, type GroupRow, type PhoneAgent, type PhoneSleepingSession } from "./protocol";
@@ -273,7 +273,7 @@ function AgentRow({ agent, nested, chip }: { agent: PhoneAgent; nested: boolean;
     ...links.missions.map(({ mission }) => `${t("mobile.tab.missions")} ${mission.title}`),
   ];
   const label = [words, agent.title, ...marks, agentProductName(agent.agent_kind), agent.tool, agent.place, agent.device_label, elapsed].filter(Boolean).join(", ");
-  const threadBot = useThreadBot(agent);
+  const conductor = useConductorBot(agent);
   return (
     <div className="relative">
       <RowOverlayButton
@@ -283,7 +283,7 @@ function AgentRow({ agent, nested, chip }: { agent: PhoneAgent; nested: boolean;
         className="active:bg-accent"
         // A `look` row opens on 볼 것; a question, an approval or any other row on the conversation as before (B11); a
         // Conductor a bot's thread handed off, that thread (operator 2026-12-10).
-        onClick={() => (threadBot && agent.bot_conductor ? openThread(threadBot.id, agent.bot_conductor.thread) : openDetail({ device_id: agent.device_id, pane_id: agent.pane_id }, agent.mark === "look" ? "looks" : "conversation"))}
+        onClick={() => (conductor && agent.bot_conductor ? openThread(conductor.id, agent.bot_conductor.thread) : openDetail({ device_id: agent.device_id, pane_id: agent.pane_id }, agent.mark === "look" ? "looks" : "conversation"))}
       />
       <div className="pointer-events-none relative flex">
         <AgentRowBody
@@ -430,9 +430,9 @@ function GatheredAgentRow({ agent, item, computer }: { agent: PhoneAgent; item: 
   const links = otherLinks ?? own;
   const marks = [...links.prs.map((pr) => pullLabel(pr)), ...links.missions.map(({ mission }) => `${t("mobile.tab.missions")} ${mission.title}`)];
   const label = [words, agent.title, ...marks, item.host.name, agentProductName(agent.agent_kind), agent.tool, agent.place, agent.device_label, elapsed].filter(Boolean).join(", ");
-  const threadBot = useThreadBot(agent, item.here);
+  const conductor = useConductorBot(agent, item.here);
   const open = () => {
-    if (item.here && threadBot && agent.bot_conductor) openThread(threadBot.id, agent.bot_conductor.thread);
+    if (item.here && conductor && agent.bot_conductor) openThread(conductor.id, agent.bot_conductor.thread);
     else if (item.here) openDetail({ device_id: agent.device_id, pane_id: agent.pane_id }, agent.mark === "look" ? "looks" : "conversation");
     else openAddress(hostLink(item.host, keyTag(agent)));
   };

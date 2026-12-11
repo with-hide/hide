@@ -8,7 +8,7 @@ import type { TFunction } from "i18next";
 import type { Actions } from "./actions";
 import { deviceScope } from "./agentScope";
 import { AgentRowMark } from "./AgentRowMark";
-import { threadBotFace } from "./deskBots";
+import { conductorBotFace } from "./deskBots";
 import { agentProductName } from "./agentAdapters";
 import { QUIET_LINE_TONE, taskLineTone, agentWithProfile, detailLine, leftTail, asksBehindTail, recordWords, forkLabel, leadWord, lineParts, markTone, markWords, rowDimmed, rowLine, rowSentence, stateLine, withoutLook, type LineParts } from "./agentRow";
 import { AgentForkMark } from "./components/fork-mark";
@@ -52,7 +52,7 @@ import { allAgents as everyPaneAgent, agentsByPane } from "./paneAgents";
 import { rowPulls } from "./prMark";
 import { machineName } from "./screenMachine";
 import { checkoutPathOfPane, sessionTreeLines } from "./sessionTree";
-import { revisitOffer, runSessionRowItem, sessionRowItems, type SessionRowMenuId } from "./sessionRowMenu";
+import { runSessionRowItem, sessionRowItems, type SessionRowMenuId } from "./sessionRowMenu";
 import { sessionOfAgent } from "./sessionWork";
 import { commandLabel } from "./shortcutLabels";
 import { revealRow, sidebarFocusPane } from "./sidebarFocus";
@@ -539,7 +539,7 @@ function TaskRow({ entry, open, selected, number, showProject, disabled, actions
   // The visible second line follows the button and is read after it, so the name leaves the sentence to it.
   const name = [agent.identity_label, entry.device, forkLabel(t, agent), agentWithProfile(t, agent), recordWords(t, agent), agent.record_summary, words, hideAiWords(t, agent.hide_ai, names, agent.request?.pull_requests)].filter(Boolean).join(", ");
   const lines = useTaskLines(entry, showProject, actions);
-  const threadBot = useShellStore((s) => threadBotFace(agent, s.desk));
+  const conductor = useShellStore((s) => conductorBotFace(agent, s.desk));
   return (
     <EntryContextMenu asChild label={t("taskLens.more", { name: agent.identity_label })} title={agent.identity_label} items={menu.items} onSelect={menu.select} disabled={disabled} data-task-context={agent.pane_id}>
     <li className={cn("group/task group/turn relative flex min-w-0 items-stretch rounded-xs pr-xs", !disabled && "cursor-pointer", selected ? "bg-selected" : "hover:bg-accent focus-within:bg-accent", rowDimmed(agent) && "opacity-(--opacity-dimmed)")}
@@ -549,7 +549,7 @@ function TaskRow({ entry, open, selected, number, showProject, disabled, actions
         className="pl-xs"
         mark={<>
           {starMark ? <RevisitStar slot /> : read ? <StatusMark mark="turn" read human={agent.human_turn !== undefined} /> : <StatusMark mark={agent.mark} human={agent.human_turn !== undefined} className={markTone(agent)} />}
-          <AgentRowMark kind={agent.agent_kind} automation={automationBadge(agent)} hideAi={agent.hide_ai && !automationRun(agent) ? "card" : null} bot={botStarter(agent)} profile={agent.profile} threadBot={threadBot} />
+          <AgentRowMark kind={agent.agent_kind} automation={automationBadge(agent)} hideAi={agent.hide_ai && !automationRun(agent) ? "card" : null} bot={botStarter(agent)} profile={agent.profile} conductor={conductor} />
         </>}
         head={<>
           <button ref={focus} type="button" data-task-focus="row" disabled={disabled} aria-current={selected || beside ? "true" : undefined} data-desk-beside={beside ? "true" : undefined} aria-expanded={open ?? undefined} aria-label={name}
@@ -566,7 +566,7 @@ function TaskRow({ entry, open, selected, number, showProject, disabled, actions
           {rename.renaming && session ? <SessionNameField session={session} name={agent.identity_label} onRename={actions.renameSession} onDone={rename.end} /> : null}
           <AgentPrMark agent={agent} pulls={rowPulls(agent)} disabled={disabled} onOpen={(pull) => actions.openSessionPullRequest({ workspace_id: project?.id ?? null, url: pull.url, number: pull.number, reference: pull.reference }, { pane: agent.pane_id })} onExternal={(pull) => actions.openLink(pull.url, true)} />
           <MissionChip agent={agent} onOpen={(id) => actions.openMission(id, { pane: agent.pane_id })} />
-          <TimeSlot agent={agent} since={waitedSince(entry)} record={record} menu={menu} revisit={revisitOffer(agent) === "hidden" ? undefined : { on: starred(agent), disabled, actions }} />
+          <TimeSlot agent={agent} since={waitedSince(entry)} record={record} menu={menu} revisit={{ on: starred(agent), disabled, actions }} />
         </>}
         detail={lines.detail}
         foot={lines.foot}

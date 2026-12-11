@@ -342,24 +342,13 @@ fn a_connections_row_on_the_phone_names_the_connection() {
     );
 }
 
-/// The group a session a Hide Bot thread keeps stands in: a delegated
-/// child's, Working while it works and Seen otherwise, whatever it asks.
-fn bot_group(doing: Doing) -> &'static str {
-    match doing {
-        Doing::Working | Doing::HumanTurn => "working",
-        Doing::Resting | Doing::Question | Doing::Done | Doing::Look => "seen",
-    }
-}
-
-/// Operator decision 2026-12-10 (with PRD Hide Bot 2 B17, B19, D-22): a
-/// session a Hide Bot thread started is listed as a delegated child is, its
-/// thread its root, so it stands in Working or Seen on every list, the phone
-/// included, and is never raised: what it asks, a person's turn included,
-/// calls the operator only as the thread's one line
-/// (`runtime/desk/parent.rs`). Its question waits on the bot, not on the
-/// operator.
+/// PRD Hide Bot 2 B17, B19, B20, D-22: a session a Hide Bot thread started
+/// is the thread's to answer, so it reaches none of the operator's lists, not
+/// even to ask a person: what the thread cannot take up comes as the thread's
+/// one bot line (`runtime/desk/parent.rs`). Search, links and tabs still
+/// find it, and its question waits on the bot, not on the operator.
 #[test]
-fn a_bot_threads_session_stands_in_working_or_resting_and_calls_no_one() {
+fn a_bot_threads_session_reaches_none_of_the_operators_lists() {
     for doing in [
         Doing::Working,
         Doing::Resting,
@@ -368,32 +357,20 @@ fn a_bot_threads_session_stands_in_working_or_resting_and_calls_no_one() {
         Doing::HumanTurn,
         Doing::Look,
     ] {
-        assert_eq!(
-            reach(row(Owner::Bot, doing)),
-            everywhere(bot_group(doing), None),
-            "{doing:?}"
-        );
+        assert_eq!(reach(row(Owner::Bot, doing)), pool_only(), "{doing:?}");
     }
     let mut asking = row(Owner::Bot, Doing::Question);
     crate::agent_state::rederive(&mut asking);
     assert_eq!(asking.mark, crate::agent_state::RowMark::Waiting);
-    assert!(!asking.unlisted, "the phone reads the core's one decision");
-    let runtime = settled(vec![row(Owner::Bot, Doing::Question)]);
-    let card = &runtime.snapshot.navigator.devices[0]
-        .agent_scope
-        .tasks
-        .cards[0];
-    assert_eq!(
-        card.group,
-        crate::agent_state::tally::tasks::TaskGroup::Resting
-    );
+    assert!(asking.unlisted, "the phone reads the core's one decision");
 }
 
-/// A thread's session in a tab of its bot's group, its thread's tab or one
-/// the operator moved it to there, is drawn once in its checkout's tree, as
-/// any listed session is, and reaches the other lists as before.
+/// Operator 2026-12-04: a thread's session in a tab of its bot's group, its
+/// thread's tab or one the operator moved it to there, is drawn in its
+/// checkout's tree under the tab, and still reaches none of the other lists
+/// B20 keeps it out of; the phone reads the same `unlisted` as before.
 #[test]
-fn a_bot_threads_session_in_a_tab_of_its_bot_group_is_drawn_once_in_the_tree() {
+fn a_bot_threads_session_in_a_tab_of_its_bot_group_is_drawn_in_the_tree_alone() {
     for (doing, thread_tab) in [
         (Doing::Working, true),
         (Doing::Question, true),
@@ -401,6 +378,11 @@ fn a_bot_threads_session_in_a_tab_of_its_bot_group_is_drawn_once_in_the_tree() {
         (Doing::Working, false),
     ] {
         let mut runtime = settled(vec![row(Owner::Bot, doing)]);
+        assert_eq!(
+            reach_in(&runtime),
+            pool_only(),
+            "{doing:?}: in no bot group yet"
+        );
         let threads = if thread_tab {
             vec![crate::model::AgentGroupThreadSnapshot {
                 thread: 7,
@@ -425,27 +407,23 @@ fn a_bot_threads_session_in_a_tab_of_its_bot_group_is_drawn_once_in_the_tree() {
                 start_receipts: Vec::new(),
             });
         runtime.refresh_agent_scopes();
-        let drawn = runtime.snapshot.navigator.workspaces[0].checkouts[0]
-            .agent_scope
-            .sidebar_tree
-            .rows
-            .iter()
-            .filter(|row| row.pane_id == "subject")
-            .count();
-        assert_eq!(drawn, 1, "{doing:?}, in its thread's tab: {thread_tab}");
         assert_eq!(
             reach_in(&runtime),
-            everywhere(bot_group(doing), None),
+            Reach {
+                tree: true,
+                ..pool_only()
+            },
             "{doing:?}, in its thread's tab: {thread_tab}"
         );
     }
 }
 
-/// A child the bot's session delegated is listed as any delegated child is,
-/// in its root's task and Working or Seen, and what it raises stops at the
-/// bot's session, which calls no one: the thread's line does.
+/// B20 with the Conductor's addition (letter-55123): a child the bot's
+/// session delegated stays off the operator's lists whatever it asks, and
+/// what it raises stops at the bot's session, which the operator never sees
+/// in a list either.
 #[test]
-fn a_bot_sessions_delegated_child_is_listed_as_a_delegated_child_and_calls_no_one() {
+fn a_bot_sessions_delegated_child_never_reaches_the_operators_lists() {
     for doing in [
         Doing::Working,
         Doing::Question,
@@ -474,29 +452,8 @@ fn a_bot_sessions_delegated_child_is_listed_as_a_delegated_child_and_calls_no_on
             )],
         )];
         crate::agent_state::apply_lineage(&mut agents, &workspaces, &[]);
-        assert!(agents[1].delegated && !agents[1].unlisted, "{doing:?}");
-        assert_eq!(agents[1].group, bot_group(doing), "{doing:?}");
-        let mut runtime = settled(agents);
-        assert_eq!(reach_in(&runtime), everywhere("working", None), "{doing:?}");
-        // The child's pane is in the checkout too, so the task holds it.
-        runtime.snapshot.navigator.workspaces[0].checkouts[0].tabs[0]
-            .panes
-            .push(pane("child", "/fixture/work"));
-        runtime.refresh_agent_scopes();
-        let device = &runtime.snapshot.navigator.devices[0].agent_scope;
-        assert!(
-            device
-                .raised
-                .iter()
-                .all(|raised| raised.shown.iter().all(|row| row.pane_id != "child")),
-            "{doing:?}: the child is raised nowhere"
-        );
-        let cards = &runtime.snapshot.navigator.devices[0]
-            .agent_scope
-            .tasks
-            .cards;
-        assert_eq!(cards.len(), 1, "{doing:?}: one task, the bot's session");
-        assert_eq!(cards[0].members, ["subject", "child"], "{doing:?}");
+        assert!(agents[1].delegated && agents[1].unlisted, "{doing:?}");
+        assert_eq!(reach_among(agents), pool_only(), "{doing:?}");
     }
 }
 
