@@ -19,8 +19,7 @@ use crate::holders::{HolderKey, PaneInput};
 pub const PROMPT_SUBMIT_DELAY: Duration = Duration::from_millis(300);
 
 /// What is typed as the text for an agent of `kind` on a machine that runs
-/// Windows or not, before the gap and the keys after it, as Herdr's
-/// `agent.prompt` types it (src/app/api/agents.rs at 2ecf19a). Copilot
+/// Windows or not, before the gap and the keys after it. Copilot
 /// ignores a typed Enter after it lost focus until it is told focus came
 /// back, so a focus report goes first. Codex's Windows input reader does not
 /// surface bracketed paste: it reads the text as a paste burst and, while
@@ -51,9 +50,8 @@ const FOCUS_GAINED: &[u8] = b"\x1b[I";
 mod tests {
     use super::*;
 
-    /// Herdr's `agent.prompt` at 2ecf19a (src/app/api/agents.rs): a focus
-    /// report before a Copilot prompt, an arrow after a Windows Codex one's
-    /// text, before the gap.
+    /// A focus report before a Copilot prompt, an arrow after a Windows
+    /// Codex one's text, before the gap.
     #[test]
     fn a_prompt_to_copilot_reports_focus_and_one_to_codex_on_windows_ends_its_paste_burst() {
         let body = || PaneInput::Paste(b"brief".to_vec());
