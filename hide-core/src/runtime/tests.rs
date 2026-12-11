@@ -1068,6 +1068,7 @@ fn tab_order_runtime(checkout_path: &str) -> (Runtime, String) {
         path: checkout_path.to_owned(),
         device_id: crate::node::TEST_NODE.to_owned(),
         pinned: false,
+        temporary: None,
     }];
     runtime.rebuild_catalog();
     let checkout_id = workspace::checkout_id_for_path("workspace:order", Path::new(checkout_path));
@@ -1569,6 +1570,7 @@ fn reveal_runtime() -> (Runtime, PathBuf, String, PathBuf, String) {
             path: path.to_string_lossy().into_owned(),
             device_id: crate::node::TEST_NODE.to_owned(),
             pinned: false,
+            temporary: None,
         })
         .collect();
     runtime.rebuild_catalog();
@@ -1624,6 +1626,7 @@ fn focus_local_checkout(runtime: &mut Runtime, root: &Path) {
         path: root.to_string_lossy().into_owned(),
         device_id: crate::node::TEST_NODE.to_owned(),
         pinned: false,
+        temporary: None,
     }];
     runtime.rebuild_catalog();
     let checkout_id = workspace::checkout_id_for_path("workspace:0", root);

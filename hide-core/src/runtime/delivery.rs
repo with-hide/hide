@@ -2890,6 +2890,7 @@ impl Runtime {
             | (letters_moved && self.sync_request_rows())
             | self.sync_session_state()
             | self.refresh_agent_scopes()
+            | self.settle_temporary_projects()
     }
 
     /// The authority a code-owned caller acts with: a Factory host's own

@@ -535,6 +535,7 @@ fn a_stale_precomputed_catalog_keeps_the_last_accepted_one() {
             path: cwd.clone(),
             device_id: crate::node::TEST_NODE.to_owned(),
             pinned: false,
+            temporary: None,
         }],
         workspaces: Vec::new(),
         paths: Default::default(),
@@ -1151,6 +1152,7 @@ fn workspace_creation_failures_retire_inflight_and_keep_partial_registration_vis
         path: partial_path.to_owned(),
         device_id: crate::node::TEST_NODE.to_owned(),
         pinned: false,
+        temporary: None,
     };
     runtime
         .workspace_creations_in_flight
@@ -1807,6 +1809,7 @@ fn pinning_an_unregistered_row_registers_and_pins_it_in_one_event() {
             path: alpha.path.clone(),
             device_id: crate::node::TEST_NODE.to_owned(),
             pinned: true,
+            temporary: None,
         }]
     );
     let pinned = row(&runtime, "hide-context-alpha");
@@ -2915,6 +2918,7 @@ fn a_registration_the_engine_already_has_a_workspace_for_is_listed_once() {
         path: checkout_path.to_owned(),
         device_id: crate::node::TEST_NODE.to_owned(),
         pinned: false,
+        temporary: None,
     }];
 
     let catalog = workspace::build_catalog(
@@ -3102,6 +3106,7 @@ fn closing_the_last_projected_pane_leaves_an_empty_checkout_without_an_error() {
         path: checkout_path.to_owned(),
         device_id: crate::node::TEST_NODE.to_owned(),
         pinned: false,
+        temporary: None,
     };
     let previous_workspace = workspace(
         &workspace_id,
@@ -3182,6 +3187,7 @@ fn a_foreign_stale_projection_is_not_mistaken_for_checkout_pane_retirement() {
         path: checkout_path.to_owned(),
         device_id: crate::node::TEST_NODE.to_owned(),
         pinned: false,
+        temporary: None,
     };
     let previous_workspace = workspace(
         &workspace_id,

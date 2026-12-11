@@ -190,6 +190,7 @@ fn removing_a_project_or_a_worktree_drops_its_records() {
             path: "/fixture/alpha".to_owned(),
             device_id: crate::node::TEST_NODE.to_owned(),
             pinned: false,
+            temporary: None,
         });
 
     runtime.dispatch_json(&event(
@@ -273,6 +274,7 @@ fn unregistering_a_project_of_a_disconnected_device_drops_its_folder_checkout() 
             path: "/srv/api".to_owned(),
             device_id: "mini".to_owned(),
             pinned: false,
+            temporary: None,
         });
     let record = |checkout: String| RecentCheckout {
         device_id: "mini".to_owned(),

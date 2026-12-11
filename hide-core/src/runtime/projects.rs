@@ -2792,6 +2792,10 @@ impl Runtime {
             return false;
         }
         registration.pinned = payload.pinned;
+        // A pinned project is the operator's: a temporary one stays.
+        if payload.pinned {
+            registration.temporary = None;
+        }
         let device = registration.device_id.clone();
         if device != self.node.as_str() {
             // A device's rows are derived from its registrations, so the row
@@ -2843,6 +2847,7 @@ impl Runtime {
                 path: row.path.clone(),
                 device_id: device_id.to_owned(),
                 pinned: true,
+                temporary: None,
             }
         };
         if let Some(row) =
@@ -4773,6 +4778,14 @@ impl Runtime {
     /// worktree sheet already reports through. The shell starts the provider
     /// in the pane the slot names, so `terminal` needs nothing more from it.
     pub(super) fn agent_start_in_checkout(&mut self, payload: AgentStartInCheckoutPayload) -> bool {
+        // An agent the operator starts in a temporary project makes it theirs.
+        if let Some(path) = payload.checkout_path.as_deref() {
+            let device = payload
+                .device_id
+                .clone()
+                .unwrap_or_else(|| self.node.as_str().to_owned());
+            self.take_temporary_project_holding(&device, path);
+        }
         // 이어받기 resumes its gone Conductor's session by its id alone, which
         // the mission's record kept with the profile it started with.
         match self.conductor_resume_profile(&payload) {

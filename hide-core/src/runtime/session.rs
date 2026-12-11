@@ -888,6 +888,7 @@ impl Runtime {
         self.rebuild_tab_strips();
         self.refresh_agent_scopes();
         self.close_gone_worktrees();
+        self.settle_temporary_projects();
         previous != self.snapshot.navigator || previous_card != self.snapshot.card
     }
     /// Puts one strip entry at a new place in its checkout's strip.
@@ -2310,6 +2311,9 @@ impl Runtime {
         }
         changed |= self.refresh_browser_inventory_scope();
         changed |= self.refresh_agent_scopes();
+        if session_ok {
+            changed |= self.settle_temporary_projects();
+        }
         // A device pre-check's pane may now name its agent's session.
         self.feed_link_reviews();
         changed
@@ -6667,14 +6671,19 @@ impl Runtime {
                 "Workspace registrations changed during creation; session sync will refresh the catalog",
             );
         }
-        self.set_front_device(Some(self.node.as_str().to_owned()));
-        self.reconcile_remote_terminal_selection();
+        // An agent's temporary project comes forward on no screen: the
+        // operator's front, checkout and terminal stay where they were.
+        let temporary = outcome.registration.temporary.is_some();
+        if !temporary {
+            self.set_front_device(Some(self.node.as_str().to_owned()));
+            self.reconcile_remote_terminal_selection();
+        }
         let target_checkout = outcome
             .workspaces
             .iter()
             .flat_map(|workspace| workspace.checkouts.iter())
             .find(|checkout| checkout.path == outcome.registration.path);
-        if let Some(checkout) = target_checkout {
+        if let Some(checkout) = target_checkout.filter(|_| !temporary) {
             self.snapshot.navigator.focused_checkout_id = Some(checkout.id.clone());
             self.snapshot.ui_state.focused_checkout_id = Some(checkout.id.clone());
         }
@@ -6685,7 +6694,9 @@ impl Runtime {
                 .map(|pane| pane.id.clone())
         });
         if catalog_inputs_match {
-            self.reset_terminal_projection(target_pane_id);
+            if !temporary {
+                self.reset_terminal_projection(target_pane_id);
+            }
             self.ingest_session_with_catalog(
                 Ok(outcome.session),
                 Some(session_sync::PrecomputedCatalog {

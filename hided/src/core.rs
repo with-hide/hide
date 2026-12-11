@@ -238,6 +238,8 @@ enum Command {
         path: String,
         request_id: String,
         unheld: hide_core::project_open::Unheld,
+        /// The pane the command ran in, when it ran in one.
+        caller: Option<String>,
         reply: Sender<Result<(), String>>,
     },
     ProjectOpenReceipt {
@@ -1248,6 +1250,7 @@ impl CoreHandle {
         path: &str,
         request_id: &str,
         unheld: hide_core::project_open::Unheld,
+        caller: Option<&str>,
     ) -> Result<hide_core::project_open::ProjectOpenReceipt, String> {
         let (reply, result) = mpsc::channel();
         self.commands
@@ -1256,6 +1259,7 @@ impl CoreHandle {
                 path: path.to_owned(),
                 request_id: request_id.to_owned(),
                 unheld,
+                caller: caller.map(str::to_owned),
                 reply,
             })
             .map_err(|_| "project_open_unavailable".to_owned())?;
@@ -2563,9 +2567,16 @@ fn owner_loop(
                 path,
                 request_id,
                 unheld,
+                caller,
                 reply,
             } => {
-                let _ = reply.send(core.project_open(&device_id, &path, &request_id, unheld));
+                let _ = reply.send(core.project_open(
+                    &device_id,
+                    &path,
+                    &request_id,
+                    unheld,
+                    caller.as_deref(),
+                ));
             }
 
             Command::ProjectOpenReceipt { request_id, reply } => {

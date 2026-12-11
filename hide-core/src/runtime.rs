@@ -152,6 +152,7 @@ mod suggestion_evidence;
 mod suggestion_memory;
 pub(crate) mod suggestions;
 mod tab_focus;
+mod temporary_projects;
 mod terminal;
 mod terminal_input;
 mod tree_close;

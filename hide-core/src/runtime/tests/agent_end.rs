@@ -885,6 +885,7 @@ fn list_worktrees(runtime: &mut Runtime) {
             path: PATH.into(),
             device_id: DEVICE.into(),
             pinned: false,
+            temporary: None,
         });
     runtime.device_facts.insert(
         DEVICE.into(),

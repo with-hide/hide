@@ -2982,7 +2982,7 @@ fn open_path(env: &Env, raw: &str) -> Result<(), String> {
         let answer =
             answer.map_err(|reason| open_path_refusal(&reason, open_path_next_action(&reason)))?;
         let result = open_path_result(&answer)?;
-        if result["window"] != true {
+        if result["window"] != true && result["temporary"] != true {
             println!(
                 "Hide's window is not open on the machine that runs Hide; the project is in front when it opens."
             );
@@ -3097,7 +3097,12 @@ fn open_path_result(answer: &serde_json::Value) -> Result<serde_json::Value, Str
         result["label"].as_str().unwrap_or_default(),
         result["path"].as_str().unwrap_or_default(),
     );
-    if result["added"] == true {
+    if result["temporary"] == true {
+        // An agent's open: nothing came forward on the operator's screen.
+        println!(
+            "Opened {label} ({path}) as a temporary project: it leaves Hide's project list once no agent works there. Start an agent in it with `hide agent spawn --repo {path}`."
+        );
+    } else if result["added"] == true {
         println!("Added {label} ({path}) as a project and brought it forward in Hide.");
     } else {
         println!("Brought {label} ({path}) forward in Hide.");

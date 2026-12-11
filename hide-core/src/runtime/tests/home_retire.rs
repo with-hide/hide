@@ -115,6 +115,7 @@ fn registration(path: &str, device: &str) -> WorkspaceRegistration {
         path: path.to_owned(),
         device_id: device.to_owned(),
         pinned: false,
+        temporary: None,
     }
 }
 

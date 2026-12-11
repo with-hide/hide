@@ -1199,6 +1199,7 @@ fn a_device_registration_is_listed_without_panes_pinned_and_removed_on_that_devi
             path: t.other.clone(),
             device_id: crate::node::TEST_NODE.to_owned(),
             pinned: false,
+            temporary: None,
         });
     runtime.ingest_remote_session(
         TARGET,
@@ -1225,6 +1226,7 @@ fn a_device_registration_is_listed_without_panes_pinned_and_removed_on_that_devi
         TARGET,
         t.other.as_str(),
         "Other".to_owned(),
+        None,
         Ok(hide_node_link::register::Registrable {
             root: t.other.clone(),
             is_git: false,
@@ -1369,6 +1371,7 @@ fn a_device_folder_hide_opens_is_judged_by_the_device_s_helper() {
             &t.other,
             "1-device",
             crate::project_open::Unheld::Register,
+            None,
         )
         .unwrap();
 
@@ -1489,6 +1492,7 @@ fn a_tab_in_a_device_registration_without_a_workspace_creates_one_there() {
         TARGET,
         t.other.as_str(),
         "Other".to_owned(),
+        None,
         Ok(hide_node_link::register::Registrable {
             root: t.other.clone(),
             is_git: false,
@@ -1596,6 +1600,7 @@ fn register_on_device(runtime: &mut Runtime, root: &str) -> bool {
         TARGET,
         root,
         "Project".to_owned(),
+        None,
         Ok(hide_node_link::register::Registrable {
             root: root.to_owned(),
             is_git: false,
@@ -2221,6 +2226,7 @@ fn removing_a_device_forgets_its_projects_tabs_and_folders_and_keeps_this_machin
         path: format!("/repo/{id}"),
         device_id: device.to_owned(),
         pinned: true,
+        temporary: None,
     };
     runtime.snapshot.ui_state.workspace_registrations = vec![
         registration("workspace:here", crate::node::TEST_NODE),
@@ -2332,6 +2338,7 @@ fn a_registration_answer_after_its_device_was_removed_is_dropped() {
         TARGET,
         t.other.as_str(),
         "Other".to_owned(),
+        None,
         Ok(hide_node_link::register::Registrable {
             root: t.other.clone(),
             is_git: false,
@@ -3085,6 +3092,7 @@ fn folds_saved_under_old_device_checkout_ids_carry_over() {
             path: t.other.clone(),
             device_id: TARGET.to_owned(),
             pinned: false,
+            temporary: None,
         });
     let split_hash = format!(
         "{:016x}",

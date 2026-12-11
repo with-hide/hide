@@ -114,6 +114,11 @@ describe("Add a project", () => {
     expect(alreadyRegistered("/home/me/other", "local", rows)).toBe(false);
   });
 
+  it("offers to add the folder of a project an agent added for now, so adding it keeps it", () => {
+    const rows = [{ ...registration("/home/me/measure"), temporary: { opener: "agent-1" } }];
+    expect(alreadyRegistered("/home/me/measure", "local", rows)).toBe(false);
+  });
+
   it("names the folder a clone lands in the way Git does", () => {
     const named = (url: string) => {
       const parsed = parseCloneUrl(url);

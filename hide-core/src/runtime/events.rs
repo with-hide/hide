@@ -189,6 +189,11 @@ pub(super) struct CreateWorkspacePayload {
     /// adds row after row and tells each row's answer from the others'.
     #[serde(default)]
     pub(super) request_id: Option<String>,
+    /// An agent's `hide <path>` adds a temporary project
+    /// (`crate::model::TemporaryProject`); never on the wire, so the screen
+    /// only ever adds the operator's own.
+    #[serde(skip)]
+    pub(super) temporary: Option<crate::model::TemporaryProject>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2975,6 +2980,7 @@ impl Runtime {
                         payload.path,
                         payload.label,
                         payload.confirmed_outside_home,
+                        payload.temporary,
                     );
                 }
                 // Hide Bot's folders, a bot's among them, are never a project
@@ -3039,9 +3045,15 @@ impl Runtime {
                                     && row.path.trim_end_matches('/') == wanted
                             });
                         if let Some(existing) = registered {
+                            let (id, label) = (existing.id.clone(), existing.label.clone());
+                            // The operator adding a temporary project takes it
+                            // as theirs; an agent's add leaves it as it is.
+                            if payload.temporary.is_none() {
+                                self.take_temporary_project(&id);
+                            }
                             self.set_error(
                                 "workspace.create_registered",
-                                format!("{} is already a project", existing.label),
+                                format!("{label} is already a project"),
                                 false,
                             );
                             let node = self.node.as_str().to_owned();
@@ -3072,6 +3084,7 @@ impl Runtime {
                         payload.label,
                         payload.initialize_git,
                         payload.new_folder,
+                        payload.temporary,
                         self.snapshot.ui_state.workspace_registrations.clone(),
                     );
                     if let Err(message) = result {
@@ -3107,6 +3120,8 @@ impl Runtime {
                 true
             }
             Event::CreateTab(payload) => {
+                // A tab the operator opens in a temporary project makes it theirs.
+                self.take_temporary_project(&payload.workspace_id);
                 let Some((workspace_id, checkout_id, cwd, host)) = self
                     .snapshot
                     .navigator
