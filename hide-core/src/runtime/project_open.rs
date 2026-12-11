@@ -120,7 +120,7 @@ impl Runtime {
         if !self.admits_open() {
             return Err("project_open_busy".to_owned());
         }
-        let opener = caller.and_then(|pane| self.agent_pane_on(device, pane));
+        let opener = caller.and_then(|pane| self.caller_registration(device, pane));
         let by_agent = opener.is_some();
         let receipt = match self.open_target(device, path) {
             Some(target) => {
@@ -445,14 +445,11 @@ impl Runtime {
     /// The live registration of the agent in pane `pane` of a caller on
     /// `device`: a command from a pane no agent is registered in, a shell's,
     /// is a person's.
-    fn agent_pane_on(&self, device: &str, pane: &str) -> Option<String> {
+    fn caller_registration(&self, device: &str, pane: &str) -> Option<String> {
         let (machine, local) = crate::address::split_pane(device, pane);
         let ledger = self.delivery_state().ok()?;
         ledger
-            .agents
-            .iter()
-            .rev()
-            .find(|record| !record.ended && record.machine == machine && record.pane == local)
+            .live_in_pane(machine, local)
             .map(|record| record.id.clone())
     }
 

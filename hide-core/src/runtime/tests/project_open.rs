@@ -543,3 +543,50 @@ fn a_registration_reads_a_store_from_before_temporary_projects_as_the_operator_s
         serde_json::from_str(&serde_json::to_string(&temporary).unwrap()).unwrap();
     assert_eq!(read, temporary);
 }
+
+#[test]
+fn adding_a_temporary_project_s_folder_takes_it_and_brings_it_forward_as_an_add_does() {
+    let mut runtime = live_runtime();
+    let node = runtime.node.as_str().to_owned();
+    with_agents(
+        &mut runtime,
+        vec![agent_record("agent-1", &node, "w2:p1", None, false)],
+    );
+    let alpha = temporary_registration(&mut runtime, "/tmp/hide-context-alpha", Some("agent-1"));
+    registered(&mut runtime, "/tmp/hide-context-zeta", "Zeta");
+    runtime.ingest_session(Ok(context_payload()));
+    let (zeta_workspace, zeta, _) = checkout_at(&runtime, "/tmp/hide-context-zeta");
+    runtime.focus_checkout(&zeta_workspace, &zeta);
+    let (_, alpha_checkout, _) = checkout_at(&runtime, "/tmp/hide-context-alpha");
+
+    runtime.apply(super::super::events::Event::CreateWorkspace(
+        super::super::events::CreateWorkspacePayload {
+            device_id: None,
+            path: alpha.path.clone(),
+            label: "Alpha".into(),
+            initialize_git: false,
+            new_folder: false,
+            confirmed_outside_home: None,
+            request_id: None,
+            temporary: None,
+        },
+    ));
+
+    assert_eq!(
+        registration_of(&runtime, &alpha.id).map(|kept| kept.temporary),
+        Some(None)
+    );
+    assert!(
+        runtime
+            .snapshot
+            .status
+            .last_error
+            .as_ref()
+            .is_none_or(|error| error.kind != "workspace.create_registered"),
+        "the add is answered as an add, not as a folder already added"
+    );
+    assert_eq!(
+        runtime.snapshot.navigator.focused_checkout_id.as_deref(),
+        Some(alpha_checkout.as_str())
+    );
+}

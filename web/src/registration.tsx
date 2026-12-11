@@ -9,7 +9,7 @@
 // outside home it belongs to, which is what a registration adds.
 
 import { useEffect, useState } from "react";
-import { folderLabel, onCDrive, refusalText } from "./addProject";
+import { addedProject, folderLabel, onCDrive, projectIdsOn, refusalText } from "./addProject";
 import { Button } from "./components/ui/button";
 import { useInterfaceTranslation } from "./i18n/client";
 import { Status } from "./components/settings-rows";
@@ -21,8 +21,9 @@ import { useErrorSince } from "./errorSince";
 
 /**
  * A folder sent as `create_workspace`, with the ids of its device's projects
- * then: a new id is the answer, whatever else was removed meanwhile, and
- * whichever spelling (canonical, or a device's own) the registration keeps.
+ * then (`projectIdsOn`): a new id is the answer, whatever else was removed
+ * meanwhile, and whichever spelling (canonical, or a device's own) the
+ * registration keeps; a temporary project the add takes counts as new.
  */
 type Sent = { device: string; path: string; at: number; known: ReadonlySet<string> };
 
@@ -55,7 +56,7 @@ export function useRegistration(registrations: readonly WorkspaceRegistration[],
   const [sent, setSent] = useState<Sent | null>(null);
   const [shellRefusal, setShellRefusal] = useState<{ path: string; reason: string } | null>(null);
   const coreError = useErrorSince(sent?.at ?? null, ["workspace.create", "workspace.remove_in_flight", "workspace.control_unavailable"]);
-  const added = sent === null ? undefined : registrations.find((row) => row.device_id === sent.device && !sent.known.has(row.id));
+  const added = sent === null ? undefined : addedProject(sent.device, sent.known, registrations);
 
   const hided = sent && pathRefusal?.kind === "create_workspace" && pathRefusal.path === sent.path ? pathRefusal : null;
   const shown = shellRefusal
@@ -85,7 +86,7 @@ export function useRegistration(registrations: readonly WorkspaceRegistration[],
     send: (device, path, dispatch) => {
       setShellRefusal(null);
       useShellStore.getState().clearPathRefusal();
-      setSent({ device, path, at: Date.now(), known: new Set(registrations.filter((row) => row.device_id === device).map((row) => row.id)) });
+      setSent({ device, path, at: Date.now(), known: projectIdsOn(device, registrations) });
       dispatch();
     },
     refuse: (path, reason) => {

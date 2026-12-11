@@ -101,12 +101,7 @@ impl Runtime {
     ) -> Option<crate::links::session_brief::BriefScope> {
         let delegated = self.delivery_ledger.as_ref().ok().is_some_and(|ledger| {
             ledger
-                .agents
-                .iter()
-                .rev()
-                .find(|record| {
-                    !record.ended && record.machine == context.device_id && record.pane == pane
-                })
+                .live_in_pane(&context.device_id, pane)
                 .is_some_and(|record| record.parent.is_some())
         });
         if delegated {

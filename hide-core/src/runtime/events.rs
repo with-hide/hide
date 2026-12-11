@@ -3047,9 +3047,37 @@ impl Runtime {
                         if let Some(existing) = registered {
                             let (id, label) = (existing.id.clone(), existing.label.clone());
                             // The operator adding a temporary project takes it
-                            // as theirs; an agent's add leaves it as it is.
-                            if payload.temporary.is_none() {
-                                self.take_temporary_project(&id);
+                            // as theirs, which is the add they asked for; an
+                            // agent's add leaves it as it is.
+                            if payload.temporary.is_none() && self.take_temporary_project(&id) {
+                                // It comes forward as a project just added does.
+                                let checkout = self
+                                    .snapshot
+                                    .navigator
+                                    .workspaces
+                                    .iter()
+                                    .find(|workspace| workspace.id == id)
+                                    .and_then(|workspace| {
+                                        workspace
+                                            .checkouts
+                                            .iter()
+                                            .find(|checkout| {
+                                                checkout.path.trim_end_matches('/') == wanted
+                                            })
+                                            .or_else(|| workspace.checkouts.first())
+                                    })
+                                    .map(|checkout| checkout.id.clone());
+                                if let Some(checkout) = checkout {
+                                    self.focus_checkout(&id, &checkout);
+                                }
+                                let node = self.node.as_str().to_owned();
+                                self.settle_project_open(
+                                    &node,
+                                    &payload.path,
+                                    Ok(()),
+                                    super::project_open::Forward::Checkout,
+                                );
+                                return true;
                             }
                             self.set_error(
                                 "workspace.create_registered",
