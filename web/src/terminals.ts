@@ -24,7 +24,7 @@
 // (`selection.ts`), not by xterm.
 
 import { FitAddon } from "@xterm/addon-fit";
-import { Unicode11Addon } from "@xterm/addon-unicode11";
+import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
 import { Terminal, type IDisposable, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { paneAcceptsInput } from "./deviceReach";
@@ -1288,10 +1288,11 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
-  // The pane holder lays its frames out with current Unicode widths; xterm's default
-  // Unicode 6 tables give many emoji one cell where the holder gave two.
-  term.loadAddon(new Unicode11Addon());
-  term.unicode.activeVersion = "11";
+  // The pane holder's parser clusters graphemes (mode 2027): an emoji with
+  // U+FE0F, a ZWJ sequence or a skin tone takes the two cells it gives the
+  // program. This addon measures a cluster the same way; xterm's own tables
+  // measure it code point by code point (with-hide/hide#3900).
+  term.loadAddon(new UnicodeGraphemesAddon());
   followWraps(term);
   followView(term);
   const instance: Instance = {

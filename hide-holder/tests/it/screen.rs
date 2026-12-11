@@ -210,7 +210,7 @@ fn a_resize_and_a_takeover_during_synchronized_output_give_the_same_screen() {
 
 /// A character newer than the receiver's width table: libghostty, like the
 /// program that wrote it, counts U+1FAE0 (Unicode 14) as two columns, while
-/// the web shell's xterm (the Unicode 11 table) counts one. The holder
+/// the web shell's xterm (the grapheme addon's table) counts one. The holder
 /// places every cell where the program put it, so what follows stays in the
 /// program's column and the receiver draws the glyph in the first of the two.
 #[test]
@@ -231,6 +231,31 @@ fn text_after_a_character_newer_than_the_receivers_table_stays_where_the_program
     // `a` in column 0, the character in 1 and 2, `b` in 3.
     assert_eq!(shown[0].lines[0], "a\u{1fae0} b marker-e");
     assert_eq!(shown[0].cursor, (13, 0));
+}
+
+/// Emoji clusters (with-hide/hide#3900): libghostty, which clusters
+/// graphemes (mode 2027), and the program that wrote them count U+1F5D1 with
+/// U+FE0F, a ZWJ family, a skin tone and a keycap as two columns each, and
+/// the receiver, which measures a cluster the same way, shows the program's
+/// line: each cluster in two columns and what follows it where the program
+/// put it, never a blank after a cluster drawn in one.
+#[test]
+fn an_emoji_cluster_takes_the_two_columns_the_program_gave_it() {
+    let home = Home::new();
+    let line = "a\u{1f5d1}\u{fe0f} b \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} c \
+        \u{1f44d}\u{1f3fd} d 1\u{fe0f}\u{20e3} marker-g";
+    let script = Script::new(&home, vec![format!("\x1b[H\x1b[2J{line}").into_bytes()]);
+    let holder = script.start(&home);
+    let mut connection = holder.open();
+    let drawn = connection.wait_for_drawn("marker-g");
+    let shown = draw(&[
+        reference(vec![Draw::Bytes(script.steps[0].clone())]),
+        fragments_after(PRIOR, PRIOR_SIZE, &connection.fragments[..drawn]),
+    ]);
+    assert_same(&shown[1], &shown[0], "emoji clusters");
+    assert_eq!(shown[1].lines[0], line);
+    // `a`, four clusters of two columns and 18 more of text.
+    assert_eq!(shown[1].cursor, (27, 0));
 }
 
 /// Which rows a fragment's wrap sequence (`ESC ] 7719 ; cols ; rows ; hex

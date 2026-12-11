@@ -1,5 +1,6 @@
 // Draws what a holder test hands it on headless xterms, as the web shell
-// draws a pane (scrollback 0, Unicode 11 widths), and says what each shows.
+// draws a pane (scrollback 0, grapheme clusters measured as the holder's
+// parser measures them), and says what each shows.
 //
 // Reads one JSON document on standard input:
 //   { "terminals": [ { "cols": n, "rows": n, "steps": [ step, ... ],
@@ -17,10 +18,10 @@
 // pane's default `defaults` names, which a holder writes out when it
 // resolves reverse video), the attributes, and the hyperlink.
 import headless from "@xterm/headless";
-import unicode11 from "@xterm/addon-unicode11";
+import graphemes from "@xterm/addon-unicode-graphemes";
 
 const { Terminal } = headless;
-const { Unicode11Addon } = unicode11;
+const { UnicodeGraphemesAddon } = graphemes;
 
 const input = await new Promise((resolve, reject) => {
   const chunks = [];
@@ -93,8 +94,7 @@ for (const spec of terminals) {
     scrollback: 0,
     allowProposedApi: true,
   });
-  terminal.loadAddon(new Unicode11Addon());
-  terminal.unicode.activeVersion = "11";
+  terminal.loadAddon(new UnicodeGraphemesAddon());
   const data = [];
   terminal.onData((answer) => data.push(Buffer.from(answer, "binary")));
   terminal.onBinary((answer) => data.push(Buffer.from(answer, "binary")));
