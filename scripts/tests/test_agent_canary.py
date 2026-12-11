@@ -213,7 +213,8 @@ class Record(unittest.TestCase):
 
     def run_once(self, state, latest, pinned=None, versions=None, systems=None, today="2026-10-27"):
         versions = versions or self.versions
-        after = record.updated_state(state, CONTRACT, versions, self.verdicts(latest, pinned or {}, versions, systems),
+        releases = {kind: {"version": version} for kind, version in versions.items()}
+        after = record.updated_state(state, CONTRACT, releases, self.verdicts(latest, pinned or {}, versions, systems),
                                      today)
         found = record.actions(after, state, "https://run", "abc123", self.pins)
         calls = []
@@ -350,8 +351,9 @@ class Record(unittest.TestCase):
                 path = root / f"{name}-linux" / "report.json"
                 path.parent.mkdir()
                 path.write_text(json.dumps(report(failing="codex" if name == record.LATEST else None)))
-            versions = root / "versions.json"
-            versions.write_text(json.dumps(self.versions))
+            table = root / "agent-clis.json"
+            table.write_text(json.dumps({"format": 1, "clis": {kind: {"version": version}
+                                                                for kind, version in self.versions.items()}}))
             calls = []
 
             def gh(*args, run=None):
@@ -359,7 +361,7 @@ class Record(unittest.TestCase):
                 return json.dumps({"state": "OPEN", "body": ""})
             original, record.gh = record.gh, gh
             try:
-                code = record.main(["--versions", str(versions), "--systems", '["linux"]', "--reports", str(root),
+                code = record.main(["--table", str(table), "--systems", '["linux"]', "--reports", str(root),
                                     "--commit", "abc123"])
             finally:
                 record.gh = original

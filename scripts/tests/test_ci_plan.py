@@ -697,6 +697,37 @@ class Selection(unittest.TestCase):
             result = ci.plan("pull_request", "HEAD^1", "HEAD", repo, CRATES)
             self.assertEqual(result["lanes"], ["policy"])
 
+    def test_the_agent_pins_dispatch_plans_its_one_commit_as_a_pull_request(self):
+        # agent-pins.yml opens its pull request with the job's token, whose
+        # pull request run waits for approval, and dispatches verify on its branch: one
+        # commit on the base, whose change is the pull request's.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        pull = PullRequest(directory.name)
+        pull.commit("main", "base", {"contracts/agent-clis.json": "{}\n", "docs/a.md": "a\n"})
+        pull.git("checkout", "-qb", "agent-pins/main")
+        pull.commit("agent-pins/main", "pins", {"contracts/agent-clis.json": '{"format": 1}\n'})
+        result = ci.plan("workflow_dispatch", "HEAD^1", "HEAD", pull.repo, CRATES, branch_commit=True)
+        self.assertEqual(result["lanes"], ["policy", "holder-restart", "agy-contract", "agent-clis"])
+        self.assertFalse(result["macos"]["runs"])
+        # A dispatch is main's full run unless it is the pins job's.
+        self.assertEqual(ci.plan("workflow_dispatch", "HEAD^1", "HEAD", pull.repo, CRATES)["lanes"], FULL)
+        # A head that is not one commit on its base cannot name the pull request's change.
+        pull.git("checkout", "-q", "--detach", "main")
+        pull.git("merge", "-q", "--no-ff", "-m", "merge", "agent-pins/main")
+        self.assertEqual(ci.plan("workflow_dispatch", "HEAD^1", "HEAD", pull.repo, CRATES, branch_commit=True)["lanes"],
+                         FULL)
+        workflow = (ROOT / ".github/workflows/pr.yml").read_text()
+        self.assertRegex(workflow[:workflow.index("\njobs:\n")], r"\n  workflow_dispatch:\n")
+        plan_job = workflow[workflow.index("\n  plan:\n"):workflow.index("\n  policy:\n")]
+        self.assertIn("--branch-commit \"${{ github.event_name == 'workflow_dispatch' && github.workflow == 'verify' }}\"",
+                      plan_job)
+        # It skips the checks that read a pull request's body, so only the job's token dispatches it.
+        self.assertIn("if: github.event_name == 'workflow_dispatch' && github.workflow == 'verify' "
+                      "&& github.actor != 'github-actions[bot]'\n", plan_job)
+        self.assertIn("gh workflow run pr.yml --ref \"$BRANCH\"",
+                      (ROOT / ".github/workflows/agent-pins.yml").read_text())
+
 
 # The retired-name check and its list, found by their naming convention.
 NAMES_GUARD = tuple(sorted(
