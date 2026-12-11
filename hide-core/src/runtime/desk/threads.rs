@@ -2359,25 +2359,6 @@ impl Runtime {
         self.compose_desk_threads();
     }
 
-    /// Draws into thread `number`'s conversation, when its body is in
-    /// memory, the operator's answers its line holds to draw. Whether it
-    /// drew any.
-    pub(in crate::runtime) fn desk_draw_mission_answers(&mut self, number: u64) -> bool {
-        let Some((line, body)) = self.desk.threads.parts_mut(number) else {
-            return false;
-        };
-        if line.answers_to_draw.is_empty() {
-            return false;
-        }
-        for answer in std::mem::take(&mut line.answers_to_draw) {
-            let id = body.conversation.next_id();
-            body.conversation.push(answer.item(id));
-        }
-        self.desk.threads.changed(number);
-        self.request_republish();
-        true
-    }
-
     /// Composes the threads again when what the missions they record ask
     /// moved (with-hide/hide#3802): a mission's question is no event of
     /// Hide Bot's, so the threads would not read it otherwise. Run after

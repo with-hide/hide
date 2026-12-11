@@ -778,6 +778,17 @@ export function answerMission(mission: PhoneMission, choice: MissionAnswerChoice
   return sent;
 }
 
+/**
+ * `지금 보내기` for the answer a mission holds and waits to type (mission-149): the desktop's `mission_answer` with `now`,
+ * by its own request id. It draws no press of its own: the mission's answer says where it is, and a press that changes
+ * nothing changes nothing.
+ */
+export function answerMissionNow(mission: PhoneMission, key: number): boolean {
+  const sent = send({ type: "answer_mission", request_id: newRequestId(), mission: mission.id, key, now: true });
+  if (!sent) patch({ missionAnswerError: { mission: mission.id, notice: missionAnswerFailure("offline") } });
+  return sent;
+}
+
 /** Drops the sent answer's own drawing once the core's state stands for it. */
 export function settleMissionAnswer(): void {
   patch({ missionAnswer: null });

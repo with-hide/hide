@@ -620,7 +620,7 @@ export type PhoneMessage =
   | { type: "attach_end"; stage: string }
   | { type: "attach_cancel"; stage: string }
   /** `option` counts from 1; one of `option`, `text` or `resend` (the desktop banner's own three). */
-  | { type: "answer_mission"; request_id: string; mission: string; key: number; option?: number; text?: string; resend?: boolean }
+  | { type: "answer_mission"; request_id: string; mission: string; key: number; option?: number; text?: string; resend?: boolean; /** `지금 보내기` for the answer the mission holds (mission-149); a Mac before it refuses it. */ now?: boolean }
   /** The decision card's `자료 요청` for the question `key` names; the core asks the Conductor once per question. */
   | { type: "ask_mission_material"; request_id: string; mission: string; key: number }
   /** A one-press choice on the mission's safety net card (mission-144): the card's `hand_back` with no node, or a held row's `resume` or `drop` with its node, with the `since_unix_ms` the card or the row was drawn with. */

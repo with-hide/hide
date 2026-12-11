@@ -951,6 +951,50 @@ it("draws the operator's answer to a mission as the desktop's one line, where it
   }
 });
 
+// Review round 1 of mission-149, F2 and F4: a resend pressed on the thread's answer line shows as sending until the core's
+// state stands for it, so the line follows the mission again and a second resend goes; `지금 보내기` goes as the banner's `now`.
+it("settles a resend pressed on the thread's answer line, takes a second one, and sends 지금 보내기", async () => {
+  const { q, serve, click, answer, unmount } = await connect();
+  try {
+    const mission = (state: "unconfirmed" | "waiting", hold?: "working"): PhoneMission => ({
+      id: "mission-148", title: "목록 열", device_id: "local", device_label: null, status: "running", decision: "목록 열이 끌 때 어떻게 따라올까요?",
+      question: { key: 2, why: null, options: ["실시간으로 따라오게", "놓을 때만"], recommend: 1, node: null, asked_at_unix_ms: NOW - 60_000 },
+      answer: { key: 2, text: "실시간으로 따라오게", option: 1, state, ...(hold ? { hold } : {}) }, answer_failed: null,
+      landing_order: [], created_at_unix_ms: NOW - 60_000, started_at_unix_ms: NOW - 60_000, closed_at_unix_ms: null, stale: false,
+      conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: null }, nodes: [],
+    });
+    const sentAnswers = () => FakeSocket.instances.flatMap((one) => one.sent).filter((message) => message.type === "answer_mission") as { request_id: string; resend?: boolean; now?: boolean; key: number }[];
+    await serve({ type: "missions", items: [mission("unconfirmed")], failed: false });
+    await serve(BOTS);
+    await click("[data-phone-bot-ask] button");
+    const answered = { kind: "mission_answer" as const, id: 41, mission: "mission-148", question: "목록 열이 끌 때 어떻게 따라올까요?", answer: "실시간으로 따라오게", option: 1, key: 2, at_ms: NOW - 10_000 };
+    await answer({ ok: true, value: { ...page(), items: [...page().items, answered] } });
+    const state = () => q("[data-desk-item='mission_answer']")!.getAttribute("data-mission-answer-state");
+
+    await click("[data-mission-answer-resend]");
+    expect(sentAnswers()).toHaveLength(1);
+    expect(sentAnswers()[0]).toMatchObject({ mission: "mission-148", key: 2, resend: true });
+    expect(state()).toBe("sending");
+    await serve({ type: "mission_result", request_id: sentAnswers()[0]!.request_id, mission: "mission-148", ok: true, reason: null });
+    // The core took it again, and its delivery was unconfirmed once more: the line follows the mission, and a second resend goes.
+    await serve({ type: "missions", items: [mission("waiting")], failed: false });
+    expect(state()).toBe("waiting");
+    await serve({ type: "missions", items: [mission("unconfirmed")], failed: false });
+    expect(state()).toBe("unconfirmed");
+    await click("[data-mission-answer-resend]");
+    expect(sentAnswers()).toHaveLength(2);
+    expect(state()).toBe("sending");
+    await serve({ type: "mission_result", request_id: sentAnswers()[1]!.request_id, mission: "mission-148", ok: true, reason: null });
+
+    // Waiting on the Conductor's work: 지금 보내기 stands on the line, as on the desktop, and sends the banner's `now`.
+    await serve({ type: "missions", items: [mission("waiting", "working")], failed: false });
+    await click("[data-mission-answer-now]");
+    expect(sentAnswers().at(-1)).toMatchObject({ mission: "mission-148", key: 2, now: true });
+  } finally {
+    await unmount();
+  }
+});
+
 /** A pull request as every PR list draws it (`SessionPull`), as the core sends it on a thread's `made`. */
 const madePull = (url: string, number: number, title: string) => ({ url, number, title, state: "pending" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null });
 

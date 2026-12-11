@@ -172,3 +172,73 @@ fn a_threads_answer_given_while_its_body_is_away_is_drawn_when_it_comes_back() {
         "drawn once, held no more"
     );
 }
+
+/// Review round 1, F1: the body is saved before the index, so a stop between
+/// the two leaves the answer both in the body and on the line; the next read
+/// draws it once (engineering #11).
+#[test]
+fn an_answer_a_stop_left_in_the_body_and_on_the_line_is_drawn_once() {
+    let fixture = super::missions::conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let (thread, key) = asking(&mut runtime);
+    let body = runtime.test_thread_put_away(thread);
+    assert_eq!(
+        runtime.answer_mission("mission-1", key, Some(2), None, false),
+        Ok(true)
+    );
+    let held = runtime.test_thread_answers_held(thread);
+    assert_eq!(held.len(), 1);
+    runtime.test_thread_read_back(body);
+    // What reached the disk: the body holding the answer, an index still
+    // holding it to draw.
+    let written = runtime.test_thread_put_away(thread);
+    runtime.test_thread_hold_answers(thread, held);
+    runtime.test_thread_read_back(written);
+    assert_eq!(
+        answers(&runtime.test_thread_items(thread).expect("read back")).len(),
+        1,
+        "drawn once"
+    );
+    assert_eq!(runtime.test_thread_answers_to_draw(thread), 0);
+}
+
+/// Review round 1, F3: what the line holds while the body is away is drawn
+/// in the order it happened, a session's end and a mission answer either
+/// way round.
+#[test]
+fn held_ends_and_mission_answers_are_drawn_in_the_order_they_happened() {
+    for end_first in [true, false] {
+        let fixture = super::missions::conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        let (thread, key) = asking(&mut runtime);
+        let body = runtime.test_thread_put_away(thread);
+        assert_eq!(
+            runtime.answer_mission("mission-1", key, Some(1), None, false),
+            Ok(true)
+        );
+        let answered_at = runtime.test_thread_answers_held(thread)[0].at_ms;
+        let ended_at = if end_first {
+            answered_at - 1
+        } else {
+            answered_at + 1
+        };
+        runtime.test_thread_end_to_draw(thread, ended_at);
+        runtime.test_thread_read_back(body);
+        let kinds: Vec<&str> = runtime
+            .test_thread_items(thread)
+            .expect("read back")
+            .iter()
+            .filter_map(|item| match item {
+                DeskItem::SessionEnd { .. } => Some("end"),
+                DeskItem::MissionAnswer { .. } => Some("answer"),
+                _ => None,
+            })
+            .collect();
+        let expected = if end_first {
+            ["end", "answer"]
+        } else {
+            ["answer", "end"]
+        };
+        assert_eq!(kinds, expected, "end first: {end_first}");
+    }
+}

@@ -1020,9 +1020,8 @@ impl Runtime {
         }
         // The ends and the mission answers its line keeps to draw join its
         // conversation now that it is here, whoever read it in
-        // (`parent::desk_draw_ends`, `threads::desk_draw_mission_answers`).
-        self.desk_draw_ends(thread);
-        self.desk_draw_mission_answers(thread);
+        // (`parent::desk_draw_held`).
+        self.desk_draw_held(thread);
         Some(thread)
     }
 
@@ -4718,6 +4717,44 @@ impl Runtime {
             })),
             Some(thread)
         );
+    }
+
+    /// The operator's mission answers thread `thread`'s line holds to draw.
+    pub(in crate::runtime) fn test_thread_answers_held(
+        &self,
+        thread: u64,
+    ) -> Vec<crate::desk::thread_store::MissionAnswerToDraw> {
+        self.desk
+            .threads
+            .line(thread)
+            .map(|line| line.answers_to_draw.clone())
+            .unwrap_or_default()
+    }
+
+    /// Thread `thread`'s line holds `held` to draw, as an index written
+    /// before the one that let them go left it.
+    pub(in crate::runtime) fn test_thread_hold_answers(
+        &mut self,
+        thread: u64,
+        held: Vec<crate::desk::thread_store::MissionAnswerToDraw>,
+    ) {
+        self.desk.threads.line_mut(thread).expect("the thread").answers_to_draw = held;
+    }
+
+    /// A session of thread `thread` ended at `at_ms`, its end held on the
+    /// line to draw while the body is away.
+    pub(in crate::runtime) fn test_thread_end_to_draw(&mut self, thread: u64, at_ms: u64) {
+        let line = self.desk.threads.line_mut(thread).expect("the thread");
+        line.ends.told.insert("agent-9".into(), 1);
+        line.ends.unread.push(crate::desk::thread_store::ChildEnd {
+            agent_id: "agent-9".into(),
+            pane_id: "w1:p9".into(),
+            name: "worker".into(),
+            end: crate::model::SessionEnd::Done,
+            turn: 1,
+            at_ms,
+            to_draw: true,
+        });
     }
 
     /// How many of the operator's mission answers thread `thread`'s line

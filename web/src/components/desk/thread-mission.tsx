@@ -4,7 +4,7 @@ import type { Actions } from "../../actions";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { composingKey } from "../../keys";
 import { cn } from "../../lib/utils";
-import { ANSWER_LIMIT, answerView, reasonKey, usePressedAnswer, writtenAnswer, type AnswerSource, type AnswerView, type PressedAnswer } from "../../missionAnswer";
+import { ANSWER_LIMIT, answerView, NO_ANSWER_SOURCE, reasonKey, usePressedAnswer, writtenAnswer, type AnswerView, type PressedAnswer } from "../../missionAnswer";
 import { missionNumber, missionPulls, turnItems, type TurnItem } from "../../missions";
 import { useWorkerEscalation } from "../../missionWorkers";
 import { MissionTurnItem } from "../../MissionTurn";
@@ -58,9 +58,9 @@ export function useThreadMission(thread: number, asking: readonly string[], reco
   useEffect(() => {
     if (press !== null && press.mission !== slotId) setPress(null);
   }, [press, slotId]);
-  const view = answerView(mission ?? NO_SOURCE, device, pressed);
+  const view = answerView(mission ?? NO_ANSWER_SOURCE, device, pressed);
   // What was pressed shows until the core answers for it, refuses it, or asks something else (B26).
-  usePressedAnswer(mission ?? NO_SOURCE, pressed, view, () => setPress(null));
+  usePressedAnswer(mission ?? NO_ANSWER_SOURCE, pressed, view, () => setPress(null));
   // A press on an answer's line opens the mission's map at the question's node, the history of what it asked and
   // what the operator answered, or the map itself for a question about no node.
   const openAt = (id: string, node: string | null) => {
@@ -126,8 +126,6 @@ export function useThreadMission(thread: number, asking: readonly string[], reco
 /** An answer line of the thread's conversation (`DeskItem` `mission_answer`). */
 type MissionAnswerItem = Extract<DeskItem, { kind: "mission_answer" }>;
 
-/** What `usePressedAnswer` reads while the thread names no mission: nothing asked, nothing answered. */
-const NO_SOURCE: AnswerSource = { decision: null, question: null, answer: null, answer_failed: null, stale: false, conductor: { present: false, takes_answers: false } };
 
 /** The mission's name in the thread: `M140`, or its title for a mission with no number. */
 function missionName(mission: Mission): string {

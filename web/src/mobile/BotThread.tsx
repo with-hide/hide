@@ -26,7 +26,7 @@ import { cn } from "../lib/utils";
 import { missionListed } from "../notices";
 import { threadTabName } from "../threadTabs";
 import { useConversationFoot } from "../useConversationFoot";
-import { answerMission, closeThreadLooks, goBack, openFoldedSession, openPrPage, openThreadLook, openThreadLooks } from "./connection";
+import { answerMission, answerMissionNow, closeThreadLooks, goBack, openFoldedSession, openPrPage, openThreadLook, openThreadLooks, settleMissionAnswer } from "./connection";
 import { BotBoxComposer, botRefusalText, useBotBar } from "./BotBox";
 import { BotFace } from "./BotFace";
 import { deskPageOf } from "./botDesk";
@@ -41,7 +41,7 @@ import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone, PhoneChip } from "./parts";
 import type { PhoneBot, PhoneThreadMade } from "./protocol";
 import { answerSentFor, closeThread, openAutomation, openMission, openThread, usePhone } from "./store";
-import { answerView } from "../missionAnswer";
+import { answerView, NO_ANSWER_SOURCE, usePressedAnswer } from "../missionAnswer";
 import { answerLineSent } from "../threadMission";
 
 export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
@@ -287,6 +287,12 @@ function ThreadChat({ bot, thread, page, items, desk, olderMore, olderReading, o
   const bots = usePhone((s) => s.bots?.bots);
   const missions = usePhone((s) => s.missions);
   const sentAnswer = usePhone((s) => s.missionAnswer);
+  // A resend pressed on an answer's line shows as sending until the core's state stands for it, as on the mission's
+  // page, which runs the same cleanup (`usePressedAnswer`); the thread runs it for the mission it was pressed on.
+  const pressedMission = (sentAnswer && missions?.find((one) => one.id === sentAnswer.mission)) || null;
+  const pressedSource = pressedMission ?? NO_ANSWER_SOURCE;
+  const pressedAnswer = pressedMission ? sentAnswer!.pressed : null;
+  usePressedAnswer(pressedSource, pressedAnswer, answerView(pressedSource, pressedMission?.device_label ?? null, pressedAnswer), settleMissionAnswer);
   const automations = usePhone((s) => s.automations);
   const writer = useMemo(() => ({ face: { default: bot.default, name: bot.name, look: bot.look, photo: null }, name: bot.name, agent: page.row.agent }), [bot, page.row.agent]);
   // The desktop thread's working line at the foot, from the row the phone holds: `생각 중` while its agent works, Hide AI's
@@ -312,7 +318,7 @@ function ThreadChat({ bot, thread, page, items, desk, olderMore, olderReading, o
       if (!mission) return null;
       const view = answerView(mission, mission.device_label, answerSentFor(sentAnswer, mission.id)?.pressed ?? null);
       const sent = answerLineSent(item.key, view);
-      return { sent, unreachable: view.unreachable || !connected, onOpen: () => openMission(mission.id), onResend: () => void answerMission(mission, { resend: true }, sent?.text ?? item.answer) };
+      return { sent, unreachable: view.unreachable || !connected, onOpen: () => openMission(mission.id), onResend: () => void answerMission(mission, { resend: true }, sent?.text ?? item.answer), onNow: () => void answerMissionNow(mission, item.key) };
     },
     onAutomation: (id) => (automations?.some((one) => one.id === id) ? openAutomation(id) : undefined),
     // A session the thread started has no row on the phone to open (B40): its start line has no press.

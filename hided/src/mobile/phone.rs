@@ -2220,8 +2220,9 @@ async fn sleeping_session(
 }
 
 /// What a phone's `answer_mission` asks, once it names a listed mission and a
-/// well-formed answer: the one `mission_answer` event the desktop's decision
-/// banner sends (`Event::MissionAnswer`), nothing else.
+/// well-formed answer, a resend or `지금 보내기`: the one `mission_answer`
+/// event the desktop's decision banner sends (`Event::MissionAnswer`),
+/// nothing else.
 fn mission_answer_event(
     message: &Value,
     missions: &PhoneMissions,
@@ -2236,6 +2237,12 @@ fn mission_answer_event(
     let resend = match message.get("resend") {
         None => false,
         Some(Value::Bool(resend)) => *resend,
+        Some(_) => return Err("invalid_request"),
+    };
+    // `지금 보내기` for the answer the mission holds (mission-149).
+    let now = match message.get("now") {
+        None => false,
+        Some(Value::Bool(now)) => *now,
         Some(_) => return Err("invalid_request"),
     };
     let option = match message.get("option") {
@@ -2253,16 +2260,16 @@ fn mission_answer_event(
         Some(Value::String(text)) => Some(text.as_str()),
         Some(_) => return Err("invalid_request"),
     };
-    // Sending again names no answer; a first answer names exactly one.
-    match (resend, option, text) {
-        (true, None, None) => {}
-        (false, Some(_), None) => {}
-        (false, None, Some(text)) if hide_core::missions::answer_text(text).is_some() => {}
+    // Sending again, or now, names no answer; a first answer names exactly one.
+    match (resend, now, option, text) {
+        (true, false, None, None) | (false, true, None, None) => {}
+        (false, false, Some(_), None) => {}
+        (false, false, None, Some(text)) if hide_core::missions::answer_text(text).is_some() => {}
         _ => return Err("invalid_request"),
     }
     Ok(json!({
         "schema_version": hide_core::SCHEMA_VERSION, "kind": "mission_answer",
-        "payload": {"mission": mission.id, "key": key, "option": option, "text": text, "resend": resend},
+        "payload": {"mission": mission.id, "key": key, "option": option, "text": text, "resend": resend, "now": now},
     })
     .to_string()
     .into_bytes())
@@ -4781,7 +4788,7 @@ mod tests {
         assert_eq!(option["kind"], "mission_answer");
         assert_eq!(
             option["payload"],
-            json!({"mission": "mission-1", "key": 4, "option": 2, "text": null, "resend": false})
+            json!({"mission": "mission-1", "key": 4, "option": 2, "text": null, "resend": false, "now": false})
         );
         let text = event(json!({"text": "  merge after lunch "})).unwrap();
         assert_eq!(text["payload"]["text"], "  merge after lunch ");
@@ -4789,7 +4796,13 @@ mod tests {
         let resend = event(json!({"resend": true})).unwrap();
         assert_eq!(
             resend["payload"],
-            json!({"mission": "mission-1", "key": 4, "option": null, "text": null, "resend": true})
+            json!({"mission": "mission-1", "key": 4, "option": null, "text": null, "resend": true, "now": false})
+        );
+        // `지금 보내기` on a thread's answer line (mission-149) is the banner's `now`.
+        let now = event(json!({"now": true})).unwrap();
+        assert_eq!(
+            now["payload"],
+            json!({"mission": "mission-1", "key": 4, "option": null, "text": null, "resend": false, "now": true})
         );
     }
 
@@ -4816,6 +4829,9 @@ mod tests {
             json!({"text": 7}),
             json!({"resend": "yes"}),
             json!({"resend": true, "text": "again"}),
+            json!({"now": "yes"}),
+            json!({"now": true, "option": 1}),
+            json!({"now": true, "resend": true}),
         ] {
             assert_eq!(
                 refused(mission_message("r", body.clone())),
