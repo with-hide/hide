@@ -43,7 +43,7 @@ describe("the list beside a Workspace's desk", () => {
     expect(list.model.browser.map((one) => one.id)).toEqual(["docs"]);
   });
 
-  // The core's snapshot of the verifier's case (review of #3917, R1): the operator opened a file's changes from Changes.
+  // The core's snapshot of the verifier's case (review of PR 3917, R1): the operator opened a file's changes from Changes.
   it("lists the changes the operator opened, even of a file the session's View shows, under 파일", () => {
     const changes: ViewDisplaySnapshot = { ...tab("d9", "diff", null, "/repo/operator.txt"), label: "operator.txt", committed: false };
     const sameFile: ViewDisplaySnapshot = { ...tab("d10", "diff", null, "/repo/a.md"), label: "a.md", committed: false };

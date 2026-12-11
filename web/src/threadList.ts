@@ -121,7 +121,7 @@ export function threadList(input: ThreadListInput): ThreadListModel {
 /**
  * The document tabs of the desk that no View shows (operator, thread #94, 2026-12-11): what the operator opened there,
  * such as a file name pressed in the conversation, a file's changes from Changes or a file outside every checkout, so
- * none of the operator's own tabs is missing from the list (review of with-hide/hide#3917, R1). A file stands once
+ * none of the operator's own tabs is missing from the list (review of PR 3917, R1). A file stands once
  * however many areas show it; a View shows a file tab when it is that tab, named by its desk's place as a View id is only
  * one desk's (`outputKey`), or names the same file on its machine (`shownKey`), as a session's View of a file in its
  * checkout and the operator's tab of it on the desk do; a View the operator cleared from 볼 것 with `×` still shows it,
