@@ -2326,7 +2326,7 @@ impl Runtime {
             .desk
             .threads
             .lines()
-            .filter(|line| line.missions.iter().any(|known| *known == answer.mission))
+            .filter(|line| line.missions.contains(&answer.mission))
             .map(|line| line.number)
             .collect();
         if numbers.is_empty() {
