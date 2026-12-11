@@ -1101,12 +1101,29 @@ describe("Hide Bot's room", () => {
     expect(useUiStore.getState().deskRoom.left?.views).toBe(true);
     expect([...document.body.querySelectorAll("[data-desk-tab-panel] [data-thread-views-card]")].map((card) => card.getAttribute("data-thread-views-card"))).toEqual(["draft"]);
 
-    // Folded, the PR chip opens the left again with the list at its PRs, unfolded.
+    // Folded, the PR chip opens the left again with the list at its PRs, which stand open (operator, thread #93, 2026-12-11).
     await press(`${OPEN} [data-desk-thread-toggle]`);
     expect(useUiStore.getState().deskRoom.left).toBeNull();
     await press(`${OPEN} [data-desk-thread-pulls]`);
-    expect(document.body.querySelector("[data-thread-list-group='pulls']")?.getAttribute("data-thread-list-open")).toBe("true");
+    expect(document.body.querySelector("[data-thread-list-group='pulls'] [data-thread-list-pull='7']")).not.toBeNull();
     expect(useUiStore.getState().deskRoom.reveal, "the list took the chip's ask").toBeNull();
+  });
+
+  // Operator, thread #93, 2026-12-11: a list with no line stood as an empty column beside the desk.
+  it("draws no list column while the thread's list holds no line, and the column again at its kept width once one comes", async () => {
+    const view: DeskOutput = { id: "draft", kind: "doc", label: "draft.md", thumb: null, seen: false, pr_state: null, device_id: "local", checkout: "/work/repo", path: "/work/repo/draft.md", url: null };
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread());
+    await act(async () => useShellStore.setState({ desk: { ...desk(), lane: { view_width: null, session_width: null, list_width: 320 } } }));
+    await press(`${OPEN} [data-desk-thread-toggle]`);
+    expect(useUiStore.getState().deskRoom.left, "the left is open").not.toBeNull();
+    expect(document.body.querySelector("[data-desk-tab-panel] [data-desk-tool-column]")).toBeNull();
+    expect(sent("desk_lane"), "the column's width and fold stay the operator's").toEqual([]);
+
+    await show({ ...desk(), lane: { view_width: null, session_width: null, list_width: 320 } }, thread([], { row: { made: { outputs: [{ ...view, project: "w-repo" }], pulls: [] } } }));
+    const column = document.body.querySelector<HTMLElement>("[data-desk-tab-panel] [data-desk-tool-column='list']");
+    expect(column?.querySelector("[data-thread-list-view='draft']")).not.toBeNull();
+    expect(column?.style.width).toBe("320px");
   });
 
   // mission-135 tray-views (Doop 볼 것 더 잘 보이게 ⑥): the Views the thread's sessions opened that the operator has not

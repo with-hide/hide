@@ -934,7 +934,7 @@ function OutputsCriteria() {
   );
 }
 
-const LIST_ACTIONS: ThreadListActions = { onView: noop, onViewClose: noop, onViewsAll: noop, onMission: noop, onSession: noop, onClear: noop, onWorkspace: noop, onEnd: noop, onPull: noop, onBrowser: noop, onRevealed: noop };
+const LIST_ACTIONS: ThreadListActions = { onView: noop, onViewClose: noop, onViewsAll: noop, onMission: noop, onSession: noop, onClear: noop, onWorkspace: noop, onEnd: noop, onPull: noop, onTab: noop, onRevealed: noop };
 
 /**
  * A Hide Bot thread's head and left (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page rDxwRPDU0I): the

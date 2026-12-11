@@ -40,7 +40,7 @@ async function draw(lane: DeskLane) {
   const changes: ListColumnChange[] = [];
   const none = () => undefined;
   const actions: ThreadListActions = {
-    onView: none, onViewClose: none, onViewsAll: () => calls.push("views"), onClear: none, onWorkspace: none, onEnd: none, onPull: none, onBrowser: none, onRevealed: none,
+    onView: none, onViewClose: none, onViewsAll: () => calls.push("views"), onClear: none, onWorkspace: none, onEnd: none, onPull: none, onTab: none, onRevealed: none,
     onMission: (id) => calls.push(`mission:${id}`), onSession: (pane) => calls.push(`session:${pane}`),
   };
   const host = document.createElement("div");

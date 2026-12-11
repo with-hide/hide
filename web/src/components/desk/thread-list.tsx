@@ -1,18 +1,21 @@
 // The list column of a Hide Bot thread's left (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page
-// rDxwRPDU0I, frames 1, 4, 5; mission-141 decisions D-A, D-B, D-C): 볼 것, 미션, 작업, PR, 브라우저 as `threadList`
-// placed them, each line opening what it names in the left's content. It decides nothing about a session's state: a
-// row draws the mark and the words its line carries.
+// rDxwRPDU0I, frames 1, 4, 5; mission-141 decisions D-A, D-B, D-C; operator, thread #93, 2026-12-11): 볼 것, 미션, 작업,
+// PR, 브라우저, 파일 as `threadList` placed them, each line opening what it names in the left's content. It decides
+// nothing about a session's state: a row draws the mark and the words its line carries.
 
-import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, GlobeIcon, XIcon } from "lucide-react";
+import { ChevronRightIcon, EllipsisIcon, GlobeIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { DeskOutput } from "../../desk";
+import { fileIcon } from "../../fileIcons";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { missionCounts, missionNumber } from "../../missions";
 import { pullLabel } from "../../codeHost";
 import type { ListReveal } from "../../deskRoom";
 import type { RowMark, SessionPull, ViewDisplaySnapshot } from "../../snapshot";
-import { FOLD_LINES, type ListMission, type ListSession, type ThreadListModel } from "../../threadList";
+import { FIRST_LINES, type ListMission, type ListSession, type ThreadListModel } from "../../threadList";
+import { displayName } from "../../viewLayout";
+import { FileMark } from "../file-mark";
 import { PrMark } from "../pr-mark";
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
@@ -42,8 +45,8 @@ export type ThreadListActions = {
   /** `⋯ › 세션 끝내기…`, the row menus' close with its confirmation. */
   onEnd: (pane: string) => void;
   onPull: (pull: SessionPull) => void;
-  /** A browser tab of the thread's desk: that tab in front. */
-  onBrowser: (display: ViewDisplaySnapshot) => void;
+  /** A browser or file tab of the thread's desk: that tab in front. */
+  onTab: (display: ViewDisplaySnapshot) => void;
   /** The list scrolled to what a head chip asked for (`reveal`). */
   onRevealed: () => void;
 };
@@ -53,6 +56,7 @@ export type ListPicked = { session: string | null; views: boolean };
 
 const GROUP_HEAD = "flex h-(--size-sidebar-line) min-w-0 items-center gap-xs px-xs text-caption text-muted-foreground";
 const LINE = "h-(--size-sidebar-line) rounded-sm text-caption";
+const TAB_MARK = "size-(--size-icon-sm) shrink-0 text-muted-foreground";
 /** A line the content shows, as a sidebar row the Workspace shows is drawn: the selection's fill, which a hover does not change. */
 export const PICKED = "bg-selected hover:bg-selected";
 
@@ -68,10 +72,8 @@ export function LineMark({ mark = null, read = false }: { mark?: RowMark | null;
 export function ThreadList({ model, picked, reveal, actions }: { model: ThreadListModel; picked: ListPicked; reveal: ListReveal | null; actions: ThreadListActions }) {
   const { t } = useInterfaceTranslation();
   const column = useRef<HTMLElement>(null);
-  const [pullsOpen, setPullsOpen] = useState(false);
   useEffect(() => {
     if (reveal === null) return;
-    if (reveal === "pulls") setPullsOpen(true);
     const selector = reveal === "pulls" ? "[data-thread-list-group='pulls']" : `[data-thread-list-mission='${CSS.escape(reveal.mission)}']`;
     column.current?.querySelector(selector)?.scrollIntoView({ block: "nearest" });
     actions.onRevealed();
@@ -109,59 +111,67 @@ export function ThreadList({ model, picked, reveal, actions }: { model: ThreadLi
         </section>
       ) : null}
       {model.pulls.length > 0 ? (
-        <Folded group="pulls" label={t("desk.opened.pulls")} count={model.pulls.length} open={pullsOpen} onOpen={setPullsOpen}>
-          {(all) => (all ? model.pulls : model.pulls.slice(0, FOLD_LINES)).map((pull) => (
+        <Group group="pulls" label={t("desk.opened.pulls")} items={model.pulls}>
+          {(pull) => (
             <RowButton key={pull.url} className={cn(LINE, "pl-xs")} onClick={() => actions.onPull(pull)} data-thread-list-pull={pull.number}>
               <LineMark />
               <PrMark state={pull.state} label={pullLabel(pull)} stale={pull.stale} />
               <span className="min-w-0 flex-1 truncate text-foreground">{pull.title}</span>
             </RowButton>
-          ))}
-        </Folded>
+          )}
+        </Group>
       ) : null}
       {model.browser.length > 0 ? (
-        <BrowserGroup displays={model.browser} actions={actions} />
+        <Group group="browser" label={t("desk.opened.browser")} items={model.browser}>
+          {(display) => (
+            <TabLine key={display.id} label={display.title || display.label} title={display.url ?? display.label} onOpen={() => actions.onTab(display)} data-thread-list-browser={display.id}>
+              <GlobeIcon aria-hidden="true" className={TAB_MARK} />
+            </TabLine>
+          )}
+        </Group>
+      ) : null}
+      {model.files.length > 0 ? (
+        <Group group="files" label={t("desk.opened.files")} items={model.files}>
+          {(display) => (
+            <TabLine key={display.id} label={displayName(display, t)} title={display.path} onOpen={() => actions.onTab(display)} data-thread-list-file={display.id}>
+              <FileMark icon={fileIcon(display.label)} className={TAB_MARK} />
+            </TabLine>
+          )}
+        </Group>
       ) : null}
     </nav>
   );
 }
 
-function BrowserGroup({ displays, actions }: { displays: readonly ViewDisplaySnapshot[]; actions: ThreadListActions }) {
-  const { t } = useInterfaceTranslation();
-  const [open, setOpen] = useState(false);
-  return (
-    <Folded group="browser" label={t("desk.opened.browser")} count={displays.length} open={open} onOpen={setOpen}>
-      {(all) => (all ? displays : displays.slice(0, FOLD_LINES)).map((display) => (
-        <RowButton key={display.id} className={cn(LINE, "pl-xs")} onClick={() => actions.onBrowser(display)} data-thread-list-browser={display.id}>
-          <LineMark />
-          <GlobeIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate text-foreground" title={display.url ?? display.label}>{display.title || display.label}</span>
-        </RowButton>
-      ))}
-    </Folded>
-  );
-}
-
 /**
- * A group folded to one line, `PR 9 ›`, as the design keeps the groups that grow long at the foot (frame 2, 많아지면 접기):
- * unfolded, its first `FOLD_LINES` lines, then `모두 보기` for the rest.
+ * A group that grows long at the foot, PR, 브라우저 or 파일, drawn open (operator, thread #93, 2026-12-11, which took
+ * back thread #66's one folded line): its name and count, its first `FIRST_LINES` lines, then `모두 보기` for the rest.
  */
-function Folded({ group, label, count, open, onOpen, children }: { group: string; label: string; count: number; open: boolean; onOpen: (open: boolean) => void; children: (all: boolean) => ReactNode }) {
+function Group<T>({ group, label, items, children }: { group: string; label: string; items: readonly T[]; children: (item: T) => ReactNode }) {
   const { t } = useInterfaceTranslation();
   const [all, setAll] = useState(false);
-  const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
-    <section className="flex flex-col" data-thread-list-group={group} data-thread-list-open={open ? "true" : undefined}>
-      <RowButton className={cn(GROUP_HEAD, "rounded-sm")} aria-expanded={open} onClick={() => onOpen(!open)} data-thread-list-fold={group}>
+    <section className="flex flex-col" data-thread-list-group={group}>
+      <p className={GROUP_HEAD}>
         <span className="min-w-0 flex-1 truncate">{label}</span>
-        <span className="shrink-0 font-mono tabular-nums">{count}</span>
-        <Chevron aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
-      </RowButton>
-      {open ? children(all) : null}
-      {open && !all && count > FOLD_LINES ? (
+        <span className="shrink-0 font-mono tabular-nums">{items.length}</span>
+      </p>
+      {(all ? items : items.slice(0, FIRST_LINES)).map(children)}
+      {!all && items.length > FIRST_LINES ? (
         <Button variant="text" size="inline" className="self-start py-xxs pl-lg text-caption" onClick={() => setAll(true)} data-thread-list-more={group}>{t("desk.opened.more")}</Button>
       ) : null}
     </section>
+  );
+}
+
+/** A tab of the thread's desk, a browser's or a file's: its kind's mark and its name, pressed bringing that tab to the front. */
+function TabLine({ label, title, onOpen, children, ...data }: { label: string; title: string; onOpen: () => void; children: ReactNode } & Record<`data-${string}`, string>) {
+  return (
+    <RowButton className={cn(LINE, "pl-xs")} onClick={onOpen} {...data}>
+      <LineMark />
+      {children}
+      <span className="min-w-0 flex-1 truncate text-foreground" title={title}>{label}</span>
+    </RowButton>
   );
 }
 

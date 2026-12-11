@@ -758,11 +758,14 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
   const session = place.left?.session ?? null;
   const listActions = useThreadListActions(actions, room, here?.openOutput ?? null, here?.list.viewKey ?? null);
   const origin = useViewOrigin();
-  // A thread's left has its list in the column, unless the file tree took the column's place (frame 2, 파일 찾기).
+  // A thread's left has its list in the column, unless the file tree took the column's place (frame 2, 파일 찾기); a list
+  // with no line has no column, and what the left shows takes its width until a line comes, the column's kept width and
+  // fold untouched (operator, thread #93, 2026-12-11).
   const picked = { session: session?.pane ?? null, views: place.left?.views ?? false };
-  const column = here && place.left && !tree ? <ThreadList model={here.list} picked={picked} reveal={place.reveal} actions={listActions} /> : null;
+  const listed = here !== null && place.left !== null && !tree && here.list.count > 0;
+  const column = listed ? <ThreadList model={here.list} picked={picked} reveal={place.reveal} actions={listActions} /> : null;
   // The list folded to its rail, which the operator alone folds and unfolds (operator decision 2026-12-10).
-  const rail = here && place.left && !tree ? <ThreadListRail model={here.list} picked={picked} actions={listActions} /> : null;
+  const rail = listed ? <ThreadListRail model={here.list} picked={picked} actions={listActions} /> : null;
   const views = here && place.left?.views ? <ThreadViews outputs={here.list.views?.all ?? NO_OUTPUTS} more={here.list.views?.more ?? false} origin={origin} onOpen={here.openOutput} /> : null;
   const side = rightSide(place, lane.bot_sides?.[place.bot]?.glance_folded ?? false);
   // A session at the left keeps Escape for itself (its ■, its terminal), so it is no Escape layer and Escape never folds
@@ -825,7 +828,7 @@ function useThreadListActions(actions: Actions, room: RoomActions, openOutput: (
     onWorkspace: (pane) => actions.openAgent(pane),
     onEnd: (pane) => actions.closeSession(pane),
     onPull: (pull) => openPullRequest(actions, pull.url, `#${pull.number}`),
-    onBrowser: (display) => actions.deskFocusTab(display.id),
+    onTab: (display) => actions.deskFocusTab(display.id),
     onRevealed: () => actions.deskListRevealed(),
   }), [actions, room, openOutput, key]);
 }
@@ -1040,7 +1043,7 @@ function useThreadSessionLines(sessions: readonly ThreadSession[]): ThreadSessio
 /**
  * The thread's list (`threadList`, operator decision 2026-12-09, thread #66): its Views, the missions it records with
  * their Conductors and the workers opened at its left, the sessions it started, its pull requests and its desk's
- * browser tabs, each session with the state its card or row already says.
+ * browser and file tabs, each session with the state its card or row already says.
  */
 function useThreadListModel(thread: number, row: DeskThreadRow | null, sessions: readonly ThreadSession[]): ThreadListModel {
   const { t } = useInterfaceTranslation();

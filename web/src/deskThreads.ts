@@ -108,7 +108,7 @@ export const outputKey = (output: DeskOutput) => `${output.device_id}:${output.c
  * session's View of a file in its checkout and the bot's View of it on Desk's desk are two Views of one file, which a
  * list names once (operator 2026-12-03).
  */
-export const shownKey = (output: DeskOutput) => `${output.device_id}:${output.path ?? output.url ?? `${output.checkout}:${output.id}`}`;
+export const shownKey = (output: Pick<DeskOutput, "id" | "device_id" | "checkout" | "path" | "url">) => `${output.device_id}:${output.path ?? output.url ?? `${output.checkout}:${output.id}`}`;
 
 /** `items` with each file or page once (`shownKey`), where it was first listed, not looked at while any of its Views is not. */
 export function oneRowPerShown<T extends DeskOutput>(items: readonly T[]): T[] {
