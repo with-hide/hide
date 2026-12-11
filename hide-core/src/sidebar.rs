@@ -1060,7 +1060,6 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         hide_ai: None,
         tool: None,
         bot_thread: None,
-        bot_work: None,
         bot_conductor: None,
         unlisted: false,
         request: None,

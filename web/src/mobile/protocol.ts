@@ -57,8 +57,6 @@ export type PhoneAgent = {
   starred?: true;
   /** The external tool whose work the row is, by name, leading its second line as on the desktop's sidebar row (PRD hide-external-control B46); absent on the operator's own rows, and from a Mac that predates it. */
   tool?: string;
-  /** The Hide Bot thread whose work this session is, the desktop row's (`AgentRow.bot_work`): the row wears that bot's face and opens the session as any row does; absent on every other row, and from a Mac that predates it. */
-  bot_work?: { bot?: string; thread: number };
   /** The Hide Bot thread that handed this mission's Conductor off, the desktop row's (`AgentRow.bot_conductor`): the row wears that bot's face and opens the thread; absent on every other row, and from a Mac that predates it. */
   bot_conductor?: { bot?: string; thread: number };
   agent_kind: string;
