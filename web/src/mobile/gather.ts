@@ -155,7 +155,7 @@ export type OwnFrames = {
 /** One kind of a computer's own lines in one group, with what each of its rows draws. */
 export type KindRows =
   | { kind: "desk_asks" | "desk_rests"; group: GroupId; rows: GatheredBotAsk[] }
-  | { kind: "desk_reads"; group: GroupId; rows: GatheredBotRead[] }
+  | { kind: "desk_reads" | "desk_works"; group: GroupId; rows: GatheredBotRead[] }
   | { kind: "automation_asks"; group: GroupId; rows: GatheredAsk[] }
   | { kind: "automation_looks"; group: GroupId; rows: GatheredLook[] }
   | { kind: "mission_asks"; group: GroupId; rows: PhoneMission[] };
@@ -176,6 +176,7 @@ export function ownRowsOf(notices: PhoneNotices | null, frames: OwnFrames): Kind
       case "desk_rests":
         return { kind, group, rows: bots ? botAsksOf(bots.bots, bots.resting ?? [], threads) : [] };
       case "desk_reads":
+      case "desk_works":
         return { kind, group, rows: bots ? botReadsOf(bots.bots, bots.rows, threads) : [] };
       case "automation_asks":
         return { kind, group, rows: asksOf(frames.automations ?? [], ids) };
@@ -195,6 +196,8 @@ function ownRowTimes(own: KindRows): number[] {
       return own.rows.map(({ ask }) => ask.since_unix_ms);
     case "desk_reads":
       return own.rows.map(({ row }) => deskReadSince(row));
+    case "desk_works":
+      return own.rows.map(({ row }) => row.last_at_unix_ms);
     case "automation_asks":
       return own.rows.map((ask) => ask.since_unix_ms);
     case "automation_looks":

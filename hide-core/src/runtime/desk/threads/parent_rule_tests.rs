@@ -181,6 +181,15 @@ fn row_3_a_finished_reply_not_read_stands_over_its_session_at_work_until_read() 
         (DeskThreadState::Working, RowMark::Waiting, true)
     );
     assert_eq!(kinds(&mut runtime), vec![NoticeKind::BotThreadWorking]);
+
+    // Hide Bot switched off gives the session back to the operator, on its
+    // own row, so the thread no longer stands in 작업 중 for it.
+    assert!(event(
+        &mut runtime,
+        "desk_settings_set",
+        json!({"enabled": false})
+    ));
+    assert_eq!(kinds(&mut runtime), Vec::<NoticeKind>::new());
 }
 
 /// Row 4: a session that asks its bot wakes the bot, which takes it up;

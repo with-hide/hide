@@ -37,7 +37,7 @@ import { SidebarAutomationLookRow, SidebarAutomationRow } from "./components/sid
 import { ownAskKey, ownAskRowId, standOwnAsks } from "./ownAsks";
 import { SidebarConnectionRow } from "./components/sidebar-connection-row";
 import { SidebarPeerUpdateRow } from "./components/sidebar-peer-update-row";
-import { SidebarDeskAskRow, SidebarDeskReadRow } from "./components/sidebar-desk-ask-row";
+import { SidebarDeskAskRow, SidebarDeskThreadRow } from "./components/sidebar-desk-ask-row";
 import { RAIL_ELBOW, TreeRails } from "./components/agent-tree";
 import { SubagentTreeRow } from "./components/subagent-row";
 import { siblingsShown, sidebarTreeLines } from "./sidebarTree";
@@ -707,8 +707,8 @@ function RaisedSection({ row, stack, context }: { row: Extract<ProjectRow, { kin
                 ? <SidebarAutomationRow key={ownAskKey(line.own)} ask={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} number={context.numberOf?.(ownAskRowId(line.own), null) ?? null} />
                 : line.own.kind === "desk"
                   ? <SidebarDeskAskRow key={ownAskKey(line.own)} ask={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} number={context.numberOf?.(ownAskRowId(line.own), null) ?? null} />
-                  : line.own.kind === "desk_read"
-                    ? <SidebarDeskReadRow key={ownAskKey(line.own)} read={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} number={context.numberOf?.(ownAskRowId(line.own), null) ?? null} />
+                  : line.own.kind === "desk_thread"
+                    ? <SidebarDeskThreadRow key={ownAskKey(line.own)} line={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} number={context.numberOf?.(ownAskRowId(line.own), null) ?? null} />
                     : <SidebarAutomationLookRow key={ownAskKey(line.own)} look={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} number={context.numberOf?.(ownAskRowId(line.own), null) ?? null} />
           ))}
           {row.more.length > 0 ? (

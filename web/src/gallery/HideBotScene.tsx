@@ -10,7 +10,7 @@ import { DeskScreen } from "../DeskScreen";
 import { SidebarHeader } from "../components/sidebar-header";
 import { SidebarBots } from "../components/sidebar-bots";
 import { SCENE_TILES } from "./botFixtures";
-import { SidebarDeskAskRow, SidebarDeskReadRow } from "../components/sidebar-desk-ask-row";
+import { SidebarDeskAskRow, SidebarDeskThreadRow } from "../components/sidebar-desk-ask-row";
 import { ThreadDeleteDialog } from "../components/desk/thread-row-menu";
 import { TooltipProvider } from "../components/ui/tooltip";
 import type { DeskItem, DeskJob } from "../desk";
@@ -661,7 +661,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
         {/* A line the operator read, resting in 쉬는 중: its turn mark dimmed and its line grey. */}
         {asks[0] ? <SidebarDeskAskRow key="rest" ask={{ ...asks[0], thread: -1, device_id: "local" }} rest inset="var(--spacing-md)" actions={actions} /> : null}
         {/* A finished reply no window has read, its line to read with the View its bot opened (mission-132 bot-reads). */}
-        <SidebarDeskReadRow read={{ thread: READ_THREAD, row: readRow(now), since_unix_ms: now - 12 * MINUTE, device_id: "local" }} inset="var(--spacing-md)" actions={actions} />
+        <SidebarDeskThreadRow line={{ thread: READ_THREAD, row: readRow(now), since_unix_ms: now - 12 * MINUTE, device_id: "local" }} inset="var(--spacing-md)" actions={actions} />
       </ul>
     </aside>
   ) : state === "settings" ? (

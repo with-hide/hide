@@ -11,7 +11,7 @@ import { formatElapsed } from "./components/elapsed";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { withMissionAsk } from "./gallery/MissionScene";
 import { clientI18n } from "./i18n/translator";
-import type { AgentRow, Automation, AutomationRecord, AutomationsSection, Checkout, SessionPull, SnapshotRest, TaskView, Workspace } from "./snapshot";
+import type { AgentRow, Automation, AutomationRecord, AutomationsSection, Checkout, DeskSection, DeskThreadRow, DeskThreadsSection, SessionPull, SnapshotRest, TaskView, Workspace } from "./snapshot";
 import { notice, noticesOf } from "../test/notices";
 import { useShellStore } from "./store";
 import { TaskLens } from "./TaskLens";
@@ -883,4 +883,29 @@ it("rests an automation's run under the group outside projects in 프로젝트�
   expect(outside?.querySelector('[data-task-group-head="project"]')?.textContent).toBe("프로젝트 밖");
   expect(outside?.querySelector('[data-task-fold="rest"] button')?.textContent).toBe("쉬는 중 1");
   expect(container.querySelector('[data-task-group="hide"] [data-task-fold="rest"] button')?.textContent).toBe("쉬는 중 1");
+});
+
+/**
+ * Operator decision 2026-12-11: a Hide Bot thread at work is one row of 작업 중, for itself and every session it started,
+ * which have no row of their own; its items stand ahead of the session rows, newest first, each with its thread's own
+ * mark (breathing while its agent thinks, held still while only its sessions work), counted in the group's number, and a
+ * press opens the thread in its bot's room, never a session's pane. Which threads work is the core's notice list's
+ * (`bot_thread_working`); the list draws each once.
+ */
+it("stands each Hide Bot thread at work in 작업 중 as its own row and opens it in its bot's room", async () => {
+  const agents = [row("works")];
+  const thread = (number: number, state: "thinking" | "working", mark: "going" | "waiting") => ({ number, bot: "hide", opener: { kind: "operator" }, at_unix_ms: 1, last_at_unix_ms: number * 1_000, agent: "claude", title: `스레드 ${number}`, text: `스레드 ${number}`, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 1, sessions: 1, running: state === "working" ? 1 : 0, state, wait: null, unread: false, mark, mark_read: false, blocked: null, rev: 1 }) as DeskThreadRow;
+  const threads = { rows: [thread(41, "thinking", "going"), thread(42, "working", "waiting")], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, reads: 0, active: 2 }, asking: [], active: [41, 42], unread: false, asks: [], unreadable: false } as unknown as DeskThreadsSection;
+  const base = snapshot(agents, [card("works", "working", "hide-main")]);
+  const at = (number: number) => notice("bot_thread_working", { kind: "bot", device: "local", bot: "hide", thread: number }, "working");
+  const { container, sent } = await render({ ...base, navigator: { ...base.navigator!, notices: noticesOf([at(41), at(42)]) } } as SnapshotRest, agents);
+  await act(async () => useShellStore.setState({ deskThreads: threads, desk: { settings: { enabled: true } } as DeskSection }));
+  expect(heads(container)).toEqual(["작업 중3"]);
+  const working = container.querySelector('[data-task-group="working"]')!;
+  expect([...working.querySelectorAll("[data-desk-work], [data-task-row]")].map((element) => element.getAttribute("data-desk-work") ?? element.getAttribute("data-task-row"))).toEqual(["42", "41", "works"]);
+  expect([42, 41].map((number) => working.querySelector(`[data-desk-work="${number}"] [data-mark]`)?.getAttribute("data-mark"))).toEqual(["waiting", "going"]);
+  expect(working.querySelector('[data-desk-work="42"] [data-desk-read-line]')).toBeNull();
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-desk-work-open="42"]')!.click());
+  expect([useUiStore.getState().screen?.kind, useUiStore.getState().deskRoom.thread]).toEqual(["desk", 42]);
+  expect(sent.filter((event) => event.kind === "focus_pane")).toEqual([]);
 });

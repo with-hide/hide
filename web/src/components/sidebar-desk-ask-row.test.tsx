@@ -5,10 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createActions } from "../actions";
 import { SCENE_BOTS } from "../gallery/botFixtures";
 import { clientI18n } from "../i18n/translator";
-import type { DeskAsk, DeskRead } from "../ownAsks";
+import type { DeskAsk, DeskThreadLine } from "../ownAsks";
 import type { DeskJobsSection, DeskSection, DeskThreadRow, DeskThreadsSection } from "../snapshot";
 import { useShellStore } from "../store";
-import { SidebarDeskAskRow, SidebarDeskReadRow } from "./sidebar-desk-ask-row";
+import { SidebarDeskAskRow, SidebarDeskThreadRow } from "./sidebar-desk-ask-row";
 import { TooltipProvider } from "./ui/tooltip";
 
 let root: Root;
@@ -126,7 +126,7 @@ it("reads and undoes a retained ask from both menu entry points after its full r
 // read drawn as a session's finished turn is, with the 볼 것 chip a session row shows for a View its bot opened, from
 // what the core says the thread made (its row's `made`, mission-135).
 const finished: DeskThreadRow = { ...threadRowOf(true), title: "3장 슬라이드 정리해줘", state: "done", mark: "done", mark_read: false, bot: "b2", preview: { kind: "text", text: "**3장**을 12장으로 줄였어요\n다음은 4장" }, last_reply_at_unix_ms: Date.now() };
-const read: DeskRead = { thread: 7, row: finished, since_unix_ms: Date.now(), device_id: "local" };
+const read: DeskThreadLine = { thread: 7, row: finished, since_unix_ms: Date.now(), device_id: "local" };
 const file = (seen: boolean, id = "v1") => ({ id, kind: "page" as const, label: `chapter-${id}.html`, thumb: null, seen, pr_state: null, device_id: "local", checkout: "/work/lecture", path: `/work/lecture/chapter-${id}.html` as string | null, url: null as string | null, project: null });
 // The bot opened them, so 한눈에 lists them too, where opening one finds it.
 const jobsWith = (outputs: ReturnType<typeof file>[]): DeskJobsSection => ({ jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: outputs.map((output) => ({ ...output, project: undefined, pane_id: null, thread: 7, bot: "b2" })) } });
@@ -135,7 +135,7 @@ async function renderRead(outputs: ReturnType<typeof file>[], send: (event: { ki
   const actions = createActions(send as never);
   await act(async () => {
     useShellStore.setState({ desk: { bots: SCENE_BOTS, settings: { enabled: true } } as DeskSection, deskJobs: jobsWith(outputs) });
-    root.render(<TooltipProvider><ul><SidebarDeskReadRow read={{ ...read, row: { ...row, made: { outputs } } }} inset="0" actions={actions} /></ul></TooltipProvider>);
+    root.render(<TooltipProvider><ul><SidebarDeskThreadRow line={{ ...read, row: { ...row, made: { outputs } } }} inset="0" actions={actions} /></ul></TooltipProvider>);
   });
   return actions;
 }

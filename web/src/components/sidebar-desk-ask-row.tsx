@@ -7,8 +7,10 @@
 // The core names the threads (`agent_scope.desk_asks`) and holds the words
 // (`desk_threads.asks`, and `desk_threads.resting` for the lines read); a
 // press opens the thread's replies tab from any screen. A thread whose finished
-// reply no window has read is its line to read (`SidebarDeskReadRow`,
-// mission-132 bot-reads), drawn as a session's finished turn is.
+// reply no window has read is its line to read, and a thread at work its row in
+// the 태스크 list's 작업 중 (`SidebarDeskThreadRow`, mission-132 bot-reads,
+// operator decision 2026-12-11), drawn as a session's finished turn or a
+// session at work is.
 
 import { useMemo } from "react";
 import type { Actions } from "../actions";
@@ -17,7 +19,7 @@ import { deviceScope } from "../agentScope";
 import { BotFace, HideBotFace } from "./bot-mark";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
-import { askBotLine, deskAskLine, deskAsks, frontDeskAsks, frontDeskReads, pressOwnAsk, type DeskAsk, type DeskRead } from "../ownAsks";
+import { askBotLine, deskAskLine, deskAsks, frontDeskAsks, frontDeskReads, pressOwnAsk, type DeskAsk, type DeskThreadLine } from "../ownAsks";
 import type { Digit } from "../shortcuts";
 import { Keycap } from "./ui/keycap";
 import { useShellStore } from "../store";
@@ -26,7 +28,7 @@ import { FoldLane } from "./sidebar-agent-row";
 import { EntryContextMenu } from "./entry-menu";
 import { RowTimeSlot } from "./row-time-slot";
 import { threadRowMenu, useThreadRowMenu, type ThreadRowAction } from "./desk/thread-row-menu";
-import { previewText, threadRow, threadToLook } from "../deskThreads";
+import { previewText, threadRow, threadToLook, threadWorkWords } from "../deskThreads";
 import type { DeskBot, DeskOutput, DeskThreadMade, LookAt } from "../snapshot";
 import { LookChip } from "./linked-view";
 import { SessionRowBody } from "./session-row";
@@ -44,7 +46,7 @@ export function useFrontDeskAsks(frontId: string): DeskAsk[] {
 }
 
 /** The Hide Bot threads to read the front device's tile counts (`frontDeskReads`, mission-132 bot-reads). */
-export function useFrontDeskReads(frontId: string): DeskRead[] {
+export function useFrontDeskReads(frontId: string): DeskThreadLine[] {
   const rest = useShellStore((s) => s.rest);
   const section = useShellStore((s) => s.deskThreads);
   return useMemo(() => frontDeskReads(rest, section, frontId), [rest, section, frontId]);
@@ -155,40 +157,47 @@ function useThreadLook(made: DeskThreadMade | undefined): { look: LookAt; output
 }
 
 /**
- * A Hide Bot thread's finished reply no window has read, its line to read (mission-132 bot-reads): a session whose
- * parent is its bot, drawn as a session's finished turn is, on the same row body. The thread's own mark (`ThreadMark`,
- * as its room's reply bar draws it: green for a finished reply, the white dot for a stopped or cut one) beside its bot's face,
- * `#N` and its first post with the time its reply came, the reply's one line (Hide AI's summary of it, else its first
- * line), and the 볼 것 chip of a View it opened that the operator has not looked at, which opens that View at once on
- * the thread's desk; no line names the bot, whose face says it (operator 2026-12-06). A press opens its replies, which reads it, and the line leaves; a
- * right-click opens the thread's one menu, whose `읽음으로 표시` is its 무시하기.
+ * A Hide Bot thread's own row, a session whose parent is its bot, in the group the core stands it in (`line.group`): its
+ * finished reply no window has read (mission-132 bot-reads), drawn as a session's finished turn is, or at work (`work`),
+ * drawn as a session at work is, for itself and every session it started, which have no row of their own (operator
+ * decision 2026-12-11). Both on the same row body: the thread's own mark (`ThreadMark`, as its room's reply bar draws it:
+ * green for a finished reply, the white dot for a stopped or cut one, the grey dot breathing while its agent thinks and
+ * held still while only its sessions work) beside its bot's face, `#N` and its first post with the time its reply came or
+ * it last moved, the reply's one line (Hide AI's summary of it, else its first line) while it is to read, none at work,
+ * whose hover says what it does now (`threadWorkWords`), and the 볼 것 chip of a View it opened that the operator has not
+ * looked at, which opens that View at once on the thread's desk; no line names the bot, whose face says it (operator
+ * 2026-12-06). A press opens its replies in its bot's room, never a session's pane, which reads a reply and takes a line
+ * to read away; a right-click opens the thread's one menu, whose `읽음으로 표시` is its 무시하기.
  */
-export function SidebarDeskReadRow({ read, inset, actions, className, motionKey, task = false, number = null, ...data }: { read: DeskRead; inset: string; actions: Actions; className?: string; motionKey?: string; task?: boolean; /** The digit an ⌥ hold shows on it (`numbering.ts`). */ number?: Digit | null } & Record<`data-${string}`, string>) {
+export function SidebarDeskThreadRow({ line, work = false, inset, actions, className, motionKey, task = false, number = null, ...data }: { line: DeskThreadLine; /** It stands in 작업 중. */ work?: boolean; inset: string; actions: Actions; className?: string; motionKey?: string; task?: boolean; /** The digit an ⌥ hold shows on it (`numbering.ts`). */ number?: Digit | null } & Record<`data-${string}`, string>) {
   const { t } = useInterfaceTranslation();
-  const { row } = read;
+  const { row } = line;
   const bot = useRowBot(row.bot);
   const jobs = useShellStore((s) => s.deskJobs?.jobs);
   const byId = useMemo(() => Object.fromEntries((jobs ?? []).map((job) => [job.id, job])), [jobs]);
-  const reply = previewText(row, byId, t)?.text ?? null;
+  const reply = work ? null : previewText(row, byId, t)?.text ?? null;
+  const doing = work ? threadWorkWords(row, t) : null;
   const look = useThreadLook(row.made);
   const menu = useThreadRowMenu(actions);
-  const title = `#${read.thread} ${row.title}`;
+  const title = `#${line.thread} ${row.title}`;
   const place = bot ? bot.name : t("desk.name");
-  const name = [title, place, reply].filter(Boolean).join(", ");
+  const name = [title, place, reply ?? doing].filter(Boolean).join(", ");
   const label = t("deskBots.row.menu");
   const items = () => threadRowMenu(row, t);
   const select = (action: ThreadRowAction) => menu.select(row, action);
+  // The read row's test marks, and the same under `desk-work` for a row at work.
+  const of = work ? "desk-work" : "desk-read";
   const lineItem = (
-    <li data-motion-key={motionKey} data-desk-read={read.thread} className={cn("group/row group/task relative flex items-start gap-xs rounded-sm pr-xs text-body hover:bg-accent", className)} style={{ paddingLeft: inset }}>
-      <ThreadPostHint post={threadPost(row)} label={name} reveals>
+    <li data-motion-key={motionKey} {...{ [`data-${of}`]: line.thread }} className={cn("group/row group/task relative flex items-start gap-xs rounded-sm pr-xs text-body hover:bg-accent", className)} style={{ paddingLeft: inset }}>
+      <ThreadPostHint post={threadPost(row)} label={name} lead={doing} reveals>
         <Button
           variant="text"
           size="inline"
           aria-label={name}
-          data-desk-read-open={read.thread}
+          {...{ [`data-${of}-open`]: line.thread }}
           {...data}
           className="absolute inset-0 rounded-sm focus-visible:ring-inset"
-          onClick={() => pressOwnAsk(actions, { kind: "desk_read", ask: read })}
+          onClick={() => pressOwnAsk(actions, { kind: "desk_thread", ask: line })}
         />
       </ThreadPostHint>
       <SessionRowBody
@@ -200,22 +209,22 @@ export function SidebarDeskReadRow({ read, inset, actions, className, motionKey,
         head={<>
           <span aria-hidden="true" className={cn("pointer-events-none min-w-0 flex-1 truncate text-foreground", task && "text-caption font-medium")}>{title}</span>
           {task ? (
-            <RowTimeSlot since={read.since_unix_ms} label={label} title={row.title} items={items} onSelect={select}
-              elapsed={{ "data-desk-read-elapsed": "true" }} menu={{ "data-desk-read-menu": String(read.thread) }} more={{ "data-desk-read-more": String(read.thread) }} />
+            <RowTimeSlot since={line.since_unix_ms} label={label} title={row.title} items={items} onSelect={select}
+              elapsed={{ [`data-${of}-elapsed`]: "true" }} menu={{ [`data-${of}-menu`]: String(line.thread) }} more={{ [`data-${of}-more`]: String(line.thread) }} />
           ) : (
-            <Elapsed since={read.since_unix_ms} aria-hidden="true" className="pointer-events-none shrink-0 font-mono text-caption text-muted-foreground" data-desk-read-elapsed="true" />
+            <Elapsed since={line.since_unix_ms} aria-hidden="true" className="pointer-events-none shrink-0 font-mono text-caption text-muted-foreground" {...{ [`data-${of}-elapsed`]: "true" }} />
           )}
           {task ? null : <FoldLane />}
         </>}
         detail={reply ? <span aria-hidden="true" className="pointer-events-none min-w-0 truncate text-foreground" data-desk-read-line="true">{reply}</span> : null}
-        foot={look ? <LookChip look={look.look} onOpen={() => actions.openThreadOutput(read.thread, look.output, look.project)} /> : null}
+        foot={look ? <LookChip look={look.look} onOpen={() => actions.openThreadOutput(line.thread, look.output, look.project)} /> : null}
       />
       {number !== null ? <Keycap number={number} /> : null}
     </li>
   );
   return (
     <>
-      <EntryContextMenu asChild label={label} title={row.title} items={items} onSelect={select} data-desk-read-context={String(read.thread)}>{lineItem}</EntryContextMenu>
+      <EntryContextMenu asChild label={label} title={row.title} items={items} onSelect={select} {...{ [`data-${of}-context`]: String(line.thread) }}>{lineItem}</EntryContextMenu>
       {menu.dialog}
     </>
   );

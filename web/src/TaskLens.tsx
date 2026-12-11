@@ -23,11 +23,11 @@ import { RowPlace, SessionRowBody } from "./components/session-row";
 import { SidebarMissionRow, useFrontMissionAsks, useMissionAsks } from "./components/sidebar-mission-row";
 import { LookChip } from "./components/linked-view";
 import { SidebarAutomationLookRow, SidebarAutomationRow, useFrontAutomationAsks, useFrontAutomationLooks } from "./components/sidebar-automation-row";
-import { connectionOwnAsks, automationOwnAsks, deskOwnAsks, listedRests, missionOwnAsks, ownAskKey, peerUpdateAsks, peerUpdateOwnAsks, type OwnAsk } from "./ownAsks";
+import { connectionOwnAsks, automationOwnAsks, deskOwnAsks, listedRests, listedWorks, missionOwnAsks, ownAskKey, peerUpdateAsks, peerUpdateOwnAsks, type OwnAsk } from "./ownAsks";
 import { noticesOf } from "./notices";
 import { SidebarConnectionRow, useFrontConnectionAsks } from "./components/sidebar-connection-row";
 import { SidebarPeerUpdateRow } from "./components/sidebar-peer-update-row";
-import { SidebarDeskAskRow, SidebarDeskReadRow, useFrontDeskAsks, useFrontDeskReads } from "./components/sidebar-desk-ask-row";
+import { SidebarDeskAskRow, SidebarDeskThreadRow, useFrontDeskAsks, useFrontDeskReads } from "./components/sidebar-desk-ask-row";
 import { DeviceChip } from "./components/device-chip";
 import { RowLineText } from "./components/row-line-text";
 import { StatusMark } from "./components/status-mark";
@@ -159,8 +159,12 @@ export function TaskLens({ actions }: { actions: Actions }) {
   const local = deviceId === localDeviceId(rest);
   const notices = useShellStore((s) => noticesOf(s.rest));
   const rests = useMemo(() => (filter || !local ? [] : listedRests(notices, section, threads, deviceId)), [filter, local, notices, section, threads, deviceId]);
+  // A Hide Bot thread at work stands in 작업 중 as its one row, for itself and the sessions it started, which have no
+  // row of their own (operator decision 2026-12-11), on the machine that runs Hide Bot; no project's, as its lines.
+  const works = useMemo(() => (filter || !local ? [] : listedWorks(notices, threads, deviceId)), [filter, local, notices, threads, deviceId]);
+  const lines = useMemo(() => (works.length === 0 ? asks : [...asks, ...works]), [asks, works]);
   const elsewhere = useMemo(() => (filter ? [] : elsewhereTasks(tileDevices(rest, deviceId), deviceId, (id) => machineName(rest?.navigator?.devices, id, t))), [filter, rest, deviceId, t]);
-  const list = useMemo(() => taskList(scope?.tasks, deviceId, byPane, projects, view, archived, asks, elsewhere, rests), [scope?.tasks, deviceId, byPane, projects, view, archived, asks, elsewhere, rests]);
+  const list = useMemo(() => taskList(scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests), [scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests]);
   // A connected machine's own rows and lines are listed with this computer's, so a list with nothing of its own, or a computer with no project yet, still draws them (PRD device-connect-iroh B49, mission-135 peer):
   // the same entries the groups draw (`usePeerEntries`), so a machine that tells only its own line is drawn too.
   // The work another machine started here is not: it is that machine's, in its own list, and stands only in the 프로젝트 tab (B10).
@@ -311,8 +315,8 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, byPane, a
       ? <SidebarAutomationRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} inset={MISSION_INSET} actions={actions} data-task-focus="row" />
       : own.kind === "desk"
         ? <SidebarDeskAskRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} rest={own.group === null} task inset={MISSION_INSET} actions={actions} data-task-focus="row" />
-        : own.kind === "desk_read"
-          ? <SidebarDeskReadRow key={ownAskKey(own)} motionKey={askMotion(own)} read={own.ask} task inset={MISSION_INSET} actions={actions} data-task-focus="row" />
+        : own.kind === "desk_thread"
+          ? <SidebarDeskThreadRow key={ownAskKey(own)} motionKey={askMotion(own)} line={own.ask} work={own.group === "working"} task inset={MISSION_INSET} actions={actions} data-task-focus="row" />
           : <SidebarAutomationLookRow key={ownAskKey(own)} motionKey={askMotion(own)} look={own.ask} rest={own.kind === "automation_rest"} inset={MISSION_INSET} actions={actions} data-task-focus="row" />);
   const drawRows = (drawnRows: DrawnRow[]) => drawnRows.map((row) => (row.kind === "item" ? item(row.own) : rows([row.tree])[0]));
   // In 상태별 a section draws no box of its own, so its head sticks beside the

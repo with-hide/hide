@@ -302,9 +302,10 @@ function OtherOwnRows({ host, own, notices, computer }: { host: GatheredHost; ow
         </ul>
       );
     case "desk_reads":
+    case "desk_works":
       return (
-        <ul data-phone-gathered-bot-reads={own.rows.length}>
-          {own.rows.map(({ row, bot }) => <BotReadRow key={key(row.number)} row={row} bot={bot} computer={computer} onOpen={() => openAddress(botLink(host, bot.id))} />)}
+        <ul {...{ [own.kind === "desk_works" ? "data-phone-gathered-bot-works" : "data-phone-gathered-bot-reads"]: own.rows.length }}>
+          {own.rows.map(({ row, bot }) => <BotReadRow key={key(row.number)} row={row} bot={bot} work={own.kind === "desk_works"} computer={computer} onOpen={() => openAddress(botLink(host, bot.id))} />)}
         </ul>
       );
     case "automation_asks":
