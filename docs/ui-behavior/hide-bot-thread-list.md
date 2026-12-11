@@ -1,6 +1,6 @@
 # A Hide Bot thread's list
 
-- Code: `web/src/threadList.ts`, `web/src/components/desk/thread-list.tsx`, `web/src/components/desk/thread-list-rail.tsx`, `web/src/components/desk/list-column.tsx`, `web/src/listColumn.ts`, `web/src/components/desk/thread-views.tsx`, `web/src/components/desk/desk-thread-panel.tsx`, `web/src/deskRoom.ts`, `web/src/DeskScreen.tsx`, `web/src/components/desk/desk-room.tsx`
+- Code: `web/src/threadList.ts`, `web/src/DeskPaneList.tsx`, `web/src/paneList.ts`, `web/src/components/desk/thread-list.tsx`, `web/src/components/desk/thread-list-rail.tsx`, `web/src/components/desk/list-column.tsx`, `web/src/listColumn.ts`, `web/src/components/desk/thread-views.tsx`, `web/src/components/desk/desk-thread-panel.tsx`, `web/src/deskRoom.ts`, `web/src/DeskScreen.tsx`, `web/src/components/desk/desk-room.tsx`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 A thread's left is a list column and its content (operator decision 2026-12-09, thread #66, frames 1, 2, 4 and 5; `ThreadList` in `web/src/components/desk/thread-list.tsx`, placed by `threadList` in `web/src/threadList.ts`); `파일` turns the column into the project's file tree and back, the content staying.
