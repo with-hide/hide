@@ -566,15 +566,15 @@ async fn a_guests_work_runs_on_its_host_from_the_guests_build_and_outlives_each_
         &format!(
             "python3 {} {} {}",
             at("reads.py").display(),
-            at("f13").display(),
-            at("f14").display()
+            at("raw").display(),
+            at("reads").display()
         ),
     )
     .await;
-    left(&at("f13"));
+    left(&at("raw"));
     let sends = format!("{} pane send '{pane}' hello --enter", host.hide.display());
     types(&host, &host.own_pane(), &sends).await;
-    let reads: Vec<(f64, String)> = left(&at("f14"))
+    let reads: Vec<(f64, String)> = left(&at("reads"))
         .lines()
         .map(|line| {
             let (at, bytes) = line.split_once(' ').unwrap();
