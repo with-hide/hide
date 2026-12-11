@@ -43,6 +43,7 @@ pub mod ports;
 pub mod process;
 pub mod profiles;
 pub mod project;
+pub mod prompt;
 pub mod protocol;
 pub mod readers;
 pub mod register;

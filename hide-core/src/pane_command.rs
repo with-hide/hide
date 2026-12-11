@@ -798,7 +798,8 @@ enum Fence {
     Moved,
 }
 
-/// What of one send landed: its text, then its keys and Enter (one write).
+/// What of one send landed: its text, then its keys and Enter, one write,
+/// or with the text one submission.
 #[derive(Clone, Copy, Default)]
 struct Landed {
     text: bool,
@@ -851,7 +852,9 @@ fn send_to_guest(
 }
 
 /// The refusals of a send that may have landed part of itself; each carries
-/// what did land (`sent`) as its detail.
+/// what did land (`sent`) as its detail. `keys_not_sent` comes only from an
+/// older Hide's core a send is forwarded to: keys after text now go with it
+/// as one submission.
 pub const PARTIAL: [&str; 4] = [
     "keys_not_sent",
     "send_unconfirmed",
@@ -912,41 +915,45 @@ impl Send<'_> {
         {
             return Err(refused(crate::delivery::composer::NOT_EMPTY, landed));
         }
-        if let Some(text) = text {
-            self.unmoved(fence).map_err(|code| refused(code, landed))?;
-            self.prompt_still().map_err(|code| refused(code, landed))?;
-            let written = if paste {
-                // As a terminal pastes: each line break a CR, so no program
-                // reads one as the LF some take for Enter.
-                let text = text.replace("\r\n", "\r").replace('\n', "\r");
-                self.engine.paste_text(self.wait, self.raw, &text)
-            } else {
-                self.engine.send_text(self.wait, self.raw, text)
-            };
-            fence = self.wrote(fence, &written);
-            written.map_err(|error| {
-                refused(&self.failed("text", &error, "pane_unavailable"), landed)
-            })?;
-            landed.text = true;
-            if fence == Fence::Moved {
-                return Err(refused("operator_typing", landed));
-            }
-        }
         let mut pressed: Vec<PaneKey> = keys.to_vec();
         if enter {
             pressed.push(PaneKey::Enter);
         }
-        if !pressed.is_empty() {
+        if let Some(text) = text {
+            self.unmoved(fence).map_err(|code| refused(code, landed))?;
+            self.prompt_still().map_err(|code| refused(code, landed))?;
+            // As a terminal pastes: each line break a CR, so no program
+            // reads one as the LF some take for Enter.
+            let text = if paste {
+                text.replace("\r\n", "\r").replace('\n', "\r")
+            } else {
+                text.to_owned()
+            };
+            // Keys after the text go with it, after the prompt's gap: an
+            // agent that reads fast keys as a paste, as Codex does, would
+            // take an Enter right behind the text as a line break.
+            let written = if !pressed.is_empty() {
+                self.engine
+                    .send_text_then_keys(self.wait, self.raw, &text, paste, &pressed)
+            } else if paste {
+                self.engine.paste_text(self.wait, self.raw, &text)
+            } else {
+                self.engine.send_text(self.wait, self.raw, &text)
+            };
+            fence = self.wrote(fence, &written);
+            written.map_err(|error| refused(&self.failed("text", &error), landed))?;
+            landed.text = true;
+            landed.keys = !pressed.is_empty();
+            if !landed.keys && fence == Fence::Moved {
+                return Err(refused("operator_typing", landed));
+            }
+        }
+        if text.is_none() && !pressed.is_empty() {
             self.unmoved(fence).map_err(|code| refused(code, landed))?;
             self.prompt_still().map_err(|code| refused(code, landed))?;
             let written = self.engine.press_pane_keys(self.wait, self.raw, &pressed);
             self.wrote(fence, &written);
-            let later = if landed.text {
-                "keys_not_sent"
-            } else {
-                "pane_unavailable"
-            };
-            written.map_err(|error| refused(&self.failed("keys", &error, later), landed))?;
+            written.map_err(|error| refused(&self.failed("keys", &error), landed))?;
             landed.keys = true;
         }
         // Only a send that landed whole answered the agent's screen.
@@ -1009,14 +1016,13 @@ impl Send<'_> {
         }
     }
 
-    /// A write that failed: refused before anything landed is
-    /// `pane_unavailable`, after the text landed `later`, and with its answer
-    /// lost `send_unconfirmed`.
-    fn failed(&self, step: &str, error: &EngineError, later: &str) -> String {
+    /// A write that failed: refused, nothing landed, is
+    /// `pane_unavailable`, and with its answer lost `send_unconfirmed`.
+    fn failed(&self, step: &str, error: &EngineError) -> String {
         let code = if error.reply_unknown() {
             "send_unconfirmed"
         } else {
-            later
+            "pane_unavailable"
         };
         failed(step, self.raw, error, code)
     }

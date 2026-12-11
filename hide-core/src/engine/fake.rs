@@ -787,6 +787,20 @@ impl<'g> Engine for FakeEngine<'g> {
         self.ask("paste_text", json!({"pane": pane, "text": text}))
     }
 
+    fn send_text_then_keys(
+        &self,
+        _wait: Wait,
+        pane: &str,
+        text: &str,
+        paste: bool,
+        keys: &[keys::PaneKey],
+    ) -> Answer<()> {
+        self.ask(
+            "send_text_then_keys",
+            json!({"pane": pane, "text": text, "paste": paste, "keys": keys}),
+        )
+    }
+
     fn pane_processes(&self, _wait: Wait, pane: &str) -> Answer<PaneProcessGroup> {
         self.ask("pane_processes", json!({"pane": pane}))
     }
