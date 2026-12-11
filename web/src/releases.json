@@ -178,6 +178,15 @@
           }
         },
         {
+          "kind": "change",
+          "text": {
+            "en": "Markdown files in Live read as a page: calmer line spacing, a rule for `---`, struck-out words, and framed tables whose long cells no longer widen the page.",
+            "ko": "Live에서 Markdown 파일이 문서 페이지처럼 보여요. 줄 간격이 편해지고, `---`는 구분선으로, 취소선도 그려지며, 표에는 테두리가 생기고 긴 칸 때문에 페이지가 옆으로 넓어지지 않아요.",
+            "zh-CN": "在 Live 中，Markdown 文件像页面一样显示：行距更舒适，`---` 显示为分隔线，删除线文字会被划掉，表格带边框，长单元格不再把页面撑宽。",
+            "ja": "Live の Markdown ファイルがページのように表示されます。行間が読みやすくなり、`---` は区切り線に、取り消し線も描かれ、表には枠が付き、長いセルでページが横に広がらなくなります。"
+          }
+        },
+        {
           "kind": "fix",
           "text": {
             "en": "A bot thread shows the answer its agent gives on its own after background work ends, not only Background command ended.",
