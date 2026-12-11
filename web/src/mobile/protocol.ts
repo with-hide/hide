@@ -169,8 +169,8 @@ export function linkMark(device: PhoneDevice): "SSH" | "WSL" | null {
   return device.link === "ssh" ? "SSH" : device.link === "wsl" ? "WSL" : null;
 }
 
-/** Every agent the list holds, a parent before its children, shown or folded. */
-export function listedAgents(groups: readonly AgentGroup[]): PhoneAgent[] {
+/** Every agent the list holds and its folded sessions, a parent before its children, preserving each row. */
+export function listedAgents(groups: readonly AgentGroup[], folded: readonly PhoneAgent[] = []): PhoneAgent[] {
   const all: PhoneAgent[] = [];
   const add = (agent: PhoneAgent) => {
     all.push(agent);
@@ -180,6 +180,7 @@ export function listedAgents(groups: readonly AgentGroup[]): PhoneAgent[] {
   for (const group of groups) {
     for (const row of [...group.rows, ...(group.more ?? [])]) if (row.kind === "agent") add(row);
   }
+  for (const agent of folded) add(agent);
   return all;
 }
 

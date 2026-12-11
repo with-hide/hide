@@ -987,12 +987,12 @@ export function missionOf(missions: readonly PhoneMission[] | null, id: string |
 /** The agent a detail shows, from the current list; null once it left the list. */
 export function agentOf(groups: AgentGroup[] | null, key: AgentKey | null, folded: readonly PhoneAgent[] = []): PhoneAgent | null {
   if (!groups || !key) return null;
-  return [...listedAgents(groups), ...foldedAgents(folded)].find((candidate) => sameKey(candidate, key)) ?? null;
+  return listedAgents(groups, folded).find((candidate) => sameKey(candidate, key)) ?? null;
 }
 
 /** The folded sessions (`folded`) with their children, as `listedAgents` walks a group's. */
 export function foldedAgents(folded: readonly PhoneAgent[]): PhoneAgent[] {
-  return listedAgents([{ group: "folded", count: folded.length, rows: folded.map((agent) => ({ kind: "agent" as const, ...agent })) } as unknown as AgentGroup]);
+  return listedAgents([], folded);
 }
 
 
