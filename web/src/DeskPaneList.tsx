@@ -14,7 +14,7 @@ import { missionOfPane } from "./missions";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { drawnPair } from "./pairView";
 import { paneList, type PaneListModel } from "./paneList";
-import { checkoutOfPane, focusedCheckout, type DeskLane, type SnapshotRest, type Tab } from "./snapshot";
+import { checkoutOfPane, frontTabs, type DeskLane } from "./snapshot";
 import { useShellStore } from "./store";
 import { layoutDisplays } from "./threadList";
 import { openedLines } from "./ViewComments";
@@ -47,14 +47,6 @@ export function DeskPaneList({ actions, children }: { actions: Actions; children
   );
 }
 
-/** The tab the desk in front belongs to, on this machine or a connected device, as focus mode's canvas finds its pane's. */
-function deskTab(rest: SnapshotRest | null, tabId: string | null): Tab | null {
-  if (!tabId) return null;
-  return [focusedCheckout(rest), ...(rest?.status?.remote ?? []).flatMap((row) => row.session?.workspaces.flatMap((workspace) => workspace.checkouts) ?? [])]
-    .flatMap((checkout) => checkout?.tabs ?? [])
-    .find((tab) => tab.id === tabId) ?? null;
-}
-
 function useDeskPaneList(): PaneListModel {
   const { t } = useInterfaceTranslation();
   const rest = useShellStore((s) => s.rest);
@@ -62,7 +54,8 @@ function useDeskPaneList(): PaneListModel {
   const focused = useShellStore((s) => s.focusedPaneId);
   return useMemo(() => {
     const view = workspaceViewOf(rest);
-    const tab = deskTab(rest, view?.tray.tab_id ?? null);
+    // The desk's Agent tab, on this machine or a connected device, found where focus mode finds its left pane's.
+    const tab = frontTabs(rest).find((one) => one.id === view?.tray.tab_id) ?? null;
     const all = allAgents(agents, rest?.status?.remote);
     const panes = (tab?.panes ?? []).map((pane) => ({ id: pane.id, title: pane.terminal_title || pane.engine_label || t("agentSessions.shell") }));
     // Focus mode's left pane is the open one; on the usual screen the pane the keyboard was last on, when it is the tab's.
