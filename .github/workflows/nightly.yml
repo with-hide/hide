@@ -43,9 +43,10 @@
 # The agent canary (docs/VERIFICATION.md, The agent canary) installs each
 # agent CLI's latest release, read where its own installer reads it, and
 # runs the same fake-model journey on it on Linux, and on macOS on the days
-# macOS runs. Its record judges each agent per system against this run's
-# `agent journey`, which measured the pins on the same commit: a cell the pin
-# fails too is Hide's, and the report files it from `agent journey`; a cell
+# macOS runs, and the same holder restart on the run's systems. Its record
+# judges each agent per system against this run's `agent journey` and
+# `holder restart`, which measured the pins on the same commit: a cell the pin
+# fails too is Hide's, and the report files it from those jobs; a cell
 # only the latest release fails is the vendor's, kept in that agent's
 # `agent-canary` issue and the "Agent CLI support record" issue
 # (scripts/agent-canary-record.py). The report job does not wait for the
@@ -344,12 +345,26 @@ jobs:
       clis-table: ${{ needs.canary-latest.outputs.table }}
       report-name: agent-canary-latest
 
+  # The latest releases in a pane holder across a node restart, on every
+  # system the pins' `holder restart` runs that night.
+  canary-holder-restart:
+    name: agent canary holder restart
+    needs: [scope, canary-latest]
+    uses: ./.github/workflows/holder-restart.yml
+    permissions:
+      contents: read
+    with:
+      systems: ${{ needs.scope.outputs.systems }}
+      clis-table: ${{ needs.canary-latest.outputs.table }}
+      report-name: agent-canary-holder-restart
+
   canary-record:
     name: agent canary record
-    needs: [scope, canary-latest, canary-journey, agent-journey]
-    # A failed journey is what the record is for; a skipped or cancelled one
-    # measured nothing. The pins' journey is the same run's `agent journey`.
-    if: ${{ always() && needs.canary-latest.result == 'success' && (needs.canary-journey.result == 'success' || needs.canary-journey.result == 'failure') && (needs.agent-journey.result == 'success' || needs.agent-journey.result == 'failure') }}
+    needs: [scope, canary-latest, canary-journey, agent-journey, canary-holder-restart, holder-restart]
+    # A failed lane is what the record is for; a skipped or cancelled one
+    # measured nothing. The pins' lanes are the same run's `agent journey`
+    # and `holder restart`.
+    if: ${{ always() && needs.canary-latest.result == 'success' && (needs.canary-journey.result == 'success' || needs.canary-journey.result == 'failure') && (needs.agent-journey.result == 'success' || needs.agent-journey.result == 'failure') && (needs.canary-holder-restart.result == 'success' || needs.canary-holder-restart.result == 'failure') && (needs.holder-restart.result == 'success' || needs.holder-restart.result == 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # A run of another branch reads the record issue with this token and
@@ -362,17 +377,16 @@ jobs:
         timeout-minutes: 5
         with:
           persist-credentials: false
-      - name: The latest releases' reports
+      # One download, so each artifact lands in a folder of its name: a
+      # pattern that matches one artifact alone extracts it into `path`
+      # itself, which put a Linux-only run's two holder restart reports on
+      # one file (run 48690635902). The journey's artifacts and their
+      # controller evidence always match more than one.
+      - name: The latest releases' and the pins' reports
         uses: actions/download-artifact@v8
         timeout-minutes: 3
         with:
-          pattern: agent-canary-latest-*
-          path: ${{ runner.temp }}/reports
-      - name: The pins' reports from this run's agent journey
-        uses: actions/download-artifact@v8
-        timeout-minutes: 3
-        with:
-          pattern: agent-journey-fake-*
+          pattern: "{agent-canary-latest-*,agent-journey-fake-*,agent-canary-holder-restart-*,holder-restart-*}"
           path: ${{ runner.temp }}/reports
       - name: Mint the development issues token
         id: issues-token
@@ -390,6 +404,7 @@ jobs:
           GH_TOKEN: ${{ steps.issues-token.outputs.token || github.token }}
           TABLE: ${{ needs.canary-latest.outputs.table }}
           SYSTEMS: ${{ needs.scope.outputs.canary }}
+          HOLDER_SYSTEMS: ${{ needs.scope.outputs.systems }}
           WRITE: ${{ github.ref == 'refs/heads/main' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -397,7 +412,7 @@ jobs:
           write=()
           if [[ "$WRITE" == true ]]; then write=(--write); fi
           python3 scripts/agent-canary-record.py --table "$RUNNER_TEMP/agent-clis.json" --systems "$SYSTEMS" \
-            --reports "$RUNNER_TEMP/reports" --run-url "$RUN_URL" --commit "$GITHUB_SHA" "${write[@]}"
+            --holder-systems "$HOLDER_SYSTEMS" --reports "$RUNNER_TEMP/reports" --run-url "$RUN_URL" --commit "$GITHUB_SHA" "${write[@]}"
 
   report:
     name: nightly report

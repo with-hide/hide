@@ -64,7 +64,8 @@ def moves(pins, state, contract):
             why = "no newer release passed"
         else:
             table[kind] = {**pins[kind], **release}
-            systems = " and ".join(sorted(entry["systems"]))
+            names = sorted(entry["systems"])
+            systems = ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]
             found[agent] = (pin, release["version"], f"passed on {systems} ({entry['last_pass_date']})")
             continue
         found[agent] = (pin, None, why)
@@ -102,8 +103,8 @@ def body(found, run_url):
         "",
         "## Not verified",
         "",
-        "- The canary measures Linux and macOS; Windows is measured by this pull request's `agent CLIs` lane, "
-        "which installs every pin there, and by the full `verify` run.",
+        "- The canary runs the journey on Linux and macOS and holder restart on Linux, macOS and Windows; "
+        "this pull request's `agent CLIs` lane also installs every pin on Linux and Windows.",
         "- The canary runs the fake-model journey; a real login is measured by the daily real-login journey "
         "on main after the merge.",
         "",

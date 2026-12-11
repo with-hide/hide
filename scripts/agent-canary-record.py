@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
 """The agent canary's record: whether each agent CLI's latest release passed
-Hide's agent journey on each system, kept in one GitHub issue, and an issue
-for each agent whose latest release fails (the `agent canary` jobs of
-`.github/workflows/nightly.yml`).
+Hide's agent journey and holder restart on each system, kept in one GitHub
+issue, and an issue for each agent whose latest release fails (the `agent
+canary` jobs of `.github/workflows/nightly.yml`).
 
 Usage:
-  agent-canary-record.py --table <latest.json> --systems <JSON> --reports <dir>
-                         --run-url <url> --commit <sha> [--write]
+  agent-canary-record.py --table <latest.json> --systems <JSON> --holder-systems <JSON>
+                         --reports <dir> --run-url <url> --commit <sha> [--write]
 
-The nightly runs the fake model journey twice on the same commit: its
-`agent journey` at the pins (`agent-journey-fake-<system>`) and the canary at
-each CLI's latest release (`agent-canary-latest-<system>`), whose reports sit
-under `<dir>` one folder per artifact. Each agent gets a verdict on each
-system the canary measured: `pass` when every cell its declaration expects
-came out as declared; `fail` for a miss its pin does not repeat, which is the
-release's, so the agent gets its own issue, or a comment on the open one, and
-an agent that passes again closes it; `hide` for a miss its pin repeats,
-which is Hide's and which the nightly's report files from `agent journey`;
+The nightly runs two lanes twice on the same commit, at the pins and at each
+CLI's latest release: the fake model journey (`agent-journey-fake-<system>`
+and `agent-canary-latest-<system>`, on `--systems`) and holder restart
+(`holder-restart-<system>` and `agent-canary-holder-restart-<system>`, on
+`--holder-systems`), whose reports sit under `<dir>` one folder per artifact.
+Each agent gets a verdict on each system a lane measured, its worst lane's
+there: `pass` when every cell its declaration expects came out as declared
+and its holder restart cell passed; `fail` for a miss its pin does not
+repeat, which is the release's, so the agent gets its own issue, or a
+comment on the open one, and an agent that passes again closes it; `hide`
+for a miss its pin repeats, which is Hide's and which the nightly's report
+files from `agent journey` or `holder restart`;
 and `unknown` when a report is missing, which proves nothing either way. The
 record's state rides in the issue body as one JSON comment, so the next run
 reads what this one measured without a commit to main. Every issue lives in
@@ -31,6 +34,7 @@ to a release that passed (scripts/agent-cli-pins.py).
 """
 
 import argparse
+import collections
 import datetime
 import json
 import os
@@ -52,12 +56,16 @@ LABEL = "agent-canary"
 # repeated. scripts/check-nightly-green.py exempts the same number.
 RECORD_ISSUE = 2552
 STATE = "<!-- agent-canary-state "
-# The systems the canary can measure; Windows runs no journey while a holder
-# cannot leave the CI job (docs/INSTALL.md). A run names the ones it measured.
-SYSTEMS = ("linux", "macos")
+# The systems the record holds, and those the canary's journey can measure:
+# Windows runs no journey while a holder cannot leave the CI job
+# (docs/INSTALL.md), but runs holder restart. A run names the ones it measured.
+SYSTEMS = ("linux", "macos", "windows")
+JOURNEY_SYSTEMS = ("linux", "macos")
 # The artifact names of the latest releases' reports and the pins'.
 LATEST = "agent-canary-latest"
 PINNED = "agent-journey-fake"
+HOLDER_LATEST = "agent-canary-holder-restart"
+HOLDER_PINNED = "holder-restart"
 MARK = {"pass": "✅", "fail": "❌", "unknown": "❔", "hide": "⚠️ Hide"}
 # An agent's verdict is its worst system's, in this order.
 WORST = ("fail", "unknown", "hide", "pass")
@@ -102,6 +110,38 @@ def misses(row, report, system):
     return found
 
 
+def holder_misses(row, report, system):
+    """What one system's holder restart report (scripts/holder-restart-check.py)
+    measured short of a pass for the agent, as `misses` gives them: `install`
+    for a CLI that is missing or answered another version than the table,
+    `holder_restart` for a cell that failed, `row` for a report with no cell
+    for the agent. A cell the lane marks as a known failure is the lane's
+    pass, as it is for the lane's own verdict."""
+    cell = holder_cell(row, report)
+    if cell is None:
+        return [("row", f"{system}: holder restart has no cell", "")]
+    if cell.get("result") == "pass" or cell.get("known_failure"):
+        return []
+    reason = str(cell.get("reason") or "")
+    pin = cell.get("pin") or {}
+    if reason.startswith("CLI not installed") or (pin and not pin.get("matches")):
+        return [("install", f"{system}: holder restart: {reason[:160]}", "")]
+    return [("holder_restart", f"{system}: holder restart is {cell.get('result')}", reason[:160])]
+
+
+def holder_cell(row, report):
+    return next((cell for cell in report.get("cells", []) if cell.get("agent") == row["id"]), None)
+
+
+# A lane the canary runs at the latest releases and the pins: its name, its
+# reports' artifact names, what one report misses and whether a report
+# measured the agent at all.
+Lane = collections.namedtuple("Lane", "name latest pinned misses measured")
+JOURNEY = Lane("journey", LATEST, PINNED, misses, lambda row, report: row["id"] in report.get("selected", []))
+HOLDER = Lane("holder restart", HOLDER_LATEST, HOLDER_PINNED, holder_misses,
+              lambda row, report: holder_cell(row, report) is not None)
+
+
 def line(head, reason):
     return head + (f" ({reason})" if reason else "")
 
@@ -112,11 +152,11 @@ def pinned_already(row, versions, pins):
     return versions.get(row["agent_cli"]) == pins.get(row["agent_cli"])
 
 
-def system_verdict(row, system, versions, pins, latest, pinned):
-    """One agent on one system: `(status, failures)`, as the module says."""
+def system_verdict(row, system, versions, pins, latest, pinned, lane=JOURNEY):
+    """One agent on one system in one lane: `(status, failures)`, as the module says."""
     if system not in latest:
-        return "unknown", [f"{system}: no report"]
-    found = misses(row, latest[system], system)
+        return "unknown", [f"{system}: no {lane.name} report"]
+    found = lane.misses(row, latest[system], system)
     if not found:
         return "pass", []
     agent, kind = row["id"], row["agent_cli"]
@@ -124,8 +164,8 @@ def system_verdict(row, system, versions, pins, latest, pinned):
     if pinned_already(row, versions, pins):
         return "hide", [f"{line(head, reason)} (the pinned {pin} is the latest)" for _, head, reason in found]
     again = pinned.get(system)
-    measured = again is not None and agent in again.get("selected", [])
-    repeated = {miss[0] for miss in misses(row, again, system)} if measured else set()
+    measured = again is not None and lane.measured(row, again)
+    repeated = {miss[0] for miss in lane.misses(row, again, system)} if measured else set()
     release, hide, unjudged = [], [], []
     for what, head, reason in found:
         if what == "install":
@@ -144,11 +184,21 @@ def system_verdict(row, system, versions, pins, latest, pinned):
     return "hide", hide
 
 
-def verdicts(contract, versions, pins, systems, latest, pinned):
-    """Each active agent's `{system: (status, failures)}` on the systems this
-    run measured."""
-    return {row["id"]: {system: system_verdict(row, system, versions, pins, latest, pinned) for system in systems}
-            for row in active_rows(contract)}
+def verdicts(contract, versions, pins, runs):
+    """Each active agent's `{system: (status, failures)}` on every system a
+    lane of this run measured, `runs` being `(lane, systems, latest reports,
+    pinned reports)` for each lane: a system's status is its worst lane's
+    there, and its failures are every lane's."""
+    found = {}
+    for row in active_rows(contract):
+        per = {}
+        for lane, systems, latest, pinned in runs:
+            for system in systems:
+                status, failures = system_verdict(row, system, versions, pins, latest, pinned, lane)
+                before, earlier = per.get(system, ("pass", []))
+                per[system] = (min(before, status, key=WORST.index), earlier + failures)
+        found[row["id"]] = per
+    return found
 
 
 def updated_state(state, contract, releases, results, today):
@@ -202,8 +252,9 @@ def render(state, pins, minimums, run_url):
     """The record issue's body: the table, then the state for the next run."""
     lines = [
         "Each agent CLI's latest release, measured by the nightly's agent canary on the fake model "
-        "(`.github/workflows/nightly.yml`): on Linux every day and on macOS on Monday and Thursday, "
-        "beside the same journey at the pins on the same commit. "
+        "(`.github/workflows/nightly.yml`): the agent journey on Linux every day and on macOS on Monday "
+        "and Thursday, and holder restart on Linux and Windows every day and on macOS on Monday and "
+        "Thursday, beside the same lanes at the pins on the same commit. "
         "`Minimum` is the oldest version Hide puts its hook, plugin or extension in place for "
         "(`minimum_version` in `contracts/agent-journey.json`); "
         "`Pinned` is what every other CI lane installs (`contracts/agent-clis.json`). "
@@ -231,7 +282,7 @@ def render(state, pins, minimums, run_url):
 
 
 def failure_body(agent, row, run_url, commit, pin):
-    return (f"`{agent}` {row['checked']} fails Hide's agent journey on the fake model "
+    return (f"`{agent}` {row['checked']} fails Hide's agent journey or holder restart on the fake model "
             f"(last passed: {row.get('last_pass') or 'never recorded'}); the pinned {pin} does not fail these "
             f"on the same commit {commit}, so this release is what changed.\n\n"
             + "\n".join(f"- {line}" for line in row["failures"])
@@ -251,13 +302,15 @@ def actions(state, before, run_url, commit, pins):
             body = failure_body(agent, row, run_url, commit, pins.get(row["kind"]))
             if not row.get("issue"):
                 found.append(("open", agent, ["issue", "create", "--label", LABEL, "--title",
-                                              f"agent canary: {agent} {row['checked']} fails the agent journey",
+                                              f"agent canary: {agent} {row['checked']} fails the agent journey "
+                                              "or holder restart",
                                               "--body", body]))
             elif (was.get("checked"), was.get("failures")) != (row["checked"], row["failures"]):
                 found.append(("comment", agent, ["issue", "comment", str(row["issue"]), "--body", body]))
         elif row["status"] == "pass" and was.get("issue"):
             found.append(("close", agent, ["issue", "close", str(was["issue"]), "--comment",
-                                           f"`{agent}` {row['checked']} passes the agent journey again: {run_url}"]))
+                                           f"`{agent}` {row['checked']} passes the agent journey and holder "
+                                           f"restart again: {run_url}"]))
     return found
 
 
@@ -288,7 +341,10 @@ def record_issue(run=subprocess.run):
 def load_reports(folder, name):
     """Each system's report of the artifacts named `<name>-<system>`, each
     downloaded into a folder of its name with the report at its root; a
-    missing one is no measurement."""
+    missing one is no measurement. A report at the folder's root belongs to
+    no artifact, so it stops the run rather than reading as none."""
+    if (folder / "report.json").exists():
+        raise SystemExit(f"{folder / 'report.json'} names no artifact: download each into a folder of its name")
     reports = {}
     for system in SYSTEMS:
         path = folder / f"{name}-{system}" / "report.json"
@@ -306,15 +362,19 @@ def summary(text):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--table", type=Path, required=True, help="the table scripts/agent-cli-latest.py wrote")
-    parser.add_argument("--systems", required=True, help="the systems the canary measured, as a JSON array")
+    parser.add_argument("--systems", required=True, help="the systems the canary's journey measured, as a JSON array")
+    parser.add_argument("--holder-systems", required=True,
+                        help="the systems the canary's holder restart measured, as a JSON array")
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--run-url", default="")
-    parser.add_argument("--commit", required=True, help="the commit both journeys measured")
+    parser.add_argument("--commit", required=True, help="the commit both runs of each lane measured")
     parser.add_argument("--write", action="store_true", help="write the record and the issues (main's run only)")
     args = parser.parse_args(argv)
-    systems = json.loads(args.systems)
-    if not systems or not set(systems) <= set(SYSTEMS):
-        parser.error(f"--systems names none or one outside {list(SYSTEMS)}: {systems}")
+    systems, holder_systems = json.loads(args.systems), json.loads(args.holder_systems)
+    if not systems or not set(systems) <= set(JOURNEY_SYSTEMS):
+        parser.error(f"--systems names none or one outside {list(JOURNEY_SYSTEMS)}: {systems}")
+    if not set(holder_systems) <= set(SYSTEMS):
+        parser.error(f"--holder-systems names one outside {list(SYSTEMS)}: {holder_systems}")
     releases = {kind: release_fields(row) for kind, row in json.loads(args.table.read_text())["clis"].items()}
     versions = {kind: row["version"] for kind, row in releases.items()}
     contract = load_contract(ROOT)
@@ -322,8 +382,9 @@ def main(argv=None):
             json.loads((ROOT / "contracts/agent-clis.json").read_text())["clis"].items()}
     state = read_state(record_issue())
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
-    results = verdicts(contract, versions, pins, systems, load_reports(args.reports, LATEST),
-                       load_reports(args.reports, PINNED))
+    results = verdicts(contract, versions, pins,
+                       [(lane, measured, load_reports(args.reports, lane.latest), load_reports(args.reports, lane.pinned))
+                        for lane, measured in ((JOURNEY, systems), (HOLDER, holder_systems))])
     after = updated_state(state, contract, releases, results, today)
     found = actions(after, state, args.run_url, args.commit, pins)
     if args.write:
