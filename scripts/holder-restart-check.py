@@ -223,9 +223,12 @@ def wait_turn(log, value, seconds, node, pane):
     deadline = time.monotonic() + seconds
     while turns(log, value) == 0:
         if time.monotonic() > deadline:
-            shown = node.ask("read", pane=pane, lines=ROWS)["text"]
-            raise Failed(f"the fake model never received the turn of {value} in {seconds} s; "
-                         f"pane {pane} shows:\n{shown}")
+            missed = f"the fake model never received the turn of {value} in {seconds} s"
+            try:
+                shown = f"pane {pane} shows:\n" + node.ask("read", pane=pane, lines=ROWS)["text"]
+            except (Failed, OSError) as error:
+                shown = f"pane {pane} could not be read: {error}"
+            raise Failed(f"{missed}; {shown}")
         time.sleep(0.2)
 
 
