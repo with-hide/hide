@@ -1,0 +1,103 @@
+# Once a week, moves each agent CLI pin (contracts/agent-clis.json) to the
+# latest release the nightly's agent canary passed on every system it
+# measured, as the "Agent CLI support record" (#2552) keeps it, agy's file
+# and sha512 included, and opens or updates one pull request with the move
+# (scripts/agent-cli-pins.py; docs/VERIFICATION.md, The agent canary). A
+# failing or unknown agent keeps its pin; when every pin is current it opens
+# nothing and closes a pull request it left open. It never merges, and it
+# leaves a pull request alone once a person has pushed to its branch.
+#
+# GitHub runs no job for a pull request this job's own token opens: its
+# `pull_request` runs wait for a maintainer's approval (`action_required`),
+# which this repository asks of every outside contributor, the token's bot
+# included. A dispatch is the exception, so the job dispatches `verify`
+# (pr.yml) on the pull request's branch, whose `verify` check on the head
+# commit is the one main's merge queue requires. pr.yml refuses a dispatch
+# from anyone else.
+#
+# The pull request goes into the branch the job ran on, main on the schedule,
+# from `agent-pins/<that branch>`, one commit on its head, so a hand run of
+# another branch (`gh workflow run agent-pins.yml --ref <branch>`) proposes
+# into that branch and never into main.
+#
+# Monday 04:17 UTC, after Sunday's 17:17 UTC nightly measured Linux and
+# macOS: until Monday's Linux-only run, the record holds both systems at the
+# same release.
+name: agent pins
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: agent-pins-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  pins:
+    name: agent pins
+    if: github.repository == 'with-hide/hide'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # The pins branch, its pull request, the support record and the
+      # dispatch of `verify` on the branch.
+      contents: write
+      pull-requests: write
+      issues: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE: ${{ github.ref_name }}
+      BRANCH: agent-pins/${{ github.ref_name }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      BOT_NAME: github-actions[bot]
+      BOT_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+    steps:
+      - uses: actions/checkout@v7
+        timeout-minutes: 5
+      - name: Move each pin to the release the canary passed
+        timeout-minutes: 2
+        run: python3 scripts/agent-cli-pins.py --body "$RUNNER_TEMP/body.md" --run-url "$RUN_URL"
+      - name: Open or update the pull request and verify it
+        timeout-minutes: 5
+        run: |
+          title="ci: move the agent CLI pins to the releases the canary passed"
+          open=$(gh pr list --head "$BRANCH" --base "$BASE" --state open --json number --jq '.[0].number // empty')
+          if [[ -n "$open" ]]; then
+            git fetch --quiet --depth=2 origin "refs/heads/$BRANCH"
+            # A person who pushed to the branch owns it from then on: the
+            # job never pushes over, or deletes, a commit it did not make.
+            if [[ "$(git log -1 --format=%ae FETCH_HEAD)" != "$BOT_EMAIL" ]]; then
+              echo "::notice title=agent pins::#$open has a commit this job did not make; it is left as it is"
+              exit 0
+            fi
+          fi
+          if git diff --quiet -- contracts/agent-clis.json; then
+            if [[ -n "$open" ]]; then
+              gh pr close "$open" --delete-branch --comment "Every agent CLI pin is current: $RUN_URL"
+            fi
+            echo "every pin is current; nothing to open"
+            exit 0
+          fi
+          # The same pins over the same base are already proposed: nothing
+          # new to push or verify.
+          if [[ -n "$open" && "$(git rev-parse FETCH_HEAD^)" == "$GITHUB_SHA" ]] \
+            && git diff --quiet FETCH_HEAD -- contracts/agent-clis.json; then
+            echo "#$open already moves these pins over $GITHUB_SHA"
+            exit 0
+          fi
+          git config user.name "$BOT_NAME"
+          git config user.email "$BOT_EMAIL"
+          git switch --create "$BRANCH"
+          git commit --quiet --message "$title" -- contracts/agent-clis.json
+          git push --force origin "$BRANCH"
+          if [[ -n "$open" ]]; then
+            gh pr edit "$open" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --base "$BASE" --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          fi
+          gh workflow run pr.yml --ref "$BRANCH"
