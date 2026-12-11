@@ -932,7 +932,9 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
       );
     case "foot":
       return context.working ? (
-        <div className="flex min-w-0 flex-col" data-desk-item="working">
+        // On the phone the line takes `--spacing-xs` above it, so it stands as far under the name as the desktop's under the
+        // words before it (8 px, operator 2026-12-11).
+        <div className={cn("flex min-w-0 flex-col", size === "phone" && "pt-xs")} data-desk-item="working">
           <WorkingLine phase={context.working.phase} since={context.working.since} place={context.working.place} line={context.working.line} owl={false} />
           {row.live ? <LiveToolLine line={row.live} /> : null}
         </div>

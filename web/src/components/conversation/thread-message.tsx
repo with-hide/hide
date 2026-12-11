@@ -87,8 +87,12 @@ const MESSAGE_GRID = "grid min-w-0 grid-cols-[var(--size-control)_1fr] gap-x-[ca
  */
 const PHONE_MESSAGE = "flex min-w-0 flex-col px-lg [--md-list-step:calc(var(--spacing-lg)+var(--spacing-xxs))]";
 
-/** The phone's head row (operator 2026-12-07): the desktop's face at its own size (`--size-control`) beside the name a text step up, centred on one line. */
-const PHONE_FACE = "flex shrink-0";
+/**
+ * The phone's head row (operator 2026-12-07, sizes 2026-12-11): the desktop's face a step larger (`--size-control-lg` in
+ * place of the `--size-control` every face is drawn at) beside the name in the phone's own size (`--text-mobile-message-name`),
+ * centred on one line.
+ */
+const PHONE_FACE = "flex shrink-0 [--size-control:var(--size-control-lg)]";
 
 /**
  * A message: `face` in the face column, then `name` and `at` over `children`. `grouped`, it joins the message before it:
@@ -111,7 +115,7 @@ export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed 
   lit?: boolean;
   onHover?: (on: boolean) => void;
   tools?: ReactNode;
-  /** `phone`: the face beside the name on the head row, the name a text step up, and no face column, the words from the screen's inset (`PHONE_MESSAGE`). */
+  /** `phone`: the face beside the name on the head row, both a step larger, and no face column, the words from the screen's inset (`PHONE_MESSAGE`). */
   size?: "phone";
   children: ReactNode;
 } & Record<`data-${string}`, string | undefined>) {
@@ -119,7 +123,7 @@ export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed 
   const head = grouped ? null : (
     <div className={cn("flex min-w-0 gap-sm", phone ? "items-center" : "items-baseline")} data-desk-message-head="true">
       {phone ? <span className={PHONE_FACE} data-message-face="head">{face}</span> : null}
-      <b className={cn("min-w-0 truncate font-semibold text-foreground", phone ? "text-title" : "text-body")}>{name}</b>
+      <b className={cn("min-w-0 truncate font-semibold text-foreground", phone ? "text-mobile-message-name" : "text-body")}>{name}</b>
       {at !== null ? <ThreadClock at={at} /> : null}
     </div>
   );
