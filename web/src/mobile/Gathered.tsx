@@ -299,14 +299,14 @@ function OtherOwnRows({ host, own, notices, computer }: { host: GatheredHost; ow
     case "desk_rests":
       return (
         <ul data-phone-gathered-bot-asks={own.rows.length}>
-          {own.rows.map(({ ask, bot, missions }) => <BotAskRow key={key(ask.id)} ask={ask} bot={bot} missions={missions} room={host.room} rest={own.kind === "desk_rests"} computer={computer} onOpen={() => openAddress(hostLink(host, botAskTag(ask.id)))} />)}
+          {own.rows.map(({ ask, bot, missions }) => <BotAskRow key={key(ask.id)} ask={ask} bot={bot} missions={missions} room={host.room} onMission={(mission) => openAddress(missionLink(host, mission))} rest={own.kind === "desk_rests"} computer={computer} onOpen={() => openAddress(hostLink(host, botAskTag(ask.id)))} />)}
         </ul>
       );
     case "desk_reads":
     case "desk_works":
       return (
         <ul {...{ [own.kind === "desk_works" ? "data-phone-gathered-bot-works" : "data-phone-gathered-bot-reads"]: own.rows.length }}>
-          {own.rows.map(({ row, bot }) => <BotReadRow key={key(row.number)} row={row} bot={bot} room={host.room} work={own.kind === "desk_works"} computer={computer} onOpen={() => openAddress(botLink(host, bot.id))} />)}
+          {own.rows.map(({ row, bot }) => <BotReadRow key={key(row.number)} row={row} bot={bot} room={host.room} onMission={(mission) => openAddress(missionLink(host, mission))} work={own.kind === "desk_works"} computer={computer} onOpen={() => openAddress(botLink(host, bot.id))} />)}
         </ul>
       );
     case "automation_asks":

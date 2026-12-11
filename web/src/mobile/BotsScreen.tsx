@@ -233,7 +233,7 @@ function threadLine(row: PhoneThreadRow, t: TFunction<"translation">): string | 
  * of its own here (B20), and the line wears the chip of each mission its thread stands for (mission-147). `computer` is the gathered
  * view's: the name of the computer the bot runs on, drawn under the line.
  */
-export function BotAskRow({ ask, bot, missions, rest = false, computer, room, onOpen }: { ask: PhoneBotAsk; bot: BotFaceOf; /** The missions its thread's row stands for (mission-147). */ missions?: readonly string[]; rest?: boolean; computer?: string; /** Another computer's, in the gathered view. */ room?: string; onOpen: () => void }) {
+export function BotAskRow({ ask, bot, missions, rest = false, computer, room, onMission, onOpen }: { ask: PhoneBotAsk; bot: BotFaceOf; /** The missions its thread's row stands for (mission-147). */ missions?: readonly string[]; rest?: boolean; computer?: string; /** Another computer's, in the gathered view, and how one of its missions opens there. */ room?: string; onMission?: (mission: string) => void; onOpen: () => void }) {
   const { t } = useInterfaceTranslation();
   const since = useElapsed(ask.since_unix_ms);
   return (
@@ -247,7 +247,7 @@ export function BotAskRow({ ask, bot, missions, rest = false, computer, room, on
           mark={<><StatusMark mark="turn" read={rest} /><BotFace bot={bot} size="mark" /></>}
           head={<>
             <span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{ask.title}</span>
-            <RowMissionChips ids={missions} room={room} />
+            <RowMissionChips ids={missions} room={room} onMission={onMission} />
             {since ? <span className="shrink-0 font-mono text-body text-muted-foreground">{since}</span> : null}
           </>}
           detail={<span className={cn("min-w-0 truncate", rest ? QUIET_LINE_TONE : "text-warning")} data-phone-bot-ask-line={ask.ask.kind}>{deskAskLine(ask, t)}</span>}
@@ -276,12 +276,11 @@ function useRowMissions(ids: readonly string[] | undefined, room: string | undef
 
 /**
  * The chips of the missions a thread's row stands for (mission-147), as a Conductor's row wore them, edged in the warning colour while
- * one waits on the operator: on the open computer each opens its mission's page; another computer's are marks, its row opening
- * that computer.
+ * one waits on the operator; each opens its mission's page, another computer's on that computer (`onMission`).
  */
-function RowMissionChips({ ids, room }: { ids: readonly string[] | undefined; room?: string }) {
+function RowMissionChips({ ids, room, onMission }: { ids: readonly string[] | undefined; room?: string; onMission?: (mission: string) => void }) {
   const missions = useRowMissions(ids, room);
-  return missions.map(({ mission, turn }) => <MissionRowChip key={mission.id} mission={mission} turn={turn} edge onOpen={room ? undefined : openMission} />);
+  return missions.map(({ mission, turn }) => <MissionRowChip key={mission.id} mission={mission} turn={turn} edge onOpen={onMission ?? openMission} />);
 }
 
 /**
@@ -293,7 +292,7 @@ function RowMissionChips({ ids, room }: { ids: readonly string[] | undefined; ro
  * stands for (`missions`, mission-147), whose sessions have no row of their own, as the desktop's row does; the thread's head
  * draws the chips that open them. `computer` is the gathered view's.
  */
-export function BotReadRow({ row, bot, work = false, computer, room, onOpen }: { row: PhoneThreadRow; bot: BotFaceOf; work?: boolean; computer?: string; /** Another computer's, in the gathered view. */ room?: string; onOpen: () => void }) {
+export function BotReadRow({ row, bot, work = false, computer, room, onMission, onOpen }: { row: PhoneThreadRow; bot: BotFaceOf; work?: boolean; computer?: string; /** Another computer's, in the gathered view, and how one of its missions opens there. */ room?: string; onMission?: (mission: string) => void; onOpen: () => void }) {
   const { t } = useInterfaceTranslation();
   const since = useElapsed(work ? row.moved_at_unix_ms ?? row.last_at_unix_ms : deskReadSince(row));
   const reply = work ? null : threadLine(row, t);
@@ -307,7 +306,7 @@ export function BotReadRow({ row, bot, work = false, computer, room, onOpen }: {
           mark={<><ThreadMark row={row} /><BotFace bot={bot} size="mark" /></>}
           head={<>
             <span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{title}</span>
-            <RowMissionChips ids={row.missions} room={room} />
+            <RowMissionChips ids={row.missions} room={room} onMission={onMission} />
             {since ? <span className="shrink-0 font-mono text-body text-muted-foreground">{since}</span> : null}
           </>}
           detail={reply ? <span className="min-w-0 truncate text-foreground" data-phone-bot-read-line="true">{reply}</span> : null}

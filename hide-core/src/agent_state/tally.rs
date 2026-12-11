@@ -958,9 +958,10 @@ pub mod phone {
         /// its children, which no group lists (`PhoneAgent::bot_mission`):
         /// sent beside the groups so a phone opens one from its thread's
         /// 내 차례 line or its mission's page and answers what it asks
-        /// (mission-147), within a quarter of the frame's room; past it none
-        /// goes, counted in `omitted`.
-        pub folded: Vec<&'a PhoneAgent>,
+        /// (mission-147), within a quarter of the frame's room (`fit_folded`):
+        /// past it the ones that ask stay first, children go before their
+        /// session, and what is left out is counted in `omitted`.
+        pub folded: Vec<PhoneAgent>,
     }
 
     impl Projection {
@@ -974,21 +975,58 @@ pub mod phone {
                 + wire_len(&self.color_theme)
                 + wire_len(&self.agent_copies);
             let room = LIST_BUDGET.saturating_sub(beside);
-            let mut folded: Vec<&PhoneAgent> = self
+            let roots: Vec<&PhoneAgent> = self
                 .off_list
                 .iter()
                 .filter(|agent| agent.bot_mission.is_some())
                 .collect();
-            let mut left_out = 0;
-            if wire_len(&folded) > room / 4 {
-                left_out = folded.len();
-                folded.clear();
-            }
+            let (folded, left_out) = fit_folded(&roots, room / 4);
             let mut wire = fit_groups(&self.groups, room.saturating_sub(wire_len(&folded)));
             wire.omitted += left_out;
             wire.folded = folded;
             wire
         }
+    }
+
+    /// The folded sessions that fit `room` bytes of JSON, and how many rows
+    /// were left out: all of them when they fit; past it a session that
+    /// asks the operator first, since its 내 차례 line opens it to be
+    /// answered, then the rest in their order, each whole while it fits and
+    /// else without its children, which its own page lists.
+    fn fit_folded(roots: &[&PhoneAgent], room: usize) -> (Vec<PhoneAgent>, usize) {
+        let mut all: Vec<PhoneAgent> = roots.iter().map(|agent| (*agent).clone()).collect();
+        if wire_len(&all) <= room {
+            return (all, 0);
+        }
+        let rows = |agent: &PhoneAgent| {
+            let mut seen = Vec::new();
+            agent.visit(&mut seen);
+            seen.len()
+        };
+        all.sort_by_key(|agent| !(agent.demand != "none" || agent.human_turn.is_some()));
+        let mut kept = Vec::new();
+        let mut used = 2;
+        let mut omitted = 0;
+        for agent in all {
+            let whole = wire_len(&agent) + 1;
+            if used + whole <= room {
+                used += whole;
+                kept.push(agent);
+                continue;
+            }
+            let mut alone = agent.clone();
+            alone.children.clear();
+            alone.more_children.clear();
+            let size = wire_len(&alone) + 1;
+            if used + size <= room {
+                used += size;
+                omitted += rows(&agent) - 1;
+                kept.push(alone);
+            } else {
+                omitted += rows(&agent);
+            }
+        }
+        (kept, omitted)
     }
 
     /// Keeps `groups` within `room` bytes of JSON. Every other group loses

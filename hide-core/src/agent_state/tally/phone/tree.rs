@@ -672,6 +672,41 @@ mod tests {
         assert_eq!(wire.omitted, 0);
     }
 
+    /// mission-147, review round 2 S1: past the quarter of the frame the
+    /// folded sessions may take, the one that asks stays, so its thread's
+    /// 내 차례 line still opens it to be answered, and what is left out is
+    /// counted; none fits whole, so it goes without its children.
+    #[test]
+    fn past_the_room_a_folded_session_that_asks_stays_on_the_wire() {
+        let big = "x".repeat(crate::agent_state::phone::LIST_BUDGET / 20);
+        let mut agents: Vec<Value> = (0..12)
+            .map(|at| {
+                agent(
+                    &format!("quiet-{at}"),
+                    "seen",
+                    5,
+                    json!({"unlisted": true, "bot_mission": 1, "identity_label": big.clone()}),
+                )
+            })
+            .collect();
+        agents.push(agent(
+            "asking",
+            "seen",
+            5,
+            json!({"unlisted": true, "bot_mission": 1, "demand": "approval"}),
+        ));
+        let mut rest = with_tasks(json!({"navigator": {"agents": agents}}));
+        rest["navigator"]["devices"][0]["agent_scope"]["tasks"]["cards"] = json!([]);
+        let projection = project(&rest, "local");
+        let wire = projection.wire();
+        assert!(
+            wire.folded.iter().any(|agent| agent.pane_id == "asking"),
+            "the one that asks stays"
+        );
+        assert!(wire.folded.len() < 13);
+        assert!(wire.omitted > 0, "what is left out is counted");
+    }
+
     /// A task's other row stands under its root, never on top: where the
     /// phone does not reach the root's machine, the desktop draws the task
     /// with no row of it and the phone leaves the row out too.
