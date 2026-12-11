@@ -26,7 +26,7 @@ import { cn } from "../lib/utils";
 import { missionListed } from "../notices";
 import { threadTabName } from "../threadTabs";
 import { useConversationFoot } from "../useConversationFoot";
-import { closeThreadLooks, goBack, openPrPage, openThreadLook, openThreadLooks } from "./connection";
+import { closeThreadLooks, goBack, openFoldedSession, openPrPage, openThreadLook, openThreadLooks } from "./connection";
 import { BotBoxComposer, botRefusalText, useBotBar } from "./BotBox";
 import { BotFace } from "./BotFace";
 import { deskPageOf } from "./botDesk";
@@ -98,14 +98,19 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   }, [connected, looksUp, thread, viewsKey]);
   // The tray over the box, the desktop room's own (`useThreadTray`): what the thread asks, the Views its sessions made not
   // looked at yet, opening full screen, and what its agent runs in the background; a session it started opens nothing here
-  // (B40), and a mission's question opens its mission page, which has no card over the phone's box.
+  // (B40) but a mission's session it started, whose own ask the thread's line is, opens to be answered (mission-147), and a
+  // mission's question opens its mission page, which has no card over the phone's box.
   const desk = useMemo(() => (page?.page ? deskPageOf(page.page, items) : null), [page?.page, items]);
   const trayHead = useMemo(() => (desk ? { item: desk.first.item, at_ms: desk.first.at_ms } : null), [desk]);
   const olderMore = page?.olderMore ?? page?.page?.more ?? false;
   const firstItem = items[0]?.id ?? null;
   const earlier = useCallback(() => { if (firstItem !== null) readThread(thread, firstItem); }, [thread, firstItem]);
   const work = useMemo(() => threadRunningWork(row, NO_SESSIONS), [row]);
-  const trayLines = useThreadTray({ question: page?.page?.question ?? null, folds: false, held: page?.page?.held_question ?? null, head: trayHead, items: desk?.items ?? NO_DESK_ITEMS, more: olderMore, earlier, work, onMission: openMission, onOpen: nothing, face: ROW_FACE });
+  const question = useMemo(() => {
+    const asked = page?.page?.question ?? null;
+    return asked && asked.pane_id && asked.ask.kind === "session" ? { ...asked, ask: { ...asked.ask, pane_id: asked.pane_id } } : asked;
+  }, [page?.page?.question]);
+  const trayLines = useThreadTray({ question, folds: false, held: page?.page?.held_question ?? null, head: trayHead, items: desk?.items ?? NO_DESK_ITEMS, more: olderMore, earlier, work, onSessionAsk: openFoldedSession, onMission: openMission, onOpen: nothing, face: ROW_FACE });
   const views = useMemo(() => {
     const outputs = made?.outputs ?? [];
     return outputTrayViews(lookOutputs(outputs), (output) => {

@@ -2923,6 +2923,13 @@ impl Runtime {
             .then_some(self.desk.stored.settings.enabled)
     }
 
+    /// Whether a row carries a Hide Bot thread's work or mission, which a
+    /// switch of Hide Bot or a thread leaving lays again: its sessions
+    /// (`bot_work`) or a session it handed off (`bot_handoffs`).
+    pub(super) fn desk_lays_bot_rows(&self) -> bool {
+        !self.hide_started.bot_work.is_empty() || !self.hide_started.bot_handoffs.is_empty()
+    }
+
     /// Turns Desk on or off, as Settings › Bots does.
     pub(super) fn set_desk_enabled(&mut self, enabled: bool) -> bool {
         self.desk_event(DeskEvent::SettingsSet(SettingsPayload {
@@ -2959,8 +2966,10 @@ impl Runtime {
         if enabled != before.enabled {
             self.compose_agent_commands();
             // A thread's sessions are its work only while Hide Bot runs:
-            // off, their questions are the operator's (PRD Hide Bot 2 D-35).
-            if !self.hide_started.bot_work.is_empty() {
+            // off, their questions are the operator's (PRD Hide Bot 2 D-35),
+            // and a mission it handed off is the operator's own row again
+            // (mission-147).
+            if self.desk_lays_bot_rows() {
                 self.refresh_agent_lineage();
             }
             if enabled {

@@ -142,10 +142,16 @@ fn a_thread_works_while_its_mission_runs_and_is_to_read_once_it_closes() {
     assert!(section.reads.is_empty());
 
     runtime.snapshot.missions.items[0].status = MissionStatus::Done;
+    runtime.snapshot.missions.items[0].closed_at_unix_ms = Some(4_000_000_000_000);
     runtime.desk_note_mission_ended("m-1");
     runtime.refresh_desk_jobs();
     let row = thread_row(&runtime, thread);
     assert_eq!(row.state, DeskThreadState::Done);
+    assert_eq!(
+        row.ended_at_unix_ms,
+        Some(4_000_000_000_000),
+        "its line to read stands by when the mission closed"
+    );
     assert!(row.unread, "its end is the thread's to read");
     assert_eq!(row.mark, RowMark::Done, "a finished mission reads green");
     assert_eq!(row.row_missions, ["m-1"], "it still wears the chip");
@@ -226,4 +232,35 @@ fn a_thread_s_row_time_follows_the_session_conducting_its_mission() {
     let row = thread_row(&runtime, thread);
     assert_eq!(row.last_at_unix_ms, own, "the thread itself did not move");
     assert_eq!(row.moved_at_unix_ms, own + 60_000);
+}
+
+/// mission-147, review round 1 S3: the thread's own agent stopped (its
+/// queue paused, or its process ended under it) leaves the mission it
+/// records running, so the thread stays at work in 작업 중, its row standing
+/// for the mission.
+#[test]
+fn a_stopped_thread_stays_at_work_while_its_mission_runs() {
+    use crate::model::DeskThreadState;
+    let root = tempfile::tempdir().unwrap();
+    let mut runtime = desk(root.path(), &["b0"]);
+    runtime.start_test_desk();
+    let thread = runtime.test_thread();
+    runtime.test_thread_mission(thread, "m-1");
+    runtime.snapshot.missions.items = vec![mission("m-1", "elsewhere", true, "agent-2")];
+    runtime.desk.threads.line_mut(thread).unwrap().paused = true;
+    runtime.refresh_desk_jobs();
+    runtime.compose_desk_threads();
+    assert_eq!(thread_row(&runtime, thread).state, DeskThreadState::Working);
+    assert_eq!(
+        runtime.snapshot.desk_threads.as_deref().unwrap().active,
+        [thread]
+    );
+    runtime.snapshot.missions.items[0].status = crate::missions::MissionStatus::Done;
+    runtime.refresh_desk_jobs();
+    runtime.compose_desk_threads();
+    assert_eq!(
+        thread_row(&runtime, thread).state,
+        DeskThreadState::Stopped,
+        "its own stop shows once the mission closed"
+    );
 }

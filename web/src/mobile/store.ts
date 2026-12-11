@@ -263,6 +263,11 @@ type PhoneState = {
   vapidKey: string | null;
   /** Null until the first list arrives; kept across a lost connection. */
   groups: AgentGroup[] | null;
+  /**
+   * The sessions of the missions Hide Bot's threads started, each with its children, which no group lists (the frame's
+   * `folded`, mission-147): opened from a thread's 내 차례 line or a mission's page, never drawn as rows.
+   */
+  folded: PhoneAgent[];
   /** The paired Mac and the devices it reaches, as the last list carried them. */
   devices: PhoneDevice[];
   /** The agents the last list left out to fit one relay message, shown as a line under the list. */
@@ -431,6 +436,7 @@ const initial: PhoneState = {
   notifications: "unasked",
   vapidKey: null,
   groups: null,
+  folded: [],
   devices: [],
   agentsOmitted: 0,
   gatheredNeedsYou: null,
@@ -569,6 +575,7 @@ export function applyFrame(frame: ServerFrame): void {
       setAgentCopies(frame.agent_copies);
       patch({
         groups: frame.groups,
+        folded: frame.folded ?? [],
         // A listed agent's turn tells only that an ask known by an earlier turn ended; a call's ask waits for its own detail.
         answers: listedAgents(frame.groups).reduce((answers, agent) => (agent.changed_at_unix_ms === null ? answers : withoutEnded(answers, agent, { turn: agent.changed_at_unix_ms })), state.answers),
         devices: frame.devices,
@@ -972,10 +979,16 @@ export function missionOf(missions: readonly PhoneMission[] | null, id: string |
 }
 
 /** The agent a detail shows, from the current list; null once it left the list. */
-export function agentOf(groups: AgentGroup[] | null, key: AgentKey | null): PhoneAgent | null {
+export function agentOf(groups: AgentGroup[] | null, key: AgentKey | null, folded: readonly PhoneAgent[] = []): PhoneAgent | null {
   if (!groups || !key) return null;
-  return listedAgents(groups).find((candidate) => sameKey(candidate, key)) ?? null;
+  return [...listedAgents(groups), ...foldedAgents(folded)].find((candidate) => sameKey(candidate, key)) ?? null;
 }
+
+/** The folded sessions (`folded`) with their children, as `listedAgents` walks a group's. */
+export function foldedAgents(folded: readonly PhoneAgent[]): PhoneAgent[] {
+  return listedAgents([{ group: "folded", count: folded.length, rows: folded.map((agent) => ({ kind: "agent" as const, ...agent })) } as unknown as AgentGroup]);
+}
+
 
 /** This computer's own lines, each kind in the group its notice list stands it in, with the words its frames carry (`ownRowsOf`). */
 export function useOwnRows(): KindRows[] {

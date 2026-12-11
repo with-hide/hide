@@ -389,10 +389,10 @@ it("stands each thread at work as its own row ahead of 작업 중's agent rows, 
 });
 
 // mission-147 (operator decision 2026-12-11): a thread that started a mission stands for it, whose sessions have no row of
-// their own; its row wears the chip of each mission the core says it stands for, `!` while the mission waits on the
-// operator, as a Conductor's row wore it, and a tap opens the thread, whose head opens the mission.
-it("wears the chip of each mission a thread at work stands for, marked while the mission waits on the operator", async () => {
-  const { q, serve, click, calls, unmount } = await connect();
+// their own; its row wears the chip of each mission the core says it stands for, `!` and the warning edge while the mission waits
+// on the operator, as a Conductor's row wore it. The chip opens the mission's page; the rest of the row opens the thread.
+it("wears the chip of each mission a thread at work stands for, edged while the mission waits on the operator, and the chip opens the mission", async () => {
+  const { q, serve, click, calls, store, unmount } = await connect();
   try {
     const asking: PhoneMission = { ...MADE_MISSION, id: "m8", title: "Ship 1.4", decision: "Which?" };
     await serve({ type: "missions", items: [MADE_MISSION, asking], failed: false });
@@ -405,9 +405,35 @@ it("wears the chip of each mission a thread at work stands for, marked while the
     // A mission the phone was not sent draws nothing, as a Conductor row's does not.
     expect(chips.map((chip) => chip.getAttribute("data-phone-row-mission"))).toEqual(["m8", "m7"]);
     expect(chips[0]!.textContent).toContain("!");
+    expect(chips[0]!.className).toContain("border-warning");
     expect(chips[1]!.textContent).not.toContain("!");
-    await click('[data-phone-bot-work="12"] button');
-    expect(calls().at(-1)).toMatchObject({ type: "bot_thread", call: { read: { thread: 12 } } });
+    expect(chips[1]!.className).not.toContain("border-warning");
+    const sent = calls().length;
+    await click('[data-phone-row-mission-open="m8"]');
+    expect(store.usePhone.getState()).toMatchObject({ tab: "missions", missionOpen: "m8" });
+    // The chip's press is its own: the thread is not read for it.
+    expect(calls()).toHaveLength(sent);
+  } finally {
+    await unmount();
+  }
+});
+
+// mission-147, review round 1 S1 and S4: the thread's 내 차례 line wears the same chips, and when what it asks is its mission's
+// Conductor's own prompt the line opens that session, which the computer sends beside its list (`folded`), so the phone answers it.
+it("wears the chips on a thread's 내 차례 line and opens the mission's session its line asks for", async () => {
+  const { q, serve, click, store, unmount } = await connect();
+  try {
+    const conductor: PhoneAgent = { device_id: "local", pane_id: "w1:p2", root_pane_id: "w1:p2", group: "seen", mark: "waiting", wait: null, descendants_working: 0, agent_kind: "claude", title: "conductor", place: null, device_label: null, changed_at_unix_ms: NOW - 5_000, line: null, status_code: "idle", demand: "approval", emphasized: false, holds_notification: false };
+    await serve({ type: "agents", groups: [], devices: [], interface_language: "en", color_theme: null, folded: [conductor] } as ServerFrame);
+    await serve({ type: "missions", items: [MADE_MISSION], failed: false });
+    const ask: PhoneBotAsk = { ...ASK, ask: { kind: "session", name: "conductor", line: "Allow git push?" }, pane_id: "w1:p2" };
+    await serve({ ...BOTS, asks: [ask], rows: [row(12, { missions: ["m7"] })] } as ServerFrame);
+    await serve({ type: "notices", items: [notice("bot_thread_asks", { kind: "bot", device: "local", bot: "deploy", thread: 12 }, "needs_you")], omitted: 0, needs_you: 1 });
+    await click('[data-phone-tab="agents"]');
+    const line = q(`[data-phone-bot-ask="${ask.id}"]`)!;
+    expect([...line.querySelectorAll("[data-phone-row-mission]")].map((chip) => chip.getAttribute("data-phone-row-mission"))).toEqual(["m7"]);
+    await click(`[data-phone-bot-ask="${ask.id}"] > button`);
+    expect(store.usePhone.getState().detail?.key).toEqual({ device_id: "local", pane_id: "w1:p2" });
   } finally {
     await unmount();
   }

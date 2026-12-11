@@ -43,7 +43,7 @@ import {
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
 import type { DeskOutputKind, QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { CLOSED_SHEET, agentOf, answerSentFor, applyFrame, automationOf, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
+import { CLOSED_SHEET, agentOf, foldedAgents, answerSentFor, applyFrame, automationOf, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
@@ -506,7 +506,7 @@ function openPending(): void {
 export function openNoticed(key: AgentKey): void {
   const own = ownTarget(key);
   if (!own) {
-    openDetail(key, agentOf(usePhone.getState().groups, key)?.mark === "look" ? "looks" : "conversation");
+    openDetail(key, agentOf(usePhone.getState().groups, key, usePhone.getState().folded)?.mark === "look" ? "looks" : "conversation");
     return;
   }
   if (usePhone.getState().detail) closeDetail();
@@ -525,6 +525,18 @@ function reopenDetail(): void {
 }
 
 /** Opens an agent's detail; a `look` row of the list opens it on 볼 것 (B11), any other row on the conversation. */
+/**
+ * Opens the session of a mission a Hide Bot thread started that a thread's line asks for (`pane_id` on the ask, mission-147),
+ * where the phone answers it; false when the open computer sent no such session, which the caller opens the thread for.
+ */
+export function openFoldedSession(pane: string | undefined): boolean {
+  if (!pane) return false;
+  const found = foldedAgents(usePhone.getState().folded).find((agent) => agent.pane_id === pane);
+  if (!found) return false;
+  openDetail({ device_id: found.device_id, pane_id: found.pane_id });
+  return true;
+}
+
 export function openDetail(key: AgentKey, tab: DetailTab = "conversation"): void {
   const state = usePhone.getState();
   if (!state.groups) {

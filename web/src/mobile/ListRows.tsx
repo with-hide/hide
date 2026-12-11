@@ -5,11 +5,12 @@
 // draws it and keeps only which parents and folds this phone opened.
 
 import { pullLabel } from "../codeHost";
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { useContext, useMemo, useState, type ReactNode } from "react";
 import { ChevronDownIcon } from "lucide-react";
 import { CLOSED_DIM, PR_LOOK, prCountsSummary, prMarkParts } from "../prMark";
 import { cn } from "../lib/utils";
 import { agentLinks, type AgentLinks } from "./missionModel";
+import { OtherRowMissions } from "./rowMissions";
 import type { PhoneMission } from "./protocol";
 import { useElapsed } from "../components/elapsed";
 import { StatusMark } from "../components/status-mark";
@@ -213,12 +214,6 @@ function useRowLinks(agent: PhoneAgent): AgentLinks {
   return useMemo(() => conductorLinks(agent, missions, prs, notices), [agent, missions, prs, notices]);
 }
 
-/**
- * Each other computer's missions and notice list by its room, from its own frames (`Presence.frames`, `Presence.notices`), which the
- * gathered view gives its rows: a row's pane ids are its computer's, so it takes its mission chips, and whether one waits on the
- * operator, from that computer's only.
- */
-export const OtherRowMissions = createContext<Readonly<Record<string, { missions: readonly PhoneMission[]; notices: Parameters<typeof agentLinks>[3] }>>>({});
 
 /**
  * The desktop row's marks after the title (`sidebar-agent-row.tsx`): the pull requests, one as its state's mark and `#number`,

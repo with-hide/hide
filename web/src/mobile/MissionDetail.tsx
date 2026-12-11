@@ -42,7 +42,7 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
   const open = missionOpen(mission);
   const { done, total } = progress(mission);
   const stateWord = open ? (mission.conductor.present ? t("mobile.mission.conductor") : t("mission.noConductor")) : t(STATE_PILL[mission.status]);
-  const conductorRow = usePhone((s) => agentOf(s.groups, mission.conductor.agent));
+  const conductorRow = usePhone((s) => agentOf(s.groups, mission.conductor.agent, s.folded));
   const conductor = conductorRow ? mission.conductor.agent : null;
   const asking = open && mission.decision !== null;
   // A finished mission whose steps stayed on the Mac has no progress to count.

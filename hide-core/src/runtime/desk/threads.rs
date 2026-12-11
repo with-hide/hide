@@ -123,6 +123,12 @@ pub(super) struct Threads {
     /// pass read them, so a mission that starts or stops asking composes
     /// the threads again; in memory only.
     mission_calls: Vec<(u64, String, u64)>,
+    /// Who conducts each mission the threads record, by thread and
+    /// registration, while Hide Bot is on (`Runtime::bot_mission_work`), as
+    /// the rows were last laid by: a thread recording a mission, a session
+    /// taking one over, or Hide Bot switched lays them again (mission-147);
+    /// in memory only.
+    mission_conductors: Vec<(u64, String)>,
     /// How full each thread's session context is, as its agent last told
     /// it; in memory only, so after a restart a thread shows none until its
     /// agent tells it again.
@@ -232,6 +238,7 @@ impl Default for Threads {
             made: BTreeMap::new(),
             child_work: BTreeMap::new(),
             mission_calls: Vec::new(),
+            mission_conductors: Vec::new(),
             context: HashMap::new(),
             choice: HashMap::new(),
             over_cap: false,
@@ -1086,8 +1093,8 @@ pub(super) fn thread_mark(
 }
 
 /// A thread's state (D-11), first that holds: asking, thinking, waiting,
-/// stopped, working (a session it started, or a mission it records, at
-/// work), done. It asks while it puts up a 내 차례 line, read
+/// working for a mission it records that plans or runs, stopped, working
+/// (a session it started at work), done. It asks while it puts up a 내 차례 line, read
 /// from that line's own pick (`Facts::asks`) and from nothing else, so the
 /// dot never asks what the thread does not show (with-hide/hide#3838); a
 /// seat still opening waits: its agent thinks once it took the message.
@@ -1098,9 +1105,13 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
         DeskThreadState::Thinking
     } else if facts.loading || line.line_since_ms.is_some() || line.can_go() || facts.owes {
         DeskThreadState::Waiting
+    } else if facts.mission_running {
+        // Its row stands for the mission on the lists (mission-147), which
+        // runs on whatever stopped the thread's own agent.
+        DeskThreadState::Working
     } else if line.stopped.is_some() || line.paused {
         DeskThreadState::Stopped
-    } else if facts.spawned_working || facts.mission_running {
+    } else if facts.spawned_working {
         DeskThreadState::Working
     } else {
         DeskThreadState::Done
@@ -1115,6 +1126,14 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
 fn reads_as_finished(row: &DeskThreadRow, ask: Option<&(DeskThreadAsk, Option<u64>)>) -> bool {
     use crate::agent_state::RowMark;
     ask.is_none() && matches!(row.mark, RowMark::Done | RowMark::Unread)
+}
+
+/// When thread `row`'s line to read stands by: its last reply, or the end of
+/// a mission it has to read when that is later (mission-147).
+fn read_since(row: &DeskThreadRow) -> u64 {
+    row.last_reply_at_unix_ms
+        .unwrap_or(row.last_at_unix_ms)
+        .max(row.ended_at_unix_ms.unwrap_or_default())
 }
 
 /// The one place threads are counted (operator decision 2026-12-10, thread
@@ -1783,6 +1802,18 @@ impl Runtime {
             moved_at_unix_ms: line
                 .last_at_ms
                 .max(facts.mission_moved_ms.unwrap_or_default()),
+            ended_at_unix_ms: line
+                .ended_missions
+                .iter()
+                .filter_map(|id| {
+                    self.snapshot
+                        .missions
+                        .items
+                        .iter()
+                        .find(|mission| mission.id == *id)?
+                        .closed_at_unix_ms
+                })
+                .max(),
             last_reply_at_unix_ms: line.last_reply_at_ms,
             agent: line.agent,
             title: shown_title(line, self.agent_summary()),
@@ -1894,10 +1925,7 @@ impl Runtime {
             // work, an asking thread's state being none of the working ones.
             if reads_as_finished(&row, ask.as_ref()) {
                 if calls {
-                    reads.push((
-                        row.last_reply_at_unix_ms.unwrap_or(row.last_at_unix_ms),
-                        row.number,
-                    ));
+                    reads.push((read_since(&row), row.number));
                 }
             } else if matches!(
                 row.state,
@@ -2204,8 +2232,16 @@ impl Runtime {
             .desk_session_call(line, facts)
             .filter(|call| call.now || !own)
         {
+            let mission_pane = match &call.of {
+                super::parent::SessionCallOf::Ask(asked) if asked.mission => {
+                    Some(asked.pane_id.clone())
+                }
+                _ => None,
+            };
             let kind = self.desk_session_call_kind(call.of);
-            let ask = self.desk_thread_ask_line(line, facts, call.since_ms, call.since_ms, kind);
+            let mut ask =
+                self.desk_thread_ask_line(line, facts, call.since_ms, call.since_ms, kind);
+            ask.mission_pane = mission_pane;
             return Some((ask, None));
         }
         question
@@ -2326,11 +2362,39 @@ impl Runtime {
                     .map(move |(since, id)| (line.number, id.to_owned(), since))
             })
             .collect();
-        if calls == self.desk.threads.mission_calls {
+        if calls != self.desk.threads.mission_calls {
+            self.desk.threads.mission_calls = calls;
+            self.compose_desk_threads();
+        }
+        self.desk_lay_mission_conductors();
+    }
+
+    /// Lays the rows again once who conducts the missions the threads
+    /// record moved (a thread recorded one, a session took one over, Hide
+    /// Bot was switched): those sessions fold into their thread's row, or
+    /// come back as the operator's own, at once rather than at the rows'
+    /// next move (mission-147, `bot_mission_work`).
+    fn desk_lay_mission_conductors(&mut self) {
+        let book = &self.missions.book;
+        let conductors: Vec<(u64, String)> = if self.desk.stored.settings.enabled {
+            self.desk
+                .threads
+                .lines()
+                .flat_map(|line| {
+                    line.missions.iter().filter_map(move |id| {
+                        let mission = book.get(id)?;
+                        Some((line.number, mission.conductor.agent_id.clone()?))
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if conductors == self.desk.threads.mission_conductors {
             return;
         }
-        self.desk.threads.mission_calls = calls;
-        self.compose_desk_threads();
+        self.desk.threads.mission_conductors = conductors;
+        self.refresh_agent_lineage();
     }
 
     /// The question thread `line` holds for the operator, read or not, and
@@ -2407,6 +2471,7 @@ impl Runtime {
                 .into_iter()
                 .map(|(_, id)| id.to_owned())
                 .collect(),
+            mission_pane: None,
         }
     }
 

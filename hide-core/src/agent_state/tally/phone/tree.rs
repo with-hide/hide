@@ -661,6 +661,15 @@ mod tests {
         assert_eq!(ids(&projection.off_list), ["conductor"]);
         let row = projection.agents().next().expect("the Conductor is found");
         assert!(projection.find(&row.key()).is_some());
+        // It rides beside the list, so the phone opens it to answer it.
+        let wire = projection.wire();
+        let folded: Vec<&str> = wire
+            .folded
+            .iter()
+            .map(|agent| agent.pane_id.as_str())
+            .collect();
+        assert_eq!(folded, ["conductor"]);
+        assert_eq!(wire.omitted, 0);
     }
 
     /// A task's other row stands under its root, never on top: where the

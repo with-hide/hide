@@ -57,7 +57,7 @@ export function MissionSteps({ mission }: { mission: PhoneMission }) {
 function StepRow({ mission, node }: { mission: PhoneMission; node: PhoneMissionNode }) {
   const { t } = useInterfaceTranslation();
   const { look, pace, turn: owed, mergeDue, stopped, asleep, why: reason, gate, word: lookWord, working } = stepState(mission, node, t);
-  const agent = usePhone((s) => (node.agent ? agentOf(s.groups, node.agent) : null));
+  const agent = usePhone((s) => (node.agent ? agentOf(s.groups, node.agent, s.folded) : null));
   // How long its worker has worked counts only while it works: a stopped or sleeping step's start says nothing of now.
   const elapsed = useElapsed(working ? node.worked_at_unix_ms : null);
   const line = useMemo(() => phoneLineNode(node, mission.nodes), [node, mission.nodes]);

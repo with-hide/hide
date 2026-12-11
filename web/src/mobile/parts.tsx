@@ -38,23 +38,31 @@ export function AgentStatusMark({ agent }: { agent: PhoneAgent }) {
 }
 
 /**
+ * A mission's chip on a list row, line one before the time as on the desktop: `!` for the operator's turn and `k/n`, in its
+ * state's colour, edged in the warning colour while the operator's turn waits on a Hide Bot thread's row (`edge`), as the
+ * desktop's chip is. With `onOpen` it is its own press over the row, in a touch target, opening the mission (a thread's row,
+ * which stands for the mission, mission-147); without, the row is the press, as a Conductor's row is.
+ */
+export function MissionRowChip({ mission, turn, edge = false, onOpen }: { mission: PhoneMission; turn: boolean; edge?: boolean; onOpen?: (mission: string) => void }) {
+  const { t } = useInterfaceTranslation();
+  const chip = (
+    <PhoneChip aria-hidden="true" raised={edge && turn} className={cn("shrink-0 font-mono", TONE_TEXT[missionToneOf(mission.status, turn, missionStalled(mission))])} data-phone-row-mission={mission.id} data-phone-row-mission-turn={turn ? "true" : undefined}>
+      <MissionChipFace turn={turn} delay={false} status={mission.status} counts={chipWords(mission).counts} icon="size-(--size-icon)" />
+    </PhoneChip>
+  );
+  if (!onOpen) return chip;
+  return (
+    <Button variant="ghost" className="pointer-events-auto relative -my-sm h-auto min-h-(--size-touch-target) shrink-0 px-none py-none font-normal hover:bg-transparent" aria-label={`${t("mission.chip.open")} · ${mission.title}`} data-phone-row-mission-open={mission.id} onClick={(event) => { event.stopPropagation(); onOpen(mission.id); }}>
+      {chip}
+    </Button>
+  );
+}
+
+/**
  * The phone's one chip, in the desktop chip's shape (a small-cornered fill): the children chip, a mission's and a pull request's
  * on the list and the detail all wear it, each with the face the desktop draws inside (`TreeChipFace`, `MissionChipFace`, the PR
  * mark). Its border shows only when a child asks the operator (`raised`); the caller makes it a press.
  */
-/**
- * A mission's chip on a list row, line one before the time as on the desktop: `!` for the operator's turn and `k/n`, in its
- * state's colour. The row is the press; the page it opens draws the chip that opens the mission (a Conductor's detail, a
- * Hide Bot thread's head).
- */
-export function MissionRowChip({ mission, turn }: { mission: PhoneMission; turn: boolean }) {
-  return (
-    <PhoneChip aria-hidden="true" className={cn("shrink-0 font-mono", TONE_TEXT[missionToneOf(mission.status, turn, missionStalled(mission))])} data-phone-row-mission={mission.id}>
-      <MissionChipFace turn={turn} delay={false} status={mission.status} counts={chipWords(mission).counts} icon="size-(--size-icon)" />
-    </PhoneChip>
-  );
-}
-
 export function PhoneChip({ raised = false, className, children, ...data }: { raised?: boolean; className?: string; children: ReactNode } & Record<`data-${string}`, string | undefined>) {
   return (
     <span className={cn("flex min-w-0 shrink-0 items-center gap-xxs rounded-xs border bg-secondary px-xs py-xxs text-body font-normal", raised ? "border-warning/60" : "border-transparent", className)} {...data}>

@@ -479,6 +479,13 @@ pub mod phone {
         /// reads nothing new.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub bot_conductor: Option<crate::model::BotConductorSnapshot>,
+        /// The Hide Bot thread whose mission this session works in
+        /// (`SidebarAgentSnapshot::bot_mission`, mission-147): the row stands
+        /// on no list, its thread's row standing for it, and rides beside
+        /// the list (`WireGroups::folded`) so the phone still opens it and
+        /// answers what it asks. Absent on every other row.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bot_mission: Option<u64>,
         /// The row's mark (`RowMark`): `turn`, `going`, `waiting`, `done`, `unread`, `quiet` or `asleep`.
         pub mark: String,
         /// What an in-progress row waits on (`AgentWait`), which its line
@@ -947,6 +954,13 @@ pub mod phone {
     pub struct WireGroups<'a> {
         pub groups: Cow<'a, [Group]>,
         pub omitted: usize,
+        /// The sessions of the missions Hide Bot's threads started, each with
+        /// its children, which no group lists (`PhoneAgent::bot_mission`):
+        /// sent beside the groups so a phone opens one from its thread's
+        /// 내 차례 line or its mission's page and answers what it asks
+        /// (mission-147), within a quarter of the frame's room; past it none
+        /// goes, counted in `omitted`.
+        pub folded: Vec<&'a PhoneAgent>,
     }
 
     impl Projection {
@@ -959,7 +973,21 @@ pub mod phone {
                 + wire_len(&self.interface_language)
                 + wire_len(&self.color_theme)
                 + wire_len(&self.agent_copies);
-            fit_groups(&self.groups, LIST_BUDGET.saturating_sub(beside))
+            let room = LIST_BUDGET.saturating_sub(beside);
+            let mut folded: Vec<&PhoneAgent> = self
+                .off_list
+                .iter()
+                .filter(|agent| agent.bot_mission.is_some())
+                .collect();
+            let mut left_out = 0;
+            if wire_len(&folded) > room / 4 {
+                left_out = folded.len();
+                folded.clear();
+            }
+            let mut wire = fit_groups(&self.groups, room.saturating_sub(wire_len(&folded)));
+            wire.omitted += left_out;
+            wire.folded = folded;
+            wire
         }
     }
 
@@ -975,6 +1003,7 @@ pub mod phone {
             return WireGroups {
                 groups: Cow::Borrowed(groups),
                 omitted: 0,
+                folded: Vec::new(),
             };
         }
         let mut groups = groups.to_vec();
@@ -993,6 +1022,7 @@ pub mod phone {
         WireGroups {
             groups: Cow::Owned(groups),
             omitted,
+            folded: Vec::new(),
         }
     }
 
@@ -1287,6 +1317,7 @@ pub mod phone {
                         thread: conductor.get("thread")?.as_u64()?,
                     })
                 }),
+                bot_mission: agent.get("bot_mission").and_then(Value::as_u64),
                 mark: str_of(agent, "mark").to_owned(),
                 wait: agent.get("wait").and_then(Value::as_str).map(str::to_owned),
                 descendants_working: agent

@@ -103,9 +103,10 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const [text, setText] = useState("");
   const detail = usePhone((s) => s.detail);
   const groups = usePhone((s) => s.groups);
+  const folded = usePhone((s) => s.folded);
   const connected = usePhone((s) => s.connected);
   const unreachable = usePhone((s) => s.unreachable);
-  const agent = agentOf(groups, detail?.key ?? null);
+  const agent = agentOf(groups, detail?.key ?? null, folded);
   const rows = detail?.rows ?? null;
   const conversation = detail?.conversation ?? null;
   // The shell under a sleeping agent is not who the operator was talking to: its state stands in the terminal's place, nothing can

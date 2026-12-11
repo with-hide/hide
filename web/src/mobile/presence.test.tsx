@@ -112,6 +112,28 @@ it("gives another computer's row the chip of the mission it conducts there, from
   expect(gathered().querySelector('[data-session-row-head] [data-phone-row-mission="m-run"]')).not.toBeNull();
 });
 
+// mission-147, review round 1 S5: another computer's thread row in 모두 wears the chips of the missions it stands for from that
+// computer's own missions frame, never the open computer's mission of the same id, and as marks: its row opens that computer.
+it("gives another computer's thread row the chips of its missions from that computer's frames, never the open computer's", async () => {
+  const deploy: PhoneBot = { id: "deploy", name: "배포 점검", default: false, look: { animal: "fox", color: "teal" }, agent: "claude", model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 1 }, more: false };
+  const thread = { number: 12, bot: "deploy", at_unix_ms: 1_000, last_at_unix_ms: 1_000, last_reply_at_unix_ms: 1_000, agent: "claude", title: "다중 레포 PRD", files: 0, replies: 1, sessions: 1, state: "working", wait: null, unread: false, mark: "waiting", mark_read: false, blocked: null, rev: 1, line: null, missions: ["mission-1"] };
+  // The open computer has a mission of the same id, which is not this row's.
+  await act(async () => patch({ missions: [mission("mission-1", { title: "Mac's own" })] }));
+  await act(async () => root.render(<Gathered hosts={[MAC, MINI]} activeRoom={MAC.room} watch={watchHost} />));
+  const send = async (frame: unknown) => act(async () => sockets[0]!.onmessage!({ data: JSON.stringify(frame) }));
+  await send({ type: "hello" });
+  await send({ type: "bots", bots: [deploy], rows: [thread], asks: [] });
+  await send({ type: "notices", items: [notice("bot_thread_working", { kind: "bot", device: "local", bot: "deploy", thread: 12 }, "working")], omitted: 0, needs_you: 0 });
+  await send({ type: "agents", groups: [], devices: [] });
+  const row = () => container.querySelector<HTMLElement>('[data-phone-gathered-bot-works] [data-phone-bot-work="12"]')!;
+  expect(row()).not.toBeNull();
+  expect(row().querySelector("[data-phone-row-mission]")).toBeNull();
+  await send({ type: "missions", failed: false, items: [mission("mission-1", { title: "Mini's mission", nodes: [] })] });
+  const chip = row().querySelector('[data-phone-row-mission="mission-1"]');
+  expect(chip).not.toBeNull();
+  expect(row().querySelector("[data-phone-row-mission-open]")).toBeNull();
+});
+
 // PRD Hide Bot 2 B37: a Hide Bot thread's question is one line of 내 차례 wherever it waits. In 모두, this computer's and another
 // computer's stand with their computer's mark and are counted, and another computer's opens that computer at its card.
 it("gathers this computer's and another computer's Hide Bot questions, and opens another computer's at its card there", async () => {

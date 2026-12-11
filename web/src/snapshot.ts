@@ -4210,6 +4210,8 @@ export type DeskThreadRow = {
   row_missions?: string[];
   /** When it last moved, or a session of a mission it stands for did (mission-147): the time its row at work shows; absent from an older core, which says `last_at_unix_ms`. */
   moved_at_unix_ms?: number;
+  /** When the newest mission whose end it has to read closed (mission-147), which its line to read stands by when later than its reply; absent while none. */
+  ended_at_unix_ms?: number;
   /**
    * What its missions and the sessions it started do now while any works or waits on the operator (`DeskThreadChildWork`,
    * operator decision 2026-12-10): the lines under its reply bar, whatever its bot does; absent while none does and from
@@ -4239,6 +4241,8 @@ export type DeskThreadChildSession = { job: string; pane_id: string | null; titl
 export type DeskThreadAsk = {
   /** `desk:<thread>:<item>`, the item being the waiting card's or the reply read as a question (`deskAskItem`). */
   id: string;
+  /** The pane of the mission's session it asks for (mission-147): the bot never answers it, so the box answers nothing there; absent otherwise. */
+  mission_pane?: string;
   thread: number;
   /** The bot whose thread asks, whose face its line wears (PRD Hide Bot 2 B18). */
   bot?: string;
@@ -4252,7 +4256,7 @@ export type DeskThreadAsk = {
    * step is one only a person takes (B17, B19, B45); `mission` a mission a session it started conducts asks, which calls as this line
    * alone (with-hide/hide issue 3802), `line` its decision's words, absent for a gate, a merge or a raise.
    */
-  ask: { kind: "approval"; card: DeskCardKind } | { kind: "question"; line: string } | { kind: "bot"; line: string } | { kind: "session"; name: string; pane_id: string; line: string; /** What stopped it on a screen only a person ends (`screen`), the session row's own subject, worded in place of `line`, then empty; absent otherwise and from an older core. */ subject?: AskSubject | null } | { kind: "mission"; mission: string; title: string; line?: string };
+  ask: { kind: "approval"; card: DeskCardKind } | { kind: "question"; line: string } | { kind: "bot"; line: string } | { kind: "session"; name: string; pane_id: string; line: string; /** What stopped it on a screen only a person ends (`screen`), the session row's own subject, worded in place of `line`, then empty; absent otherwise and from an older core. */ subject?: AskSubject | null; /** What it waits on (an approval, a question, a block), worded after the name while `line` says nothing (mission-147); absent for a letter and from an older core. */ asks?: DeskAskKind | null } | { kind: "mission"; mission: string; title: string; line?: string };
   /** Every mission the thread records that asks now, first asked first; each calls as this line, not its own (with-hide/hide issue 3802). */
   missions?: string[];
 };

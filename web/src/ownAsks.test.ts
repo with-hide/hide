@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "./i18n/instance";
-import { deskAskLine, listedWorks, standOwnAsks, type OwnAsk } from "./ownAsks";
+import { deskAskLine, deskReadSince, listedWorks, standOwnAsks, type OwnAsk } from "./ownAsks";
 import { notice } from "../test/notices";
 import type { DeskThreadRow, DeskThreadsSection } from "./snapshot";
 
@@ -71,5 +71,22 @@ describe("a thread at work in 작업 중", () => {
   it("stands since its mission last moved, else since it did", () => {
     expect(at(row({ moved_at_unix_ms: 900 }))).toBe(900);
     expect(at(row({}))).toBe(100);
+  });
+});
+
+// mission-147, verify round 1: a session's prompt that left no words (a native approval) is said by what it waits on.
+describe("a session's 내 차례 line with no words", () => {
+  it("names what it waits on after the session", () => {
+    const t = ((key: string) => key) as never;
+    expect(deskAskLine({ ask: { kind: "session", name: "conductor", line: "", asks: "approval" } }, t)).toBe("conductor · desk.list.child.hold.approval");
+    expect(deskAskLine({ ask: { kind: "session", name: "conductor", line: "Allow git push?", asks: "approval" } }, t)).toBe("conductor · Allow git push?");
+  });
+});
+
+// mission-147: a thread to read for a mission's end stands by when the mission closed, not by an older reply.
+describe("a thread to read", () => {
+  it("stands by its reply, or its mission's end when later", () => {
+    expect(deskReadSince({ last_reply_at_unix_ms: 200, last_at_unix_ms: 300 })).toBe(200);
+    expect(deskReadSince({ last_reply_at_unix_ms: 200, last_at_unix_ms: 300, ended_at_unix_ms: 900 })).toBe(900);
   });
 });

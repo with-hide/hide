@@ -114,17 +114,19 @@ export function botTilesOf(bots: readonly PhoneBot[]): BotTileOf[] {
 }
 
 /** A Hide Bot thread's question on a computer, with the bot that asks, as its own list draws it (`BotAskRow`). */
-export type GatheredBotAsk = { ask: PhoneBotAsk; bot: BotFaceOf };
+/** `missions`: those its thread's row stands for (`PhoneThreadRow.missions`, mission-147), which its line wears as chips. */
+export type GatheredBotAsk = { ask: PhoneBotAsk; bot: BotFaceOf; missions?: readonly string[] };
 
 /**
  * The questions of the threads `threads` names, in its order, each with its bot, from the `bots` frame's lines (`asks`, or `resting` for
  * the ones the operator read); one whose words or bot the frame does not carry is not kept.
  */
-export function botAsksOf(bots: readonly PhoneBot[], lines: readonly PhoneBotAsk[], threads: readonly number[]): GatheredBotAsk[] {
+export function botAsksOf(bots: readonly PhoneBot[], lines: readonly PhoneBotAsk[], threads: readonly number[], rows: readonly PhoneThreadRow[] = []): GatheredBotAsk[] {
   return threads.flatMap((thread) => {
     const ask = lines.find((one) => one.thread === thread);
     const bot = ask && bots.find((one) => one.id === ask.bot);
-    return ask && bot ? [{ ask, bot: botFaceOf(bot) }] : [];
+    const missions = rows.find((one) => one.number === thread)?.missions;
+    return ask && bot ? [{ ask, bot: botFaceOf(bot), ...(missions ? { missions } : {}) }] : [];
   });
 }
 
@@ -172,9 +174,9 @@ export function ownRowsOf(notices: PhoneNotices | null, frames: OwnFrames): Kind
     const ids = listedIds(list.items);
     switch (kind) {
       case "desk_asks":
-        return { kind, group, rows: bots ? botAsksOf(bots.bots, bots.asks ?? [], threads) : [] };
+        return { kind, group, rows: bots ? botAsksOf(bots.bots, bots.asks ?? [], threads, bots.rows) : [] };
       case "desk_rests":
-        return { kind, group, rows: bots ? botAsksOf(bots.bots, bots.resting ?? [], threads) : [] };
+        return { kind, group, rows: bots ? botAsksOf(bots.bots, bots.resting ?? [], threads, bots.rows) : [] };
       case "desk_reads":
       case "desk_works":
         return { kind, group, rows: bots ? botReadsOf(bots.bots, bots.rows, threads) : [] };
@@ -197,7 +199,7 @@ function ownRowTimes(own: KindRows): number[] {
     case "desk_reads":
       return own.rows.map(({ row }) => deskReadSince(row));
     case "desk_works":
-      return own.rows.map(({ row }) => row.last_at_unix_ms);
+      return own.rows.map(({ row }) => row.moved_at_unix_ms ?? row.last_at_unix_ms);
     case "automation_asks":
       return own.rows.map((ask) => ask.since_unix_ms);
     case "automation_looks":

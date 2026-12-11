@@ -1411,7 +1411,7 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
               face={face}
               inputRef={box}
               label={t("desk.panel.replyLabel", { number: thread })}
-              placeholder={question?.ask.kind === "session" ? t("desk.panel.replyAsk") : t("desk.panel.reply")}
+              placeholder={question?.ask.kind === "session" && !question.mission_pane ? t("desk.panel.replyAsk") : t("desk.panel.reply")}
               tray={tray}
               kept={reply.kept}
               sent={sentWords}

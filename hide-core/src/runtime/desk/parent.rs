@@ -115,7 +115,7 @@ pub(super) struct SessionAsk {
     /// question or block, or a new raise, is another key a turn reads once.
     key: (String, u64),
     agent_id: String,
-    pane_id: String,
+    pub(super) pane_id: String,
     name: String,
     /// The operator's alone, which never wakes the thread: a sign-in or a
     /// permission step (B17), or anything a mission's root the thread
@@ -134,6 +134,12 @@ pub(super) struct SessionAsk {
     /// rest, it follows the operator's read of the thread as the thread's
     /// own Hide AI question does, where the others stay until answered.
     read_by_ai: bool,
+    /// Asked by a root of a mission the thread started, or raised to it
+    /// (mission-147): the operator's at once, and a phone opens its pane.
+    pub(super) mission: bool,
+    /// What it waits on, as the asking session's card says it
+    /// (`jobs::row_ask_kind`), which a window words while `line` is empty.
+    asks: crate::model::DeskAskKind,
 }
 
 #[derive(Default)]
@@ -238,22 +244,50 @@ impl Runtime {
     /// everything it delegated, and a session under a thread that went on to
     /// conduct a mission and everything below it, which `bot_work_kept`
     /// leaves to the operator (D-39). The thread's row stands for them on
-    /// the operator's lists, while the thread never answers them. None while
-    /// Hide Bot is off (D-35) or of a thread that left, whose missions are
-    /// the operator's own rows again.
-    pub(in crate::runtime) fn bot_mission_work(&self) -> Vec<&BotWork> {
+    /// the operator's lists, while the thread never answers them; and
+    /// whoever conducts a mission a thread records now, with everything
+    /// under it, so a session that took the mission over and the workers
+    /// moved under it fold too (`coordination::started::mission_work`). None
+    /// while Hide Bot is off (D-35) or of a thread that left, whose missions
+    /// are the operator's own rows again.
+    pub(in crate::runtime) fn bot_mission_work(&self) -> Vec<BotWork> {
         if !self.desk.stored.settings.enabled {
             return Vec::new();
         }
         let kept = self.bot_work_kept();
         let started = &self.hide_started;
-        started
+        let mut work: Vec<BotWork> = started
             .bot_work
             .iter()
             .chain(&started.bot_handoffs)
             .filter(|work| self.desk.threads.line(work.thread).is_some())
             .filter(|work| !kept.iter().any(|held| std::ptr::eq(*held, *work)))
-            .collect()
+            .cloned()
+            .collect();
+        let conductors: HashMap<String, u64> = self
+            .desk
+            .threads
+            .lines()
+            .flat_map(|line| {
+                line.missions.iter().filter_map(move |id| {
+                    let mission = self.missions.book.get(id)?;
+                    Some((mission.conductor.agent_id.clone()?, line.number))
+                })
+            })
+            .collect();
+        if conductors.is_empty() {
+            return work;
+        }
+        let Ok(ledger) = self.delivery_state() else {
+            return work;
+        };
+        for found in crate::coordination::started::mission_work(&ledger, &conductors) {
+            let known = |one: &BotWork| one.agent_id == found.agent_id;
+            if !work.iter().any(known) && !kept.iter().any(|held| known(held)) {
+                work.push(found);
+            }
+        }
+        work
     }
 
     /// Whether thread `thread` is there to hear of a session it started that
@@ -779,6 +813,8 @@ impl Runtime {
                 subject,
                 since_ms,
                 read_by_ai: human.is_none() && !mission && read_by_ai(row),
+                mission,
+                asks: super::jobs::row_ask_kind(row),
             });
         }
         for raised in &row.raised {
@@ -809,6 +845,12 @@ impl Runtime {
                 // A raise does not say whether its question was the agent's
                 // own, so it stays until answered.
                 read_by_ai: false,
+                mission,
+                asks: if raised.human_turn() {
+                    crate::model::DeskAskKind::Blocked
+                } else {
+                    crate::model::DeskAskKind::Question
+                },
             });
         }
         asks
@@ -1199,6 +1241,7 @@ impl Runtime {
                 pane_id: ask.pane_id,
                 line: ask.line,
                 subject: ask.subject,
+                asks: Some(ask.asks),
             },
             SessionCallOf::Letter { pane, line } => {
                 let row = self.agent_rows().find(|row| row.pane_id == pane);
@@ -1209,6 +1252,7 @@ impl Runtime {
                     pane_id: pane,
                     line,
                     subject: None,
+                    asks: None,
                 }
             }
         }
@@ -3002,6 +3046,107 @@ pub(super) mod tests {
         assert_eq!(laid(&bot.runtime), theirs, "the thread left");
     }
 
+    /// mission-147, review round 1 S2: a session of the operator's own
+    /// that takes over a mission the thread records, and the workers moved
+    /// under it, fold into the thread's row too, so the same mission never
+    /// stands as two rows again; one that conducts no recorded mission is
+    /// the operator's own row.
+    #[test]
+    fn a_session_that_takes_over_the_thread_s_mission_folds_with_its_workers() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let mut taker = pane_on(NODE, "w1:p5", "taker");
+        taker.name = "taker".into();
+        let taker_id = register(&mut bot.ledger, &taker);
+        let worker = Child {
+            machine: NODE,
+            pane: "w1:p6",
+            session: "worker",
+        };
+        spawn(
+            &mut bot.ledger,
+            &taker,
+            &taker_id,
+            true,
+            None,
+            "moved",
+            worker,
+        )
+        .unwrap();
+        bot.install();
+        let laid = |runtime: &Runtime| {
+            let mut rows: Vec<SidebarAgentSnapshot> = [("w1:p5", "taker"), ("w1:p6", "worker")]
+                .into_iter()
+                .map(|(pane, session)| {
+                    let mut row = crate::sidebar::project_agents(
+                        serde_json::from_value(json!({"agents": [{
+                            "pane_id": pane, "agent": "claude", "agent_status": "idle",
+                            "state_change_seq": 1,
+                        }]}))
+                        .unwrap(),
+                    )
+                    .agents
+                    .remove(0);
+                    row.lineage_session = crate::engine::tokens::session_digest(session);
+                    row
+                })
+                .collect();
+            runtime.lay_bot_work(&mut rows);
+            rows.iter().map(|row| row.bot_mission).collect::<Vec<_>>()
+        };
+        let mut mission = crate::missions::tests::mission();
+        mission.conductor.agent_id = Some(taker_id);
+        let id = mission.id.clone();
+        bot.runtime.missions.book.missions.push(mission);
+        assert_eq!(laid(&bot.runtime), [None, None], "no thread records it");
+        bot.runtime.test_thread_mission(1, &id);
+        assert_eq!(
+            laid(&bot.runtime),
+            [Some(1), Some(1)],
+            "the thread's mission"
+        );
+    }
+
+    /// mission-147, verify round 1: switching Hide Bot off, or a thread
+    /// recording a mission, lays the rows again at once, so a Conductor the
+    /// thread handed off is the operator's own row again the moment Hide Bot
+    /// is off, with no other move of the rows to wait for.
+    #[test]
+    fn switching_hide_bot_lays_a_thread_s_mission_rows_again_at_once() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let mut taker = pane_on(NODE, "w1:p5", "taker");
+        taker.name = "taker".into();
+        let taker_id = register(&mut bot.ledger, &taker);
+        bot.install();
+        let mut row = crate::sidebar::project_agents(
+            serde_json::from_value(json!({"agents": [{
+                "pane_id": "w1:p5", "agent": "claude", "agent_status": "idle",
+                "state_change_seq": 1,
+            }]}))
+            .unwrap(),
+        )
+        .agents
+        .remove(0);
+        row.lineage_session = crate::engine::tokens::session_digest("taker");
+        bot.runtime.snapshot.navigator.agents = vec![row];
+        let mut mission = crate::missions::tests::mission();
+        mission.conductor.agent_id = Some(taker_id);
+        let id = mission.id.clone();
+        bot.runtime.missions.book.missions.push(mission);
+        let folded = |runtime: &Runtime| runtime.snapshot.navigator.agents[0].bot_mission;
+        bot.runtime.test_thread_mission(1, &id);
+        bot.runtime.refresh_desk_mission_calls();
+        assert_eq!(folded(&bot.runtime), Some(1), "laid on the thread's record");
+        bot.runtime.desk.stored.settings.enabled = false;
+        bot.runtime.refresh_desk_mission_calls();
+        assert_eq!(
+            folded(&bot.runtime),
+            None,
+            "Hide Bot off: the operator's own row"
+        );
+    }
+
     /// mission-147 (operator decision 2026-12-11, choice 1): what a mission's
     /// Conductor the thread started asks of its own (a question on its
     /// screen, a person's step) calls the operator at once as the thread's
@@ -3035,6 +3180,25 @@ pub(super) mod tests {
         assert!(
             bot.send_refused(CHILD_PANE),
             "never typed into by the thread"
+        );
+        // Its pane rides on the line, so a phone opens the session to answer.
+        let section = bot.runtime.snapshot.desk_threads.clone().unwrap();
+        assert_eq!(section.asks[0].mission_pane.as_deref(), Some(CHILD_PANE));
+
+        // A native approval that left no words says what it waits on.
+        bot.row(|row| {
+            row.bot_thread = None;
+            row.bot_mission = Some(1);
+            row.lineage_session = crate::engine::tokens::session_digest("session");
+            asking(row);
+        });
+        assert!(
+            matches!(
+                bot.asks().as_slice(),
+                [DeskThreadAskKind::Session { asks: Some(_), .. }]
+            ),
+            "{:?}",
+            bot.asks()
         );
 
         // A question a session it delegated raised to it calls the same way.

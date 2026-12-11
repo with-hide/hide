@@ -1051,7 +1051,7 @@ impl Runtime {
         self.desk_label_gone(numbers);
         let waits = self.desk.threads.remove_all_written(numbers)?;
         self.drop_left_thread_desks();
-        if !self.hide_started.bot_work.is_empty() {
+        if self.desk_lays_bot_rows() {
             self.refresh_agent_lineage();
         }
         Some(waits)

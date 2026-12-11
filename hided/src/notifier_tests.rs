@@ -55,6 +55,7 @@ fn bots(asks: &[&str]) -> PhoneBots {
                 ask: PhoneBotAskKind::Question {
                     line: "서명 키를 새로 만들까요?".into(),
                 },
+                pane_id: None,
             })
             .collect(),
         ..PhoneBots::default()
