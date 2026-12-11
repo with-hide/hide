@@ -149,6 +149,11 @@ pub struct PhoneThreadRow {
     /// replies alone.
     #[serde(skip_serializing_if = "PhoneThreadMade::is_empty")]
     pub made: PhoneThreadMade,
+    /// The missions its row stands for, each worn as its chip
+    /// (`DeskThreadRow::row_missions`, mission-147); absent while none, and
+    /// from a Mac before it, whose Conductor rows stand on the list instead.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missions: Vec<String>,
     /// The work its agent started in the background that its record has not
     /// said ended (`DeskThreadRow::work`): the 도는 중 line of the tray over
     /// its box, the desktop's own counts and names; absent while it runs
@@ -450,6 +455,7 @@ impl PhoneThreadRow {
             mark_read: row.mark_read,
             blocked: row.blocked,
             made: PhoneThreadMade::of(&row.made),
+            missions: row.row_missions.clone(),
             work: row.work.clone(),
             rev: row.rev,
         }
@@ -620,6 +626,7 @@ mod tests {
             asking_missions: Vec::new(),
             missions: Vec::new(),
             mission_answers: Vec::new(),
+            row_missions: Vec::new(),
             child_work: Default::default(),
             rev: number,
         }

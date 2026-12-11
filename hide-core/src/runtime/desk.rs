@@ -1044,10 +1044,11 @@ impl Runtime {
         let Some(line) = self.desk.threads.line_mut(thread) else {
             return refused("thread_not_found");
         };
-        if through <= line.seen {
+        let ends = line.read_mission_ends();
+        if through <= line.seen && !ends {
             return false;
         }
-        line.seen = through;
+        line.seen = line.seen.max(through);
         self.desk.threads.line_changed(thread);
         self.compose_desk_threads();
         true
@@ -1060,10 +1061,15 @@ impl Runtime {
     fn desk_read_through_newest(&mut self, threads: impl IntoIterator<Item = u64>) -> bool {
         let mut read = Vec::new();
         for thread in threads {
-            if let Some(line) = self.desk.threads.line_mut(thread)
-                && let Some(newest) = line.newest_read().filter(|newest| *newest > line.seen)
-            {
+            let Some(line) = self.desk.threads.line_mut(thread) else {
+                continue;
+            };
+            // A mission's end card shows with the thread, so it is read too.
+            let ends = line.read_mission_ends();
+            if let Some(newest) = line.newest_read().filter(|newest| *newest > line.seen) {
                 line.seen = newest;
+                read.push(thread);
+            } else if ends {
                 read.push(thread);
             }
         }

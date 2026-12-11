@@ -936,6 +936,10 @@ pub(super) struct Facts {
     pub(super) spawned_open: bool,
     /// A session it started has work in progress (`SpawnedFacts::working`).
     pub(super) spawned_working: bool,
+    /// A mission it records still plans or runs: the thread stands in 작업 중
+    /// for it, its row standing for the mission (mission-147), until the
+    /// mission closes, waiting for its merges included.
+    pub(super) mission_running: bool,
     /// Sessions it started that were cancelled while they waited.
     pub(super) spawned_cancelled: u32,
     /// Its place in the seat line, from 1.
@@ -961,6 +965,7 @@ pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
         || facts.owed
         || facts.spawned_open
         || facts.spawned_working
+        || facts.mission_running
         || facts.sessions_owed
         || line.line_since_ms.is_some()
         || line.queued > 0
@@ -1031,6 +1036,18 @@ pub(super) fn shown_child_work(read: ChildRead, called: Option<&str>) -> DeskThr
     }
 }
 
+/// The missions a thread's row stands for (`DeskThreadRow::row_missions`):
+/// the open ones in their order, then those ended unread, each once.
+pub(super) fn row_missions(open: &[String], ended: &[String]) -> Vec<String> {
+    let mut missions = open.to_vec();
+    for id in ended {
+        if !missions.contains(id) {
+            missions.push(id.clone());
+        }
+    }
+    missions
+}
+
 /// The status mark a thread's state draws (D-30), the sidebar's for a task
 /// row in the same state, read as a session whose parent is its bot: the bot
 /// at work is the working dot, the bot at rest while a session it started
@@ -1062,7 +1079,8 @@ pub(super) fn thread_mark(
 }
 
 /// A thread's state (D-11), first that holds: asking, thinking, waiting,
-/// stopped, working, done. It asks while it puts up a 내 차례 line, read
+/// stopped, working (a session it started, or a mission it records, at
+/// work), done. It asks while it puts up a 내 차례 line, read
 /// from that line's own pick (`Facts::asks`) and from nothing else, so the
 /// dot never asks what the thread does not show (with-hide/hide#3838); a
 /// seat still opening waits: its agent thinks once it took the message.
@@ -1075,7 +1093,7 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
         DeskThreadState::Waiting
     } else if line.stopped.is_some() || line.paused {
         DeskThreadState::Stopped
-    } else if facts.spawned_working {
+    } else if facts.spawned_working || facts.mission_running {
         DeskThreadState::Working
     } else {
         DeskThreadState::Done
@@ -1156,6 +1174,13 @@ impl Runtime {
             entry.sessions_owed = true;
             entry.owes = self.desk_owes(line) && self.desk_thread_can_move(line);
         }
+        // A mission it records that still plans or runs keeps it at work,
+        // whatever its Conductor's own turn does (mission-147).
+        for line in self.desk.threads.lines() {
+            if self.desk_thread_mission_running(line) {
+                facts.entry(line.number).or_default().mission_running = true;
+            }
+        }
         // Whether it asks is read off the one pick of its 내 차례 line, once
         // every other fact is in, so its state and its line never disagree
         // (review round 1, O2). Only a thread with a question of its own or
@@ -1177,6 +1202,51 @@ impl Runtime {
             }
         }
         facts
+    }
+
+    /// Whether a mission thread `line` records still plans or runs.
+    fn desk_thread_mission_running(&self, line: &ThreadLine) -> bool {
+        line.missions.iter().any(|id| {
+            self.snapshot.missions.items.iter().any(|mission| {
+                mission.id == *id
+                    && matches!(
+                        mission.status,
+                        crate::missions::MissionStatus::Planning
+                            | crate::missions::MissionStatus::Running
+                    )
+            })
+        })
+    }
+
+    /// Mission `mission` closed (done, waiting for its merges, or
+    /// cancelled) from planning or running: each thread that records it is
+    /// a line to read until a window shows it (operator decision 2026-12-11,
+    /// mission-147), saved with the index. None while Hide Bot is off, when
+    /// the mission is the operator's own row (D-35).
+    pub(in crate::runtime) fn desk_note_mission_ended(&mut self, mission: &str) {
+        if !self.desk.stored.settings.enabled {
+            return;
+        }
+        let numbers: Vec<u64> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| line.missions.iter().any(|known| known == mission))
+            .map(|line| line.number)
+            .collect();
+        let mut moved = Vec::new();
+        for number in numbers {
+            if let Some(line) = self.desk.threads.line_mut(number)
+                && line.note_mission_ended(mission)
+            {
+                moved.push(number);
+            }
+        }
+        if moved.is_empty() {
+            return;
+        }
+        self.desk.threads.lines_changed(moved);
+        self.compose_desk_threads();
     }
 
     /// The work thread `thread`'s agent still runs in the background, as
@@ -1663,6 +1733,24 @@ impl Runtime {
         self.desk.stored.settings.enabled
     }
 
+    /// Whether what thread `line` has unread finished, the green of a
+    /// finished turn to read rather than the plain dot of a cut one: its
+    /// reply when that is unread, as it ended; else a mission's end, unless
+    /// every unread end is a cancel, a stop as a cut reply is.
+    fn desk_thread_finished(&self, line: &ThreadLine) -> bool {
+        if line.reply_unread() || line.ended_missions.is_empty() {
+            return !line.last_reply_cut;
+        }
+        line.ended_missions.iter().any(|id| {
+            self.snapshot
+                .missions
+                .items
+                .iter()
+                .find(|mission| mission.id == *id)
+                .is_none_or(|mission| mission.status != crate::missions::MissionStatus::Cancelled)
+        })
+    }
+
     fn desk_thread_row_with_ask(
         &self,
         line: &ThreadLine,
@@ -1708,7 +1796,7 @@ impl Runtime {
                 .then_some(line.line_since_ms)
                 .flatten(),
             unread: line.unread(),
-            mark: thread_mark(state, line.unread(), !line.last_reply_cut),
+            mark: thread_mark(state, line.unread(), self.desk_thread_finished(line)),
             mark_read: state == DeskThreadState::Asking
                 && !(calls && ask.is_some_and(|(_, read_reply)| read_reply.is_none())),
             blocked: self.desk_thread_blocked(line),
@@ -1719,6 +1807,10 @@ impl Runtime {
                 .map(super::made::row_cut)
                 .unwrap_or_default(),
             missions: line.missions.clone(),
+            row_missions: row_missions(
+                &self.desk.threads.child_work(line.number).missions,
+                &line.ended_missions,
+            ),
             child_work: shown_child_work(
                 self.desk.threads.child_work(line.number),
                 ask.filter(|_| state == DeskThreadState::Asking)
@@ -2970,6 +3062,7 @@ mod tests {
             projects_cut: false,
             missions: Vec::new(),
             mission_answers: Vec::new(),
+            ended_missions: Vec::new(),
             last_reply: None,
             last_reply_at_ms: None,
             last_reply_cut: false,

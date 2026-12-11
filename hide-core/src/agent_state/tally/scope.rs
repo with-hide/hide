@@ -802,9 +802,9 @@ fn tree_rows<'a>(
         .collect()
 }
 
-/// A checkout's bot thread sessions: the rows a bot thread keeps whose pane
-/// is in a tab of one of the checkout's bot groups, its thread's tab or one
-/// the operator moved it to there.
+/// A checkout's bot thread sessions: the rows a bot thread keeps, or of a
+/// mission it started, whose pane is in a tab of one of the checkout's bot
+/// groups, its thread's tab or one the operator moved it to there.
 fn bot_tab_rows<'a>(
     checkout: &crate::model::CheckoutSnapshot,
     agents: &[&'a SidebarAgentSnapshot],
@@ -823,7 +823,10 @@ fn bot_tab_rows<'a>(
     agents
         .iter()
         .copied()
-        .filter(|row| row.bot_thread.is_some() && panes.contains(row.pane_id.as_str()))
+        .filter(|row| {
+            (row.bot_thread.is_some() || row.bot_mission.is_some())
+                && panes.contains(row.pane_id.as_str())
+        })
         .collect()
 }
 

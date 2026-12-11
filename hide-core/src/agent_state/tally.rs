@@ -1225,7 +1225,14 @@ pub mod phone {
             // The core's `listed_for_operator`, as the row publishes it: a row
             // Hide AI's home keeps is on the phone only while it is in Needs
             // You (PRD hide-ai-work-home B4); its detail stays reachable from there.
-            if agent.get("unlisted").and_then(Value::as_bool) == Some(true) {
+            // A session of a mission a Hide Bot thread started stands on no
+            // list, its thread's row standing for it, but stays off the list
+            // (`Projection::off_list`), where it stood before the thread's
+            // row took its place (mission-147): its detail, and the answer to
+            // what it asks (`pane_ask`), still find it.
+            if agent.get("unlisted").and_then(Value::as_bool) == Some(true)
+                && agent.get("bot_mission").is_none_or(Value::is_null)
+            {
                 continue;
             }
             let title = agent

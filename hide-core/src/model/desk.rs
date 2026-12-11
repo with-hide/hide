@@ -2355,6 +2355,13 @@ pub struct DeskThreadRow {
     /// forgot it (with-hide/hide#3802).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mission_answers: Vec<DeskThreadMissionAnswer>,
+    /// The missions its row stands for on the operator's lists, each worn
+    /// as its chip (operator decision 2026-12-11, mission-147): those still
+    /// open as `child_work` orders them, then those that closed since a
+    /// window last showed the thread, oldest first, which make it a line to
+    /// read. The one list every screen's thread row draws.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub row_missions: Vec<String>,
     /// What its missions and the sessions it started do now while any of
     /// them works or waits on the operator, which its reply bar's lines
     /// under it show whatever its bot does (operator decision 2026-12-10,

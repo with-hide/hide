@@ -2552,7 +2552,16 @@ impl Runtime {
             sink.capture(Event::MissionEnded { outcome });
         }
         let place = (target.device_id.clone(), target.project.clone());
+        let closes_work = matches!(
+            before.status,
+            MissionStatus::Planning | MissionStatus::Running
+        );
         self.record_mission_events(id, events);
+        // A thread that records the mission stands for it, so its end is
+        // the thread's to read (mission-147).
+        if closes_work {
+            self.desk_note_mission_ended(id);
+        }
         // A mission now waiting for its branches reads them at once.
         if status == MissionStatus::MergeWait {
             self.follow_outside_stored(&place.0, &place.1);

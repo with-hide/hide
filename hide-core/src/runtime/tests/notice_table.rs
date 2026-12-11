@@ -678,6 +678,10 @@ fn a_thread_past_the_row_caps_still_calls_once_for_its_mission() {
     let mission = runtime.missions.book.get_mut("mission-1").unwrap();
     let reason = crate::missions::AttentionReason::ConductorFailed;
     assert!(!crate::runtime::mission_health::raise(mission, "fix", reason, None, 1).is_empty());
+    // Closed, it still asks: a raise it holds keeps reaching the operator
+    // after the close. An open one would keep the thread at work, which no
+    // cap drops (mission-147).
+    mission.status = crate::missions::MissionStatus::Done;
     runtime.save_missions();
     // Newer threads that ask too push it, with no work of its own, past the
     // newest rows and the live rows, beside the seat's thread.

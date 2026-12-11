@@ -94,7 +94,9 @@ pub enum Ownership {
     /// parent seat and answers it first, so nothing on the row calls the
     /// operator, a person's turn included: the thread's own Needs You line
     /// does when the thread cannot or did not answer (B17, B19, B45). It is
-    /// Seen, never Working or Done.
+    /// Seen, never Working or Done. A mission's root a thread started
+    /// (`bot_mission`) is drawn the same way: what it asks calls as its
+    /// thread's line at once, which the thread never answers (mission-147).
     Bot,
 }
 
@@ -779,7 +781,7 @@ pub fn ownership_of(agent: &SidebarAgentSnapshot) -> Ownership {
             // (mission-104 O-4).
             look_reads: home.home.is_some_and(|home| home.reads_on_look()) && !home.once,
         }
-    } else if agent.bot_thread.is_some() {
+    } else if agent.bot_thread.is_some() || agent.bot_mission.is_some() {
         Ownership::Bot
     } else {
         Ownership::Operator
@@ -787,10 +789,13 @@ pub fn ownership_of(agent: &SidebarAgentSnapshot) -> Ownership {
 }
 
 /// Whether a row's work is kept by someone other than the operator: Hide
-/// AI's home or a Hide Bot thread. A delegated row the thread keeps is
+/// AI's home, a Hide Bot thread, or a mission a thread started, whose row
+/// the thread's stands for (`bot_mission`). A delegated row of either is
 /// still `Delegated` for its group; this keeps it off the lists too.
 pub fn kept_elsewhere(agent: &SidebarAgentSnapshot) -> bool {
-    matches!(ownership_of(agent), Ownership::HideAi { .. }) || agent.bot_thread.is_some()
+    matches!(ownership_of(agent), Ownership::HideAi { .. })
+        || agent.bot_thread.is_some()
+        || agent.bot_mission.is_some()
 }
 
 /// Whether a row belongs in the lists that enumerate the operator's own work
@@ -800,11 +805,17 @@ pub fn kept_elsewhere(agent: &SidebarAgentSnapshot) -> bool {
 /// the operator out (PRD hide-ai-work-home D-13), and a home's row whose View is its
 /// result ([`Ownership::HideAi`]'s `look_reads`, a repeating automation's
 /// run) also while that View waits to be read, in Working or Unread as its
-/// group says (operator decision 2026-12-03). The group is the row's as
+/// group says (operator decision 2026-12-03). A session of a mission a Hide
+/// Bot thread started is never listed: the thread's row stands for the
+/// mission and calls for what it asks (operator decision 2026-12-11,
+/// mission-147). The group is the row's as
 /// derived, a raise and a person's turn included, so the lists agree with
 /// the raised Needs You and the phone, which read the same group. This is
 /// the one decision, so no list filters on its own; `unlisted` publishes it.
 pub fn listed_for_operator(agent: &SidebarAgentSnapshot) -> bool {
+    if agent.bot_mission.is_some() {
+        return false;
+    }
     match ownership_of(agent) {
         Ownership::HideAi {
             look_reads: true, ..
