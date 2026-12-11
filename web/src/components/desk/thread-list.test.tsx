@@ -122,6 +122,20 @@ it("draws PR, 브라우저 and 파일 open, each its newest three and then 모�
   expect(calls).toEqual(["pull:1", "tab:b2", "tab:plan"]);
 });
 
+it("draws 작업 like PR, its first three sessions and then 모두 보기, standing open while the session the left shows is past them", async () => {
+  const many = ["s1", "s2", "s3", "s4", "s5"];
+  const lines = new Map(many.map((pane) => [pane, line(pane)]));
+  const work = () => [...host.querySelectorAll("[data-thread-list-group='work'] [data-thread-list-session]")].map((row) => row.getAttribute("data-thread-list-session"));
+  const { host, press } = await draw({ model: model({ missions: [], started: many, opened: [], lines }) });
+  expect(host.querySelector("[data-thread-list-group='work']")?.textContent).toMatch(/^Sessions5/u);
+  expect(work()).toEqual(["s1", "s2", "s3"]);
+  await press("[data-thread-list-more='work']");
+  expect(work()).toEqual(many);
+  const opened = await draw({ model: model({ missions: [], started: many, opened: [], lines }), picked: { session: "s5", views: false } });
+  expect([...opened.host.querySelectorAll("[data-thread-list-group='work'] [data-thread-list-session]")]).toHaveLength(5);
+  expect(opened.host.querySelector("[data-thread-list-more='work']")).toBeNull();
+});
+
 it("scrolls to the line a head chip asked for and says so once", async () => {
   const { calls } = await draw({ reveal: "pulls" });
   expect(Element.prototype.scrollIntoView).toHaveBeenCalled();

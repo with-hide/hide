@@ -156,10 +156,10 @@ export function ThreadList({ model, views, picked, reveal, actions }: { model: T
         </section>
       ) : null}
       {model.work.length > 0 ? (
-        <section className="flex flex-col" data-thread-list-group="work">
-          <p className={GROUP_HEAD}>{t("desk.opened.work")}</p>
-          {model.work.map((session) => <SessionLine key={session.pane} session={session} picked={picked.session === session.pane} actions={actions} />)}
-        </section>
+        // Its first lines like PR's, standing open while the session the content shows is past them (operator, 2026-12-11).
+        <Group group="work" label={t("desk.opened.work")} items={model.work} open={model.work.findIndex((session) => session.pane === picked.session) >= FIRST_LINES}>
+          {(session) => <SessionLine key={session.pane} session={session} picked={picked.session === session.pane} actions={actions} />}
+        </Group>
       ) : null}
       {model.pulls.length > 0 ? (
         <Group group="pulls" label={t("desk.opened.pulls")} items={model.pulls}>
@@ -195,12 +195,14 @@ export function ThreadList({ model, views, picked, reveal, actions }: { model: T
 }
 
 /**
- * A group that grows long at the foot, PR, 브라우저 or 파일, drawn open (operator, thread #94, 2026-12-11, which took
- * back thread #66's one folded line): its name and count, its first `FIRST_LINES` lines, then `모두 보기` for the rest.
+ * A group that grows long, 작업, PR, 브라우저 or 파일, drawn open (operator, thread #94, 2026-12-11, which took back
+ * thread #66's one folded line; 작업 joined them the same day): its name and count, its first `FIRST_LINES` lines, then
+ * `모두 보기` for the rest. `open` shows every line, for a line the content shows that would be past the first.
  */
-function Group<T>({ group, label, items, children }: { group: string; label: string; items: readonly T[]; children: (item: T) => ReactNode }) {
+function Group<T>({ group, label, items, open = false, children }: { group: string; label: string; items: readonly T[]; open?: boolean; children: (item: T) => ReactNode }) {
   const { t } = useInterfaceTranslation();
-  const [all, setAll] = useState(false);
+  const [pressed, setAll] = useState(false);
+  const all = pressed || open;
   return (
     <section className="flex flex-col" data-thread-list-group={group}>
       <p className={GROUP_HEAD}>
