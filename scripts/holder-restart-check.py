@@ -20,8 +20,12 @@ answered by the agent journey's fake model with no key. For each agent:
    drew another screen first, is the holder's screen at that moment, as the
    holder's own read (a path apart from its frame encoder) gives it, judged
    only when no frame came between the two;
-5. a second prompt with another token reaches the fake model and the CLI
-   draws its answer.
+5. a second prompt with another token, typed as Hide types a prompt (the
+   node's `prompt`: the text, then Enter once the prompt's gap has passed,
+   one submission whose gap the holder keeps, `hide_node_link::prompt`),
+   reaches the fake model and the CLI draws its answer. Keys typed with
+   Enter right behind them are not what Hide types: Codex 0.174 and later
+   read such an Enter as a line break of a paste (with-hide/hide#3899).
 
 Nothing waits a fixed time: each step waits for the fake model's log, the
 holder's read or a frame. A cell that cannot run fails; the report names each
@@ -459,10 +463,7 @@ def cell(row, binaries, run):
         else:
             raise Failed(f"the screen moved between the frame and the read in {SCREEN_TRIES} restarts")
         typed = time.monotonic()
-        text = prompt(second)
-        node.ask("key", pane=pane, hex=text.encode().hex())
-        node.ask("wait_text", pane=pane, text=text, lines=ROWS, timeout_ms=TURN * 1000)
-        node.ask("key", pane=pane, hex=b"\r".hex())
+        node.ask("prompt", pane=pane, kind=kind, text=prompt(second))
         wait_turn(log, second, TURN)
         node.ask("wait_text", pane=pane, text=second, absent="Reply_", lines=ROWS, timeout_ms=TURN * 1000)
         record["second_turn_seconds"] = round(time.monotonic() - typed, 1)
