@@ -1,9 +1,10 @@
 # A Hide Bot thread's missions
 
-- Code: `web/src/threadMission.ts`, `web/src/deskRoom.ts`, `web/src/components/desk/thread-mission.tsx`, `web/src/MissionTurn.tsx`, `web/src/DeskScreen.tsx`, `web/src/ownAsks.ts`, `web/src/mobile/OwnRows.tsx`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/made.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/runtime/missions.rs`, `hide-core/src/runtime/mission_views.rs`, `hide-core/src/runtime/desk/views.rs`, `hide-core/src/agent_state/notices.rs`, `hide-core/src/agent_state/notice_table.rs`
+- Code: `web/src/threadMission.ts`, `web/src/deskRoom.ts`, `web/src/components/desk/thread-mission.tsx`, `web/src/MissionTurn.tsx`, `web/src/DeskScreen.tsx`, `web/src/ownAsks.ts`, `web/src/mobile/OwnRows.tsx`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/made.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/runtime/missions.rs`, `hide-core/src/runtime/mission_views.rs`, `hide-core/src/runtime/desk/views.rs`, `hide-core/src/agent_state/notices.rs`, `hide-core/src/agent_state/notice_table.rs`, `hide-desk/src/instructions.md`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 A mission started from a Hide Bot thread asks and ends in that thread (with-hide/hide#3802, the approved drawing of 2026-12-09 ① ②); the thread's head keeps the mission chip [hide-bot.md](hide-bot.md) describes.
+The thread's bot hands the mission off and never answers it, and its instructions (`hide-desk/src/instructions.md`) have it tell the operator that the mission's questions and its end come to this thread's card, never that the Conductor asks them elsewhere: only the Conductor session's own prompts stand on its own row ([bots-and-notices.md](hide-bot/bots-and-notices.md)).
 
 ## The thread keeps its missions
 
