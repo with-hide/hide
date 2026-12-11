@@ -1200,13 +1200,14 @@ class Workflows(unittest.TestCase):
     def test_the_nightly_runs_only_what_differs_by_system_off_the_systems_that_run_it_whole(self):
         nightly = (ROOT / ".github/workflows/nightly.yml").read_text()
         # Linux's whole web suite is a `verify` lane, so the nightly has no web job for it;
-        # macOS and Windows run the web tests tagged `@platform`, one shard each.
+        # macOS and Windows run the web tests tagged `@platform`: macOS on one
+        # shard, Windows on `verify`'s shards (test_e2e_shard.py).
         self.assertNotIn("\n  web-e2e-linux:\n", nightly)
         for name in ("web-e2e-macos", "web-e2e-windows"):
             with self.subTest(job=name):
                 call = nightly[nightly.index(f"\n  {name}:\n"):].split("\n\n")[0]
-                self.assertIn("shards: 1", call)
                 self.assertIn('grep: "@platform"', call)
+        self.assertIn("shards: 1", nightly[nightly.index("\n  web-e2e-macos:\n"):].split("\n\n")[0])
         # The desktop suite runs whole on macOS and only its `@platform` tests elsewhere.
         desktop = nightly[nightly.index("\n  desktop-e2e:\n"):nightly.index("\n  verify:\n")]
         self.assertIn("uses: ./.github/workflows/desktop-e2e.yml", desktop)

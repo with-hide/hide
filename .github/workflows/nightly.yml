@@ -134,6 +134,11 @@ jobs:
       shards: 1
       grep: "@platform"
 
+  # The same tests on the same runner as `verify`'s `windows e2e`, so the
+  # same shards from the same table (`pr.yml`): on one shard the whole suite
+  # ran against one step's 20-minute cap and timed out at 119 of 121 tests
+  # (run 47996345840, 2026-12-08); `scripts/tests/test_e2e_shard.py` holds
+  # both calls to the one count.
   web-e2e-windows:
     name: web e2e (Windows @platform)
     needs: scope
@@ -146,8 +151,9 @@ jobs:
     with:
       lane: nightly-windows
       runner: windows-latest
-      shards: 1
+      shards: 3
       grep: "@platform"
+      table: web/e2e/shard-durations-windows.json
 
   # The remote mailbox lane on macOS, the system of the usual remote device;
   # a pull request runs it on Linux. The OS contract's three legs run in
