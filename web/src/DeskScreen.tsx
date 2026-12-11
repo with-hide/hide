@@ -445,12 +445,16 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   };
 
   const room = useRoomActions(actions);
-  // The lines under a post's reply bar press as the same things do inside its thread: a session opens at the left, with
-  // the keyboard in its box while it asks, and a mission chip opens the map on Desk's desk (operator 2026-12-10).
-  const roomParts = useDeskPartActions(actions, room, null);
-  const childWork = useMemo<ChildWorkActions>(() => ({ onSession: (pane, answer) => room.pane(pane, { answer }), parts: roomParts }), [room, roomParts]);
-  // A post's bar ends in the PR mark of its sessions' pull requests, which opens one as the thread's list does.
-  const rowPulls = useMemo<RowPulls>(() => ({ of: (row) => row.made?.pulls ?? NO_MADE_PULLS, onOpen: (pull) => openPullRequest(actions, pull.url, `#${pull.number}`) }), [actions]);
+  // The lines under a post's reply bar press as the same things do inside its thread, at that thread's left, which comes
+  // to the right first as a press on the bar brings it (operator, thread #94, 2026-12-11): a session opens with the
+  // keyboard in its box while it asks, and a mission chip opens the map on the thread's desk (operator 2026-12-10).
+  const childWork = useCallback((thread: number): ChildWorkActions => {
+    const opens = roomActions(actions, { thread, bot: botId });
+    return { onSession: (pane, answer) => opens.pane(pane, { answer }), parts: deskPartActions(actions, opens, null) };
+  }, [actions, botId]);
+  // A post's bar ends in the PR mark of its sessions' pull requests, which opens one as the thread's list does, at that
+  // thread's left as its lines do.
+  const rowPulls = useMemo<RowPulls>(() => ({ of: (row) => row.made?.pulls ?? NO_MADE_PULLS, onOpen: (pull, thread) => roomActions(actions, { thread, bot: botId }).pull(pull) }), [actions, botId]);
   const openSessionPane = useUiStore((s) => leftSession(s.deskRoom));
   const chipSource = useSessionChipSource(room.session, openSessionPane);
   const place = useUiStore((s) => s.deskRoom);
@@ -644,7 +648,7 @@ function outputOf(job: DeskJob | undefined, output: DeskOutput, place?: { device
   return outputNamed(job?.outputs ?? [], output, place ?? null, localDeviceId(useShellStore.getState().rest), viewId);
 }
 
-/** What a press in Desk opens (PRD desk-2-ui B2, B13, B16, B20, B47). */
+/** What a press in Desk opens (PRD desk-2-ui B2, B13, B16, B20, B47), at the left of the thread in front or of `PressedIn`'s. */
 type RoomActions = {
   /** A card: its session at the left; `답하기` gives its input box the keyboard. */
   job: (job: DeskJob, answer?: boolean) => void;
@@ -659,35 +663,58 @@ type RoomActions = {
   mission: (missionId: string) => void;
   /** A chip, a letter's name, a handed line: that session at the left, by its pane, or by the name its sidebar row carries. */
   session: (session: DeskSessionRef) => void;
+  /** A pull request: its card tab on the desk, in the project that lists it (`openPullRequest`). */
+  pull: (pull: { url: string; number: number }) => void;
 };
 
+/**
+ * The thread a press belongs to when it is not the one in front: a part of its row in the room's list, its PR mark or
+ * the lines under its bar (operator, thread #94, 2026-12-11). The thread comes to the right first, as a press on its bar
+ * brings it, so what the press opens stands at its left, and the thread that stood there keeps its own (`kept` in
+ * `deskRoom.ts`); null for a press inside the thread in front, or in the room's own desk.
+ */
+type PressedIn = { thread: number; bot: string } | null;
+
 function useRoomActions(actions: Actions): RoomActions {
-  return useMemo(() => {
-    const open = (pane: string, how: { answer?: boolean; terminal?: boolean } = {}) => actions.openDeskSession(pane, how);
-    // A session that moved panes is opened where it runs now, as the left's own session follows it.
-    const pane = (paneId: string | null, how: { answer?: boolean; terminal?: boolean } = {}) => {
-      if (paneId === null) return useShellStore.getState().noteDiagnostic("desk session: the session pressed has no pane");
-      open(livePane(useShellStore.getState().deskJobs?.moved, paneId), how);
-    };
-    return {
-      job: (job, answer = false) => {
-        if (job.pane_id) open(job.pane_id, { answer });
-        else useShellStore.getState().noteDiagnostic("desk job: no pane behind the card pressed");
-      },
-      pane,
-      mission: (missionId) => {
-        actions.deskOpen({ kind: "card", card: { kind: "mission", mission: missionId } });
-      },
-      // D-09, B9: a session is its sidebar row's; by its pane, else by the work name the row shows. A pane that is gone opens
-      // the pane its session runs in now, else its record (frame K); a chip with no record cannot be pressed.
-      session: (session) => {
-        const state = useShellStore.getState();
-        const pane = session.pane_id ? livePane(state.deskJobs?.moved, session.pane_id) : allAgents(state.agents, state.rest?.status?.remote).find((row) => row.identity_label === session.name)?.pane_id;
-        if (!pane) return state.noteDiagnostic("desk session: no pane for the session pressed");
-        open(pane);
-      },
-    };
-  }, [actions]);
+  return useMemo(() => roomActions(actions, null), [actions]);
+}
+
+function roomActions(actions: Actions, at: PressedIn): RoomActions {
+  const front = () => {
+    if (at) actions.openDeskThread(at.thread, at.bot);
+  };
+  const open = (pane: string, how: { answer?: boolean; terminal?: boolean } = {}) => {
+    front();
+    actions.openDeskSession(pane, how);
+  };
+  // A session that moved panes is opened where it runs now, as the left's own session follows it.
+  const pane = (paneId: string | null, how: { answer?: boolean; terminal?: boolean } = {}) => {
+    if (paneId === null) return useShellStore.getState().noteDiagnostic("desk session: the session pressed has no pane");
+    open(livePane(useShellStore.getState().deskJobs?.moved, paneId), how);
+  };
+  return {
+    job: (job, answer = false) => {
+      if (job.pane_id) open(job.pane_id, { answer });
+      else useShellStore.getState().noteDiagnostic("desk job: no pane behind the card pressed");
+    },
+    pane,
+    mission: (missionId) => {
+      front();
+      actions.deskOpen({ kind: "card", card: { kind: "mission", mission: missionId } });
+    },
+    // D-09, B9: a session is its sidebar row's; by its pane, else by the work name the row shows. A pane that is gone opens
+    // the pane its session runs in now, else its record (frame K); a chip with no record cannot be pressed.
+    session: (session) => {
+      const state = useShellStore.getState();
+      const pane = session.pane_id ? livePane(state.deskJobs?.moved, session.pane_id) : allAgents(state.agents, state.rest?.status?.remote).find((row) => row.identity_label === session.name)?.pane_id;
+      if (!pane) return state.noteDiagnostic("desk session: no pane for the session pressed");
+      open(pane);
+    },
+    pull: (pull) => {
+      front();
+      openPullRequest(actions, pull.url, `#${pull.number}`);
+    },
+  };
 }
 
 /**
@@ -698,22 +725,24 @@ function useRoomActions(actions: Actions): RoomActions {
  * beside Desk.
  */
 function useDeskPartActions(actions: Actions, room: RoomActions, scope: ExplorerScope | null): Actions {
-  return useMemo(() => {
-    // Every other action keeps the app's own object as `this`, so a method that calls another reaches the app's, never Desk's.
-    const bound = Object.fromEntries(Object.entries(actions).map(([key, value]) => [key, typeof value === "function" ? value.bind(actions) : value])) as Actions;
-    const desk: Actions = {
-      ...bound,
-      ...(scope ? actions.explorerIn(scope.device, scope.checkout.path) : {}),
-      openMission: (missionId: string) => room.mission(missionId),
-      openSessionPullRequest: (pull: Parameters<Actions["openSessionPullRequest"]>[0]) => openPullRequest(actions, pull.url, `#${pull.number}`),
-      followRelation: (_source: string, target: string) => actions.openDeskSession(target),
-      openAgent: (pane: string) => actions.openDeskSession(pane),
-      // An HTML file opens as its page unless the Explorer asks for its source, as the Workspace's does.
-      openFile: (path: string, preview: boolean, source = false) => openExplorerFile(actions, scope, path, { preview, source }),
-      openFileBeside: (path: string) => openExplorerFile(actions, scope, path, { beside: true, source: true }),
-    };
-    return desk;
-  }, [actions, room, scope]);
+  return useMemo(() => deskPartActions(actions, room, scope), [actions, room, scope]);
+}
+
+/** `useDeskPartActions`'s actions, whose opens of a mission, a PR or a session go where `room` opens them. */
+function deskPartActions(actions: Actions, room: RoomActions, scope: ExplorerScope | null): Actions {
+  // Every other action keeps the app's own object as `this`, so a method that calls another reaches the app's, never Desk's.
+  const bound = Object.fromEntries(Object.entries(actions).map(([key, value]) => [key, typeof value === "function" ? value.bind(actions) : value])) as Actions;
+  return {
+    ...bound,
+    ...(scope ? actions.explorerIn(scope.device, scope.checkout.path) : {}),
+    openMission: (missionId: string) => room.mission(missionId),
+    openSessionPullRequest: (pull: Parameters<Actions["openSessionPullRequest"]>[0]) => room.pull(pull),
+    followRelation: (_source: string, target: string) => room.pane(target),
+    openAgent: (pane: string) => room.pane(pane),
+    // An HTML file opens as its page unless the Explorer asks for its source, as the Workspace's does.
+    openFile: (path: string, preview: boolean, source = false) => openExplorerFile(actions, scope, path, { preview, source }),
+    openFileBeside: (path: string) => openExplorerFile(actions, scope, path, { beside: true, source: true }),
+  };
 }
 
 /** A pull request's card on Desk's desk, in the project that lists it (the same PR is one tab, B14). */
@@ -829,7 +858,7 @@ function useThreadListActions(actions: Actions, room: RoomActions, openOutput: (
     onClear: (pane) => actions.deskListClear(listKey({ session: pane })),
     onWorkspace: (pane) => actions.openAgent(pane),
     onEnd: (pane) => actions.closeSession(pane),
-    onPull: (pull) => openPullRequest(actions, pull.url, `#${pull.number}`),
+    onPull: room.pull,
     onTab: (display) => actions.deskFocusTab(display.id),
     onRevealed: () => actions.deskListRevealed(),
   }), [actions, room, openOutput, key]);
