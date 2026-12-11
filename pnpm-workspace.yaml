@@ -20,4 +20,4 @@ onlyBuiltDependencies:
   - esbuild
 
 patchedDependencies:
-  '@xterm/addon-unicode-graphemes@0.4.0': patches/@xterm__addon-unicode-graphemes@0.4.0.patch
+  '@xterm/addon-unicode-graphemes@0.4.0': patches/xterm-addon-unicode-graphemes-0.4.0.patch
