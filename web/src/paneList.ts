@@ -42,7 +42,10 @@ export type PaneListModel = {
   browser: ViewDisplaySnapshot[];
   /** The desk's file tabs no pane owns. */
   files: ViewDisplaySnapshot[];
-  /** Every line: none draws no column. */
+  /**
+   * Every line, and none while no pane made anything: the operator's own tabs alone would only repeat the desk's strip,
+   * so they draw no column of their own.
+   */
   count: number;
 };
 
@@ -79,6 +82,6 @@ export function paneList(input: PaneListInput): PaneListModel {
   const unowned = [...input.displays].reverse().filter((display) => !display.owner_pane);
   const browser = unowned.filter((display) => display.kind === "browser");
   const files = unowned.filter((display) => display.kind === "file");
-  const count = sections.reduce((sum, section) => sum + 1 + section.count, 0) + browser.length + files.length;
+  const count = sections.length === 0 ? 0 : sections.reduce((sum, section) => sum + 1 + section.count, 0) + browser.length + files.length;
   return { sections, browser, files, count };
 }

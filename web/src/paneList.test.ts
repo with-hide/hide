@@ -66,8 +66,8 @@ describe("the list beside a Workspace's desk", () => {
     expect(model.sections.map((section) => [section.name, section.agent, section.mark])).toEqual([["zsh", null, "look"]]);
   });
 
-  it("holds no line, and so draws no column, while no pane made anything and the operator opened nothing", () => {
-    const model = paneList(input({ panes: [{ id: "p1", title: "" }], open: "p1", rows: rows(row("p1")), displays: [tab("owned", "file", "p1")] }));
+  it("holds no line, and so draws no column, while no pane made anything, whatever the operator opened on the desk", () => {
+    const model = paneList(input({ panes: [{ id: "p1", title: "" }], open: "p1", rows: rows(row("p1")), displays: [tab("notes.md", "file"), tab("docs", "browser")] }));
     expect(model.count).toBe(0);
   });
 });
