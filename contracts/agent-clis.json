@@ -23,7 +23,7 @@
       "package": "@earendil-works/pi-coding-agent"
     },
     "omp": {
-      "version": "18.7.0",
+      "version": "19.4.11",
       "installer": "omp"
     },
     "agy": {
