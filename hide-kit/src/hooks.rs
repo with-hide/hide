@@ -39,6 +39,11 @@ pub(crate) fn observe(target: &KitTarget, runtime: AgentRuntime, at: AccountAt<'
             ));
         }
         // Reading a file never says Off: the kit's record does (`HookStatus::Off`).
+        HookStatus::NotInstalled | HookStatus::Off
+            if hide_agent_hooks::install::others_hold(runtime, at, install) =>
+        {
+            Observed::Taken
+        }
         HookStatus::NotInstalled | HookStatus::Off => Observed::Missing,
         HookStatus::Outdated { version } => Observed::Stale(Reason::new(
             PartCause::OlderVersion,

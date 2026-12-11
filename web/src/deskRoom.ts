@@ -56,9 +56,10 @@ export type DeskRoomWindow = {
    */
   reveal: ListReveal | null;
   /**
-   * The pane whose input box a `답하기` or `직접 쓰기` press asked for and has not given the keyboard yet: that
-   * session's panel takes it once its box stands (`takeAnswer`), whether the session was open at the press or
-   * opened because of it; its pane closing or moving, any other open, a close or leaving Desk lets it go, so a
+   * The pane a `답하기` press, a question pressed in the tray or `직접 쓰기` asked the keyboard for and has not given it
+   * yet: where the session is answered takes it (`takeAnswer`), its terminal while the left shows that, else its input
+   * box once it stands (operator, thread #94, 2026-12-11), whether the session was open at the press or opened because
+   * of it; its pane closing or moving, any other open, a close or leaving Desk lets it go, so a
    * session opened or resumed later takes nothing from it.
    */
   answer: string | null;
@@ -179,23 +180,22 @@ export function leftSession(room: DeskRoomWindow): string | null {
 }
 
 /**
- * A session opened in the room (B2, B3, B36; operator decision 2026-12-09, thread #66): it stands at the left,
- * whatever stands at the right staying there, on its conversation, or on its terminal when `terminal` asks (a mission
- * node's `터미널`); opened again with neither, it stays as it shows. A tree of another session's checkout is not this
- * one's, so that column closes; a project's tree stays. `answer` asks for its input box's keyboard.
+ * A session opened in the room (B2, B3, B36; operator decisions 2026-12-09, thread #66, and 2026-12-11, thread #94):
+ * it stands at the left, whatever stands at the right staying there, on its terminal whatever way in opened it, unless
+ * `terminal` picks (a mission node's `대화` its conversation); the session the left already shows stays as it shows, the
+ * operator's `⌘J` kept, unless `terminal` picks. A tree of another session's checkout is not this one's, so that column
+ * closes; a project's tree stays. `answer` asks for the keyboard where the session is answered (`DeskRoomWindow.answer`).
  */
 export function openSession(room: DeskRoomWindow, pane: string, options: { answer?: boolean; terminal?: boolean } = {}): DeskRoomWindow {
   const answer = options.answer ? pane : null;
-  // A `답하기` press asks for the box, which only the conversation has.
-  const terminal = answer ? false : options.terminal;
   const left = room.left;
   if (left?.session?.pane === pane) {
-    const next = terminal ?? left.session.terminal;
-    if (room.answer === answer && left.session.terminal === next) return room;
-    return { ...room, answer, left: { ...left, session: { pane, terminal: next } } };
+    const terminal = options.terminal ?? left.session.terminal;
+    if (room.answer === answer && left.session.terminal === terminal) return room;
+    return { ...room, answer, left: { ...left, session: { pane, terminal } } };
   }
   const tree = left?.tree && "pane" in left.tree ? null : (left?.tree ?? null);
-  return { ...room, left: { ...(left ?? LEFT_OPENED), session: { pane, terminal: terminal ?? false }, tree, views: false, opened: withOpened(left?.opened ?? [], pane) }, answer, reply: null };
+  return { ...room, left: { ...(left ?? LEFT_OPENED), session: { pane, terminal: options.terminal ?? true }, tree, views: false, opened: withOpened(left?.opened ?? [], pane) }, answer, reply: null };
 }
 
 /**

@@ -3227,9 +3227,10 @@ pub(super) mod tests {
         bot.row(asking);
         assert_eq!(bot.send_refusal(CHILD_PANE), None, "a prompt is open");
 
-        // Admitted while that prompt stood, each write meets what the
+        // Admitted while that prompt stood, the write meets what the
         // session shows by then: another prompt in its place, or none, takes
-        // no key, on this machine and on a guest's pane alike.
+        // no key, on this machine and on a guest's pane alike. The text and
+        // its Enter are one submission, which the holder writes whole.
         let node = bot.runtime.node.as_str().to_owned();
         let answer = bot
             .runtime
@@ -3243,16 +3244,7 @@ pub(super) mod tests {
             let row = &mut runtime.snapshot.navigator.agents[0];
             row.state_change_seq = row.state_change_seq.map(|seq| seq + 1);
         };
-        let replaced_during_text = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let engine = {
-            let (weak, replaced) = (weak.clone(), replaced_during_text.clone());
-            crate::engine::fake::FakeEngine::start(move |method, _| {
-                if method == "send_text" && replaced.load(std::sync::atomic::Ordering::SeqCst) {
-                    next_prompt(&weak);
-                }
-                crate::engine::fake::reply(())
-            })
-        };
+        let engine = crate::engine::fake::FakeEngine::start(|_, _| crate::engine::fake::reply(()));
         let local = || crate::pane_command::Prepared {
             engine: Some(engine.engine()),
             step: crate::pane_command::Step::Send {
@@ -3279,26 +3271,26 @@ pub(super) mod tests {
         };
 
         assert!(local().run().is_ok(), "the prompt it saw still stands");
-        assert_eq!(writes(), 2, "the text, then Enter");
+        assert_eq!(writes(), 1, "the text and its Enter, one submission");
 
-        replaced_during_text.store(true, std::sync::atomic::Ordering::SeqCst);
+        next_prompt(&weak);
         let refused = local().run().unwrap_err();
         let (code, sent) = crate::coordination::split_refusal(&refused);
         assert_eq!(
             code,
             crate::access::DESK_NO_PROMPT,
-            "another prompt took its place while the text was written"
+            "another prompt took its place before the write"
         );
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(sent.unwrap()).unwrap(),
-            json!({"text_sent": true, "keys_sent": [], "enter_sent": false}),
-            "the refusal says what landed"
+            json!({"text_sent": false, "keys_sent": [], "enter_sent": false}),
+            "the refusal says nothing landed"
         );
-        assert_eq!(writes(), 3, "its Enter never went");
+        assert_eq!(writes(), 1, "nothing more was written");
 
         let guest = super::super::super::pane_command::tests::GuestRoutes {
             tap_connected: true,
-            typed: std::sync::Mutex::default(),
+            ..Default::default()
         };
         let guest = std::sync::Arc::new(guest);
         let routes: std::sync::Arc<dyn hide_node_link::terminal::TerminalRoutes> = guest.clone();
@@ -3309,6 +3301,7 @@ pub(super) mod tests {
                 terminals: routes,
                 text: Some("1".into()),
                 enter: true,
+                agent: None,
             },
             noted: None,
             caller: String::new(),
@@ -3323,7 +3316,7 @@ pub(super) mod tests {
             "the prompt moved on before the guest's permit came"
         );
         assert!(
-            guest.typed.lock().unwrap().is_empty(),
+            guest.typed.lock().unwrap().is_empty() && guest.prompted.lock().unwrap().is_empty(),
             "no key reached the guest"
         );
     }

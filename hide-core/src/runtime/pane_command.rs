@@ -257,15 +257,16 @@ impl Runtime {
         ) {
             return Ok(None);
         }
-        let listed = self
+        let Some(listed) = self
             .snapshot
             .navigator
             .guest_panes
             .iter()
-            .any(|guest| guest.panes.iter().any(|listed| listed.id == *pane));
-        if !listed {
+            .flat_map(|guest| &guest.panes)
+            .find(|listed| listed.id == *pane)
+        else {
             return Err("pane_unavailable".into());
-        }
+        };
         match command {
             PaneCommand::Send { paste: true, .. } => Err("paste_unsupported".into()),
             PaneCommand::Send { keys, .. } if !keys.is_empty() => Err("guest_pane_keys".into()),
@@ -274,6 +275,7 @@ impl Runtime {
                 terminals: std::sync::Arc::clone(&self.terminals),
                 text: text.clone(),
                 enter: *enter,
+                agent: listed.agent.clone(),
             })),
             _ => Err("guest_pane_read".into()),
         }
@@ -653,9 +655,14 @@ pub(in crate::runtime) mod tests {
     }
 
     /// The routes of a host whose guest's tap takes input or does not.
+    #[derive(Default)]
     pub(in crate::runtime) struct GuestRoutes {
         pub(in crate::runtime) tap_connected: bool,
+        /// The tap's write fails after the permit came.
+        pub(in crate::runtime) write_fails: bool,
         pub(in crate::runtime) typed: std::sync::Mutex<Vec<(String, Vec<u8>)>>,
+        /// Each prompt handed to the tap: the pane, the agent and the text.
+        pub(in crate::runtime) prompted: std::sync::Mutex<Vec<(String, String, Vec<u8>)>>,
     }
 
     impl hide_node_link::terminal::TerminalNode for GuestRoutes {
@@ -685,6 +692,16 @@ pub(in crate::runtime) mod tests {
                 self.typed.lock().unwrap().push((pane, bytes));
             }
         }
+        fn type_prompt(&self, pane: &str, agent: &str, text: Vec<u8>) -> bool {
+            if self.write_fails {
+                return false;
+            }
+            self.prompted
+                .lock()
+                .unwrap()
+                .push((pane.to_owned(), agent.to_owned(), text));
+            true
+        }
         fn view(&self, _pane: &str, _size: hide_node_link::terminal::GridSize, _new: bool) {}
         fn redraw(&self, _pane: &str) {}
     }
@@ -702,6 +719,9 @@ pub(in crate::runtime) mod tests {
 
     /// PRD device-connect-iroh D-77 (5), B10: a guest's pane on this machine
     /// is typed into through the guest's tap and is no pane the core reads.
+    /// Text with its Enter goes as one prompt for the agent the guest's core
+    /// told, which the guest's node types with the prompt's gap
+    /// (with-hide/hide issue 3903); text or Enter alone goes as keys.
     #[test]
     fn a_guests_pane_takes_text_and_enter_through_its_tap_and_no_read_key_or_paste() {
         use crate::engine::keys::PaneKey;
@@ -734,7 +754,7 @@ pub(in crate::runtime) mod tests {
                 name: None,
                 branch: None,
                 mark: None,
-                agent: None,
+                agent: Some("codex".into()),
                 id: PANE.into(),
                 pane: "w1:p1".into(),
                 since_unix_ms: 1,
@@ -742,7 +762,7 @@ pub(in crate::runtime) mod tests {
         }];
         let routes = Arc::new(GuestRoutes {
             tap_connected: true,
-            typed: Default::default(),
+            ..GuestRoutes::default()
         });
         runtime.terminals = Arc::clone(&routes) as _;
         for (command, code) in [
@@ -770,31 +790,61 @@ pub(in crate::runtime) mod tests {
         }
         assert!(routes.typed.lock().unwrap().is_empty());
 
-        let sent = runtime
-            .prepare_pane_command(
-                NODE,
-                "sender",
-                &context,
-                send(Some("ls"), Vec::new(), true, false),
-            )
-            .unwrap()
-            .run()
-            .unwrap();
+        let sends = |runtime: &Runtime, text: Option<&str>, enter: bool| {
+            runtime
+                .prepare_pane_command(
+                    NODE,
+                    "sender",
+                    &context,
+                    send(text, Vec::new(), enter, false),
+                )
+                .unwrap()
+                .run()
+        };
         assert_eq!(
-            sent,
-            json!({"pane": PANE, "text_sent": true, "keys_sent": [], "enter_sent": true})
+            sends(&runtime, Some("ls"), true),
+            Ok(json!({"pane": PANE, "text_sent": true, "keys_sent": [], "enter_sent": true}))
+        );
+        assert_eq!(
+            routes.prompted.lock().unwrap().as_slice(),
+            [(PANE.to_owned(), "codex".to_owned(), b"ls".to_vec())],
+            "the text and its Enter, one prompt for the pane's agent"
+        );
+        assert!(routes.typed.lock().unwrap().is_empty());
+        assert_eq!(
+            sends(&runtime, Some("ls"), false),
+            Ok(json!({"pane": PANE, "text_sent": true, "keys_sent": [], "enter_sent": false}))
+        );
+        assert_eq!(
+            sends(&runtime, None, true),
+            Ok(json!({"pane": PANE, "text_sent": false, "keys_sent": [], "enter_sent": true}))
         );
         assert_eq!(
             routes.typed.lock().unwrap().as_slice(),
-            [(PANE.to_owned(), b"ls\r".to_vec())]
+            [
+                (PANE.to_owned(), b"ls".to_vec()),
+                (PANE.to_owned(), b"\r".to_vec())
+            ],
+            "text or Enter alone, as keys"
+        );
+        assert_eq!(routes.prompted.lock().unwrap().len(), 1);
+
+        // The tap's write failed after the permit came: the send says
+        // nothing was handed over.
+        let failing = Arc::new(GuestRoutes {
+            tap_connected: true,
+            write_fails: true,
+            ..GuestRoutes::default()
+        });
+        runtime.terminals = Arc::clone(&failing) as _;
+        assert_eq!(
+            sends(&runtime, Some("ls"), true),
+            Err("pane_unavailable".into())
         );
 
         // The guest's node is not there to take it: nothing is typed and
         // the send says so.
-        let away = Arc::new(GuestRoutes {
-            tap_connected: false,
-            typed: Default::default(),
-        });
+        let away = Arc::new(GuestRoutes::default());
         runtime.terminals = Arc::clone(&away) as _;
         assert_eq!(
             runtime
@@ -809,6 +859,7 @@ pub(in crate::runtime) mod tests {
             Err("pane_unavailable".into())
         );
         assert!(away.typed.lock().unwrap().is_empty());
+        assert!(away.prompted.lock().unwrap().is_empty());
     }
 
     /// A send counts as input routed to the agent's pane, the answer that
@@ -929,7 +980,9 @@ pub(in crate::runtime) mod tests {
                     }),
                     None => crate::engine::fake::refused("pane_not_found", "no screen"),
                 },
-                "send_text" | "press_pane_keys" | "paste_text" => crate::engine::fake::reply(()),
+                "send_text" | "press_pane_keys" | "paste_text" | "send_text_then_keys" => {
+                    crate::engine::fake::reply(())
+                }
                 other => panic!("a send reads the composer and writes input, got {other}"),
             }
         }
@@ -977,8 +1030,11 @@ pub(in crate::runtime) mod tests {
             .collect()
     }
 
-    /// The text goes in first, then the keys in order with Enter last, in
-    /// one press, and the answer says what the engine took.
+    /// The text goes in first, then the keys in order with Enter last, as
+    /// one submission whose keys wait the prompt's gap behind the text (an
+    /// agent that reads fast keys as a paste, as Codex 0.174 and later do,
+    /// would take an Enter right behind them as a line break), and the
+    /// answer says what the engine took.
     #[test]
     fn a_send_types_the_text_then_presses_the_keys_and_enter_and_says_what_landed() {
         use crate::engine::keys::PaneKey;
@@ -1000,16 +1056,10 @@ pub(in crate::runtime) mod tests {
         );
         assert_eq!(
             written(&send_engine),
-            vec![
-                (
-                    "send_text".to_owned(),
-                    json!({"pane": "recipient","text":"2"})
-                ),
-                (
-                    "press_pane_keys".to_owned(),
-                    json!({"pane": "recipient","keys":["down","esc","enter"]})
-                ),
-            ]
+            vec![(
+                "send_text_then_keys".to_owned(),
+                json!({"pane": "recipient","text":"2","paste":false,"keys":["down","esc","enter"]})
+            )]
         );
     }
 
@@ -1250,18 +1300,9 @@ pub(in crate::runtime) mod tests {
             .map(|resubmit| resubmit.retype)
     }
 
-    /// The landed part of a partial send, as its refusal's `sent` detail.
-    fn sent_of(refusal: &str) -> (&str, serde_json::Value) {
-        let (code, detail) = crate::coordination::split_refusal(refusal);
-        (
-            code,
-            serde_json::from_str(detail.expect("what landed")).unwrap(),
-        )
-    }
-
-    /// A send that stopped partway, its keys refused or their reply lost,
-    /// landed its text and answered nothing: the parent's unconfirmed brief
-    /// is not typed again for it, and the refusal says what landed. The
+    /// A send whose text and keys were refused, or whose reply was lost,
+    /// answered nothing: the parent's unconfirmed brief is not typed again
+    /// for it, and a lost reply says nothing is known to have landed. The
     /// same send landing whole is the answer that lets the brief be typed
     /// again.
     #[test]
@@ -1270,14 +1311,14 @@ pub(in crate::runtime) mod tests {
         for (send_engine, code) in [
             (
                 SendEngine {
-                    refuse: vec!["press_pane_keys"],
+                    refuse: vec!["send_text_then_keys"],
                     ..SendEngine::default()
                 },
-                "keys_not_sent",
+                "pane_unavailable",
             ),
             (
                 SendEngine {
-                    lose: vec!["press_pane_keys"],
+                    lose: vec!["send_text_then_keys"],
                     ..SendEngine::default()
                 },
                 "send_unconfirmed",
@@ -1295,13 +1336,15 @@ pub(in crate::runtime) mod tests {
                 false,
             )
             .unwrap_err();
-            assert_eq!(
-                sent_of(&refused),
-                (
-                    code,
-                    json!({"text_sent": true, "keys_sent": [], "enter_sent": false})
-                )
-            );
+            let (refusal, sent) = crate::coordination::split_refusal(&refused);
+            assert_eq!(refusal, code);
+            if let Some(sent) = sent {
+                assert_eq!(
+                    serde_json::from_str::<serde_json::Value>(sent).unwrap(),
+                    json!({"text_sent": false, "keys_sent": [], "enter_sent": false}),
+                    "{code}: nothing is known to have landed"
+                );
+            }
             assert_eq!(
                 screen_answered(&runtime),
                 Some(false),
@@ -1327,12 +1370,12 @@ pub(in crate::runtime) mod tests {
         }
     }
 
-    /// A person who types while the send's text is on its way keeps their
-    /// input: the send stops before its keys with `operator_typing` and
-    /// says the text landed, and the person's input stays a draft the next
-    /// send is held by.
+    /// A person who types while a send of text and keys is on its way keeps
+    /// their input: the send's text and keys go as one submission, which the
+    /// pane's node writes whole before the person's keys, and the person's
+    /// input stays a draft the next send is held by.
     #[test]
-    fn a_person_typing_during_a_send_stops_it_before_its_next_write_and_keeps_their_draft() {
+    fn a_person_typing_during_a_send_keeps_their_draft_and_holds_the_next_send() {
         use crate::engine::keys::PaneKey;
         let send_engine = Arc::new(std::sync::Mutex::new(SendEngine {
             screen: Some(include_str!(
@@ -1349,8 +1392,8 @@ pub(in crate::runtime) mod tests {
             observation.last_input_at_unix_ms = 1;
         }
         send_engine.lock().unwrap().typed_during =
-            Some(("send_text", "recipient", Arc::downgrade(&runtime)));
-        let refused = send(
+            Some(("send_text_then_keys", "recipient", Arc::downgrade(&runtime)));
+        let sent = send(
             &runtime,
             &context,
             "recipient",
@@ -1359,21 +1402,18 @@ pub(in crate::runtime) mod tests {
             true,
             false,
         )
-        .unwrap_err();
+        .unwrap();
         assert_eq!(
-            sent_of(&refused),
-            (
-                "operator_typing",
-                json!({"text_sent": true, "keys_sent": [], "enter_sent": false})
-            )
+            sent,
+            json!({"pane":"recipient","text_sent":true,"keys_sent":["down"],"enter_sent":true})
         );
         assert_eq!(
             written(&send_engine),
             vec![(
-                "send_text".to_owned(),
-                json!({"pane": "recipient", "text": "y"})
+                "send_text_then_keys".to_owned(),
+                json!({"pane": "recipient", "text": "y", "paste": false, "keys": ["down", "enter"]})
             )],
-            "nothing is written after the person's input"
+            "one submission"
         );
         assert!(runtime.lock().unwrap().person_draft("recipient"));
         send_engine.lock().unwrap().typed_during = None;

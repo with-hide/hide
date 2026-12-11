@@ -37,7 +37,7 @@ describe("Desk's room", () => {
   it("opens a session at the left and keeps the thread at the right", () => {
     const thread = openThread(DESK_ROOM_CLOSED, 12);
     const open = openSession(thread, "p4");
-    expect(open).toMatchObject({ thread: 12, left: { session: { pane: "p4", terminal: false }, tree: null, expanded: false, views: false, opened: ["p4"], cleared: [] } });
+    expect(open).toMatchObject({ thread: 12, left: { session: { pane: "p4", terminal: true }, tree: null, expanded: false, views: false, opened: ["p4"], cleared: [] } });
     expect(rightSide(open, false)).toBe("thread");
     expect(leftSession(open)).toBe("p4");
     // From 개요 too: 개요 stays at the right.
@@ -52,7 +52,7 @@ describe("Desk's room", () => {
     const desk = showDesk(open);
     expect(desk.left).toEqual({ session: null, tree: null, expanded: false, views: false, opened: ["p4"], cleared: [] });
     expect(deskShown(desk, 2)).toBe(true);
-    expect(openSession(desk, "p5").left?.session).toEqual({ pane: "p5", terminal: false });
+    expect(openSession(desk, "p5").left?.session).toEqual({ pane: "p5", terminal: true });
     expect(showDesk(desk)).toBe(desk);
     // The desk's own agent opening a file does not take away a session the operator reads (B35).
     expect(agentShowDesk(open)).toBe(open);
@@ -87,23 +87,31 @@ describe("Desk's room", () => {
     expect(leaveRoom(bare)).toBe(bare);
   });
 
-  // Operator decision 2026-12-01: `터미널 ⌘J` shows the session's terminal in its place and goes back to the conversation,
-  // whose box then takes the keyboard; every other session, a 답하기, a fold and leaving Desk start from the conversation.
-  it("shows the session's terminal in place of its conversation, and the conversation again for every other way in", () => {
+  // Operator decision 2026-12-01: `터미널 ⌘J` turns the left between the session's terminal and its conversation, whose
+  // box then takes the keyboard. Operator, thread #94, 2026-12-11: every way in opens a session on its terminal, an
+  // asking one too, the session shown stays as ⌘J turned it, and a way in that picks (a mission node's 대화) gets it.
+  it("opens a session on its terminal, keeps the one shown as ⌘J turned it, and gives a way in that picks its pick", () => {
     const open = openSession(DESK_ROOM_CLOSED, "p1");
+    expect(open.left?.session).toEqual({ pane: "p1", terminal: true });
     expect(toggleTerminal(DESK_ROOM_CLOSED)).toBe(DESK_ROOM_CLOSED);
-    const terminal = toggleTerminal(open);
-    expect(terminal.left?.session).toEqual({ pane: "p1", terminal: true });
-    expect(toggleTerminal(terminal)).toEqual({ ...open, answer: "p1" });
-    expect(openSession(terminal, "p1")).toBe(terminal);
-    expect(openSession(terminal, "p2").left?.session?.terminal).toBe(false);
-    expect(openSession(terminal, "p1", { answer: true })).toEqual({ ...open, answer: "p1" });
-    expect(endTerminal(terminal)).toEqual(open);
-    expect(followMoved(terminal, [{ pane_id: "p1", live_pane_id: "p9" }] as DeskMoved[]).left?.session).toEqual({ pane: "p9", terminal: false });
-    // A mission node's 터미널 opens the worker on its terminal, its 대화 on its conversation.
-    expect(openSession(DESK_ROOM_CLOSED, "p1", { terminal: true }).left?.session).toEqual({ pane: "p1", terminal: true });
-    expect(openSession(terminal, "p1", { terminal: false }).left?.session).toEqual({ pane: "p1", terminal: false });
-    expect(openSession(open, "p1", { terminal: true }).left?.session).toEqual({ pane: "p1", terminal: true });
+    const talk = toggleTerminal(open);
+    expect(talk).toMatchObject({ left: { session: { pane: "p1", terminal: false } }, answer: "p1" });
+    expect(toggleTerminal(takeAnswer(talk, "p1"))).toEqual(open);
+    // Opened again, the session on its conversation stays there, a question pressed asking for its box.
+    const reading = takeAnswer(talk, "p1");
+    expect(openSession(reading, "p1")).toBe(reading);
+    expect(openSession(reading, "p1", { answer: true })).toEqual({ ...reading, answer: "p1" });
+    // On its terminal a question pressed keeps it there, asking for the keyboard there.
+    expect(openSession(open, "p1", { answer: true })).toEqual({ ...open, answer: "p1" });
+    // Another session opens on its terminal, asking or not.
+    expect(openSession(reading, "p2").left?.session).toEqual({ pane: "p2", terminal: true });
+    expect(openSession(reading, "p2", { answer: true })).toMatchObject({ left: { session: { pane: "p2", terminal: true } }, answer: "p2" });
+    expect(endTerminal(open).left?.session).toEqual({ pane: "p1", terminal: false });
+    expect(followMoved(open, [{ pane_id: "p1", live_pane_id: "p9" }] as DeskMoved[]).left?.session).toEqual({ pane: "p9", terminal: false });
+    // A mission node's 대화 opens the worker on its conversation, its 터미널 on its terminal, shown or not.
+    expect(openSession(DESK_ROOM_CLOSED, "p1", { terminal: false }).left?.session).toEqual({ pane: "p1", terminal: false });
+    expect(openSession(open, "p1", { terminal: false }).left?.session).toEqual({ pane: "p1", terminal: false });
+    expect(openSession(reading, "p1", { terminal: true }).left?.session).toEqual({ pane: "p1", terminal: true });
   });
 
   it("draws the left only while it is not folded and holds a session, a tree or a tab, so its last tab closing closes it (B6)", () => {
@@ -116,7 +124,7 @@ describe("Desk's room", () => {
   it("opens and closes the session's tree with 파일 ⇧⌘E, and only with a session at the left (B37)", () => {
     expect(toggleExplorer(DESK_ROOM_CLOSED)).toBe(DESK_ROOM_CLOSED);
     const open = toggleExplorer(openSession(DESK_ROOM_CLOSED, "p1"));
-    expect(open.left).toEqual({ session: { pane: "p1", terminal: false }, tree: { pane: "p1" }, expanded: false, views: false, opened: ["p1"], cleared: [] });
+    expect(open.left).toEqual({ session: { pane: "p1", terminal: true }, tree: { pane: "p1" }, expanded: false, views: false, opened: ["p1"], cleared: [] });
     expect(toggleExplorer(open).left?.tree).toBeNull();
     // Another session's checkout is not this one's: its tree closes; a project's tree stays.
     expect(openSession(open, "p2").left?.tree).toBeNull();
@@ -277,8 +285,8 @@ describe("a thread at the right", () => {
     expect(openThread(other, 12).left, "back to the first thread: its desk shows again").toEqual({ session: null, tree: null, expanded: false, views: false, opened: [], cleared: [] });
     const reading = toggleTerminal(openSession(other, "p4"));
     const back = openThread(openThread(reading, 12), 3);
-    expect(back.left?.session, "a session there stands again, on its terminal as it was left").toEqual({ pane: "p4", terminal: true });
-    expect(openThread(openThread(toggleTerminal(reading), 12), 3).left?.session, "and on its conversation").toEqual({ pane: "p4", terminal: false });
+    expect(back.left?.session, "a session there stands again, on its conversation as ⌘J left it").toEqual({ pane: "p4", terminal: false });
+    expect(openThread(openThread(toggleTerminal(reading), 12), 3).left?.session, "and on its terminal").toEqual({ pane: "p4", terminal: true });
     expect(back.thread).toBe(3);
     const wide = toggleExpanded(toggleProjectFiles(other, "ws-app", 0));
     expect(openThread(openThread(wide, 12), 3).left, "its ⤢ and its tree come back").toEqual({ session: null, tree: { project: "ws-app" }, expanded: true, views: false, opened: [], cleared: [] });
@@ -371,8 +379,8 @@ describe("a thread at the right", () => {
     const settings = openSettings(DESK_ROOM_CLOSED, { id: "hide" });
     expect(toggleProjectFiles(settings, "ws-app", 0), "the bot settings have none").toBe(settings);
     const beside = toggleProjectFiles(openSession(replies, "p4"), "ws-app", 0);
-    expect(beside.left, "beside a session").toEqual({ session: { pane: "p4", terminal: false }, tree: { project: "ws-app" }, expanded: false, views: false, opened: ["p4"], cleared: [] });
-    expect(toggleProjectFiles(beside, "ws-app", 0).left?.session, "closing it keeps the session").toEqual({ pane: "p4", terminal: false });
+    expect(beside.left, "beside a session").toEqual({ session: { pane: "p4", terminal: true }, tree: { project: "ws-app" }, expanded: false, views: false, opened: ["p4"], cleared: [] });
+    expect(toggleProjectFiles(beside, "ws-app", 0).left?.session, "closing it keeps the session").toEqual({ pane: "p4", terminal: true });
   });
 
   it("brings 한눈에 back when the thread closes", () => {

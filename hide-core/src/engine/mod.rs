@@ -499,7 +499,8 @@ pub(crate) trait Engine: Send + Sync {
     /// the only keys, beside a wake's start, that a pane whose agent is
     /// asleep takes.
     fn send_sleep_keys(&self, wait: Wait, pane: &str, keys: &[&str]) -> Answer<()>;
-    /// Types `text` into a pane and submits it.
+    /// Types `text` into a pane and submits it, Enter after the prompt's
+    /// gap as [`Engine::send_text_then_keys`] presses it.
     fn submit_text(&self, wait: Wait, pane: &str, text: &str) -> Answer<()>;
     /// Presses one key in a pane.
     fn press_key(&self, wait: Wait, pane: &str, key: &str) -> Answer<()>;
@@ -508,6 +509,21 @@ pub(crate) trait Engine: Send + Sync {
     /// Puts `text` into a pane as one paste, bracketed when the program in
     /// the pane asked for bracketed paste, with no Enter after it.
     fn paste_text(&self, wait: Wait, pane: &str, text: &str) -> Answer<()>;
+    /// Types `text` into a pane, as one paste with `paste` (bracketed when
+    /// the program asked for bracketed paste), then presses `keys` in order
+    /// once the prompt's gap has passed since the text was written: one
+    /// submission whose gap the pane's holder keeps, as a prompt's
+    /// (`hide_node_link::prompt`), so an agent that reads fast keys as a
+    /// paste takes the keys as keys. The operator's keys typed meanwhile are
+    /// written after it. A refusal typed nothing.
+    fn send_text_then_keys(
+        &self,
+        wait: Wait,
+        pane: &str,
+        text: &str,
+        paste: bool,
+        keys: &[keys::PaneKey],
+    ) -> Answer<()>;
 
     // A pane's processes.
 

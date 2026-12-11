@@ -1151,6 +1151,20 @@ pub fn attest_checkout(
 /// One record per checkout-bound issuance or refusal, in the core's Logs
 /// file. It names the device, checkout and peer pid, never the caller's
 /// path, pane id, or reference bytes.
+/// Whether `hook` is an agent's status report from a hook that named its
+/// pane: the one hook request logged when its pane is not proved or it is
+/// refused before the core, so each hook event adds at most one line.
+fn status_from_pane(
+    request: &PaneRequest,
+    hook: &hide_agent_hooks::hook_request::HookRequest,
+) -> bool {
+    !request.pane_id.is_empty()
+        && matches!(
+            hook.command,
+            hide_node_link::panes::HookCommand::Status { .. }
+        )
+}
+
 fn note_checkout_capability(
     kind: &str,
     stage: &str,
@@ -1622,7 +1636,7 @@ fn answer_bootstrap(
                 // the seat's for as long as its process runs.
                 Some((token, path)) => (path, false, token),
                 None => {
-                    let (attestation, _) = attest_bootstrap(
+                    let (attestation, pane_reason) = attest_bootstrap(
                         peer,
                         request,
                         engine,
@@ -1631,6 +1645,18 @@ fn answer_bootstrap(
                         &guests_pane,
                     )
                     .map_err(|refused| refused.reason())?;
+                    // A hook that named its pane and was bound by its folder
+                    // instead reports nothing the core can take: say why the
+                    // pane was not proved, once per status report.
+                    if let Some(pane_reason) = pane_reason
+                        && status_from_pane(request, hook)
+                    {
+                        hide_core::diagnostic!(json!({
+                            "component": "pane_auth", "kind": "hook.pane_unproved",
+                            "pane_id": request.pane_id, "peer_pid": peer,
+                            "reason": pane_reason,
+                        }));
+                    }
                     let holder = if request.one_shot {
                         Some((peer, process_start(peer).ok_or("caller_unavailable")?))
                     } else {
@@ -1690,10 +1716,20 @@ fn answer_bootstrap(
         })();
         let (answer, persistent) = match result {
             Ok(answer) => answer,
-            Err(reason) => (
-                json!({"ok":false,"reason":reason,"next_action":refusal_next_action(reason)}),
-                None,
-            ),
+            Err(reason) => {
+                // The hook records this on its own side; the daemon's log
+                // keeps it beside the spawn that waits for the session.
+                if status_from_pane(request, hook) {
+                    hide_core::diagnostic!(json!({
+                        "component": "pane_auth", "kind": "hook.refused",
+                        "pane_id": request.pane_id, "peer_pid": peer, "reason": reason,
+                    }));
+                }
+                (
+                    json!({"ok":false,"reason":reason,"next_action":refusal_next_action(reason)}),
+                    None,
+                )
+            }
         };
         if writeln!(stream, "{answer}").is_ok()
             && let Some(token) = persistent

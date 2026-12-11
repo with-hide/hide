@@ -47,7 +47,6 @@ import { installWindowFocus } from "./windowFocus";
 import { installDeskRoom } from "./deskSides";
 import { installShownThread } from "./windowThread";
 import { drawnViews, installKeyboardOwner, keyboardCommandOwner, moveKeyboardToDeskLeft, noteCommandDelivered, subscribeKeyboardOwner } from "./viewFocus";
-import { focusTerminal } from "./terminals";
 import { composingKey } from "./keys";
 import { deskOn } from "./desk";
 import { escapeStopFor } from "./escapeStops";
@@ -183,12 +182,9 @@ function commitThreadItem(chosen: CycleItem, scope: ThreadScope, originKey: stri
       actions.openDeskThread(scope.thread, scope.bot, { reply: true });
       return true;
     case "session": {
-      const pane = target.item.pane;
-      const shown = useUiStore.getState().deskRoom.left?.session;
+      // The session takes the keyboard where it is answered, its terminal or its box (`DeskRoomWindow.answer`).
       moveKeyboardToDeskLeft();
-      if (shown?.pane !== pane) actions.openDeskSession(pane, { terminal: true });
-      else if (shown.terminal) focusTerminal(pane);
-      else actions.openDeskSession(pane, { answer: true });
+      actions.openDeskSession(target.item.pane, { answer: true });
       return true;
     }
     case "view":

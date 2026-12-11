@@ -20,7 +20,7 @@ import { PICKED, type ListPicked, type ThreadListActions } from "./thread-list";
  * The rail: 볼 것 as one item with one 볼 것 dot while any View is not looked at, then each mission as the mission mark
  * and its sessions, then 작업's sessions, each session its state's mark and its agent's mark
  * as its row draws them, dimmed once ended; a press opens what the line opens and the session the left shows reads as
- * picked. PR and 브라우저 have no item: they wait for the column to unfold.
+ * picked. PR, 브라우저 and 파일 have no item: they wait for the column to unfold.
  */
 export function ThreadListRail({ model, picked, actions }: { model: ThreadListModel; picked: ListPicked; actions: Pick<ThreadListActions, "onViewsAll" | "onMission" | "onSession"> }) {
   const { t } = useInterfaceTranslation();

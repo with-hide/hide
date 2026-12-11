@@ -32,8 +32,8 @@
 //! next row does not carry on (`Frame::link_ends`), which tells a link an
 //! agent's TUI broke across rows from one that filled its row. A program's
 //! A full fragment, and a delta whose view moved, says where the screen
-//! stands in its history and what the program asked of the pointer, as
-//! [`VIEW_OSC`]. A program's
+//! stands in its history, what the program asked of the pointer and how the
+//! parser measures text, as [`VIEW_OSC`], ahead of the cells it measures. A program's
 //! own OSC never reaches the receiver, since a fragment is drawn from the
 //! parsed cells, so only the holder writes these.
 
@@ -68,10 +68,13 @@ pub const LINK_END_OSC: u16 = 7720;
 /// The private OSC that says where the screen stands (`Frame::view`):
 /// `ESC ] 7721 ; <top> ; <bottom> ; <flags> ESC \`, the history row the
 /// screen's top row is and the most it can be, counted from the oldest row
-/// kept, and flags bit 0 when the program takes pointer events and bit 1
-/// while the alternate screen shows. The web shell reads it
-/// (`web/src/terminalView.ts`) to select past the screen's edge and to give
-/// a drag to the program; a terminal that does not know it drops it.
+/// kept, and flags bit 0 when the program takes pointer events, bit 1
+/// while the alternate screen shows and bit 2 while the parser measures text
+/// code point by code point (`View::clustered` off; set only then, so a
+/// receiver built before it reads the usual screen). The web shell reads it
+/// (`web/src/terminalView.ts`) to select past the screen's edge, to give a
+/// drag to the program and to measure text as the parser does; a terminal
+/// that does not know it drops it.
 pub const VIEW_OSC: u16 = 7721;
 
 /// The most bytes [`VIEW_OSC`] takes: its frame, two `u64`s and a flag digit.
@@ -401,7 +404,8 @@ fn write_rows(out: &mut Pieces, osc: u16, frame: &Frame, bits: &[bool]) {
 
 /// Writes `view` as [`VIEW_OSC`].
 fn write_view(out: &mut Pieces, view: View) {
-    let flags = u8::from(view.mouse) | (u8::from(view.alternate) << 1);
+    let flags =
+        u8::from(view.mouse) | (u8::from(view.alternate) << 1) | (u8::from(!view.clustered) << 2);
     let mut bytes = Vec::with_capacity(MAX_VIEW);
     let _ = write!(
         bytes,
@@ -615,6 +619,19 @@ mod tests {
         let moved = encoder.encode(pane.take(false).unwrap(), false);
         assert!(!moved.pieces.is_empty());
         assert!(view(&moved).is_empty());
+
+        // A program that turns grapheme clustering off is measured code
+        // point by code point, and the view says so ahead of the cells.
+        pane.feed("\x1b[?2027l\u{1f5d1}\u{fe0f}".as_bytes(), &mut Vec::new());
+        let unclustered = encoder.encode(pane.take(false).unwrap(), false);
+        assert_eq!(view(&unclustered), ["7721;0;0;7"]);
+        let bytes: Vec<u8> = unclustered.pieces.concat();
+        let said = bytes.windows(6).position(|w| w == b"\x1b]7721").unwrap();
+        let drawn = bytes
+            .windows(4)
+            .position(|w| w == "\u{1f5d1}".as_bytes())
+            .unwrap();
+        assert!(said < drawn, "the view comes after the cells it measures");
     }
 
     // The URL of with-hide/hide-private#312 fills a 29-column row exactly.
