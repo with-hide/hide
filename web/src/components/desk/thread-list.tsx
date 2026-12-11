@@ -163,10 +163,10 @@ export function ThreadList({ model, views, picked, actions, label }: { model: Th
         </Group>
       ) : null}
       {model.pulls.length > 0 ? (
-        <Group group="pulls" label={t("desk.opened.pulls")} items={model.pulls}>
+        // A pull request never carries a dot, so its line starts at the column's edge (operator, 2026-12-11, mockup B).
+        <Group group="pulls" label={t("desk.opened.pulls")} items={model.pulls} flush>
           {(pull) => (
             <RowButton key={pull.url} className={cn(LINE, "pl-xs", picked.line === pickKey.pull(pull) && PICKED)} aria-current={picked.line === pickKey.pull(pull) ? "true" : undefined} onClick={() => actions.onPull(pull)} data-thread-list-pull={pull.number}>
-              <LineMark />
               <PrMark state={pull.state} label={pullLabel(pull)} stale={pull.stale} />
               <span className="min-w-0 flex-1 truncate text-foreground">{pull.title}</span>
             </RowButton>
@@ -201,7 +201,7 @@ export function ThreadList({ model, views, picked, actions, label }: { model: Th
  * thread #66's one folded line; 작업 joined them the same day): its name and count, its first `FIRST_LINES` lines, then
  * `모두 보기` for the rest. `open` shows every line, for a line the content shows that would be past the first.
  */
-function Group<T>({ group, label, items, open = false, children }: { group: string; label: string; items: readonly T[]; open?: boolean; children: (item: T) => ReactNode }) {
+function Group<T>({ group, label, items, open = false, flush = false, children }: { group: string; label: string; items: readonly T[]; open?: boolean; /** Its lines have no dot column, so `모두 보기` lines up with their marks. */ flush?: boolean; children: (item: T) => ReactNode }) {
   const { t } = useInterfaceTranslation();
   const [pressed, setAll] = useState(false);
   const all = pressed || open;
@@ -213,7 +213,7 @@ function Group<T>({ group, label, items, open = false, children }: { group: stri
       </p>
       {(all ? items : items.slice(0, FIRST_LINES)).map(children)}
       {!all && items.length > FIRST_LINES ? (
-        <Button variant="text" size="inline" className="self-start py-xxs pl-lg text-caption" onClick={() => setAll(true)} data-thread-list-more={group}>{t("desk.opened.more")}</Button>
+        <Button variant="text" size="inline" className={cn("self-start py-xxs text-caption", flush ? "pl-xs" : "pl-lg")} onClick={() => setAll(true)} data-thread-list-more={group}>{t("desk.opened.more")}</Button>
       ) : null}
     </section>
   );
@@ -298,7 +298,9 @@ function SessionLine({ session, picked, indent = false, conductor = false, actio
         <span className="min-w-0 truncate text-foreground">{name}</span>
         {conductor ? <span className="shrink-0 text-subtle-foreground" data-thread-list-conductor-word="true">{t("mission.conductor")}</span> : null}
       </span>
-      {session.words ? <span className="pointer-events-none relative shrink-0 truncate text-micro text-muted-foreground" data-thread-list-session-words="true">{session.words}</span> : null}
+      {/* The dot says a standing session's state, so its words stay in its name for a reader alone; an ended row has no
+          dot and keeps them (operator, 2026-12-11). */}
+      {session.ended && session.words ? <span className="pointer-events-none relative shrink-0 truncate text-micro text-muted-foreground" data-thread-list-session-words="true">{session.words}</span> : null}
       {session.ended && onClear ? (
         <Hint label={t("desk.opened.clear")}>
           <Button variant="row-action" size="icon-xs" className="relative" aria-label={`${t("desk.opened.clear")}: ${name}`} onClick={() => onClear(session.pane)} data-thread-list-clear={session.pane}><XIcon /></Button>

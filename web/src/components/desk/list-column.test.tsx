@@ -87,5 +87,6 @@ it("unfolds to its width on a double-click of the rail's edge, and an open colum
   expect(open.host.querySelector("[data-desk-list-column]")?.getAttribute("data-desk-list-column")).toBe("list");
   expect(open.host.querySelector("[data-thread-list]")).not.toBeNull();
   await open.doubleClick();
-  expect(open.changes).toEqual([{ list_width: 240 }]);
+  // Its first width is the floor, 180 (operator, 2026-12-11, replacing 240).
+  expect(open.changes).toEqual([{ list_width: 180 }]);
 });

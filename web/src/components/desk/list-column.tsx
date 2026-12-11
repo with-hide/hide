@@ -11,8 +11,9 @@ import { ColumnEdge } from "../column-edge";
  * The column at a thread's left edge (operator decision 2026-12-10, thread80 mockup ②, ③): the thread's list, or the
  * project's file tree while `파일` holds the column, at the width the core keeps (`listColumn.ts`), its right edge
  * dragging that width as the sidebar's does (`ColumnEdge`): the column alone follows the pointer over what the left
- * shows, which takes the width once, on release, and a double-click returns it to `--size-tree-ideal`. Past the floor
- * the list folds to its rail (`rail`), and the rail's edge dragged out or double-clicked unfolds it to its width. The
+ * shows, which takes the width once, on release, and a double-click returns it to its first width, the floor
+ * (`--size-tree-min`). Past the floor the list folds to its rail (`rail`), and the rail's edge dragged out or
+ * double-clicked unfolds it to its width. The
  * tree has no rail: while it holds the column the edge stops at the floor, and a folded list's column shows the tree at
  * its width. The column never takes more than half the left, so what the left shows keeps the rest.
  */
@@ -33,7 +34,8 @@ export function DeskListColumn({ tool, lane, rail, onChange, children }: {
     max: tokenPx("--size-sidebar-max"),
     rail: tokenPx("--size-rail"),
   });
-  const stored = () => storedListColumn(lane, tokenPx("--size-tree-ideal"), bounds());
+  // The list starts at its floor, the narrowest it stands, so what it lists beside takes the most width (operator, 2026-12-11).
+  const stored = () => storedListColumn(lane, tokenPx("--size-tree-min"), bounds());
   const [preview, setPreview] = useState<ListColumn | null>(null);
   const drag = useRef<{ start: ListColumn; landed: ListColumn; bounds: ListColumnBounds } | null>(null);
   // The preview stands until the core carries what it landed, so the column never draws the old width in between.
@@ -51,7 +53,7 @@ export function DeskListColumn({ tool, lane, rail, onChange, children }: {
     <div
       ref={box}
       className={cn("relative flex shrink-0", !rests && "min-w-(--size-tree-min) max-w-[min(var(--size-sidebar-max),50%)]")}
-      style={{ width: rests ? "var(--size-rail)" : (lane.list_width ?? "var(--size-tree-ideal)") }}
+      style={{ width: rests ? "var(--size-rail)" : (lane.list_width ?? "var(--size-tree-min)") }}
       data-desk-tool-column={tool}
       data-desk-list-column={folded ? "rail" : "list"}
     >
@@ -94,7 +96,7 @@ export function DeskListColumn({ tool, lane, rail, onChange, children }: {
           }}
           onReset={() => {
             const now = stored();
-            land(tool === "list" ? resetListColumn(now, tokenPx("--size-tree-ideal")) : { width: tokenPx("--size-tree-ideal"), folded: now.folded });
+            land(tool === "list" ? resetListColumn(now, tokenPx("--size-tree-min")) : { width: tokenPx("--size-tree-min"), folded: now.folded });
           }}
         />
       </div>
