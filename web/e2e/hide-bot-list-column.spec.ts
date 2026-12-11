@@ -1,7 +1,7 @@
 // A Hide Bot thread's list column (operator decision 2026-12-10, thread80 mockup ②, ③) on an isolated engine and
-// hided, thread 1 holding the sessions it started (`hide-bot-stack.ts`): the column's edge moves a guide alone, holding the
-// shell's drag mark, and lands its width once on release, by the sidebar's rule (operator decision 2026-12-12, mission-148);
-// past the floor the guide stands at the rail's edge and the release folds it to the icon rail, one line per group; a
+// hided, thread 1 holding the sessions it started (`hide-bot-stack.ts`): the column's box follows its edge live, holding the
+// shell's drag mark, and the core stores its width once on release, by the sidebar's rule (operator decision 2026-12-12,
+// mission-148, Hide Bot thread 105); past the floor it folds to the icon rail live, one line per group; a
 // reload keeps the width and the fold; a double-click on the rail's edge unfolds it to the width it had, and so does a
 // press on 작업's line. A View the thread's session opened and no one looked at wears the 볼 것 dot in the list's left
 // column, where a session's state mark stands, and in the rail on the files mark's corner.
@@ -50,7 +50,6 @@ test("a thread's list column drags its width, folds to its rail past the floor, 
     expect(opened.status, opened.out).toBe(0);
     await openLeft();
     const column = page.locator("[data-desk-tab-panel] [data-desk-tool-column='list']");
-    const guide = async () => Number(await column.locator("[data-column-guide]").getAttribute("data-column-guide"));
     const edge = column.locator("[data-desk-list-edge]");
     // What the left shows beside the column: the thread's desk, the View its session opened.
     const content = page.locator("[data-desk-tab-panel] [data-desk-left] > div").nth(1);
@@ -62,15 +61,14 @@ test("a thread's list column drags its width, folds to its rail past the floor, 
     // Its first width is the floor, so what the left shows beside it takes the most (operator, 2026-12-11).
     expect(await width(column), "the first width is the floor").toBe(165);
 
-    // Wider: a guide alone follows the pointer, the shell's drag mark freezing any page, and the column and what the
-    // left shows take the width on release.
-    const contentBefore = await content.boundingBox();
+    // Wider: the column follows the pointer and what the left shows follows it live, the shell's drag mark freezing any
+    // page; the core stores the width on release.
+    const contentBefore = (await content.boundingBox())!;
     let before = new Map(sent);
     const widen = await dragEdge(page, edge, 120);
-    expect(await guide()).toBe(285);
     await expect(page.locator("html")).toHaveAttribute("data-view-drag", "col-resize");
-    expect(await width(column)).toBe(165);
-    expect(await content.boundingBox()).toEqual(contentBefore);
+    expect(await width(column)).toBe(285);
+    expect((await content.boundingBox())!.x, "what the left shows moved with it").toBe(contentBefore.x + 120);
     expect(lands(before)).toBe(0);
     await widen();
     await expect(page.locator("html")).not.toHaveAttribute("data-view-drag", /.*/);
@@ -83,8 +81,7 @@ test("a thread's list column drags its width, folds to its rail past the floor, 
     // Past the floor it stops there, at 165, narrower than the 285 it was fixed at.
     before = new Map(sent);
     const narrow = await dragEdge(page, edge, -170);
-    expect(await guide()).toBe(165);
-    expect(await width(column), "the column waits for the release").toBe(285);
+    expect(await width(column)).toBe(165);
     await narrow();
     await expect.poll(() => width(column)).toBe(165);
     expect(last.get("desk_lane")).toEqual({ list_width: 165 });
@@ -92,12 +89,12 @@ test("a thread's list column drags its width, folds to its rail past the floor, 
     await rest(page);
     await screenshot(page, "list-column-narrow");
 
-    // Past halfway to the rail the guide stands at the rail's edge, and the release folds the column to the rail of the
-    // rows' marks, keeping the width it unfolds to.
+    // Past halfway to the rail the column is the rail at once, and the release stores the fold, keeping the width it
+    // unfolds to.
     before = new Map(sent);
     const fold = await dragEdge(page, edge, -100);
-    expect(await guide()).toBe(40);
-    await expect(column).toHaveAttribute("data-desk-list-column", "list");
+    await expect(column).toHaveAttribute("data-desk-list-column", "rail");
+    expect(lands(before)).toBe(0);
     await fold();
     await expect(column).toHaveAttribute("data-desk-list-column", "rail");
     // The list rail is its own, 40 wide (operator, 2026-12-12, mission-148 mockup v2).

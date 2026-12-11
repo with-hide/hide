@@ -49,6 +49,7 @@ import { forgetBellLines, queueBellLines, type BellColors } from "./terminalBell
 import { osc8Handler, registerTerminalLinks, terminalLinkAtCell, terminalPathOwner, type LinkState, type TerminalContextLink, type TerminalLinkActions } from "./terminalLinkProvider";
 import { isHtmlFile } from "./address";
 import { pointerModifiers, wheelRows } from "./wheel";
+import { SHELL_DRAG_ATTRIBUTES, shellDragging } from "./shellDrag";
 import { useShellStore, type TerminalChunk } from "./store";
 import { outsideFilesShown } from "./externalFiles";
 import { catalogWorkspaces, type SnapshotRest } from "./snapshot";
@@ -591,6 +592,44 @@ function sendGrid(paneId: string, instance: Instance, newView: boolean, onlyChan
   });
   const resize = resizeEvent(paneId, term.cols, term.rows, measured);
   if (resize) instance.dispatch(resize);
+}
+
+/**
+ * A shown pane's host changed size. While a shell drag runs (a column's edge moving the box beside it, live) the box
+ * follows the pointer but the grid waits: the pane is marked pending and nothing is fitted or sent, and once the drag
+ * mark goes each pending pane still shown fits and sends its grid once (operator decision 2026-12-12, mission-148,
+ * Hide Bot thread 105). So a drag costs one `terminal_viewport` and one `terminal_resize` per pane, not one per pointer move,
+ * and the program in the pane reflows once.
+ */
+function hostResized(instance: Instance) {
+  if (!shellDragging()) {
+    sendGrid(instance.paneId, instance, false, true);
+    return;
+  }
+  gridsAfterDrag.add(instance.paneId);
+  watchDragEnd();
+}
+
+/** Panes whose host resized during a shell drag, fitted when it ends. */
+const gridsAfterDrag = new Set<string>();
+let dragWatch: MutationObserver | null = null;
+
+/** Watches the root's drag mark until it goes, then fits each pending pane once; one watch at a time, gone with the drag. */
+function watchDragEnd() {
+  if (dragWatch || typeof MutationObserver === "undefined") return;
+  dragWatch = new MutationObserver(() => {
+    if (shellDragging()) return;
+    dragWatch?.disconnect();
+    dragWatch = null;
+    const pending = [...gridsAfterDrag];
+    gridsAfterDrag.clear();
+    for (const paneId of pending) {
+      const instance = instances.get(paneId);
+      // A pane parked or closed meanwhile fits when it is shown again, as any attach does.
+      if (instance?.host) sendGrid(paneId, instance, false, true);
+    }
+  });
+  dragWatch.observe(document.documentElement, { attributes: true, attributeFilter: [...SHELL_DRAG_ATTRIBUTES] });
 }
 
 /**
@@ -1478,8 +1517,9 @@ export function attachTerminal(
     });
   }
   // The observer also fires once when it starts watching, with the grid the
-  // attach below just sent; only a grid the host's new size changes goes out.
-  const observer = new ResizeObserver(() => sendGrid(shown.paneId, shown, false, true));
+  // attach below just sent; only a grid the host's new size changes goes out,
+  // and during a shell drag only once the drag ends (`hostResized`).
+  const observer = new ResizeObserver(() => hostResized(shown));
   observer.observe(host);
   shown.observer = observer;
   const needsFrame = fresh || shown.stale;

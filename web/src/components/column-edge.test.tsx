@@ -5,9 +5,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { shellDragging } from "../shellDrag";
 import { ColumnEdge } from "./column-edge";
 
-// A column's edge holds the shell's drag mark from press to release, so a browser View the guide crosses gives way to
-// its still, and lets it go on every way a drag ends (operator decision 2026-12-12, mission-148 D1); it moves a guide
-// alone and lands once (D2).
+// A column's edge holds the shell's drag mark from press to release, so a browser View shows its still and a terminal
+// keeps its grid while the box moves, and lets it go on every way a drag ends; the owner's box takes each move live and
+// the width lands once (operator decision 2026-12-12, mission-148, Hide Bot thread 105).
 
 let root: Root | null = null;
 beforeEach(() => {
@@ -33,38 +33,35 @@ function pointer(type: string, clientX: number) {
 }
 
 async function mount() {
-  const landed: number[] = [];
+  const calls: string[] = [];
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
   await act(async () => root!.render(
     <div style={{ position: "relative" }}>
-      <ColumnEdge label="Width" data-test-edge="true" onBegin={() => ({ guide: (travel) => 200 + travel, land: (travel) => landed.push(travel) })} onReset={() => {}} />
+      <ColumnEdge label="Width" data-test-edge="true" onBegin={() => ({ move: (travel) => calls.push(`move ${travel}`), land: (travel) => calls.push(`land ${travel}`), cancel: () => calls.push("cancel") })} onReset={() => {}} />
     </div>,
   ));
   const edge = host.querySelector<HTMLElement>("[data-test-edge]")!;
-  const guide = () => host.querySelector<HTMLElement>("[data-column-guide]")?.getAttribute("data-column-guide") ?? null;
   const fire = (type: string, x = 0) => act(async () => { edge.dispatchEvent(pointer(type, x)); });
-  return { edge, guide, fire, landed, unmount: () => act(async () => { root!.unmount(); root = null; }) };
+  return { edge, fire, calls, unmount: () => act(async () => { root!.unmount(); root = null; }) };
 }
 
-it("holds the shell drag mark from press to release and lands once, moving only a guide meanwhile", async () => {
+it("holds the shell drag mark from press to release, hands each move to the owner at once and lands once", async () => {
   const drag = await mount();
   expect(shellDragging()).toBe(false);
   await drag.fire("pointerdown", 100);
   expect(document.documentElement.getAttribute("data-view-drag"), "a browser View gives way to its still").toBe("col-resize");
-  expect(drag.guide()).toBe("200");
   await drag.fire("pointermove", 160);
   await drag.fire("pointermove", 140);
-  expect(drag.guide(), "the guide stands where the edge would land").toBe("240");
-  expect(drag.landed, "nothing lands while the pointer moves").toEqual([]);
+  expect(drag.calls, "the box follows each move").toEqual(["move 60", "move 40"]);
   await drag.fire("pointerup", 140);
   expect(shellDragging()).toBe(false);
-  expect(drag.guide()).toBeNull();
-  expect(drag.landed).toEqual([40]);
+  expect(drag.calls).toEqual(["move 60", "move 40", "land 40"]);
+  expect(drag.edge.hasAttribute("data-column-edge-dragging")).toBe(false);
 });
 
-it("lets the mark go and lands nothing on a pointer cancel, a lost capture or an unmount mid-drag", async () => {
+it("lets the mark go and puts the box back on a pointer cancel, a lost capture or an unmount mid-drag", async () => {
   for (const end of ["pointercancel", "lostpointercapture"]) {
     const drag = await mount();
     await drag.fire("pointerdown", 100);
@@ -72,10 +69,9 @@ it("lets the mark go and lands nothing on a pointer cancel, a lost capture or an
     expect(shellDragging()).toBe(true);
     await drag.fire(end);
     expect(shellDragging(), end).toBe(false);
-    expect(drag.guide(), end).toBeNull();
     // A release after the drag ended lands nothing.
     await drag.fire("pointerup", 130);
-    expect(drag.landed, end).toEqual([]);
+    expect(drag.calls, end).toEqual(["move 30", "cancel"]);
     await drag.unmount();
   }
   const drag = await mount();
@@ -83,4 +79,5 @@ it("lets the mark go and lands nothing on a pointer cancel, a lost capture or an
   expect(shellDragging()).toBe(true);
   await drag.unmount();
   expect(shellDragging(), "unmount").toBe(false);
+  expect(drag.calls).toEqual(["cancel"]);
 });

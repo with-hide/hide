@@ -426,6 +426,11 @@ type UiStore = {
   /** The focus asked for by a chip, a Return or a relationship Open, until another replaces it (S6 B15, B16). */
   relation: Relation | null;
   sidebarFocus: number;
+  /**
+   * The sidebar's content width while its edge drags it, and after the release until the core carries the width it
+   * landed; null at rest. The shell, the top row and the sidebar read it before the stored width (`useSidebarColumns`).
+   */
+  sidebarDragWidth: number | null;
   /** The raised Projects sections the operator unfolded past their cap; this page's alone, so a fresh list starts short. */
   raisedOpen: readonly string[];
   /** The raised Projects sections the operator folded to their head; page-local, so a fresh list starts open. */
@@ -768,6 +773,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   mainView: "work",
   relation: null,
   sidebarFocus: 0,
+  sidebarDragWidth: null,
   raisedOpen: [],
   raisedFolded: [],
   taskFoldsOpen: [],

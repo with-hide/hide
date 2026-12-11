@@ -127,7 +127,7 @@ it("rail's 볼 것 count reads N+ while the list holds more than it counts", asy
   expect(host.querySelector("[data-thread-list-rail-views] [data-thread-list-rail-number]")?.textContent).toBe("2+");
 });
 
-it("its edge moves a guide alone, to the rail's edge past the snap point, and the column lands once on release (operator decision 2026-12-12, mission-148 option 1)", async () => {
+it("its box takes the pointer's width as the edge moves, folds to the rail past the snap point live, and lands once on release (operator decision 2026-12-12, mission-148, Hide Bot thread 105)", async () => {
   const captured = new Set<number>();
   HTMLElement.prototype.setPointerCapture = function (id: number) { captured.add(id); };
   HTMLElement.prototype.releasePointerCapture = function (id: number) { captured.delete(id); };
@@ -143,18 +143,44 @@ it("its edge moves a guide alone, to the rail's edge past the snap point, and th
   };
   const { host, changes } = await draw({ view_width: null, session_width: null, list_width: 300 });
   const edge = host.querySelector<HTMLElement>("[data-desk-list-edge]")!;
+  const box = host.querySelector<HTMLElement>("[data-desk-tool-column]")!;
   const fire = (type: string, x: number) => act(async () => { edge.dispatchEvent(pointer(type, x)); });
-  const guide = () => host.querySelector("[data-column-guide]")?.getAttribute("data-column-guide") ?? null;
+  // The box's width in pixels while it is a list, the rail's token once it folds.
+  const drawn = () => [box.getAttribute("data-desk-list-column"), box.style.width.startsWith("var(") ? box.style.width : Number.parseFloat(box.style.width)];
   await fire("pointerdown", 300);
   await fire("pointermove", 360);
-  expect(guide()).toBe("360");
-  expect(host.querySelector("[data-desk-list-column]")?.getAttribute("data-desk-list-column"), "the column stands as it was").toBe("list");
-  // Past halfway from the floor to the rail, the guide stands at the rail's edge.
+  expect(drawn(), "the box follows the pointer").toEqual(["list", 360]);
+  await fire("pointermove", 250);
+  expect(drawn()).toEqual(["list", 250]);
+  // Past halfway from the floor to the rail, the box is the rail at once.
   await fire("pointermove", 90);
-  expect(guide(), "the list rail's own width").toBe("40");
+  expect(drawn()).toEqual(["rail", "var(--size-list-rail)"]);
   expect(changes, "nothing lands while the pointer moves").toEqual([]);
   await fire("pointerup", 90);
-  expect(guide()).toBeNull();
   expect(changes).toEqual([{ list_folded: true }]);
+  vi.restoreAllMocks();
+});
+
+it("puts the box back where it began when the drag is cancelled", async () => {
+  const captured = new Set<number>();
+  HTMLElement.prototype.setPointerCapture = function (id: number) { captured.add(id); };
+  HTMLElement.prototype.releasePointerCapture = function (id: number) { captured.delete(id); };
+  HTMLElement.prototype.hasPointerCapture = function (id: number) { return captured.has(id); };
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return { width: this.hasAttribute("data-desk-tool-column") ? 300 : 1200 } as DOMRect;
+  });
+  const { host, changes } = await draw({ view_width: null, session_width: null, list_width: 300 });
+  const edge = host.querySelector<HTMLElement>("[data-desk-list-edge]")!;
+  const box = host.querySelector<HTMLElement>("[data-desk-tool-column]")!;
+  const fire = (type: string, x: number) => act(async () => {
+    const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x });
+    Object.defineProperty(event, "pointerId", { value: 1 });
+    edge.dispatchEvent(event);
+  });
+  await fire("pointerdown", 300);
+  await fire("pointermove", 380);
+  expect(Number.parseFloat(box.style.width)).toBe(380);
+  await fire("pointercancel", 380);
+  expect([Number.parseFloat(box.style.width), changes]).toEqual([300, []]);
   vi.restoreAllMocks();
 });
