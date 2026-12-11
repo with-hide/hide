@@ -354,10 +354,10 @@ pub(crate) fn state_of(
         (None, Observed::Stale(reason) | Observed::Edited(reason)) => {
             (ComponentState::Outdated, Some(reason))
         }
-        (None, Observed::Missing) if recorded => {
+        (None, Observed::Missing | Observed::Taken) if recorded => {
             (ComponentState::Removed, Some(Reason::taken_out()))
         }
-        (None, Observed::Missing) => (ComponentState::NotInstalled, None),
+        (None, Observed::Missing | Observed::Taken) => (ComponentState::NotInstalled, None),
         (None, Observed::Blocked(reason)) => (ComponentState::Failed, Some(reason)),
         (None, Observed::Absent(reason) | Observed::Unsupported(reason)) => {
             (ComponentState::Absent, Some(reason))
@@ -1006,6 +1006,8 @@ fn pass_own(
         return all(ComponentState::Failed, Some(reason));
     }
     let writes = matches!(mode, Mode::Apply { .. });
+    // Read once: the record is the install closures' to change below.
+    let takeovers = record.takeovers_told();
     let mut decide = |code: &str,
                       spot: &Spot,
                       observe: &dyn Fn() -> Observed,
@@ -1022,11 +1024,12 @@ fn pass_own(
             return piece(state, reason, at(spot));
         }
         let observed = observe();
+        let recorded = crate::kept(recorded, &observed, takeovers);
         let install_now = writes
             && match &observed {
                 Observed::Stale(_) => true,
                 Observed::Edited(_) => restore,
-                Observed::Missing => restore || !recorded,
+                Observed::Missing | Observed::Taken => restore || !recorded,
                 Observed::Current
                 | Observed::Blocked(_)
                 | Observed::Absent(_)
@@ -1041,7 +1044,8 @@ fn pass_own(
         if writes && failure.is_none() && matches!(after, Observed::Current) {
             pieces.insert(code.to_owned());
         }
-        let (state, reason) = state_of(after, pieces.contains(code), failure);
+        let recorded = crate::kept(pieces.contains(code), &after, takeovers);
+        let (state, reason) = state_of(after, recorded, failure);
         piece(state, reason, at(spot))
     };
     let mut hook_report = hook.map(|(kind, code, spot)| {

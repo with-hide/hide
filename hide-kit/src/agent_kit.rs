@@ -179,6 +179,9 @@ pub(crate) fn observe_guidance(
             ));
         }
         // Reading a file never says Off: the kit's record does (`HookStatus::Off`).
+        HookStatus::NotInstalled | HookStatus::Off if guidance::others_hold(agent, at, install) => {
+            Observed::Taken
+        }
         HookStatus::NotInstalled | HookStatus::Off => Observed::Missing,
         HookStatus::Outdated { version } => Observed::Stale(Reason::new(
             PartCause::OlderVersion,
@@ -784,8 +787,12 @@ fn guidance_piece(
             Observed::Stale(reason) | Observed::Edited(reason) => {
                 (ComponentState::Outdated, Some(reason))
             }
-            Observed::Missing if recorded => (ComponentState::Removed, Some(Reason::taken_out())),
-            Observed::Missing => (ComponentState::NotInstalled, None),
+            observed @ (Observed::Missing | Observed::Taken)
+                if crate::kept(recorded, &observed, record.takeovers_told()) =>
+            {
+                (ComponentState::Removed, Some(Reason::taken_out()))
+            }
+            Observed::Missing | Observed::Taken => (ComponentState::NotInstalled, None),
             Observed::Blocked(reason) => (ComponentState::Failed, Some(reason)),
             Observed::Absent(reason) | Observed::Unsupported(reason) => {
                 (ComponentState::Absent, Some(reason))
@@ -878,13 +885,17 @@ pub(crate) fn apply(target: &KitTarget, scope: &Scope, record: &mut Record) -> A
             continue;
         }
         let observed = observe_guidance(target, adapter, agent, &detection, (&target.home).into());
-        let recorded = record.contains_piece(&code);
+        let recorded = crate::kept(
+            record.contains_piece(&code),
+            &observed,
+            record.takeovers_told(),
+        );
         let restore = scope.agent_on.contains(adapter.id);
         let install_now = match &observed {
             Observed::Stale(_) => true,
             // The operator's edit is theirs until Reinstall.
             Observed::Edited(_) => restore,
-            Observed::Missing => restore || !recorded,
+            Observed::Missing | Observed::Taken => restore || !recorded,
             _ => false,
         };
         if install_now

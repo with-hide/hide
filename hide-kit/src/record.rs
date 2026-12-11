@@ -105,6 +105,15 @@ pub(crate) struct Record {
     /// not know the field ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     installs: Option<BTreeMap<String, InstallRecord>>,
+    /// Written by every build that tells an installation when it takes that
+    /// installation's hook entries over ([`taking_over`]), so an entry that
+    /// is missing beside another Hide's is the operator's removal. A record
+    /// without it was last written by a build that took entries without a
+    /// word, whose takeovers therefore read as taken and are put back
+    /// (`crate::kept`, with-hide/hide#2741). A build that does not know the
+    /// field ignores it, and drops it when it writes the record.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    takeovers_told: bool,
     /// The installation this record was loaded for. Never written.
     #[serde(skip)]
     install: String,
@@ -167,6 +176,12 @@ impl Record {
     /// Forgets a piece, and with it the hook entries learned for it.
     pub(crate) fn forget_piece(&mut self, code: &str) -> bool {
         self.mine_mut().installed.remove(code)
+    }
+
+    /// Whether every build that wrote this record tells an installation of
+    /// a takeover of its entries ([`Record::takeovers_told`]'s field).
+    pub(crate) fn takeovers_told(&self) -> bool {
+        self.takeovers_told
     }
 
     /// Whether the machine has never had the kit applied.
@@ -436,6 +451,7 @@ pub(crate) fn save(home: &Path, record: &Record) -> Result<(), String> {
         agents: record.agents.clone(),
         awaiting_choice: record.awaiting_choice,
         installs: Some(record.installs.clone().unwrap_or_default()),
+        takeovers_told: true,
         install: String::new(),
         fresh: false,
     };
