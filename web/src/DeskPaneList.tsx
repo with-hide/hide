@@ -29,6 +29,7 @@ const NO_PICK = { session: null, views: false };
 
 /** The desk's View areas with the session's list at their left while it holds a line. */
 export function DeskPaneList({ actions, children }: { actions: Actions; children: ReactNode }) {
+  const { t } = useInterfaceTranslation();
   const list = useDeskPaneList();
   const lane = useShellStore((s) => s.desk?.lane ?? NO_LANE);
   const checkout = useShellStore((s) => (list ? checkoutOfPane(s.rest, list.pane)?.checkout.path ?? null : null));
@@ -55,11 +56,11 @@ export function DeskPaneList({ actions, children }: { actions: Actions; children
         <DeskListColumn
           tool="list"
           lane={lane}
-          rail={<ThreadListRail model={list.model} views={views} picked={NO_PICK} actions={listActions} onUnfold={() => actions.deskListColumn({ list_folded: false })} />}
+          rail={<ThreadListRail model={list.model} views={views} picked={NO_PICK} actions={listActions} onUnfold={() => actions.deskListColumn({ list_folded: false })} label={t("panes.lane.opened")} />}
           onChange={actions.deskListColumn}
         >
           <ListHead list={list} />
-          <ThreadList model={list.model} views={views} picked={NO_PICK} reveal={null} actions={listActions} />
+          <ThreadList model={list.model} views={views} picked={NO_PICK} reveal={null} actions={listActions} label={t("panes.lane.opened")} />
         </DeskListColumn>
       ) : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>

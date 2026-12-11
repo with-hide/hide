@@ -22,10 +22,10 @@ import { PICKED, type ListActions, type ListPicked, type ListViews } from "./thr
  * as its row draws them, dimmed once ended; a press opens what the line opens and the session the left shows reads as
  * picked. PR, 브라우저 and 파일 have no item: they wait for the column to unfold.
  */
-export function ThreadListRail({ model, views, picked, actions, onUnfold }: { model: ThreadListModel; views: ListViews | null; picked: ListPicked; actions: Pick<ListActions, "onMission" | "onSession">; /** 볼 것's item where the list has no page of them all: the column unfolds. */ onUnfold?: () => void }) {
+export function ThreadListRail({ model, views, picked, actions, onUnfold, label }: { model: ThreadListModel; views: ListViews | null; picked: ListPicked; actions: Pick<ListActions, "onMission" | "onSession">; /** 볼 것's item where the list has no page of them all: the column unfolds. */ onUnfold?: () => void; /** Its name for a reader, a thread's by default. */ label?: string }) {
   const { t } = useInterfaceTranslation();
   return (
-    <nav aria-label={t("desk.opened.label")} className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto px-xs py-sm" data-thread-list-rail={model.count}>
+    <nav aria-label={label ?? t("desk.opened.label")} className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto px-xs py-sm" data-thread-list-rail={model.count}>
       {views && (views.onAll ?? onUnfold) ? (
         <section className="flex flex-col" data-thread-list-group="views">
           <RailViews views={views} picked={picked.views} onOpen={(views.onAll ?? onUnfold)!} />

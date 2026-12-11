@@ -113,7 +113,7 @@ export function LineMark({ mark = null, read = false }: { mark?: RowMark | null;
   return <span className="pointer-events-none relative flex w-(--size-icon) shrink-0 justify-center" data-thread-list-mark={mark ?? "none"}><StatusMark mark={mark} read={read} /></span>;
 }
 
-export function ThreadList({ model, views, picked, reveal, actions }: { model: ThreadListModel; views: ListViews | null; picked: ListPicked; reveal: ListReveal | null; actions: ListActions }) {
+export function ThreadList({ model, views, picked, reveal, actions, label }: { model: ThreadListModel; views: ListViews | null; picked: ListPicked; reveal: ListReveal | null; actions: ListActions; /** Its name for a reader, a thread's by default. */ label?: string }) {
   const { t } = useInterfaceTranslation();
   const column = useRef<HTMLElement>(null);
   const [allViews, setAllViews] = useState(false);
@@ -125,7 +125,7 @@ export function ThreadList({ model, views, picked, reveal, actions }: { model: T
   }, [reveal, actions]);
   return (
     // The sidebar's list padding and its selected row (`bg-selected`, rounded), as every sidebar list draws a pick.
-    <nav ref={column} aria-label={t("desk.opened.label")} className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto px-sm py-sm" data-thread-list={model.count}>
+    <nav ref={column} aria-label={label ?? t("desk.opened.label")} className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto px-sm py-sm" data-thread-list={model.count}>
       {views ? (
         <section className="flex flex-col" data-thread-list-group="views">
           {views.onAll ? (
