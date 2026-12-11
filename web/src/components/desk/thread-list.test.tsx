@@ -24,7 +24,7 @@ afterEach(async () => {
 });
 
 const output = (id: string, seen = false): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen, pr_state: null, device_id: "mac", checkout: "/repo", path: `/repo/${id}.md`, url: null });
-const line = (pane: string, extra: Partial<ListSession> = {}): ListSession => ({ pane, name: `session ${pane}`, mark: "going", read: false, words: "Working", ended: false, agent: "claude", ...extra });
+const line = (pane: string, extra: Partial<ListSession> = {}): ListSession => ({ pane, name: `session ${pane}`, mark: "going", read: false, words: "Working", ended: false, agent: "claude", rank: 2, ...extra });
 const pull = (number: number): SessionPull => ({ url: `https://github.com/o/r/pull/${number}`, number, title: `PR ${number}`, state: "pending", own: true, holders: [], stale: false, last_read_at_unix_ms: null });
 const tab = (id: string): ViewDisplaySnapshot => ({ id, tab_id: null, path: "", label: id, kind: "browser", committed: null, preview: false, state: "open", reason: null, url: `https://${id}.example`, title: id });
 const file = (id: string): ViewDisplaySnapshot => ({ id, tab_id: null, path: `/repo/notes/${id}.md`, label: `${id}.md`, kind: "file", origin: { device_id: "mac", path: "/repo" }, committed: null, preview: false, state: "open", reason: null });

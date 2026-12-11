@@ -8,7 +8,7 @@ import { draggedSidebarWidth } from "./sidebarWidth";
 /** Where the column stands: its width, kept while it is folded to its rail. */
 export type ListColumn = { width: number; folded: boolean };
 
-/** `min` and `max` bound the width (`--size-list-min`, `--size-sidebar-max`), `rail` is the folded column's (`--size-rail`). */
+/** `min` and `max` bound the width (`--size-list-min`, `--size-sidebar-max`), `rail` is the folded column's (`--size-list-rail`). */
 export type ListColumnBounds = { min: number; max: number; rail: number };
 
 /** What one gesture sends to the core, as one `desk_lane` event. */

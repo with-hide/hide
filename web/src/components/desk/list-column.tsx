@@ -33,7 +33,7 @@ export function DeskListColumn({ tool, lane, rail, onChange, children }: {
   const bounds = (): ListColumnBounds => ({
     min: tokenPx("--size-list-min"),
     max: tokenPx("--size-sidebar-max"),
-    rail: tokenPx("--size-rail"),
+    rail: tokenPx("--size-list-rail"),
   });
   // The list starts at its floor, the narrowest it stands, so what it lists beside takes the most width (operator, 2026-12-11).
   const stored = () => storedListColumn(lane, tokenPx("--size-list-min"), bounds());
@@ -46,7 +46,7 @@ export function DeskListColumn({ tool, lane, rail, onChange, children }: {
     <div
       ref={box}
       className={cn("relative flex shrink-0", !folded && "min-w-(--size-list-min) max-w-[min(var(--size-sidebar-max),50%)]")}
-      style={{ width: folded ? "var(--size-rail)" : (lane.list_width ?? "var(--size-list-min)") }}
+      style={{ width: folded ? "var(--size-list-rail)" : (lane.list_width ?? "var(--size-list-min)") }}
       data-desk-tool-column={tool}
       data-desk-list-column={folded ? "rail" : "list"}
     >

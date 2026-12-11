@@ -14,7 +14,7 @@ import { ThreadListRail } from "./thread-list-rail";
 
 // A thread's list column folds to its icon rail and unfolds back (operator decision 2026-12-10, thread80 mockup ②, ③).
 
-const TOKENS = ["--size-list-min", "--size-sidebar-max", "--size-rail"];
+const TOKENS = ["--size-list-min", "--size-sidebar-max", "--size-list-rail"];
 const roots: Root[] = [];
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -29,9 +29,9 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const line = (pane: string, extra: Partial<ListSession> = {}): ListSession => ({ pane, name: `session ${pane}`, mark: "going", read: false, words: "Working", ended: false, agent: "claude", ...extra });
+const line = (pane: string, extra: Partial<ListSession> = {}): ListSession => ({ pane, name: `session ${pane}`, mark: "going", read: false, words: "Working", ended: false, agent: "claude", rank: 2, ...extra });
 const mission = { id: "mission-141", title: "Open list", conductor: { pane_id: "cond" }, nodes: [{ key: "a", status: "done", pane_id: "w1" }, { key: "b", status: "working", pane_id: null }] } as unknown as Mission & { nodes: MissionNode[] };
-const lines = new Map([line("cond", { name: "Conductor" }), line("w1", { name: "worker" }), line("mine", { name: "Windows check", mark: "turn", words: "Needs you" }), line("old", { name: "arrow key", ended: true, mark: null, words: "Ended" })].map((one) => [one.pane, one]));
+const lines = new Map([line("cond", { name: "Conductor" }), line("w1", { name: "worker" }), line("mine", { name: "Windows check", mark: "turn", words: "Needs you", rank: 0 }), line("old", { name: "arrow key", ended: true, mark: null, words: "Ended", rank: null })].map((one) => [one.pane, one]));
 const output = (id: string, seen: boolean): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen, pr_state: null, device_id: "mac", checkout: "/repo", path: `/repo/${id}.md`, url: null });
 const model = threadList({ more: false, stamps: new Map(), outputs: [output("report", false), output("notes", true)], missions: [mission], started: ["cond", "mine", "old"], opened: ["w1"], lines, cleared: new Set(), pulls: [], desk: null });
 
@@ -50,7 +50,7 @@ async function draw(lane: DeskLane) {
   const picked = { session: "mine", views: false, line: null };
   await act(async () => root.render(
     <TooltipProvider>
-      <DeskListColumn tool="list" lane={lane} rail={<ThreadListRail model={model} views={threadViews(model, actions)} picked={picked} actions={actions} />} onChange={(change) => changes.push(change)}>
+      <DeskListColumn tool="list" lane={lane} rail={<ThreadListRail model={model} views={threadViews(model, actions)} picked={picked} actions={actions} onUnfold={() => calls.push("unfold")} />} onChange={(change) => changes.push(change)}>
         <ThreadList model={model} views={threadViews(model, actions)} picked={picked} actions={actions} />
       </DeskListColumn>
     </TooltipProvider>,
@@ -59,32 +59,48 @@ async function draw(lane: DeskLane) {
   return { host, calls, changes, doubleClick };
 }
 
-it("folded, draws 볼 것 as one item with one 볼 것 dot, each mission's mark and each session's state and agent marks, named by its line's words, pressed as its line", async () => {
+it("folded, draws each group as one line, its number beside its mark and its most urgent session's dot on the corner, pressed as its group's head (operator 2026-12-12, mission-148 mockup v2)", async () => {
   const { host, calls } = await draw({ view_width: null, session_width: null, list_width: 300, list_folded: true });
   expect(host.querySelector("[data-desk-list-column]")?.getAttribute("data-desk-list-column")).toBe("rail");
   expect(host.querySelector("[data-thread-list]"), "the list waits for the column to unfold").toBeNull();
-  const items = [...host.querySelectorAll<HTMLElement>("[data-thread-list-rail-mission], [data-thread-list-rail-session]")];
-  expect(items.map((item) => item.getAttribute("aria-label"))).toEqual(["M141 · Open list · 1/2", "Conductor · Working", "worker · Working", "Windows check · Needs you", "arrow key · Ended"]);
-  const mine = host.querySelector<HTMLElement>("[data-thread-list-rail-session='mine']")!;
-  expect(mine.querySelector("[data-mark]")?.getAttribute("data-mark"), "the turn's dot, as its row draws it").toBe("turn");
-  expect(mine.getAttribute("aria-current"), "the session the left shows").toBe("true");
-  expect(host.querySelector("[data-thread-list-rail-mission] [data-kind-icon='mission']")).not.toBeNull();
-  const views = host.querySelector<HTMLElement>("[data-thread-list-rail-views]")!;
-  expect([views.getAttribute("aria-label"), views.querySelector("[data-mark]")?.getAttribute("data-mark")], "one dot for the View not looked at").toEqual(["To look at 2 · Not seen yet", "look"]);
-  expect(host.querySelectorAll("[data-thread-list-rail-views] [data-mark]")).toHaveLength(1);
-  // Each item's number beside its mark, its state's dot on the mark's corner (operator decision 2026-12-12, mission-148).
   const number = (item: Element | null) => item?.querySelector("[data-thread-list-rail-number]")?.textContent ?? null;
-  expect(number(views), "the View count").toBe("2");
+  const lines = [...host.querySelectorAll<HTMLElement>("[data-thread-list-rail] button")];
+  expect(lines.map((one) => [one.getAttribute("aria-label"), number(one)]), "볼 것, the mission, 작업: one line each, no line per session").toEqual([
+    ["To look at 2 · Not seen yet", "2"],
+    ["M141 · Open list · 1/2 · Working", "1/2"],
+    ["Sessions 2 · Needs you", "2"],
+  ]);
+  const [views, mission, work] = lines as [HTMLElement, HTMLElement, HTMLElement];
+  expect(views.querySelectorAll("[data-mark]"), "one dot for the View not looked at").toHaveLength(1);
   expect(views.querySelector("[data-corner-dot] [data-mark='look']"), "the 볼 것 dot on the files mark's corner").not.toBeNull();
-  expect(number(host.querySelector("[data-thread-list-rail-mission]")), "the mission's progress").toBe("1/2");
-  expect(number(mine), "a session counts nothing").toBeNull();
-  expect(mine.querySelector("[data-corner-dot] [data-mark='turn']"), "the session's dot on its agent mark's corner").not.toBeNull();
-  const ended = host.querySelector<HTMLElement>("[data-thread-list-rail-session='old']")!;
-  expect([ended.querySelector("[data-corner-dot]"), ended.className.includes("opacity-(--opacity-dimmed)")], "an ended session wears no dot, dimmed").toEqual([null, true]);
+  expect(mission.querySelector("[data-kind-icon='mission']")).not.toBeNull();
+  expect(mission.querySelector("[data-corner-dot] [data-mark='going']"), "the mission's sessions' most urgent dot").not.toBeNull();
+  // 작업 holds the asking session and an ended one: the asking one's dot, the line not dimmed, picked while the left shows it.
+  expect(work.querySelector("[data-corner-dot] [data-mark='turn']"), "the turn outranks the ended session").not.toBeNull();
+  expect(work.className.includes("opacity-(--opacity-dimmed)"), "dimmed only once every session ended").toBe(false);
+  expect(work.getAttribute("aria-current"), "the session the left shows is among them").toBe("true");
   await act(async () => views.click());
-  await act(async () => host.querySelector<HTMLElement>("[data-thread-list-rail-mission]")!.click());
-  await act(async () => mine.click());
-  expect(calls).toEqual(["views", "mission:mission-141", "session:mine"]);
+  await act(async () => mission.click());
+  await act(async () => work.click());
+  expect(calls).toEqual(["views", "mission:mission-141", "unfold"]);
+});
+
+it("rail's 작업 line overlaps the marks of the two kinds its most urgent sessions run, by the core's rank, and dims once every session ended", async () => {
+  const one = (sessions: ListSession[]) => threadList({ more: false, stamps: new Map(), outputs: [], missions: [], started: sessions.map((s) => s.pane), opened: [], lines: new Map(sessions.map((s) => [s.pane, s])), cleared: new Set(), pulls: [], desk: null });
+  const drawRail = async (sessions: ListSession[]) => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    roots.push(root);
+    await act(async () => root.render(<TooltipProvider><ThreadListRail model={one(sessions)} views={null} picked={{ session: null, views: false, line: null }} actions={{ onMission: () => undefined }} onUnfold={() => undefined} /></TooltipProvider>));
+    return host.querySelector<HTMLElement>("[data-thread-list-rail-work]")!;
+  };
+  const mixed = await drawRail([line("a", { rank: 3, mark: "quiet" }), line("b", { agent: "codex", rank: 1, mark: "waiting" }), line("c", { agent: "grok", rank: 0, mark: "turn" }), line("d", { rank: null, mark: null })]);
+  expect(mixed.querySelector("[data-thread-list-rail-agents]")?.getAttribute("data-thread-list-rail-agents"), "the two most urgent kinds, most urgent first").toBe("grok codex");
+  expect(mixed.querySelector("[data-corner-dot] [data-mark]")?.getAttribute("data-mark")).toBe("turn");
+  expect(mixed.querySelector("[data-thread-list-rail-number]")?.textContent).toBe("4");
+  const ended = await drawRail([line("x", { ended: true, mark: null, rank: null, words: "Ended" }), line("y", { ended: true, mark: null, rank: null, words: "Ended" })]);
+  expect([ended.className.includes("opacity-(--opacity-dimmed)"), ended.querySelector("[data-corner-dot]")]).toEqual([true, null]);
 });
 
 it("unfolds to its width on a double-click of the rail's edge, and an open column's double-click returns it to the first width", async () => {
@@ -107,7 +123,7 @@ it("rail's 볼 것 count reads N+ while the list holds more than it counts", asy
   document.body.append(host);
   const root = createRoot(host);
   roots.push(root);
-  await act(async () => root.render(<TooltipProvider><ThreadListRail model={model} views={more} picked={{ session: null, views: false, line: null }} actions={{ onMission: () => undefined, onSession: () => undefined }} /></TooltipProvider>));
+  await act(async () => root.render(<TooltipProvider><ThreadListRail model={model} views={more} picked={{ session: null, views: false, line: null }} actions={{ onMission: () => undefined }} onUnfold={() => undefined} /></TooltipProvider>));
   expect(host.querySelector("[data-thread-list-rail-views] [data-thread-list-rail-number]")?.textContent).toBe("2+");
 });
 
@@ -135,7 +151,7 @@ it("its edge moves a guide alone, to the rail's edge past the snap point, and th
   expect(host.querySelector("[data-desk-list-column]")?.getAttribute("data-desk-list-column"), "the column stands as it was").toBe("list");
   // Past halfway from the floor to the rail, the guide stands at the rail's edge.
   await fire("pointermove", 90);
-  expect(guide()).toBe("48");
+  expect(guide(), "the list rail's own width").toBe("40");
   expect(changes, "nothing lands while the pointer moves").toEqual([]);
   await fire("pointerup", 90);
   expect(guide()).toBeNull();

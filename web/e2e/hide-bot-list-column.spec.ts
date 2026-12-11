@@ -1,9 +1,10 @@
 // A Hide Bot thread's list column (operator decision 2026-12-10, thread80 mockup ②, ③) on an isolated engine and
 // hided, thread 1 holding the sessions it started (`hide-bot-stack.ts`): the column's edge moves a guide alone, holding the
 // shell's drag mark, and lands its width once on release, by the sidebar's rule (operator decision 2026-12-12, mission-148);
-// past the floor the guide stands at the rail's edge and the release folds it to the icon rail of the rows' marks; a reload keeps the width and the fold; opening a session from the rail leaves it folded; and
-// a double-click on the rail's edge unfolds it to the width it had. A View the thread's session opened and no one looked
-// at wears the 볼 것 dot in the list's left column, where a session's state mark stands, and in the rail the same.
+// past the floor the guide stands at the rail's edge and the release folds it to the icon rail, one line per group; a
+// reload keeps the width and the fold; a double-click on the rail's edge unfolds it to the width it had, and so does a
+// press on 작업's line. A View the thread's session opened and no one looked at wears the 볼 것 dot in the list's left
+// column, where a session's state mark stands, and in the rail on the files mark's corner.
 // Captures land in HIDE_E2E_SCREENSHOT_DIR.
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -95,38 +96,33 @@ test("a thread's list column drags its width, folds to its rail past the floor, 
     // rows' marks, keeping the width it unfolds to.
     before = new Map(sent);
     const fold = await dragEdge(page, edge, -100);
-    expect(await guide()).toBe(48);
+    expect(await guide()).toBe(40);
     await expect(column).toHaveAttribute("data-desk-list-column", "list");
     await fold();
     await expect(column).toHaveAttribute("data-desk-list-column", "rail");
-    await expect.poll(() => width(column)).toBe(48);
+    // The list rail is its own, 40 wide (operator, 2026-12-12, mission-148 mockup v2).
+    await expect.poll(() => width(column)).toBe(40);
     expect(last.get("desk_lane")).toEqual({ list_folded: true });
     expect(lands(before)).toBe(1);
-    const items = column.locator("[data-thread-list-rail-session]");
-    await expect(items.first()).toBeVisible();
+    // Each group is one line: 볼 것 with its count and its dot on the mark's corner, 작업 with its sessions' count.
     await expect(column.locator("[data-thread-list-rail-views] [data-mark]")).toHaveAttribute("data-mark", "look");
-    // 볼 것's count stands beside its mark, the dot on the mark's corner.
     await expect(column.locator("[data-thread-list-rail-views] [data-thread-list-rail-number]")).toHaveText("1");
     await expect(column.locator("[data-thread-list-rail-views] [data-corner-dot] [data-mark='look']")).toHaveCount(1);
+    const work = column.locator("[data-thread-list-rail-work]");
+    await expect(work).toHaveCount(1);
+    const sessions = await work.getAttribute("data-thread-list-rail-work");
+    await expect(work.locator("[data-thread-list-rail-number]")).toHaveText(sessions!);
     expect(await column.locator("[data-thread-list]").count(), "the list's words wait for it to unfold").toBe(0);
-    // Each item is named by its row's words, shown on hover.
-    await items.last().hover();
-    await expect(page.getByRole("tooltip")).toHaveText((await items.last().getAttribute("aria-label"))!);
+    // The line is named by its group's words, shown on hover.
+    await work.hover();
+    await expect(page.getByRole("tooltip")).toHaveText((await work.getAttribute("aria-label"))!);
     await screenshot(page, "list-column-rail");
 
     // A reload keeps both.
     await page.reload();
     await openLeft();
-    await expect.poll(() => width(column)).toBe(48);
+    await expect.poll(() => width(column)).toBe(40);
     await expect(column).toHaveAttribute("data-desk-list-column", "rail");
-
-    // Opening a session from the rail leaves the column folded.
-    await items.last().click();
-    await expect(page.locator("[data-desk-tab-panel] [data-desk-left-session]")).toBeVisible();
-    await expect(items.last()).toHaveAttribute("aria-current", "true");
-    expect(await width(column)).toBe(48);
-    await rest(page);
-    await screenshot(page, "list-column-rail-session");
 
     // A double-click on the rail's edge unfolds it to the width it had.
     before = new Map(sent);
@@ -134,6 +130,17 @@ test("a thread's list column drags its width, folds to its rail past the floor, 
     await expect.poll(() => width(column)).toBe(165);
     expect(last.get("desk_lane")).toEqual({ list_folded: false });
     expect(lands(before)).toBe(1);
+
+    // Folded again, a press on 작업's line unfolds the column, where each session has its line.
+    const again = await dragEdge(page, edge, -100);
+    await again();
+    await expect.poll(() => width(column)).toBe(40);
+    before = new Map(sent);
+    await work.click();
+    await expect.poll(() => width(column)).toBe(165);
+    expect(last.get("desk_lane")).toEqual({ list_folded: false });
+    expect(lands(before)).toBe(1);
+    await expect(column.locator("[data-thread-list-session]").first()).toBeVisible();
   } finally {
     daemon.stop();
     engine.stop();

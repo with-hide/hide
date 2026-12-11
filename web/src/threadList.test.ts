@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { DeskOutput } from "./desk";
 import type { DetailItem, Mission, MissionNode, SessionPull, ViewDisplaySnapshot } from "./snapshot";
-import { listKey, pickKey, shownLine, staleListKeys, threadList, type ListSession, type ThreadListInput } from "./threadList";
+import { listKey, pickKey, shownLine, staleListKeys, threadList, urgentSessions, type ListSession, type ThreadListInput } from "./threadList";
 
 // A Hide Bot thread's list (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page rDxwRPDU0I, frames 1, 4, 5;
 // mission-141 decisions D-A, D-B, D-C). The expected groups are the design's, written out here, not read back from the module.
 
 const output = (id: string, seen = false): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen, pr_state: null, device_id: "mac", checkout: "/repo", path: `/repo/${id}.md`, url: null });
-const line = (pane: string, extra: Partial<ListSession> = {}): ListSession => ({ pane, name: `session ${pane}`, mark: "going", read: false, words: "작업 중", ended: false, agent: "claude", ...extra });
+const line = (pane: string, extra: Partial<ListSession> = {}): ListSession => ({ pane, name: `session ${pane}`, mark: "going", read: false, words: "작업 중", ended: false, agent: "claude", rank: 2, ...extra });
 const pull = (number: number): SessionPull => ({ url: `https://github.com/o/r/pull/${number}`, number, title: `PR ${number}`, state: "pending", own: true, holders: [], stale: false, last_read_at_unix_ms: null });
 const tab = (id: string, kind: ViewDisplaySnapshot["kind"], path = ""): ViewDisplaySnapshot => ({ id, tab_id: null, path, label: id, kind, committed: null, preview: false, state: "open", reason: null, ...(kind === "file" ? { origin: { device_id: "mac", path: "/repo" } } : {}) });
 
@@ -183,5 +183,12 @@ describe("a thread's list", () => {
     expect(shown(displays[1]!)).toBe(pickKey.tab(displays[1]!));
     expect(shown(displays[2]!), "a file the operator opened there").toBe(pickKey.tab(displays[2]!));
     expect(shown(displays[0]!), "the tab showing the session's View of its file").toBe(pickKey.view(session));
+  });
+});
+
+describe("urgentSessions", () => {
+  it("puts sessions in the core's sibling rank, the list's order among equals and a session with no row last", () => {
+    const sessions = [line("rest", { rank: 5 }), line("none", { rank: null }), line("works", { rank: 2 }), line("asks", { rank: 0 }), line("works too", { rank: 2 })];
+    expect(urgentSessions(sessions).map((one) => one.pane)).toEqual(["asks", "works", "works too", "rest", "none"]);
   });
 });

@@ -1,16 +1,16 @@
 // A Hide Bot thread's list folded to its icon rail (operator decisions 2026-12-10, thread80 mockup ③, and 2026-12-12,
-// mission-148 mockup section 1): what the list's 볼 것, mission and session lines draw, cut to one rule: the line's mark
-// in one icon column, its number beside it, its state's dot on the mark's corner, as the device rail's tile wears its
-// mark, and its words in a hint. It decides nothing about a state: an item draws the mark its line carries, the 볼 것 dot
-// while a View is not looked at and the dot a session's row draws.
+// mission-148 mockup v2): each group of the list in one line, centred in the rail: its mark, its number beside it, and
+// on the mark's corner its state's dot, as the device rail's tile wears its mark, its words in a hint. It decides nothing
+// about a state: a line draws the 볼 것 dot while a View is not looked at, and the dot of the most urgent of its sessions
+// as that session's row draws it (`urgentSessions`).
 
+import { FilesIcon, TerminalSquareIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { AgentMark } from "../../AgentMark";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { missionCounts, missionNumber } from "../../missions";
-import { pickKey, type ListMission, type ListSession, type ThreadListModel } from "../../threadList";
-import { FilesIcon, TerminalSquareIcon } from "lucide-react";
+import { pickKey, urgentSessions, type ListMission, type ListSession, type ThreadListModel } from "../../threadList";
 import { MarkWithCornerDot } from "../bot-mark";
 import { KindIcon } from "../kind-mark";
 import { StatusMark } from "../status-mark";
@@ -19,38 +19,29 @@ import { Hint } from "../ui/tooltip";
 import { UnseenMark } from "./desk-job-card";
 import { PICKED, type ListActions, type ListPicked, type ListViews } from "./thread-list";
 
+/** How many agent kinds 작업's line overlaps at most: the kinds of its most urgent sessions. */
+const WORK_MARKS = 2;
+
 /**
- * The rail: 볼 것 as one item with its count and one 볼 것 dot while any View is not looked at, then each mission as the
- * mission mark and its progress, and its sessions, then 작업's sessions, each session its agent's mark wearing the state
- * dot its row draws, dimmed once ended; the groups stand apart by spacing alone. A press opens what the line opens and
- * the session or the mission map the left shows reads as picked. PR, 브라우저 and 파일 have no item: they wait for the
- * column to unfold.
+ * The rail: 볼 것 as one line with its count and one 볼 것 dot while any View is not looked at, each mission as one line
+ * with its progress, and 작업's sessions as one line with their count; a mission's and 작업's dot is its most urgent
+ * session's. A press opens what the group's head opens: 볼 것 all, the mission's map, and for 작업 the column unfolds,
+ * where each session has its line. The line of the session the left shows reads as picked. PR, 브라우저 and 파일 have
+ * no line: they wait for the column to unfold.
  */
-export function ThreadListRail({ model, views, picked, actions, onUnfold, label }: { model: ThreadListModel; views: ListViews | null; picked: ListPicked; actions: Pick<ListActions, "onMission" | "onSession">; /** 볼 것's item where the list has no page of them all: the column unfolds. */ onUnfold?: () => void; /** Its name for a reader, a thread's by default. */ label?: string }) {
+export function ThreadListRail({ model, views, picked, actions, onUnfold, label }: { model: ThreadListModel; views: ListViews | null; picked: ListPicked; actions: Pick<ListActions, "onMission">; /** Unfolds the column: 작업's line, and 볼 것's where the list has no page of them all. */ onUnfold: () => void; /** Its name for a reader, a thread's by default. */ label?: string }) {
   const { t } = useInterfaceTranslation();
   return (
-    <nav aria-label={label ?? t("desk.opened.label")} className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto px-xxs py-sm" data-thread-list-rail={model.count}>
-      {views && (views.onAll ?? onUnfold) ? (
-        <section className="flex flex-col" data-thread-list-group="views">
-          <RailViews views={views} picked={picked.views} onOpen={(views.onAll ?? onUnfold)!} />
-        </section>
-      ) : null}
-      {model.missions.length > 0 ? (
-        <section className="flex flex-col" data-thread-list-group="missions">
-          {model.missions.map((one) => <RailMission key={one.mission.id} entry={one} picked={picked} actions={actions} />)}
-        </section>
-      ) : null}
-      {model.work.length > 0 ? (
-        <section className="flex flex-col" data-thread-list-group="work">
-          {model.work.map((session) => <RailSession key={session.pane} session={session} picked={picked.session === session.pane} onOpen={actions.onSession} />)}
-        </section>
-      ) : null}
+    <nav aria-label={label ?? t("desk.opened.label")} className="flex min-h-0 min-w-0 flex-1 flex-col gap-xs overflow-y-auto px-none py-sm" data-thread-list-rail={model.count}>
+      {views ? <RailViews views={views} picked={picked.views} onOpen={views.onAll ?? onUnfold} /> : null}
+      {model.missions.map((one) => <RailMission key={one.mission.id} entry={one} picked={picked} onOpen={actions.onMission} />)}
+      {model.work.length > 0 ? <RailWork sessions={model.work} picked={picked.session !== null && model.work.some((one) => one.pane === picked.session)} onOpen={onUnfold} /> : null}
     </nav>
   );
 }
 
 /**
- * 볼 것 as one item (operator decisions 2026-12-10, 2026-12-12): the files mark and the View count beside it (`N+` while
+ * 볼 것 as one line (operator decisions 2026-12-10, 2026-12-12): the files mark and the View count beside it (`N+` while
  * the list holds more than it counts), the 볼 것 dot on the mark's corner while any View is not looked at, `볼 것 N` in its
  * hint, and a press showing them all in the content as the group's head does.
  */
@@ -66,36 +57,51 @@ function RailViews({ views, picked, onOpen }: { views: ListViews; picked: boolea
   );
 }
 
-/** A mission as its mark and its progress beside it, `done/total` as its chip counts it (`missionCounts`). */
-function RailMission({ entry, picked, actions }: { entry: ListMission; picked: ListPicked; actions: Pick<ListActions, "onMission" | "onSession"> }) {
+/** A mission as one line: its mark, its progress beside it as its chip counts it (`missionCounts`), its most urgent session's dot. */
+function RailMission({ entry, picked, onOpen }: { entry: ListMission; picked: ListPicked; onOpen: (mission: string) => void }) {
   const { mission, sessions } = entry;
   const { done, total } = missionCounts(mission);
   const number = missionNumber(mission.id);
+  const urgent = urgentSessions(sessions)[0] ?? null;
+  const shown = picked.line === pickKey.mission(mission.id) || sessions.some((one) => one.pane === picked.session);
   return (
-    <>
-      <RailItem label={`${number ? `${number} · ` : ""}${mission.title} · ${done}/${total}`} picked={picked.line === pickKey.mission(mission.id)} onClick={() => actions.onMission(mission.id)} number={`${done}/${total}`} data-thread-list-rail-mission={mission.id}>
-        <KindIcon kind="mission" className="size-(--size-icon)" />
-      </RailItem>
-      {sessions.map((session) => <RailSession key={session.pane} session={session} picked={picked.session === session.pane} onOpen={actions.onSession} />)}
-    </>
+    <RailItem label={[`${number ? `${number} · ` : ""}${mission.title} · ${done}/${total}`, urgent?.mark ? urgent.words : null].filter(Boolean).join(" · ")} picked={shown} onClick={() => onOpen(mission.id)} dot={sessionDot(urgent)} number={`${done}/${total}`} data-thread-list-rail-mission={mission.id} data-thread-list-rail-mark={urgent?.mark ?? "none"}>
+      <KindIcon kind="mission" className="size-(--size-icon)" />
+    </RailItem>
   );
 }
 
-/** A session as its agent's mark, or a shell's, wearing its row's state dot on the corner; dimmed once ended. */
-function RailSession({ session, picked, onOpen }: { session: ListSession; picked: boolean; onOpen: (pane: string) => void }) {
+/**
+ * 작업's sessions as one line (operator, 2026-12-12, mission-148 mockup v2): the marks of the agent kinds its most urgent
+ * sessions run, two overlapped at most with the most urgent in front, their count as the group's head counts them, and the most urgent one's dot;
+ * dimmed only once every one of them ended. A press unfolds the column, where each has its line.
+ */
+function RailWork({ sessions, picked, onOpen }: { sessions: ListSession[]; picked: boolean; onOpen: () => void }) {
+  const { t } = useInterfaceTranslation();
+  const ranked = urgentSessions(sessions);
+  const urgent = ranked[0]!;
+  const kinds = [...new Set(ranked.map((one) => one.agent))].slice(0, WORK_MARKS);
   return (
     <RailItem
-      label={[session.name, session.words].filter(Boolean).join(" · ")}
+      label={[`${t("desk.opened.work")} ${sessions.length}`, urgent.words].filter(Boolean).join(" · ")}
       picked={picked}
-      className={cn(session.ended && "opacity-(--opacity-dimmed)")}
-      onClick={() => onOpen(session.pane)}
-      dot={session.mark ? <StatusMark mark={session.mark} read={session.read} /> : null}
-      data-thread-list-rail-session={session.pane}
-      data-thread-list-rail-mark={session.mark ?? "none"}
+      className={cn(sessions.every((one) => one.ended) && "opacity-(--opacity-dimmed)")}
+      onClick={onOpen}
+      dot={sessionDot(urgent)}
+      number={`${sessions.length}`}
+      data-thread-list-rail-work={sessions.length}
+      data-thread-list-rail-mark={urgent.mark ?? "none"}
     >
-      <SessionMark agent={session.agent} />
+      <span className="flex [&>*]:relative [&>*+*]:-ml-sm [&>*:first-child]:z-10" data-thread-list-rail-agents={kinds.map((kind) => kind ?? "shell").join(" ")}>
+        {kinds.map((kind) => <SessionMark key={kind ?? "shell"} agent={kind} />)}
+      </span>
     </RailItem>
   );
+}
+
+/** The dot a session's row draws, for the line that stands for it. */
+function sessionDot(session: ListSession | null): ReactNode {
+  return session?.mark ? <StatusMark mark={session.mark} read={session.read} /> : null;
 }
 
 /** A session's mark where its name is not drawn: its agent's logo, or the shell's mark for a pane with no agent. */
@@ -104,17 +110,15 @@ export function SessionMark({ agent }: { agent: string | null | undefined }) {
 }
 
 /**
- * One item of the rail: its mark in the rail's one icon column, left-aligned, its `dot` on the mark's corner
- * (`MarkWithCornerDot`), its `number` beside it in mono figures at the micro size, which a 48 px rail holds `1/3` in beside the mark, and the row's words as its name and hint.
+ * One line of the rail, centred in it: its mark, its `dot` on the mark's corner (`MarkWithCornerDot`), its `number`
+ * beside it in mono figures at the micro size, and the group's words as its name and hint.
  */
-function RailItem({ label, picked = false, className, onClick, dot = null, number = null, children, ...data }: { label: string; picked?: boolean; className?: string; onClick: () => void; dot?: ReactNode; number?: string | null; children: ReactNode } & { [mark: `data-${string}`]: string | undefined }) {
+function RailItem({ label, picked = false, className, onClick, dot = null, number, children, ...data }: { label: string; picked?: boolean; className?: string; onClick: () => void; dot?: ReactNode; number: string; children: ReactNode } & { [mark: `data-${string}`]: string | undefined }) {
   return (
     <Hint label={label} side="right">
-      <RowButton className={cn("h-(--size-sidebar-line) gap-xxs rounded-sm py-none pr-none pl-xs", picked && PICKED, className)} aria-current={picked ? "true" : undefined} aria-label={label} onClick={onClick} {...data}>
-        <span className="flex w-(--size-agent-badge-compact) shrink-0 justify-center" data-thread-list-rail-icon="true">
-          <MarkWithCornerDot dot={dot}>{children}</MarkWithCornerDot>
-        </span>
-        {number !== null ? <span className="min-w-0 truncate font-mono text-micro tabular-nums text-muted-foreground" data-thread-list-rail-number={number}>{number}</span> : null}
+      <RowButton className={cn("h-(--size-sidebar-line) justify-center gap-xxs rounded-sm px-none py-none", picked && PICKED, className)} aria-current={picked ? "true" : undefined} aria-label={label} onClick={onClick} {...data}>
+        <MarkWithCornerDot dot={dot}>{children}</MarkWithCornerDot>
+        <span className="min-w-0 truncate font-mono text-micro tabular-nums text-muted-foreground" data-thread-list-rail-number={number}>{number}</span>
       </RowButton>
     </Hint>
   );

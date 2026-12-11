@@ -73,13 +73,13 @@ export function DeskPaneList({ actions, children }: { actions: Actions; children
 
 /**
  * Whose list it is, in the tab strip's height beside it: the session's agent logo, or a shell's mark, and its name;
- * `compact`, on the folded rail, the mark alone in the rail's icon column, so the rail lines up with the tab strip and
+ * `compact`, on the folded rail, the mark alone, centred as the rail's lines are, so the rail lines up with the tab strip and
  * with the head it unfolds to (operator decision 2026-12-12, mission-148).
  */
 function ListHead({ list, compact = false }: { list: PaneList; compact?: boolean }) {
   return (
-    <p className={cn("flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border text-caption font-medium text-foreground", compact ? "px-xxs" : "px-md")} data-pane-list-head={list.pane} data-pane-list-head-compact={compact ? "true" : undefined}>
-      <span className={cn("flex shrink-0", compact && "ml-xs w-(--size-agent-badge-compact) justify-center")}><SessionMark agent={list.agent} /></span>
+    <p className={cn("flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border text-caption font-medium text-foreground", compact ? "justify-center px-none" : "px-md")} data-pane-list-head={list.pane} data-pane-list-head-compact={compact ? "true" : undefined}>
+      <span className={cn("flex shrink-0", compact && "w-(--size-agent-badge-compact) justify-center")}><SessionMark agent={list.agent} /></span>
       {compact ? <span className="sr-only">{list.name}</span> : <span className="min-w-0 truncate">{list.name}</span>}
     </p>
   );

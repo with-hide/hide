@@ -5,6 +5,7 @@
 // core or the window already decided (the thread row's `made`, the missions' records, the sessions' marks and words, the
 // thread desk's tabs); this module only places them, once, so the column and the head's toggle count the same lines.
 
+import { byTreeRank } from "./agentRow";
 import { shelfViews } from "./components/desk/output-shelf";
 import type { DeskOutput } from "./desk";
 import { outputKey, shownKey } from "./deskThreads";
@@ -27,7 +28,20 @@ export type ListSession = {
   ended: boolean;
   /** Its agent's kind, whose logo stands beside its mark (operator, mission-141 gate d1); null where neither its card nor its row names one. */
   agent: string | null;
+  /**
+   * Where its sidebar row stands among siblings, most urgent first, as the core ranks a tree's rows (`RowState::tree_rank`:
+   * asking or raised, waiting, working, asleep, the rest); null for a session Hide has no row of, which ranks last.
+   */
+  rank: number | null;
 };
+
+/**
+ * Sessions most urgent first, by the core's sibling rank (`rank`), the list's order among equals: what a line standing
+ * for several sessions draws its dot and marks from (the folded rail's mission and 작업 lines, operator 2026-12-12).
+ */
+export function urgentSessions(sessions: readonly ListSession[]): ListSession[] {
+  return byTreeRank(sessions, (session) => session.rank);
+}
 
 export type ListMission = { mission: Mission; sessions: ListSession[] };
 

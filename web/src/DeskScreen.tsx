@@ -806,7 +806,7 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
   const listViews = useMemo(() => (here ? threadViews(here.list, listActions) : null), [here, listActions]);
   const column = listed ? <ThreadList model={here.list} views={listViews} picked={picked} actions={listActions} /> : null;
   // The list folded to its rail, which the operator alone folds and unfolds (operator decision 2026-12-10).
-  const rail = listed ? <ThreadListRail model={here.list} views={listViews} picked={picked} actions={listActions} /> : null;
+  const rail = listed ? <ThreadListRail model={here.list} views={listViews} picked={picked} actions={listActions} onUnfold={() => actions.deskListColumn({ list_folded: false })} /> : null;
   const views = here && place.left?.views ? <ThreadViews outputs={here.list.views?.all ?? NO_OUTPUTS} more={here.list.views?.more ?? false} origin={origin} onOpen={here.openOutput} /> : null;
   const side = rightSide(place, lane.bot_sides?.[place.bot]?.glance_folded ?? false);
   // A session at the left keeps Escape for itself (its ■, its terminal), so it is no Escape layer and Escape never folds
@@ -1063,7 +1063,7 @@ function sessionLine(t: TFunction<"translation">, pane: string, card: DeskJob | 
   const mark = ended ? null : (card?.mark ?? row?.mark ?? null);
   const read = card?.mark_read ?? false;
   const words = (ended ? null : taskListWord(t, mark, read)) ?? (card ? jobStateWords(t, card) : "");
-  return { pane, name: row?.identity_label ?? card?.title ?? pane, mark, read, words, ended, agent: card?.agent_kind ?? row?.agent_kind ?? null };
+  return { pane, name: row?.identity_label ?? card?.title ?? pane, mark, read, words, ended, agent: card?.agent_kind ?? row?.agent_kind ?? null, rank: row?.state.tree_rank ?? null };
 }
 
 /**
