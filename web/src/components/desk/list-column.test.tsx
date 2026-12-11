@@ -14,7 +14,7 @@ import { ThreadListRail } from "./thread-list-rail";
 
 // A thread's list column folds to its icon rail and unfolds back (operator decision 2026-12-10, thread80 mockup ②, ③).
 
-const TOKENS = ["--size-tree-min", "--size-tree-ideal", "--size-sidebar-max", "--size-rail"];
+const TOKENS = ["--size-list-min", "--size-sidebar-max", "--size-rail"];
 const roots: Root[] = [];
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -87,6 +87,6 @@ it("unfolds to its width on a double-click of the rail's edge, and an open colum
   expect(open.host.querySelector("[data-desk-list-column]")?.getAttribute("data-desk-list-column")).toBe("list");
   expect(open.host.querySelector("[data-thread-list]")).not.toBeNull();
   await open.doubleClick();
-  // Its first width is the floor, 180 (operator, 2026-12-11, replacing 240).
-  expect(open.changes).toEqual([{ list_width: 180 }]);
+  // Its first width is the floor, 165 (operator, 2026-12-11, replacing 240).
+  expect(open.changes).toEqual([{ list_width: 165 }]);
 });
