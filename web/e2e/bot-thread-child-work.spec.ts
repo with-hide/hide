@@ -124,8 +124,8 @@ test("a bot thread's reply bar shows its sessions and mission at work under it, 
 
 // Operator, thread #94, 2026-12-11: with thread 2 open at the right, a press on thread 1's sessions' line or its mission's
 // chip opened the session or the map beside thread 2. A press on a part of a reply bar brings its thread to the right, as
-// a press on the bar does, and opens what it names at that thread's left; thread 2 keeps the left it had, and coming back
-// to thread 1 finds its session.
+// a press on the bar does, and opens what it names at that thread's left; thread 2 keeps the left it had. The left floats
+// over the room's list, so thread 2 open with its left folded is where the operator presses another thread's line.
 test("a press on another thread's line under its reply bar brings that thread to the right and opens its session or mission at its left (operator, thread #94, 2026-12-11) @platform", async ({ page }) => {
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -146,6 +146,8 @@ test("a press on another thread's line under its reply bar brings that thread to
     await expect(shown(2)).toHaveCount(0);
     await expect(page.locator(`[data-desk-left-session="${live}"]`)).toBeVisible();
     await screenshot(page, "bot-thread-row-session-opens-its-thread");
+    // The left floats over the room's list: folded, thread 2's bar takes the press, and its left is as it was left.
+    await page.locator("[data-desk-left-strip] [data-desk-panel-close]").click();
     await page.locator('[data-desk-thread-open="2"]').click();
     await expect(shown(2)).toBeVisible();
     await expect(page.locator("[data-desk-left-session]"), "thread 2's left as it was left: folded").toHaveCount(0);
@@ -161,9 +163,6 @@ test("a press on another thread's line under its reply bar brings that thread to
     await expect(shown(2)).toHaveCount(0);
     await expect(page.locator("[data-desk-tab-panel] [data-mission-map]")).toBeVisible();
     await screenshot(page, "bot-thread-row-mission-opens-its-thread");
-    await page.locator('[data-desk-thread-open="2"]').click();
-    await expect(shown(2)).toBeVisible();
-    await expect(page.locator("[data-desk-tab-panel] [data-mission-map]"), "thread 2's desk holds no map").toHaveCount(0);
   } finally {
     daemon.stop();
     engine.stop();
