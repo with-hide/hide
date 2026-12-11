@@ -643,15 +643,26 @@ fn brief_refused_because(
 /// wait on unseen, and `first_turn` while it asks nothing, since some agents
 /// report their session only at their first turn. A screen the engine cannot
 /// read, or answers for another agent, gives `unread`, logged, since the
-/// agent may still report its session.
-fn identity_unavailable(engine: &dyn Engine, spawn: &str, pane: &str, name: &str) -> String {
+/// agent may still report its session. The waiting line also says what the
+/// core has heard from the agent's hook in that pane (`hook_heard`): `none`
+/// is a hook that never reached the core, which no wait outlasts, apart
+/// from a session the engine has not taken yet (with-hide/hide#2741).
+fn identity_unavailable(
+    client: &Client,
+    engine: &dyn Engine,
+    device: &str,
+    spawn: &str,
+    pane: &str,
+    name: &str,
+) -> String {
     const CODE: &str = "native_identity_unavailable";
     match engine.delivery_agent(Wait::Each(Duration::from_secs(2)), pane) {
         Ok(agent) if agent.pane_id == pane && agent.name == name => {
             let cause = agent.asking().unwrap_or(FIRST_TURN);
+            let heard = hook_heard(client, device, pane);
             crate::diagnostic!(json!({
                 "component": "spawn", "kind": "identity.waits", "spawn": spawn,
-                "pane_id": pane, "cause": cause,
+                "pane_id": pane, "cause": cause, "hook_heard": heard,
             }));
             super::refusal(CODE, cause)
         }
@@ -671,6 +682,21 @@ fn identity_unavailable(engine: &dyn Engine, spawn: &str, pane: &str, name: &str
             super::refusal(CODE, UNREAD)
         }
     }
+}
+
+/// What the core has heard from the agent hook in `pane` on `device`, as
+/// the log words it, or `unknown` when the runtime is gone.
+fn hook_heard(client: &Client, device: &str, pane: &str) -> &'static str {
+    client
+        .runtime
+        .upgrade()
+        .and_then(|runtime| {
+            runtime
+                .lock()
+                .ok()
+                .map(|runtime| runtime.hook_heard(device, pane).code())
+        })
+        .unwrap_or("unknown")
 }
 
 /// The program the engine starts `kind` by (the definition's first
@@ -2224,7 +2250,9 @@ fn spawn(
                         &reserved.id,
                     )?;
                     return Err(identity_unavailable(
+                        client,
                         engine.as_ref(),
+                        &child_device,
                         &reserved.id,
                         pane,
                         name,
@@ -2580,7 +2608,9 @@ fn spawn(
                     &reserved.id,
                 )?;
                 return Err(identity_unavailable(
+                    client,
                     engine.as_ref(),
+                    &child_device,
                     &reserved.id,
                     pane,
                     name,
