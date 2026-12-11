@@ -76,7 +76,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   }, [connected, looks, thread, through, row?.unread]);
   const scroller = useRef<HTMLDivElement>(null);
   // The desktop's foot: the thread opens at its newest line, follows a reply while read there, and keeps the place left.
-  useConversationFoot(scroller, `phone:${room ?? ""}:thread:${thread}`, page?.page ?? null);
+  useConversationFoot(scroller, `phone:${room ?? ""}:thread:${thread}`);
   const title = row?.title ?? page?.page?.row.title ?? "";
   const box = useBotBar({ thread, agent: row?.agent ?? null, selection: page?.page?.selection ?? null, choice: page?.page?.choice });
   const face = <BotFace bot={bot} size="line" />;

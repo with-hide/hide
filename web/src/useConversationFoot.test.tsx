@@ -11,9 +11,9 @@ let height: number, client: number, top: number;
 let root: Root, host: HTMLDivElement, box: HTMLDivElement;
 let resize: (target: Element) => void;
 let held: { current: boolean };
-function Conversation({ queue = false }: { queue?: boolean }) {
+function Conversation({ queue = false, lines = ["one"] }: { queue?: boolean; lines?: string[] }) {
   const ref = useRef<HTMLDivElement>(null);
-  held = useConversationFoot(ref, "test:conversation", true);
+  held = useConversationFoot(ref, "test:conversation");
   return <div ref={(node) => {
     ref.current = node;
     if (!node) return;
@@ -23,7 +23,7 @@ function Conversation({ queue = false }: { queue?: boolean }) {
       clientHeight: { configurable: true, get: () => client },
       scrollTop: { configurable: true, get: () => top, set: (value: number) => { top = Math.max(0, Math.min(value, height - client)); } },
     });
-  }} tabIndex={0}><ol data-testid="messages"><li data-scroll-anchor="one">답변</li></ol>{queue && <ol data-testid="queue"><li>다음 요청</li></ol>}</div>;
+  }} tabIndex={0}><ol data-testid="messages">{lines.map((line) => <li key={line} data-scroll-anchor={line}>답변</li>)}</ol>{queue && <ol data-testid="queue"><li>다음 요청</li></ol>}</div>;
 }
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -40,7 +40,7 @@ beforeEach(() => {
   resize = (target) => { for (const observer of observers) if (observer.targets.has(target)) observer.callback(); };
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); forgetScrolls(); });
-const draw = (queue = false) => act(async () => root.render(<Conversation queue={queue} />));
+const draw = (queue = false, lines?: string[]) => act(async () => root.render(<Conversation queue={queue} lines={lines} />));
 const scroll = () => box.dispatchEvent(new Event("scroll"));
 
 it("follows a newly inserted waiting list and its later growth without a resize of the original list", async () => {
@@ -73,6 +73,22 @@ it.each(["wheel", "key", "drag", "touch"])("lets the operator leave with %s and 
   expect(top).toBe(500);
   box.scrollTop = height; scroll(); height += 100; resize(box.firstElementChild!);
   expect(top).toBe(1000);
+});
+
+// Operator report 2026-12-11: the phone read a thread's page again as its row moved, mid-flick, and the conversation took
+// that for leaving and coming back; the place it kept then pulled each step of the finger's coast, which no touch marks, back.
+it("follows a touch's coast through lines drawn again while the conversation stays open", async () => {
+  await draw();
+  box.getBoundingClientRect = () => ({ top: 0, bottom: 200 } as DOMRect);
+  box.dispatchEvent(new TouchEvent("touchstart", { touches: [{ clientY: 100 } as Touch], bubbles: true }));
+  box.dispatchEvent(new TouchEvent("touchmove", { touches: [{ clientY: 200 } as Touch], bubbles: true }));
+  box.scrollTop = 600; scroll();
+  box.dispatchEvent(new TouchEvent("touchend", { touches: [], bubbles: true }));
+  const place = () => { for (const item of box.querySelectorAll<HTMLElement>("li")) item.getBoundingClientRect = () => ({ top: 300 - top, bottom: 400 - top } as DOMRect); };
+  place();
+  await draw(false, ["one", "two"]); place();
+  for (const coast of [560, 520, 490]) { box.scrollTop = coast; scroll(); expect(top).toBe(coast); }
+  height += 100; resize(box.firstElementChild!); expect(top).toBe(490);
 });
 
 it("holds a remembered item through automatic movement until the operator scrolls", async () => {
