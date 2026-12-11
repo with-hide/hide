@@ -30,7 +30,7 @@ export type DeskTree = { project: string } | { pane: string };
 export type DeskLeft = { session: DeskLeftSession | null; tree: DeskTree | null; expanded: boolean; views: boolean; opened: readonly string[]; cleared: readonly string[]; opener: LeftOpener };
 
 /** Who opened the left: the operator asking for the left itself, or something opened on it. */
-export type LeftOpener = "operator" | "content";
+type LeftOpener = "operator" | "content";
 
 /** A left as something opened on it opens it: nothing in it yet, nothing opened from it yet. */
 export const LEFT_OPENED: DeskLeft = { session: null, tree: null, expanded: false, views: false, opened: [], cleared: [], opener: "content" };
