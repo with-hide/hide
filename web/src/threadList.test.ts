@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DeskOutput } from "./desk";
-import type { Mission, MissionNode, SessionPull, ViewDisplaySnapshot } from "./snapshot";
-import { listKey, staleListKeys, threadList, type ListSession, type ThreadListInput } from "./threadList";
+import type { DetailItem, Mission, MissionNode, SessionPull, ViewDisplaySnapshot } from "./snapshot";
+import { listKey, pickKey, shownLine, staleListKeys, threadList, type ListSession, type ThreadListInput } from "./threadList";
 
 // A Hide Bot thread's list (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page rDxwRPDU0I, frames 1, 4, 5;
 // mission-141 decisions D-A, D-B, D-C). The expected groups are the design's, written out here, not read back from the module.
@@ -155,5 +155,24 @@ describe("a thread's list", () => {
     // The same path on another machine is another file.
     const elsewhere = { ...tab("d7", "file", "/repo/a.md"), origin: { device_id: "mini", path: "/repo" } };
     expect(threadList(input({ outputs: [session], desk: desk([elsewhere]) })).files.map((one) => one.id)).toEqual(["d7"]);
+  });
+
+  // Operator, thread #94, 2026-12-11: a head chip's map stood in the content while no line of the list read picked. The
+  // line of the tab in front reads picked, each kind of tab by what it shows.
+  it("names the line of the tab the desk shows in front: a mission's map, a pull request's card, a desk tab, a View's file", () => {
+    const session = output("a");
+    const displays = [tab("d1", "file", "/repo/a.md"), tab("d2", "browser"), tab("d3", "file", "/repo/x.md")];
+    const model = threadList(input({ outputs: [session], missions: [mission("m1", "cond")], pulls: [pull(7)], desk: desk(displays) }));
+    // The card a pull request opens as, in the project the catalog lists it under (`pullRequestCard`).
+    const pullCard = (one: SessionPull): DetailItem => ({ kind: "pull_request", workspace_id: "w", number: one.number });
+    const card = (item: DetailItem): ViewDisplaySnapshot => ({ ...tab("d9", "card"), card: item });
+    const shown = (front: ViewDisplaySnapshot) => shownLine(model, DESK, front, pullCard);
+    expect(shown(card({ kind: "mission", mission: "m1" }))).toBe(pickKey.mission("m1"));
+    expect(shown(card({ kind: "mission", mission: "m2" })), "a mission the thread does not record").toBeNull();
+    expect(shown(card({ kind: "pull_request", workspace_id: "w", number: 7 }))).toBe(pickKey.pull(pull(7)));
+    expect(shown(card({ kind: "pull_request", workspace_id: "other", number: 7 })), "the same number in another project").toBeNull();
+    expect(shown(displays[1]!)).toBe(pickKey.tab(displays[1]!));
+    expect(shown(displays[2]!), "a file the operator opened there").toBe(pickKey.tab(displays[2]!));
+    expect(shown(displays[0]!), "the tab showing the session's View of its file").toBe(pickKey.view(session));
   });
 });

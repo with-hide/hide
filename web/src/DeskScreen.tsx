@@ -38,13 +38,13 @@ import { ThreadListRail } from "./components/desk/thread-list-rail";
 import { DeskListColumn } from "./components/desk/list-column";
 import type { ListColumnChange } from "./listColumn";
 import { ThreadViews, type ViewOrigin } from "./components/desk/thread-views";
-import { layoutDisplays, listKey, staleListKeys, threadList, type ListSession, type ThreadListModel } from "./threadList";
-import { PartsMark } from "./components/pr-mark";
-import { prMarkParts } from "./prMark";
+import { layoutDisplays, listKey, shownLine, staleListKeys, threadList, type ListSession, type ThreadListModel } from "./threadList";
+import { AgentPrMark } from "./components/pr-mark";
+import { activeDisplay } from "./areaLayout";
 import { StoredMissionChip } from "./components/mission-chip";
 import { agentProductName } from "./agentAdapters";
 import type { DeskDraft } from "./ui";
-import { agentOpenedHere, deskViewOf, DESK_SCREEN, type DeskOpenOptions, type DeskOpenSeen } from "./deskDesk";
+import { agentOpenedHere, deskViewOf, pullRequestCard, DESK_SCREEN, type DeskOpenOptions, type DeskOpenSeen } from "./deskDesk";
 import { CardOnDesk } from "./deskFront";
 import { DeskViewAreas } from "./ViewAreas";
 import { ExplorerTree, type ExplorerScope } from "./ExplorerTree";
@@ -102,7 +102,7 @@ import { useEscapeLayer } from "./components/ui/layer";
 import { useInterfaceTranslation } from "./i18n/client";
 import { machineName } from "./screenMachine";
 import type { TFunction } from "i18next";
-import { catalogOf, catalogWorkspaces, checkoutOfPane, localDeviceId, paneRowOf, type AgentRow, type ViewDisplaySnapshot, type DeskAgent, type DeskAttachment, type DeskBotPart, type DeskGlanceFile, type DeskMention, type DeskThreadMade, type DeskThreadRow, type SessionPull, type SleepingSession, type SnapshotRest } from "./snapshot";
+import { catalogOf, catalogWorkspaces, checkoutOfPane, localDeviceId, paneRowOf, type AgentRow, type DeskJobsSection, type DetailItem, type ViewDisplaySnapshot, type DeskAgent, type DeskAttachment, type DeskBotPart, type DeskGlanceFile, type DeskMention, type DeskThreadMade, type DeskThreadRow, type SessionPull, type SleepingSession, type SnapshotRest } from "./snapshot";
 import { askingSession } from "./sessionWork";
 import { taskListWord } from "./agentRow";
 import { jobStateWords } from "./components/desk/desk-job-card";
@@ -638,11 +638,6 @@ const NO_SELECTION = { agent: null, model: null, effort: null };
  * pointer; a press opens the session beside Desk, and the chip of the session
  * open there is ringed (frame J).
  */
-/** Every card Desk has: its jobs, their missions' workers, and the other sessions its conversation names. */
-function everyCard(): DeskJob[] {
-  return laneCards(useShellStore.getState().deskJobs);
-}
-
 /** The output a session's own line names, as `outputNamed` resolves it, on this machine's node. */
 function outputOf(job: DeskJob | undefined, output: DeskOutput, place?: { device: string; checkout: string; folder: string } | null, viewId: string | null = null): DeskOutput {
   return outputNamed(job?.outputs ?? [], output, place ?? null, localDeviceId(useShellStore.getState().rest), viewId);
@@ -661,6 +656,8 @@ type RoomActions = {
   pane: (pane: string | null, how?: { answer?: boolean; terminal?: boolean }) => void;
   /** A mission chip: its map in front of Desk's desk. */
   mission: (missionId: string) => void;
+  /** A card (a mission's map, a pull request's card): in front of Desk's desk. */
+  card: (card: DetailItem) => void;
   /** A chip, a letter's name, a handed line: that session at the left, by its pane, or by the name its sidebar row carries. */
   session: (session: DeskSessionRef) => void;
   /** A pull request: its card tab on the desk, in the project that lists it (`openPullRequest`). */
@@ -692,16 +689,18 @@ function roomActions(actions: Actions, at: PressedIn): RoomActions {
     if (paneId === null) return useShellStore.getState().noteDiagnostic("desk session: the session pressed has no pane");
     open(livePane(useShellStore.getState().deskJobs?.moved, paneId), how);
   };
+  const card = (item: DetailItem) => {
+    front();
+    actions.deskOpen({ kind: "card", card: item });
+  };
   return {
     job: (job, answer = false) => {
       if (job.pane_id) open(job.pane_id, { answer });
       else useShellStore.getState().noteDiagnostic("desk job: no pane behind the card pressed");
     },
     pane,
-    mission: (missionId) => {
-      front();
-      actions.deskOpen({ kind: "card", card: { kind: "mission", mission: missionId } });
-    },
+    mission: (missionId) => card({ kind: "mission", mission: missionId }),
+    card,
     // D-09, B9: a session is its sidebar row's; by its pane, else by the work name the row shows. A pane that is gone opens
     // the pane its session runs in now, else its record (frame K); a chip with no record cannot be pressed.
     session: (session) => {
@@ -737,6 +736,7 @@ function deskPartActions(actions: Actions, room: RoomActions, scope: ExplorerSco
     ...(scope ? actions.explorerIn(scope.device, scope.checkout.path) : {}),
     openMission: (missionId: string) => room.mission(missionId),
     openSessionPullRequest: (pull: Parameters<Actions["openSessionPullRequest"]>[0]) => room.pull(pull),
+    openPrCard: (projectId: string, number: number) => room.card({ kind: "pull_request", workspace_id: projectId, number }),
     followRelation: (_source: string, target: string) => room.pane(target),
     openAgent: (pane: string) => room.pane(pane),
     // An HTML file opens as its page unless the Explorer asks for its source, as the Workspace's does.
@@ -747,9 +747,14 @@ function deskPartActions(actions: Actions, room: RoomActions, scope: ExplorerSco
 
 /** A pull request's card on Desk's desk, in the project that lists it (the same PR is one tab, B14). */
 function openPullRequest(actions: Actions, url: string, label: string) {
-  const job = everyCard().find((one) => one.outputs.some((output) => output.kind === "pr" && output.url === url));
+  const job = pullJob(useShellStore.getState().deskJobs, url);
   const listed = job?.outputs.find((output) => output.kind === "pr" && output.url === url);
   actions.deskOpen({ kind: "output", output: listed ?? { id: `pr:${url}`, kind: "pr", label, thumb: null, seen: true, pr_state: null, device_id: null, checkout: null, path: null, url }, project: job?.project.workspace_id ?? null });
+}
+
+/** The card of Desk that lists the pull request at `url` among its outputs, whose project it opens in. */
+function pullJob(jobs: DeskJobsSection | null | undefined, url: string): DeskJob | undefined {
+  return laneCards(jobs).find((one) => one.outputs.some((output) => output.kind === "pr" && output.url === url));
 }
 
 /** A file Desk's Explorer opened: on Desk's desk, under the session's checkout it lists (B37, B38). */
@@ -792,9 +797,13 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
   // A thread's left has its list in the column, unless the file tree took the column's place (frame 2, 파일 찾기); a list
   // with no line has no column, and what the left shows takes its width until a line comes, the column's kept width and
   // fold untouched (operator, thread #94, 2026-12-11).
-  const picked = { session: session?.pane ?? null, views: place.left?.views ?? false };
+  // While the desk's tabs stand in the content, the line of the tab in front is picked too (operator, thread #94,
+  // 2026-12-11): a mission's map, a pull request's card, a browser or file tab, a View.
+  const front = view && session === null && !(place.left?.views ?? false) ? (activeDisplay(view.layout)?.display ?? null) : null;
+  const line = useShellStore((s) => (here && view && front ? shownLine(here.list, view, front, (pull) => pullRequestCard(s.rest, pull.url, pullJob(s.deskJobs, pull.url)?.project.workspace_id ?? null)) : null));
+  const picked = { session: session?.pane ?? null, views: place.left?.views ?? false, line };
   const listed = here !== null && place.left !== null && !tree && here.list.count > 0;
-  const column = listed ? <ThreadList model={here.list} picked={picked} reveal={place.reveal} actions={listActions} /> : null;
+  const column = listed ? <ThreadList model={here.list} picked={picked} actions={listActions} /> : null;
   // The list folded to its rail, which the operator alone folds and unfolds (operator decision 2026-12-10).
   const rail = listed ? <ThreadListRail model={here.list} picked={picked} actions={listActions} /> : null;
   const views = here && place.left?.views ? <ThreadViews outputs={here.list.views?.all ?? NO_OUTPUTS} more={here.list.views?.more ?? false} origin={origin} onOpen={here.openOutput} /> : null;
@@ -860,7 +869,6 @@ function useThreadListActions(actions: Actions, room: RoomActions, openOutput: (
     onEnd: (pane) => actions.closeSession(pane),
     onPull: room.pull,
     onTab: (display) => actions.deskFocusTab(display.id),
-    onRevealed: () => actions.deskListRevealed(),
   }), [actions, room, openOutput, key]);
 }
 
@@ -1024,7 +1032,7 @@ function DeskThreadView({ thread, older, actions, room, onThread }: { thread: nu
     <GoneThreads.Provider value={goneThreads}>
     <SessionChipProvider source={chips}>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-hide-bot-thread={thread}>
-      <ThreadMade made={row.made} projects={projects} actions={actions}>
+      <ThreadMade made={row.made} projects={projects} actions={actions} room={room}>
         {(chips, files) => (
           <ThreadHead
             thread={thread}
@@ -1129,10 +1137,11 @@ const NO_PANES: readonly string[] = [];
 /**
  * The head's chips and `파일` (PRD Hide Bot 2 D-43, B47; operator decision 2026-12-09, thread #66): each mission the
  * thread's sessions lead, as the core decided it on its row (`DeskThreadRow.made`), drawn as Desk's chip from the
- * core's record of it, and one PR chip over their pull requests, each opening the left with its list at that line; and
- * `파일` for the projects the catalog lists of those its sessions went to.
+ * core's record of it, and one PR mark over their pull requests, each opening what it names at the thread's left at
+ * once, as its line of the thread's list does (`room`; operator, thread #94, 2026-12-11), several pull requests listed
+ * first as every PR mark lists them; and `파일` for the projects the catalog lists of those its sessions went to.
  */
-function ThreadMade({ made, projects, actions, children }: { made: DeskThreadMade | undefined; projects: readonly ThreadProject[]; actions: Actions; children: (chips: ReactNode, files: ReactNode) => ReactNode }) {
+function ThreadMade({ made, projects, actions, room, children }: { made: DeskThreadMade | undefined; projects: readonly ThreadProject[]; actions: Actions; room: RoomActions; children: (chips: ReactNode, files: ReactNode) => ReactNode }) {
   const kept = useShellStore((s) => (s.rest?.missions?.failed ? null : s.rest?.missions?.items));
   // A mission is drawn from the core's record of it, as its Conductor's pane head draws it, so no count is invented while the record cannot be read.
   const missions = (made?.missions ?? NO_MADE_MISSIONS).flatMap((id) => kept?.find((one) => one.id === id) ?? []);
@@ -1150,26 +1159,11 @@ function ThreadMade({ made, projects, actions, children }: { made: DeskThreadMad
   const { picking, onPicking } = useThreadFilesRequest(request, folders, toggle);
   const chips = missions.length === 0 && pulls.length === 0 ? null : (
     <>
-      {missions.map((mission) => <StoredMissionChip key={mission.id} mission={mission} lines={1} onOpen={(id) => actions.deskRevealInList({ mission: id })} />)}
-      {pulls.length > 0 ? <PullsChip pulls={pulls} onOpen={() => actions.deskRevealInList("pulls")} /> : null}
+      {missions.map((mission) => <StoredMissionChip key={mission.id} mission={mission} lines={1} onOpen={room.mission} />)}
+      {pulls.length > 0 ? <span className="flex shrink-0" data-desk-thread-pulls={pulls.length}><AgentPrMark agent={null} pulls={pulls} side="bottom" chip onOpen={room.pull} /></span> : null}
     </>
   );
   return children(chips, folders.length > 0 ? <ThreadFilesButton folders={folders} shown={shown} chord={chord} picking={picking} onPicking={onPicking} onToggle={toggle} /> : null);
-}
-
-/** The head's PR chip: the PR mark every row draws over the thread's pull requests, opening the left's list at its PR group. */
-function PullsChip({ pulls, onOpen }: { pulls: readonly SessionPull[]; onOpen: () => void }) {
-  const { t } = useInterfaceTranslation();
-  const parts = prMarkParts(pulls);
-  if (!parts) return null;
-  const label = t("agentSessions.pr.count", { count: pulls.length });
-  return (
-    <Hint label={label}>
-      <Button variant="ghost" size="sm" className="h-(--size-sidebar-line-detail) shrink-0 rounded-xs bg-secondary px-xs hover:fill-hovered" aria-label={label} onClick={onOpen} data-desk-thread-pulls={pulls.length}>
-        <PartsMark parts={parts} />
-      </Button>
-    </Hint>
-  );
 }
 
 const NO_MADE_MISSIONS: readonly string[] = [];
@@ -1336,7 +1330,10 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
   const trayHead = useMemo(() => (page ? { item: page.head.item, at_ms: page.head.at_unix_ms } : null), [page]);
   // The mission its sessions conduct, in the thread (with-hide/hide issue 3802): its question over the box, answered as
   // the operator's own answer to the mission, and the answer and the end at the conversation's foot.
-  const threadMission = useThreadMission(thread, row.asking_missions ?? NO_MADE_MISSIONS, row.missions ?? NO_MADE_MISSIONS, row.mission_answers ?? NO_MISSION_ANSWERS, actions);
+  // Its card and its end open the mission's map, a pull request or a session at the thread's left, as every press in the
+  // thread does, never the Workspace (operator, thread #94, 2026-12-11).
+  const parts = useDeskPartActions(actions, room, null);
+  const threadMission = useThreadMission(thread, row.asking_missions ?? NO_MADE_MISSIONS, row.missions ?? NO_MADE_MISSIONS, row.mission_answers ?? NO_MISSION_ANSWERS, parts);
   const trayLines = useThreadTray({
     question, folds: page?.question_folds ?? false, held: page?.held_question ?? null, head: trayHead, items, more: page?.more ?? false, earlier, work,
     onSessionAsk: (pane) => room.pane(pane, { answer: true }),

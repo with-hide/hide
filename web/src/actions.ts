@@ -104,7 +104,7 @@ import { archiveWorking } from "./archive";
 import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
-import { clearFromList, forgetFromList, revealInList, showViews, takeReveal, toggleLeft, type ListReveal, closeSide as closeDeskSession, leftSession, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, openNow as openDeskNow, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { clearFromList, forgetFromList, showViews, toggleLeft, closeSide as closeDeskSession, leftSession, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, openNow as openDeskNow, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
@@ -3243,17 +3243,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (room.thread === null) return diagnostic("desk list: no thread at the right");
       const tabs = deskTabCount(deskViewOf(rest(), deskThread(room)));
       ui().setDeskRoom((now) => toggleLeft(now, tabs));
-    },
-
-    /** A thread head's mission or PR chip: the left opens with the thread's list at that line. */
-    deskRevealInList(item: ListReveal) {
-      if (ui().deskRoom.thread === null) return diagnostic("desk list: no thread at the right");
-      ui().setDeskRoom((room) => revealInList(room, item));
-    },
-
-    /** The thread's list scrolled to what a chip asked for. */
-    deskListRevealed() {
-      ui().setDeskRoom(takeReveal);
     },
 
     /** `×` on a line of the thread's list (decision D-C): the line leaves the list, kept with the thread's left (`listKey`). */

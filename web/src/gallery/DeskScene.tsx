@@ -33,7 +33,9 @@ import { ThreadList, type ThreadListActions } from "../components/desk/thread-li
 import { ThreadListRail } from "../components/desk/thread-list-rail";
 import { DeskListColumn } from "../components/desk/list-column";
 import { ThreadViews } from "../components/desk/thread-views";
-import { threadList, type ListSession } from "../threadList";
+import { pickKey, threadList, type ListSession } from "../threadList";
+import { MissionChipOf } from "../components/mission-chip";
+import { AgentPrMark } from "../components/pr-mark";
 import { FileDropZone } from "../components/desk/file-drop";
 import { FilePathChip } from "../components/desk/file-path-chip";
 import { PreviewTileView, type TileFile } from "../components/desk/preview-tile";
@@ -934,13 +936,15 @@ function OutputsCriteria() {
   );
 }
 
-const LIST_ACTIONS: ThreadListActions = { onView: noop, onViewClose: noop, onViewsAll: noop, onMission: noop, onSession: noop, onClear: noop, onWorkspace: noop, onEnd: noop, onPull: noop, onTab: noop, onRevealed: noop };
+const LIST_ACTIONS: ThreadListActions = { onView: noop, onViewClose: noop, onViewsAll: noop, onMission: noop, onSession: noop, onClear: noop, onWorkspace: noop, onEnd: noop, onPull: noop, onTab: noop };
 
 /**
  * A Hide Bot thread's head and left (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page rDxwRPDU0I): the
- * one-row head with the panel toggle closed with the orange dot and open with the green one, the list column with
- * every group, PR, 브라우저 and 파일 open (operator, thread #94, 2026-12-11), a mission's line with its Conductor asleep under it (thread #80), each 작업 row state, the picked one
- * in the sidebar's selection fill (thread #77), the same column folded to its rail, and 볼 것 all as picture cards.
+ * one-row head with the panel toggle closed with the orange dot and open with the green one and the mission and PR
+ * chips, the list column with every group, PR, 브라우저 and 파일 open (operator, thread #94, 2026-12-11), a mission's line
+ * with its Conductor asleep under it (thread #80) and picked while its map stands in front (thread #94), each 작업 row
+ * state, the same column folded to its rail with a 작업 row picked in the sidebar's selection fill (thread #77), and 볼 것
+ * all as picture cards.
  */
 function ThreadLeftStates() {
   const conducted = missionScreenMissions("w1", "/repo", "w2", "/other", Date.now())[0]!;
@@ -963,19 +967,20 @@ function ThreadLeftStates() {
     display("plan-beside", { kind: "file", label: "PLAN.md", path: "/repo/PLAN.md", origin: { device_id: "local", path: "/repo" } }),
   ];
   const model = threadList({ outputs, more: false, stamps: new Map(), missions: [mission], started: sessions.map((one) => one.pane), opened: [], lines: new Map(sessions.map((one) => [one.pane, one])), cleared: new Set(), pulls, desk: { device_id: "local", path: "hide:desk/thread/62", displays: tabs } });
+  const chips = <><MissionChipOf mission={mission} listed={false} lines={1} onOpen={noop} /><AgentPrMark agent={null} pulls={pulls} side="bottom" chip onOpen={noop} /></>;
   const head = (open: boolean, asks: boolean) => (
-    <ThreadHead thread={62} title="이슈 레이징 여기다 좀 할 예정" panel={<ThreadPanelToggle open={open} count={model.count} asks={asks} unseen chord="⌘E" onToggle={noop} />} files={<ThreadFilesButton folders={[{ id: "w1", label: "hide", path: "/repo" }]} shown={null} chord="⇧⌘E" picking={false} onPicking={noop} onToggle={noop} />} chips={null} workspace={{ lines: [], onOpen: noop, onSession: noop }} onClose={noop} />
+    <ThreadHead thread={62} title="이슈 레이징 여기다 좀 할 예정" panel={<ThreadPanelToggle open={open} count={model.count} asks={asks} unseen chord="⌘E" onToggle={noop} />} files={<ThreadFilesButton folders={[{ id: "w1", label: "hide", path: "/repo" }]} shown={null} chord="⇧⌘E" picking={false} onPicking={noop} onToggle={noop} />} chips={open ? chips : null} workspace={{ lines: [], onOpen: noop, onSession: noop }} onClose={noop} />
   );
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-lg overflow-y-auto p-xl" data-desk-scene-thread-left="true">
       <div className="flex w-(--size-settings-sheet-w) max-w-full flex-col gap-sm">{head(false, true)}{head(true, false)}</div>
       <div className="flex h-(--size-desk-shelf-list) min-h-0 gap-0 border border-border">
-        <DeskListColumn tool="list" lane={{ view_width: null, session_width: null }} rail={null} onChange={noop}><ThreadList model={model} picked={{ session: "w1:b", views: false }} reveal={null} actions={LIST_ACTIONS} /></DeskListColumn>
+        <DeskListColumn tool="list" lane={{ view_width: null, session_width: null }} rail={null} onChange={noop}><ThreadList model={model} picked={{ session: null, views: false, line: pickKey.mission(mission.id) }} actions={LIST_ACTIONS} /></DeskListColumn>
         <ThreadViews outputs={outputs} more={false} origin={() => ({ who: "멈춘 탭", at: Date.now() - 180_000 })} onOpen={noop} />
       </div>
       {/* Folded to its rail (operator decision 2026-12-10, thread80 mockup ③): the marks alone, the turn's dot among them. */}
       <div className="flex h-(--size-desk-shelf-list) min-h-0 gap-0 border border-border" data-desk-scene-thread-rail="true">
-        <DeskListColumn tool="list" lane={{ view_width: null, session_width: null, list_folded: true }} rail={<ThreadListRail model={model} picked={{ session: "w1:b", views: false }} actions={LIST_ACTIONS} />} onChange={noop}>{null}</DeskListColumn>
+        <DeskListColumn tool="list" lane={{ view_width: null, session_width: null, list_folded: true }} rail={<ThreadListRail model={model} picked={{ session: "w1:b", views: false, line: null }} actions={LIST_ACTIONS} />} onChange={noop}>{null}</DeskListColumn>
         <ThreadViews outputs={outputs} more={false} origin={() => ({ who: "멈춘 탭", at: Date.now() - 180_000 })} onOpen={noop} />
       </div>
     </div>

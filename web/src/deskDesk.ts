@@ -116,13 +116,8 @@ export function deskOpenSend(rest: SnapshotRest | null | undefined, open: DeskOp
   const output = open.output;
   if (output.kind === "pr") {
     const url = output.url ?? "";
-    const project = catalogWorkspaces(rest ?? null).find((row) => row.pull_requests?.some((pr) => pr.url === url));
-    const number = project?.pull_requests?.find((pr) => pr.url === url)?.number ?? pullNumber(url);
-    const workspace = project?.id ?? open.project ?? null;
-    if (workspace && number !== null) {
-      const card: DetailItem = { kind: "pull_request", workspace_id: workspace, number };
-      return { send: { kind: "card", card }, focus: { card } };
-    }
+    const card = pullRequestCard(rest, url, open.project ?? null);
+    if (card) return { send: { kind: "card", card }, focus: { card } };
     return url ? { link: url } : { refused: "desk open: a pull request with no address" };
   }
   if (output.device_id !== null && output.checkout !== null && (open.listed || listed(output))) {
@@ -155,6 +150,17 @@ function fileSend(rest: SnapshotRest | null | undefined, device: string, root: s
 function checkoutHolding(rest: SnapshotRest | null | undefined, device: string, path: string): string | null {
   const roots = checkoutPlaces(rest ?? null).filter((place) => place.device === device && (path === place.checkout.path || path.startsWith(`${place.checkout.path.replace(/\/$/u, "")}/`)));
   return roots.sort((a, b) => b.checkout.path.length - a.checkout.path.length)[0]?.checkout.path ?? null;
+}
+
+/**
+ * The card the pull request at `url` opens as on a desk: in the project the catalog lists it under, else `project` (the
+ * project of the session that made it), by its number; null with no project or no number, where only its page opens.
+ */
+export function pullRequestCard(rest: SnapshotRest | null | undefined, url: string, project: string | null): DetailItem | null {
+  const listing = catalogWorkspaces(rest ?? null).find((row) => row.pull_requests?.some((pr) => pr.url === url));
+  const number = listing?.pull_requests?.find((pr) => pr.url === url)?.number ?? pullNumber(url);
+  const workspace = listing?.id ?? project;
+  return workspace && number !== null ? { kind: "pull_request", workspace_id: workspace, number } : null;
 }
 
 /** A pull request's number from its address's last part (`…/pull/12`, `…/merge_requests/12`). */

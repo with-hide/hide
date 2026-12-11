@@ -40,18 +40,18 @@ async function draw(lane: DeskLane) {
   const changes: ListColumnChange[] = [];
   const none = () => undefined;
   const actions: ThreadListActions = {
-    onView: none, onViewClose: none, onViewsAll: () => calls.push("views"), onClear: none, onWorkspace: none, onEnd: none, onPull: none, onTab: none, onRevealed: none,
+    onView: none, onViewClose: none, onViewsAll: () => calls.push("views"), onClear: none, onWorkspace: none, onEnd: none, onPull: none, onTab: none,
     onMission: (id) => calls.push(`mission:${id}`), onSession: (pane) => calls.push(`session:${pane}`),
   };
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   roots.push(root);
-  const picked = { session: "mine", views: false };
+  const picked = { session: "mine", views: false, line: null };
   await act(async () => root.render(
     <TooltipProvider>
       <DeskListColumn tool="list" lane={lane} rail={<ThreadListRail model={model} picked={picked} actions={actions} />} onChange={(change) => changes.push(change)}>
-        <ThreadList model={model} picked={picked} reveal={null} actions={actions} />
+        <ThreadList model={model} picked={picked} actions={actions} />
       </DeskListColumn>
     </TooltipProvider>,
   ));

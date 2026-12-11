@@ -12,7 +12,7 @@ import type { DeskAgent, DeskItem, DeskJob, DeskOption, DeskOutput } from "./des
 import { DeskScreen, DeskSettingsPage } from "./DeskScreen";
 import { BotWindows } from "./BotWindows";
 import { clientI18n } from "./i18n/translator";
-import type { DeskAttachment, DeskBot, DeskCommands, DeskLive, DeskLiveTurn, DeskMention, DeskMentions, DeskQueuedMessage, DeskRecord, DeskSection, DeskThreadAsk, DeskThreadBlocked, DeskThreadPage, DeskThreadRow, DeskThreadsSection, DeskThreadState, InputQueueCleared, SnapshotRest } from "./snapshot";
+import type { DeskAttachment, DeskBot, DeskCommands, DeskLive, DeskLiveTurn, DeskMention, DeskMentions, DeskQueuedMessage, DeskRecord, DeskSection, DeskThreadAsk, DeskThreadBlocked, DeskThreadPage, DeskThreadRow, DeskThreadsSection, DeskThreadState, DetailItem, InputQueueCleared, Mission, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { installKeyboard } from "./keyboard";
@@ -1075,8 +1075,8 @@ describe("Hide Bot's room", () => {
 
   // Operator decision 2026-12-09, thread #66 (Doop IU3tK-WzHi page rDxwRPDU0I, frames 1, 4; mission-141 decision D-C):
   // the head's panel toggle opens the left with the thread's list beside the desk; a 볼 것 line opens its View, its ×
-  // takes it off the list alone, 볼 것's head shows them all as picture cards, and the PR chip opens the list at its PRs.
-  it("opens the thread's list at the left from the head's panel toggle, and its lines, chips and × act on it", async () => {
+  // takes it off the list alone, and 볼 것's head shows them all as picture cards.
+  it("opens the thread's list at the left from the head's panel toggle, and its lines and × act on it", async () => {
     const view = (id: string, seen: boolean): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen, pr_state: null, device_id: "local", checkout: "/work/repo", path: `/work/repo/${id}.md`, url: null });
     const pull = { url: "https://github.com/o/r/pull/7", number: 7, title: "Fix", state: "pending" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null, pane: "w1:p5" };
     const made = { outputs: [view("draft", false), view("notes", true)].map((output) => ({ ...output, project: "w-repo" })), pulls: [pull] };
@@ -1103,13 +1103,68 @@ describe("Hide Bot's room", () => {
     await press("[data-thread-list-views-all]");
     expect(useUiStore.getState().deskRoom.left?.views).toBe(true);
     expect([...document.body.querySelectorAll("[data-desk-tab-panel] [data-thread-views-card]")].map((card) => card.getAttribute("data-thread-views-card"))).toEqual(["draft"]);
+  });
 
-    // Folded, the PR chip opens the left again with the list at its PRs, which stand open (operator, thread #94, 2026-12-11).
-    await press(`${OPEN} [data-desk-thread-toggle]`);
-    expect(useUiStore.getState().deskRoom.left).toBeNull();
-    await press(`${OPEN} [data-desk-thread-pulls]`);
-    expect(document.body.querySelector("[data-thread-list-group='pulls'] [data-thread-list-pull='7']")).not.toBeNull();
-    expect(useUiStore.getState().deskRoom.reveal, "the list took the chip's ask").toBeNull();
+  /** A mission the store holds, running, with nothing asked. */
+  const missionOf = (id: string, extra: Partial<Mission> = {}): Mission => ({
+    id, title: "결제 모듈 정리", workspace_id: "w-repo", project: "/work/repo-home", checkout_path: "/work/repo-home", device_id: "local", status: "running", scope: "pr", cap: 4, exempt: false, strength: null,
+    conductor: { pane_id: "w1:p5", name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null,
+    decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, asks: [], created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra,
+  });
+  /** The core's desk of thread 1 with one tab in front, a card's, which takes the keyboard in its area a frame later. */
+  const deskInFront = (card: DetailItem) => act(async () => {
+    const display = { id: "d1", tab_id: null, path: "", label: "card", kind: "card" as const, committed: null, preview: false, state: "open" as const, reason: null, card };
+    const layout = { root: { area: { id: "a1", active: display.id, displays: [display] } }, active_area: "a1", display_count: 1, limits: { areas: 6, depth: 3, displays: 32 } };
+    useShellStore.setState({ rest: { ...useShellStore.getState().rest!, desk_view: { device_id: "local", path: "hide:desk/thread/1", thread: 1, layout, opened: 1, in_front_since: 0 } } });
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+
+  // Operator, thread #94, 2026-12-11 ("한 번에 열려야 한다"): the head's mission chip only opened the left at its line of the
+  // list, the content standing empty for a second press there, and the PR chip did the same. Each opens what it names at
+  // the thread's left at once, as its line of the list does, and the line of the tab the desk shows in front reads picked.
+  it("opens the mission's map and the pull request's card at the thread's left at once from the head's chips, and picks the line of the tab in front", async () => {
+    // The map and the card take the keyboard in their area once the desk shows them, which names the area by its id.
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    const pull = { url: "https://github.com/o/r/pull/7", number: 7, title: "Fix", state: "pending" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null, pane: "w1:p5" };
+    const listing = { ...rest, missions: { items: [missionOf("mission-7")] }, navigator: { ...rest.navigator, workspaces: rest.navigator!.workspaces!.map((workspace) => ({ ...workspace, pull_requests: [{ url: pull.url, number: 7 }] })) } } as unknown as SnapshotRest;
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread([], { row: { missions: ["mission-7"], made: { outputs: [], pulls: [pull], missions: ["mission-7"] } } }));
+    await act(async () => useShellStore.setState({ rest: listing }));
+    expect(useUiStore.getState().deskRoom.left, "the left starts folded").toBeNull();
+
+    await press(`${OPEN} [data-desk-thread-chips] [data-mission-chip]`);
+    expect(sent("desk_view_open").at(-1), "the map opens on the thread's desk").toMatchObject({ kind: "card", card: { kind: "mission", mission: "mission-7" }, thread: 1 });
+    expect(useUiStore.getState().deskRoom.left, "the left shows the desk the map opens on").toMatchObject({ session: null, views: false });
+    await deskInFront({ kind: "mission", mission: "mission-7" });
+    const picked = () => [...document.body.querySelectorAll("[data-thread-list] [aria-current='true']")].map((line) => line.getAttribute("data-thread-list-mission") ?? line.getAttribute("data-thread-list-pull"));
+    expect(picked(), "the mission's line reads picked").toEqual(["mission-7"]);
+
+    await press(`${OPEN} [data-desk-thread-pulls] button`);
+    expect(sent("desk_view_open").at(-1), "the card opens on the thread's desk").toMatchObject({ kind: "card", card: { kind: "pull_request", workspace_id: "w-repo", number: 7 }, thread: 1 });
+    await deskInFront({ kind: "pull_request", workspace_id: "w-repo", number: 7 });
+    expect(picked(), "the pull request's line reads picked").toEqual(["7"]);
+  });
+
+  // Operator, thread #94, 2026-12-11: the mission's card over the thread's box and its end at the conversation's foot opened
+  // the mission's map and its pull requests in the Workspace, leaving the thread. They open at the thread's left, as the
+  // head's chips and the list's lines do.
+  it("opens the map and the pull requests the thread's mission card and its end name at the thread's left, never leaving the room", async () => {
+    const asks = missionOf("mission-7", { decision: "어느 쪽으로 갈까요?", question: { key: 1, why: null, options: ["A", "B"], recommend: null, node: null, asked_at_unix_ms: 1 }, asks: [{ kind: "decision", since_unix_ms: 1 }] });
+    const node = { key: "a", title: "a", kind: "change", depends_on: [], status: "done", pr: 11, pr_state: "mergeable", prs: [{ number: 11, state: "mergeable", url: null }] } as unknown as Mission["nodes"][number];
+    const ended = missionOf("mission-8", { status: "done", closed_at_unix_ms: 2, nodes: [node] });
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread([], { row: { asking_missions: ["mission-7"], missions: ["mission-7", "mission-8"], made: { outputs: [], pulls: [], missions: ["mission-7"] } } }));
+    await act(async () => useShellStore.setState({ rest: { ...rest, missions: { items: [asks, ended] } } as unknown as SnapshotRest }));
+
+    await press(`${OPEN} [data-thread-mission-ask='mission-7'] [data-thread-mission-open]`);
+    expect(sent("desk_view_open").at(-1)).toMatchObject({ kind: "card", card: { kind: "mission", mission: "mission-7" }, thread: 1 });
+    await press(`${OPEN} [data-thread-mission-id='mission-8'] [data-thread-mission-report]`);
+    expect(sent("desk_view_open").at(-1)).toMatchObject({ kind: "card", card: { kind: "mission", mission: "mission-8" }, thread: 1 });
+    await act(async () => document.body.querySelector<HTMLElement>(`${OPEN} [data-thread-mission-id='mission-8'] [data-thread-mission-pulls]`)!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })));
+    await press("[data-thread-mission-pull='11']");
+    expect(sent("desk_view_open").at(-1)).toMatchObject({ kind: "card", card: { kind: "pull_request", workspace_id: "w-repo", number: 11 }, thread: 1 });
+    expect(sent("detail_open").concat(sent("pr_open")), "nothing opens in the Workspace").toEqual([]);
+    expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
   });
 
   // Operator, thread #94, 2026-12-11: with thread 1 open, a press on thread 2's PR mark or its sessions' line opened what
