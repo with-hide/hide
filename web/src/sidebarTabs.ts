@@ -42,10 +42,23 @@ export function sidebarTabGroups(checkout: Checkout, device: string, rows: reado
   });
 }
 
+/**
+ * The checkout's one tab when nothing tells it apart: no other tab or draft, no group of the operator's own, and no name
+ * the operator gave it. Holding no agent, it draws no line, since the checkout's own row opens it and `Tab 1` would only repeat that row.
+ */
+function loneBareTab(checkout: Checkout): string | null {
+  const collections = checkout.agent_groups;
+  if (!collections || collections.drafts.length > 0) return null;
+  if (collections.groups.some((group) => group.id !== null && !isBotGroup(group))) return null;
+  const tabs = checkout.tabs.filter((tab) => !tab.automation);
+  return tabs.length === 1 && !namedOnStrip(tabs[0]!) ? tabs[0]!.id : null;
+}
+
 /** Keep each lineage subtree in its root tab's collection, including hidden delegated tabs. */
 export function sidebarNamedGroups(checkout: Checkout, segments: readonly SidebarTabGroup[]): SidebarCollection[] {
   const collections = checkout.agent_groups;
   if (!collections) return [];
+  const bare = loneBareTab(checkout);
   return collections.groups.map((group) => {
     const owned = new Set(group.tabs);
     const selected = group.tabs.flatMap((id) => {
@@ -53,7 +66,7 @@ export function sidebarNamedGroups(checkout: Checkout, segments: readonly Sideba
       const existing = segments.find((segment) => segment.tab?.id === id);
       if (existing) return [existing];
       const tab = checkout.tabs.find((tab) => tab.id === id && !tab.delegated && !tab.automation);
-      return tab ? [{ tab, rows: [], count: 0, glyph: true, line: true }] : [];
+      return tab && !(group.id === null && tab.id === bare) ? [{ tab, rows: [], count: 0, glyph: true, line: true }] : [];
     });
     if (group.id === null) selected.push(...segments.filter((segment) => segment.tab === null || (!collections.groups.some((candidate) => candidate.tabs.includes(segment.tab!.id!)) && !owned.has(segment.tab!.id!))));
     return { group, segments: selected, drafts: group.tabs.filter((id) => collections.drafts.includes(id)) };

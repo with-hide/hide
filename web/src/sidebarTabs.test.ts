@@ -22,6 +22,25 @@ describe("Projects sidebar tab groups", () => {
     expect(updated[0]!.segments.map((segment) => [segment.tab?.id, segment.glyph, segment.line])).toEqual([["t1", true, false], ["t2", true, false]]);
   });
 
+  it("draws no line for a checkout's only tab while it holds no agent and nothing tells it apart, and draws it again once something does", () => {
+    const lines = (tabs: Tab[], groups: NonNullable<Checkout["agent_groups"]>["groups"], drafts: string[] = []) => {
+      const value = { ...checkout(tabs), agent_groups: { selected: null, drafts, groups } } as Checkout;
+      const agents = tabs.flatMap((tab) => tab.panes.filter((pane) => !pane.id.endsWith("shell")).map((pane) => agent(pane.id)));
+      return sidebarNamedGroups(value, sidebarTabGroups(value, "local", agents.map((row) => ({ agent: row, depth: 0 })), agents)).flatMap((group) => group.segments.filter((segment) => segment.line).map((segment) => segment.tab?.id));
+    };
+    const shell = tab("t1", ["t1-shell"]);
+    const bot = { id: "b", name: "리뷰 봇", tabs: [], role: "desk" as const, bot: "b1", threads: [] };
+    // The checkout's row opens its one terminal tab, so `Tab 1` under it says nothing more: also beside an automation run's tab or a bot with no thread.
+    expect(lines([shell], [{ id: null, name: null, tabs: ["t1"] }])).toEqual([]);
+    expect(lines([shell, { ...tab("t2", ["run"]), automation: true }], [{ id: null, name: null, tabs: ["t1", "t2"] }])).toEqual([]);
+    expect(lines([shell], [{ id: null, name: null, tabs: ["t1"] }, bot])).toEqual([]);
+    // A second tab, a draft, the operator's name or the operator's own group gives the line something to tell apart.
+    expect(lines([shell, tab("t2", ["a"])], [{ id: null, name: null, tabs: ["t1", "t2"] }])).toEqual(["t1"]);
+    expect(lines([shell], [{ id: null, name: null, tabs: ["t1", "draft"] }], ["draft"])).toEqual(["t1"]);
+    expect(lines([{ ...shell, sidebar: { manual_name: "서버 로그", number: 1, named_by_operator: true } }], [{ id: null, name: null, tabs: ["t1"] }])).toEqual(["t1"]);
+    expect(lines([shell], [{ id: null, name: null, tabs: [] }, { id: "work", name: "작업", tabs: ["t1"] }])).toEqual(["t1"]);
+  });
+
   it("orders complete root subtrees by tabs and keeps cross-tab descendants under their root", () => {
     const tabs = [tab("t1", ["a", "b", "shell"]), tab("t2", ["child", "c"]), tab("t3", ["d", "other-child"])];
     const rows = [row("c"), row("a"), row("child", 1), row("b")];
