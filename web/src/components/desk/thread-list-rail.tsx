@@ -29,7 +29,7 @@ import { PICKED, type ListActions, type ListPicked, type ListViews } from "./thr
 export function ThreadListRail({ model, views, picked, actions, onUnfold, label }: { model: ThreadListModel; views: ListViews | null; picked: ListPicked; actions: Pick<ListActions, "onMission" | "onSession">; /** 볼 것's item where the list has no page of them all: the column unfolds. */ onUnfold?: () => void; /** Its name for a reader, a thread's by default. */ label?: string }) {
   const { t } = useInterfaceTranslation();
   return (
-    <nav aria-label={label ?? t("desk.opened.label")} className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto px-xs py-sm" data-thread-list-rail={model.count}>
+    <nav aria-label={label ?? t("desk.opened.label")} className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto px-xxs py-sm" data-thread-list-rail={model.count}>
       {views && (views.onAll ?? onUnfold) ? (
         <section className="flex flex-col" data-thread-list-group="views">
           <RailViews views={views} picked={picked.views} onOpen={(views.onAll ?? onUnfold)!} />
@@ -105,16 +105,16 @@ export function SessionMark({ agent }: { agent: string | null | undefined }) {
 
 /**
  * One item of the rail: its mark in the rail's one icon column, left-aligned, its `dot` on the mark's corner
- * (`MarkWithCornerDot`), its `number` beside it in the caption's mono figures, and the row's words as its name and hint.
+ * (`MarkWithCornerDot`), its `number` beside it in mono figures at the micro size, which a 48 px rail holds `1/3` in beside the mark, and the row's words as its name and hint.
  */
 function RailItem({ label, picked = false, className, onClick, dot = null, number = null, children, ...data }: { label: string; picked?: boolean; className?: string; onClick: () => void; dot?: ReactNode; number?: string | null; children: ReactNode } & { [mark: `data-${string}`]: string | undefined }) {
   return (
     <Hint label={label} side="right">
-      <RowButton className={cn("h-(--size-sidebar-line) gap-xs rounded-sm py-none text-caption", picked && PICKED, className)} aria-current={picked ? "true" : undefined} aria-label={label} onClick={onClick} {...data}>
+      <RowButton className={cn("h-(--size-sidebar-line) gap-xxs rounded-sm py-none pr-none pl-xs", picked && PICKED, className)} aria-current={picked ? "true" : undefined} aria-label={label} onClick={onClick} {...data}>
         <span className="flex w-(--size-agent-badge-compact) shrink-0 justify-center" data-thread-list-rail-icon="true">
           <MarkWithCornerDot dot={dot}>{children}</MarkWithCornerDot>
         </span>
-        {number !== null ? <span className="min-w-0 truncate font-mono tabular-nums text-muted-foreground" data-thread-list-rail-number={number}>{number}</span> : null}
+        {number !== null ? <span className="min-w-0 truncate font-mono text-micro tabular-nums text-muted-foreground" data-thread-list-rail-number={number}>{number}</span> : null}
       </RowButton>
     </Hint>
   );

@@ -78,8 +78,8 @@ export function DeskPaneList({ actions, children }: { actions: Actions; children
  */
 function ListHead({ list, compact = false }: { list: PaneList; compact?: boolean }) {
   return (
-    <p className={cn("flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border text-caption font-medium text-foreground", compact ? "px-sm" : "px-md")} data-pane-list-head={list.pane} data-pane-list-head-compact={compact ? "true" : undefined}>
-      <span className={cn("flex shrink-0", compact && "w-(--size-agent-badge-compact) justify-center")}><SessionMark agent={list.agent} /></span>
+    <p className={cn("flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border text-caption font-medium text-foreground", compact ? "px-xxs" : "px-md")} data-pane-list-head={list.pane} data-pane-list-head-compact={compact ? "true" : undefined}>
+      <span className={cn("flex shrink-0", compact && "ml-xs w-(--size-agent-badge-compact) justify-center")}><SessionMark agent={list.agent} /></span>
       {compact ? <span className="sr-only">{list.name}</span> : <span className="min-w-0 truncate">{list.name}</span>}
     </p>
   );
