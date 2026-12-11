@@ -25,6 +25,7 @@
 
 import { FitAddon } from "@xterm/addon-fit";
 import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal, type IDisposable, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { paneAcceptsInput } from "./deviceReach";
@@ -1288,10 +1289,10 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
-  // The pane holder's parser clusters graphemes (mode 2027): an emoji with
-  // U+FE0F, a ZWJ sequence or a skin tone takes the two cells it gives the
-  // program. This addon measures a cluster the same way; xterm's own tables
-  // measure it code point by code point (with-hide/hide#3900).
+  // Text is measured as the pane holder's parser measures it: by grapheme
+  // cluster unless the program turned that off, which the holder's view says
+  // (`terminalView.ts`, which switches between the two).
+  term.loadAddon(new Unicode11Addon());
   term.loadAddon(new UnicodeGraphemesAddon());
   followWraps(term);
   followView(term);

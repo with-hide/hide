@@ -7,7 +7,7 @@
 
 use hide_holder_protocol::{ClientMessage, Size};
 
-use crate::support::{Draw, Home, Script, Shown, draw, fragments_after};
+use crate::support::{Draw, Holder, Home, Script, Shown, draw, fragments_after};
 
 /// What a receiver drew before: the alternate screen, a scroll region,
 /// origin mode, line drawing characters, insert mode, colors, a hidden
@@ -233,12 +233,13 @@ fn text_after_a_character_newer_than_the_receivers_table_stays_where_the_program
     assert_eq!(shown[0].cursor, (13, 0));
 }
 
-/// Emoji clusters (with-hide/hide#3900): libghostty, which clusters
-/// graphemes (mode 2027), and the program that wrote them count U+1F5D1 with
-/// U+FE0F, a ZWJ family, a skin tone and a keycap as two columns each, and
-/// the receiver, which measures a cluster the same way, shows the program's
-/// line: each cluster in two columns and what follows it where the program
-/// put it, never a blank after a cluster drawn in one.
+/// Emoji clusters (with-hide/hide#3900): libghostty clusters graphemes
+/// (mode 2027) unless the program turns that off, and so does the program
+/// that asks, counting U+1F5D1 with U+FE0F, a ZWJ family, a skin tone and a
+/// keycap as two columns each. The receiver, told so by the holder's view,
+/// measures a cluster the same way and shows the program's line, and the
+/// holder's own read, each cluster in two columns and what follows it where
+/// the program put it.
 #[test]
 fn an_emoji_cluster_takes_the_two_columns_the_program_gave_it() {
     let home = Home::new();
@@ -254,8 +255,53 @@ fn an_emoji_cluster_takes_the_two_columns_the_program_gave_it() {
     ]);
     assert_same(&shown[1], &shown[0], "emoji clusters");
     assert_eq!(shown[1].lines[0], line);
+    assert_eq!(holder_line(&holder, "marker-g"), line);
     // `a`, four clusters of two columns and 18 more of text.
     assert_eq!(shown[1].cursor, (27, 0));
+}
+
+/// The same clusters after the program turned grapheme clustering off
+/// (`CSI ? 2027 l`): libghostty measures them code point by code point,
+/// U+1F5D1 with U+FE0F in one column, a ZWJ family in three characters of
+/// two and a skin tone in two, and the receiver, told so by the holder's
+/// view, draws the holder's read, where measuring by cluster would draw a
+/// character wider than its cell and lose it to the next. On Windows the
+/// program's request reaches ConPTY first, so there only the holder's read
+/// is the expected screen.
+#[test]
+fn an_emoji_cluster_takes_its_code_points_columns_once_the_program_turns_clustering_off() {
+    let home = Home::new();
+    let line = "a\u{1f5d1}\u{fe0f} b \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} c \
+        \u{1f44d}\u{1f3fd} marker-o";
+    let script = Script::new(
+        &home,
+        vec![format!("\x1b[?2027l\x1b[H\x1b[2J{line}").into_bytes()],
+    );
+    let holder = script.start(&home);
+    let mut connection = holder.open();
+    let drawn = connection.wait_for_drawn("marker-o");
+    let shown = draw(&[fragments_after(
+        PRIOR,
+        PRIOR_SIZE,
+        &connection.fragments[..drawn],
+    )]);
+    assert_eq!(shown[0].lines[0], holder_line(&holder, "marker-o"));
+    if !cfg!(windows) {
+        assert_eq!(shown[0].lines[0], line);
+        // `a`, U+1F5D1 in one column, ` b `, six for the family, ` c `, four
+        // for the skin tone and ` marker-o`.
+        assert_eq!(shown[0].cursor, (27, 0));
+    }
+}
+
+/// The line of the holder's own read, a path apart from its fragments, that
+/// holds `marker`.
+fn holder_line(holder: &Holder, marker: &str) -> String {
+    let (text, _) = holder.read(24);
+    text.lines()
+        .find(|line| line.contains(marker))
+        .unwrap_or_else(|| panic!("the holder's read holds no {marker:?}: {text:?}"))
+        .to_owned()
 }
 
 /// Which rows a fragment's wrap sequence (`ESC ] 7719 ; cols ; rows ; hex

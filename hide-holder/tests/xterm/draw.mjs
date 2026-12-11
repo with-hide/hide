@@ -1,6 +1,8 @@
 // Draws what a holder test hands it on headless xterms, as the web shell
-// draws a pane (scrollback 0, grapheme clusters measured as the holder's
-// parser measures them), and says what each shows.
+// draws a pane (scrollback 0, text measured by grapheme cluster, or code
+// point by code point (Unicode 11) after a holder's view sequence says its
+// parser measures so, as `web/src/terminalView.ts` does), and says what each
+// shows.
 //
 // Reads one JSON document on standard input:
 //   { "terminals": [ { "cols": n, "rows": n, "steps": [ step, ... ],
@@ -19,9 +21,19 @@
 // resolves reverse video), the attributes, and the hyperlink.
 import headless from "@xterm/headless";
 import graphemes from "@xterm/addon-unicode-graphemes";
+import unicode11 from "@xterm/addon-unicode11";
 
 const { Terminal } = headless;
 const { UnicodeGraphemesAddon } = graphemes;
+const { Unicode11Addon } = unicode11;
+
+// The holder's view sequence (`VIEW_OSC` in hide-holder/src/encode.rs): bit 2
+// of its flags while the parser measures text code point by code point.
+const VIEW_OSC = 7721;
+const perCodePoint = (data) => {
+  const match = /^\d{1,20};\d{1,20};([0-7])$/.exec(data);
+  return match !== null && (Number(match[1]) & 4) !== 0;
+};
 
 const input = await new Promise((resolve, reject) => {
   const chunks = [];
@@ -94,7 +106,12 @@ for (const spec of terminals) {
     scrollback: 0,
     allowProposedApi: true,
   });
+  terminal.loadAddon(new Unicode11Addon());
   terminal.loadAddon(new UnicodeGraphemesAddon());
+  terminal.parser.registerOscHandler(VIEW_OSC, (data) => {
+    terminal.unicode.activeVersion = perCodePoint(data) ? "11" : "15-graphemes";
+    return true;
+  });
   const data = [];
   terminal.onData((answer) => data.push(Buffer.from(answer, "binary")));
   terminal.onBinary((answer) => data.push(Buffer.from(answer, "binary")));
