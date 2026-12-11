@@ -4,14 +4,20 @@ release passed against the pins measured on the same commit, which release
 last did, and keeps one failure issue per agent until a release passes
 again."""
 
+import http.server
 import importlib.util
+import io
 import json
+import os
 import re
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from unittest import mock
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -94,6 +100,55 @@ class Latest(unittest.TestCase):
             latest.latest_table(clis.table(), read=lambda url: "<html>busy</html>", npm=lambda package: "1.0.0")
         with self.assertRaises(latest.SourceError):
             latest.latest_table(clis.table(), read=sources, npm=lambda package: "")
+
+    def test_a_source_that_fails_is_named_in_the_error(self):
+        # As GitHub answers once a runner address's anonymous limit is spent
+        # (nightly of 2026-12-04, #3662).
+        class Spent(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(403, "rate limit exceeded")
+                self.end_headers()
+                self.wfile.write(b'{"message": "API rate limit exceeded"}')
+
+            def log_message(self, *_):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Spent)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}/repos/can1357/oh-my-pi/releases/latest"
+        with self.assertRaisesRegex(latest.SourceError, f"^{re.escape(url)}: HTTP Error 403: rate limit exceeded$"):
+            latest.fetch(url)
+        with self.assertRaisesRegex(latest.SourceError, f"^{re.escape(latest.OMP_LATEST)} answered no JSON"):
+            latest.latest_table({"omp": clis.table()["omp"]}, read=lambda url: "<html>busy</html>")
+
+    def test_github_is_asked_with_the_token_and_no_other_source_is_sent_it(self):
+        sent = {}
+
+        class Answer(io.BytesIO):
+            def __enter__(self):
+                return self
+
+        def urlopen(request, timeout):
+            sent[request.full_url] = request.get_header("Authorization")
+            return Answer(b"1.0.0")
+
+        with mock.patch.object(urllib.request, "urlopen", urlopen):
+            with mock.patch.dict(os.environ, {latest.GITHUB_TOKEN: "job-token"}):
+                latest.fetch(latest.OMP_LATEST)
+                latest.fetch(latest.GROK_CHANNEL)
+                for url in latest.AGY_MANIFESTS.values():
+                    latest.fetch(url)
+            self.assertEqual(sent.pop(latest.OMP_LATEST), "Bearer job-token")
+            self.assertEqual(set(sent.values()), {None})
+            with mock.patch.dict(os.environ, clear=True):
+                latest.fetch(latest.OMP_LATEST)
+            self.assertIsNone(sent[latest.OMP_LATEST])
+        # The nightly passes its job's token to the read.
+        step = (ROOT / ".github/workflows/nightly.yml").read_text().split(
+            "- name: Read each agent CLI's latest release\n", 1)[1].split("\n      - ", 1)[0]
+        self.assertIn(f"{latest.GITHUB_TOKEN}: ${{{{ github.token }}}}\n", step)
 
     def test_agy_manifests_that_name_different_releases_or_no_file_fail(self):
         linux = latest.AGY_MANIFESTS["linux-x64"]
