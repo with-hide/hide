@@ -2969,8 +2969,10 @@ fn open(env: &Env) -> Result<(), String> {
 /// `hide <path>`: the folder is read on this machine, then opened as a
 /// project of the machine's Hide (`hided/src/project_open.rs`). On the
 /// core's own machine the command finds or starts the daemon as bare `hide`
-/// does and asks with the daemon's token; with no window open there it then
-/// opens Hide as bare `hide` does. On a connected device, or a machine whose
+/// does and asks with its pane's credential from a pane, the daemon's token
+/// from a plain terminal; with no window open there it then opens Hide as
+/// bare `hide` does, unless the open was an agent's temporary project. On a
+/// connected device, or a machine whose
 /// Hide is a window of a core elsewhere, a pane asks with its credential and
 /// a plain shell asks the machine's node link as a process of its account.
 fn open_path(env: &Env, raw: &str) -> Result<(), String> {
@@ -2990,11 +2992,19 @@ fn open_path(env: &Env, raw: &str) -> Result<(), String> {
         return Ok(());
     }
     let (state, health) = connect(env).map_err(|error| error.detail())?;
-    let answer =
+    // A pane's command proves its pane, so the core tells an agent's open,
+    // which adds a temporary project, from a person's; a plain terminal asks
+    // with the daemon's token as the operator.
+    let answer = if in_pane {
+        crate::workspace_cli::Credential::acquire(env).and_then(|mut credential| {
+            crate::workspace_cli::request_project_open(&mut credential, &wire)
+        })
+    } else {
         crate::workspace_cli::request_project_open_with_token(state.port, &state.token, &wire)
-            .map_err(|reason| open_path_refusal(&reason, open_path_next_action(&reason)))?;
+    }
+    .map_err(|reason| open_path_refusal(&reason, open_path_next_action(&reason)))?;
     let result = open_path_result(&answer)?;
-    if result["window"] != true {
+    if result["window"] != true && result["temporary"] != true {
         open_browser(&state, &health)?;
     }
     Ok(())
