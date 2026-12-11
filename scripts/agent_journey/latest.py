@@ -34,6 +34,11 @@ GITHUB_TOKEN = "GH_TOKEN"
 AGY_MANIFESTS = {system: f"https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{name}.json"
                  for system, name in zip(clis.AGY_SYSTEMS, ("darwin_arm64", "linux_amd64", "windows_amd64"))}
 VERSION = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$")
+# The fields of a row that name one release, those `latest` answers: its
+# version and, for agy, each system's file and sha512. The canary's record
+# keeps them for the release it measured, so the weekly `agent pins` job
+# writes that same release over a pin (scripts/agent-cli-pins.py).
+RELEASE = ("version", "files")
 
 
 class SourceError(Exception):
@@ -105,6 +110,11 @@ def agy_latest(kind, read):
             raise SourceError(f"{kind}: the {system} manifest names no url and sha512")
         files[system] = {"url": manifest["url"], "sha512": manifest["sha512"].lower()}
     return {"version": versions.pop(), "files": files}
+
+
+def release(row):
+    """The fields of a table row that name its release."""
+    return {field: row[field] for field in RELEASE if field in row}
 
 
 def latest_table(rows, read=fetch, npm=npm_latest):

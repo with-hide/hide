@@ -5,7 +5,7 @@ for each agent whose latest release fails (the `agent canary` jobs of
 `.github/workflows/nightly.yml`).
 
 Usage:
-  agent-canary-record.py --versions <latest.json> --systems <JSON> --reports <dir>
+  agent-canary-record.py --table <latest.json> --systems <JSON> --reports <dir>
                          --run-url <url> --commit <sha> [--write]
 
 The nightly runs the fake model journey twice on the same commit: its
@@ -24,6 +24,10 @@ the public repository (`ISSUE_REPOSITORY`) with the other development
 issues, under the `agent-canary` label. Without `--write`, as on a run of
 another branch, the record is read and nothing is written: the table and the
 issue actions it would take go to the job summary and standard output.
+`<latest.json>` is the table `scripts/agent-cli-latest.py` wrote, and the
+record keeps each agent's release from it (its version, and agy's file and
+sha512 for each system), from which the weekly `agent pins` job moves a pin
+to a release that passed (scripts/agent-cli-pins.py).
 """
 
 import argparse
@@ -38,6 +42,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from agent_journey.cells import CELLS  # noqa: E402
 from agent_journey.contract import active_rows, load_contract  # noqa: E402
+from agent_journey.latest import release as release_fields  # noqa: E402
 from agent_journey.scene import lane_status  # noqa: E402
 
 # Where the record and every failure issue live.
@@ -146,8 +151,10 @@ def verdicts(contract, versions, pins, systems, latest, pinned):
             for row in active_rows(contract)}
 
 
-def updated_state(state, contract, versions, results, today):
-    """The record after this run. Each agent keeps one entry per system it was
+def updated_state(state, contract, releases, results, today):
+    """The record after this run, `releases` being the release this run
+    measured of each CLI by its kind. Each agent keeps that release
+    (`release`: its version, and agy's files) and one entry per system it was
     ever measured on, `{status, version, failures}`; this run replaces the
     entries of the systems it measured and keeps the others, so a day that
     measures Linux alone says nothing about macOS. An entry for an older
@@ -159,7 +166,7 @@ def updated_state(state, contract, versions, results, today):
     agents = {}
     for row in active_rows(contract):
         agent, kind = row["id"], row["agent_cli"]
-        version = versions.get(kind)
+        version = releases[kind]["version"]
         before = state["agents"].get(agent, {})
         systems = {system: entry for system, entry in (before.get("systems") or {}).items()
                    if isinstance(entry, dict) and system in SYSTEMS}
@@ -179,6 +186,7 @@ def updated_state(state, contract, versions, results, today):
         agents[agent] = {
             "kind": kind,
             "checked": version,
+            "release": releases[kind],
             "date": today,
             "status": status,
             "systems": systems,
@@ -297,7 +305,7 @@ def summary(text):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--versions", type=Path, required=True)
+    parser.add_argument("--table", type=Path, required=True, help="the table scripts/agent-cli-latest.py wrote")
     parser.add_argument("--systems", required=True, help="the systems the canary measured, as a JSON array")
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--run-url", default="")
@@ -307,7 +315,8 @@ def main(argv=None):
     systems = json.loads(args.systems)
     if not systems or not set(systems) <= set(SYSTEMS):
         parser.error(f"--systems names none or one outside {list(SYSTEMS)}: {systems}")
-    versions = json.loads(args.versions.read_text())
+    releases = {kind: release_fields(row) for kind, row in json.loads(args.table.read_text())["clis"].items()}
+    versions = {kind: row["version"] for kind, row in releases.items()}
     contract = load_contract(ROOT)
     pins = {kind: row["version"] for kind, row in
             json.loads((ROOT / "contracts/agent-clis.json").read_text())["clis"].items()}
@@ -315,7 +324,7 @@ def main(argv=None):
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     results = verdicts(contract, versions, pins, systems, load_reports(args.reports, LATEST),
                        load_reports(args.reports, PINNED))
-    after = updated_state(state, contract, versions, results, today)
+    after = updated_state(state, contract, releases, results, today)
     found = actions(after, state, args.run_url, args.commit, pins)
     if args.write:
         gh("label", "create", LABEL, "--force", "--color", "C5DEF5",

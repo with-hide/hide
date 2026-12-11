@@ -310,7 +310,6 @@ jobs:
       contents: read
     outputs:
       table: ${{ steps.latest.outputs.table }}
-      versions: ${{ steps.latest.outputs.versions }}
     steps:
       - uses: actions/checkout@v7
         timeout-minutes: 5
@@ -326,7 +325,6 @@ jobs:
         run: |
           versions=$(python3 scripts/agent-cli-latest.py "$RUNNER_TEMP/agent-clis.json")
           echo "::notice title=agent canary::latest releases $versions"
-          echo "versions=$versions" >> "$GITHUB_OUTPUT"
           {
             echo 'table<<TABLE_END'
             cat "$RUNNER_TEMP/agent-clis.json"
@@ -390,15 +388,15 @@ jobs:
         timeout-minutes: 2
         env:
           GH_TOKEN: ${{ steps.issues-token.outputs.token || github.token }}
-          VERSIONS: ${{ needs.canary-latest.outputs.versions }}
+          TABLE: ${{ needs.canary-latest.outputs.table }}
           SYSTEMS: ${{ needs.scope.outputs.canary }}
           WRITE: ${{ github.ref == 'refs/heads/main' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          printf '%s\n' "$VERSIONS" > "$RUNNER_TEMP/versions.json"
+          printf '%s\n' "$TABLE" > "$RUNNER_TEMP/agent-clis.json"
           write=()
           if [[ "$WRITE" == true ]]; then write=(--write); fi
-          python3 scripts/agent-canary-record.py --versions "$RUNNER_TEMP/versions.json" --systems "$SYSTEMS" \
+          python3 scripts/agent-canary-record.py --table "$RUNNER_TEMP/agent-clis.json" --systems "$SYSTEMS" \
             --reports "$RUNNER_TEMP/reports" --run-url "$RUN_URL" --commit "$GITHUB_SHA" "${write[@]}"
 
   report:
