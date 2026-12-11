@@ -66,9 +66,10 @@ describe("a thread's list", () => {
     expect(model.count).toBe(4);
   });
 
-  it("keeps an ended session dimmed until its × clears it, and a running one whatever its key (D-C)", () => {
+  it("keeps an ended session dimmed after the ones still standing until its × clears it, and a running one whatever its key (D-C)", () => {
     const lines = new Map([line("done", { ended: true, mark: null, words: "끝남" }), line("live")].map((one) => [one.pane, one]));
-    expect(threadList(input({ started: ["done", "live"], lines })).work.map((one) => [one.pane, one.ended])).toEqual([["done", true], ["live", false]]);
+    // Started first, it still comes after the running one, so 작업's first lines are the sessions at work (operator, 2026-12-11).
+    expect(threadList(input({ started: ["done", "live"], lines })).work.map((one) => [one.pane, one.ended])).toEqual([["live", false], ["done", true]]);
     const cleared = new Set([listKey({ session: "done" }), listKey({ session: "live" })]);
     // A running session has no close, so a key for it clears nothing.
     expect(threadList(input({ started: ["done", "live"], lines, cleared })).work.map((one) => one.pane)).toEqual(["live"]);

@@ -101,7 +101,10 @@ export function threadList(input: ThreadListInput): ThreadListModel {
     const sessions = [line(mission.conductor.pane_id), ...shown.map(line)].filter((one): one is ListSession => one !== null);
     return { mission, sessions };
   });
-  const work = input.started.filter((pane) => !belongs.has(pane)).map(line).filter((one): one is ListSession => one !== null);
+  const started = input.started.filter((pane) => !belongs.has(pane)).map(line).filter((one): one is ListSession => one !== null);
+  // The sessions still standing before the ended ones, each in the order the thread started them, so the first lines 작업
+  // shows before its 모두 보기 are those still at work (operator, 2026-12-11).
+  const work = [...started.filter((one) => !one.ended), ...started.filter((one) => one.ended)];
   const split = shelfViews(input.outputs);
   const key = (output: DeskOutput) => listKey({ view: output, stamp: input.stamps.get(output.id) ?? null });
   const outputs = [...split.toLook, ...split.seen].filter((output) => !input.cleared.has(key(output)));
