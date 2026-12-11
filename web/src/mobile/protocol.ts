@@ -845,10 +845,10 @@ export type PhoneNotices = { items: ListNotice[]; omitted: number; needs_you: nu
 /**
  * The kinds of a computer's own lines, the items with no agent row, each drawn from its own frame's words: a Hide Bot thread's
  * question, an automation stopped for a person, a mission's item, an automation's result to read, a Hide Bot thread's unread reply,
- * and a question the operator read and left. Where each stands is the core's notice list's (operator decision 2026-12-03,
+ * a Hide Bot thread at work, and a question the operator read and left. Where each stands is the core's notice list's (operator decision 2026-12-03,
  * mission-135), never the phone's.
  */
-export const OWN_LINE_KINDS = ["desk_asks", "automation_asks", "mission_asks", "automation_looks", "desk_reads", "desk_rests"] as const;
+export const OWN_LINE_KINDS = ["desk_asks", "automation_asks", "mission_asks", "automation_looks", "desk_reads", "desk_works", "desk_rests"] as const;
 export type OwnLineKind = (typeof OWN_LINE_KINDS)[number];
 
 /**
@@ -865,6 +865,7 @@ export const OWN_LINE_OF: Record<string, OwnLineKind> = {
   bot_automation_no_post: "automation_looks",
   bot_thread_unread_reply: "desk_reads",
   bot_thread_read_question: "desk_rests",
+  bot_thread_working: "desk_works",
 };
 
 /** One kind of own lines in one group, as the notice list stands them, in its order. */

@@ -21,7 +21,7 @@ import { useConversationFoot } from "./useConversationFoot";
 import { threadPost, threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
 import { deskOn, ENDED_JOB_STATES, threadTurnLine, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
-import { agentShowDesk, DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, leftSession, openSession, outputNamed, rightSide, takeAnswer, takeReply, takeSeek, type DeskLeftSession } from "./deskRoom";
+import { agentShowDesk, closeLastTab, DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, leftSession, openSession, outputNamed, rightSide, takeAnswer, takeReply, takeSeek, type DeskLeftSession } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botOf, botThreads, handingCard, HIDE_FACE, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
 import { nowParts, nowSections } from "./deskNow";
@@ -461,6 +461,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   // 한눈에 folded with nothing at the right: the head carries the way to unfold it.
   const glanceFolded = useShellStore((s) => s.desk?.lane.bot_sides?.[place.bot]?.glance_folded ?? false) && place.thread === null && place.settings === null && place.automation === null && !place.now;
   useDeskAgentOpens();
+  useDeskLastTab();
 
   if (!desk) return null;
   const composer = (
@@ -1009,7 +1010,10 @@ function DeskThreadView({ thread, older, actions, room, onThread }: { thread: nu
     if (stale.length > 0) actions.deskListForget(stale);
   }, [cleared, madeOutputs, viewKey, actions]);
   useEffect(() => onThread({ thread, records, list, openOutput }), [onThread, thread, records, list, openOutput]);
-  const leftOpen = useUiStore((s) => s.deskRoom.left !== null);
+  // Open while the left is drawn, as ⌘E and the toggle read it (`toggleLeft`).
+  const deskTabs = useShellStore((s) => deskViewOf(s.rest, thread)?.layout.display_count ?? 0);
+  const leftOpen = useUiStore((s) => deskShown(s.deskRoom, deskTabs));
+  const listChord = useShellStore((s) => commandLabel("toggle_lane", s.rest?.ui_state)) || null;
   // Its chips read the gone sessions its page keeps past the snapshot's caps too, so an ended one still opens (D-28).
   const chips = useSessionChipSource(room.session, null, records);
   if (!row) return <p className="m-auto px-md text-caption text-muted-foreground" data-desk-thread-reading={thread}>{t(read.state === "failed" ? "desk.panel.readFailed" : "desk.panel.reading")}</p>;
@@ -1026,7 +1030,7 @@ function DeskThreadView({ thread, older, actions, room, onThread }: { thread: nu
             thread={thread}
             title={row.title}
             post={threadPost(row)}
-            panel={<ThreadPanelToggle open={leftOpen} count={list.count} asks={row.mark === "turn" && !row.mark_read} unseen={madeOutputs.some((output) => !output.seen)} onToggle={() => actions.deskToggleList()} />}
+            panel={<ThreadPanelToggle open={leftOpen} count={list.count} chord={listChord} asks={row.mark === "turn" && !row.mark_read} unseen={madeOutputs.some((output) => !output.seen)} onToggle={() => actions.deskToggleList()} />}
             workspace={workspace}
             chips={chips}
             files={files}
@@ -1643,6 +1647,22 @@ function useDeskAgentOpens() {
     // core that restarted from zero shows nothing (`agentOpenedHere`).
     if (agentOpenedHere(before, thread, view)) useUiStore.getState().setDeskRoom(agentShowDesk);
   }, [thread, view]);
+}
+
+/**
+ * B6, B18 (operator, thread #94, 2026-12-11): the last tab of the desk this window's room shows closing folds a left
+ * opened for what it showed and showing nothing else now (`closeLastTab`). Only a fall to no tab on the desk of the same
+ * thread counts: another desk in front, or this thread's not come yet, reads as no desk, never as a desk emptied.
+ */
+function useDeskLastTab() {
+  const thread = useUiStore((s) => deskThread(s.deskRoom));
+  const tabs = useShellStore((s) => deskViewOf(s.rest, thread)?.layout.display_count ?? null);
+  const seen = useRef({ thread, tabs });
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = { thread, tabs };
+    if (before.thread === thread && (before.tabs ?? 0) > 0 && tabs === 0) useUiStore.getState().setDeskRoom(closeLastTab);
+  }, [thread, tabs]);
 }
 
 /**

@@ -5,6 +5,7 @@
 // which rows the center list draws and what the replies tab's chip line
 // gathers.
 
+import type { TFunction } from "i18next";
 import { mentionWords, type DeskJob, type DeskOutput } from "./desk";
 import { markdownPlainText } from "./markdownPlain";
 import type { MessageKey } from "./i18n/catalogs";
@@ -73,6 +74,15 @@ export function listRows(older: readonly DeskThreadRow[], section: Pick<DeskThre
 export function threadRow(number: number, section: Pick<DeskThreadsSection, "rows" | "live_rows"> | null, older: readonly DeskThreadRow[] = []): DeskThreadRow | null {
   if (!section) return older.find((row) => row.number === number) ?? null;
   return section.rows.find((row) => row.number === number) ?? section.live_rows.find((row) => row.number === number) ?? older.find((row) => row.number === number) ?? null;
+}
+
+/**
+ * What a thread at work does now, which its row in 작업 중 draws no line for and its hover says (operator decision
+ * 2026-12-11): its agent thinks, or the sessions it started work (`running`), the state's own word from a core before it.
+ */
+export function threadWorkWords(row: Pick<DeskThreadRow, "state" | "running">, t: TFunction<"translation">): string {
+  if (row.state === "thinking") return t("desk.threadState.thinking");
+  return row.running ? t("deskBots.row.sessionsWorking", { count: row.running }) : t("desk.threadState.working");
 }
 
 /** Two posts on the same calendar day of this window's clock share one day caption (frame ①'s `오늘`). */

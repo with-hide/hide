@@ -60,14 +60,14 @@ describe("what Desk opens on its own desk", () => {
       { kind: "file", thread: null, workspace_id: "w-repo", checkout_id: "repo", device_id: "local", path: "/repo/web/a.ts", preview: false, beside: true },
     ]);
     expect(sent.map((event) => event.kind)).toEqual(["desk_view_open", "desk_view_open"]);
-    expect([shown(), useUiStore.getState().deskRoom.left]).toEqual([true, { session: null, tree: null, expanded: false, views: false, opened: ["p-session"], cleared: [] }]);
+    expect([shown(), useUiStore.getState().deskRoom.left]).toEqual([true, { session: null, tree: null, expanded: false, views: false, opened: ["p-session"], cleared: [], opener: "content" }]);
   });
 
   it("opens a mission or a pull request as its card at the left, and opens no session for it (B10, B39)", () => {
     actions.deskOpen(mission);
     actions.deskOpen({ kind: "output", output: output({ id: "pr:2911", kind: "pr", label: "#2911", pr_state: "mergeable", device_id: null, checkout: null, path: null, url: "https://github.com/o/r/pull/2911" }) });
     expect(opens()).toEqual([{ kind: "card", thread: null, card: { kind: "mission", mission: "m-39" } }, { kind: "card", thread: null, card: { kind: "pull_request", workspace_id: "w-repo", number: 2911 } }]);
-    expect([shown(), useUiStore.getState().deskRoom.left]).toEqual([true, { session: null, tree: null, expanded: false, views: false, opened: [], cleared: [] }]);
+    expect([shown(), useUiStore.getState().deskRoom.left]).toEqual([true, { session: null, tree: null, expanded: false, views: false, opened: [], cleared: [], opener: "content" }]);
   });
 
   it("opens a View a session listed through the core, which marks it seen, and a file an answer named by its checkout (D-12, B11, B25)", () => {
@@ -133,7 +133,7 @@ describe("what Desk opens on its own desk", () => {
     actions.openDeskSession("p-session");
     sent = [];
     actions.deskToggleExplorer();
-    expect(useUiStore.getState().deskRoom.left).toEqual({ session: { pane: "p-session", terminal: true }, tree: { pane: "p-session" }, expanded: false, views: false, opened: ["p-session"], cleared: [] });
+    expect(useUiStore.getState().deskRoom.left).toEqual({ session: { pane: "p-session", terminal: true }, tree: { pane: "p-session" }, expanded: false, views: false, opened: ["p-session"], cleared: [], opener: "content" });
     actions.deskToggleExplorer();
     expect(useUiStore.getState().deskRoom.left?.tree).toBeNull();
     expect(sent).toEqual([]);
@@ -169,7 +169,7 @@ describe("what Desk opens on its own desk", () => {
     actions.openDeskSession("p-session", { terminal: false });
     actions.deskTerminal();
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
-    expect(useUiStore.getState().deskRoom.left).toEqual({ session: { pane: "p-session", terminal: true }, tree: null, expanded: false, views: false, opened: ["p-session"], cleared: [] });
+    expect(useUiStore.getState().deskRoom.left).toEqual({ session: { pane: "p-session", terminal: true }, tree: null, expanded: false, views: false, opened: ["p-session"], cleared: [], opener: "content" });
     useUiStore.getState().setScreen({ kind: "workspace" });
     expect(useUiStore.getState().deskRoom).toEqual(DESK_ROOM_CLOSED);
     useShellStore.setState({ focusedPaneId: "p-session", agents: [{ pane_id: "p-session", thread_capability: "ready", thread_identity: "session-one" }] as never });

@@ -363,6 +363,31 @@ it("folds a read bot question with 쉬는 중's folded rows, as the desktop does
   }
 });
 
+// Operator decision 2026-12-11: a thread at work is one row of 작업 중 on the phone as on the desktop, for itself and the
+// sessions it started, which have no row of their own, ahead of the agent rows, its count in the group's, and a tap opens
+// the thread; which threads work is the core's notice list's.
+it("stands each thread at work as its own row ahead of 작업 중's agent rows, counted there, and opens it", async () => {
+  const { q, serve, click, calls, unmount } = await connect();
+  try {
+    const working: PhoneAgent = { device_id: "local", pane_id: "w1:p1", root_pane_id: "w1:p1", group: "working", mark: "going", wait: null, descendants_working: 0, agent_kind: "claude", title: "w1:p1", place: null, device_label: null, changed_at_unix_ms: NOW - 5_000, line: null, status_code: "working", demand: "none", emphasized: false, holds_notification: false };
+    await serve({ type: "agents", groups: [{ group: "working", count: 1, rows: [{ kind: "agent", ...working }] }], devices: [], interface_language: "en", color_theme: null });
+    await serve({ ...BOTS, asks: [], rows: [row(12, { state: "working", mark: "waiting", line: null }), row(13, { state: "thinking", mark: "going", last_at_unix_ms: NOW - 1_000, line: null })] } as ServerFrame);
+    const at = (thread: number) => notice("bot_thread_working", { kind: "bot", device: "local", bot: "deploy", thread }, "working");
+    await serve({ type: "notices", items: [at(12), at(13)], omitted: 0, needs_you: 0 });
+    await click('[data-phone-tab="agents"]');
+    const group = q('[data-phone-group="working"]')!;
+    expect(group.querySelector("[data-phone-group-count]")!.textContent).toBe("3");
+    const order = [...group.querySelectorAll<HTMLElement>("[data-phone-row], [data-phone-bot-work]")].map((element) => element.getAttribute("data-phone-row") ?? `#${element.getAttribute("data-phone-bot-work")}`);
+    expect(order).toEqual(["#13", "#12", "local|w1:p1"]);
+    expect(group.querySelector('[data-phone-bot-work="12"] [data-mark]')!.getAttribute("data-mark")).toBe("waiting");
+    expect(group.querySelector('[data-phone-bot-work="12"] [data-phone-bot-read-line]')).toBeNull();
+    await click('[data-phone-bot-work="12"] button');
+    expect(calls().at(-1)).toMatchObject({ type: "bot_thread", call: { read: { thread: 12 } } });
+  } finally {
+    await unmount();
+  }
+});
+
 it("draws three tabs, and the bots as one row of tiles above the 에이전트 tab's list, with no 자동화 line; no section without bots", async () => {
   const { q, all, serve, click, unmount } = await connect();
   try {

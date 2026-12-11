@@ -26,6 +26,7 @@ import { useConversationFoot } from "../useConversationFoot";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { deskAskLine } from "../ownAsks";
+import { threadWorkWords } from "../deskThreads";
 import { BotFace } from "./BotFace";
 import { BotBoxComposer, useBotBar } from "./BotBox";
 import { deskRowOf } from "./botDesk";
@@ -254,18 +255,20 @@ export function BotAskRow({ ask, bot, rest = false, computer, onOpen }: { ask: P
 }
 
 /**
- * A Hide Bot thread's finished reply to read, one line per thread in 읽을 것 (mission-132 bot-reads), as the desktop's
- * `SidebarDeskReadRow` draws it: the thread's own mark (`ThreadMark`) beside its bot's face, `#N` and its first post with the time its reply came, and the
- * reply's one line; a press opens the thread, which reads it, and the line leaves. `computer` is the gathered view's.
+ * A Hide Bot thread's own row, as the desktop's `SidebarDeskThreadRow` draws it: in 읽을 것 its finished reply to read, one
+ * line per thread (mission-132 bot-reads), or in 작업 중 the thread at work (`work`), for itself and the sessions it started,
+ * which have no row of their own (operator decision 2026-12-11). The thread's own mark (`ThreadMark`) beside its bot's
+ * face, `#N` and its first post with the time its reply came or it last moved, and the reply's one line while it is to
+ * read; a press opens the thread, which reads a reply and takes a line to read away. `computer` is the gathered view's.
  */
-export function BotReadRow({ row, bot, computer, onOpen }: { row: PhoneThreadRow; bot: BotFaceOf; computer?: string; onOpen: () => void }) {
+export function BotReadRow({ row, bot, work = false, computer, onOpen }: { row: PhoneThreadRow; bot: BotFaceOf; work?: boolean; computer?: string; onOpen: () => void }) {
   const { t } = useInterfaceTranslation();
-  const since = useElapsed(row.last_reply_at_unix_ms ?? row.last_at_unix_ms);
-  const reply = threadLine(row, t);
+  const since = useElapsed(work ? row.last_at_unix_ms : row.last_reply_at_unix_ms ?? row.last_at_unix_ms);
+  const reply = work ? null : threadLine(row, t);
   const title = `#${row.number} ${row.title}`;
   return (
-    <li className="relative" data-phone-bot-read={row.number}>
-      <RowOverlayButton aria-label={[title, bot.name, reply, computer].filter(Boolean).join(", ")} hover={false} className="active:bg-accent" onClick={onOpen} />
+    <li className="relative" {...{ [work ? "data-phone-bot-work" : "data-phone-bot-read"]: row.number }}>
+      <RowOverlayButton aria-label={[title, bot.name, work ? threadWorkWords(row, t) : reply, computer].filter(Boolean).join(", ")} hover={false} className="active:bg-accent" onClick={onOpen} />
       <div className="pointer-events-none relative flex">
         <SessionRowBody
           size="phone"

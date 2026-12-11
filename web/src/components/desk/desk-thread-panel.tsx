@@ -246,7 +246,7 @@ export function ThreadFilesButton({ folders, shown, chord, picking, onPicking, o
   if (one) {
     return (
       <Hint label={t("desk.room.files")} shortcut={chord ?? undefined}>
-        <FilesButton open={shown === one.id} className="shrink-0" data-desk-thread-files="1" onClick={() => onToggle(one.id)} />
+        <FilesButton open={shown === one.id} size="icon" className="shrink-0" data-desk-thread-files="1" onClick={() => onToggle(one.id)} />
       </Hint>
     );
   }
@@ -254,7 +254,7 @@ export function ThreadFilesButton({ folders, shown, chord, picking, onPicking, o
     <DropdownMenu open={picking} onOpenChange={onPicking}>
       <Hint label={t("desk.room.files")} shortcut={chord ?? undefined}>
         <DropdownMenuTrigger asChild>
-          <FilesButton open={shown !== null} menu className="shrink-0" data-desk-thread-files={String(folders.length)} />
+          <FilesButton open={shown !== null} menu size="icon" className="shrink-0" data-desk-thread-files={String(folders.length)} />
         </DropdownMenuTrigger>
       </Hint>
       <DropdownMenuContent align="end" className="w-(--size-pr-popover)" data-desk-thread-folders={folders.length}>
@@ -350,7 +350,7 @@ export function ThreadHead(props: DesktopHead | PhoneHead) {
       {props.panel}
       {files}
       <ThreadPostHint post={props.post ?? null} label={name} reveals>
-        <h2 className="min-w-0 flex-1 truncate pl-xxs font-semibold text-foreground" data-desk-thread-title={thread}>{name}</h2>
+        <h2 className="min-w-0 flex-1 truncate pl-xxs text-body font-semibold text-foreground" data-desk-thread-title={thread}>{name}</h2>
       </ThreadPostHint>
       {/* The chips give way before the title: past their share a mission chip's name is cut short, its whole in its hint. */}
       <div className="flex min-w-0 max-w-[45%] shrink items-center gap-xs overflow-hidden text-muted-foreground" data-desk-thread-chips="true">{props.chips}</div>
@@ -366,16 +366,18 @@ export function ThreadHead(props: DesktopHead | PhoneHead) {
  * The head's panel toggle (operator decision 2026-12-09, thread #66, frame 1): `PanelLeftOpen` while the left is folded,
  * `PanelLeftClose` while it shows, and how many lines the thread's list holds; an orange dot while the thread waits on
  * the operator (its row's mark, as its line in 내 차례 reads it), else a green one while a View it opened is not looked at.
+ * Its hint ends in ⌘E as this system writes it (`chord`), which does what the press does (operator, thread #94,
+ * 2026-12-11).
  */
-export function ThreadPanelToggle({ open, count, asks, unseen, onToggle }: { open: boolean; count: number; asks: boolean; unseen: boolean; onToggle: () => void }) {
+export function ThreadPanelToggle({ open, count, asks, unseen, chord, onToggle }: { open: boolean; count: number; asks: boolean; unseen: boolean; chord: string | null; onToggle: () => void }) {
   const { t } = useInterfaceTranslation();
   const Icon = open ? PanelLeftCloseIcon : PanelLeftOpenIcon;
   const label = [t(open ? "desk.opened.shut" : "desk.opened.open"), asks ? t("desk.opened.waits") : unseen ? t("desk.outputs.unseen") : null].filter(Boolean).join(" · ");
   return (
-    <Hint label={label}>
-      <Button variant={open ? "tint" : "ghost"} size="sm" className="relative h-(--size-control-compact) shrink-0 gap-xxs px-xs font-mono text-caption tabular-nums" aria-label={`${label} · ${count}`} aria-expanded={open} onClick={onToggle} data-desk-thread-toggle={open ? "open" : "closed"} data-desk-thread-toggle-dot={asks ? "turn" : unseen ? "look" : undefined}>
+    <Hint label={label} shortcut={chord ?? undefined}>
+      <Button variant={open ? "tint" : "ghost"} size="sm" className="relative h-(--size-control) shrink-0 gap-xxs px-xs font-mono text-body tabular-nums" aria-label={`${label} · ${count}`} aria-expanded={open} onClick={onToggle} data-desk-thread-toggle={open ? "open" : "closed"} data-desk-thread-toggle-dot={asks ? "turn" : unseen ? "look" : undefined}>
         <MarkWithCornerDot dot={asks ? <StatusMark mark="turn" /> : unseen ? <UnseenMark /> : null}>
-          <Icon aria-hidden="true" className="size-(--size-icon-sm)" />
+          <Icon aria-hidden="true" className="size-(--size-icon)" />
         </MarkWithCornerDot>
         {count}
       </Button>
