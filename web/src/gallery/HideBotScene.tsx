@@ -52,7 +52,7 @@ export const HIDE_BOT_SCENES = [
   { state: "delete-kept-many", label: "스레드 지우기: its own sessions listed, and five kept sessions with long names cut to two names and 외 N개" },
   { state: "waiting", label: "⑤ A post waiting for a seat, 취소 on its row, its words over the reply box (B21, B24)" },
   { state: "blocked", label: "⑤ A thread whose agent is signed out: read only, a line to Settings › Agents (B31)" },
-  { state: "needs-you", label: "⑦ The sidebar: the Hide Bot row's dot, and two threads that ask in 내 차례 (B10, B54)" },
+  { state: "needs-you", label: "⑦ The sidebar: the Hide Bot row's dot, two threads that ask in 내 차례 (B10, B54), a read line resting, a reply to read and two threads at work (operator 2026-12-11)" },
   { state: "settings", label: "⑥ Settings › 봇: the line naming the bots, the Hide Bot switch, where tasks run and the conversation cap, no limit by default (B27; PRD external-connections B43; mission-135)" },
   { state: "bots", label: "Settings › 외부 연결 with no connection yet (PRD external-connections B20)" },
   { state: "projects-1", label: "⑫ 1 / 개요 A: start folder creator; only the thread that also touched hide-app names it with +; 개요 stands creator first with 시작 폴더, its sessions, files and newest threads, then hide-app with its session and mission" },
@@ -90,7 +90,11 @@ function row(number: number, now: number, text: string, extra: Partial<DeskThrea
 
 /** The thread whose finished reply no window has read, in 읽을 것 with the View its bot opened (mission-132 bot-reads). */
 const READ_THREAD = 4;
-const readRow = (now: number) => row(READ_THREAD, now, "3장 슬라이드 정리해줘", { unread: true, replies: 1, preview: { kind: "text", text: "3장을 12장으로 줄였어요" } });
+const readRow = (now: number) => row(READ_THREAD, now, "3장 슬라이드 정리해줘", { unread: true, mark: "done", replies: 1, preview: { kind: "text", text: "3장을 12장으로 줄였어요" } });
+const WORK_ROWS = (now: number) => [
+  row(41, now, "로그인 화면 다크 모드 깨지는 거 고쳐 줘", { state: "thinking", mark: "going", sessions: 0 }),
+  row(42, now, "1.4.3 릴리스 노트 PR 올려 줘", { state: "working", mark: "waiting", sessions: 1, running: 1, replies: 1 }),
+];
 const READ_FILE: DeskGlanceFile = { id: "read-view", kind: "page", label: "chapter3.html", thumb: null, seen: false, pr_state: null, device_id: "local", checkout: "/work/lecture", path: "/work/lecture/chapter3.html", url: null, pane_id: null, thread: READ_THREAD, bot: "hide" };
 
 /** Thread 43's last reply as `인용해 말하기` quotes it over the room's box, and the new post sent with it, titled by its words as the core titles it (mission-135). */
@@ -662,6 +666,8 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
         {asks[0] ? <SidebarDeskAskRow key="rest" ask={{ ...asks[0], thread: -1, device_id: "local" }} rest inset="var(--spacing-md)" actions={actions} /> : null}
         {/* A finished reply no window has read, its line to read with the View its bot opened (mission-132 bot-reads). */}
         <SidebarDeskThreadRow line={{ thread: READ_THREAD, row: readRow(now), since_unix_ms: now - 12 * MINUTE, device_id: "local" }} inset="var(--spacing-md)" actions={actions} />
+        {/* Threads at work, each its one row of 작업 중 (operator 2026-12-11): its agent thinking, and only its session working. */}
+        {WORK_ROWS(now).map((work) => <SidebarDeskThreadRow key={work.number} line={{ thread: work.number, row: work, since_unix_ms: work.last_at_unix_ms, device_id: "local" }} work inset="var(--spacing-md)" actions={actions} />)}
       </ul>
     </aside>
   ) : state === "settings" ? (
