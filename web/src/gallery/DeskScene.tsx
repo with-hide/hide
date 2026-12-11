@@ -939,7 +939,7 @@ const LIST_ACTIONS: ThreadListActions = { onView: noop, onViewClose: noop, onVie
 /**
  * A Hide Bot thread's head and left (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page rDxwRPDU0I): the
  * one-row head with the panel toggle closed with the orange dot and open with the green one, the list column with
- * every group, a mission's line with its Conductor asleep under it (thread #80), each 작업 row state, the picked one
+ * every group, PR, 브라우저 and 파일 open (operator, thread #93, 2026-12-11), a mission's line with its Conductor asleep under it (thread #80), each 작업 row state, the picked one
  * in the sidebar's selection fill (thread #77), the same column folded to its rail, and 볼 것 all as picture cards.
  */
 function ThreadLeftStates() {
@@ -954,7 +954,15 @@ function ThreadLeftStates() {
   ];
   const outputs = [OUTPUTS.compareLight, OUTPUTS.compareDark, OUTPUTS.notes, OUTPUTS.light1, OUTPUTS.light2, OUTPUTS.galleryPage];
   const pulls: SessionPull[] = [1, 2, 3, 4].map((number) => ({ url: `https://github.com/o/r/pull/${3780 + number}`, number: 3780 + number, title: `PR ${number}`, state: number === 1 ? "pending" : "merged", own: true, holders: [], stale: false, last_read_at_unix_ms: null }));
-  const model = threadList({ outputs, more: false, stamps: new Map(), missions: [mission], started: sessions.map((one) => one.pane), opened: [], lines: new Map(sessions.map((one) => [one.pane, one])), cleared: new Set(), pulls, displays: [] });
+  // The desk's tabs: two pages, and two files the operator opened, one of them in two areas.
+  const tabs = [
+    display("page-1", { kind: "browser", label: "localhost:5173", url: "http://localhost:5173/gallery", title: "Hide gallery" }),
+    display("plan", { kind: "file", label: "PLAN.md", path: "/repo/PLAN.md", origin: { device_id: "local", path: "/repo" } }),
+    display("page-2", { kind: "browser", label: "github.com", url: "https://github.com/with-hide/hide/pull/3781", title: "PR 1" }),
+    display("list", { kind: "file", label: "thread-list.tsx", path: "/repo/web/src/components/desk/thread-list.tsx", origin: { device_id: "local", path: "/repo" } }),
+    display("plan-beside", { kind: "file", label: "PLAN.md", path: "/repo/PLAN.md", origin: { device_id: "local", path: "/repo" } }),
+  ];
+  const model = threadList({ outputs, more: false, stamps: new Map(), missions: [mission], started: sessions.map((one) => one.pane), opened: [], lines: new Map(sessions.map((one) => [one.pane, one])), cleared: new Set(), pulls, displays: tabs });
   const head = (open: boolean, asks: boolean) => (
     <ThreadHead thread={62} title="이슈 레이징 여기다 좀 할 예정" panel={<ThreadPanelToggle open={open} count={model.count} asks={asks} unseen onToggle={noop} />} files={null} chips={null} workspace={{ lines: [], onOpen: noop, onSession: noop }} onClose={noop} />
   );

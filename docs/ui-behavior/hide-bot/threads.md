@@ -63,7 +63,7 @@ A thread the sweep or `스레드 지우기…` deleted closes at the right, and 
 
 ### The thread's list
 
-A thread's left, its list column of 볼 것, 미션, 작업, PR and 브라우저 beside what it opened, is [A Hide Bot thread's list](../hide-bot-thread-list.md).
+A thread's left, its list column of 볼 것, 미션, 작업, PR, 브라우저 and 파일 beside what it opened, is [A Hide Bot thread's list](../hide-bot-thread-list.md).
 
 ### Pi live notices
 
