@@ -939,7 +939,7 @@ const LIST_ACTIONS: ThreadListActions = { onView: noop, onViewClose: noop, onVie
 /**
  * A Hide Bot thread's head and left (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page rDxwRPDU0I): the
  * one-row head with the panel toggle closed with the orange dot and open with the green one, the list column with
- * every group, PR, 브라우저 and 파일 open (operator, thread #93, 2026-12-11), a mission's line with its Conductor asleep under it (thread #80), each 작업 row state, the picked one
+ * every group, PR, 브라우저 and 파일 open (operator, thread #94, 2026-12-11), a mission's line with its Conductor asleep under it (thread #80), each 작업 row state, the picked one
  * in the sidebar's selection fill (thread #77), the same column folded to its rail, and 볼 것 all as picture cards.
  */
 function ThreadLeftStates() {

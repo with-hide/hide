@@ -126,7 +126,7 @@ describe("a thread's list", () => {
     expect(model.count).toBe(6);
   });
 
-  // Operator, thread #93, 2026-12-11: a file the operator opened on the thread's desk, such as a file name pressed in
+  // Operator, thread #94, 2026-12-11: a file the operator opened on the thread's desk, such as a file name pressed in
   // the conversation, stood only as a tab, so the list stood empty beside it.
   it("lists the desk's file tabs no View of the thread shows, each file once, the last placed first", () => {
     // The session's View of a.md in its checkout, and the bot's own View of b.md on this desk, both in 볼 것.

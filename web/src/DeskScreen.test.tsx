@@ -1101,7 +1101,7 @@ describe("Hide Bot's room", () => {
     expect(useUiStore.getState().deskRoom.left?.views).toBe(true);
     expect([...document.body.querySelectorAll("[data-desk-tab-panel] [data-thread-views-card]")].map((card) => card.getAttribute("data-thread-views-card"))).toEqual(["draft"]);
 
-    // Folded, the PR chip opens the left again with the list at its PRs, which stand open (operator, thread #93, 2026-12-11).
+    // Folded, the PR chip opens the left again with the list at its PRs, which stand open (operator, thread #94, 2026-12-11).
     await press(`${OPEN} [data-desk-thread-toggle]`);
     expect(useUiStore.getState().deskRoom.left).toBeNull();
     await press(`${OPEN} [data-desk-thread-pulls]`);
@@ -1109,7 +1109,7 @@ describe("Hide Bot's room", () => {
     expect(useUiStore.getState().deskRoom.reveal, "the list took the chip's ask").toBeNull();
   });
 
-  // Operator, thread #93, 2026-12-11: a list with no line stood as an empty column beside the desk.
+  // Operator, thread #94, 2026-12-11: a list with no line stood as an empty column beside the desk.
   it("draws no list column while the thread's list holds no line, and the column again at its kept width once one comes", async () => {
     const view: DeskOutput = { id: "draft", kind: "doc", label: "draft.md", thumb: null, seen: false, pr_state: null, device_id: "local", checkout: "/work/repo", path: "/work/repo/draft.md", url: null };
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));

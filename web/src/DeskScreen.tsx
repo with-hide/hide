@@ -760,7 +760,7 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
   const origin = useViewOrigin();
   // A thread's left has its list in the column, unless the file tree took the column's place (frame 2, 파일 찾기); a list
   // with no line has no column, and what the left shows takes its width until a line comes, the column's kept width and
-  // fold untouched (operator, thread #93, 2026-12-11).
+  // fold untouched (operator, thread #94, 2026-12-11).
   const picked = { session: session?.pane ?? null, views: place.left?.views ?? false };
   const listed = here !== null && place.left !== null && !tree && here.list.count > 0;
   const column = listed ? <ThreadList model={here.list} picked={picked} reveal={place.reveal} actions={listActions} /> : null;

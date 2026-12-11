@@ -1,5 +1,5 @@
 // A Hide Bot thread's list, the column of its left (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page
-// rDxwRPDU0I, frames 1, 4, 5; mission-141 decisions D-A, D-B; operator, thread #93, 2026-12-11): what the thread opened,
+// rDxwRPDU0I, frames 1, 4, 5; mission-141 decisions D-A, D-B; operator, thread #94, 2026-12-11): what the thread opened,
 // in six groups in a fixed order, 볼 것, 미션, 작업, PR, 브라우저, 파일, an empty one not drawn and a dot that lights never
 // moving a row. Every value is one the
 // core or the window already decided (the thread row's `made`, the missions' records, the sessions' marks and words, the
@@ -113,7 +113,7 @@ export function threadList(input: ThreadListInput): ThreadListModel {
 }
 
 /**
- * The file tabs of the thread's desk that no View of the thread shows, each file once (operator, thread #93,
+ * The file tabs of the thread's desk that no View of the thread shows, each file once (operator, thread #94,
  * 2026-12-11): what the operator opened there, such as a file name pressed in the conversation. A View shows a tab's
  * file when it is that tab or names the same file on its machine (`shownKey`), as a session's View of a file in its
  * checkout and the operator's tab of it on the desk do; a View the operator cleared from 볼 것 with `×` still shows it,

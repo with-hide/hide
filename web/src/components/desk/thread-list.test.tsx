@@ -9,7 +9,7 @@ import { TooltipProvider } from "../ui/tooltip";
 import { ThreadList, type ThreadListActions } from "./thread-list";
 
 // The list column of a thread's left as the design draws it (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi
-// page rDxwRPDU0I, frames 1, 4, 5; mission-141 decisions D-A, D-B, D-C; operator, thread #93, 2026-12-11).
+// page rDxwRPDU0I, frames 1, 4, 5; mission-141 decisions D-A, D-B, D-C; operator, thread #94, 2026-12-11).
 
 const roots: Root[] = [];
 beforeEach(() => {
@@ -106,7 +106,7 @@ it("draws each session's own mark and words, gives a running one ⋯ and no clos
   expect(calls).toEqual(["clear:old"]);
 });
 
-// Operator, thread #93, 2026-12-11: PR, 브라우저 and 파일 stand open from the first draw, which thread #66 had folded to one line.
+// Operator, thread #94, 2026-12-11: PR, 브라우저 and 파일 stand open from the first draw, which thread #66 had folded to one line.
 it("draws PR, 브라우저 and 파일 open, each its newest three and then 모두 보기, a tab's line bringing that tab to the front", async () => {
   const { host, calls, press } = await draw();
   expect(host.querySelector("[data-thread-list-group='pulls']")?.textContent).toMatch(/^PRs4/u);

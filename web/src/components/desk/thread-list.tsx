@@ -1,5 +1,5 @@
 // The list column of a Hide Bot thread's left (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page
-// rDxwRPDU0I, frames 1, 4, 5; mission-141 decisions D-A, D-B, D-C; operator, thread #93, 2026-12-11): 볼 것, 미션, 작업,
+// rDxwRPDU0I, frames 1, 4, 5; mission-141 decisions D-A, D-B, D-C; operator, thread #94, 2026-12-11): 볼 것, 미션, 작업,
 // PR, 브라우저, 파일 as `threadList` placed them, each line opening what it names in the left's content. It decides
 // nothing about a session's state: a row draws the mark and the words its line carries.
 
@@ -144,7 +144,7 @@ export function ThreadList({ model, picked, reveal, actions }: { model: ThreadLi
 }
 
 /**
- * A group that grows long at the foot, PR, 브라우저 or 파일, drawn open (operator, thread #93, 2026-12-11, which took
+ * A group that grows long at the foot, PR, 브라우저 or 파일, drawn open (operator, thread #94, 2026-12-11, which took
  * back thread #66's one folded line): its name and count, its first `FIRST_LINES` lines, then `모두 보기` for the rest.
  */
 function Group<T>({ group, label, items, children }: { group: string; label: string; items: readonly T[]; children: (item: T) => ReactNode }) {
