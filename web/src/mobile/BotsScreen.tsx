@@ -177,7 +177,7 @@ export function BotRoom({ bot }: { bot: PhoneBot }) {
   }, [connected, bot.id, rev, cachedRev, cacheCursor, cacheReading, refreshFailed]);
   const scroller = useRef<HTMLDivElement>(null);
   // The desktop room's foot: the newest thread in sight when the room opens, and the place kept when it is left.
-  useConversationFoot(scroller, `phone:${room ?? ""}:threads:${bot.id}`);
+  useConversationFoot(scroller, `phone:${room ?? ""}:threads:${bot.id}`, true);
   const face = useMemo(() => ({ default: bot.default, name: bot.name, look: bot.look, photo: null }), [bot.default, bot.name, bot.look]);
   const counts = [bot.counts.active > 0 ? t("desk.head.active", { count: bot.counts.active }) : null, bot.counts.asking > 0 ? t("desk.head.asking", { count: bot.counts.asking }) : null].filter(Boolean).join(" · ");
   return (

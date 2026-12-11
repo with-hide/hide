@@ -14,7 +14,7 @@ let resize: (target: Element) => void;
 let held: { current: boolean };
 function Conversation({ queue = false, lines = ["one"] }: { queue?: boolean; lines?: string[] }) {
   const ref = useRef<HTMLDivElement>(null);
-  held = useConversationFoot(ref, "test:conversation");
+  held = useConversationFoot(ref, "test:conversation", true);
   return <div ref={(node) => {
     ref.current = node;
     if (!node) return;

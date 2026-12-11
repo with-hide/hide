@@ -9,18 +9,20 @@ import { CONVERSATION_NAVIGATE, keepScroll, keptScroll, placeAt, scrollPlace } f
 const STICK_PX = 48;
 
 /**
- * Keeps the end or a remembered item through layout changes; only the reader's scrolling releases it. It lives as long
- * as the conversation `scrollKey` names is shown in `scroller`: lines read again, replaced or added while it stays open
- * are followed by their size and never taken for leaving it and coming back, which would hold the place the reader
- * scrolled through and pull a flick's coast, which no touch or wheel event marks, back to it.
+ * Keeps the end or a remembered item through layout changes; only the reader's scrolling releases it. It lives while the
+ * conversation `scrollKey` names stands in `scroller` and `drawn` says that box is in the page (a screen that draws
+ * nothing until its data comes, or that another page covers, says so): lines read again, replaced or added while it
+ * stays are followed by their size and never taken for leaving it and coming back, which would hold the place the
+ * reader scrolled through and pull a flick's coast, which no touch or wheel event marks, back to it.
  */
-export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, scrollKey: string): RefObject<boolean> {
+export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, scrollKey: string, drawn: boolean): RefObject<boolean> {
   const stick = useRef(true);
   // A conversation replaced while its room stays open never comes back to its old place.
   const followed = useRef<string | null>(null);
   useLayoutEffect(() => {
+    if (!drawn) return;
     const box = scroller.current;
-    if (!box) throw new Error(`conversation ${scrollKey} has no scroll box drawn`);
+    if (!box) throw new Error(`conversation ${scrollKey} is said to be drawn but has no scroll box`);
     if (followed.current !== null && followed.current !== scrollKey) keepScroll(followed.current, null);
     followed.current = scrollKey;
     let anchor = keptScroll(scrollKey);
@@ -132,6 +134,6 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
       changed.disconnect();
       resized.disconnect();
     };
-  }, [scroller, scrollKey]);
+  }, [scroller, scrollKey, drawn]);
   return stick;
 }

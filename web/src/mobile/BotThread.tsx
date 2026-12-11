@@ -75,8 +75,6 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
     if (connected && !looks && through !== null && row?.unread) seeThread(thread, through);
   }, [connected, looks, thread, through, row?.unread]);
   const scroller = useRef<HTMLDivElement>(null);
-  // The desktop's foot: the thread opens at its newest line, follows a reply while read there, and keeps the place left.
-  useConversationFoot(scroller, `phone:${room ?? ""}:thread:${thread}`);
   const title = row?.title ?? page?.page?.row.title ?? "";
   const box = useBotBar({ thread, agent: row?.agent ?? null, selection: page?.page?.selection ?? null, choice: page?.page?.choice });
   const face = <BotFace bot={bot} size="line" />;
@@ -84,6 +82,9 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   // opened by its address outside the latest rows), else the room's older rows.
   const made = row?.made;
   const looksUp = usePhone((s) => s.threadLooks?.thread === thread);
+  // The desktop's foot: the thread opens at its newest line, follows a reply while read there, and keeps the place left; its
+  // box goes while the thread's 볼 것 covers it, and the foot starts again on the box drawn when it comes back.
+  useConversationFoot(scroller, `phone:${room ?? ""}:thread:${thread}`, !looksUp);
   // While its 볼 것 is up, a View its sessions opened, closed or looked at moves the row, and a connection that came back
   // may have missed it: the list is read again then, and only then, as `뷰 N` asked for the first read.
   const viewsKey = `${connected}|${(made?.outputs ?? []).map((output) => `${output.id}:${Number(output.seen)}`).join(" ")}`;
