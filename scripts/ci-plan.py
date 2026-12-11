@@ -1613,10 +1613,14 @@ def still_stands(verified, base, head, entries, crates, root=ROOT):
 
 
 def plan(event, base, head, root=ROOT, crates=None, draft=False, last_green=None, nightly_agent_checks=False,
-         body_edit=False):
+         body_edit=False, branch_commit=False):
     """The lanes for base..head. `last_green` answers the commits of the pull
     request's latest green run, or raises; None skips the reuse check.
-    `body_edit` is a run started by an edit of the pull request's body."""
+    `body_edit` is a run started by an edit of the pull request's body.
+    `branch_commit` is the agent pins job's dispatch on its pull request's
+    branch (agent-pins.yml), which GitHub starts no pull request run for: the
+    branch is one commit on the base the pull request goes into, so that
+    commit's change is the pull request's and plans as one does."""
     if nightly_agent_checks:
         if event not in ("schedule", "workflow_dispatch"):
             raise ValueError("only nightly's scheduled or dispatched call can own the agent checks")
@@ -1648,7 +1652,7 @@ def plan(event, base, head, root=ROOT, crates=None, draft=False, last_green=None
             # Rust lane runs the whole workspace and needs no package list.
             reason = f"crate graph unavailable: {error}"
             return every_system(select([], {}, root, reason), [reason])
-    if event != "pull_request":
+    if event != "pull_request" and not branch_commit:
         result = select([], crates, root, f"{event}: every lane runs on main")
         result["deny"] = event != "push"
         return every_system(result, [f"{event}: every macOS and Windows job runs"])
@@ -1658,8 +1662,8 @@ def plan(event, base, head, root=ROOT, crates=None, draft=False, last_green=None
         parents = subprocess.check_output(
             ["git", "rev-list", "--parents", "-n", "1", head], cwd=root, text=True, stderr=subprocess.PIPE
         ).split()
-        if len(parents) != 3:
-            raise ValueError(f"{head} is not a merge commit")
+        if len(parents) != (2 if branch_commit else 3):
+            raise ValueError(f"{head} is not {'one commit on its base' if branch_commit else 'a merge commit'}")
         entries = changed_entries(base, head, root)
         change = Change(base, head, root)
     except (subprocess.CalledProcessError, UnicodeDecodeError, ValueError) as error:
@@ -1667,6 +1671,8 @@ def plan(event, base, head, root=ROOT, crates=None, draft=False, last_green=None
         reason = f"comparison unavailable: {error_detail(error)}"
         return every_system(select([], crates, root, reason), [reason])
     result = select(entries, crates, root)
+    if branch_commit:
+        return pull_request_systems(result, entries, crates, root, change)
     result["commits"] = {"base": parents[1], "head": parents[2]}
     # `policy` alone is what a reuse plans; nothing to save. A body edit still
     # asks which head the last green run checked, for `body_only` below.
@@ -1853,6 +1859,8 @@ def main():
                              help="the run was started by an edit of the pull request's body")
     plan_parser.add_argument("--nightly-agent-checks", choices=("true", "false"), default="false",
                              help="nightly owns agy and the journey in its direct jobs")
+    plan_parser.add_argument("--branch-commit", choices=("true", "false"), default="false",
+                             help="the agent pins job's dispatch: plan the branch's one commit as a pull request")
     plan_parser.add_argument("--record", type=Path, help="write the plan record a pull request's next run reads here")
     sub.add_parser("aggregate", help="check toJSON(needs), read from NEEDS")
     scope_parser = sub.add_parser("nightly-scope", help="write what one nightly run does as job outputs")
@@ -1891,7 +1899,8 @@ def main():
             def last_green():
                 return last_green_run(repo, pull["number"], head_repo, pull["head"]["ref"], run_id)
         result = plan(args.event, args.base, args.head, draft=draft, last_green=last_green,
-                      nightly_agent_checks=args.nightly_agent_checks == "true", body_edit=args.body_edit == "true")
+                      nightly_agent_checks=args.nightly_agent_checks == "true", body_edit=args.body_edit == "true",
+                      branch_commit=args.branch_commit == "true")
         print(json.dumps(result, indent=2))
         if args.record and pull is not None and not draft:
             args.record.write_text(json.dumps(plan_record(result, pull["number"], run_id), indent=2) + "\n", encoding="utf-8")
