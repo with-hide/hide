@@ -32,6 +32,7 @@ use hide_node_link::holders::{
     HolderError, HolderKey, HolderRenewal, HolderScroll, HolderStart, PaneFacts, PaneHolders,
     PaneInput, RENEWAL_LOST, RENEWAL_UNSETTLED, StyledRead, UNSUPPORTED_HOLDER,
 };
+use hide_node_link::prompt::{PROMPT_SUBMIT_DELAY, prompt_text};
 
 use super::keys::PaneKey;
 use super::{
@@ -1648,38 +1649,6 @@ fn pane_scroll(scroll: HolderScroll) -> crate::find::pane::PaneScroll {
     }
 }
 
-/// How long a prompt waits before its Enter.
-const PROMPT_SUBMIT_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
-
-/// What the engine types as a prompt's text for an agent of `kind` on a
-/// machine that runs Windows or not, before the gap and its Enter, as
-/// Herdr's `agent.prompt` types it (src/app/api/agents.rs at 2ecf19a).
-/// Copilot ignores a typed Enter after it lost focus until it is told focus
-/// came back, so a focus report goes first. Codex's Windows input reader
-/// does not surface bracketed paste: it reads the text as a paste burst
-/// and, while the burst is buffered, takes an Enter for a newline; a
-/// non-character key flushes the burst at once, so an arrow right after the
-/// text, ahead of the gap, makes the submit's boundary certain however late
-/// the console delivers the text. At the end of the composer the arrow
-/// moves nothing. Only the engine's own text gets either: the operator's
-/// keys are never changed.
-fn prompt_text(kind: &str, windows: bool, body: PaneInput) -> Vec<PaneInput> {
-    let kind = hide_agent_adapter::canonical_kind(hide_agent_adapter::runtime_kind(kind));
-    let mut text = Vec::with_capacity(3);
-    if kind == "copilot" {
-        text.push(PaneInput::Bytes(FOCUS_GAINED.to_vec()));
-    }
-    text.push(body);
-    if windows && kind == "codex" {
-        text.push(PaneInput::Keys(vec![HolderKey::Right]));
-    }
-    text
-}
-
-/// A terminal's focus report that focus came back (`CSI I`), as Ghostty's
-/// encoder writes it.
-const FOCUS_GAINED: &[u8] = b"\x1b[I";
-
 /// The agent kind a pane runs, in the name the engine reports it by.
 fn shown_kind(catalog: &hide_agent_adapter::definition::Catalog, kind: &str) -> String {
     agents::definition(catalog, kind).map_or_else(|| kind.to_owned(), agents::kind_name)
@@ -2603,11 +2572,9 @@ impl<'g> Engine for OwnEngine<'g> {
     }
 
     /// The text as it is, then Enter encoded for the program's keyboard
-    /// modes.
-    fn submit_text(&self, _wait: Wait, pane: &str, text: &str) -> Answer<()> {
-        self.check()?;
-        self.type_bytes(pane, text.as_bytes().to_vec())?;
-        self.type_input(pane, PaneInput::Keys(vec![HolderKey::Enter]))
+    /// modes once the prompt's gap has passed, one submission.
+    fn submit_text(&self, wait: Wait, pane: &str, text: &str) -> Answer<()> {
+        self.send_text_then_keys(wait, pane, text, false, &[PaneKey::Enter])
     }
 
     fn press_key(&self, _wait: Wait, pane: &str, key: &str) -> Answer<()> {
@@ -2625,6 +2592,39 @@ impl<'g> Engine for OwnEngine<'g> {
     fn paste_text(&self, _wait: Wait, pane: &str, text: &str) -> Answer<()> {
         self.check()?;
         self.type_input(pane, PaneInput::Paste(text.as_bytes().to_vec()))
+    }
+
+    fn send_text_then_keys(
+        &self,
+        _wait: Wait,
+        pane: &str,
+        text: &str,
+        paste: bool,
+        keys: &[PaneKey],
+    ) -> Answer<()> {
+        self.check()?;
+        let body = if paste {
+            PaneInput::Paste(text.as_bytes().to_vec())
+        } else {
+            PaneInput::Bytes(text.as_bytes().to_vec())
+        };
+        // The agent's kind, where the pane runs one, picks what goes with
+        // the text (`prompt_text`); a pane with none takes the text alone.
+        let kind = self
+            .topology()
+            .agent(pane)
+            .map(|(_, _, agent)| agent.kind.clone())
+            .unwrap_or_default();
+        self.known(pane)?;
+        self.shared
+            .holders
+            .letter(
+                pane,
+                prompt_text(&kind, self.shared.windows, body),
+                PaneInput::Keys(keys.iter().copied().map(holder_key).collect()),
+                PROMPT_SUBMIT_DELAY,
+            )
+            .map_err(holder_error)
     }
 
     fn wait_restored(&self, within: std::time::Duration) -> Answer<()> {
@@ -3141,6 +3141,8 @@ mod tests {
         rules: (Mutex<Given>, Condvar),
         rules_hold: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
         typed: (Mutex<Typed>, Condvar),
+        /// The gap each submission asked for, in order.
+        gaps: Mutex<Vec<Duration>>,
         /// The next input announces admission and waits for its outcome.
         input_hold: Mutex<Option<InputHold>>,
         /// The next holder reports facts before its pane is published.
@@ -3541,8 +3543,9 @@ mod tests {
             pane: &str,
             text: Vec<PaneInput>,
             submit: PaneInput,
-            _gap: Duration,
+            gap: Duration,
         ) -> Result<(), HolderError> {
+            self.gaps.lock().unwrap().push(gap);
             let mut letter = b"<letter>".to_vec();
             letter.extend(text.into_iter().flat_map(shown));
             letter.extend(shown(submit));
@@ -7547,21 +7550,37 @@ mod tests {
         );
     }
 
-    /// Herdr's `agent.prompt` at 2ecf19a (src/app/api/agents.rs): a focus
-    /// report before a Copilot prompt, an arrow after a Windows Codex one's
-    /// text, before the gap.
+    /// `hide pane send`'s keys after its text go with it as one submission
+    /// whose keys wait the prompt's gap at the holder, as a letter's Enter
+    /// does: an agent that reads fast keys as a paste, as Codex 0.174.0 and
+    /// later do, takes an Enter right behind the text as a line break
+    /// (with-hide/hide#3899). A pane with no agent takes the text alone.
     #[test]
-    fn a_prompt_to_copilot_reports_focus_and_one_to_codex_on_windows_ends_its_paste_burst() {
-        let body = || PaneInput::Paste(b"brief".to_vec());
+    fn a_texts_keys_go_after_it_as_one_submission_with_the_prompts_gap() {
+        let holders = Arc::new(Holders::default());
+        let engine = OwnEngine::new(Arc::clone(&holders) as Arc<dyn PaneHolders>);
+        let (_, _, pane) = engine
+            .create_workspace(WAIT, "/w", "w", true, Env::new())
+            .unwrap();
+        engine
+            .send_text_then_keys(
+                WAIT,
+                &pane,
+                "/status",
+                false,
+                &[PaneKey::Down, PaneKey::Enter],
+            )
+            .unwrap();
+        engine
+            .send_text_then_keys(WAIT, &pane, "a\rb", true, &[PaneKey::Enter])
+            .unwrap();
         assert_eq!(
-            prompt_text("codex", true, body()),
-            vec![body(), PaneInput::Keys(vec![HolderKey::Right])]
+            holders.typed(&pane),
+            "<letter>/status<Down><Enter></letter><letter><paste>a\rb</paste><Enter></letter>"
         );
-        assert_eq!(prompt_text("codex", false, body()), vec![body()]);
-        assert_eq!(prompt_text("claude-code", true, body()), vec![body()]);
         assert_eq!(
-            prompt_text("copilot", false, body()),
-            vec![PaneInput::Bytes(b"\x1b[I".to_vec()), body()]
+            *holders.gaps.lock().unwrap(),
+            [PROMPT_SUBMIT_DELAY, PROMPT_SUBMIT_DELAY]
         );
     }
 

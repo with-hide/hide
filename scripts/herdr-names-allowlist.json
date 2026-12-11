@@ -170,7 +170,7 @@
     "hide-core/src/engine/own/herdr_session.rs": {"max": 114, "reason": "import"},
     "hide-core/src/engine/own/ids.rs": {"max": 14, "reason": "attribution"},
     "hide-core/src/engine/own/layout.rs": {"max": 5, "reason": "attribution"},
-    "hide-core/src/engine/own/mod.rs": {"max": 25, "reason": "import"},
+    "hide-core/src/engine/own/mod.rs": {"max": 23, "reason": "import"},
     "hide-core/src/engine/own/restore.rs": {"max": 11, "reason": "import"},
     "hide-core/src/engine/own/shell_line.rs": {"max": 4, "reason": "attribution"},
     "hide-core/src/engine/own/topology.rs": {"max": 7, "reason": "attribution"},
