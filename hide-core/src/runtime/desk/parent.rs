@@ -1528,8 +1528,9 @@ impl Runtime {
     }
 
     /// Reads off the lock the body of each thread its sessions owe a read
-    /// whose body memory does not hold, so `desk_dispatch` can start it.
-    fn desk_load_owed_bodies(&mut self) {
+    /// whose body memory does not hold, so `desk_dispatch` can start it, and
+    /// of each that holds an end or a mission answer to draw.
+    pub(in crate::runtime) fn desk_load_owed_bodies(&mut self) {
         let wanted: Vec<u64> = self
             .desk
             .threads
@@ -1537,7 +1538,9 @@ impl Runtime {
             .filter(|line| self.desk.threads.body(line.number).is_none())
             .filter(|line| !self.desk.parent.loading.contains(&line.number))
             .filter(|line| {
-                (self.desk_owes(line) && self.desk_thread_can_move(line)) || line.ends.to_draw()
+                (self.desk_owes(line) && self.desk_thread_can_move(line))
+                    || line.ends.to_draw()
+                    || !line.answers_to_draw.is_empty()
             })
             .map(|line| line.number)
             .collect();
@@ -1585,8 +1588,8 @@ impl Runtime {
         if changed {
             self.compose_desk_live();
         }
-        // A body read in only to draw its ends (a thread that does not go)
-        // leaves again once they are drawn.
+        // A body read in only to draw its ends or its mission answers (a
+        // thread that does not go) leaves again once they are drawn.
         if let Some(line) = self.desk.threads.line(number)
             && !self.desk_goes(line)
             && self.desk.threads.body(number).is_some()

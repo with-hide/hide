@@ -113,12 +113,41 @@ pub(crate) struct ThreadProject {
     pub label: String,
 }
 
-/// The operator's answer to a mission a thread records, as they gave it.
+/// The operator's answers to missions a thread records that its
+/// conversation does not draw yet, its body being away, at most: past it
+/// the oldest goes, logged (engineering #15). A body read draws them.
+pub(crate) const ANSWERS_TO_DRAW: usize = 16;
+
+/// The operator's answer to a mission a thread records, as its conversation
+/// keeps it (`DeskItem::MissionAnswer`), waiting on the thread's line while
+/// its body is away; a read that brings the body in draws it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub(crate) struct ThreadMissionAnswer {
+pub(crate) struct MissionAnswerToDraw {
     pub mission: String,
-    pub text: String,
+    pub question: String,
+    pub answer: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option: Option<u8>,
+    pub key: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
     pub at_ms: u64,
+}
+
+impl MissionAnswerToDraw {
+    /// The conversation's item for it, under `id`.
+    pub(crate) fn item(self, id: u64) -> DeskItem {
+        DeskItem::MissionAnswer {
+            id,
+            mission: self.mission,
+            question: self.question,
+            answer: self.answer,
+            option: self.option,
+            key: self.key,
+            node: self.node,
+            at_ms: self.at_ms,
+        }
+    }
 }
 
 /// What recording a project did to a line ([`ThreadLine::record_project`]).
@@ -264,11 +293,14 @@ pub(crate) struct ThreadLine {
     /// oldest finished one goes ([`ThreadLine::record_mission`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missions: Vec<String>,
-    /// The operator's last answer to each mission it records
-    /// (with-hide/hide#3802), kept here because a mission forgets its answer
-    /// once it reached the Conductor; at most one a recorded mission.
+    /// The operator's answers to its missions its conversation does not
+    /// draw yet, its body being away when they came, oldest first, at most
+    /// [`ANSWERS_TO_DRAW`] (mission-149). An index an older Hide wrote kept
+    /// each mission's last answer here as `mission_answers`, which is read
+    /// past: those cannot be placed in the conversation's time order, and
+    /// the mission's own history keeps every answer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub mission_answers: Vec<ThreadMissionAnswer>,
+    pub answers_to_draw: Vec<MissionAnswerToDraw>,
     /// The missions it records that closed (done, waiting for their merges,
     /// or cancelled) since a window last showed the thread, oldest first
     /// (operator decision 2026-12-11, mission-147): while any is here the
@@ -574,7 +606,7 @@ impl ThreadLine {
             projects: Vec::new(),
             projects_cut: false,
             missions: Vec::new(),
-            mission_answers: Vec::new(),
+            answers_to_draw: Vec::new(),
             ended_missions: Vec::new(),
             last_reply: None,
             last_reply_at_ms: None,
@@ -764,22 +796,14 @@ impl ThreadLine {
         !std::mem::take(&mut self.ended_missions).is_empty()
     }
 
-    /// Keeps the operator's answer to mission `mission`, in place of the one
-    /// before, when the line records that mission; answers to missions it
-    /// no longer records go. Whether the line changed.
-    pub(crate) fn record_mission_answer(&mut self, mission: &str, text: &str, at_ms: u64) -> bool {
-        if !self.missions.iter().any(|known| known == mission) {
-            return false;
-        }
-        let missions = &self.missions;
-        self.mission_answers
-            .retain(|answer| answer.mission != mission && missions.contains(&answer.mission));
-        self.mission_answers.push(ThreadMissionAnswer {
-            mission: mission.to_owned(),
-            text: text.to_owned(),
-            at_ms,
-        });
-        true
+    /// Holds the operator's answer to one of its missions until a read of
+    /// its body draws it; past [`ANSWERS_TO_DRAW`] the oldest goes. Whether
+    /// one was dropped for it.
+    pub(crate) fn hold_answer(&mut self, answer: MissionAnswerToDraw) -> bool {
+        self.answers_to_draw.push(answer);
+        let over = self.answers_to_draw.len().saturating_sub(ANSWERS_TO_DRAW);
+        self.answers_to_draw.drain(..over);
+        over > 0
     }
 
     /// Whether the line already records the project `id`.

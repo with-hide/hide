@@ -1868,15 +1868,6 @@ impl Runtime {
                         _ => None,
                     }),
             ),
-            mission_answers: line
-                .mission_answers
-                .iter()
-                .map(|answer| crate::model::DeskThreadMissionAnswer {
-                    mission: answer.mission.clone(),
-                    text: answer.text.clone(),
-                    at_unix_ms: answer.at_ms,
-                })
-                .collect(),
             asking_missions: self
                 .desk_thread_asking_missions(line)
                 .into_iter()
@@ -2321,36 +2312,70 @@ impl Runtime {
             .collect()
     }
 
-    /// Keeps the operator's answer to mission `mission` on every thread
-    /// that records it (with-hide/hide#3802), saved with the index, so its
-    /// `나 · 미션에 답함` stays once the mission forgets the answer it
-    /// delivered, and across a restart.
+    /// Writes the operator's answer to mission `answer.mission` into the
+    /// conversation of every thread that records the mission, at this
+    /// moment, so it stands in time order among the thread's items and its
+    /// agent reads it (mission-149). A thread whose body is away holds it on
+    /// its line, and the body is read in to draw it. It starts no turn and
+    /// makes nothing unread: the operator made it.
     pub(in crate::runtime) fn desk_note_mission_answer(
         &mut self,
-        mission: &str,
-        text: &str,
-        at_ms: u64,
+        answer: crate::desk::thread_store::MissionAnswerToDraw,
     ) {
         let numbers: Vec<u64> = self
             .desk
             .threads
             .lines()
-            .filter(|line| line.missions.iter().any(|known| known == mission))
+            .filter(|line| line.missions.iter().any(|known| *known == answer.mission))
             .map(|line| line.number)
             .collect();
-        let mut moved = false;
+        if numbers.is_empty() {
+            return;
+        }
         for number in numbers {
-            if let Some(line) = self.desk.threads.line_mut(number)
-                && line.record_mission_answer(mission, text, at_ms)
-            {
-                self.desk.threads.bump(number);
-                moved = true;
+            crate::diagnostic!(json!({
+                "component": "desk", "kind": "desk.mission_answer_noted",
+                "thread": number, "mission": answer.mission, "key": answer.key,
+            }));
+            if let Some(body) = self.desk.threads.body_mut(number) {
+                let id = body.conversation.next_id();
+                body.conversation.push(answer.clone().item(id));
+                self.desk.threads.changed(number);
+                continue;
             }
+            let Some(line) = self.desk.threads.line_mut(number) else {
+                continue;
+            };
+            if line.hold_answer(answer.clone()) {
+                crate::diagnostic!(json!({
+                    "component": "desk", "kind": "desk.mission_answer_to_draw_dropped",
+                    "thread": number, "cap": crate::desk::thread_store::ANSWERS_TO_DRAW,
+                }));
+            }
+            self.desk.threads.line_changed(number);
         }
-        if moved {
-            self.desk.threads.save_index();
-            self.compose_desk_threads();
+        self.request_republish();
+        self.desk_load_owed_bodies();
+        self.compose_desk_threads();
+    }
+
+    /// Draws into thread `number`'s conversation, when its body is in
+    /// memory, the operator's answers its line holds to draw. Whether it
+    /// drew any.
+    pub(in crate::runtime) fn desk_draw_mission_answers(&mut self, number: u64) -> bool {
+        let Some((line, body)) = self.desk.threads.parts_mut(number) else {
+            return false;
+        };
+        if line.answers_to_draw.is_empty() {
+            return false;
         }
+        for answer in std::mem::take(&mut line.answers_to_draw) {
+            let id = body.conversation.next_id();
+            body.conversation.push(answer.item(id));
+        }
+        self.desk.threads.changed(number);
+        self.request_republish();
+        true
     }
 
     /// Composes the threads again when what the missions they record ask
@@ -3151,7 +3176,7 @@ mod tests {
             projects: Vec::new(),
             projects_cut: false,
             missions: Vec::new(),
-            mission_answers: Vec::new(),
+            answers_to_draw: Vec::new(),
             ended_missions: Vec::new(),
             last_reply: None,
             last_reply_at_ms: None,

@@ -292,6 +292,20 @@ pub enum PhoneItem {
         end: crate::model::SessionEnd,
         at_ms: u64,
     },
+    /// The operator's answer to a mission the thread records, where it was
+    /// given (`DeskItem::MissionAnswer`, mission-149): the mission, its
+    /// question, the answer and the option pressed, and the question's key,
+    /// under which the mission's own answer says where it is.
+    MissionAnswer {
+        id: u64,
+        mission: String,
+        question: String,
+        answer: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        option: Option<u8>,
+        key: u64,
+        at_ms: u64,
+    },
     /// The bot asks the operator (B18, B46).
     Ask {
         id: u64,
@@ -475,6 +489,16 @@ enum ItemIn {
         id: u64,
         name: String,
         end: crate::model::SessionEnd,
+        at_ms: u64,
+    },
+    MissionAnswer {
+        id: u64,
+        mission: String,
+        question: String,
+        answer: String,
+        #[serde(default)]
+        option: Option<u8>,
+        key: u64,
         at_ms: u64,
     },
     Ask {
@@ -874,6 +898,23 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             end,
             at_ms,
         },
+        ItemIn::MissionAnswer {
+            id,
+            mission,
+            question,
+            answer,
+            option,
+            key,
+            at_ms,
+        } => PhoneItem::MissionAnswer {
+            id,
+            mission,
+            question,
+            answer,
+            option,
+            key,
+            at_ms,
+        },
         ItemIn::Ask {
             id,
             question,
@@ -1192,6 +1233,8 @@ mod tests {
                 "answer": null},
             {"kind": "session_end", "id": 9, "agent_id": "a1", "pane_id": "secret-pane-1", "name": "release-check",
                 "end": "error", "turn": 1, "at_ms": 5},
+            {"kind": "mission_answer", "id": 10, "mission": "mission-148", "question": "목록 열을 어떻게 할까요?",
+                "answer": "실시간으로 따라오게", "option": 1, "key": 3, "node": "rail", "at_ms": 6},
             {"kind": "later_kind", "id": 8},
         ])))
         .unwrap();
@@ -1213,12 +1256,33 @@ mod tests {
                 PhoneItem::Job { .. } => "job",
                 PhoneItem::Ask { .. } => "ask",
                 PhoneItem::SessionEnd { .. } => "session_end",
+                PhoneItem::MissionAnswer { .. } => "mission_answer",
                 _ => "other",
             })
             .collect();
         assert_eq!(
             kinds,
-            ["letter", "answered", "reply", "job", "ask", "session_end"]
+            [
+                "letter",
+                "answered",
+                "reply",
+                "job",
+                "ask",
+                "session_end",
+                "mission_answer"
+            ]
+        );
+        assert_eq!(
+            page.items[6],
+            PhoneItem::MissionAnswer {
+                id: 10,
+                mission: "mission-148".into(),
+                question: "목록 열을 어떻게 할까요?".into(),
+                answer: "실시간으로 따라오게".into(),
+                option: Some(1),
+                key: 3,
+                at_ms: 6,
+            }
         );
         assert_eq!(
             page.items[5],

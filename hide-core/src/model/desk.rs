@@ -1351,6 +1351,33 @@ pub enum DeskItem {
         turn: u64,
         at_ms: u64,
     },
+    /// The operator answered a question of a mission the thread records
+    /// (mission-149): the core writes it into the thread's conversation the
+    /// moment it takes the answer, from any screen, so it stands in time
+    /// order and the thread's agent reads it (`hide thread read`). It starts
+    /// no turn and makes nothing unread: the operator made it. An older Hide
+    /// drops the item and keeps the rest of the conversation.
+    MissionAnswer {
+        id: u64,
+        /// The mission, by its id.
+        mission: String,
+        /// The question in its own words (the decision's `--line`), cut at
+        /// `crate::desk::MAX_MISSION_QUESTION_BYTES` on a character.
+        question: String,
+        /// The answer as the mission took it: the option's words, or the
+        /// operator's own.
+        answer: String,
+        /// The option pressed, from 1; none for words of the operator's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        option: Option<u8>,
+        /// The question's key in the mission (`Question::key`): while the
+        /// mission holds an answer under it, the line says where it is.
+        key: u64,
+        /// The plan node the question is about, when it names one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<String>,
+        at_ms: u64,
+    },
     /// The thread's agent asks the operator (PRD Hide Bot 2 D-22, B18,
     /// B46): `hide thread ask`. It waits until the operator answers, across
     /// restarts, or the agent asks again in its place, and the answer goes
@@ -1467,6 +1494,7 @@ impl DeskItem {
             | Self::Letter { id, .. }
             | Self::Answered { id, .. }
             | Self::SessionEnd { id, .. }
+            | Self::MissionAnswer { id, .. }
             | Self::Ask { id, .. }
             | Self::Job { id, .. }
             | Self::Approval { id, .. }
@@ -1573,6 +1601,15 @@ impl DeskItem {
                 name,
                 ..
             } => agent_id.len() + pane_id.len() + name.len(),
+            Self::MissionAnswer {
+                mission,
+                question,
+                answer,
+                node,
+                ..
+            } => {
+                mission.len() + question.len() + answer.len() + node.as_ref().map_or(0, String::len)
+            }
             Self::Letter {
                 agent_id,
                 pane_id,
@@ -2350,11 +2387,6 @@ pub struct DeskThreadRow {
     /// cut to the open and the newest, would lose.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missions: Vec<String>,
-    /// The operator's last answer to each of those missions, which its
-    /// conversation's foot shows as `나 · 미션에 답함` once the mission
-    /// forgot it (with-hide/hide#3802).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub mission_answers: Vec<DeskThreadMissionAnswer>,
     /// The missions its row stands for on the operator's lists, each worn
     /// as its chip (operator decision 2026-12-11, mission-147): those still
     /// open as `child_work` orders them, then those that closed since a
@@ -2583,14 +2615,6 @@ pub enum DeskThreadAskKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         line: Option<String>,
     },
-}
-
-/// The operator's answer to a mission a thread records (`DeskThreadRow::mission_answers`).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct DeskThreadMissionAnswer {
-    pub mission: String,
-    pub text: String,
-    pub at_unix_ms: u64,
 }
 
 /// A Hide Bot thread's Needs You line (D-29), by thread, oldest first; the
