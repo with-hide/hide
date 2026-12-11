@@ -19,7 +19,7 @@ Check: `a_thread_keeps_the_mission_its_session_led_after_another_session_takes_i
 ## What the mission asks, over the thread's box
 
 Rule: the thread holds one mission in that place at a time, the one the core chose (`asking_missions` on its row: the missions it records that ask now, the one that asked first first, none put away, whatever the head's chips keep), which its 내 차례 line names too; with none asking, its newest open mission, whose answer sent stands at the conversation's foot (`threadMissions`).
-While it asks anything, a card stands over the thread's box: `미션이 묻는 것 · M140 · <how long ago>`, the mission's number opening its map.
+While it asks anything, a card stands over the thread's box: `미션이 묻는 것 · M140 · <how long ago>`, the mission's number opening its map at the thread's left, as the head's mission chip does; a session its `터미널로 이동` names, the Conductor or a node's worker, opens at the thread's left too, never in the Workspace (operator, thread #94, 2026-12-11).
 Its decision is its question, the reason under it, the files and pages it shows (`decision_views`) as the mission screen's own `볼 자료` list (`DecisionViews`), each choice a row with the recommended one marked `추천` in the accent, the rows wrapping long words; a press sends that choice as the operator's own answer through the mission's one answer path (`answerView`, `mission_answer`), never through the bot, and `직접 답하기` opens a field whose Enter sends written words the same way.
 Everything else it asks (a gate, a merge, a held raise, held letters, a person's step) is the mission map's 내 차례 row (`MissionTurnItem`) inside the same card, and a mission no Conductor holds with no raise held, which the map says on its Conductor row, is `Conductor 없음` with `이어받기` there.
 A press belongs to the mission it was made on: another mission taking the place never shows it as its own answer.
@@ -33,7 +33,7 @@ Check: `web/src/threadMission.test.ts`, `web/src/components/desk/thread-mission.
 
 ## The mission's end
 
-Rule: every finished or cancelled mission the thread's line records (the row's `missions`, at most 64, not the head's chips, which keep the open and the newest eight) leaves its answer and a card at the thread's conversation foot, oldest first, whatever mission holds the place over the box, read from the mission's record so it stands the same after a restart: the mission's mark (`KindIcon`), `미션 완료 · 13/13` or `미션 취소 · 8/13`, `머지를 기다리는 PR이 n개 있어요` while its pull requests wait to merge (else its title), `보고서 보기`, which opens the mission, and `PR 목록`, a menu of its pull requests, each opening its card.
+Rule: every finished or cancelled mission the thread's line records (the row's `missions`, at most 64, not the head's chips, which keep the open and the newest eight) leaves its answer and a card at the thread's conversation foot, oldest first, whatever mission holds the place over the box, read from the mission's record so it stands the same after a restart: the mission's mark (`KindIcon`), `미션 완료 · 13/13` or `미션 취소 · 8/13`, `머지를 기다리는 PR이 n개 있어요` while its pull requests wait to merge (else its title), `보고서 보기`, which opens the mission's map, and `PR 목록`, a menu of its pull requests, each opening its card, both at the thread's left as the head's chips open them, the room staying (operator, thread #94, 2026-12-11).
 
 Why: the thread said nothing when the mission finished, and a card drawn only for the mission in the place lost an earlier mission's end.
 

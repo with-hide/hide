@@ -1,19 +1,19 @@
 // The list column of a Hide Bot thread's left (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page
 // rDxwRPDU0I, frames 1, 4, 5; mission-141 decisions D-A, D-B, D-C; operator, thread #94, 2026-12-11): 볼 것, 미션, 작업,
-// PR, 브라우저, 파일 as `threadList` placed them, each line opening what it names in the left's content. It decides
-// nothing about a session's state: a row draws the mark and the words its line carries.
+// PR, 브라우저, 파일 as `threadList` placed them, each line opening what it names in the left's content, and the line
+// the content shows drawn picked. It decides nothing about a session's state: a row draws the mark and the words its line
+// carries.
 
 import { ChevronRightIcon, EllipsisIcon, GlobeIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { DeskOutput } from "../../desk";
 import { fileIcon } from "../../fileIcons";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { missionCounts, missionNumber } from "../../missions";
 import { pullLabel } from "../../codeHost";
-import type { ListReveal } from "../../deskRoom";
 import type { RowMark, SessionPull, ViewDisplaySnapshot } from "../../snapshot";
-import { FIRST_LINES, type ListMission, type ListSession, type ThreadListModel } from "../../threadList";
+import { FIRST_LINES, pickKey, type ListMission, type ListSession, type ThreadListModel } from "../../threadList";
 import { displayName } from "../../viewLayout";
 import { FileMark } from "../file-mark";
 import { PrMark } from "../pr-mark";
@@ -47,12 +47,13 @@ export type ThreadListActions = {
   onPull: (pull: SessionPull) => void;
   /** A browser or file tab of the thread's desk: that tab in front. */
   onTab: (display: ViewDisplaySnapshot) => void;
-  /** The list scrolled to what a head chip asked for (`reveal`). */
-  onRevealed: () => void;
 };
 
-/** What the content shows, so its line reads as picked. */
-export type ListPicked = { session: string | null; views: boolean };
+/**
+ * What the content shows, so its line reads as picked: a session, 볼 것 all, or the line of the desk's tab in front
+ * (`shownLine`, keyed as `pickKey` keys a line).
+ */
+export type ListPicked = { session: string | null; views: boolean; line: string | null };
 
 const GROUP_HEAD = "flex h-(--size-sidebar-line) min-w-0 items-center gap-xs px-xs text-caption text-muted-foreground";
 const LINE = "h-(--size-sidebar-line) rounded-sm text-caption";
@@ -69,18 +70,11 @@ export function LineMark({ mark = null, read = false }: { mark?: RowMark | null;
   return <span className="pointer-events-none relative flex w-(--size-icon) shrink-0 justify-center" data-thread-list-mark={mark ?? "none"}><StatusMark mark={mark} read={read} /></span>;
 }
 
-export function ThreadList({ model, picked, reveal, actions }: { model: ThreadListModel; picked: ListPicked; reveal: ListReveal | null; actions: ThreadListActions }) {
+export function ThreadList({ model, picked, actions }: { model: ThreadListModel; picked: ListPicked; actions: ThreadListActions }) {
   const { t } = useInterfaceTranslation();
-  const column = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (reveal === null) return;
-    const selector = reveal === "pulls" ? "[data-thread-list-group='pulls']" : `[data-thread-list-mission='${CSS.escape(reveal.mission)}']`;
-    column.current?.querySelector(selector)?.scrollIntoView({ block: "nearest" });
-    actions.onRevealed();
-  }, [reveal, actions]);
   return (
     // The sidebar's list padding and its selected row (`bg-selected`, rounded), as every sidebar list draws a pick.
-    <nav ref={column} aria-label={t("desk.opened.label")} className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto px-sm py-sm" data-thread-list={model.count}>
+    <nav aria-label={t("desk.opened.label")} className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto px-sm py-sm" data-thread-list={model.count}>
       {model.views ? (
         <section className="flex flex-col" data-thread-list-group="views">
           <RowButton className={cn(GROUP_HEAD, "rounded-sm", picked.views && PICKED)} aria-pressed={picked.views} onClick={actions.onViewsAll} data-thread-list-views-all={model.views.total}>
@@ -88,7 +82,7 @@ export function ThreadList({ model, picked, reveal, actions }: { model: ThreadLi
             <span className="shrink-0 font-mono tabular-nums">{model.views.more ? `${model.views.total}+` : model.views.total}</span>
           </RowButton>
           {/* Each line is the one every list of Views draws from (`outputLines`); the list adds its place and its ×. */}
-          {outputLines(model.views.lines, actions.onView).map((line, at) => <ViewLine key={line.id} line={line} onClose={() => actions.onViewClose(model.views!.lines[at]!)} />)}
+          {outputLines(model.views.lines, actions.onView).map((line, at) => <ViewLine key={line.id} line={line} picked={picked.line === pickKey.view(model.views!.lines[at]!)} onClose={() => actions.onViewClose(model.views!.lines[at]!)} />)}
           {model.views.older > 0 || model.views.more ? (
             <RowButton className={cn(LINE, "pl-xs text-muted-foreground")} onClick={actions.onViewsAll} data-thread-list-older={model.views.older}>
               <LineMark />
@@ -113,7 +107,7 @@ export function ThreadList({ model, picked, reveal, actions }: { model: ThreadLi
       {model.pulls.length > 0 ? (
         <Group group="pulls" label={t("desk.opened.pulls")} items={model.pulls}>
           {(pull) => (
-            <RowButton key={pull.url} className={cn(LINE, "pl-xs")} onClick={() => actions.onPull(pull)} data-thread-list-pull={pull.number}>
+            <RowButton key={pull.url} className={cn(LINE, "pl-xs", picked.line === pickKey.pull(pull) && PICKED)} aria-current={picked.line === pickKey.pull(pull) ? "true" : undefined} onClick={() => actions.onPull(pull)} data-thread-list-pull={pull.number}>
               <LineMark />
               <PrMark state={pull.state} label={pullLabel(pull)} stale={pull.stale} />
               <span className="min-w-0 flex-1 truncate text-foreground">{pull.title}</span>
@@ -124,7 +118,7 @@ export function ThreadList({ model, picked, reveal, actions }: { model: ThreadLi
       {model.browser.length > 0 ? (
         <Group group="browser" label={t("desk.opened.browser")} items={model.browser}>
           {(display) => (
-            <TabLine key={display.id} label={display.title || display.label} title={display.url ?? display.label} onOpen={() => actions.onTab(display)} data-thread-list-browser={display.id}>
+            <TabLine key={display.id} label={display.title || display.label} title={display.url ?? display.label} picked={picked.line === pickKey.tab(display)} onOpen={() => actions.onTab(display)} data-thread-list-browser={display.id}>
               <GlobeIcon aria-hidden="true" className={TAB_MARK} />
             </TabLine>
           )}
@@ -133,7 +127,7 @@ export function ThreadList({ model, picked, reveal, actions }: { model: ThreadLi
       {model.files.length > 0 ? (
         <Group group="files" label={t("desk.opened.files")} items={model.files}>
           {(display) => (
-            <TabLine key={display.id} label={displayName(display, t)} title={display.path} onOpen={() => actions.onTab(display)} data-thread-list-file={display.id}>
+            <TabLine key={display.id} label={displayName(display, t)} title={display.path} picked={picked.line === pickKey.tab(display)} onOpen={() => actions.onTab(display)} data-thread-list-file={display.id}>
               <FileMark icon={fileIcon(display.label)} className={TAB_MARK} />
             </TabLine>
           )}
@@ -165,9 +159,9 @@ function Group<T>({ group, label, items, children }: { group: string; label: str
 }
 
 /** A tab of the thread's desk, a browser's or a file's: its kind's mark and its name, pressed bringing that tab to the front. */
-function TabLine({ label, title, onOpen, children, ...data }: { label: string; title: string; onOpen: () => void; children: ReactNode } & Record<`data-${string}`, string>) {
+function TabLine({ label, title, picked, onOpen, children, ...data }: { label: string; title: string; picked: boolean; onOpen: () => void; children: ReactNode } & Record<`data-${string}`, string>) {
   return (
-    <RowButton className={cn(LINE, "pl-xs")} onClick={onOpen} {...data}>
+    <RowButton className={cn(LINE, "pl-xs", picked && PICKED)} aria-current={picked ? "true" : undefined} onClick={onOpen} {...data}>
       <LineMark />
       {children}
       <span className="min-w-0 flex-1 truncate text-foreground" title={title}>{label}</span>
@@ -179,11 +173,11 @@ function TabLine({ label, title, onOpen, children, ...data }: { label: string; t
  * A 볼 것 line as `outputLines` makes it: the 볼 것 dot in the list's left column while not looked at (`LineMark`,
  * operator 2026-12-10), its kind's mark, its name dimmed once looked at, and `×`, which takes it off the list (decision D-C).
  */
-function ViewLine({ line, onClose }: { line: ViewLineValue; onClose: () => void }) {
+function ViewLine({ line, picked, onClose }: { line: ViewLineValue; picked: boolean; onClose: () => void }) {
   const { t } = useInterfaceTranslation();
   return (
-    <div className={cn("group relative flex min-w-0 items-center gap-xs pr-xxs pl-xs", LINE)} data-thread-list-view={line.id} data-thread-list-view-unseen={line.unseen ? "true" : undefined}>
-      <RowOverlayButton className="rounded-sm" aria-label={line.unseen ? `${line.label} · ${t("desk.outputs.unseen")}` : line.label} onClick={line.open} />
+    <div className={cn("group relative flex min-w-0 items-center gap-xs pr-xxs pl-xs", LINE, picked && PICKED)} data-thread-list-view={line.id} data-thread-list-view-unseen={line.unseen ? "true" : undefined}>
+      <RowOverlayButton className="rounded-sm" hover={!picked} aria-label={line.unseen ? `${line.label} · ${t("desk.outputs.unseen")}` : line.label} aria-current={picked ? "true" : undefined} onClick={line.open} />
       <LineMark mark={line.unseen ? "look" : null} />
       <span className="pointer-events-none relative flex shrink-0 items-center">{line.mark}</span>
       <span className={cn("pointer-events-none relative min-w-0 flex-1 truncate", line.unseen ? "text-foreground" : "text-muted-foreground")}>{line.label}</span>
@@ -195,16 +189,18 @@ function ViewLine({ line, onClose }: { line: ViewLineValue; onClose: () => void 
 }
 
 /**
- * A mission's line (the mission's mark and `M141 · 1/3`, its map in the content), its left column empty, and under it its
- * Conductor and the workers opened here, their dots in the same column and the rest indented (D-A, D-B).
+ * A mission's line (the mission's mark and `M141 · 1/3`, its map in the content, picked while the map stands in front),
+ * its left column empty, and under it its Conductor and the workers opened here, their dots in the same column and the
+ * rest indented (D-A, D-B).
  */
 function MissionLines({ entry, picked, actions }: { entry: ListMission; picked: ListPicked; actions: ThreadListActions }) {
   const { mission, sessions } = entry;
   const { done, total } = missionCounts(mission);
   const number = missionNumber(mission.id);
+  const shown = picked.line === pickKey.mission(mission.id);
   return (
     <>
-      <RowButton className={cn(LINE, "pl-xs")} title={mission.title} onClick={() => actions.onMission(mission.id)} data-thread-list-mission={mission.id}>
+      <RowButton className={cn(LINE, "pl-xs", shown && PICKED)} title={mission.title} aria-current={shown ? "true" : undefined} onClick={() => actions.onMission(mission.id)} data-thread-list-mission={mission.id}>
         <LineMark />
         <KindIcon kind="mission" className="size-(--size-icon)" />
         <span className="shrink-0 font-mono text-foreground">{number ?? mission.title}</span>

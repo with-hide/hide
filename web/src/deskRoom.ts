@@ -23,9 +23,9 @@ export type DeskTree = { project: string } | { pane: string };
  * B40). `opened` holds the sessions opened at this left, newest last, so a mission's worker opened from its node's
  * summary stays under its mission in the list (mission-141 decision D-B); `cleared` the lines the operator took off the
  * list with `×`, an ended session's and a View's (`listKey`), which this left forgets with it (decision D-C). `opener`
- * is what opened it (operator, thread #94, 2026-12-11): the operator, from a thread's head (its panel toggle, ⌘E, a
- * mission or PR chip), so it stands on the list with nothing else in it, or something opened on it (a tab, a session, a
- * tree), so it folds once it has nothing left to show (`deskShown`, `closeLastTab`).
+ * is what opened it (operator, thread #94, 2026-12-11): the operator, from a thread's head (its panel toggle or ⌘E),
+ * so it stands on the list with nothing else in it, or something opened on it (a tab, a mission or PR chip's included,
+ * a session, a tree), so it folds once it has nothing left to show (`deskShown`, `closeLastTab`).
  */
 export type DeskLeft = { session: DeskLeftSession | null; tree: DeskTree | null; expanded: boolean; views: boolean; opened: readonly string[]; cleared: readonly string[]; opener: LeftOpener };
 
@@ -41,9 +41,6 @@ const OPENED_PANES = 16;
 /** The lines a left remembers clearing; past it the one cleared longest ago comes back. */
 const CLEARED_LINES = 64;
 
-/** Where a head chip asks the thread's list to stand (operator decision 2026-12-09, thread #66): a mission's line, or the PR group. */
-export type ListReveal = { mission: string } | "pulls";
-
 export type DeskRoomWindow = {
   /**
    * The bot whose room is in front (PRD Hide Bot 2 D-06, B7): its threads alone stand in the list, its box posts to
@@ -55,11 +52,6 @@ export type DeskRoomWindow = {
   thread: number | null;
   /** What the left shows, for the desk of `thread` (the room's own while it is null); null while the left is folded. */
   left: DeskLeft | null;
-  /**
-   * The thread list's item a head chip (the mission chip, the PR chip) asked for and the list has not scrolled to yet:
-   * the list scrolls it into view and lets it go (`takeReveal`); any move of the right side lets it go too.
-   */
-  reveal: ListReveal | null;
   /**
    * The pane a `답하기` press, a question pressed in the tray or `직접 쓰기` asked the keyboard for and has not given it
    * yet: where the session is answered takes it (`takeAnswer`), its terminal while the left shows that, else its input
@@ -126,7 +118,7 @@ const KEPT_DESKS = 32;
 /** The default bot's id, Hide (`hide_core::desk::bots::DEFAULT_BOT`). */
 export const DEFAULT_BOT = "hide";
 
-export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, left: null, reveal: null, answer: null, reply: null, seek: null, kept: [], settings: null, week: false, now: false, automation: null, editing: null };
+export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, left: null, answer: null, reply: null, seek: null, kept: [], settings: null, week: false, now: false, automation: null, editing: null };
 
 /**
  * The thread whose desk the room shows (operator decision 2026-12-04): the thread at the right; null for the room's
@@ -152,7 +144,7 @@ function withLeft(room: DeskRoomWindow, next: DeskRoomWindow): DeskRoomWindow {
 }
 
 /** Every move of the right side starts from this: nothing at the right asks for a keyboard any more. */
-const RIGHT_CLEARED = { answer: null, reply: null, seek: null, settings: null, week: false, now: false, automation: null, reveal: null } as const;
+const RIGHT_CLEARED = { answer: null, reply: null, seek: null, settings: null, week: false, now: false, automation: null } as const;
 
 /**
  * A bot's tile pressed (B7): its room, its right side as it was left (`side`, operator 2026-12-04), 개요 where nothing
@@ -356,15 +348,6 @@ export function toggleLeft(room: DeskRoomWindow, tabs: number): DeskRoomWindow {
 }
 
 /**
- * A head chip pressed (the mission chip, the PR chip): the operator opens the left, or keeps it, with the list in its
- * column in place of a tree, scrolled to `item` (`reveal`).
- */
-export function revealInList(room: DeskRoomWindow, item: ListReveal): DeskRoomWindow {
-  if (room.thread === null) return room;
-  return { ...room, left: { ...(room.left ?? LEFT_OPENED), tree: null, opener: "operator" }, reveal: item };
-}
-
-/**
  * `×` on a line of the thread's list (decision D-C): an ended session's row, whose record stays where it is, or a 볼 것
  * line, whose View stays open where it stands and whose file stays as it is; the line's key (`listKey` in
  * `threadList.ts`) is kept with the left, so with no left open there is no line to clear.
@@ -380,11 +363,6 @@ export function forgetFromList(room: DeskRoomWindow, keys: readonly string[]): D
   const left = room.left;
   if (left === null || !keys.some((key) => left.cleared.includes(key))) return room;
   return { ...room, left: { ...left, cleared: left.cleared.filter((key) => !keys.includes(key)) } };
-}
-
-/** The list scrolled to what a chip asked for: nothing asks again. */
-export function takeReveal(room: DeskRoomWindow): DeskRoomWindow {
-  return room.reveal === null ? room : { ...room, reveal: null };
 }
 
 /**
@@ -508,7 +486,7 @@ export function closeSide(room: DeskRoomWindow): DeskRoomWindow {
  * yet is let go with the room, and a session's terminal goes back to its tab.
  */
 export function leaveRoom(room: DeskRoomWindow): DeskRoomWindow {
-  return room.left !== null || room.reveal !== null || room.answer !== null || room.reply !== null || room.seek !== null || room.kept.length > 0 || room.settings !== null || room.week || room.now || room.automation !== null || room.editing !== null ? { ...room, left: null, reveal: null, answer: null, reply: null, seek: null, kept: [], settings: null, week: false, now: false, automation: null, editing: null } : room;
+  return room.left !== null || room.answer !== null || room.reply !== null || room.seek !== null || room.kept.length > 0 || room.settings !== null || room.week || room.now || room.automation !== null || room.editing !== null ? { ...room, left: null, answer: null, reply: null, seek: null, kept: [], settings: null, week: false, now: false, automation: null, editing: null } : room;
 }
 
 /**
