@@ -2362,6 +2362,12 @@ pub struct DeskThreadRow {
     /// read. The one list every screen's thread row draws.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub row_missions: Vec<String>,
+    /// When it last moved, or a session of a mission it stands for did
+    /// (mission-147): the time its row at work shows, the Conductor's own row
+    /// having said how long since that session moved. `last_at_unix_ms` while
+    /// it stands for no mission.
+    #[serde(default)]
+    pub moved_at_unix_ms: u64,
     /// What its missions and the sessions it started do now while any of
     /// them works or waits on the operator, which its reply bar's lines
     /// under it show whatever its bot does (operator decision 2026-12-10,

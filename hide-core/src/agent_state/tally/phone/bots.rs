@@ -102,6 +102,10 @@ pub struct PhoneThreadRow {
     pub bot: String,
     pub at_unix_ms: u64,
     pub last_at_unix_ms: u64,
+    /// When it or a session of a mission it stands for last moved
+    /// (`DeskThreadRow::moved_at_unix_ms`), the time its row at work shows;
+    /// a phone before it reads `last_at_unix_ms`.
+    pub moved_at_unix_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_reply_at_unix_ms: Option<u64>,
     pub agent: Option<AdapterId>,
@@ -429,6 +433,7 @@ impl PhoneThreadRow {
             bot: row.bot.clone(),
             at_unix_ms: row.at_unix_ms,
             last_at_unix_ms: row.last_at_unix_ms,
+            moved_at_unix_ms: row.moved_at_unix_ms,
             last_reply_at_unix_ms: row.last_reply_at_unix_ms,
             agent: row.agent,
             title: row.title.clone(),
@@ -592,6 +597,7 @@ mod tests {
             opener: DeskThreadOpener::Operator,
             at_unix_ms: number,
             last_at_unix_ms: number,
+            moved_at_unix_ms: number,
             last_reply_at_unix_ms: None,
             agent: Some(AdapterId::CLAUDE),
             title: format!("thread {number}"),

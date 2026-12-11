@@ -717,7 +717,7 @@ export type PhoneBot = {
 };
 
 /** A thread's row in its bot's room (the desktop's `DeskThreadRow`, its first post cut to its title and its files to their count). */
-export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last_at_unix_ms" | "last_reply_at_unix_ms" | "agent" | "title" | "working_line" | "files" | "replies" | "sessions" | "state" | "wait" | "unread" | "mark" | "mark_read" | "blocked" | "rev"> &
+export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last_at_unix_ms" | "moved_at_unix_ms" | "last_reply_at_unix_ms" | "agent" | "title" | "working_line" | "files" | "replies" | "sessions" | "state" | "wait" | "unread" | "mark" | "mark_read" | "blocked" | "rev"> &
   /** The work its agent runs in the background, the desktop row's counts and names, which the tray's 도는 중 lists; absent while none and from a Mac that predates it. */
   Pick<DeskThreadRow, "subagents" | "subagent_rows" | "background" | "background_rows"> & {
   bot: string;

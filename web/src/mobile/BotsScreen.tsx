@@ -277,7 +277,7 @@ function useRowMissions(ids: readonly string[] | undefined): { mission: PhoneMis
 export function BotReadRow({ row, bot, work = false, computer, onOpen }: { row: PhoneThreadRow; bot: BotFaceOf; work?: boolean; computer?: string; onOpen: () => void }) {
   const { t } = useInterfaceTranslation();
   const missions = useRowMissions(row.missions);
-  const since = useElapsed(work ? row.last_at_unix_ms : row.last_reply_at_unix_ms ?? row.last_at_unix_ms);
+  const since = useElapsed(work ? row.moved_at_unix_ms ?? row.last_at_unix_ms : row.last_reply_at_unix_ms ?? row.last_at_unix_ms);
   const reply = work ? null : threadLine(row, t);
   const title = `#${row.number} ${row.title}`;
   return (

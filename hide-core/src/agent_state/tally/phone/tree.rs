@@ -644,6 +644,25 @@ mod tests {
         assert!(turn.get(&row.key()).is_some());
     }
 
+    /// mission-147: a session of a mission a Hide Bot thread started stands
+    /// on no list, the thread's row standing for it, yet the projection
+    /// still finds it, so its detail and the answer to what it asks
+    /// (`pane_ask`) do; a session the thread keeps is left out whole, as
+    /// before.
+    #[test]
+    fn a_thread_s_mission_session_is_off_the_list_but_found_and_a_kept_session_is_not() {
+        let mut rest = with_tasks(json!({"navigator": {"agents": [
+            agent("conductor", "seen", 5, json!({"unlisted": true, "bot_mission": 1, "demand": "question"})),
+            agent("kept", "seen", 5, json!({"unlisted": true, "bot_thread": 1})),
+        ]}}));
+        rest["navigator"]["devices"][0]["agent_scope"]["tasks"]["cards"] = json!([]);
+        let projection = project(&rest, "local");
+        assert!(projection.groups.is_empty());
+        assert_eq!(ids(&projection.off_list), ["conductor"]);
+        let row = projection.agents().next().expect("the Conductor is found");
+        assert!(projection.find(&row.key()).is_some());
+    }
+
     /// A task's other row stands under its root, never on top: where the
     /// phone does not reach the root's machine, the desktop draws the task
     /// with no row of it and the phone leaves the row out too.

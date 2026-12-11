@@ -171,6 +171,10 @@ pub(super) struct SpawnedFacts {
     /// Its sessions cancelled while they waited in Desk's queue, which its
     /// row does not count (D-16).
     pub(super) cancelled: u32,
+    /// When a session of its that conducts a mission last moved, as its row
+    /// says (`changed_at_unix_ms`): the thread's row stands for that mission,
+    /// so its time follows it (mission-147).
+    pub(super) mission_moved_ms: Option<u64>,
 }
 
 /// One session a thread started as its tab reads it: its card, and the
@@ -936,6 +940,9 @@ pub(super) struct Facts {
     pub(super) spawned_open: bool,
     /// A session it started has work in progress (`SpawnedFacts::working`).
     pub(super) spawned_working: bool,
+    /// When a session it started that conducts a mission last moved
+    /// (`SpawnedFacts::mission_moved_ms`).
+    pub(super) mission_moved_ms: Option<u64>,
     /// A mission it records still plans or runs: the thread stands in 작업 중
     /// for it, its row standing for the mission (mission-147), until the
     /// mission closes, waiting for its merges included.
@@ -1161,6 +1168,7 @@ impl Runtime {
             entry.spawned_open = spawned.open;
             entry.spawned_working = spawned.working;
             entry.spawned_cancelled = spawned.cancelled;
+            entry.mission_moved_ms = spawned.mission_moved_ms;
         }
         for (number, running) in self.desk_running_by_thread() {
             facts.entry(number).or_default().running = running;
@@ -1469,11 +1477,18 @@ impl Runtime {
                     .is_some_and(|row| DeskJobActivity::of(row) == DeskJobActivity::Working);
                 let open = found.card.has_work();
                 let cancelled = found.card.state == DeskJobState::Cancelled;
-                if open || working || cancelled {
+                // A session conducting a mission moves the thread's time,
+                // its row standing for the mission (mission-147).
+                let moved = found
+                    .row
+                    .filter(|_| found.card.mission.is_some())
+                    .and_then(|row| row.changed_at_unix_ms);
+                if open || working || cancelled || moved.is_some() {
                     let entry = facts.entry(line.number).or_default();
                     entry.open |= open;
                     entry.working |= working;
                     entry.cancelled += u32::from(cancelled);
+                    entry.mission_moved_ms = entry.mission_moved_ms.max(moved);
                 }
                 if let Some(child) = child_session(spawned, found, working) {
                     children.push(child);
@@ -1765,6 +1780,9 @@ impl Runtime {
             opener: line.opener.clone(),
             at_unix_ms: line.at_ms,
             last_at_unix_ms: line.last_at_ms,
+            moved_at_unix_ms: line
+                .last_at_ms
+                .max(facts.mission_moved_ms.unwrap_or_default()),
             last_reply_at_unix_ms: line.last_reply_at_ms,
             agent: line.agent,
             title: shown_title(line, self.agent_summary()),

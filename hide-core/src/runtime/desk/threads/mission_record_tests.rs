@@ -206,3 +206,24 @@ fn a_cancelled_mission_reads_as_a_stop_and_none_is_noted_with_hide_bot_off() {
     assert!(row.unread);
     assert_eq!(row.mark, RowMark::Unread, "a cancel is a stop's plain dot");
 }
+
+/// mission-147: the thread's row stands for the mission its session
+/// conducts, so the time its row at work shows follows that session's last
+/// move, as the Conductor's own row said, not only the thread's own.
+#[test]
+fn a_thread_s_row_time_follows_the_session_conducting_its_mission() {
+    let root = tempfile::tempdir().unwrap();
+    let mut runtime = desk(root.path(), &["b0"]);
+    runtime.start_test_desk();
+    let thread = runtime.test_thread();
+    runtime.desk_thread_spawned(thread, "intent-b0");
+    let own = runtime.desk.threads.line(thread).unwrap().last_at_ms;
+    let mut conductor = session_row("p0", "s0", false, true);
+    conductor.changed_at_unix_ms = Some(own + 60_000);
+    runtime.snapshot.navigator.agents = vec![conductor];
+    runtime.snapshot.missions.items = vec![mission("m-1", "p0", true, "agent-2")];
+    runtime.refresh_desk_jobs();
+    let row = thread_row(&runtime, thread);
+    assert_eq!(row.last_at_unix_ms, own, "the thread itself did not move");
+    assert_eq!(row.moved_at_unix_ms, own + 60_000);
+}

@@ -330,13 +330,13 @@ export function listedRests(notices: Notices, section: AutomationsSection | null
 /**
  * The Hide Bot threads at work on `deviceId`, each its one row in the 태스크 list's 작업 중, for itself and every session it
  * started, which have no row of their own (operator decision 2026-12-11), where and in the order the notice list stands them
- * (`threadsAtWorkOn`), each since it last moved (`last_at_unix_ms`); a thread whose row this window's section no longer
+ * (`threadsAtWorkOn`), each since it or a mission it stands for last moved (`moved_at_unix_ms`); a thread whose row this window's section no longer
  * carries is left out.
  */
 export function listedWorks(notices: Notices, threads: DeskThreadsSection | null, deviceId: string): OwnAsk[] {
   return threadsAtWorkOn(notices, deviceId).flatMap((item): OwnAsk[] => {
     const row = item.place.kind === "bot" ? threadRow(item.place.thread, threads) : null;
-    return row ? [{ kind: "desk_thread", ask: { thread: row.number, row, since_unix_ms: row.last_at_unix_ms, device_id: deviceId }, group: item.group }] : [];
+    return row ? [{ kind: "desk_thread", ask: { thread: row.number, row, since_unix_ms: row.moved_at_unix_ms ?? row.last_at_unix_ms, device_id: deviceId }, group: item.group }] : [];
   });
 }
 

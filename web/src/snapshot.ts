@@ -4208,6 +4208,8 @@ export type DeskThreadRow = {
    * first, then those that closed since a window last showed the thread; absent while none and from an older core.
    */
   row_missions?: string[];
+  /** When it last moved, or a session of a mission it stands for did (mission-147): the time its row at work shows; absent from an older core, which says `last_at_unix_ms`. */
+  moved_at_unix_ms?: number;
   /**
    * What its missions and the sessions it started do now while any works or waits on the operator (`DeskThreadChildWork`,
    * operator decision 2026-12-10): the lines under its reply bar, whatever its bot does; absent while none does and from
