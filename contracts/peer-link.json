@@ -860,11 +860,12 @@
       "paste": "0x04",
       "redraw": "0x10",
       "resize": "0x03",
+      "submit": "0x06",
       "terminate": "0x05"
     },
     "versions": [
       1,
-      2
+      3
     ]
   }
 }
