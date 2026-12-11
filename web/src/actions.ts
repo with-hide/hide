@@ -104,7 +104,7 @@ import { archiveWorking } from "./archive";
 import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
-import { clearFromList, forgetFromList, revealInList, showViews, takeReveal, toggleLeft, type ListReveal, closeSide as closeDeskSession, deskShown, leftSession, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, openNow as openDeskNow, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { clearFromList, forgetFromList, revealInList, showViews, takeReveal, toggleLeft, type ListReveal, closeSide as closeDeskSession, leftSession, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, openNow as openDeskNow, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
@@ -3234,10 +3234,15 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       ui().setDeskRoom(toggleDeskExpanded);
     },
 
-    /** The thread head's panel toggle (operator decision 2026-12-09, thread #66): the left opens on the thread's list, or folds. */
+    /**
+     * The thread head's panel toggle (operator decision 2026-12-09, thread #66): the left opens on the thread's list,
+     * standing with no tab too, or folds, as ⌘E does there (`toggleLeft`).
+     */
     deskToggleList() {
-      if (ui().deskRoom.thread === null) return diagnostic("desk list: no thread at the right");
-      ui().setDeskRoom(toggleLeft);
+      const room = ui().deskRoom;
+      if (room.thread === null) return diagnostic("desk list: no thread at the right");
+      const tabs = deskTabCount(deskViewOf(rest(), deskThread(room)));
+      ui().setDeskRoom((now) => toggleLeft(now, tabs));
     },
 
     /** A thread head's mission or PR chip: the left opens with the thread's list at that line. */
@@ -4554,18 +4559,19 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * ⌘E in Desk's room (operator decision 2026-11-27, replacing 2026-11-25's close and reopen of the session): Desk's
-     * desk shows at the left, with the keyboard in its area in front, as a work tab's ⌘E opens its right lane, and pressed
-     * again folds the left, a session there with it, its tabs kept, the keyboard going back to where it was. A desk
-     * with no tab has nothing to show, which only the log says.
+     * ⌘E in Desk's room (operator decision 2026-11-27, replacing 2026-11-25's close and reopen of the session): the left
+     * opens as a thread's panel toggle opens it, with the keyboard in the desk's area in front, as a work tab's ⌘E opens
+     * its right lane, and pressed again folds the left, a session there with it, its tabs kept, the keyboard going back
+     * to where it was (`toggleLeft`). The room's own desk with no tab has nothing to show, which only the log says.
      */
     deskToggleDesk() {
-      const view = deskViewOf(rest(), deskThread(ui().deskRoom));
+      const room = ui().deskRoom;
+      const view = deskViewOf(rest(), deskThread(room));
       const tabs = deskTabCount(view);
-      if (deskShown(ui().deskRoom, tabs)) return ui().setDeskRoom(hideDesk);
-      if (!view || tabs === 0) return diagnostic("toggle_lane: Desk's desk holds no tab to show");
-      ui().setDeskRoom(showDesk);
-      ui().setViewFocusRequest({ workspace: workspaceKey(view), areaId: view.layout.active_area });
+      const next = toggleLeft(room, tabs);
+      if (next === room) return diagnostic("toggle_lane: Desk's desk holds no tab to show");
+      ui().setDeskRoom(() => next);
+      if (view && tabs > 0 && next.left !== null) ui().setViewFocusRequest({ workspace: workspaceKey(view), areaId: view.layout.active_area });
     },
 
     setWorkspaceView,

@@ -160,7 +160,7 @@ it("lists the files and pages the question shows, and a press opens one beside t
     { schema_version: 2, kind: "mission_view_reopen", payload: { mission: "mission-140", key: 3, view: "t-plan.md", thread: 7 } },
     { schema_version: 2, kind: "mission_view_reopen", payload: { mission: "mission-140", key: 3, view: "t-screens", thread: 7 } },
   ]);
-  expect(useUiStore.getState().deskRoom.left).toEqual({ session: null, tree: null, expanded: false, views: false, opened: [], cleared: [] });
+  expect(useUiStore.getState().deskRoom.left).toEqual({ session: null, tree: null, expanded: false, views: false, opened: [], cleared: [], opener: "content" });
   expect(useUiStore.getState().screen).toEqual(screen);
 });
 

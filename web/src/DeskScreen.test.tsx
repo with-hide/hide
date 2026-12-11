@@ -16,7 +16,7 @@ import type { DeskAttachment, DeskBot, DeskCommands, DeskLive, DeskLiveTurn, Des
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { installKeyboard } from "./keyboard";
-import { DESK_ROOM_CLOSED, leftSession, openBot, openSession, openThread } from "./deskRoom";
+import { DESK_ROOM_CLOSED, leftSession, openBot, openSession, openThread, showDesk } from "./deskRoom";
 import type { DeskThreadCall } from "./deskThreadCall";
 import { keepSent, letGoTrays } from "./deskComposer";
 import { emptyScope } from "../test/legacyAgentScope";
@@ -3370,6 +3370,44 @@ describe("Hide Bot's room", () => {
     await together(1, deskOf(1, 10, 9, ["part2", "part3-lessons", "part4", "part5"]));
     expect([room().thread, (room().left !== null)]).toEqual([1, true]);
     expect(shown()).toBe("4");
+  });
+
+  // Operator, thread #94, 2026-12-11: closing a thread's last tab left its list and an empty desk standing. A left opened
+  // for a tab folds with its last tab, one the operator opened stays on its list, and only this thread's own desk
+  // losing its last tab counts: another desk in front reads as no desk, never as this one emptied.
+  it("folds a thread's left opened for a tab when its last tab closes, keeps one the operator opened, and reads another desk in front as no change", async () => {
+    await render(desk("ready", false), undefined, thread());
+    stubTabStripTokens();
+    const front = (on: number, tabs: string[]) => act(async () => {
+      const displays = tabs.map((label, at) => ({ id: `d${at + 1}`, tab_id: null, path: "", label, kind: "card" as const, committed: null, preview: false, state: "open" as const, reason: null, card: { kind: "mission" as const, mission: `mission-${at}` } }));
+      const layout = { root: { area: { id: "a1", active: displays.at(-1)?.id ?? null, displays } }, active_area: "a1", display_count: displays.length, limits: { areas: 6, depth: 3, displays: 32 } };
+      useShellStore.setState({ rest: { ...useShellStore.getState().rest!, desk_view: { device_id: "local", path: `hide:desk/thread/${on}`, thread: on, layout, opened: 0, in_front_since: 0 } } });
+    });
+    const room = () => useUiStore.getState().deskRoom;
+    const panel = () => document.body.querySelector("[data-desk-tab-panel]");
+    const toggle = () => document.body.querySelector("[data-desk-thread-toggle]")?.getAttribute("data-desk-thread-toggle");
+
+    // A tab opened on thread 1's desk shows at the left; its last tab closing folds the left.
+    await front(1, ["part2"]);
+    await act(async () => useUiStore.getState().setDeskRoom(showDesk));
+    expect([panel() !== null, toggle()]).toEqual([true, "open"]);
+    await front(1, []);
+    expect([room().left, panel(), toggle()]).toEqual([null, null, "closed"]);
+
+    // Another desk coming in front, as another window's thread brings it, empties nothing here.
+    await front(1, ["part2"]);
+    await act(async () => useUiStore.getState().setDeskRoom(showDesk));
+    await front(2, ["notes"]);
+    await front(1, ["part2"]);
+    expect(panel()).not.toBeNull();
+
+    // Opened from the head's panel toggle, it stays on its list with nothing in it once its last tab closes.
+    await press("[data-desk-thread-toggle]");
+    expect(toggle()).toBe("closed");
+    await press("[data-desk-thread-toggle]");
+    await front(1, []);
+    expect([room().left?.opener, toggle()]).toEqual(["operator", "open"]);
+    expect(document.body.querySelector("[data-desk-panel-empty]")).not.toBeNull();
   });
 
   // Mission-109's walk on main efd23d6fff: 답하기 on the card of a session not open opened it beside Desk with the keyboard

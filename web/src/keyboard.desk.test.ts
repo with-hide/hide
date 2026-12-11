@@ -86,7 +86,7 @@ beforeEach(() => {
   vi.stubGlobal("HTMLTextAreaElement", class extends Place {});
   vi.stubGlobal("document", { ...events, visibilityState: "visible" });
   useShellStore.setState({ rest: null, desk: { settings: { enabled: true }, lane: {} } as unknown as DeskSection, agents: ["w1:p2", "w1:p3"].map((pane_id) => ({ pane_id })) as unknown as AgentRow[] });
-  useUiStore.setState({ hint: null, cycle: null, overlay: "none", escapeLayers: [], escapeStops: [], workspaceDialog: null, pendingClose: null, pendingTrash: null, overviewOpen: false, screen: { kind: "desk" }, deskRoom: { ...DESK_ROOM_CLOSED, left: { session: { pane: "w1:p2", terminal: false }, tree: null, expanded: false, views: false, opened: [], cleared: [] } } });
+  useUiStore.setState({ hint: null, cycle: null, overlay: "none", escapeLayers: [], escapeStops: [], workspaceDialog: null, pendingClose: null, pendingTrash: null, overviewOpen: false, screen: { kind: "desk" }, deskRoom: { ...DESK_ROOM_CLOSED, left: { session: { pane: "w1:p2", terminal: false }, tree: null, expanded: false, views: false, opened: [], cleared: [], opener: "content" } } });
   remove = installKeyboard(actions);
 });
 
@@ -218,7 +218,7 @@ describe("⌘E in Desk's room", () => {
   const room = () => useUiStore.getState().deskRoom;
   const layout = { root: { area: { id: "a2", active: "d1", displays: [{ id: "d1" }] } }, active_area: "a2", display_count: 1, limits: { areas: 6, depth: 3, displays: 32 } };
   const withTabs = (count: number) => useShellStore.setState({ rest: { desk_view: { device_id: "mac", path: "hide:desk", layout: { ...layout, display_count: count }, opened: 0 } } as unknown as SnapshotRest });
-  const desk = { session: null, tree: null, expanded: false, views: false, opened: [], cleared: [] };
+  const desk = { session: null, tree: null, expanded: false, views: false, opened: [], cleared: [], opener: "content" };
 
   it("folds the left with the session there, then shows the desk's tabs with the keyboard in its area in front", () => {
     withTabs(1);

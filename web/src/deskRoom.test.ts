@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentShowDesk, clearFromList, forgetFromList, revealInList, showViews, takeReveal, toggleLeft, closeSide, deskFindPlace, deskThread, editAutomationOver, leftSession, openAutomationSide, openBot, openNow, openSettings, openWeek, rightSide, toggleProjectFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, roomWidths, showDesk, takeAnswer, takeReply, takeSeek, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
+import { agentShowDesk, clearFromList, closeLastTab, forgetFromList, revealInList, showViews, takeReveal, toggleLeft, closeSide, deskFindPlace, deskThread, editAutomationOver, leftSession, openAutomationSide, openBot, openNow, openSettings, openWeek, rightSide, toggleProjectFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, roomWidths, showDesk, takeAnswer, takeReply, takeSeek, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -37,7 +37,7 @@ describe("Desk's room", () => {
   it("opens a session at the left and keeps the thread at the right", () => {
     const thread = openThread(DESK_ROOM_CLOSED, 12);
     const open = openSession(thread, "p4");
-    expect(open).toMatchObject({ thread: 12, left: { session: { pane: "p4", terminal: true }, tree: null, expanded: false, views: false, opened: ["p4"], cleared: [] } });
+    expect(open).toMatchObject({ thread: 12, left: { session: { pane: "p4", terminal: true }, tree: null, expanded: false, views: false, opened: ["p4"], cleared: [], opener: "content" } });
     expect(rightSide(open, false)).toBe("thread");
     expect(leftSession(open)).toBe("p4");
     // From 개요 too: 개요 stays at the right.
@@ -50,13 +50,13 @@ describe("Desk's room", () => {
   it("holds one thing at the left: a session gives way to the desk's tabs and the desk's tabs to a session", () => {
     const open = openSession(openThread(DESK_ROOM_CLOSED, 12), "p4");
     const desk = showDesk(open);
-    expect(desk.left).toEqual({ session: null, tree: null, expanded: false, views: false, opened: ["p4"], cleared: [] });
+    expect(desk.left).toEqual({ session: null, tree: null, expanded: false, views: false, opened: ["p4"], cleared: [], opener: "content" });
     expect(deskShown(desk, 2)).toBe(true);
     expect(openSession(desk, "p5").left?.session).toEqual({ pane: "p5", terminal: true });
     expect(showDesk(desk)).toBe(desk);
     // The desk's own agent opening a file does not take away a session the operator reads (B35).
     expect(agentShowDesk(open)).toBe(open);
-    expect(agentShowDesk(hideDesk(open)).left).toEqual({ session: null, tree: null, expanded: false, views: false, opened: [], cleared: [] });
+    expect(agentShowDesk(hideDesk(open)).left).toEqual({ session: null, tree: null, expanded: false, views: false, opened: [], cleared: [], opener: "content" });
   });
 
   // Mission-109's walk on main: a 답하기 on a card whose session was not open gave no keyboard (regression of pull request 3076).
@@ -119,12 +119,14 @@ describe("Desk's room", () => {
     expect([deskShown(shown, 2), deskShown(shown, 0), deskShown(DESK_ROOM_CLOSED, 2)]).toEqual([true, false, false]);
     expect(deskShown(openSession(DESK_ROOM_CLOSED, "p1"), 0)).toBe(true);
     expect(deskShown(toggleProjectFiles(DESK_ROOM_CLOSED, "ws-app", 0), 0)).toBe(true);
+    expect(closeLastTab(shown).left, "the last tab closing folds it").toBeNull();
+    for (const holds of [openSession(DESK_ROOM_CLOSED, "p1"), toggleProjectFiles(DESK_ROOM_CLOSED, "ws-app", 0)]) expect(closeLastTab(holds)).toBe(holds);
   });
 
   it("opens and closes the session's tree with 파일 ⇧⌘E, and only with a session at the left (B37)", () => {
     expect(toggleExplorer(DESK_ROOM_CLOSED)).toBe(DESK_ROOM_CLOSED);
     const open = toggleExplorer(openSession(DESK_ROOM_CLOSED, "p1"));
-    expect(open.left).toEqual({ session: { pane: "p1", terminal: true }, tree: { pane: "p1" }, expanded: false, views: false, opened: ["p1"], cleared: [] });
+    expect(open.left).toEqual({ session: { pane: "p1", terminal: true }, tree: { pane: "p1" }, expanded: false, views: false, opened: ["p1"], cleared: [], opener: "content" });
     expect(toggleExplorer(open).left?.tree).toBeNull();
     // Another session's checkout is not this one's: its tree closes; a project's tree stays.
     expect(openSession(open, "p2").left?.tree).toBeNull();
@@ -282,14 +284,14 @@ describe("a thread at the right", () => {
     const shown = showDesk(openThread(DESK_ROOM_CLOSED, 12));
     const other = openThread(shown, 3);
     expect(other.left, "another thread's left never opened comes folded").toBeNull();
-    expect(openThread(other, 12).left, "back to the first thread: its desk shows again").toEqual({ session: null, tree: null, expanded: false, views: false, opened: [], cleared: [] });
+    expect(openThread(other, 12).left, "back to the first thread: its desk shows again").toEqual({ session: null, tree: null, expanded: false, views: false, opened: [], cleared: [], opener: "content" });
     const reading = toggleTerminal(openSession(other, "p4"));
     const back = openThread(openThread(reading, 12), 3);
     expect(back.left?.session, "a session there stands again, on its conversation as ⌘J left it").toEqual({ pane: "p4", terminal: false });
     expect(openThread(openThread(toggleTerminal(reading), 12), 3).left?.session, "and on its terminal").toEqual({ pane: "p4", terminal: true });
     expect(back.thread).toBe(3);
     const wide = toggleExpanded(toggleProjectFiles(other, "ws-app", 0));
-    expect(openThread(openThread(wide, 12), 3).left, "its ⤢ and its tree come back").toEqual({ session: null, tree: { project: "ws-app" }, expanded: true, views: false, opened: [], cleared: [] });
+    expect(openThread(openThread(wide, 12), 3).left, "its ⤢ and its tree come back").toEqual({ session: null, tree: { project: "ws-app" }, expanded: true, views: false, opened: [], cleared: [], opener: "content" });
     expect(openThread(hideDesk(openThread(wide, 12)), 3).left, "a left folded there stays here").not.toBeNull();
     expect(openThread(openThread(hideDesk(other), 12), 3).left, "a left folded when left comes back folded").toBeNull();
     // The room's own left (behind 개요, the bot settings or an automation) is one of its own, the same for every bot.
@@ -368,18 +370,20 @@ describe("a thread at the right", () => {
   it("lists a project's folder from a thread's 파일, beside a session or the desk's tabs", () => {
     const replies = openThread(DESK_ROOM_CLOSED, 12);
     const open = toggleProjectFiles(replies, "ws-app", 0);
-    expect(open.left).toEqual({ session: null, tree: { project: "ws-app" }, expanded: false, views: false, opened: [], cleared: [] });
+    expect(open.left).toEqual({ session: null, tree: { project: "ws-app" }, expanded: false, views: false, opened: [], cleared: [], opener: "content" });
     expect(toggleProjectFiles(open, "ws-docs", 0).left?.tree, "another project switches").toEqual({ project: "ws-docs" });
-    // Operator decision 2026-12-09, thread #66: a thread's left keeps its list in the column the tree gives back.
-    expect(toggleProjectFiles(open, "ws-app", 0).left, "the same project closes it, the thread's list taking the column").toEqual({ session: null, tree: null, expanded: false, views: false, opened: [], cleared: [] });
+    // A left the tree alone opened, with no tab, folds with it (operator, thread #94, 2026-12-11), the room's own as a
+    // thread's; one the operator opened keeps its list in the column the tree gives back (operator decision 2026-12-09,
+    // thread #66).
+    expect(toggleProjectFiles(open, "ws-app", 0).left, "the same project closes it").toBeNull();
     const own = toggleProjectFiles(DESK_ROOM_CLOSED, "ws-app", 0);
     expect(toggleProjectFiles(own, "ws-app", 0).left, "the room's own left, with no list and no tab, folds").toBeNull();
-    expect(toggleProjectFiles(open, "ws-app", 2).left).toEqual({ session: null, tree: null, expanded: false, views: false, opened: [], cleared: [] });
+    expect(toggleProjectFiles(open, "ws-app", 2).left).toEqual({ session: null, tree: null, expanded: false, views: false, opened: [], cleared: [], opener: "content" });
     expect(toggleProjectFiles(DESK_ROOM_CLOSED, "ws-app", 0), "개요's row lists it at the room's own left").toMatchObject({ thread: null, left: { tree: { project: "ws-app" } } });
     const settings = openSettings(DESK_ROOM_CLOSED, { id: "hide" });
     expect(toggleProjectFiles(settings, "ws-app", 0), "the bot settings have none").toBe(settings);
     const beside = toggleProjectFiles(openSession(replies, "p4"), "ws-app", 0);
-    expect(beside.left, "beside a session").toEqual({ session: { pane: "p4", terminal: true }, tree: { project: "ws-app" }, expanded: false, views: false, opened: ["p4"], cleared: [] });
+    expect(beside.left, "beside a session").toEqual({ session: { pane: "p4", terminal: true }, tree: { project: "ws-app" }, expanded: false, views: false, opened: ["p4"], cleared: [], opener: "content" });
     expect(toggleProjectFiles(beside, "ws-app", 0).left?.session, "closing it keeps the session").toEqual({ pane: "p4", terminal: true });
   });
 
@@ -397,17 +401,17 @@ describe("the room after a gone session runs again", () => {
       const reading = toggleExplorer(openSession(openThread(DESK_ROOM_CLOSED, 3), gone));
       const away = openThread(reading, 12);
       const followed = followMoved(away, [{ pane_id: gone, live_pane_id: live }]);
-      expect(openThread(followed, 3).left).toEqual({ session: { pane: live, terminal: false }, tree: { pane: live }, expanded: false, views: false, opened: [live], cleared: [] });
+      expect(openThread(followed, 3).left).toEqual({ session: { pane: live, terminal: false }, tree: { pane: live }, expanded: false, views: false, opened: [live], cleared: [], opener: "content" });
       expect(followMoved(followed, [{ pane_id: gone, live_pane_id: live }])).toBe(followed);
     }
   });
 
   it("moves the session at the left to the live pane", () => {
     const moved = [{ pane_id: "w1:p9", live_pane_id: "w1:p20" }];
-    const room: DeskRoomWindow = { ...DESK_ROOM_CLOSED, left: { session: { pane: "w1:p9", terminal: false }, tree: null, expanded: false, views: false, opened: [], cleared: [] }, answer: "w1:p9" };
-    expect(followMoved(room, moved)).toEqual({ ...room, left: { session: { pane: "w1:p20", terminal: false }, tree: null, expanded: false, views: false, opened: [], cleared: [] }, answer: null });
+    const room: DeskRoomWindow = { ...DESK_ROOM_CLOSED, left: { session: { pane: "w1:p9", terminal: false }, tree: null, expanded: false, views: false, opened: [], cleared: [], opener: "content" }, answer: "w1:p9" };
+    expect(followMoved(room, moved)).toEqual({ ...room, left: { session: { pane: "w1:p20", terminal: false }, tree: null, expanded: false, views: false, opened: [], cleared: [], opener: "content" }, answer: null });
     // Another pane, or no pair, leaves the very same room.
-    const other: DeskRoomWindow = { ...DESK_ROOM_CLOSED, left: { session: { pane: "w1:p3", terminal: false }, tree: null, expanded: false, views: false, opened: [], cleared: [] } };
+    const other: DeskRoomWindow = { ...DESK_ROOM_CLOSED, left: { session: { pane: "w1:p3", terminal: false }, tree: null, expanded: false, views: false, opened: [], cleared: [], opener: "content" } };
     expect(followMoved(other, moved)).toBe(other);
     expect(followMoved(room, [])).toBe(room);
   });
@@ -435,15 +439,36 @@ describe("deskFindPlace", () => {
 // thread's left holds its list in the column, opens and folds from the head's panel toggle, and remembers what it
 // opened and cleared, per thread.
 describe("a thread's left with its list", () => {
-  it("opens on the list from the panel toggle with nothing in it yet, and folds again; with no thread it does nothing", () => {
+  it("opens on the list from the panel toggle or ⌘E with nothing in it yet, and folds again; the room's own desk only on a tab", () => {
     const thread = openThread(DESK_ROOM_CLOSED, 12);
-    const open = toggleLeft(thread);
-    expect(open.left).toEqual({ session: null, tree: null, expanded: false, views: false, opened: [], cleared: [] });
-    // The list is always there to draw, with no tab and no tree.
+    const open = toggleLeft(thread, 0);
+    expect(open.left).toEqual({ session: null, tree: null, expanded: false, views: false, opened: [], cleared: [], opener: "operator" });
+    // Opened by the operator, the list stands with no tab and no tree.
     expect(deskShown(open, 0)).toBe(true);
     expect(deskShown(showDesk(DESK_ROOM_CLOSED), 0), "the room's own desk has no list").toBe(false);
-    expect(toggleLeft(open).left).toBeNull();
-    expect(toggleLeft(DESK_ROOM_CLOSED)).toBe(DESK_ROOM_CLOSED);
+    expect(toggleLeft(open, 0).left).toBeNull();
+    expect(toggleLeft(DESK_ROOM_CLOSED, 0), "the room's own desk with no tab opens nothing").toBe(DESK_ROOM_CLOSED);
+    expect(toggleLeft(DESK_ROOM_CLOSED, 2).left, "with a tab it shows the tabs").toMatchObject({ opener: "content" });
+  });
+
+  // Operator, thread #94, 2026-12-11: a thread's left opened for what it showed folds once its last tab closes and it
+  // shows nothing else; one the operator opened, or showing a session, a tree or 볼 것 all, stays.
+  it("folds a left opened for a tab once its last tab closes, and keeps one the operator opened or one that shows something else", () => {
+    const thread = openThread(DESK_ROOM_CLOSED, 12);
+    const forTab = showDesk(thread);
+    expect([deskShown(forTab, 1), deskShown(forTab, 0)], "a left opened for a tab shows nothing without one").toEqual([true, false]);
+    expect(closeLastTab(forTab).left).toBeNull();
+    const asked = showDesk(toggleLeft(thread, 0));
+    expect(closeLastTab(asked)).toBe(asked);
+    for (const chip of [revealInList(thread, "pulls"), revealInList(forTab, { mission: "mission-141" })]) expect(closeLastTab(chip)).toBe(chip);
+    for (const holds of [openSession(thread, "p4"), showViews(forTab), toggleProjectFiles(forTab, "ws-app", 0)]) expect(closeLastTab(holds)).toBe(holds);
+    // Its session or 볼 것 all giving way to the tab, the tab is what it shows, so the tab closing folds it.
+    expect(closeLastTab(showDesk(openSession(thread, "p4"))).left).toBeNull();
+    // A left waiting for its tab, toggled, is the operator's: it stands at once on its list.
+    expect(toggleLeft(forTab, 0).left).toMatchObject({ opener: "operator" });
+    // 파일 closing on a left that holds nothing else folds it, the operator's giving the column back to its list.
+    expect(toggleProjectFiles(toggleProjectFiles(thread, "ws-app", 0), "ws-app", 0).left).toBeNull();
+    expect(toggleProjectFiles(toggleProjectFiles(toggleLeft(thread, 0), "ws-app", 0), "ws-app", 0).left).toMatchObject({ tree: null, opener: "operator" });
   });
 
   it("shows 볼 것 all in the content in place of a session, and gives it back to a session or the desk", () => {
@@ -481,7 +506,7 @@ describe("a thread's left with its list", () => {
   });
 
   it("keeps the lines cleared with ×, each once, with the thread's left, and forgets them when the window leaves the room", () => {
-    const open = toggleLeft(openThread(DESK_ROOM_CLOSED, 12));
+    const open = toggleLeft(openThread(DESK_ROOM_CLOSED, 12), 0);
     const cleared = clearFromList(clearFromList(open, "session:p4"), "view:seen:v1");
     expect(cleared.left?.cleared).toEqual(["session:p4", "view:seen:v1"]);
     expect(clearFromList(cleared, "session:p4")).toBe(cleared);

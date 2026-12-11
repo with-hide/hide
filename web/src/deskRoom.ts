@@ -22,13 +22,18 @@ export type DeskTree = { project: string } | { pane: string };
  * a file tree, or in a thread with no tree the thread's list (`ThreadList`); and whether it covers the room whole (`⤢`,
  * B40). `opened` holds the sessions opened at this left, newest last, so a mission's worker opened from its node's
  * summary stays under its mission in the list (mission-141 decision D-B); `cleared` the lines the operator took off the
- * list with `×`, an ended session's and a View's (`listKey`), which this left forgets with it (decision D-C). The room's own desk, which has no list, with
- * no tab and no tree has nothing to draw (`deskShown`).
+ * list with `×`, an ended session's and a View's (`listKey`), which this left forgets with it (decision D-C). `opener`
+ * is what opened it (operator, thread #94, 2026-12-11): the operator, from a thread's head (its panel toggle, ⌘E, a
+ * mission or PR chip), so it stands on the list with nothing else in it, or something opened on it (a tab, a session, a
+ * tree), so it folds once it has nothing left to show (`deskShown`, `closeLastTab`).
  */
-export type DeskLeft = { session: DeskLeftSession | null; tree: DeskTree | null; expanded: boolean; views: boolean; opened: readonly string[]; cleared: readonly string[] };
+export type DeskLeft = { session: DeskLeftSession | null; tree: DeskTree | null; expanded: boolean; views: boolean; opened: readonly string[]; cleared: readonly string[]; opener: LeftOpener };
 
-/** A thread's left as it first opens: its list beside the desk, nothing opened from it yet. */
-export const LEFT_OPENED: DeskLeft = { session: null, tree: null, expanded: false, views: false, opened: [], cleared: [] };
+/** Who opened the left: the operator asking for the left itself, or something opened on it. */
+export type LeftOpener = "operator" | "content";
+
+/** A left as something opened on it opens it: nothing in it yet, nothing opened from it yet. */
+export const LEFT_OPENED: DeskLeft = { session: null, tree: null, expanded: false, views: false, opened: [], cleared: [], opener: "content" };
 
 /** The sessions a left remembers opening; past it the one opened longest ago is let go. */
 const OPENED_PANES = 16;
@@ -160,12 +165,27 @@ export function openBot(room: DeskRoomWindow, bot: string, side?: DeskBotSide): 
 }
 
 /**
- * Whether the left is drawn: not folded, and in a thread, whose list it always holds, or holding a session, a tree or a
- * tab (B6).
+ * Whether `left` has something to show with `tabs` on its desk (B6, B18; operator, thread #94, 2026-12-11): a session,
+ * a tree, 볼 것 all or a tab, or anything at all when the operator opened it, which then stands on the thread's list.
+ */
+function leftHolds(left: DeskLeft, tabs: number): boolean {
+  return left.opener === "operator" || left.session !== null || left.tree !== null || left.views || tabs > 0;
+}
+
+/**
+ * Whether the left is drawn: not folded, and holding something (`leftHolds`). A left opened for a tab the core has not
+ * put on the desk yet is drawn once the tab comes.
  */
 export function deskShown(room: DeskRoomWindow, tabs: number): boolean {
-  const left = room.left;
-  return left !== null && (room.thread !== null || left.session !== null || left.tree !== null || tabs > 0);
+  return room.left !== null && leftHolds(room.left, tabs);
+}
+
+/**
+ * The last tab of the desk in front closed (B6, B18), as the core's desk of the room's thread says: a left opened for
+ * what it showed and showing nothing else now folds, as its `✕` folds it; one the operator opened stays on its list.
+ */
+export function closeLastTab(room: DeskRoomWindow): DeskRoomWindow {
+  return room.left !== null && !leftHolds(room.left, 0) ? hideDesk(room) : room;
 }
 
 /** `pane` remembered as opened at `left`, the newest, once. */
@@ -324,22 +344,24 @@ export function showViews(room: DeskRoomWindow): DeskRoomWindow {
 }
 
 /**
- * The thread head's panel toggle (operator decision 2026-12-09, thread #66): the left opens on the thread's list, or
- * folds. Only a thread has a list, so with none at the right it does nothing.
+ * ⌘E, or a thread head's panel toggle (operator decisions 2026-11-27 and 2026-12-09, thread #66; operator, thread #94,
+ * 2026-12-11): the left drawn folds; else the operator opens it, a thread's standing on its list beside the desk's tabs
+ * whether it holds any or not. The room's own desk has no list, so it opens only on the tabs it holds, and with none
+ * nothing opens.
  */
-export function toggleLeft(room: DeskRoomWindow): DeskRoomWindow {
-  if (room.thread === null) return room;
-  return room.left === null ? { ...room, left: LEFT_OPENED } : hideDesk(room);
+export function toggleLeft(room: DeskRoomWindow, tabs: number): DeskRoomWindow {
+  if (deskShown(room, tabs)) return hideDesk(room);
+  if (room.thread === null) return tabs > 0 ? showDesk(room) : room;
+  return { ...room, left: { ...(room.left ?? LEFT_OPENED), opener: "operator" } };
 }
 
 /**
- * A head chip pressed (the mission chip, the PR chip): the left opens, or stays, with the list in its column in place
- * of a tree, scrolled to `item` (`reveal`).
+ * A head chip pressed (the mission chip, the PR chip): the operator opens the left, or keeps it, with the list in its
+ * column in place of a tree, scrolled to `item` (`reveal`).
  */
 export function revealInList(room: DeskRoomWindow, item: ListReveal): DeskRoomWindow {
   if (room.thread === null) return room;
-  const left = room.left ?? LEFT_OPENED;
-  return { ...room, left: left.tree === null ? left : { ...left, tree: null }, reveal: item };
+  return { ...room, left: { ...(room.left ?? LEFT_OPENED), tree: null, opener: "operator" }, reveal: item };
 }
 
 /**
@@ -400,16 +422,16 @@ export function toggleExplorer(room: DeskRoomWindow): DeskRoomWindow {
 /**
  * A project's `파일` on a thread's head (Doop 12-04 ⑨, 3) or on its row of 개요's `프로젝트` (drawing ⑪ ②): the tree
  * column of `project`'s folder at the left's edge, or that column closed when it already lists that project, a left
- * then holding no session and no tab folding; another tree switches to this one. With the bot settings or an
- * automation at the right it does nothing.
+ * then holding nothing else folding (`leftHolds`), and a thread's the operator opened giving the column back to its
+ * list; another tree switches to this one. With the bot settings or an automation at the right it does nothing.
  */
 export function toggleProjectFiles(room: DeskRoomWindow, project: string, tabs: number): DeskRoomWindow {
   if (room.settings !== null || room.automation !== null) return room;
   const left = room.left ?? LEFT_OPENED;
   const open = left.tree !== null && "project" in left.tree && left.tree.project === project;
   if (!open) return { ...room, left: { ...left, tree: { project } } };
-  // A thread's left keeps its list in the column the tree gave back.
-  return room.thread === null && left.session === null && tabs === 0 ? hideDesk(room) : { ...room, left: { ...left, tree: null } };
+  const closed = { ...left, tree: null };
+  return leftHolds(closed, tabs) ? { ...room, left: closed } : hideDesk(room);
 }
 
 /** `left` with its session and its tree following the pane a gone session runs in now; the same value when none moved. */
