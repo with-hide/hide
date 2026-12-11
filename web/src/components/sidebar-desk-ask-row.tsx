@@ -3,7 +3,9 @@
 // row's three lines (mission-132 ②): its bot's face with the Needs You mark, the
 // thread's first post cut to one line and how long it has waited, what it asks,
 // and the bot's name where a session's project stands. A waiting card says what it
-// asks leave for; a reply Hide AI read as a question says that question.
+// asks leave for; a reply Hide AI read as a question says that question. A thread
+// that started a mission wears its chip after the title, on this line and its own
+// row alike (mission-147), the mission's sessions having no row of their own.
 // The core names the threads (`agent_scope.desk_asks`) and holds the words
 // (`desk_threads.asks`, and `desk_threads.resting` for the lines read); a
 // press opens the thread's replies tab from any screen. A thread whose finished
@@ -31,6 +33,7 @@ import { threadRowMenu, useThreadRowMenu, type ThreadRowAction } from "./desk/th
 import { previewText, threadRow, threadToLook, threadWorkWords } from "../deskThreads";
 import type { DeskBot, DeskOutput, DeskThreadMade, LookAt } from "../snapshot";
 import { LookChip } from "./linked-view";
+import { ThreadMissionChips } from "./mission-chip";
 import { SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
 import { ThreadMark } from "./desk/thread-mark";
@@ -116,6 +119,7 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
         </>}
         head={<>
           <span aria-hidden="true" className={cn("pointer-events-none min-w-0 flex-1 truncate text-foreground", task && "text-caption font-medium")}>{ask.title}</span>
+          <ThreadMissionChips ids={full?.row_missions} onOpen={(id) => actions.openMission(id)} />
           {task && row ? (
             <RowTimeSlot since={ask.since_unix_ms} label={label} title={ask.title} items={items} onSelect={select}
               elapsed={{ "data-desk-ask-elapsed": "true" }} menu={{ "data-desk-ask-menu": String(ask.thread) }} more={{ "data-desk-ask-more": String(ask.thread) }} />
@@ -166,8 +170,11 @@ function useThreadLook(made: DeskThreadMade | undefined): { look: LookAt; output
  * it last moved, the reply's one line (Hide AI's summary of it, else its first line) while it is to read, none at work,
  * whose hover says what it does now (`threadWorkWords`), and the 볼 것 chip of a View it opened that the operator has not
  * looked at, which opens that View at once on the thread's desk; no line names the bot, whose face says it (operator
- * 2026-12-06). A press opens its replies in its bot's room, never a session's pane, which reads a reply and takes a line
- * to read away; a right-click opens the thread's one menu, whose `읽음으로 표시` is its 무시하기.
+ * 2026-12-06). It stands for every mission it started too, whose sessions have no row of their own (operator decision
+ * 2026-12-11, mission-147): one chip each after the title (`row_missions`, the sidebar Conductor row's chip), open or closed
+ * and not read, a press on which opens the mission's map. A press on the row opens its replies in its bot's room, never a
+ * session's pane, which reads a reply and takes a line to read away; a right-click opens the thread's one menu, whose
+ * `읽음으로 표시` is its 무시하기.
  */
 export function SidebarDeskThreadRow({ line, work = false, inset, actions, className, motionKey, task = false, number = null, ...data }: { line: DeskThreadLine; /** It stands in 작업 중. */ work?: boolean; inset: string; actions: Actions; className?: string; motionKey?: string; task?: boolean; /** The digit an ⌥ hold shows on it (`numbering.ts`). */ number?: Digit | null } & Record<`data-${string}`, string>) {
   const { t } = useInterfaceTranslation();
@@ -208,6 +215,7 @@ export function SidebarDeskThreadRow({ line, work = false, inset, actions, class
         </>}
         head={<>
           <span aria-hidden="true" className={cn("pointer-events-none min-w-0 flex-1 truncate text-foreground", task && "text-caption font-medium")}>{title}</span>
+          <ThreadMissionChips ids={row.row_missions} onOpen={(id) => actions.openMission(id)} />
           {task ? (
             <RowTimeSlot since={line.since_unix_ms} label={label} title={row.title} items={items} onSelect={select}
               elapsed={{ [`data-${of}-elapsed`]: "true" }} menu={{ [`data-${of}-menu`]: String(line.thread) }} more={{ [`data-${of}-more`]: String(line.thread) }} />

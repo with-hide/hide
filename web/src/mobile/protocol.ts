@@ -734,6 +734,8 @@ export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last
   line: { kind: "text"; text: string } | { kind: "handed"; name: string; line: string } | null;
   /** What the sessions it started made (`DeskThreadMade`, mission-135), absent while they made nothing and from a computer before it. */
   made?: PhoneThreadMade;
+  /** The missions its row stands for, each worn as its chip (`DeskThreadRow.row_missions`, mission-147); absent while none and from a computer before it. */
+  missions?: string[];
 };
 
 /**

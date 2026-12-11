@@ -4,7 +4,8 @@
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 A mission started from a Hide Bot thread asks and ends in that thread (with-hide/hide#3802, the approved drawing of 2026-12-09 ① ②); the thread's head keeps the mission chip [hide-bot.md](hide-bot.md) describes.
-The thread's bot hands the mission off and never answers it, and its instructions (`hide-desk/src/instructions.md`) have it tell the operator that the mission's questions and its end come to this thread's card, never that the Conductor asks them elsewhere: only the Conductor session's own prompts stand on its own row ([bots-and-notices.md](hide-bot/bots-and-notices.md)).
+The thread's bot hands the mission off and never answers it, and its instructions (`hide-desk/src/instructions.md`) have it tell the operator that the mission's questions and its end come to this thread's card, never that the Conductor asks them elsewhere.
+The mission has no row of its own on the operator's lists while Hide Bot is on: the thread's row stands for it and wears its chip, the Conductor's own prompts call as the thread's 내 차례 line, and the thread stays in 작업 중 until the mission closes and is a line to read then (operator decision 2026-12-11, mission-147, [bots-and-notices.md](hide-bot/bots-and-notices.md#the-sidebars-bots-and-내-차례)).
 
 ## The thread keeps its missions
 
@@ -41,7 +42,7 @@ Check: `web/src/components/desk/thread-mission.test.tsx`, `leaves the completion
 
 ## 내 차례
 
-Rule: while Hide Bot calls, the missions a thread records that ask the operator call once, as that thread's line (`DeskThreadAskKind::Mission` naming the one that asked first: `M140 · <its decision>`, or `M140 · 미션이 묻는 것` for anything else), counted once, and none of their own lines (`mission_asks`) stands beside it; its Conductor's row stays where it is and calls for none of it (operator decision 2026-12-09).
+Rule: while Hide Bot calls, the missions a thread records that ask the operator call once, as that thread's line (`DeskThreadAskKind::Mission` naming the one that asked first: `M140 · <its decision>`, or `M140 · 미션이 묻는 것` for anything else), counted once, and none of their own lines (`mission_asks`) stands beside it (operator decision 2026-12-09); its Conductor has no row of its own to call from, and what it asks of its own calls as the thread's line too, `<session> · <what it asks>` (operator decision 2026-12-11, mission-147).
 Both read the missions on the thread's line (`DeskThreadAsk::missions`), which no row cap drops, so a thread past the rows calls the same.
 The notice list keeps the mission as `thread_mission_ask`, counted nowhere, so the Missions list, the mission's mark and the phone's 미션 tab still stand it in 내 차례 to be answered there; the phone's thread line opens the mission's page.
 Off, Hide Bot calls no one, and the mission's own line stands again; a mission the operator put away calls from neither until a newer ask.

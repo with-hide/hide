@@ -31,13 +31,14 @@ import { BotFace } from "./BotFace";
 import { BotBoxComposer, useBotBar } from "./BotBox";
 import { deskRowOf } from "./botDesk";
 import { botTilesOf, computerChip, type BotFaceOf, type BotTileOf, type GatheredHost } from "./gather";
-import { DeviceTag } from "./parts";
+import { DeviceTag, MissionRowChip } from "./parts";
+import { missionListed } from "../notices";
 import { boxKey, readOlderRows, refreshRoomRows, sendBot } from "./botThreads";
 import { botLink } from "./hosts";
 import { ConnectionLine } from "./OfflineText";
 import { PageHead } from "./layout";
 import type { Presence } from "./presence";
-import type { PhoneBot, PhoneBotAsk, PhoneThreadRow } from "./protocol";
+import type { PhoneBot, PhoneBotAsk, PhoneMission, PhoneThreadRow } from "./protocol";
 import type { SessionPull } from "../snapshot";
 import { closeBot, openBot, openThread, setBotDraft, usePhone } from "./store";
 
@@ -254,15 +255,28 @@ export function BotAskRow({ ask, bot, rest = false, computer, onOpen }: { ask: P
   );
 }
 
+/** The missions a thread's row stands for that the open computer sent, each with whether it waits on the operator. */
+function useRowMissions(ids: readonly string[] | undefined): { mission: PhoneMission; turn: boolean }[] {
+  const missions = usePhone((s) => s.missions);
+  const notices = usePhone((s) => s.notices);
+  return useMemo(() => (ids ?? []).flatMap((id) => {
+    const mission = missions?.find((one) => one.id === id);
+    return mission ? [{ mission, turn: notices ? missionListed(notices, id) : false }] : [];
+  }), [ids, missions, notices]);
+}
+
 /**
  * A Hide Bot thread's own row, as the desktop's `SidebarDeskThreadRow` draws it: in 읽을 것 its finished reply to read, one
  * line per thread (mission-132 bot-reads), or in 작업 중 the thread at work (`work`), for itself and the sessions it started,
  * which have no row of their own (operator decision 2026-12-11). The thread's own mark (`ThreadMark`) beside its bot's
  * face, `#N` and its first post with the time its reply came or it last moved, and the reply's one line while it is to
- * read; a press opens the thread, which reads a reply and takes a line to read away. `computer` is the gathered view's.
+ * read; a press opens the thread, which reads a reply and takes a line to read away. It wears the chip of each mission it
+ * stands for (`missions`, mission-147), whose sessions have no row of their own, as the desktop's row does; the thread's head
+ * draws the chips that open them. `computer` is the gathered view's.
  */
 export function BotReadRow({ row, bot, work = false, computer, onOpen }: { row: PhoneThreadRow; bot: BotFaceOf; work?: boolean; computer?: string; onOpen: () => void }) {
   const { t } = useInterfaceTranslation();
+  const missions = useRowMissions(row.missions);
   const since = useElapsed(work ? row.last_at_unix_ms : row.last_reply_at_unix_ms ?? row.last_at_unix_ms);
   const reply = work ? null : threadLine(row, t);
   const title = `#${row.number} ${row.title}`;
@@ -275,6 +289,7 @@ export function BotReadRow({ row, bot, work = false, computer, onOpen }: { row: 
           mark={<><ThreadMark row={row} /><BotFace bot={bot} size="mark" /></>}
           head={<>
             <span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{title}</span>
+            {missions.map(({ mission, turn }) => <MissionRowChip key={mission.id} mission={mission} turn={turn} />)}
             {since ? <span className="shrink-0 font-mono text-body text-muted-foreground">{since}</span> : null}
           </>}
           detail={reply ? <span className="min-w-0 truncate text-foreground" data-phone-bot-read-line="true">{reply}</span> : null}

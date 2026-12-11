@@ -166,6 +166,11 @@ export type AgentRow = {
   unlisted?: boolean;
   /** The Hide Bot thread that handed this mission's Conductor off, from the core's record of the handoff: the row wears that bot's face and opens the thread. */
   bot_conductor?: BotConductor;
+  /**
+   * The Hide Bot thread whose mission this session works in, its Conductor or a session under it (mission-147): the thread's row
+   * stands for it on every list, so the core leaves it `unlisted`; absent for every other row.
+   */
+  bot_mission?: number;
   resolved?: { at_unix_ms: number; source: "operator" | "automatic" } | null;
   /** Resolved within the last 24 hours, so Sessions still lists it. */
   resolved_recent?: boolean;
@@ -4198,6 +4203,11 @@ export type DeskThreadRow = {
   missions?: string[];
   /** The operator's last answer to each of those missions, kept by the thread once the mission delivered and forgot it; absent while none. */
   mission_answers?: { mission: string; text: string; at_unix_ms: number }[];
+  /**
+   * The missions its row stands for on every list, each worn as its chip (mission-147): those still open, the ones that ask
+   * first, then those that closed since a window last showed the thread; absent while none and from an older core.
+   */
+  row_missions?: string[];
   /**
    * What its missions and the sessions it started do now while any works or waits on the operator (`DeskThreadChildWork`,
    * operator decision 2026-12-10): the lines under its reply bar, whatever its bot does; absent while none does and from

@@ -388,6 +388,31 @@ it("stands each thread at work as its own row ahead of 작업 중's agent rows, 
   }
 });
 
+// mission-147 (operator decision 2026-12-11): a thread that started a mission stands for it, whose sessions have no row of
+// their own; its row wears the chip of each mission the core says it stands for, `!` while the mission waits on the
+// operator, as a Conductor's row wore it, and a tap opens the thread, whose head opens the mission.
+it("wears the chip of each mission a thread at work stands for, marked while the mission waits on the operator", async () => {
+  const { q, serve, click, calls, unmount } = await connect();
+  try {
+    const asking: PhoneMission = { ...MADE_MISSION, id: "m8", title: "Ship 1.4", decision: "Which?" };
+    await serve({ type: "missions", items: [MADE_MISSION, asking], failed: false });
+    await serve({ ...BOTS, asks: [], rows: [row(12, { state: "working", mark: "waiting", line: null, missions: ["m8", "m7", "m-gone"] })] } as ServerFrame);
+    const at = notice("bot_thread_working", { kind: "bot", device: "local", bot: "deploy", thread: 12 }, "working");
+    const called = notice("thread_mission_ask", { kind: "mission", device: "local", id: "m8" }, "needs_you");
+    await serve({ type: "notices", items: [at, called], omitted: 0, needs_you: 0 });
+    await click('[data-phone-tab="agents"]');
+    const chips = [...q('[data-phone-bot-work="12"]')!.querySelectorAll<HTMLElement>("[data-phone-row-mission]")];
+    // A mission the phone was not sent draws nothing, as a Conductor row's does not.
+    expect(chips.map((chip) => chip.getAttribute("data-phone-row-mission"))).toEqual(["m8", "m7"]);
+    expect(chips[0]!.textContent).toContain("!");
+    expect(chips[1]!.textContent).not.toContain("!");
+    await click('[data-phone-bot-work="12"] button');
+    expect(calls().at(-1)).toMatchObject({ type: "bot_thread", call: { read: { thread: 12 } } });
+  } finally {
+    await unmount();
+  }
+});
+
 it("draws three tabs, and the bots as one row of tiles above the 에이전트 tab's list, with no 자동화 line; no section without bots", async () => {
   const { q, all, serve, click, unmount } = await connect();
   try {

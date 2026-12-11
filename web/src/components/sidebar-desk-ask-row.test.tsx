@@ -6,7 +6,8 @@ import { createActions } from "../actions";
 import { SCENE_BOTS } from "../gallery/botFixtures";
 import { clientI18n } from "../i18n/translator";
 import type { DeskAsk, DeskThreadLine } from "../ownAsks";
-import type { DeskJobsSection, DeskSection, DeskThreadRow, DeskThreadsSection } from "../snapshot";
+import type { DeskJobsSection, DeskSection, DeskThreadRow, DeskThreadsSection, Mission, SnapshotRest } from "../snapshot";
+import { missionsAsking } from "../../test/notices";
 import { useShellStore } from "../store";
 import { SidebarDeskAskRow, SidebarDeskThreadRow } from "./sidebar-desk-ask-row";
 import { TooltipProvider } from "./ui/tooltip";
@@ -182,4 +183,42 @@ it("opens the View at once on the thread's desk from its chip, and the thread's 
   opened.mockClear();
   await act(async () => document.querySelector<HTMLElement>("[data-desk-read-open='7']")!.click());
   expect(opened).toHaveBeenCalledWith(7, undefined, { reply: true });
+});
+
+// mission-147 (operator decision 2026-12-11): a mission a thread started has no row of its own; the thread's row stands for
+// it, wearing the sidebar Conductor row's one-line chip for each mission the core says it stands for (`row_missions`), with
+// the warning edge and `!` while the mission waits on the operator. The chip opens the mission's map; the row its thread.
+function mission(id: string, extra: Partial<Mission> = {}): Mission {
+  return { id, title: `Mission ${id}`, workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: { device_id: "mac", agent: "claude", session_id: "s-1" }, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
+}
+// Mission 1 asks the operator a decision.
+const deciding = { decision: "Which?", question: { key: 1, why: null, recommend: null, node: null, asked_at_unix_ms: 1 } };
+const missionsRest = (asking: string[]) => ({ missions: { items: [mission("mission-1", deciding), mission("mission-2")] }, navigator: { notices: missionsAsking(asking) } }) as unknown as SnapshotRest;
+const chips = () => [...document.querySelectorAll<HTMLElement>("[data-mission-chip]")].map((chip) => `${chip.dataset.missionChip}${chip.dataset.missionChipTurn ? " !" : ""}`);
+
+it("wears a chip for each mission it stands for, edged while one waits on the operator, opening the map from the chip and the thread from the row", async () => {
+  const actions = createActions(() => true);
+  const opened = vi.spyOn(actions, "openDeskThread").mockImplementation(() => undefined);
+  const map = vi.spyOn(actions, "openMission").mockImplementation(() => undefined);
+  const working: DeskThreadRow = { ...threadRowOf(false), state: "working", mark: "waiting", row_missions: ["mission-1", "mission-2", "mission-gone"] };
+  await act(async () => {
+    useShellStore.setState({ desk: { bots: SCENE_BOTS, settings: { enabled: true } } as DeskSection, deskJobs: jobsWith([]), rest: missionsRest(["mission-1"]) });
+    root.render(<TooltipProvider><ul><SidebarDeskThreadRow line={{ thread: 7, row: working, since_unix_ms: Date.now(), device_id: "local" }} work inset="0" actions={actions} /></ul></TooltipProvider>);
+  });
+  // A mission the window does not hold is no chip, as a Conductor row's is not.
+  expect(chips()).toEqual(["mission-1 !", "mission-2"]);
+  expect(document.querySelector("[data-mission-chip='mission-1']")?.closest("[data-session-row-head]")).not.toBeNull();
+  await act(async () => document.querySelector<HTMLElement>("[data-mission-chip='mission-2']")!.click());
+  expect(map).toHaveBeenCalledWith("mission-2");
+  expect(opened).not.toHaveBeenCalled();
+  await act(async () => document.querySelector<HTMLElement>("[data-desk-work-open='7']")!.click());
+  expect(opened).toHaveBeenCalledWith(7, undefined, { reply: true });
+});
+
+it("wears the chips on the thread's 내 차례 line too, and none on a thread that stands for no mission", async () => {
+  await act(async () => useShellStore.setState({ rest: missionsRest([]) }));
+  await renderLine(ask("b2"), threadsWith({ ...threadRowOf(true), row_missions: ["mission-1"] }), {}, () => true);
+  expect(chips()).toEqual(["mission-1"]);
+  await renderLine(ask("b2"), threadsWith(threadRowOf(true)), {}, () => true);
+  expect(chips()).toEqual([]);
 });
