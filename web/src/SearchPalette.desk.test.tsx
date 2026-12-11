@@ -108,7 +108,7 @@ describe("⌘K on Desk", () => {
   };
 
   it("opens with recent visits, bot chips and commands in one list", async () => {
-    observePaletteVisit(rest, { kind: "desk" }, { left: { session: { pane: "p1", terminal: false }, tree: null, expanded: false, views: false, opened: [], cleared: [] }, thread: null });
+    observePaletteVisit(rest, { kind: "desk" }, { left: { session: { pane: "p1", terminal: false }, tree: null, expanded: false, views: false, opened: [], cleared: [], opener: "content" }, thread: null });
     await open("");
     expect(groups()).toEqual(["recent", "bots", "commands"]);
     expect(document.querySelector('[data-palette-row="agent:p1"]')).not.toBeNull();
