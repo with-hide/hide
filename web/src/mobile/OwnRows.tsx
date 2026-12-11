@@ -17,7 +17,7 @@ export function OwnRows({ own, computer }: { own: KindRows; computer?: string })
     case "desk_rests":
       return (
         <ul data-phone-bot-asks={own.kind === "desk_asks" ? own.rows.length : undefined} data-phone-bot-rests={own.kind === "desk_rests" ? own.rows.length : undefined}>
-          {own.rows.map(({ ask, bot, missions }) => <BotAskRow key={ask.id} ask={ask} bot={bot} missions={missions} rest={own.kind === "desk_rests"} computer={computer} onOpen={() => (ask.ask.kind === "mission" ? openMission(ask.ask.mission) : openFoldedSession(ask.pane_id) || openThread(bot.id, ask.thread))} />)}
+          {own.rows.map(({ ask, bot, missions }) => <BotAskRow key={ask.id} ask={ask} bot={bot} missions={missions} rest={own.kind === "desk_rests"} computer={computer} onOpen={() => (ask.ask.kind === "mission" ? openMission(ask.ask.mission) : openFoldedSession(ask.pane_id, ask.ask.kind === "session" ? ask.ask.name : "") || openThread(bot.id, ask.thread))} />)}
         </ul>
       );
     case "desk_reads":

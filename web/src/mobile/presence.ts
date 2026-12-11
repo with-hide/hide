@@ -15,6 +15,8 @@ export type Presence = {
   revoked?: boolean;
   /** Its last list's groups for the gathered view (`gather.ts`); absent until a list arrived and once the socket closed. */
   gathered?: AgentGroup[];
+  /** Its own device id, as its last list's devices name it (`local`): where a session it sends no row of opens by its address (mission-147). */
+  local?: string;
   /** The agents its last list left out to fit one relay message, which the gathered view says it does not show. */
   omitted?: number;
   /**
@@ -52,7 +54,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
     let protocolMismatch: number | undefined;
     let revoked = false;
     // The list, the automations and the missions arrive in separate frames; each keeps the others' last value.
-    let listed: Pick<Presence, "working" | "gathered" | "omitted"> = {};
+    let listed: Pick<Presence, "working" | "gathered" | "omitted" | "local"> = {};
     let frames: OwnFrames = { missions: null, automations: null, bots: null };
     let bots: BotTileOf[] | undefined;
     let notices: PhoneNotices | undefined;
@@ -71,6 +73,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
             working: frame.groups.find((g) => g.group === "working")?.count ?? 0,
             gathered: gatheredOf(frame.groups),
             omitted: frame.omitted ?? 0,
+            ...(frame.devices.find((one) => one.local) ? { local: frame.devices.find((one) => one.local)!.device_id } : {}),
           };
           tell();
         }

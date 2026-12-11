@@ -439,6 +439,34 @@ it("wears the chips on a thread's 내 차례 line and opens the mission's sessio
   }
 });
 
+// mission-147, review round 3 S1: a mission's session that asks past the room the frame gives those sessions is not sent, yet
+// its thread's line opens it by its address on the computer the line came from, and it takes a reply; it is gone only when the
+// computer says so, as one that ended is.
+it("opens an asking mission session the frame left out from its line, takes a reply, and shows it gone only when the computer says", async () => {
+  const { q, serve, click, store, unmount } = await connect();
+  try {
+    const here = { device_id: "mac-1", label: null, local: true as const, connected: true, needs_you: 0, working: 0 };
+    await serve({ type: "agents", groups: [], devices: [here], interface_language: "en", color_theme: null } as ServerFrame);
+    const ask: PhoneBotAsk = { ...ASK, ask: { kind: "session", name: "conductor", line: "Allow git push?" }, pane_id: "w1:p2" };
+    await serve({ ...BOTS, asks: [ask], rows: [row(12)] } as ServerFrame);
+    await serve({ type: "notices", items: [notice("bot_thread_asks", { kind: "bot", device: "local", bot: "deploy", thread: 12 }, "needs_you")], omitted: 0, needs_you: 1 });
+    await click('[data-phone-tab="agents"]');
+    await click(`[data-phone-bot-ask="${ask.id}"] > button`);
+    expect(store.usePhone.getState().detail).toMatchObject({ key: { device_id: "mac-1", pane_id: "w1:p2" }, offList: "conductor" });
+    const key = { device_id: "mac-1", pane_id: "w1:p2" };
+    await serve({ type: "rows", ...key, state: "ok", text: "Allow git push? (y/n)", lines: 1, more: false } as ServerFrame);
+    expect((q("[data-phone-reply]") as HTMLInputElement).disabled).toBe(false);
+    // Another list without it does not end it.
+    await serve({ type: "agents", groups: [], devices: [here], interface_language: "en", color_theme: null } as ServerFrame);
+    expect((q("[data-phone-reply]") as HTMLInputElement).disabled).toBe(false);
+    // The computer says it ended: gone.
+    await serve({ type: "rows", ...key, state: "gone" } as ServerFrame);
+    expect((q("[data-phone-reply]") as HTMLInputElement).disabled).toBe(true);
+  } finally {
+    await unmount();
+  }
+});
+
 it("draws three tabs, and the bots as one row of tiles above the 에이전트 tab's list, with no 자동화 line; no section without bots", async () => {
   const { q, all, serve, click, unmount } = await connect();
   try {

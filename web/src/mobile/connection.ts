@@ -506,7 +506,11 @@ function openPending(): void {
 export function openNoticed(key: AgentKey): void {
   const own = ownTarget(key);
   if (!own) {
-    openDetail(key, agentOf(usePhone.getState().groups, key, usePhone.getState().folded)?.mark === "look" ? "looks" : "conversation");
+    // A session no frame holds (a thread's mission session past the frame's room, mission-147) opens by its address; the
+    // computer says whether it is gone.
+    const state = usePhone.getState();
+    const listed = agentOf(state.groups, key, state.folded);
+    openDetail(key, listed?.mark === "look" ? "looks" : "conversation", listed || !state.groups ? undefined : "");
     return;
   }
   if (usePhone.getState().detail) closeDetail();
@@ -529,15 +533,18 @@ function reopenDetail(): void {
  * Opens the session of a mission a Hide Bot thread started that a thread's line asks for (`pane_id` on the ask, mission-147),
  * where the phone answers it; false when the open computer sent no such session, which the caller opens the thread for.
  */
-export function openFoldedSession(pane: string | undefined): boolean {
+export function openFoldedSession(pane: string | undefined, name = ""): boolean {
   if (!pane) return false;
-  const found = foldedAgents(usePhone.getState().folded).find((agent) => agent.pane_id === pane);
-  if (!found) return false;
-  openDetail({ device_id: found.device_id, pane_id: found.pane_id });
+  const state = usePhone.getState();
+  const found = foldedAgents(state.folded).find((agent) => agent.pane_id === pane);
+  // Past the room the frame gives them, a session is not sent; it is still this computer's, opened by its address there.
+  const device = found?.device_id ?? state.devices.find((one) => one.local)?.device_id;
+  if (!device) return false;
+  openDetail({ device_id: device, pane_id: pane }, "conversation", name);
   return true;
 }
 
-export function openDetail(key: AgentKey, tab: DetailTab = "conversation"): void {
+export function openDetail(key: AgentKey, tab: DetailTab = "conversation", offList?: string): void {
   const state = usePhone.getState();
   if (!state.groups) {
     patch({ pendingOpen: key });
@@ -548,7 +555,7 @@ export function openDetail(key: AgentKey, tab: DetailTab = "conversation"): void
   if (!sameKey(state.detail?.key ?? null, key)) dropFilesOf(REPLY_BAR);
   // The detail is drawn over every page, a thread's 볼 것 among them, and owns the 볼 것 on screen (`lookOn`): a thread's list left up
   // under it, its read just dropped, is closed, so a View pressed in the detail is the agent's.
-  patch({ detail: { key, view, tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null, leftover: null }, threadLooks: null, inputError: null, pendingInput: null });
+  patch({ detail: { key, view, tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null, leftover: null, ...(offList === undefined ? {} : { offList }) }, threadLooks: null, inputError: null, pendingInput: null });
   // `thread`: this bundle draws the thread with the desktop's rows; a computer before it ignores the word and sends messages.
   send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view, thread: true, background_end: true, turn_end: true });
 }

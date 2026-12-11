@@ -26,7 +26,7 @@ import { ADD_DEVICE_LINK, automationLink, botLink, dropHostPush, hostLink, hostS
 import { FoldButton, GatheredRowItem } from "./ListRows";
 import { OtherRowMissions } from "./rowMissions";
 import { watchHost, type Presence } from "./presence";
-import { botAskTag, GROUP_TITLE, ownCount, type GroupId, type PhoneNotices } from "./protocol";
+import { botAskTag, GROUP_TITLE, keyTag, ownCount, type GroupId, type PhoneNotices } from "./protocol";
 import { SectionHead } from "./layout";
 import { patch, setListScope, useOwnRows, usePhone } from "./store";
 
@@ -189,7 +189,8 @@ export function usePresences(hosts: readonly ConnectableHost[], activeRoom: stri
 }
 
 /** One computer's own lines of one kind in one group, as its notice list stands them (`ownRowsOf`), with the computer they belong to. */
-type HostRows = { host: GatheredHost; here: boolean; own: KindRows; notices: PhoneNotices | null };
+/** `local`: the computer's own device id, by which a session it sends no row of opens there (mission-147). */
+type HostRows = { host: GatheredHost; here: boolean; own: KindRows; notices: PhoneNotices | null; local?: string };
 
 /**
  * 모든 기기: the groups of this computer and of every other one whose list arrived, each row with its computer's
@@ -219,7 +220,7 @@ export function GatheredList({ hosts, activeRoom, dim, presence }: { hosts: read
     ...listed.flatMap((host) => {
       const one = presence[host.room]!;
       const frames = one.frames ?? { missions: null, automations: null, bots: null };
-      return ownRowsOf(one.notices ?? null, frames).map((own) => ({ host, here: false, own, notices: one.notices ?? null }));
+      return ownRowsOf(one.notices ?? null, frames).map((own) => ({ host, here: false, own, notices: one.notices ?? null, ...(one.local ? { local: one.local } : {}) }));
     }),
   ];
   const ownLines = ownLinesOf(allRows.map(({ own }) => own));
@@ -285,12 +286,12 @@ export function GatheredList({ hosts, activeRoom, dim, presence }: { hosts: read
 
 /** One computer's own lines of one kind that stand together: this computer's open here, another's on that computer. */
 function OwnLineRun({ run, chip }: { run: HostRows; chip: Chip }) {
-  const { host, here, own, notices } = run;
-  return here ? <OwnRows own={own} computer={chip(host)} /> : <OtherOwnRows host={host} own={own} notices={notices} computer={chip(host)} />;
+  const { host, here, own, notices, local } = run;
+  return here ? <OwnRows own={own} computer={chip(host)} /> : <OtherOwnRows host={host} own={own} notices={notices} local={local} computer={chip(host)} />;
 }
 
 /** Another computer's own lines of one kind, each opening that computer where its own line would. */
-function OtherOwnRows({ host, own, notices, computer }: { host: GatheredHost; own: KindRows; notices: PhoneNotices | null; computer: string | undefined }) {
+function OtherOwnRows({ host, own, notices, local, computer }: { host: GatheredHost; own: KindRows; notices: PhoneNotices | null; local?: string; computer: string | undefined }) {
   const { t } = useInterfaceTranslation();
   if (own.rows.length === 0) return null;
   const key = (id: string | number) => `${host.room}|${id}`;
@@ -299,7 +300,7 @@ function OtherOwnRows({ host, own, notices, computer }: { host: GatheredHost; ow
     case "desk_rests":
       return (
         <ul data-phone-gathered-bot-asks={own.rows.length}>
-          {own.rows.map(({ ask, bot, missions }) => <BotAskRow key={key(ask.id)} ask={ask} bot={bot} missions={missions} room={host.room} onMission={(mission) => openAddress(missionLink(host, mission))} rest={own.kind === "desk_rests"} computer={computer} onOpen={() => openAddress(hostLink(host, botAskTag(ask.id)))} />)}
+          {own.rows.map(({ ask, bot, missions }) => <BotAskRow key={key(ask.id)} ask={ask} bot={bot} missions={missions} room={host.room} onMission={(mission) => openAddress(missionLink(host, mission))} rest={own.kind === "desk_rests"} computer={computer} onOpen={() => openAddress(hostLink(host, ask.pane_id && local ? keyTag({ device_id: local, pane_id: ask.pane_id }) : botAskTag(ask.id)))} />)}
         </ul>
       );
     case "desk_reads":

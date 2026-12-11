@@ -110,7 +110,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
     const asked = page?.page?.question ?? null;
     return asked && asked.pane_id && asked.ask.kind === "session" ? { ...asked, ask: { ...asked.ask, pane_id: asked.pane_id } } : asked;
   }, [page?.page?.question]);
-  const trayLines = useThreadTray({ question, folds: false, held: page?.page?.held_question ?? null, head: trayHead, items: desk?.items ?? NO_DESK_ITEMS, more: olderMore, earlier, work, onSessionAsk: openFoldedSession, onMission: openMission, onOpen: nothing, face: ROW_FACE });
+  const trayLines = useThreadTray({ question, folds: false, held: page?.page?.held_question ?? null, head: trayHead, items: desk?.items ?? NO_DESK_ITEMS, more: olderMore, earlier, work, onSessionAsk: (pane) => openFoldedSession(pane, question?.ask.kind === "session" ? question.ask.name : ""), onMission: openMission, onOpen: nothing, face: ROW_FACE });
   const views = useMemo(() => {
     const outputs = made?.outputs ?? [];
     return outputTrayViews(lookOutputs(outputs), (output) => {

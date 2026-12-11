@@ -170,6 +170,12 @@ export type Detail = {
   queue: InputQueue | null;
   /** The words the pane's terminal input holds, which the strip over the reply shows; null while it holds none or the computer sends none. */
   leftover: ThreadLeftover | null;
+  /**
+   * Opened by its address while no list frame holds it (a session of a mission a Hide Bot thread started, past the room the frame
+   * gives them, mission-147), with the name its line gave it, "" for none: such a session is gone only when the computer answers
+   * so (`rows` `gone`), never for being absent from a frame. Absent for a session the list holds.
+   */
+  offList?: string;
 };
 
 /**
