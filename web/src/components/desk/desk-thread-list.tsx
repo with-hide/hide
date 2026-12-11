@@ -71,10 +71,10 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
   /** A find's term while the find shows this post: lit in its words. */
   found?: string | null;
   /**
-   * Where the lines under its bar press to, which draw what its missions and sessions do now (`ThreadChildWork`); null
-   * where none is drawn (the phone, which the Mac sends no `child_work`).
+   * Where the lines under its bar press to for its thread, which draw what its missions and sessions do now
+   * (`ThreadChildWork`); null where none is drawn (the phone, which the Mac sends no `child_work`).
    */
-  child?: ChildWorkActions | null;
+  child?: ((thread: number) => ChildWorkActions) | null;
   /** Where the bar reads the thread's pull requests, drawn at its right end, and what a press opens; null draws none. */
   pulls?: RowPulls | null;
   onOpen: () => void;
@@ -140,7 +140,7 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
 function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, size, child, pulls, onOpen, onCancel, onFilter }: {
   row: DeskThreadRow;
   size: ListSize;
-  child: ChildWorkActions | null;
+  child: ((thread: number) => ChildWorkActions) | null;
   pulls: RowPulls | null;
   places: RowNames;
   jobs: Readonly<Record<string, DeskJob>>;
@@ -162,6 +162,9 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, size, child,
   const showReplyDetails = !waiting && !turn && row.replies > 0;
   const replyAt = showReplyDetails ? row.last_reply_at_unix_ms : undefined;
   const work = child && row.child_work ? row.child_work : null;
+  // Its lines' presses, which open what they open for this thread (`ChildWorkActions`), made once for it.
+  const working = work !== null;
+  const lines = useMemo(() => (child && working ? child(row.number) : null), [child, working, row.number]);
   // The face wears its agent's logo at its corner, whose overhang the bar's words start after (`BotFaceWithDot`).
   const agent = showReplyDetails || turn ? row.agent : null;
   const shownPulls = pulls?.of(row) ?? NO_PULLS;
@@ -170,7 +173,7 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, size, child,
   // 2026-12-10). The mark's own press pads it by `xxs`, which `-mx-xxs` takes back, so its dots stand as the time's do.
   const prMark = pulls && shownPulls.length > 0 ? (
     <span className="pointer-events-auto relative -mx-xxs flex shrink-0" data-desk-thread-pr={row.number}>
-      <AgentPrMark agent={null} pulls={shownPulls} side="bottom" size={size === "phone" ? "phone" : undefined} onOpen={pulls.onOpen} />
+      <AgentPrMark agent={null} pulls={shownPulls} side="bottom" size={size === "phone" ? "phone" : undefined} onOpen={(pull) => pulls.onOpen(pull, row.number)} />
     </span>
   ) : null;
   const prBeside = prMark ? <><span aria-hidden="true">·</span>{prMark}</> : null;
@@ -199,7 +202,7 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, size, child,
         {places.projects.length > 0 ? <RowProjects places={places} onFilter={onFilter} /> : null}
         <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 opacity-0 group-hover/bar:opacity-100" />
       </span>
-      {work && child ? <ThreadChildWork work={work} asking={row.asking_missions ?? NO_MISSIONS} faced={agent !== null} onThread={onOpen} actions={child} /> : null}
+      {work && lines ? <ThreadChildWork work={work} asking={row.asking_missions ?? NO_MISSIONS} faced={agent !== null} onThread={onOpen} actions={lines} /> : null}
     </div>
   );
 }
@@ -315,7 +318,7 @@ export type RoomFound = { thread: number; term: string; at: string };
 const ThreadListRow = memo(function ThreadListRow({ row, working, onOpen, onCancel, onFilter, onAction, ...view }: {
   row: DeskThreadRow;
   size: ListSize;
-  child: ChildWorkActions | null;
+  child: ((thread: number) => ChildWorkActions) | null;
   pulls: RowPulls | null;
   selected: boolean;
   jobs: Readonly<Record<string, DeskJob>>;
@@ -355,7 +358,7 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
   rows: readonly DeskThreadRow[];
   size?: ListSize;
   /** Where the lines under each bar press to (`ThreadChildWork`); null where none is drawn. */
-  child?: ChildWorkActions | null;
+  child?: ((thread: number) => ChildWorkActions) | null;
   /** Where each bar reads its thread's pull requests and what a press on them opens; null where none is drawn. */
   pulls?: RowPulls | null;
   more: boolean;

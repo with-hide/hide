@@ -21,7 +21,7 @@ import { Button } from "../ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { RowButton } from "../ui/row-button";
 
-/** Where the lines' presses go, as a press on the same thing inside the thread goes. */
+/** Where one thread's lines' presses go, as a press on the same thing inside that thread goes. */
 export type ChildWorkActions = {
   /** A session: its pane, with the keyboard in its box while it asks (`DeskStartLine`'s `onAnswer`, else `onOpen`). */
   onSession: (pane: string, answer: boolean) => void;
@@ -33,7 +33,8 @@ export type ChildWorkActions = {
 export type RowPulls = {
   /** The pull requests of a thread's sessions and their descendants, the core's (`made.pulls`, the phone's as it holds them). */
   of: (row: DeskThreadRow) => readonly SessionPull[];
-  onOpen: (pull: SessionPull) => void;
+  /** A press on one on `thread`'s bar, which opens it for that thread as its lines open what they name. */
+  onOpen: (pull: SessionPull, thread: number) => void;
 };
 
 /**

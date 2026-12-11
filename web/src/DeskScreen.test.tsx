@@ -1112,6 +1112,35 @@ describe("Hide Bot's room", () => {
     expect(useUiStore.getState().deskRoom.reveal, "the list took the chip's ask").toBeNull();
   });
 
+  // Operator, thread #94, 2026-12-11: with thread 1 open, a press on thread 2's PR mark or its sessions' line opened what
+  // it named beside thread 1. It brings thread 2 to the right, as a press on its bar does, and opens it at thread 2's left,
+  // thread 1 keeping the left it had.
+  it("brings another row's thread to the right on a press on its PR mark or its sessions' line, opening that at its left, the open thread keeping its own", async () => {
+    const pull = { url: "https://github.com/o/r/pull/7", number: 7, title: "Fix", state: "pending" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null, pane: "w1:p5" };
+    const listing = { ...rest, navigator: { ...rest.navigator, workspaces: rest.navigator!.workspaces.map((workspace) => ({ ...workspace, pull_requests: [{ url: pull.url, number: 7 }] })) } } as unknown as SnapshotRest;
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread());
+    const second: DeskThreadRow = { ...threadRowOf(thread(), rev), number: 2, made: { outputs: [], pulls: [pull] }, child_work: { sessions: [{ job: "job-p5", pane_id: "w1:p5", title: "fixer", agent_kind: "claude", mark: "going", started_at_unix_ms: 1 }] } };
+    await act(async () => useShellStore.setState({ rest: listing, deskThreads: { ...threadsOf(body, rev), rows: [threadRowOf(body!, rev), second] } }));
+    await settle();
+    await press(`${OPEN} [data-desk-thread-toggle]`);
+    const first = useUiStore.getState().deskRoom.left;
+    expect(first, "thread 1's left stands on its list").not.toBeNull();
+
+    await press("[data-desk-thread-pr='2'] button");
+    expect(useUiStore.getState().deskRoom.thread, "thread 2 at the right").toBe(2);
+    expect(sent("desk_view_open").at(-1)).toMatchObject({ kind: "card", card: { kind: "pull_request", number: 7 }, thread: 2 });
+
+    await press("[data-desk-thread-open='1']");
+    expect(useUiStore.getState().deskRoom.left, "thread 1's left as it left it").toEqual(first);
+    await press("[data-desk-thread-child-session='w1:p5']");
+    expect(useUiStore.getState().deskRoom.thread).toBe(2);
+    expect(useUiStore.getState().deskRoom.left?.session?.pane, "the session at thread 2's left").toBe("w1:p5");
+
+    await press("[data-desk-thread-open='1']");
+    expect(useUiStore.getState().deskRoom.left).toEqual(first);
+  });
+
   // Operator, thread #94, 2026-12-11: a list with no line stood as an empty column beside the desk.
   it("draws no list column while the thread's list holds no line, and the column again at its kept width once one comes", async () => {
     const view: DeskOutput = { id: "draft", kind: "doc", label: "draft.md", thumb: null, seen: false, pr_state: null, device_id: "local", checkout: "/work/repo", path: "/work/repo/draft.md", url: null };
