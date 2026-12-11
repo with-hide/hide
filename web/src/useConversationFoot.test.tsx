@@ -12,9 +12,10 @@ let height: number, client: number, top: number, elastic: boolean;
 let root: Root, host: HTMLDivElement, box: HTMLDivElement;
 let resize: (target: Element) => void;
 let held: { current: boolean };
-function Conversation({ queue = false, lines = ["one"] }: { queue?: boolean; lines?: string[] }) {
+function Conversation({ queue = false, lines = ["one"], drawn = true }: { queue?: boolean; lines?: string[]; drawn?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
-  held = useConversationFoot(ref, "test:conversation", true);
+  held = useConversationFoot(ref, "test:conversation", drawn);
+  if (!drawn) return null;
   return <div ref={(node) => {
     ref.current = node;
     if (!node) return;
@@ -50,6 +51,15 @@ it("follows a newly inserted waiting list and its later growth without a resize 
   height += 53; resize(box.lastElementChild!); expect(top).toBe(933);
   height += 52; resize(box.lastElementChild!); expect(top).toBe(985);
   height -= 185; await draw(false); expect(top).toBe(800);
+});
+
+// Desk's room draws nothing until its data comes, and a phone thread's box goes while its Views cover it.
+it("starts on a box drawn after the conversation, and on the box drawn again after it went", async () => {
+  await act(async () => root.render(<Conversation drawn={false} />));
+  await draw(); expect(top).toBe(800);
+  await act(async () => root.render(<Conversation drawn={false} />));
+  top = 0; await draw(); expect(top).toBe(800);
+  height += 100; resize(box.firstElementChild!); expect(top).toBe(900);
 });
 
 it("keeps following after an automatic shrink and restoration without operator input", async () => {
