@@ -8,7 +8,7 @@
 import { shelfViews } from "./components/desk/output-shelf";
 import type { DeskOutput } from "./desk";
 import { outputKey, shownKey } from "./deskThreads";
-import type { Mission, RowMark, SessionPull, ViewDisplaySnapshot } from "./snapshot";
+import { sameDetailItem, type DetailItem, type Mission, type RowMark, type SessionPull, type ViewDisplaySnapshot } from "./snapshot";
 
 /** How many 볼 것 lines the list shows; the rest are one `이전 N개 ›` line (frame 4). */
 export const VIEW_LINES = 5;
@@ -74,8 +74,11 @@ export type ThreadListInput = {
    * The thread's desk: the place the core keeps it at, which a View of it names as its device and checkout, and its
    * tabs in the order its areas hold them; null while the thread has none.
    */
-  desk: { device_id: string; path: string; displays: readonly ViewDisplaySnapshot[] } | null;
+  desk: (ListDesk & { displays: readonly ViewDisplaySnapshot[] }) | null;
 };
+
+/** The place the core keeps a thread's desk at, which a View of it names as its device and checkout. */
+type ListDesk = { device_id: string; path: string };
 
 /**
  * The list of a thread. Under each mission its Conductor, then its workers the thread started or the operator opened at
@@ -121,14 +124,14 @@ export function threadList(input: ThreadListInput): ThreadListModel {
 /**
  * The document tabs of the desk that no View shows (operator, thread #94, 2026-12-11): what the operator opened there,
  * such as a file name pressed in the conversation, a file's changes from Changes or a file outside every checkout, so
- * none of the operator's own tabs is missing from the list (review of PR 3917, R1). A file stands once
- * however many areas show it; a View shows a file tab when it is that tab, named by its desk's place as a View id is only
- * one desk's (`outputKey`), or names the same file on its machine (`shownKey`), as a session's View of a file in its
- * checkout and the operator's tab of it on the desk do; a View the operator cleared from 볼 것 with `×` still shows it,
- * so clearing it never moves it here. A change tab and an outside file are tabs of their own, each listed as itself. A
- * card tab is left out: it is what a mission's or a pull request's line opens.
+ * none of the operator's own tabs is missing from the list (review of PR 3917, R1). A file stands once however many
+ * areas show it; a View shows a file tab when it is that tab, named by its desk's place as a View id is only one desk's
+ * (`outputKey`), or names the same file on its machine (`shownKey`), as a session's View of a file in its checkout and
+ * the operator's tab of it on the desk do; a View the operator cleared from 볼 것 with `×` still shows it, so clearing
+ * it never moves it here. A change tab and an outside file are tabs of their own, each listed as itself. A card tab is
+ * left out: it is what a mission's or a pull request's line opens.
  */
-function operatorFiles(desk: { device_id: string; path: string }, tabs: readonly ViewDisplaySnapshot[], outputs: readonly DeskOutput[]): ViewDisplaySnapshot[] {
+function operatorFiles(desk: ListDesk, tabs: readonly ViewDisplaySnapshot[], outputs: readonly DeskOutput[]): ViewDisplaySnapshot[] {
   const views = new Set(outputs.map(outputKey));
   const shown = new Set(outputs.map(shownKey));
   const files = new Map<string, ViewDisplaySnapshot>();
@@ -137,11 +140,50 @@ function operatorFiles(desk: { device_id: string; path: string }, tabs: readonly
       files.set(`tab:${tab.id}`, tab);
       continue;
     }
-    if (tab.kind !== "file" || views.has(outputKey({ device_id: desk.device_id, checkout: desk.path, id: tab.id }))) continue;
-    const file = shownKey({ id: tab.id, device_id: tab.origin?.device_id ?? null, checkout: tab.origin?.path ?? null, path: tab.path, url: null });
-    if (!shown.has(file) && !files.has(file)) files.set(file, tab);
+    if (tab.kind !== "file") continue;
+    const names = tabNames(desk, tab);
+    if (views.has(names.view) || names.file === null) continue;
+    if (!shown.has(names.file) && !files.has(names.file)) files.set(names.file, tab);
   }
   return [...files.values()];
+}
+
+/**
+ * A tab of the thread's desk as a View of the thread names what it shows: the View it is, named by its desk's place as
+ * a View id is only one desk's (`outputKey`), and for a file tab the file on its machine (`shownKey`), which a
+ * session's View of that file in its checkout names too.
+ */
+function tabNames(desk: ListDesk, tab: ViewDisplaySnapshot): { view: string; file: string | null } {
+  const view = outputKey({ device_id: desk.device_id, checkout: desk.path, id: tab.id });
+  if (tab.kind !== "file") return { view, file: null };
+  return { view, file: shownKey({ id: tab.id, device_id: tab.origin?.device_id ?? null, checkout: tab.origin?.path ?? null, path: tab.path, url: null }) };
+}
+
+/** The key a line of the list is picked by (`shownLine`): a mission's, a pull request's, a desk tab's or a View's. */
+export const pickKey = {
+  mission: (id: string) => `mission:${id}`,
+  pull: (pull: Pick<SessionPull, "url">) => `pull:${pull.url}`,
+  tab: (display: Pick<ViewDisplaySnapshot, "id">) => `tab:${display.id}`,
+  view: (output: DeskOutput) => `view:${outputKey(output)}`,
+};
+
+/**
+ * The line of the list whose tab the thread's desk shows in front (`tab`, its active area's), which the list draws
+ * picked as every sidebar list draws its pick (operator, thread #94, 2026-12-11): a mission's line for its map, a pull
+ * request's for its card (`pullCard`, the card it opens as), a browser or file tab's own line, else the 볼 것 line of the
+ * View that is that tab or shows its file; null when no line names it.
+ */
+export function shownLine(model: ThreadListModel, desk: ListDesk, tab: ViewDisplaySnapshot, pullCard: (pull: SessionPull) => DetailItem | null): string | null {
+  const card = tab.card;
+  if (card?.kind === "mission") return model.missions.some((one) => one.mission.id === card.mission) ? pickKey.mission(card.mission) : null;
+  if (card) {
+    const pull = model.pulls.find((one) => sameDetailItem(pullCard(one), card));
+    return pull ? pickKey.pull(pull) : null;
+  }
+  if ([...model.browser, ...model.files].some((one) => one.id === tab.id)) return pickKey.tab(tab);
+  const names = tabNames(desk, tab);
+  const view = model.views?.lines.find((output) => outputKey(output) === names.view || shownKey(output) === names.file);
+  return view ? pickKey.view(view) : null;
 }
 
 /**

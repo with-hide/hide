@@ -8,7 +8,7 @@ import { AgentMark } from "../../AgentMark";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { missionCounts, missionNumber } from "../../missions";
-import type { ListMission, ListSession, ThreadListModel } from "../../threadList";
+import { pickKey, type ListMission, type ListSession, type ThreadListModel } from "../../threadList";
 import { FilesIcon } from "lucide-react";
 import { KindIcon } from "../kind-mark";
 import { StatusMark } from "../status-mark";
@@ -19,8 +19,8 @@ import { PICKED, type ListActions, type ListPicked, type ListViews } from "./thr
 /**
  * The rail: 볼 것 as one item with one 볼 것 dot while any View is not looked at, then each mission as the mission mark
  * and its sessions, then 작업's sessions, each session its state's mark and its agent's mark
- * as its row draws them, dimmed once ended; a press opens what the line opens and the session the left shows reads as
- * picked. PR, 브라우저 and 파일 have no item: they wait for the column to unfold.
+ * as its row draws them, dimmed once ended; a press opens what the line opens and the session or the mission map the
+ * left shows reads as picked. PR, 브라우저 and 파일 have no item: they wait for the column to unfold.
  */
 export function ThreadListRail({ model, views, picked, actions, onUnfold, label }: { model: ThreadListModel; views: ListViews | null; picked: ListPicked; actions: Pick<ListActions, "onMission" | "onSession">; /** 볼 것's item where the list has no page of them all: the column unfolds. */ onUnfold?: () => void; /** Its name for a reader, a thread's by default. */ label?: string }) {
   const { t } = useInterfaceTranslation();
@@ -67,7 +67,7 @@ function RailMission({ entry, picked, actions }: { entry: ListMission; picked: L
   const number = missionNumber(mission.id);
   return (
     <>
-      <RailItem label={`${number ? `${number} · ` : ""}${mission.title} · ${done}/${total}`} onClick={() => actions.onMission(mission.id)} data-thread-list-rail-mission={mission.id}>
+      <RailItem label={`${number ? `${number} · ` : ""}${mission.title} · ${done}/${total}`} picked={picked.line === pickKey.mission(mission.id)} onClick={() => actions.onMission(mission.id)} data-thread-list-rail-mission={mission.id}>
         <StatusMark mark={null} />
         <KindIcon kind="mission" className="size-(--size-icon)" />
       </RailItem>

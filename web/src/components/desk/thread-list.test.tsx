@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DeskOutput } from "../../desk";
 import type { Mission, MissionNode, SessionPull, ViewDisplaySnapshot } from "../../snapshot";
-import { threadList, type ListSession, type ThreadListInput } from "../../threadList";
+import { pickKey, threadList, type ListSession, type ThreadListInput } from "../../threadList";
 import { TooltipProvider } from "../ui/tooltip";
 import { ThreadList, threadViews, type ThreadListActions } from "./thread-list";
 
@@ -41,13 +41,13 @@ async function draw(props: Partial<Parameters<typeof ThreadList>[0]> = {}) {
     onView: (one) => calls.push(`view:${one.id}`), onViewClose: (one) => calls.push(`close:${one.id}`), onViewsAll: () => calls.push("all"),
     onMission: (id) => calls.push(`mission:${id}`), onSession: (pane) => calls.push(`session:${pane}`), onClear: (pane) => calls.push(`clear:${pane}`),
     onWorkspace: (pane) => calls.push(`workspace:${pane}`), onEnd: (pane) => calls.push(`end:${pane}`), onPull: (one) => calls.push(`pull:${one.number}`),
-    onTab: (one) => calls.push(`tab:${one.id}`), onRevealed: () => calls.push("revealed"),
+    onTab: (one) => calls.push(`tab:${one.id}`),
   };
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   roots.push(root);
-  await act(async () => root.render(<TooltipProvider><ThreadList model={model()} views={threadViews(props.model ?? model(), actions)} picked={{ session: null, views: false }} reveal={null} actions={actions} {...props} /></TooltipProvider>));
+  await act(async () => root.render(<TooltipProvider><ThreadList model={model()} views={threadViews(props.model ?? model(), actions)} picked={{ session: null, views: false, line: null }} actions={actions} {...props} /></TooltipProvider>));
   const press = async (selector: string) => act(async () => host.querySelector<HTMLElement>(selector)!.click());
   return { host, calls, press };
 }
@@ -122,6 +122,19 @@ it("draws PR, 브라우저 and 파일 open, each its newest three and then 모�
   expect(calls).toEqual(["pull:1", "tab:b2", "tab:plan"]);
 });
 
+// Operator, thread #94, 2026-12-11: the line of what the content shows reads picked, a tab's line as a session's does.
+it("draws the line the content shows picked, whatever its kind", async () => {
+  const picked = async (line: string) => {
+    const { host } = await draw({ picked: { session: null, views: false, line } });
+    return [...host.querySelectorAll("[aria-current='true']")].map((one) => one.closest("[data-thread-list-mission], [data-thread-list-pull], [data-thread-list-browser], [data-thread-list-file], [data-thread-list-view]")?.outerHTML.match(/data-thread-list-(mission|pull|browser|file|view)="([^"]+)"/)?.slice(1).join(":"));
+  };
+  expect(await picked(pickKey.mission("mission-141"))).toEqual(["mission:mission-141"]);
+  expect(await picked(pickKey.pull(pull(2)))).toEqual(["pull:2"]);
+  expect(await picked(pickKey.tab(tab("b1")))).toEqual(["browser:b1"]);
+  expect(await picked(pickKey.tab(file("plan")))).toEqual(["file:plan"]);
+  expect(await picked(pickKey.view(output("report")))).toEqual(["view:report"]);
+});
+
 it("draws 작업 like PR, its first three sessions and then 모두 보기, standing open while the session the left shows is past them", async () => {
   const many = ["s1", "s2", "s3", "s4", "s5"];
   const lines = new Map(many.map((pane) => [pane, line(pane)]));
@@ -131,7 +144,7 @@ it("draws 작업 like PR, its first three sessions and then 모두 보기, stand
   expect(work()).toEqual(["s1", "s2", "s3"]);
   await press("[data-thread-list-more='work']");
   expect(work()).toEqual(many);
-  const opened = await draw({ model: model({ missions: [], started: many, opened: [], lines }), picked: { session: "s5", views: false } });
+  const opened = await draw({ model: model({ missions: [], started: many, opened: [], lines }), picked: { session: "s5", views: false, line: null } });
   expect([...opened.host.querySelectorAll("[data-thread-list-group='work'] [data-thread-list-session]")]).toHaveLength(5);
   expect(opened.host.querySelector("[data-thread-list-more='work']")).toBeNull();
 });
@@ -142,12 +155,6 @@ it("draws an operator's change tab in 파일 with the ± its tab wears on the st
   expect(host.querySelector("[data-thread-list-file='c1'] [data-view-mark='diff']")?.textContent?.trim()).toBe("±");
   await press("[data-thread-list-file='c1']");
   expect(calls).toEqual(["tab:c1"]);
-});
-
-it("scrolls to the line a head chip asked for and says so once", async () => {
-  const { calls } = await draw({ reveal: "pulls" });
-  expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
-  expect(calls).toEqual(["revealed"]);
 });
 
 it("draws no empty group", async () => {

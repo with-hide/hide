@@ -25,7 +25,7 @@ import { openedLines } from "./ViewComments";
 import { workspaceViewOf } from "./workspace";
 
 const NO_LANE: DeskLane = { view_width: null, session_width: null };
-const NO_PICK = { session: null, views: false };
+const NO_PICK = { session: null, views: false, line: null };
 
 /** The desk's View areas with the session's list at their left while it holds a line. */
 export function DeskPaneList({ actions, children }: { actions: Actions; children: ReactNode }) {
@@ -41,7 +41,6 @@ export function DeskPaneList({ actions, children }: { actions: Actions; children
       onSession: (child) => actions.followRelation(list.pane, child, sessions.find((one) => one.pane === child)?.name ?? child),
       onPull: (pull) => actions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, { pane: list.pane }),
       onTab: (display) => actions.focusView(display.id),
-      onRevealed: () => undefined,
     };
   }, [list, actions]);
   // Its Views as the pane's `뷰 N` menu draws them, the first five and then the rest in place, with no `×`: a tab's `✕` closes a View.
@@ -60,7 +59,7 @@ export function DeskPaneList({ actions, children }: { actions: Actions; children
           onChange={actions.deskListColumn}
         >
           <ListHead list={list} />
-          <ThreadList model={list.model} views={views} picked={NO_PICK} reveal={null} actions={listActions} label={t("panes.lane.opened")} />
+          <ThreadList model={list.model} views={views} picked={NO_PICK} actions={listActions} label={t("panes.lane.opened")} />
         </DeskListColumn>
       ) : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>

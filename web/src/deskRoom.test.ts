@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentShowDesk, clearFromList, closeLastTab, forgetFromList, revealInList, showViews, takeReveal, toggleLeft, closeSide, deskFindPlace, deskThread, editAutomationOver, leftSession, openAutomationSide, openBot, openNow, openSettings, openWeek, rightSide, toggleProjectFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, roomWidths, showDesk, takeAnswer, takeReply, takeSeek, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
+import { agentShowDesk, clearFromList, closeLastTab, forgetFromList, showViews, toggleLeft, closeSide, deskFindPlace, deskThread, editAutomationOver, leftSession, openAutomationSide, openBot, openNow, openSettings, openWeek, rightSide, toggleProjectFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, roomWidths, showDesk, takeAnswer, takeReply, takeSeek, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -460,7 +460,6 @@ describe("a thread's left with its list", () => {
     expect(closeLastTab(forTab).left).toBeNull();
     const asked = showDesk(toggleLeft(thread, 0));
     expect(closeLastTab(asked)).toBe(asked);
-    for (const chip of [revealInList(thread, "pulls"), revealInList(forTab, { mission: "mission-141" })]) expect(closeLastTab(chip)).toBe(chip);
     for (const holds of [openSession(thread, "p4"), showViews(forTab), toggleProjectFiles(forTab, "ws-app", 0)]) expect(closeLastTab(holds)).toBe(holds);
     // Its session or 볼 것 all giving way to the tab, the tab is what it shows, so the tab closing folds it.
     expect(closeLastTab(showDesk(openSession(thread, "p4"))).left).toBeNull();
@@ -491,18 +490,6 @@ describe("a thread's left with its list", () => {
     // A resumed session's pane follows in what the left remembers, as its session does.
     const moved = followMoved(room, [{ pane_id: "w19", live_pane_id: "w99" }]);
     expect(moved.left?.opened.at(-1)).toBe("w99");
-  });
-
-  it("opens the list at a chip's line, in place of a tree, until the list has scrolled to it, and lets it go on any move at the right", () => {
-    const tree = toggleProjectFiles(openThread(DESK_ROOM_CLOSED, 12), "ws-app", 0);
-    const asked = revealInList(tree, { mission: "mission-141" });
-    expect(asked.left?.tree, "the list takes the column back").toBeNull();
-    expect(asked.reveal).toEqual({ mission: "mission-141" });
-    expect(takeReveal(asked).reveal).toBeNull();
-    expect(revealInList(openThread(DESK_ROOM_CLOSED, 12), "pulls")).toMatchObject({ left: { session: null }, reveal: "pulls" });
-    expect(openThread(asked, 3).reveal).toBeNull();
-    expect(leaveRoom(asked).reveal).toBeNull();
-    expect(revealInList(DESK_ROOM_CLOSED, "pulls")).toBe(DESK_ROOM_CLOSED);
   });
 
   it("keeps the lines cleared with ×, each once, with the thread's left, and forgets them when the window leaves the room", () => {
