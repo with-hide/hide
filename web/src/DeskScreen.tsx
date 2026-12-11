@@ -33,7 +33,7 @@ import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-
 import type { ChildWorkActions, RowPulls } from "./components/desk/thread-child-work";
 import { useThreadRowMenu } from "./components/desk/thread-row-menu";
 import { standingSessions, ThreadFilesButton, ThreadHead, ThreadPanelToggle, threadSessions, useDeskThreadPage, useThreadFilesRequest, type ThreadFolder, type ThreadSession, type ThreadSessionLine } from "./components/desk/desk-thread-panel";
-import { ThreadList, type ThreadListActions } from "./components/desk/thread-list";
+import { ThreadList, threadViews, type ThreadListActions } from "./components/desk/thread-list";
 import { ThreadListRail } from "./components/desk/thread-list-rail";
 import { DeskListColumn } from "./components/desk/list-column";
 import type { ListColumnChange } from "./listColumn";
@@ -803,9 +803,10 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
   const line = useShellStore((s) => (here && view && front ? shownLine(here.list, view, front, (pull) => pullRequestCard(s.rest, pull.url, pullJob(s.deskJobs, pull.url)?.project.workspace_id ?? null)) : null));
   const picked = { session: session?.pane ?? null, views: place.left?.views ?? false, line };
   const listed = here !== null && place.left !== null && !tree && here.list.count > 0;
-  const column = listed ? <ThreadList model={here.list} picked={picked} actions={listActions} /> : null;
+  const listViews = useMemo(() => (here ? threadViews(here.list, listActions) : null), [here, listActions]);
+  const column = listed ? <ThreadList model={here.list} views={listViews} picked={picked} actions={listActions} /> : null;
   // The list folded to its rail, which the operator alone folds and unfolds (operator decision 2026-12-10).
-  const rail = listed ? <ThreadListRail model={here.list} picked={picked} actions={listActions} /> : null;
+  const rail = listed ? <ThreadListRail model={here.list} views={listViews} picked={picked} actions={listActions} /> : null;
   const views = here && place.left?.views ? <ThreadViews outputs={here.list.views?.all ?? NO_OUTPUTS} more={here.list.views?.more ?? false} origin={origin} onOpen={here.openOutput} /> : null;
   const side = rightSide(place, lane.bot_sides?.[place.bot]?.glance_folded ?? false);
   // A session at the left keeps Escape for itself (its ■, its terminal), so it is no Escape layer and Escape never folds

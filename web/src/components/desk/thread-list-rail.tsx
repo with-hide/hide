@@ -14,7 +14,7 @@ import { KindIcon } from "../kind-mark";
 import { StatusMark } from "../status-mark";
 import { RowButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
-import { PICKED, type ListPicked, type ThreadListActions } from "./thread-list";
+import { PICKED, type ListActions, type ListPicked, type ListViews } from "./thread-list";
 
 /**
  * The rail: 볼 것 as one item with one 볼 것 dot while any View is not looked at, then each mission as the mission mark
@@ -22,13 +22,13 @@ import { PICKED, type ListPicked, type ThreadListActions } from "./thread-list";
  * as its row draws them, dimmed once ended; a press opens what the line opens and the session or the mission map the
  * left shows reads as picked. PR, 브라우저 and 파일 have no item: they wait for the column to unfold.
  */
-export function ThreadListRail({ model, picked, actions }: { model: ThreadListModel; picked: ListPicked; actions: Pick<ThreadListActions, "onViewsAll" | "onMission" | "onSession"> }) {
+export function ThreadListRail({ model, views, picked, actions, onUnfold, label }: { model: ThreadListModel; views: ListViews | null; picked: ListPicked; actions: Pick<ListActions, "onMission" | "onSession">; /** 볼 것's item where the list has no page of them all: the column unfolds. */ onUnfold?: () => void; /** Its name for a reader, a thread's by default. */ label?: string }) {
   const { t } = useInterfaceTranslation();
   return (
-    <nav aria-label={t("desk.opened.label")} className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto px-xs py-sm" data-thread-list-rail={model.count}>
-      {model.views ? (
+    <nav aria-label={label ?? t("desk.opened.label")} className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto px-xs py-sm" data-thread-list-rail={model.count}>
+      {views && (views.onAll ?? onUnfold) ? (
         <section className="flex flex-col" data-thread-list-group="views">
-          <RailViews views={model.views} picked={picked.views} onOpen={actions.onViewsAll} />
+          <RailViews views={views} picked={picked.views} onOpen={(views.onAll ?? onUnfold)!} />
         </section>
       ) : null}
       {model.missions.length > 0 ? (
@@ -49,9 +49,9 @@ export function ThreadListRail({ model, picked, actions }: { model: ThreadListMo
  * 볼 것 as one item (operator decision 2026-12-10): the 볼 것 dot while any View is not looked at, the mark the `뷰 N`
  * chip wears, `볼 것 N` in its hint, and a press showing them all in the content as the group's head does.
  */
-function RailViews({ views, picked, onOpen }: { views: NonNullable<ThreadListModel["views"]>; picked: boolean; onOpen: () => void }) {
+function RailViews({ views, picked, onOpen }: { views: ListViews; picked: boolean; onOpen: () => void }) {
   const { t } = useInterfaceTranslation();
-  const unseen = views.all.some((one) => !one.seen);
+  const unseen = views.unseen;
   const label = [`${t("desk.opened.views")} ${views.more ? `${views.total}+` : views.total}`, unseen ? t("desk.outputs.unseen") : null].filter(Boolean).join(" · ");
   return (
     <RailItem label={label} picked={picked} onClick={onOpen} data-thread-list-rail-views={views.total}>
@@ -61,7 +61,7 @@ function RailViews({ views, picked, onOpen }: { views: NonNullable<ThreadListMod
   );
 }
 
-function RailMission({ entry, picked, actions }: { entry: ListMission; picked: ListPicked; actions: Pick<ThreadListActions, "onViewsAll" | "onMission" | "onSession"> }) {
+function RailMission({ entry, picked, actions }: { entry: ListMission; picked: ListPicked; actions: Pick<ListActions, "onMission" | "onSession"> }) {
   const { mission, sessions } = entry;
   const { done, total } = missionCounts(mission);
   const number = missionNumber(mission.id);

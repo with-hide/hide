@@ -43,7 +43,7 @@ export type ThreadListModel = {
   work: ListSession[];
   pulls: SessionPull[];
   browser: ViewDisplaySnapshot[];
-  /** The file tabs of the thread's desk no View of the thread shows: the files the operator opened there (`operatorFiles`). */
+  /** The document tabs of the desk no View shows, files, changes and outside files: what the operator opened there (`operatorFiles`). */
   files: ViewDisplaySnapshot[];
   /** Every line the list holds, those past `모두 보기` included: the number the head's panel toggle wears. */
   count: number;
@@ -104,7 +104,10 @@ export function threadList(input: ThreadListInput): ThreadListModel {
     const sessions = [line(mission.conductor.pane_id), ...shown.map(line)].filter((one): one is ListSession => one !== null);
     return { mission, sessions };
   });
-  const work = input.started.filter((pane) => !belongs.has(pane)).map(line).filter((one): one is ListSession => one !== null);
+  const started = input.started.filter((pane) => !belongs.has(pane)).map(line).filter((one): one is ListSession => one !== null);
+  // The sessions still standing before the ended ones, each in the order the thread started them, so the first lines 작업
+  // shows before its 모두 보기 are those still at work (operator, 2026-12-11).
+  const work = [...started.filter((one) => !one.ended), ...started.filter((one) => one.ended)];
   const split = shelfViews(input.outputs);
   const key = (output: DeskOutput) => listKey({ view: output, stamp: input.stamps.get(output.id) ?? null });
   const outputs = [...split.toLook, ...split.seen].filter((output) => !input.cleared.has(key(output)));
@@ -119,17 +122,24 @@ export function threadList(input: ThreadListInput): ThreadListModel {
 }
 
 /**
- * The file tabs of the thread's desk that no View of the thread shows, each file once (operator, thread #94,
- * 2026-12-11): what the operator opened there, such as a file name pressed in the conversation. A View shows a tab's
- * file when it is that tab, named by its desk's place as a View id is only one desk's (`outputKey`), or names the same
- * file on its machine (`shownKey`), as a session's View of a file in its checkout and the operator's tab of it on the
- * desk do; a View the operator cleared from 볼 것 with `×` still shows it, so clearing it never moves it here.
+ * The document tabs of the desk that no View shows (operator, thread #94, 2026-12-11): what the operator opened there,
+ * such as a file name pressed in the conversation, a file's changes from Changes or a file outside every checkout, so
+ * none of the operator's own tabs is missing from the list (review of PR 3917, R1). A file stands once however many
+ * areas show it; a View shows a file tab when it is that tab, named by its desk's place as a View id is only one desk's
+ * (`outputKey`), or names the same file on its machine (`shownKey`), as a session's View of a file in its checkout and
+ * the operator's tab of it on the desk do; a View the operator cleared from 볼 것 with `×` still shows it, so clearing
+ * it never moves it here. A change tab and an outside file are tabs of their own, each listed as itself. A card tab is
+ * left out: it is what a mission's or a pull request's line opens.
  */
 function operatorFiles(desk: ListDesk, tabs: readonly ViewDisplaySnapshot[], outputs: readonly DeskOutput[]): ViewDisplaySnapshot[] {
   const views = new Set(outputs.map(outputKey));
   const shown = new Set(outputs.map(shownKey));
   const files = new Map<string, ViewDisplaySnapshot>();
   for (const tab of tabs) {
+    if (tab.kind === "diff" || tab.kind === "external") {
+      files.set(`tab:${tab.id}`, tab);
+      continue;
+    }
     if (tab.kind !== "file") continue;
     const names = tabNames(desk, tab);
     if (views.has(names.view) || names.file === null) continue;

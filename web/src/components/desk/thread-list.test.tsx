@@ -6,7 +6,7 @@ import type { DeskOutput } from "../../desk";
 import type { Mission, MissionNode, SessionPull, ViewDisplaySnapshot } from "../../snapshot";
 import { pickKey, threadList, type ListSession, type ThreadListInput } from "../../threadList";
 import { TooltipProvider } from "../ui/tooltip";
-import { ThreadList, type ThreadListActions } from "./thread-list";
+import { ThreadList, threadViews, type ThreadListActions } from "./thread-list";
 
 // The list column of a thread's left as the design draws it (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi
 // page rDxwRPDU0I, frames 1, 4, 5; mission-141 decisions D-A, D-B, D-C; operator, thread #94, 2026-12-11).
@@ -47,7 +47,7 @@ async function draw(props: Partial<Parameters<typeof ThreadList>[0]> = {}) {
   document.body.append(host);
   const root = createRoot(host);
   roots.push(root);
-  await act(async () => root.render(<TooltipProvider><ThreadList model={model()} picked={{ session: null, views: false, line: null }} actions={actions} {...props} /></TooltipProvider>));
+  await act(async () => root.render(<TooltipProvider><ThreadList model={model()} views={threadViews(props.model ?? model(), actions)} picked={{ session: null, views: false, line: null }} actions={actions} {...props} /></TooltipProvider>));
   const press = async (selector: string) => act(async () => host.querySelector<HTMLElement>(selector)!.click());
   return { host, calls, press };
 }
@@ -86,21 +86,24 @@ it("names a mission's Conductor by its own name with Conductor after it, and the
   const { host } = await draw();
   const conductor = host.querySelector<HTMLElement>("[data-thread-list-session='cond']")!;
   expect(conductor.dataset.threadListConductor).toBe("true");
-  expect(conductor.textContent).toBe("hide issuesConductorWorking");
+  expect(conductor.textContent).toBe("hide issuesConductor");
   expect(conductor.querySelector("[data-thread-list-conductor-word]")?.previousElementSibling?.textContent).toBe("hide issues");
   expect(conductor.querySelector("[data-slot='row-overlay-button']")?.getAttribute("aria-label")).toBe("hide issues · Conductor · Working");
   expect([...host.querySelectorAll("[data-thread-list-conductor-word]")].map((word) => word.closest("[data-thread-list-session]")?.getAttribute("data-thread-list-session")), "the worker under it keeps its name alone").toEqual(["cond"]);
 });
 
-it("draws each session's own mark and words, gives a running one ⋯ and no close, and an ended one × alone", async () => {
+it("draws each session's own mark, its words only in its name while its dot says them and on an ended row, gives a running one ⋯ and no close, and an ended one × alone", async () => {
   const { host, calls, press } = await draw();
   const mine = host.querySelector<HTMLElement>("[data-thread-list-session='mine']")!;
   expect(mine.dataset.threadListSessionMark).toBe("turn");
-  expect(mine.querySelector("[data-thread-list-session-words]")?.textContent).toBe("Needs you");
+  // Operator, 2026-12-11: the dot beside a standing session says its state, so the row draws no words for it.
+  expect(mine.querySelector("[data-thread-list-session-words]")).toBeNull();
+  expect(mine.querySelector("[data-slot='row-overlay-button']")?.getAttribute("aria-label")).toContain("Needs you");
   expect(mine.querySelector("[data-thread-list-clear]")).toBeNull();
   expect(mine.querySelector("[data-thread-list-menu='mine']")).not.toBeNull();
   const old = host.querySelector<HTMLElement>("[data-thread-list-session='old']")!;
   expect(old.dataset.threadListSessionEnded).toBe("true");
+  expect(old.querySelector("[data-thread-list-session-words]")?.textContent).toBe("Ended");
   expect(old.querySelector("[data-thread-list-menu]")).toBeNull();
   await press("[data-thread-list-clear='old']");
   expect(calls).toEqual(["clear:old"]);
@@ -111,6 +114,9 @@ it("draws PR, 브라우저 and 파일 open, each its newest three and then 모�
   const { host, calls, press } = await draw();
   expect(host.querySelector("[data-thread-list-group='pulls']")?.textContent).toMatch(/^PRs4/u);
   expect([...host.querySelectorAll("[data-thread-list-pull]")].map((row) => row.getAttribute("data-thread-list-pull"))).toEqual(["4", "3", "2"]);
+  // A pull request's line never carries a dot, so it has no dot column and starts at the column's edge (operator, 2026-12-11, mockup B).
+  expect(host.querySelector("[data-thread-list-pull='4'] [data-thread-list-mark]")).toBeNull();
+  expect(host.querySelector("[data-thread-list-browser='b2'] [data-thread-list-mark]")).not.toBeNull();
   expect(host.querySelector("[data-thread-list-more='browser']"), "two tabs need no 모두 보기").toBeNull();
   await press("[data-thread-list-more='pulls']");
   expect(host.querySelectorAll("[data-thread-list-pull]")).toHaveLength(4);
@@ -135,20 +141,43 @@ it("draws the line the content shows picked, whatever its kind", async () => {
   expect(await picked(pickKey.view(output("report")))).toEqual(["view:report"]);
 });
 
+it("draws 작업 like PR, its first three sessions and then 모두 보기, standing open while the session the left shows is past them", async () => {
+  const many = ["s1", "s2", "s3", "s4", "s5"];
+  const lines = new Map(many.map((pane) => [pane, line(pane)]));
+  const work = () => [...host.querySelectorAll("[data-thread-list-group='work'] [data-thread-list-session]")].map((row) => row.getAttribute("data-thread-list-session"));
+  const { host, press } = await draw({ model: model({ missions: [], started: many, opened: [], lines }) });
+  expect(host.querySelector("[data-thread-list-group='work']")?.textContent).toMatch(/^Sessions5/u);
+  expect(work()).toEqual(["s1", "s2", "s3"]);
+  await press("[data-thread-list-more='work']");
+  expect(work()).toEqual(many);
+  const opened = await draw({ model: model({ missions: [], started: many, opened: [], lines }), picked: { session: "s5", views: false, line: null } });
+  expect([...opened.host.querySelectorAll("[data-thread-list-group='work'] [data-thread-list-session]")]).toHaveLength(5);
+  expect(opened.host.querySelector("[data-thread-list-more='work']")).toBeNull();
+});
+
+it("draws an operator's change tab in 파일 with the ± its tab wears on the strip, and brings that tab to the front", async () => {
+  const changes: ViewDisplaySnapshot = { id: "c1", tab_id: null, path: "/repo/plan.md", label: "plan.md", kind: "diff", committed: false, preview: false, state: "open", reason: null };
+  const { host, calls, press } = await draw({ model: model({ desk: { device_id: "mac", path: "hide:desk/thread/1", displays: [changes] } }) });
+  expect(host.querySelector("[data-thread-list-file='c1'] [data-view-mark='diff']")?.textContent?.trim()).toBe("±");
+  await press("[data-thread-list-file='c1']");
+  expect(calls).toEqual(["tab:c1"]);
+});
+
 it("draws no empty group", async () => {
   const { host } = await draw({ model: threadList({ outputs: [], more: false, stamps: new Map(), missions: [], started: [], opened: [], lines: new Map(), cleared: new Set(), pulls: [pull(1)], desk: null }) });
   expect([...host.querySelectorAll("[data-thread-list-group]")].map((group) => group.getAttribute("data-thread-list-group"))).toEqual(["pulls"]);
 });
 
-it("puts every line's mark in one left column, the 볼 것 dot of a View not looked at there and no dot on its kind's mark, and the agent's logo after a session's dot (operator 2026-12-10; gate d1)", async () => {
+it("puts every line's mark in one left column but a pull request's, which never has a dot, the 볼 것 dot of a View not looked at there and no dot on its kind's mark, and the agent's logo after a session's dot (operator 2026-12-10; gate d1; 2026-12-11, mockup B)", async () => {
   const { host } = await draw();
-  const lines = [...host.querySelectorAll<HTMLElement>("[data-thread-list-view], [data-thread-list-older], [data-thread-list-mission], [data-thread-list-session], [data-thread-list-pull], [data-thread-list-browser], [data-thread-list-file]")];
+  const lines = [...host.querySelectorAll<HTMLElement>("[data-thread-list-view], [data-thread-list-older], [data-thread-list-mission], [data-thread-list-session], [data-thread-list-browser], [data-thread-list-file]")];
   expect(lines.length).toBeGreaterThan(10);
   for (const line of lines) expect([...line.children].find((part) => part.getAttribute("data-slot") !== "row-overlay-button")?.hasAttribute("data-thread-list-mark"), line.outerHTML.slice(0, 80)).toBe(true);
   const marks = (selector: string) => [...host.querySelectorAll(selector)].map((line) => line.querySelector("[data-thread-list-mark]")!.getAttribute("data-thread-list-mark"));
   expect(marks("[data-thread-list-view]")).toEqual(["look", "look", "none", "none", "none"]);
   expect(marks("[data-thread-list-session]")).toEqual(["going", "going", "turn", "none"]);
-  expect(marks("[data-thread-list-mission], [data-thread-list-pull], [data-thread-list-browser], [data-thread-list-file]").every((mark) => mark === "none")).toBe(true);
+  expect(marks("[data-thread-list-mission], [data-thread-list-browser], [data-thread-list-file]").every((mark) => mark === "none")).toBe(true);
+  expect(host.querySelector("[data-thread-list-pull] [data-thread-list-mark]"), "a pull request's line has no dot column").toBeNull();
   expect(host.querySelector("[data-thread-list] [data-corner-dot]"), "no dot on a kind's mark").toBeNull();
   const row = host.querySelector<HTMLElement>("[data-thread-list-session='mine']")!;
   const order = [...row.children].map((part) => (part.hasAttribute("data-thread-list-mark") ? "dot" : part.hasAttribute("data-thread-list-session-agent") ? "agent" : part.textContent));

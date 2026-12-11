@@ -4998,6 +4998,16 @@ export function focusedCheckout(rest: SnapshotRest | null): Checkout | null {
 }
 
 /**
+ * The Agent tabs the front Workspace's screen can stand for: the focused checkout's, and those of every connected
+ * device's session, whose pane a Workspace of that device shows (B31). Focus mode's left pane and the desk's list find
+ * their tab here.
+ */
+export function frontTabs(rest: SnapshotRest | null): Tab[] {
+  return [focusedCheckout(rest), ...(rest?.status?.remote ?? []).flatMap((row) => row.session?.workspaces.flatMap((workspace) => workspace.checkouts) ?? [])]
+    .flatMap((checkout) => checkout?.tabs ?? []);
+}
+
+/**
  * Every project the core's catalog carries: this machine's and registered ones
  * in the navigator, then each device's engine session. The core looks a
  * checkout up in the same two places (`catalog_checkout`); device ids are

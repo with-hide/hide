@@ -58,30 +58,31 @@ test("a thread's list column drags its width, folds to its rail past the floor, 
     await expect(column.locator("[data-thread-list-view] [data-thread-list-mark]")).toHaveAttribute("data-thread-list-mark", "look");
     await expect(column.locator("[data-thread-list] [data-corner-dot]")).toHaveCount(0);
     await rest(page);
-    expect(await width(column), "the first width is the one it had before it could be dragged").toBe(240);
+    // Its first width is the floor, so what the left shows beside it takes the most (operator, 2026-12-11).
+    expect(await width(column), "the first width is the floor").toBe(165);
 
     // Wider: the column alone follows the pointer over what the left shows, which takes the width on release.
     const contentBefore = await content.boundingBox();
     let before = new Map(sent);
     const widen = await dragEdge(page, edge, 120);
-    expect(await width(drawn)).toBe(360);
-    expect(await width(column)).toBe(240);
+    expect(await width(drawn)).toBe(285);
+    expect(await width(column)).toBe(165);
     expect(await content.boundingBox()).toEqual(contentBefore);
     expect(lands(before)).toBe(0);
     await widen();
     await expect.poll(() => lands(before)).toBe(1);
-    expect(last.get("desk_lane")).toEqual({ list_width: 360 });
-    await expect.poll(() => width(column)).toBe(360);
+    expect(last.get("desk_lane")).toEqual({ list_width: 285 });
+    await expect.poll(() => width(column)).toBe(285);
     await rest(page);
     await screenshot(page, "list-column-wide");
 
-    // Past the floor it stops there, at 180, narrower than the 240 it was fixed at.
+    // Past the floor it stops there, at 165, narrower than the 285 it was fixed at.
     before = new Map(sent);
-    const narrow = await dragEdge(page, edge, -230);
-    expect(await width(drawn)).toBe(180);
+    const narrow = await dragEdge(page, edge, -170);
+    expect(await width(drawn)).toBe(165);
     await narrow();
-    await expect.poll(() => width(column)).toBe(180);
-    expect(last.get("desk_lane")).toEqual({ list_width: 180 });
+    await expect.poll(() => width(column)).toBe(165);
+    expect(last.get("desk_lane")).toEqual({ list_width: 165 });
     expect(lands(before)).toBe(1);
     await rest(page);
     await screenshot(page, "list-column-narrow");
@@ -120,7 +121,7 @@ test("a thread's list column drags its width, folds to its rail past the floor, 
     // A double-click on the rail's edge unfolds it to the width it had.
     before = new Map(sent);
     await edge.dblclick();
-    await expect.poll(() => width(column)).toBe(180);
+    await expect.poll(() => width(column)).toBe(165);
     expect(last.get("desk_lane")).toEqual({ list_folded: false });
     expect(lands(before)).toBe(1);
   } finally {

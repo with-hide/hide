@@ -1,8 +1,9 @@
 // The list column of a Hide Bot thread's left (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page
 // rDxwRPDU0I, frames 1, 4, 5; mission-141 decisions D-A, D-B, D-C; operator, thread #94, 2026-12-11): 볼 것, 미션, 작업,
 // PR, 브라우저, 파일 as `threadList` placed them, each line opening what it names in the left's content, and the line
-// the content shows drawn picked. It decides nothing about a session's state: a row draws the mark and the words its line
-// carries.
+// the content shows drawn picked. A Workspace's desk draws the same list for the session in use (`DeskPaneList`,
+// operator decision 2026-12-11, mockup ②-b), handing in its own Views as lines and leaving out what only a thread has.
+// It decides nothing about a session's state: a row draws the mark and the words its line carries.
 
 import { ChevronRightIcon, EllipsisIcon, GlobeIcon, XIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -15,6 +16,7 @@ import { pullLabel } from "../../codeHost";
 import type { RowMark, SessionPull, ViewDisplaySnapshot } from "../../snapshot";
 import { FIRST_LINES, pickKey, type ListMission, type ListSession, type ThreadListModel } from "../../threadList";
 import { displayName } from "../../viewLayout";
+import { ViewKindMark } from "../../viewMark";
 import { FileMark } from "../file-mark";
 import { PrMark } from "../pr-mark";
 import { StatusMark } from "../status-mark";
@@ -26,28 +28,76 @@ import { AgentMark } from "../../AgentMark";
 import { KindIcon } from "../kind-mark";
 import { outputLines, type ViewLine as ViewLineValue } from "./output-shelf";
 
-/** What a line of the list does when pressed, and what the left shows now, which its line wears as picked. */
-export type ThreadListActions = {
+/** What a line of the list does when pressed. A Workspace's desk has no `×` and no `⋯` on a session's row. */
+export type ListActions = {
+  /** A mission's line: its map in the content. */
+  onMission: (mission: string) => void;
+  /** A session's row: it in the content, its record when its pane is gone. */
+  onSession: (pane: string) => void;
+  /** `×` on an ended session's row (decision D-C). */
+  onClear?: (pane: string) => void;
+  /** `⋯ › 작업공간에서 크게 보기`. */
+  onWorkspace?: (pane: string) => void;
+  /** `⋯ › 세션 끝내기…`, the row menus' close with its confirmation. */
+  onEnd?: (pane: string) => void;
+  onPull: (pull: SessionPull) => void;
+  /** A browser or file tab of the desk: that tab in front. */
+  onTab: (display: ViewDisplaySnapshot) => void;
+};
+
+/** A thread's list's presses, its 볼 것 lines' among them (`threadViews`). */
+export type ThreadListActions = ListActions & {
   /** A 볼 것 line: that View in the content (`openOutput`), which the core then counts as looked at. */
   onView: (output: DeskOutput) => void;
   /** `×` on a 볼 것 line: its View closes, which takes it off every list; the file stays (decision D-C). */
   onViewClose: (output: DeskOutput) => void;
   /** `볼 것 N` or `이전 N개 ›`: 볼 것 all in the content. */
   onViewsAll: () => void;
-  /** A mission's line: its map in the content. */
-  onMission: (mission: string) => void;
-  /** A session's row: it in the content, its record when its pane is gone. */
-  onSession: (pane: string) => void;
-  /** `×` on an ended session's row (decision D-C). */
-  onClear: (pane: string) => void;
-  /** `⋯ › 작업공간에서 크게 보기`. */
-  onWorkspace: (pane: string) => void;
-  /** `⋯ › 세션 끝내기…`, the row menus' close with its confirmation. */
-  onEnd: (pane: string) => void;
-  onPull: (pull: SessionPull) => void;
-  /** A browser or file tab of the thread's desk: that tab in front. */
-  onTab: (display: ViewDisplaySnapshot) => void;
 };
+
+/**
+ * 볼 것 as the list draws it, in the line every list of Views shares (`ViewLine`), so a thread's Views and a pane's,
+ * which the core sends in two shapes, stand in one group: its first lines, how many it holds, whether any is not looked
+ * at, and `more` when the core's record left older ones out.
+ */
+export type ListViews = {
+  lines: ViewLineValue[];
+  total: number;
+  older: number;
+  more: boolean;
+  unseen: boolean;
+  /** `볼 것 N` and `이전 N개 ›`: every View in the content; absent where there is no such page, `이전 N개` then showing `rest` in place. */
+  onAll?: () => void;
+  /** The lines past the first, drawn in place where there is no `onAll`. */
+  rest?: ViewLineValue[];
+  /** `×` on a line: it leaves this list alone (decision D-C); absent where the tab's `✕` closes a View. */
+  onClose?: (id: string) => void;
+  /** The key a line is picked by (`pickKey.view`), where the list knows the tab in front. */
+  pick?: (id: string) => string;
+};
+
+/** A thread's 볼 것 from its list: each line opens its View, its `×` clears it, and `볼 것 N` shows them all. */
+export function threadViews(model: ThreadListModel, actions: Pick<ThreadListActions, "onView" | "onViewClose" | "onViewsAll">): ListViews | null {
+  const views = model.views;
+  if (!views) return null;
+  const output = (id: string) => views.lines.find((one) => one.id === id);
+  return {
+    lines: outputLines(views.lines, actions.onView),
+    total: views.total,
+    older: views.older,
+    more: views.more,
+    unseen: views.all.some((one) => !one.seen),
+    onAll: actions.onViewsAll,
+    onClose: (id) => {
+      const one = output(id);
+      if (one) actions.onViewClose(one);
+    },
+    pick: (id) => {
+      const one = output(id);
+      return one ? pickKey.view(one) : "";
+    },
+  };
+}
 
 /**
  * What the content shows, so its line reads as picked: a session, 볼 것 all, or the line of the desk's tab in front
@@ -70,23 +120,31 @@ export function LineMark({ mark = null, read = false }: { mark?: RowMark | null;
   return <span className="pointer-events-none relative flex w-(--size-icon) shrink-0 justify-center" data-thread-list-mark={mark ?? "none"}><StatusMark mark={mark} read={read} /></span>;
 }
 
-export function ThreadList({ model, picked, actions }: { model: ThreadListModel; picked: ListPicked; actions: ThreadListActions }) {
+export function ThreadList({ model, views, picked, actions, label }: { model: ThreadListModel; views: ListViews | null; picked: ListPicked; actions: ListActions; /** Its name for a reader, a thread's by default. */ label?: string }) {
   const { t } = useInterfaceTranslation();
+  const [allViews, setAllViews] = useState(false);
   return (
     // The sidebar's list padding and its selected row (`bg-selected`, rounded), as every sidebar list draws a pick.
-    <nav aria-label={t("desk.opened.label")} className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto px-sm py-sm" data-thread-list={model.count}>
-      {model.views ? (
+    <nav aria-label={label ?? t("desk.opened.label")} className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto px-sm py-sm" data-thread-list={model.count}>
+      {views ? (
         <section className="flex flex-col" data-thread-list-group="views">
-          <RowButton className={cn(GROUP_HEAD, "rounded-sm", picked.views && PICKED)} aria-pressed={picked.views} onClick={actions.onViewsAll} data-thread-list-views-all={model.views.total}>
-            <span className="min-w-0 flex-1 truncate">{t("desk.opened.views")}</span>
-            <span className="shrink-0 font-mono tabular-nums">{model.views.more ? `${model.views.total}+` : model.views.total}</span>
-          </RowButton>
-          {/* Each line is the one every list of Views draws from (`outputLines`); the list adds its place and its ×. */}
-          {outputLines(model.views.lines, actions.onView).map((line, at) => <ViewLine key={line.id} line={line} picked={picked.line === pickKey.view(model.views!.lines[at]!)} onClose={() => actions.onViewClose(model.views!.lines[at]!)} />)}
-          {model.views.older > 0 || model.views.more ? (
-            <RowButton className={cn(LINE, "pl-xs text-muted-foreground")} onClick={actions.onViewsAll} data-thread-list-older={model.views.older}>
+          {views.onAll ? (
+            <RowButton className={cn(GROUP_HEAD, "rounded-sm", picked.views && PICKED)} aria-pressed={picked.views} onClick={views.onAll} data-thread-list-views-all={views.total}>
+              <span className="min-w-0 flex-1 truncate">{t("desk.opened.views")}</span>
+              <span className="shrink-0 font-mono tabular-nums">{views.more ? `${views.total}+` : views.total}</span>
+            </RowButton>
+          ) : (
+            <p className={GROUP_HEAD} data-thread-list-views-all={views.total}>
+              <span className="min-w-0 flex-1 truncate">{t("desk.opened.views")}</span>
+              <span className="shrink-0 font-mono tabular-nums">{views.total}</span>
+            </p>
+          )}
+          {/* Each line is the one every list of Views draws (`ViewLine`); the list adds its place and, in a thread, its ×. */}
+          {(allViews ? [...views.lines, ...(views.rest ?? [])] : views.lines).map((line) => <ViewLine key={line.id} line={line} picked={picked.line !== null && views.pick?.(line.id) === picked.line} onClose={views.onClose ? () => views.onClose!(line.id) : undefined} />)}
+          {!allViews && (views.older > 0 || views.more) ? (
+            <RowButton className={cn(LINE, "pl-xs text-muted-foreground")} onClick={views.onAll ?? (() => setAllViews(true))} data-thread-list-older={views.older}>
               <LineMark />
-              {model.views.more ? `${t("desk.opened.older", { count: model.views.older })}+` : t("desk.opened.older", { count: model.views.older })}
+              {views.more ? `${t("desk.opened.older", { count: views.older })}+` : t("desk.opened.older", { count: views.older })}
               <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" />
             </RowButton>
           ) : null}
@@ -99,16 +157,16 @@ export function ThreadList({ model, picked, actions }: { model: ThreadListModel;
         </section>
       ) : null}
       {model.work.length > 0 ? (
-        <section className="flex flex-col" data-thread-list-group="work">
-          <p className={GROUP_HEAD}>{t("desk.opened.work")}</p>
-          {model.work.map((session) => <SessionLine key={session.pane} session={session} picked={picked.session === session.pane} actions={actions} />)}
-        </section>
+        // Its first lines like PR's, standing open while the session the content shows is past them (operator, 2026-12-11).
+        <Group group="work" label={t("desk.opened.work")} items={model.work} open={model.work.findIndex((session) => session.pane === picked.session) >= FIRST_LINES}>
+          {(session) => <SessionLine key={session.pane} session={session} picked={picked.session === session.pane} actions={actions} />}
+        </Group>
       ) : null}
       {model.pulls.length > 0 ? (
-        <Group group="pulls" label={t("desk.opened.pulls")} items={model.pulls}>
+        // A pull request never carries a dot, so its line starts at the column's edge (operator, 2026-12-11, mockup B).
+        <Group group="pulls" label={t("desk.opened.pulls")} items={model.pulls} flush>
           {(pull) => (
             <RowButton key={pull.url} className={cn(LINE, "pl-xs", picked.line === pickKey.pull(pull) && PICKED)} aria-current={picked.line === pickKey.pull(pull) ? "true" : undefined} onClick={() => actions.onPull(pull)} data-thread-list-pull={pull.number}>
-              <LineMark />
               <PrMark state={pull.state} label={pullLabel(pull)} stale={pull.stale} />
               <span className="min-w-0 flex-1 truncate text-foreground">{pull.title}</span>
             </RowButton>
@@ -127,8 +185,9 @@ export function ThreadList({ model, picked, actions }: { model: ThreadListModel;
       {model.files.length > 0 ? (
         <Group group="files" label={t("desk.opened.files")} items={model.files}>
           {(display) => (
-            <TabLine key={display.id} label={displayName(display, t)} title={display.path} picked={picked.line === pickKey.tab(display)} onOpen={() => actions.onTab(display)} data-thread-list-file={display.id}>
-              <FileMark icon={fileIcon(display.label)} className={TAB_MARK} />
+            <TabLine key={display.id} label={displayName(display, t)} title={display.path || display.label} picked={picked.line === pickKey.tab(display)} onOpen={() => actions.onTab(display)} data-thread-list-file={display.id} data-thread-list-file-kind={display.kind}>
+              {/* A file's type, or the mark its tab wears on the strip for its changes (`±`) or an outside file. */}
+              {display.kind === "file" ? <FileMark icon={fileIcon(display.label)} className={TAB_MARK} /> : <ViewKindMark kind={display.kind} label={display.label} />}
             </TabLine>
           )}
         </Group>
@@ -138,12 +197,14 @@ export function ThreadList({ model, picked, actions }: { model: ThreadListModel;
 }
 
 /**
- * A group that grows long at the foot, PR, 브라우저 or 파일, drawn open (operator, thread #94, 2026-12-11, which took
- * back thread #66's one folded line): its name and count, its first `FIRST_LINES` lines, then `모두 보기` for the rest.
+ * A group that grows long, 작업, PR, 브라우저 or 파일, drawn open (operator, thread #94, 2026-12-11, which took back
+ * thread #66's one folded line; 작업 joined them the same day): its name and count, its first `FIRST_LINES` lines, then
+ * `모두 보기` for the rest. `open` shows every line, for a line the content shows that would be past the first.
  */
-function Group<T>({ group, label, items, children }: { group: string; label: string; items: readonly T[]; children: (item: T) => ReactNode }) {
+function Group<T>({ group, label, items, open = false, flush = false, children }: { group: string; label: string; items: readonly T[]; open?: boolean; /** Its lines have no dot column, so `모두 보기` lines up with their marks. */ flush?: boolean; children: (item: T) => ReactNode }) {
   const { t } = useInterfaceTranslation();
-  const [all, setAll] = useState(false);
+  const [pressed, setAll] = useState(false);
+  const all = pressed || open;
   return (
     <section className="flex flex-col" data-thread-list-group={group}>
       <p className={GROUP_HEAD}>
@@ -152,7 +213,7 @@ function Group<T>({ group, label, items, children }: { group: string; label: str
       </p>
       {(all ? items : items.slice(0, FIRST_LINES)).map(children)}
       {!all && items.length > FIRST_LINES ? (
-        <Button variant="text" size="inline" className="self-start py-xxs pl-lg text-caption" onClick={() => setAll(true)} data-thread-list-more={group}>{t("desk.opened.more")}</Button>
+        <Button variant="text" size="inline" className={cn("self-start py-xxs text-caption", flush ? "pl-xs" : "pl-lg")} onClick={() => setAll(true)} data-thread-list-more={group}>{t("desk.opened.more")}</Button>
       ) : null}
     </section>
   );
@@ -173,7 +234,7 @@ function TabLine({ label, title, picked, onOpen, children, ...data }: { label: s
  * A 볼 것 line as `outputLines` makes it: the 볼 것 dot in the list's left column while not looked at (`LineMark`,
  * operator 2026-12-10), its kind's mark, its name dimmed once looked at, and `×`, which takes it off the list (decision D-C).
  */
-function ViewLine({ line, picked, onClose }: { line: ViewLineValue; picked: boolean; onClose: () => void }) {
+function ViewLine({ line, picked, onClose }: { line: ViewLineValue; picked: boolean; /** Absent where the tab's `✕` closes the View. */ onClose?: () => void }) {
   const { t } = useInterfaceTranslation();
   return (
     <div className={cn("group relative flex min-w-0 items-center gap-xs pr-xxs pl-xs", LINE, picked && PICKED)} data-thread-list-view={line.id} data-thread-list-view-unseen={line.unseen ? "true" : undefined}>
@@ -181,9 +242,11 @@ function ViewLine({ line, picked, onClose }: { line: ViewLineValue; picked: bool
       <LineMark mark={line.unseen ? "look" : null} />
       <span className="pointer-events-none relative flex shrink-0 items-center">{line.mark}</span>
       <span className={cn("pointer-events-none relative min-w-0 flex-1 truncate", line.unseen ? "text-foreground" : "text-muted-foreground")}>{line.label}</span>
-      <Hint label={t("desk.opened.close")}>
-        <Button variant="row-action" size="icon-xs" className="relative opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`${t("desk.opened.close")}: ${line.label}`} onClick={onClose} data-thread-list-view-close={line.id}><XIcon /></Button>
-      </Hint>
+      {onClose ? (
+        <Hint label={t("desk.opened.close")}>
+          <Button variant="row-action" size="icon-xs" className="relative opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`${t("desk.opened.close")}: ${line.label}`} onClick={onClose} data-thread-list-view-close={line.id}><XIcon /></Button>
+        </Hint>
+      ) : null}
     </div>
   );
 }
@@ -193,7 +256,7 @@ function ViewLine({ line, picked, onClose }: { line: ViewLineValue; picked: bool
  * its left column empty, and under it its Conductor and the workers opened here, their dots in the same column and the
  * rest indented (D-A, D-B).
  */
-function MissionLines({ entry, picked, actions }: { entry: ListMission; picked: ListPicked; actions: ThreadListActions }) {
+function MissionLines({ entry, picked, actions }: { entry: ListMission; picked: ListPicked; actions: ListActions }) {
   const { mission, sessions } = entry;
   const { done, total } = missionCounts(mission);
   const number = missionNumber(mission.id);
@@ -219,9 +282,10 @@ function MissionLines({ entry, picked, actions }: { entry: ListMission; picked: 
  * its record, and `×` clears it from this list. A mission's Conductor keeps its name, `Conductor` after it one grey step
  * under it, as the session's head beside the thread says it, so the Conductors of two missions still read apart.
  */
-function SessionLine({ session, picked, indent = false, conductor = false, actions }: { session: ListSession; picked: boolean; indent?: boolean; conductor?: boolean; actions: ThreadListActions }) {
+function SessionLine({ session, picked, indent = false, conductor = false, actions }: { session: ListSession; picked: boolean; indent?: boolean; conductor?: boolean; actions: ListActions }) {
   const { t } = useInterfaceTranslation();
   const name = session.name;
+  const { onClear, onWorkspace, onEnd } = actions;
   return (
     <div className={cn("group relative flex min-w-0 items-center gap-xs pr-xxs pl-xs", LINE, picked && PICKED, session.ended && "opacity-(--opacity-dimmed)")} data-thread-list-session={session.pane} data-thread-list-session-ended={session.ended ? "true" : undefined} data-thread-list-session-mark={session.mark ?? "none"} data-thread-list-conductor={conductor ? "true" : undefined}>
       <RowOverlayButton className="rounded-sm" hover={!picked} aria-label={[name, conductor ? t("mission.conductor") : null, session.words].filter(Boolean).join(" · ")} aria-current={picked ? "true" : undefined} onClick={() => actions.onSession(session.pane)} />
@@ -234,12 +298,14 @@ function SessionLine({ session, picked, indent = false, conductor = false, actio
         <span className="min-w-0 truncate text-foreground">{name}</span>
         {conductor ? <span className="shrink-0 text-subtle-foreground" data-thread-list-conductor-word="true">{t("mission.conductor")}</span> : null}
       </span>
-      {session.words ? <span className="pointer-events-none relative shrink-0 truncate text-micro text-muted-foreground" data-thread-list-session-words="true">{session.words}</span> : null}
-      {session.ended ? (
+      {/* The dot says a standing session's state, so its words stay in its name for a reader alone; an ended row has no
+          dot and keeps them (operator, 2026-12-11). */}
+      {session.ended && session.words ? <span className="pointer-events-none relative shrink-0 truncate text-micro text-muted-foreground" data-thread-list-session-words="true">{session.words}</span> : null}
+      {session.ended && onClear ? (
         <Hint label={t("desk.opened.clear")}>
-          <Button variant="row-action" size="icon-xs" className="relative" aria-label={`${t("desk.opened.clear")}: ${name}`} onClick={() => actions.onClear(session.pane)} data-thread-list-clear={session.pane}><XIcon /></Button>
+          <Button variant="row-action" size="icon-xs" className="relative" aria-label={`${t("desk.opened.clear")}: ${name}`} onClick={() => onClear(session.pane)} data-thread-list-clear={session.pane}><XIcon /></Button>
         </Hint>
-      ) : (
+      ) : onWorkspace && onEnd ? (
         <DropdownMenu>
           <Hint label={t("desk.opened.menu")}>
             <DropdownMenuTrigger asChild>
@@ -247,11 +313,11 @@ function SessionLine({ session, picked, indent = false, conductor = false, actio
             </DropdownMenuTrigger>
           </Hint>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => actions.onWorkspace(session.pane)} data-thread-list-workspace={session.pane}>{t("desk.opened.big")}</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => actions.onEnd(session.pane)} data-thread-list-end={session.pane}>{t("desk.opened.end")}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onWorkspace(session.pane)} data-thread-list-workspace={session.pane}>{t("desk.opened.big")}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onEnd(session.pane)} data-thread-list-end={session.pane}>{t("desk.opened.end")}</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-      )}
+      ) : null}
     </div>
   );
 }
