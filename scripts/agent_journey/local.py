@@ -244,6 +244,24 @@ def agy_onboarded(home):
         "enterpriseOnboardingComplete": False}).encode())
 
 
+# What a used Pi keeps in its agent folder's `settings.json` once it has
+# started interactively. Pi 1.9.1 plays a one-time intro of its Radius
+# service over a new folder's first interactive start: it takes every key
+# until it is dismissed, and its Enter starts Radius's sign-in, so a brief
+# typed there was lost and the sign-in's method question stood in its place
+# (nightly 48745998868). Pi 1.10.0 no longer plays it; earlier Pis ignore the
+# key.
+PI_STARTED = {"radiusIntroShown": True}
+
+
+def pi_started(folder):
+    """Pi's agent `folder` (PI_CODING_AGENT_DIR) with the settings a used Pi
+    keeps (PI_STARTED), made before Pi first runs; a signed-in run's folder
+    holds a copy of the login and none of the operator's settings."""
+    private_directory(folder)
+    write_private(folder / "settings.json", json.dumps(PI_STARTED).encode())
+
+
 def agy_home(home, operator):
     """The daemon home a signed-in agy runs in (ROUTES), made before agy
     first runs: its first-run onboarding finished, as the operator's own agy

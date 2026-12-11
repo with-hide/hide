@@ -14,7 +14,7 @@ from pathlib import Path
 from agent_live_check.protection import private_directory, write_private
 
 from . import ci, update_policy
-from .local import PROFILE_ROOT
+from .local import PI_STARTED, PROFILE_ROOT
 from .fake_model import MODEL
 
 # Not a secret: the fake model takes any key, and a CLI needs one to start.
@@ -105,7 +105,8 @@ def grok_files(folder, url):
 
 def pi(home, url, root, local, key=KEY):
     """Pi 1.0.4's custom provider (`models.json`) and default model
-    (`settings.json`) in its agent folder."""
+    (`settings.json`) in its agent folder, whose settings are a used Pi's
+    (local.PI_STARTED)."""
     del root, local
     pi_files(home / ".pi/agent", url)
     return {"JOURNEY_FAKE_KEY": key}
@@ -118,7 +119,8 @@ def pi_files(folder, url):
     write_private(folder / "models.json", json.dumps({"providers": {PROVIDER: {
         "baseUrl": f"{url}/v1", "api": "openai-completions", "apiKey": "${JOURNEY_FAKE_KEY}",
         "models": [{"id": MODEL, "name": "Journey"}]}}}).encode())
-    write_private(folder / "settings.json", json.dumps({"defaultProvider": PROVIDER, "defaultModel": MODEL}).encode())
+    write_private(folder / "settings.json",
+                  json.dumps({**PI_STARTED, "defaultProvider": PROVIDER, "defaultModel": MODEL}).encode())
 
 
 def omp(home, url, root, local, key=KEY):
