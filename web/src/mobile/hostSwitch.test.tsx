@@ -7,7 +7,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { importAppFirst } from "./appImport";
 import { PHONE_PROTOCOL } from "./phoneVersion";
-import type { PhoneAgent } from "./protocol";
+import type { PhoneAgent, PhoneBot, PhoneMission, PhoneThreadRow } from "./protocol";
+import { notice } from "../../test/notices";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -248,6 +249,56 @@ it("shows a computer by the name its hello gives, so a phone paired before shows
   await vi.waitFor(() => expect(chips()).toEqual(["Mac A", "Mac B"]));
   const saved = () => (JSON.parse(localStorage.getItem("hide.phone.hosts.app.v1") ?? "[]") as { room: string; name: string }[]).map((host) => host.name);
   expect(saved()).toEqual(["Mac A", "Mac B"]);
+});
+
+// A thread mission's folded sessions must remain stable while the whole phone app opens its chip, including through Gathered.
+it.each(["own", "other"] as const)("renders a thread mission page from %s computer's chip with folded sessions", async (computer) => {
+  // jsdom has no CSS.escape; these fixture keys contain no CSS metacharacters.
+  vi.stubGlobal("CSS", { escape: (value: string) => value });
+  const { connection, a, serve } = await pageOnA();
+  await act(async () => connection.closeDetail());
+  await serve(a, { ...hello("Mac A"), device_connect: true });
+  let source = a;
+  if (computer === "other") {
+    await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+    source = FakeSocket.all[1]!;
+    await act(async () => source.open());
+    await serve(source, hello("Mac B"));
+  }
+  const conductor: PhoneAgent = { ...listed, pane_id: "w1:p2", root_pane_id: "w1:p2", title: "Conductor", bot_mission: 12 };
+  const worker: PhoneAgent = { ...conductor, pane_id: "w1:p3", root_pane_id: "w1:p3", title: "Build release" };
+  const mission: PhoneMission = {
+    id: "m-thread", title: "Thread release", device_id: "local", device_label: null, status: "running", decision: null, question: null, answer: null, answer_failed: null,
+    landing_order: [], created_at_unix_ms: 1_000, started_at_unix_ms: 1_000, closed_at_unix_ms: null, stale: false,
+    conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: conductor },
+    nodes: [{ key: "build", title: "Build release", kind: "change", depends_on: [], status: "working", blocked: null, delivery: "pr", pr: null, pr_state: null, base_pr: null, stage: null,
+      attention: null, landing: null, agent_runtime: "running", worker_agent: "claude", agent: worker, escalation: null }],
+  };
+  const agents = { ...AGENTS, groups: [], folded: [conductor, worker] };
+  const missions = { type: "missions", items: [mission], failed: false };
+  const bot: PhoneBot = { id: "deploy", name: "Deploy", default: false, look: { animal: "fox", color: "teal" }, agent: "claude", model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 1 }, more: false };
+  const thread: PhoneThreadRow = { number: 12, bot: "deploy", at_unix_ms: 1_000, last_at_unix_ms: 1_000, last_reply_at_unix_ms: 1_000, agent: "claude", title: "Release", files: 0, replies: 1, sessions: 2, state: "working", wait: null, unread: false, mark: "waiting", mark_read: false, blocked: null, rev: 1, line: null, missions: [mission.id] };
+  await serve(source, agents);
+  await serve(source, missions);
+  await serve(source, { type: "bots", bots: [bot], rows: [thread], asks: [] });
+  await serve(source, { type: "notices", items: [notice("bot_thread_working", { kind: "bot", device: "local", bot: "deploy", thread: 12 }, "working")], omitted: 0, needs_you: 0 });
+  const chip = () => container.querySelector<HTMLElement>('[data-phone-bot-work="12"] [data-phone-row-mission-open="m-thread"]');
+  await vi.waitFor(() => expect(chip()).not.toBeNull());
+  await act(async () => chip()!.click());
+  if (computer === "other") {
+    // The real address handler switches to B and waits for B's own frames, rather than carrying A's state over.
+    await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(3));
+    const opened = FakeSocket.all[2]!;
+    expect(opened.host.room).toBe(B);
+    await act(async () => opened.open());
+    await serve(opened, hello("Mac B"));
+    await serve(opened, agents);
+    await serve(opened, missions);
+  }
+  expect(container.querySelector('[data-phone-mission-page="m-thread"] [data-phone-mission-title]')?.textContent).toBe("Thread release");
+  expect(container.querySelector('[data-phone-mission-view="steps"]')?.textContent).toContain("Build release");
+  await act(async () => container.querySelector<HTMLElement>("[data-phone-mission-map-toggle]")!.click());
+  expect(container.querySelector("[data-phone-mission-map]")).not.toBeNull();
 });
 
 it("loads the start page at the switched address only when the computer's join names another phone protocol", async () => {

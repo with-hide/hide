@@ -123,6 +123,12 @@ pub(super) struct Threads {
     /// pass read them, so a mission that starts or stops asking composes
     /// the threads again; in memory only.
     mission_calls: Vec<(u64, String, u64)>,
+    /// Who conducts each mission the threads record, by thread and
+    /// registration, while Hide Bot is on (`Runtime::bot_mission_work`), as
+    /// the rows were last laid by: a thread recording a mission, a session
+    /// taking one over, or Hide Bot switched lays them again (mission-147);
+    /// in memory only.
+    mission_conductors: Vec<(u64, String)>,
     /// How full each thread's session context is, as its agent last told
     /// it; in memory only, so after a restart a thread shows none until its
     /// agent tells it again.
@@ -171,6 +177,10 @@ pub(super) struct SpawnedFacts {
     /// Its sessions cancelled while they waited in Desk's queue, which its
     /// row does not count (D-16).
     pub(super) cancelled: u32,
+    /// When a session of its that conducts a mission last moved, as its row
+    /// says (`changed_at_unix_ms`): the thread's row stands for that mission,
+    /// so its time follows it (mission-147).
+    pub(super) mission_moved_ms: Option<u64>,
 }
 
 /// One session a thread started as its tab reads it: its card, and the
@@ -228,6 +238,7 @@ impl Default for Threads {
             made: BTreeMap::new(),
             child_work: BTreeMap::new(),
             mission_calls: Vec::new(),
+            mission_conductors: Vec::new(),
             context: HashMap::new(),
             choice: HashMap::new(),
             over_cap: false,
@@ -936,6 +947,13 @@ pub(super) struct Facts {
     pub(super) spawned_open: bool,
     /// A session it started has work in progress (`SpawnedFacts::working`).
     pub(super) spawned_working: bool,
+    /// When a session it started that conducts a mission last moved
+    /// (`SpawnedFacts::mission_moved_ms`).
+    pub(super) mission_moved_ms: Option<u64>,
+    /// A mission it records still plans or runs: the thread stands in 작업 중
+    /// for it, its row standing for the mission (mission-147), until the
+    /// mission closes, waiting for its merges included.
+    pub(super) mission_running: bool,
     /// Sessions it started that were cancelled while they waited.
     pub(super) spawned_cancelled: u32,
     /// Its place in the seat line, from 1.
@@ -961,6 +979,7 @@ pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
         || facts.owed
         || facts.spawned_open
         || facts.spawned_working
+        || facts.mission_running
         || facts.sessions_owed
         || line.line_since_ms.is_some()
         || line.queued > 0
@@ -1031,6 +1050,18 @@ pub(super) fn shown_child_work(read: ChildRead, called: Option<&str>) -> DeskThr
     }
 }
 
+/// The missions a thread's row stands for (`DeskThreadRow::row_missions`):
+/// the open ones in their order, then those ended unread, each once.
+pub(super) fn row_missions(open: &[String], ended: &[String]) -> Vec<String> {
+    let mut missions = open.to_vec();
+    for id in ended {
+        if !missions.contains(id) {
+            missions.push(id.clone());
+        }
+    }
+    missions
+}
+
 /// The status mark a thread's state draws (D-30), the sidebar's for a task
 /// row in the same state, read as a session whose parent is its bot: the bot
 /// at work is the working dot, the bot at rest while a session it started
@@ -1062,7 +1093,8 @@ pub(super) fn thread_mark(
 }
 
 /// A thread's state (D-11), first that holds: asking, thinking, waiting,
-/// stopped, working, done. It asks while it puts up a 내 차례 line, read
+/// working for a mission it records that plans or runs, stopped, working
+/// (a session it started at work), done. It asks while it puts up a 내 차례 line, read
 /// from that line's own pick (`Facts::asks`) and from nothing else, so the
 /// dot never asks what the thread does not show (with-hide/hide#3838); a
 /// seat still opening waits: its agent thinks once it took the message.
@@ -1073,6 +1105,10 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
         DeskThreadState::Thinking
     } else if facts.loading || line.line_since_ms.is_some() || line.can_go() || facts.owes {
         DeskThreadState::Waiting
+    } else if facts.mission_running {
+        // Its row stands for the mission on the lists (mission-147), which
+        // runs on whatever stopped the thread's own agent.
+        DeskThreadState::Working
     } else if line.stopped.is_some() || line.paused {
         DeskThreadState::Stopped
     } else if facts.spawned_working {
@@ -1090,6 +1126,14 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
 fn reads_as_finished(row: &DeskThreadRow, ask: Option<&(DeskThreadAsk, Option<u64>)>) -> bool {
     use crate::agent_state::RowMark;
     ask.is_none() && matches!(row.mark, RowMark::Done | RowMark::Unread)
+}
+
+/// When thread `row`'s line to read stands by: its last reply, or the end of
+/// a mission it has to read when that is later (mission-147).
+fn read_since(row: &DeskThreadRow) -> u64 {
+    row.last_reply_at_unix_ms
+        .unwrap_or(row.last_at_unix_ms)
+        .max(row.ended_at_unix_ms.unwrap_or_default())
 }
 
 /// The one place threads are counted (operator decision 2026-12-10, thread
@@ -1143,6 +1187,7 @@ impl Runtime {
             entry.spawned_open = spawned.open;
             entry.spawned_working = spawned.working;
             entry.spawned_cancelled = spawned.cancelled;
+            entry.mission_moved_ms = spawned.mission_moved_ms;
         }
         for (number, running) in self.desk_running_by_thread() {
             facts.entry(number).or_default().running = running;
@@ -1155,6 +1200,13 @@ impl Runtime {
             let entry = facts.entry(number).or_default();
             entry.sessions_owed = true;
             entry.owes = self.desk_owes(line) && self.desk_thread_can_move(line);
+        }
+        // A mission it records that still plans or runs keeps it at work,
+        // whatever its Conductor's own turn does (mission-147).
+        for line in self.desk.threads.lines() {
+            if self.desk_thread_mission_running(line) {
+                facts.entry(line.number).or_default().mission_running = true;
+            }
         }
         // Whether it asks is read off the one pick of its 내 차례 line, once
         // every other fact is in, so its state and its line never disagree
@@ -1177,6 +1229,51 @@ impl Runtime {
             }
         }
         facts
+    }
+
+    /// Whether a mission thread `line` records still plans or runs.
+    fn desk_thread_mission_running(&self, line: &ThreadLine) -> bool {
+        line.missions.iter().any(|id| {
+            self.snapshot.missions.items.iter().any(|mission| {
+                mission.id == *id
+                    && matches!(
+                        mission.status,
+                        crate::missions::MissionStatus::Planning
+                            | crate::missions::MissionStatus::Running
+                    )
+            })
+        })
+    }
+
+    /// Mission `mission` closed (done, waiting for its merges, or
+    /// cancelled) from planning or running: each thread that records it is
+    /// a line to read until a window shows it (operator decision 2026-12-11,
+    /// mission-147), saved with the index. None while Hide Bot is off, when
+    /// the mission is the operator's own row (D-35).
+    pub(in crate::runtime) fn desk_note_mission_ended(&mut self, mission: &str) {
+        if !self.desk.stored.settings.enabled {
+            return;
+        }
+        let numbers: Vec<u64> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| line.missions.iter().any(|known| known == mission))
+            .map(|line| line.number)
+            .collect();
+        let mut moved = Vec::new();
+        for number in numbers {
+            if let Some(line) = self.desk.threads.line_mut(number)
+                && line.note_mission_ended(mission)
+            {
+                moved.push(number);
+            }
+        }
+        if moved.is_empty() {
+            return;
+        }
+        self.desk.threads.lines_changed(moved);
+        self.compose_desk_threads();
     }
 
     /// The work thread `thread`'s agent still runs in the background, as
@@ -1399,11 +1496,18 @@ impl Runtime {
                     .is_some_and(|row| DeskJobActivity::of(row) == DeskJobActivity::Working);
                 let open = found.card.has_work();
                 let cancelled = found.card.state == DeskJobState::Cancelled;
-                if open || working || cancelled {
+                // A session conducting a mission moves the thread's time,
+                // its row standing for the mission (mission-147).
+                let moved = found
+                    .row
+                    .filter(|_| found.card.mission.is_some())
+                    .and_then(|row| row.changed_at_unix_ms);
+                if open || working || cancelled || moved.is_some() {
                     let entry = facts.entry(line.number).or_default();
                     entry.open |= open;
                     entry.working |= working;
                     entry.cancelled += u32::from(cancelled);
+                    entry.mission_moved_ms = entry.mission_moved_ms.max(moved);
                 }
                 if let Some(child) = child_session(spawned, found, working) {
                     children.push(child);
@@ -1663,6 +1767,24 @@ impl Runtime {
         self.desk.stored.settings.enabled
     }
 
+    /// Whether what thread `line` has unread finished, the green of a
+    /// finished turn to read rather than the plain dot of a cut one: its
+    /// reply when that is unread, as it ended; else a mission's end, unless
+    /// every unread end is a cancel, a stop as a cut reply is.
+    fn desk_thread_finished(&self, line: &ThreadLine) -> bool {
+        if line.reply_unread() || line.ended_missions.is_empty() {
+            return !line.last_reply_cut;
+        }
+        line.ended_missions.iter().any(|id| {
+            self.snapshot
+                .missions
+                .items
+                .iter()
+                .find(|mission| mission.id == *id)
+                .is_none_or(|mission| mission.status != crate::missions::MissionStatus::Cancelled)
+        })
+    }
+
     fn desk_thread_row_with_ask(
         &self,
         line: &ThreadLine,
@@ -1677,6 +1799,21 @@ impl Runtime {
             opener: line.opener.clone(),
             at_unix_ms: line.at_ms,
             last_at_unix_ms: line.last_at_ms,
+            moved_at_unix_ms: line
+                .last_at_ms
+                .max(facts.mission_moved_ms.unwrap_or_default()),
+            ended_at_unix_ms: line
+                .ended_missions
+                .iter()
+                .filter_map(|id| {
+                    self.snapshot
+                        .missions
+                        .items
+                        .iter()
+                        .find(|mission| mission.id == *id)?
+                        .closed_at_unix_ms
+                })
+                .max(),
             last_reply_at_unix_ms: line.last_reply_at_ms,
             agent: line.agent,
             title: shown_title(line, self.agent_summary()),
@@ -1708,7 +1845,7 @@ impl Runtime {
                 .then_some(line.line_since_ms)
                 .flatten(),
             unread: line.unread(),
-            mark: thread_mark(state, line.unread(), !line.last_reply_cut),
+            mark: thread_mark(state, line.unread(), self.desk_thread_finished(line)),
             mark_read: state == DeskThreadState::Asking
                 && !(calls && ask.is_some_and(|(_, read_reply)| read_reply.is_none())),
             blocked: self.desk_thread_blocked(line),
@@ -1719,6 +1856,10 @@ impl Runtime {
                 .map(super::made::row_cut)
                 .unwrap_or_default(),
             missions: line.missions.clone(),
+            row_missions: row_missions(
+                &self.desk.threads.child_work(line.number).missions,
+                &line.ended_missions,
+            ),
             child_work: shown_child_work(
                 self.desk.threads.child_work(line.number),
                 ask.filter(|_| state == DeskThreadState::Asking)
@@ -1784,10 +1925,7 @@ impl Runtime {
             // work, an asking thread's state being none of the working ones.
             if reads_as_finished(&row, ask.as_ref()) {
                 if calls {
-                    reads.push((
-                        row.last_reply_at_unix_ms.unwrap_or(row.last_at_unix_ms),
-                        row.number,
-                    ));
+                    reads.push((read_since(&row), row.number));
                 }
             } else if matches!(
                 row.state,
@@ -2094,8 +2232,22 @@ impl Runtime {
             .desk_session_call(line, facts)
             .filter(|call| call.now || !own)
         {
+            let mission_address = match &call.of {
+                super::parent::SessionCallOf::Ask(asked) if asked.mission => {
+                    Some(crate::agent_state::phone::AgentKey::for_pane(
+                        self.node.as_str(),
+                        &asked.pane_id,
+                    ))
+                }
+                _ => None,
+            };
             let kind = self.desk_session_call_kind(call.of);
-            let ask = self.desk_thread_ask_line(line, facts, call.since_ms, call.since_ms, kind);
+            let mut ask =
+                self.desk_thread_ask_line(line, facts, call.since_ms, call.since_ms, kind);
+            if let Some(address) = mission_address {
+                ask.mission_device = Some(address.device_id);
+                ask.mission_pane = Some(address.pane_id);
+            }
             return Some((ask, None));
         }
         question
@@ -2216,11 +2368,39 @@ impl Runtime {
                     .map(move |(since, id)| (line.number, id.to_owned(), since))
             })
             .collect();
-        if calls == self.desk.threads.mission_calls {
+        if calls != self.desk.threads.mission_calls {
+            self.desk.threads.mission_calls = calls;
+            self.compose_desk_threads();
+        }
+        self.desk_lay_mission_conductors();
+    }
+
+    /// Lays the rows again once who conducts the missions the threads
+    /// record moved (a thread recorded one, a session took one over, Hide
+    /// Bot was switched): those sessions fold into their thread's row, or
+    /// come back as the operator's own, at once rather than at the rows'
+    /// next move (mission-147, `bot_mission_work`).
+    fn desk_lay_mission_conductors(&mut self) {
+        let book = &self.missions.book;
+        let conductors: Vec<(u64, String)> = if self.desk.stored.settings.enabled {
+            self.desk
+                .threads
+                .lines()
+                .flat_map(|line| {
+                    line.missions.iter().filter_map(move |id| {
+                        let mission = book.get(id)?;
+                        Some((line.number, mission.conductor.agent_id.clone()?))
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if conductors == self.desk.threads.mission_conductors {
             return;
         }
-        self.desk.threads.mission_calls = calls;
-        self.compose_desk_threads();
+        self.desk.threads.mission_conductors = conductors;
+        self.refresh_agent_lineage();
     }
 
     /// The question thread `line` holds for the operator, read or not, and
@@ -2297,6 +2477,8 @@ impl Runtime {
                 .into_iter()
                 .map(|(_, id)| id.to_owned())
                 .collect(),
+            mission_pane: None,
+            mission_device: None,
         }
     }
 
@@ -2970,6 +3152,7 @@ mod tests {
             projects_cut: false,
             missions: Vec::new(),
             mission_answers: Vec::new(),
+            ended_missions: Vec::new(),
             last_reply: None,
             last_reply_at_ms: None,
             last_reply_cut: false,

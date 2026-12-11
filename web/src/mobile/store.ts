@@ -48,7 +48,7 @@ export type PhonePlace =
   | { kind: "automation"; id: string }
   | { kind: "bot"; id: string }
   | { kind: "thread"; bot: string; thread: number }
-  | { kind: "agent"; key: AgentKey; view: DetailTab; under: Exclude<PhonePlace, { kind: "agent" }> };
+  | { kind: "agent"; key: AgentKey; view: DetailTab; offList?: string; under: Exclude<PhonePlace, { kind: "agent" }> };
 
 /** The most screens the back record keeps; past it the oldest is dropped, so a long walk across tabs never grows it without end. */
 export const BACK_TRAIL_CAP = 16;
@@ -170,6 +170,12 @@ export type Detail = {
   queue: InputQueue | null;
   /** The words the pane's terminal input holds, which the strip over the reply shows; null while it holds none or the computer sends none. */
   leftover: ThreadLeftover | null;
+  /**
+   * A session that may leave a bounded list frame (a mission a Hide Bot thread started, mission-147), with its name, "" for
+   * none. Kept from its first open, even while listed, and in back history: only the computer can say it is gone (`rows`
+   * `gone`). Absent for ordinary sessions, whose list membership decides their lifetime.
+   */
+  offList?: string;
 };
 
 /**
@@ -263,6 +269,11 @@ type PhoneState = {
   vapidKey: string | null;
   /** Null until the first list arrives; kept across a lost connection. */
   groups: AgentGroup[] | null;
+  /**
+   * The sessions of the missions Hide Bot's threads started, each with its children, which no group lists (the frame's
+   * `folded`, mission-147): opened from a thread's 내 차례 line or a mission's page, never drawn as rows.
+   */
+  folded: PhoneAgent[];
   /** The paired Mac and the devices it reaches, as the last list carried them. */
   devices: PhoneDevice[];
   /** The agents the last list left out to fit one relay message, shown as a line under the list. */
@@ -431,6 +442,7 @@ const initial: PhoneState = {
   notifications: "unasked",
   vapidKey: null,
   groups: null,
+  folded: [],
   devices: [],
   agentsOmitted: 0,
   gatheredNeedsYou: null,
@@ -569,6 +581,7 @@ export function applyFrame(frame: ServerFrame): void {
       setAgentCopies(frame.agent_copies);
       patch({
         groups: frame.groups,
+        folded: frame.folded ?? [],
         // A listed agent's turn tells only that an ask known by an earlier turn ended; a call's ask waits for its own detail.
         answers: listedAgents(frame.groups).reduce((answers, agent) => (agent.changed_at_unix_ms === null ? answers : withoutEnded(answers, agent, { turn: agent.changed_at_unix_ms })), state.answers),
         devices: frame.devices,
@@ -786,7 +799,7 @@ export function followBotAddress(state: PhoneState, previous: PhoneState): void 
 /** The screen on view now, as the back record keeps it; Settings is no place of its own, since it opens only over a list. */
 export function placeOf(state: PhoneState): PhonePlace {
   const under = pageOf(state);
-  return state.detail ? { kind: "agent", key: state.detail.key, view: state.detail.tab, under } : under;
+  return state.detail ? { kind: "agent", key: state.detail.key, view: state.detail.tab, ...(state.detail.offList === undefined ? {} : { offList: state.detail.offList }), under } : under;
 }
 
 function pageOf(state: PhoneState): Exclude<PhonePlace, { kind: "agent" }> {
@@ -972,10 +985,16 @@ export function missionOf(missions: readonly PhoneMission[] | null, id: string |
 }
 
 /** The agent a detail shows, from the current list; null once it left the list. */
-export function agentOf(groups: AgentGroup[] | null, key: AgentKey | null): PhoneAgent | null {
+export function agentOf(groups: AgentGroup[] | null, key: AgentKey | null, folded: readonly PhoneAgent[] = []): PhoneAgent | null {
   if (!groups || !key) return null;
-  return listedAgents(groups).find((candidate) => sameKey(candidate, key)) ?? null;
+  return listedAgents(groups, folded).find((candidate) => sameKey(candidate, key)) ?? null;
 }
+
+/** The folded sessions (`folded`) with their children, as `listedAgents` walks a group's. */
+export function foldedAgents(folded: readonly PhoneAgent[]): PhoneAgent[] {
+  return listedAgents([], folded);
+}
+
 
 /** This computer's own lines, each kind in the group its notice list stands it in, with the words its frames carry (`ownRowsOf`). */
 export function useOwnRows(): KindRows[] {

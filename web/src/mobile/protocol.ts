@@ -59,6 +59,8 @@ export type PhoneAgent = {
   tool?: string;
   /** The Hide Bot thread that handed this mission's Conductor off, the desktop row's (`AgentRow.bot_conductor`): the row wears that bot's face and opens the thread; absent on every other row, and from a Mac that predates it. */
   bot_conductor?: { bot?: string; thread: number };
+  /** The thread whose mission this session belongs to; its detail may outlive a bounded list frame. */
+  bot_mission?: number;
   agent_kind: string;
   title: string;
   place: string | null;
@@ -167,8 +169,8 @@ export function linkMark(device: PhoneDevice): "SSH" | "WSL" | null {
   return device.link === "ssh" ? "SSH" : device.link === "wsl" ? "WSL" : null;
 }
 
-/** Every agent the list holds, a parent before its children, shown or folded. */
-export function listedAgents(groups: readonly AgentGroup[]): PhoneAgent[] {
+/** Every agent the list holds and its folded sessions, a parent before its children, preserving each row. */
+export function listedAgents(groups: readonly AgentGroup[], folded: readonly PhoneAgent[] = []): PhoneAgent[] {
   const all: PhoneAgent[] = [];
   const add = (agent: PhoneAgent) => {
     all.push(agent);
@@ -178,6 +180,7 @@ export function listedAgents(groups: readonly AgentGroup[]): PhoneAgent[] {
   for (const group of groups) {
     for (const row of [...group.rows, ...(group.more ?? [])]) if (row.kind === "agent") add(row);
   }
+  for (const agent of folded) add(agent);
   return all;
 }
 
@@ -496,7 +499,7 @@ export type ServerFrame =
    * `agent_copies` are the operator's copies of built-in agents, drawn with their base's mark under their own name; absent from a computer before them.
    */
   /** `omitted` counts the agents hided left out to keep the frame within one relay message. */
-  | { type: "agents"; groups: AgentGroup[]; omitted?: number; devices: PhoneDevice[]; interface_language: string | null; color_theme: string | null; agent_copies?: AgentCopy[] }
+  | { type: "agents"; groups: AgentGroup[]; omitted?: number; devices: PhoneDevice[]; interface_language: string | null; color_theme: string | null; agent_copies?: AgentCopy[]; /** The sessions of missions Hide Bot's threads started, which no group lists (mission-147); absent while none and from a Mac before it. */ folded?: PhoneAgent[] }
   /** The missions this Mac holds, newest first in each state; `failed` when the record could not be read; `omitted` counts the ones past the frame's caps. */
   | { type: "missions"; items: PhoneMissionOnWire[]; failed: boolean; omitted?: number }
   /** The core's one notice list as this computer's phone reads it (mission-135 phone, `PhoneNotices`): where each own line stands, and 내 차례's whole count. */
@@ -717,7 +720,7 @@ export type PhoneBot = {
 };
 
 /** A thread's row in its bot's room (the desktop's `DeskThreadRow`, its first post cut to its title and its files to their count). */
-export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last_at_unix_ms" | "last_reply_at_unix_ms" | "agent" | "title" | "working_line" | "files" | "replies" | "sessions" | "state" | "wait" | "unread" | "mark" | "mark_read" | "blocked" | "rev"> &
+export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last_at_unix_ms" | "moved_at_unix_ms" | "ended_at_unix_ms" | "last_reply_at_unix_ms" | "agent" | "title" | "working_line" | "files" | "replies" | "sessions" | "state" | "wait" | "unread" | "mark" | "mark_read" | "blocked" | "rev"> &
   /** The work its agent runs in the background, the desktop row's counts and names, which the tray's 도는 중 lists; absent while none and from a Mac that predates it. */
   Pick<DeskThreadRow, "subagents" | "subagent_rows" | "background" | "background_rows"> & {
   bot: string;
@@ -734,6 +737,8 @@ export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last
   line: { kind: "text"; text: string } | { kind: "handed"; name: string; line: string } | null;
   /** What the sessions it started made (`DeskThreadMade`, mission-135), absent while they made nothing and from a computer before it. */
   made?: PhoneThreadMade;
+  /** The missions its row stands for, each worn as its chip (`DeskThreadRow.row_missions`, mission-147); absent while none and from a computer before it. */
+  missions?: string[];
 };
 
 /**
@@ -748,8 +753,8 @@ export type PhoneThreadMade = {
   pulls?: SessionPull[];
 };
 
-/** A thread's line of 내 차례 (`desk_threads.asks`), the pane of a session it names left on the computer. */
-export type PhoneBotAsk = Omit<DeskThreadAsk, "ask" | "menu"> & { bot: string; ask: DeskAskWords };
+/** A thread's line of 내 차례 (`desk_threads.asks`); only a mission session carries its address to the phone. */
+export type PhoneBotAsk = Omit<DeskThreadAsk, "ask" | "menu" | "mission_pane" | "mission_device"> & { bot: string; ask: DeskAskWords; /** The pane of the mission's session it asks for, which the phone opens to answer it (mission-147); absent otherwise. */ pane_id?: string; /** That pane's device, as the core projection keys it. */ device_id?: string };
 
 /** A call on Hide Bot's threads; `send` with `ask` answers that card, `way` saying how. */
 export type BotThreadCall =
@@ -803,7 +808,7 @@ export type PhoneThreadPage = {
   /** The model and effort that bar shows, the desktop page's own (`DeskThreadPage.choice`); absent where nothing says and from an older computer. */
   choice?: ThreadChoice;
   /** What the thread asks, read or not, until answered or folded, which the tray over its box lists (`DeskThreadPage.question`), the value its dot reads; absent while none and from a Mac that predates it. */
-  question?: { id: string; since_unix_ms: number; ask: DeskAskWords };
+  question?: { id: string; since_unix_ms: number; ask: DeskAskWords; /** The pane of the mission's session it asks for (mission-147), which the phone opens to answer it. */ pane_id?: string; /** That pane's device, as the core projection keys it. */ device_id?: string };
   /** The question the thread holds while `question` is another ask before it, the tray's second line (`DeskThreadPage.held_question`); absent while none and from an older Mac. */
   held_question?: { id: string; since_unix_ms: number; ask: DeskAskWords };
 };

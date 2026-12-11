@@ -103,9 +103,10 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const [text, setText] = useState("");
   const detail = usePhone((s) => s.detail);
   const groups = usePhone((s) => s.groups);
+  const folded = usePhone((s) => s.folded);
   const connected = usePhone((s) => s.connected);
   const unreachable = usePhone((s) => s.unreachable);
-  const agent = agentOf(groups, detail?.key ?? null);
+  const agent = agentOf(groups, detail?.key ?? null, folded);
   const rows = detail?.rows ?? null;
   const conversation = detail?.conversation ?? null;
   // The shell under a sleeping agent is not who the operator was talking to: its state stands in the terminal's place, nothing can
@@ -117,8 +118,9 @@ export function Detail({ onBack }: { onBack: () => void }) {
   const tab = detail ? shownTab(detail, hasConversation) : "conversation";
   const viewing = tab === "looks" ? (detail?.look ?? null) : null;
   const showsConversation = tab === "conversation" && conversation !== "none";
-  // A pane that left the list is gone for the reply bar too (B28).
-  const gone = rows?.state === "gone" || (groups !== null && !agent);
+  // A pane that left the list is gone for the reply bar too (B28); one opened by its address that no frame holds (a thread's
+  // mission session, mission-147) is gone only when the computer says so.
+  const gone = rows?.state === "gone" || (groups !== null && !agent && detail?.offList === undefined);
   // The terminal says what became of the terminal; over the conversation, 볼 것 and a View, a gone agent is one no longer in the
   // list, said quietly, since the Views it opened can still be read (B28).
   const onTerminal = tab !== "looks" && !showsConversation;
@@ -149,7 +151,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
         <PageHead
           back={{ label: t("mobile.list"), onClick: onBack, tag: "true" }}
           lead={agent ? <AgentLead agent={agent} /> : null}
-          title={agent?.title ?? ""}
+          title={agent?.title ?? detail?.offList ?? ""}
           line={agent ? <PlaceParts agent={agent} alone /> : null}
           titleEnd={detail ? <DetailLinks agentKey={detail.key} /> : null}
         >

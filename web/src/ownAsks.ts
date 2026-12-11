@@ -24,6 +24,7 @@ import { tileDevices } from "./devices";
 import type { ConnectionRequestLine, OwnGroup, OwnGroups, PeerUpdateLine } from "./agentScope";
 import type { Automation, AutomationPauseReason, AutomationRecord, AutomationRun, AutomationsSection, DeskCardKind, DeskThreadAsk, DeskThreadRow, DeskThreadsSection, Device, SnapshotRest } from "./snapshot";
 import { threadRow } from "./deskThreads";
+import { HOLD } from "./threadChildWork";
 import { restingOn, threadsAtWorkOn, type Notices } from "./notices";
 
 /** An automation stopped for a person to fix (B23): why, since when, and the machine that runs it. */
@@ -210,9 +211,9 @@ export function deskAsks(section: DeskThreadsSection | null, ids: readonly numbe
  * The Hide Bot threads `ids` names (a scope's `desk_reads`) on `deviceId`, in its order, each with its row as the
  * section carries it; one this window's section no longer carries is left out.
  */
-/** When a thread's finished reply came, which a line to read stands by: its last reply's time, else its last post's. */
-export function deskReadSince(row: Pick<DeskThreadRow, "last_reply_at_unix_ms" | "last_at_unix_ms">): number {
-  return row.last_reply_at_unix_ms ?? row.last_at_unix_ms;
+/** When a thread's finished reply came, which a line to read stands by: its last reply's time, else its last post's; a mission's end it has to read when later (mission-147). */
+export function deskReadSince(row: Pick<DeskThreadRow, "last_reply_at_unix_ms" | "last_at_unix_ms" | "ended_at_unix_ms">): number {
+  return Math.max(row.last_reply_at_unix_ms ?? row.last_at_unix_ms, row.ended_at_unix_ms ?? 0);
 }
 
 export function deskReads(section: DeskThreadsSection | null, ids: readonly number[], deviceId: string): DeskThreadLine[] {
@@ -268,7 +269,8 @@ export function deskAskLine(ask: { ask: DeskAskWords }, t: (key: MessageKey) => 
     case "session": {
       // A stop on a screen only a person ends is said by what stopped it, as the session's row says it (with-hide/hide
       // issue 3841); a letter it left unanswered carries no line of its own: the session's name says who waits.
-      const line = ask.ask.subject?.cause === "screen" ? t(`agents.screen.${ask.ask.subject.asks}`) : ask.ask.line;
+      // A prompt that left no words (a native approval) is said by what it waits on (mission-147).
+      const line = ask.ask.subject?.cause === "screen" ? t(`agents.screen.${ask.ask.subject.asks}`) : ask.ask.line || (ask.ask.asks ? t(HOLD[ask.ask.asks]) : "");
       return line ? `${ask.ask.name} · ${line}` : ask.ask.name;
     }
     case "question":
@@ -330,13 +332,13 @@ export function listedRests(notices: Notices, section: AutomationsSection | null
 /**
  * The Hide Bot threads at work on `deviceId`, each its one row in the 태스크 list's 작업 중, for itself and every session it
  * started, which have no row of their own (operator decision 2026-12-11), where and in the order the notice list stands them
- * (`threadsAtWorkOn`), each since it last moved (`last_at_unix_ms`); a thread whose row this window's section no longer
+ * (`threadsAtWorkOn`), each since it or a mission it stands for last moved (`moved_at_unix_ms`); a thread whose row this window's section no longer
  * carries is left out.
  */
 export function listedWorks(notices: Notices, threads: DeskThreadsSection | null, deviceId: string): OwnAsk[] {
   return threadsAtWorkOn(notices, deviceId).flatMap((item): OwnAsk[] => {
     const row = item.place.kind === "bot" ? threadRow(item.place.thread, threads) : null;
-    return row ? [{ kind: "desk_thread", ask: { thread: row.number, row, since_unix_ms: row.last_at_unix_ms, device_id: deviceId }, group: item.group }] : [];
+    return row ? [{ kind: "desk_thread", ask: { thread: row.number, row, since_unix_ms: row.moved_at_unix_ms ?? row.last_at_unix_ms, device_id: deviceId }, group: item.group }] : [];
   });
 }
 

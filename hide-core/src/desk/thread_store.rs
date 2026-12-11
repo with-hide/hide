@@ -269,6 +269,15 @@ pub(crate) struct ThreadLine {
     /// once it reached the Conductor; at most one a recorded mission.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mission_answers: Vec<ThreadMissionAnswer>,
+    /// The missions it records that closed (done, waiting for their merges,
+    /// or cancelled) since a window last showed the thread, oldest first
+    /// (operator decision 2026-12-11, mission-147): while any is here the
+    /// thread is a line to read, as a reply no window has read is, until a
+    /// window shows their end cards ([`ThreadLine::note_mission_ended`],
+    /// [`ThreadLine::read_mission_ends`]). Saved with the index, so it
+    /// outlives a restart; at most the missions the line records.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ended_missions: Vec<String>,
     /// Hide Bot's last reply, by its item id in the thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply: Option<u64>,
@@ -566,6 +575,7 @@ impl ThreadLine {
             projects_cut: false,
             missions: Vec::new(),
             mission_answers: Vec::new(),
+            ended_missions: Vec::new(),
             last_reply: None,
             last_reply_at_ms: None,
             last_reply_cut: false,
@@ -730,6 +740,28 @@ impl ThreadLine {
         }
         self.missions.push(id.to_owned());
         Ok(true)
+    }
+
+    /// Mission `mission`, which the line records, closed: the thread is a
+    /// line to read until a window shows it. Whether the line changed. A
+    /// mission it no longer records is let go, so the list stays within the
+    /// missions it records.
+    pub(crate) fn note_mission_ended(&mut self, mission: &str) -> bool {
+        if !self.missions.iter().any(|known| known == mission)
+            || self.ended_missions.iter().any(|known| known == mission)
+        {
+            return false;
+        }
+        let missions = &self.missions;
+        self.ended_missions.retain(|known| missions.contains(known));
+        self.ended_missions.push(mission.to_owned());
+        true
+    }
+
+    /// A window showed the thread, its missions' end cards with it: the
+    /// ends are read. Whether any was unread.
+    pub(crate) fn read_mission_ends(&mut self) -> bool {
+        !std::mem::take(&mut self.ended_missions).is_empty()
     }
 
     /// Keeps the operator's answer to mission `mission`, in place of the one
@@ -897,7 +929,8 @@ impl ThreadLine {
         changed
     }
 
-    /// Whether a reply stands unread. `last_reply` and `seen` (and
+    /// Whether a reply, or a mission's end ([`ThreadLine::ended_missions`]),
+    /// stands unread. `last_reply` and `seen` (and
     /// `question_read`'s reply) compare numbers of replies and question
     /// cards, which `Conversation::next_id` gives when the item is placed,
     /// so among them a larger number is a later item. A user message keeps
@@ -905,6 +938,11 @@ impl ThreadLine {
     /// holds for it: a connection reading on from an item uses
     /// [`ThreadBody::placed_after`], never a comparison of numbers.
     pub(crate) fn unread(&self) -> bool {
+        self.reply_unread() || !self.ended_missions.is_empty()
+    }
+
+    /// Whether its last reply stands unread, apart from a mission's end.
+    pub(crate) fn reply_unread(&self) -> bool {
         self.last_reply.is_some_and(|reply| reply > self.seen)
     }
 

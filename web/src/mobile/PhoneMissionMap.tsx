@@ -70,7 +70,7 @@ function PhoneNode({ mission, node }: { mission: PhoneMission; node: PhoneMissio
   const { look, pace, gate, attention, turn, mergeDue, stopped, asleep, why: detail, word } = stepState(mission, node, t);
   const minute = useMinuteClock();
   const long = gateWaitedLong(gate, minute);
-  const agent = usePhone((s) => node.agent && agentOf(s.groups, node.agent) ? node.agent : null);
+  const agent = usePhone((s) => node.agent && agentOf(s.groups, node.agent, s.folded) ? node.agent : null);
   const line = useMemo(() => phoneLineNode(node, mission.nodes), [node, mission.nodes]);
   const branch = useMemo(() => branchLine(line, mission.destination ?? null), [line, mission.destination]);
   // A waiting step says what it waits for and how that stands, as the desktop's card does (option A, operator decision on with-hide/hide pull request 2848; PRD core-wait B22); a step a Mac before waits sent with nothing it watches has none.
@@ -139,7 +139,7 @@ function phoneRun(node: PhoneMissionNode, t: TFunction<"translation">): NodeCard
 /** A checker beside the card, in a press of a touch target's size: its tap opens its conversation while the phone lists its row, as the card's tap opens the worker's. */
 function PhoneSatellite({ checker }: { checker: PhoneChecker }) {
   const { t } = useInterfaceTranslation();
-  const row = usePhone((s) => checker.row && agentOf(s.groups, checker.row) ? checker.row : null);
+  const row = usePhone((s) => checker.row && agentOf(s.groups, checker.row, s.folded) ? checker.row : null);
   const state = checkerState(checker.state, checker.bound === true);
   const label = [agentMarkOf(checker.agent)?.label ?? checker.agent, checkerWords(checker.kind, state, t)].join(" · ");
   return (

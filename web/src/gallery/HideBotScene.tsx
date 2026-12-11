@@ -94,7 +94,12 @@ const readRow = (now: number) => row(READ_THREAD, now, "3장 슬라이드 정리
 const WORK_ROWS = (now: number) => [
   row(41, now, "로그인 화면 다크 모드 깨지는 거 고쳐 줘", { state: "thinking", mark: "going", sessions: 0 }),
   row(42, now, "1.4.3 릴리스 노트 PR 올려 줘", { state: "working", mark: "waiting", sessions: 1, running: 1, replies: 1 }),
+  // A thread that handed a mission off stands for it, wearing its chip (mission-147).
+  row(44, now, "Hide mission 다중 레포 지원 PRD", { state: "working", mark: "waiting", sessions: 1, running: 3, replies: 2, row_missions: [WORK_MISSION] }),
 ];
+/** The mission thread 44 handed off, which its row in 작업 중 stands for (mission-147). */
+const WORK_MISSION = "mission-145";
+const workMission = (now: number): Mission => ({ ...missionFixture("running", now).mission, id: WORK_MISSION, title: "mission 여러 repo · 작업마다 repo 지정", device_id: "local" });
 const READ_FILE: DeskGlanceFile = { id: "read-view", kind: "page", label: "chapter3.html", thumb: null, seen: false, pr_state: null, device_id: "local", checkout: "/work/lecture", path: "/work/lecture/chapter3.html", url: null, pane_id: null, thread: READ_THREAD, bot: "hide" };
 
 /** Thread 43's last reply as `인용해 말하기` quotes it over the room's box, and the new post sent with it, titled by its words as the core titles it (mission-135). */
@@ -633,7 +638,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
       connection: "live", desk: DESK, deskThreads, deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files } }, deskLive: null,
       agents: sessions?.agents ?? (state === "running" ? [runningSession(now, cards)] : []),
       // The running tray's rows draw their agents' logos, as the operator's sidebar does with logos shown.
-      rest: { ui_state: { interface_language: "ko", ...(state === "running" ? { agent_logo_mode: "shown" } : {}) }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }], workspaces: many ? PROJECTS.map(projectRow) : tabbed ? [threadTabProject(thread!, cards.filter((card) => card.id in WORKSPACE_MARKS).map((card) => card.pane_id!))] : [] }, ...(sessions ? { missions: { items: [sessions.mission] } } : asked ? { missions: { items: [asked] } } : {}) },
+      rest: { ui_state: { interface_language: "ko", ...(state === "running" ? { agent_logo_mode: "shown" } : {}) }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }], workspaces: many ? PROJECTS.map(projectRow) : tabbed ? [threadTabProject(thread!, cards.filter((card) => card.id in WORKSPACE_MARKS).map((card) => card.pane_id!))] : [] }, ...(sessions ? { missions: { items: [sessions.mission] } } : asked ? { missions: { items: [asked] } } : state === "needs-you" ? { missions: { items: [workMission(now)] } } : {}) },
       access: connected ? caseAccess("hide", now) : { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
       pairing: NOTHING_UNDER_WAY,
     } as never);

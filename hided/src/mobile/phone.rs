@@ -293,7 +293,7 @@ pub fn is_phone(first: &Value) -> bool {
 /// (`Projection::wire`), which the phone shows as a line under the list.
 fn agents_frame(projection: &Projection) -> (Value, usize) {
     let wire = projection.wire();
-    let frame = json!({
+    let mut frame = json!({
         "type": "agents",
         "groups": wire.groups,
         "omitted": wire.omitted,
@@ -306,6 +306,11 @@ fn agents_frame(projection: &Projection) -> (Value, usize) {
         // The operator's copies of built-in agents, which name their rows.
         "agent_copies": projection.agent_copies,
     });
+    // A thread's mission sessions, which no group lists, so the phone opens
+    // one and answers it (mission-147); absent while none.
+    if !wire.folded.is_empty() {
+        frame["folded"] = json!(wire.folded);
+    }
     (frame, wire.omitted)
 }
 

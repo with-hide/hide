@@ -2958,9 +2958,21 @@ pub struct SidebarAgentSnapshot {
     /// (`bot_thread`) included.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bot_conductor: Option<BotConductorSnapshot>,
+    /// The Hide Bot thread whose mission this row's session works in: the
+    /// mission's Conductor the thread handed off, or a session under the
+    /// thread that went on to conduct one, and every session either
+    /// delegated (`Runtime::bot_mission_work`). The thread's row stands for
+    /// the mission on the operator's lists and calls for what the row asks
+    /// (operator decision 2026-12-11, mission-147), so the row stands on
+    /// none of them, while the thread still never answers it (D-39). Set by
+    /// the runtime from the coordination ledger while Hide Bot is on; absent
+    /// for every other row, a thread's own work (`bot_thread`) included.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_mission: Option<u64>,
     /// The operator's own lists leave this row out
-    /// (`agent_state::listed_for_operator`): work Hide AI's home or an
-    /// external tool keeps, while it asks nothing of the operator. Written
+    /// (`agent_state::listed_for_operator`): work Hide AI's home, an
+    /// external tool or a Hide Bot thread keeps, while it asks nothing of
+    /// the operator, and a thread's mission (`bot_mission`), always. Written
     /// with the group, so a wire reader (the phone) follows the core's one
     /// decision instead of making its own; absent while the row is listed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]

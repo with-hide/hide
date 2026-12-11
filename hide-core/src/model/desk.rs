@@ -2355,6 +2355,24 @@ pub struct DeskThreadRow {
     /// forgot it (with-hide/hide#3802).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mission_answers: Vec<DeskThreadMissionAnswer>,
+    /// The missions its row stands for on the operator's lists, each worn
+    /// as its chip (operator decision 2026-12-11, mission-147): those still
+    /// open as `child_work` orders them, then those that closed since a
+    /// window last showed the thread, oldest first, which make it a line to
+    /// read. The one list every screen's thread row draws.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub row_missions: Vec<String>,
+    /// When it last moved, or a session of a mission it stands for did
+    /// (mission-147): the time its row at work shows, the Conductor's own row
+    /// having said how long since that session moved. `last_at_unix_ms` while
+    /// it stands for no mission.
+    #[serde(default)]
+    pub moved_at_unix_ms: u64,
+    /// When the newest of the missions it has to read the end of closed
+    /// (`ended_missions`, mission-147), the time its line to read stands by
+    /// when later than its last reply; absent while none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at_unix_ms: Option<u64>,
     /// What its missions and the sessions it started do now while any of
     /// them works or waits on the operator, which its reply bar's lines
     /// under it show whatever its bot does (operator decision 2026-12-10,
@@ -2546,6 +2564,12 @@ pub enum DeskThreadAskKind {
         /// which the window words in place of `line`, then empty.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         subject: Option<crate::model::AskSubject>,
+        /// What it waits on, as the session's card says it (a question,
+        /// an approval, a block), which a window words after the name
+        /// while `line` says nothing (mission-147: a native approval left no
+        /// words); none for a letter.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asks: Option<DeskAskKind>,
     },
     /// A mission a session the thread started conducts asks the operator
     /// (with-hide/hide#3802, operator decision 2026-12-09): in 내 차례 the
@@ -2590,6 +2614,15 @@ pub struct DeskThreadAsk {
     /// cap drops, so the missions' lines and their notices read one fact.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub missions: Vec<String>,
+    /// The pane of the session it asks for when that is a session of a
+    /// mission the thread started (mission-147), which a phone opens to
+    /// answer it; absent for every other ask.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mission_pane: Option<String>,
+    /// That pane's device in the phone projection's address, made by
+    /// `phone::AgentKey::for_pane` for this node or a connected device.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mission_device: Option<String>,
 }
 
 /// The menu facts for each ask/resting row, including the ones beyond

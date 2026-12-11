@@ -86,11 +86,13 @@ pub(crate) fn revisit_of(
 /// A read, unanswered question, approval or block at rest on a root,
 /// whether or not 치우기 put it away. A Hide Bot thread's session asks its
 /// thread, which answers it, so the operator reading its pane leaves it no
-/// ask of theirs (PRD Hide Bot 2 D-22). A blocked pane holds
+/// ask of theirs (PRD Hide Bot 2 D-22), and a mission's root a thread
+/// started asks through the thread's line (mission-147). A blocked pane holds
 /// Needs You until it is answered, so it is never one.
 fn read_open_ask(agent: &SidebarAgentSnapshot) -> bool {
     agent.lineage_parent_pane_id.is_none()
         && agent.bot_thread.is_none()
+        && agent.bot_mission.is_none()
         && super::axes::demand_of(agent) != super::axes::AgentDemand::None
         && agent.group != "needs_you"
         && !agent.blocked

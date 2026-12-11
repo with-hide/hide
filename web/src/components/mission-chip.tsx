@@ -6,7 +6,7 @@ import type { DeskMission } from "../desk";
 import type { Mission, MissionBrief, MissionTurn } from "../snapshot";
 import { cn } from "../lib/utils";
 import { CheckIcon, PauseIcon, WaypointsIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useRemaining } from "./elapsed";
 import { MissionChipFace, ProgressCells, TONE_TEXT } from "./mission-tone";
 import { useShellStore } from "../store";
@@ -183,6 +183,17 @@ export function MissionRowFace({ mission, end = null }: { mission: DeskMission; 
       </span>
     </span>
   );
+}
+
+/**
+ * The missions a Hide Bot thread's row stands for (`row_missions`, mission-147), each as the sidebar's Conductor row draws
+ * its mission, one one-line chip a mission, opening its map; a mission the store does not hold draws nothing, as a Conductor
+ * row's does.
+ */
+export function ThreadMissionChips({ ids, onOpen }: { ids: readonly string[] | undefined; onOpen: (missionId: string) => void }) {
+  const items = useShellStore((s) => s.rest?.missions?.items);
+  const held = useMemo(() => (ids ?? []).flatMap((id) => items?.find((one) => one.id === id) ?? []), [ids, items]);
+  return <>{held.map((mission) => <HeldMissionChip key={mission.id} mission={mission} onOpen={onOpen} />)}</>;
 }
 
 function HeldMissionChip({ mission, onOpen }: { mission: Mission; onOpen: (missionId: string) => void }) {

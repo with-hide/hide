@@ -5,13 +5,12 @@
 // draws it and keeps only which parents and folds this phone opened.
 
 import { pullLabel } from "../codeHost";
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { useContext, useMemo, useState, type ReactNode } from "react";
 import { ChevronDownIcon } from "lucide-react";
-import { MissionChipFace, TONE_TEXT } from "../components/mission-tone";
-import { chipWords, missionStalled, missionToneOf } from "../missions";
 import { CLOSED_DIM, PR_LOOK, prCountsSummary, prMarkParts } from "../prMark";
 import { cn } from "../lib/utils";
 import { agentLinks, type AgentLinks } from "./missionModel";
+import { OtherRowMissions } from "./rowMissions";
 import type { PhoneMission } from "./protocol";
 import { useElapsed } from "../components/elapsed";
 import { StatusMark } from "../components/status-mark";
@@ -30,7 +29,7 @@ import { groupFolds, groupLines, ownRunKey, type GatheredRow, type KindRows } fr
 import { OwnRows } from "./OwnRows";
 import { hostLink } from "./hosts";
 import { humanTurnText } from "../humanTurn";
-import { AgentLead, AgentTitle, DeviceTag, PhoneChip, PhoneHumanTurn, PlaceParts, useConductorBot } from "./parts";
+import { AgentLead, AgentTitle, DeviceTag, MissionRowChip, PhoneChip, PhoneHumanTurn, PlaceParts, useConductorBot } from "./parts";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../components/ui/sheet";
 import { TreeChipFace } from "../components/tree-chip";
 import { agentSince, agentWorking, keyTag, type AgentGroup, type GroupRow, type PhoneAgent, type PhoneSleepingSession } from "./protocol";
@@ -215,12 +214,6 @@ function useRowLinks(agent: PhoneAgent): AgentLinks {
   return useMemo(() => conductorLinks(agent, missions, prs, notices), [agent, missions, prs, notices]);
 }
 
-/**
- * Each other computer's missions and notice list by its room, from its own frames (`Presence.frames`, `Presence.notices`), which the
- * gathered view gives its rows: a row's pane ids are its computer's, so it takes its mission chips, and whether one waits on the
- * operator, from that computer's only.
- */
-export const OtherRowMissions = createContext<Readonly<Record<string, { missions: readonly PhoneMission[]; notices: Parameters<typeof agentLinks>[3] }>>>({});
 
 /**
  * The desktop row's marks after the title (`sidebar-agent-row.tsx`): the pull requests, one as its state's mark and `#number`,
@@ -246,11 +239,7 @@ function RowMarks({ links }: { links: AgentLinks }) {
 
 /** The mission chips of the missions the row's agent conducts, with `!` for the operator's turn and `k/n`, on line one before the time as on the desktop. */
 function RowMissions({ links }: { links: AgentLinks }) {
-  return links.missions.map(({ mission, turn }) => (
-    <PhoneChip key={mission.id} aria-hidden="true" className={cn("shrink-0 font-mono", TONE_TEXT[missionToneOf(mission.status, turn, missionStalled(mission))])} data-phone-row-mission={mission.id}>
-      <MissionChipFace turn={turn} delay={false} status={mission.status} counts={chipWords(mission).counts} icon="size-(--size-icon)" />
-    </PhoneChip>
-  ));
+  return links.missions.map(({ mission, turn }) => <MissionRowChip key={mission.id} mission={mission} turn={turn} />);
 }
 
 /**

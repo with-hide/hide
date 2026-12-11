@@ -1112,6 +1112,28 @@ fn a_fold_past_the_cap_lets_go_of_a_finished_one_first_then_the_oldest() {
     assert!(!line.folds(100));
 }
 
+/// mission-147: a mission the line records that closed makes the thread
+/// unread, kept in the written index so a restart keeps it to read, once
+/// each; a window's read takes it away, and a mission the line does not
+/// record is none of its.
+#[test]
+fn a_closed_mission_stays_unread_across_the_index_until_read() {
+    let mut line = full_line(1);
+    line.last_reply = None;
+    line.seen = 0;
+    assert_eq!(line.record_mission("m-1", |_| false), Ok(true));
+    assert!(!line.unread());
+    assert!(!line.note_mission_ended("m-other"), "not its mission");
+    assert!(line.note_mission_ended("m-1"));
+    assert!(!line.note_mission_ended("m-1"), "once");
+    let mut read = written(line);
+    assert_eq!(read.ended_missions, ["m-1"]);
+    assert!(read.unread() && !read.reply_unread());
+    assert!(read.read_mission_ends());
+    assert!(!read.unread());
+    assert!(!read.read_mission_ends());
+}
+
 /// with-hide/hide#3802: a line records each mission its sessions conduct
 /// once and keeps them in the written index, so a thread still names its
 /// missions after Hide starts again; at [`MAX_THREAD_MISSIONS`] the oldest

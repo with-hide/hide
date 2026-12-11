@@ -1182,40 +1182,11 @@ impl Runtime {
         row: &SidebarAgentSnapshot,
         index: &CardIndex<'_>,
     ) {
-        use crate::model::{AgentStatusCode, DeskAskKind};
         card.title.clone_from(&row.identity_label);
         card.mark = Some(row.mark);
         card.mark_read = row.state.mark_tone.read;
         card.read = !row.unread;
-        let ask = match (&row.ask_subject, row.status_code) {
-            // A step only a person takes holds the job as a block does,
-            // ahead of the agent's own ask (PRD ask-human D-21).
-            _ if row.declared_human_turn.is_some() => DeskAskKind::Blocked,
-            (Some(crate::model::AskSubject::PlanReview { .. }), _) => DeskAskKind::PlanReview,
-            (
-                Some(
-                    crate::model::AskSubject::MissionDecision { .. }
-                    | crate::model::AskSubject::MissionAttention { .. },
-                ),
-                _,
-            ) => DeskAskKind::Decision,
-            // Something on the agent's screen took Hide's input: a stop the
-            // operator clears, as a block is.
-            (Some(crate::model::AskSubject::InputUnconfirmed { .. }), _) => DeskAskKind::Blocked,
-            (Some(crate::model::AskSubject::HumanTurn { .. }), _) => DeskAskKind::Blocked,
-            (
-                Some(
-                    crate::model::AskSubject::OpenAsk { .. }
-                    | crate::model::AskSubject::ChildUnanswered { .. },
-                ),
-                _,
-            ) => DeskAskKind::Question,
-            // A screen only a person ends stopped it: a block, said by why.
-            (Some(crate::model::AskSubject::Screen { .. }), _) => DeskAskKind::Blocked,
-            (None, AgentStatusCode::Approval) => DeskAskKind::Approval,
-            (None, AgentStatusCode::Error) => DeskAskKind::Blocked,
-            (None, _) => DeskAskKind::Question,
-        };
+        let ask = row_ask_kind(row);
         card.ask = (card.activity == Some(DeskJobActivity::Asking)).then_some(ask);
         card.now = row.detail.clone();
         // What stopped it on a screen only a person ends is said by its
@@ -2165,6 +2136,41 @@ fn moved_snapshot(moved: &[(String, String)]) -> Vec<crate::model::DeskMovedSnap
             live_pane_id: live.clone(),
         })
         .collect()
+}
+
+/// What a session's row waits on the operator for, as its card and its
+/// thread's 내 차례 line say it (D-75).
+pub(super) fn row_ask_kind(row: &SidebarAgentSnapshot) -> crate::model::DeskAskKind {
+    use crate::model::{AgentStatusCode, DeskAskKind};
+    match (&row.ask_subject, row.status_code) {
+        // A step only a person takes holds the job as a block does,
+        // ahead of the agent's own ask (PRD ask-human D-21).
+        _ if row.declared_human_turn.is_some() => DeskAskKind::Blocked,
+        (Some(crate::model::AskSubject::PlanReview { .. }), _) => DeskAskKind::PlanReview,
+        (
+            Some(
+                crate::model::AskSubject::MissionDecision { .. }
+                | crate::model::AskSubject::MissionAttention { .. },
+            ),
+            _,
+        ) => DeskAskKind::Decision,
+        // Something on the agent's screen took Hide's input: a stop the
+        // operator clears, as a block is.
+        (Some(crate::model::AskSubject::InputUnconfirmed { .. }), _) => DeskAskKind::Blocked,
+        (Some(crate::model::AskSubject::HumanTurn { .. }), _) => DeskAskKind::Blocked,
+        (
+            Some(
+                crate::model::AskSubject::OpenAsk { .. }
+                | crate::model::AskSubject::ChildUnanswered { .. },
+            ),
+            _,
+        ) => DeskAskKind::Question,
+        // A screen only a person ends stopped it: a block, said by why.
+        (Some(crate::model::AskSubject::Screen { .. }), _) => DeskAskKind::Blocked,
+        (None, AgentStatusCode::Approval) => DeskAskKind::Approval,
+        (None, AgentStatusCode::Error) => DeskAskKind::Blocked,
+        (None, _) => DeskAskKind::Question,
+    }
 }
 
 #[cfg(test)]

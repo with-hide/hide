@@ -23,9 +23,10 @@ import { OwnRows } from "./OwnRows";
 import { computerChip, drawnGroups, gatherGroups, groupFolds, groupLines, hereLine, hostLine, ownLinesOf, ownRowsOf, ownRunKey, turnBeyond, type GatheredGroup, type GatheredHost, type GatheredRow, type HostLine, type KindRows } from "./gather";
 import { openAddress } from "./connection";
 import { ADD_DEVICE_LINK, automationLink, botLink, dropHostPush, hostLink, hostStore, missionLink, onHostsChanged, type PairedHost } from "./hosts";
-import { FoldButton, GatheredRowItem, OtherRowMissions } from "./ListRows";
+import { FoldButton, GatheredRowItem } from "./ListRows";
+import { OtherRowMissions } from "./rowMissions";
 import { watchHost, type Presence } from "./presence";
-import { botAskTag, GROUP_TITLE, ownCount, type GroupId, type PhoneNotices } from "./protocol";
+import { botAskTag, GROUP_TITLE, keyTag, ownCount, type GroupId, type PhoneNotices } from "./protocol";
 import { SectionHead } from "./layout";
 import { patch, setListScope, useOwnRows, usePhone } from "./store";
 
@@ -298,14 +299,14 @@ function OtherOwnRows({ host, own, notices, computer }: { host: GatheredHost; ow
     case "desk_rests":
       return (
         <ul data-phone-gathered-bot-asks={own.rows.length}>
-          {own.rows.map(({ ask, bot }) => <BotAskRow key={key(ask.id)} ask={ask} bot={bot} rest={own.kind === "desk_rests"} computer={computer} onOpen={() => openAddress(hostLink(host, botAskTag(ask.id)))} />)}
+          {own.rows.map(({ ask, bot, missions }) => <BotAskRow key={key(ask.id)} ask={ask} bot={bot} missions={missions} room={host.room} onMission={(mission) => openAddress(missionLink(host, mission))} rest={own.kind === "desk_rests"} computer={computer} onOpen={() => openAddress(hostLink(host, ask.pane_id && ask.device_id ? keyTag({ device_id: ask.device_id, pane_id: ask.pane_id }) : botAskTag(ask.id)))} />)}
         </ul>
       );
     case "desk_reads":
     case "desk_works":
       return (
         <ul {...{ [own.kind === "desk_works" ? "data-phone-gathered-bot-works" : "data-phone-gathered-bot-reads"]: own.rows.length }}>
-          {own.rows.map(({ row, bot }) => <BotReadRow key={key(row.number)} row={row} bot={bot} work={own.kind === "desk_works"} computer={computer} onOpen={() => openAddress(botLink(host, bot.id))} />)}
+          {own.rows.map(({ row, bot }) => <BotReadRow key={key(row.number)} row={row} bot={bot} room={host.room} onMission={(mission) => openAddress(missionLink(host, mission))} work={own.kind === "desk_works"} computer={computer} onOpen={() => openAddress(botLink(host, bot.id))} />)}
         </ul>
       );
     case "automation_asks":

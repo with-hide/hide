@@ -49,7 +49,8 @@ export function childProgress(mission: Mission, state: ChildMissionLine["state"]
   return { done, working: Math.min(liveNodes(mission).length, total - done), total };
 }
 
-const HOLD: Record<NonNullable<DeskThreadChildSession["ask"]>, MessageKey> = {
+/** What a session waits on the operator for, in words (`승인 기다림`): its line on a thread's row, and a thread's 내 차례 line whose session left no words. */
+export const HOLD: Record<NonNullable<DeskThreadChildSession["ask"]>, MessageKey> = {
   question: "desk.list.child.hold.question",
   approval: "desk.list.child.hold.approval",
   decision: "desk.list.child.hold.decision",

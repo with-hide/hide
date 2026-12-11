@@ -370,6 +370,39 @@ fn bot_work(ledger: &Ledger) -> Vec<BotWork> {
     registered.chain(starting).collect()
 }
 
+/// Every live registration at or below one of `conductors`, the Conductors
+/// of the missions Hide Bot's threads record, by registration and with the
+/// thread that records each (mission-147): the thread's row stands for its
+/// mission whoever conducts it now, so a session that took the mission over
+/// and the workers moved under it are that thread's mission work too.
+pub(crate) fn mission_work(ledger: &Ledger, conductors: &HashMap<String, u64>) -> Vec<BotWork> {
+    if conductors.is_empty() {
+        return Vec::new();
+    }
+    let roots: HashMap<&str, u64> = ledger
+        .agents
+        .iter()
+        .filter_map(|agent| Some((agent.id.as_str(), *conductors.get(&agent.id)?)))
+        .collect();
+    let owner = below(ledger, roots);
+    ledger
+        .agents
+        .iter()
+        .filter(|agent| !agent.ended)
+        .filter_map(|agent| {
+            Some(BotWork {
+                thread: *owner.get(agent.id.as_str())?,
+                agent_id: Some(agent.id.clone()),
+                parent: agent.parent.clone().unwrap_or_default(),
+                pane_id: agent.actor.pane_id.clone(),
+                session: agent.actor.session.clone(),
+                machine: agent.machine.clone(),
+                intent: None,
+            })
+        })
+        .collect()
+}
+
 /// Every live session a Hide Bot thread handed off, with no parent and the
 /// thread's registration as its origin, and what each delegated, however
 /// deep; a fork's origin is its source session, never a thread. The handoff

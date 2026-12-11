@@ -102,6 +102,14 @@ pub struct PhoneThreadRow {
     pub bot: String,
     pub at_unix_ms: u64,
     pub last_at_unix_ms: u64,
+    /// When it or a session of a mission it stands for last moved
+    /// (`DeskThreadRow::moved_at_unix_ms`), the time its row at work shows;
+    /// a phone before it reads `last_at_unix_ms`.
+    pub moved_at_unix_ms: u64,
+    /// When the newest mission it has to read the end of closed
+    /// (`DeskThreadRow::ended_at_unix_ms`); absent while none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended_at_unix_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_reply_at_unix_ms: Option<u64>,
     pub agent: Option<AdapterId>,
@@ -149,6 +157,11 @@ pub struct PhoneThreadRow {
     /// replies alone.
     #[serde(skip_serializing_if = "PhoneThreadMade::is_empty")]
     pub made: PhoneThreadMade,
+    /// The missions its row stands for, each worn as its chip
+    /// (`DeskThreadRow::row_missions`, mission-147); absent while none, and
+    /// from a Mac before it, whose Conductor rows stand on the list instead.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missions: Vec<String>,
     /// The work its agent started in the background that its record has not
     /// said ended (`DeskThreadRow::work`): the 도는 중 line of the tray over
     /// its box, the desktop's own counts and names; absent while it runs
@@ -227,6 +240,15 @@ pub struct PhoneBotAsk {
     pub title: String,
     pub since_unix_ms: u64,
     pub ask: PhoneBotAskKind,
+    /// The pane of the mission's session it asks for
+    /// (`DeskThreadAsk::mission_pane`, mission-147), which rides beside the
+    /// phone's list (`WireGroups::folded`), so the phone opens it to answer;
+    /// absent for every other ask, whose session's pane stays on the Mac.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pane_id: Option<String>,
+    /// The device of that pane in the phone projection, never the relay host.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -248,6 +270,10 @@ pub enum PhoneBotAskKind {
         /// words in place of `line`.
         #[serde(skip_serializing_if = "Option::is_none")]
         subject: Option<crate::model::AskSubject>,
+        /// What it waits on (`DeskThreadAskKind::Session::asks`), which the
+        /// phone words after the name while `line` says nothing.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        asks: Option<crate::model::DeskAskKind>,
     },
     /// A mission the thread's session conducts asks (with-hide/hide#3802):
     /// the phone answers it on the mission's page, which `mission` opens.
@@ -424,6 +450,8 @@ impl PhoneThreadRow {
             bot: row.bot.clone(),
             at_unix_ms: row.at_unix_ms,
             last_at_unix_ms: row.last_at_unix_ms,
+            moved_at_unix_ms: row.moved_at_unix_ms,
+            ended_at_unix_ms: row.ended_at_unix_ms,
             last_reply_at_unix_ms: row.last_reply_at_unix_ms,
             agent: row.agent,
             title: row.title.clone(),
@@ -450,6 +478,7 @@ impl PhoneThreadRow {
             mark_read: row.mark_read,
             blocked: row.blocked,
             made: PhoneThreadMade::of(&row.made),
+            missions: row.row_missions.clone(),
             work: row.work.clone(),
             rev: row.rev,
         }
@@ -464,6 +493,8 @@ fn phone_ask(ask: &DeskThreadAsk) -> PhoneBotAsk {
         title: ask.title.clone(),
         since_unix_ms: ask.since_unix_ms,
         ask: phone_ask_kind(&ask.ask),
+        pane_id: ask.mission_pane.clone(),
+        device_id: ask.mission_device.clone(),
     }
 }
 
@@ -479,11 +510,13 @@ pub(super) fn phone_ask_kind(ask: &DeskThreadAskKind) -> PhoneBotAskKind {
             name,
             line,
             subject,
+            asks,
             ..
         } => PhoneBotAskKind::Session {
             name: name.clone(),
             line: cut(line),
             subject: subject.clone(),
+            asks: *asks,
         },
         DeskThreadAskKind::Mission {
             mission,
@@ -586,6 +619,8 @@ mod tests {
             opener: DeskThreadOpener::Operator,
             at_unix_ms: number,
             last_at_unix_ms: number,
+            moved_at_unix_ms: number,
+            ended_at_unix_ms: None,
             last_reply_at_unix_ms: None,
             agent: Some(AdapterId::CLAUDE),
             title: format!("thread {number}"),
@@ -620,6 +655,7 @@ mod tests {
             asking_missions: Vec::new(),
             missions: Vec::new(),
             mission_answers: Vec::new(),
+            row_missions: Vec::new(),
             child_work: Default::default(),
             rev: number,
         }
@@ -749,6 +785,38 @@ mod tests {
         );
     }
 
+    /// mission-147: what a mission's session the thread started asks names
+    /// its pane, which the phone opens to answer it, that session riding
+    /// beside the phone's list.
+    #[test]
+    fn a_mission_session_s_ask_names_its_pane_to_the_phone() {
+        let threads = DeskThreadsSection {
+            rows: vec![row(2, "b1")],
+            asks: vec![DeskThreadAsk {
+                id: "desk:2:9".into(),
+                thread: 2,
+                bot: "b1".into(),
+                title: "thread 2".into(),
+                since_unix_ms: 3,
+                menu: Default::default(),
+                missions: Vec::new(),
+                mission_pane: Some("w1:p2".into()),
+                mission_device: Some("local".into()),
+                ask: DeskThreadAskKind::Session {
+                    name: "conductor".into(),
+                    pane_id: "w1:p2".into(),
+                    line: "Approve?".into(),
+                    subject: None,
+                    asks: None,
+                },
+            }],
+            ..DeskThreadsSection::default()
+        };
+        let bots = PhoneBots::project(Some(&desk(true, vec![bot("b1", false)])), Some(&threads));
+        assert_eq!(bots.asks[0].pane_id.as_deref(), Some("w1:p2"));
+        assert_eq!(bots.asks[0].device_id.as_deref(), Some("local"));
+    }
+
     /// B36, B37: the bots with their dots and counts, every listed row
     /// once, oldest first, and the 내 차례 lines, as the core decided them;
     /// no path, project, words, first post past its first line or session
@@ -766,11 +834,14 @@ mod tests {
                 since_unix_ms: 3,
                 menu: Default::default(),
                 missions: Vec::new(),
+                mission_pane: None,
+                mission_device: None,
                 ask: DeskThreadAskKind::Session {
                     name: "release-check".into(),
                     pane_id: "secret-pane".into(),
                     line: "서명 키를 새로 만들까요?".into(),
                     subject: None,
+                    asks: None,
                 },
             }],
             bots: vec![DeskBotThreads {
@@ -818,8 +889,10 @@ mod tests {
                 name: "release-check".into(),
                 line: "서명 키를 새로 만들까요?".into(),
                 subject: None,
+                asks: None,
             }
         );
+        assert_eq!(bots.asks[0].pane_id, None, "a kept session's pane stays");
         // The list draws the post's first line, which Hide AI's title does
         // not replace (PRD bot-thread-analysis B5, B22).
         assert_eq!(bots.row(5).unwrap().text, "첫 줄");
@@ -843,11 +916,14 @@ mod tests {
             since_unix_ms: 3,
             menu: Default::default(),
             missions: Vec::new(),
+            mission_pane: None,
+            mission_device: None,
             ask: DeskThreadAskKind::Session {
                 name: "release-check".into(),
                 pane_id: "secret-pane".into(),
                 line: "서명 키를 새로 만들까요?".into(),
                 subject: None,
+                asks: None,
             },
         };
         let threads = DeskThreadsSection {
@@ -1000,6 +1076,8 @@ mod tests {
                 since_unix_ms: 1,
                 menu: Default::default(),
                 missions: Vec::new(),
+                mission_pane: None,
+                mission_device: None,
                 ask: DeskThreadAskKind::Approval {
                     card: DeskCardKind::Command,
                 },

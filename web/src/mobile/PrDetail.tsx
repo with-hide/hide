@@ -123,8 +123,9 @@ function TableRow({ name, value, mark, className }: { name: ReactNode; value: Re
 function Agents({ pr }: { pr: PhonePr }) {
   const { t } = useInterfaceTranslation();
   const groups = usePhone((s) => s.groups);
+  const folded = usePhone((s) => s.folded);
   const rows = pr.agents.flatMap((key) => {
-    const agent = agentOf(groups, key);
+    const agent = agentOf(groups, key, folded);
     return agent ? [agent] : [];
   });
   if (rows.length === 0) return null;

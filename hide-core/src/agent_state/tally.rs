@@ -479,6 +479,13 @@ pub mod phone {
         /// reads nothing new.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub bot_conductor: Option<crate::model::BotConductorSnapshot>,
+        /// The Hide Bot thread whose mission this session works in
+        /// (`SidebarAgentSnapshot::bot_mission`, mission-147): the row stands
+        /// on no list, its thread's row standing for it, and rides beside
+        /// the list (`WireGroups::folded`) so the phone still opens it and
+        /// answers what it asks. Absent on every other row.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bot_mission: Option<u64>,
         /// The row's mark (`RowMark`): `turn`, `going`, `waiting`, `done`, `unread`, `quiet` or `asleep`.
         pub mark: String,
         /// What an in-progress row waits on (`AgentWait`), which its line
@@ -732,6 +739,15 @@ pub mod phone {
     }
 
     impl AgentKey {
+        /// The address the phone projection uses for a core pane: a connected
+        /// device's id, or this node's, with the core's pane id kept whole.
+        pub(crate) fn for_pane(node: &str, pane: &str) -> Self {
+            Self {
+                device_id: crate::address::split_pane(node, pane).0.to_owned(),
+                pane_id: pane.to_owned(),
+            }
+        }
+
         /// The notification tag: one notification per root agent, replaced in place.
         pub fn tag(&self) -> String {
             format!("{}|{}", self.device_id, self.pane_id)
@@ -947,6 +963,14 @@ pub mod phone {
     pub struct WireGroups<'a> {
         pub groups: Cow<'a, [Group]>,
         pub omitted: usize,
+        /// The sessions of the missions Hide Bot's threads started, each with
+        /// its children, which no group lists (`PhoneAgent::bot_mission`):
+        /// sent beside the groups so a phone opens one from its thread's
+        /// 내 차례 line or its mission's page and answers what it asks
+        /// (mission-147), within a quarter of the frame's room (`fit_folded`):
+        /// past it the ones that ask stay first, children go before their
+        /// session, and what is left out is counted in `omitted`.
+        pub folded: Vec<PhoneAgent>,
     }
 
     impl Projection {
@@ -959,8 +983,59 @@ pub mod phone {
                 + wire_len(&self.interface_language)
                 + wire_len(&self.color_theme)
                 + wire_len(&self.agent_copies);
-            fit_groups(&self.groups, LIST_BUDGET.saturating_sub(beside))
+            let room = LIST_BUDGET.saturating_sub(beside);
+            let roots: Vec<&PhoneAgent> = self
+                .off_list
+                .iter()
+                .filter(|agent| agent.bot_mission.is_some())
+                .collect();
+            let (folded, left_out) = fit_folded(&roots, room / 4);
+            let mut wire = fit_groups(&self.groups, room.saturating_sub(wire_len(&folded)));
+            wire.omitted += left_out;
+            wire.folded = folded;
+            wire
         }
+    }
+
+    /// The folded sessions that fit `room` bytes of JSON, and how many rows
+    /// were left out: all of them when they fit; past it a session that
+    /// asks the operator first, since its 내 차례 line opens it to be
+    /// answered, then the rest in their order, each whole while it fits and
+    /// else without its children, which its own page lists.
+    fn fit_folded(roots: &[&PhoneAgent], room: usize) -> (Vec<PhoneAgent>, usize) {
+        let mut all: Vec<PhoneAgent> = roots.iter().map(|agent| (*agent).clone()).collect();
+        if wire_len(&all) <= room {
+            return (all, 0);
+        }
+        let rows = |agent: &PhoneAgent| {
+            let mut seen = Vec::new();
+            agent.visit(&mut seen);
+            seen.len()
+        };
+        all.sort_by_key(|agent| !(agent.demand != "none" || agent.human_turn.is_some()));
+        let mut kept = Vec::new();
+        let mut used = 2;
+        let mut omitted = 0;
+        for agent in all {
+            let whole = wire_len(&agent) + 1;
+            if used + whole <= room {
+                used += whole;
+                kept.push(agent);
+                continue;
+            }
+            let mut alone = agent.clone();
+            alone.children.clear();
+            alone.more_children.clear();
+            let size = wire_len(&alone) + 1;
+            if used + size <= room {
+                used += size;
+                omitted += rows(&agent) - 1;
+                kept.push(alone);
+            } else {
+                omitted += rows(&agent);
+            }
+        }
+        (kept, omitted)
     }
 
     /// Keeps `groups` within `room` bytes of JSON. Every other group loses
@@ -975,6 +1050,7 @@ pub mod phone {
             return WireGroups {
                 groups: Cow::Borrowed(groups),
                 omitted: 0,
+                folded: Vec::new(),
             };
         }
         let mut groups = groups.to_vec();
@@ -993,6 +1069,7 @@ pub mod phone {
         WireGroups {
             groups: Cow::Owned(groups),
             omitted,
+            folded: Vec::new(),
         }
     }
 
@@ -1225,7 +1302,14 @@ pub mod phone {
             // The core's `listed_for_operator`, as the row publishes it: a row
             // Hide AI's home keeps is on the phone only while it is in Needs
             // You (PRD hide-ai-work-home B4); its detail stays reachable from there.
-            if agent.get("unlisted").and_then(Value::as_bool) == Some(true) {
+            // A session of a mission a Hide Bot thread started stands on no
+            // list, its thread's row standing for it, but stays off the list
+            // (`Projection::off_list`), where it stood before the thread's
+            // row took its place (mission-147): its detail, and the answer to
+            // what it asks (`pane_ask`), still find it.
+            if agent.get("unlisted").and_then(Value::as_bool) == Some(true)
+                && agent.get("bot_mission").is_none_or(Value::is_null)
+            {
                 continue;
             }
             let title = agent
@@ -1239,10 +1323,11 @@ pub mod phone {
             // A task the operator put away (해결) asks nothing, whatever its
             // row still says: no notice follows it and none is held for it.
             let put_away = agent.get("resolved").is_some_and(|value| !value.is_null());
+            let key = AgentKey::for_pane(device_id, pane_id);
             out.push(PhoneAgent {
                 whose,
-                device_id: device_id.to_owned(),
-                pane_id: pane_id.to_owned(),
+                device_id: key.device_id,
+                pane_id: key.pane_id,
                 root_pane_id: roots
                     .get(pane_id)
                     .cloned()
@@ -1280,6 +1365,7 @@ pub mod phone {
                         thread: conductor.get("thread")?.as_u64()?,
                     })
                 }),
+                bot_mission: agent.get("bot_mission").and_then(Value::as_u64),
                 mark: str_of(agent, "mark").to_owned(),
                 wait: agent.get("wait").and_then(Value::as_str).map(str::to_owned),
                 descendants_working: agent

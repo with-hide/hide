@@ -10,7 +10,7 @@
 import type { TFunction } from "i18next";
 import { goBack, openAddress, openPrPage } from "./connection";
 import { mentionWords } from "../desk";
-import { useEffect, useMemo, useRef } from "react";
+import { useContext, useEffect, useMemo, useRef } from "react";
 import { useElapsed } from "../components/elapsed";
 import { QUIET_LINE_TONE } from "../agentRow";
 import { SessionRowBody } from "../components/session-row";
@@ -25,21 +25,23 @@ import { RowOverlayButton } from "../components/ui/row-button";
 import { useConversationFoot } from "../useConversationFoot";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
-import { deskAskLine } from "../ownAsks";
+import { deskAskLine, deskReadSince } from "../ownAsks";
 import { threadWorkWords } from "../deskThreads";
 import { BotFace } from "./BotFace";
 import { BotBoxComposer, useBotBar } from "./BotBox";
 import { deskRowOf } from "./botDesk";
 import { botTilesOf, computerChip, type BotFaceOf, type BotTileOf, type GatheredHost } from "./gather";
-import { DeviceTag } from "./parts";
+import { DeviceTag, MissionRowChip } from "./parts";
+import { OtherRowMissions } from "./rowMissions";
+import { missionListed } from "../notices";
 import { boxKey, readOlderRows, refreshRoomRows, sendBot } from "./botThreads";
 import { botLink } from "./hosts";
 import { ConnectionLine } from "./OfflineText";
 import { PageHead } from "./layout";
 import type { Presence } from "./presence";
-import type { PhoneBot, PhoneBotAsk, PhoneThreadRow } from "./protocol";
+import type { PhoneBot, PhoneBotAsk, PhoneMission, PhoneThreadRow } from "./protocol";
 import type { SessionPull } from "../snapshot";
-import { closeBot, openBot, openThread, setBotDraft, usePhone } from "./store";
+import { closeBot, openBot, openMission, openThread, setBotDraft, usePhone } from "./store";
 
 const NO_PULLS: readonly SessionPull[] = [];
 
@@ -228,9 +230,10 @@ function threadLine(row: PhoneThreadRow, t: TFunction<"translation">): string | 
  * A Hide Bot thread's question as a line (Doop P5, B37): its bot's face and what it asks, the thread's first post as its title; a press
  * opens the thread with its card in sight (`onOpen`, another computer's on that computer). One the operator read and left (`rest`)
  * rests in 쉬는 중 as the desktop's 태스크 list rests it: the turn mark read and its words quiet. A session the bot started has no row
- * of its own here (B20). `computer` is the gathered view's: the name of the computer the bot runs on, drawn under the line.
+ * of its own here (B20), and the line wears the chip of each mission its thread stands for (mission-147). `computer` is the gathered
+ * view's: the name of the computer the bot runs on, drawn under the line.
  */
-export function BotAskRow({ ask, bot, rest = false, computer, onOpen }: { ask: PhoneBotAsk; bot: BotFaceOf; rest?: boolean; computer?: string; onOpen: () => void }) {
+export function BotAskRow({ ask, bot, missions, rest = false, computer, room, onMission, onOpen }: { ask: PhoneBotAsk; bot: BotFaceOf; /** The missions its thread's row stands for (mission-147). */ missions?: readonly string[]; rest?: boolean; computer?: string; /** Another computer's, in the gathered view, and how one of its missions opens there. */ room?: string; onMission?: (mission: string) => void; onOpen: () => void }) {
   const { t } = useInterfaceTranslation();
   const since = useElapsed(ask.since_unix_ms);
   return (
@@ -244,6 +247,7 @@ export function BotAskRow({ ask, bot, rest = false, computer, onOpen }: { ask: P
           mark={<><StatusMark mark="turn" read={rest} /><BotFace bot={bot} size="mark" /></>}
           head={<>
             <span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{ask.title}</span>
+            <RowMissionChips ids={missions} room={room} onMission={onMission} />
             {since ? <span className="shrink-0 font-mono text-body text-muted-foreground">{since}</span> : null}
           </>}
           detail={<span className={cn("min-w-0 truncate", rest ? QUIET_LINE_TONE : "text-warning")} data-phone-bot-ask-line={ask.ask.kind}>{deskAskLine(ask, t)}</span>}
@@ -255,15 +259,42 @@ export function BotAskRow({ ask, bot, rest = false, computer, onOpen }: { ask: P
 }
 
 /**
+ * The missions a thread's row stands for, each with whether it waits on the operator, from the computer the row came from: the open
+ * computer's frames, or in the gathered view another computer's (`room`, `OtherRowMissions`), whose mission ids are its own.
+ */
+function useRowMissions(ids: readonly string[] | undefined, room: string | undefined): { mission: PhoneMission; turn: boolean }[] {
+  const own = usePhone((s) => s.missions);
+  const ownNotices = usePhone((s) => s.notices);
+  const other = useContext(OtherRowMissions)[room ?? ""];
+  const missions = room ? other?.missions ?? null : own;
+  const notices = room ? other?.notices ?? null : ownNotices;
+  return useMemo(() => (ids ?? []).flatMap((id) => {
+    const mission = missions?.find((one) => one.id === id);
+    return mission ? [{ mission, turn: notices ? missionListed(notices, id) : false }] : [];
+  }), [ids, missions, notices]);
+}
+
+/**
+ * The chips of the missions a thread's row stands for (mission-147), as a Conductor's row wore them, edged in the warning colour while
+ * one waits on the operator; each opens its mission's page, another computer's on that computer (`onMission`).
+ */
+function RowMissionChips({ ids, room, onMission }: { ids: readonly string[] | undefined; room?: string; onMission?: (mission: string) => void }) {
+  const missions = useRowMissions(ids, room);
+  return missions.map(({ mission, turn }) => <MissionRowChip key={mission.id} mission={mission} turn={turn} edge onOpen={onMission ?? openMission} />);
+}
+
+/**
  * A Hide Bot thread's own row, as the desktop's `SidebarDeskThreadRow` draws it: in 읽을 것 its finished reply to read, one
  * line per thread (mission-132 bot-reads), or in 작업 중 the thread at work (`work`), for itself and the sessions it started,
  * which have no row of their own (operator decision 2026-12-11). The thread's own mark (`ThreadMark`) beside its bot's
  * face, `#N` and its first post with the time its reply came or it last moved, and the reply's one line while it is to
- * read; a press opens the thread, which reads a reply and takes a line to read away. `computer` is the gathered view's.
+ * read; a press opens the thread, which reads a reply and takes a line to read away. It wears the chip of each mission it
+ * stands for (`missions`, mission-147), whose sessions have no row of their own, as the desktop's row does; the thread's head
+ * draws the chips that open them. `computer` is the gathered view's.
  */
-export function BotReadRow({ row, bot, work = false, computer, onOpen }: { row: PhoneThreadRow; bot: BotFaceOf; work?: boolean; computer?: string; onOpen: () => void }) {
+export function BotReadRow({ row, bot, work = false, computer, room, onMission, onOpen }: { row: PhoneThreadRow; bot: BotFaceOf; work?: boolean; computer?: string; /** Another computer's, in the gathered view, and how one of its missions opens there. */ room?: string; onMission?: (mission: string) => void; onOpen: () => void }) {
   const { t } = useInterfaceTranslation();
-  const since = useElapsed(work ? row.last_at_unix_ms : row.last_reply_at_unix_ms ?? row.last_at_unix_ms);
+  const since = useElapsed(work ? row.moved_at_unix_ms ?? row.last_at_unix_ms : deskReadSince(row));
   const reply = work ? null : threadLine(row, t);
   const title = `#${row.number} ${row.title}`;
   return (
@@ -275,6 +306,7 @@ export function BotReadRow({ row, bot, work = false, computer, onOpen }: { row: 
           mark={<><ThreadMark row={row} /><BotFace bot={bot} size="mark" /></>}
           head={<>
             <span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{title}</span>
+            <RowMissionChips ids={row.missions} room={room} onMission={onMission} />
             {since ? <span className="shrink-0 font-mono text-body text-muted-foreground">{since}</span> : null}
           </>}
           detail={reply ? <span className="min-w-0 truncate text-foreground" data-phone-bot-read-line="true">{reply}</span> : null}
