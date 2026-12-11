@@ -93,7 +93,7 @@ function RailSession({ session, picked, onOpen }: { session: ListSession; picked
 }
 
 /** One item of the rail: its marks centred on a list line, the row's words as its name and its hint. */
-function RailItem({ label, picked = false, className, onClick, children, ...data }: { label: string; picked?: boolean; className?: string; onClick: () => void; children: ReactNode } & { [mark: `data-${string}`]: string | undefined }) {
+export function RailItem({ label, picked = false, className, onClick, children, ...data }: { label: string; picked?: boolean; className?: string; onClick: () => void; children: ReactNode } & { [mark: `data-${string}`]: string | undefined }) {
   return (
     <Hint label={label} side="right">
       <RowButton className={cn("h-(--size-sidebar-line) justify-center rounded-sm px-none py-none text-caption", picked && PICKED, className)} aria-current={picked ? "true" : undefined} onClick={onClick} {...data}>

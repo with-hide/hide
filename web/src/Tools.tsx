@@ -19,6 +19,7 @@ import { catalogWorkspaces, frontCheckout, type Checkout } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { ViewAreas } from "./ViewAreas";
+import { DeskPaneList } from "./DeskPaneList";
 import { usePaneViewRows } from "./ViewComments";
 import { workspaceKey } from "./viewLayout";
 import { TOOLS, TOOL_SCOPES, agentEntries, workspaceViewOf, type LaneFrame, type LaneSizes, type Tool, type WorkspaceView } from "./workspace";
@@ -215,7 +216,10 @@ export function Lane({ view, frame, documents, sizes, checkout, actions }: { vie
       {frame.view !== null ? (
         <div className={cn("relative flex min-h-0 min-w-0 flex-col", both ? "shrink-0" : "flex-1")} style={both ? { width: frame.view.width } : undefined} data-lane-column="view">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-card" role="region" aria-label={t("panes.lane.documents")} data-view-area="true">
-            <ViewAreas actions={actions} />
+            {/* What each pane of the tab made stands at the desk's left, on the usual screen and in focus mode alike. */}
+            <DeskPaneList actions={actions}>
+              <ViewAreas actions={actions} />
+            </DeskPaneList>
           </div>
         </div>
       ) : (
