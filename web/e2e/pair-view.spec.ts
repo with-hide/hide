@@ -250,7 +250,7 @@ test("focus mode's desk shows the left pane's tabs and what the operator opens m
   }
 });
 
-test("the desk's list holds each pane's Views by pane, the pane in use open and the other folded, and a folded pane's line takes focus mode to it (operator decision 2026-12-11)", async ({ page }) => {
+test("the desk's list is the session in use's: its own View under its name, and pressing another pane, focus mode's sidebar row included, moves it there (operator decision 2026-12-11)", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   const engine = await startFixture({ agents: false });
   let daemon: Daemon | null = null;
@@ -273,25 +273,28 @@ test("the desk's list holds each pane's Views by pane, the pane in use open and 
     await showTool(page, "explorer");
     await page.locator('[data-explorer-row$="/notes.md"]').click();
 
-    // The usual screen: the pane the keyboard was on stands open with its View, the other is one line counting its
-    // one View, and the file the operator opened, which no pane owns, stands at the foot.
-    const section = (pane: string) => page.locator(`[data-pane-list] [data-pane-list-pane="${pane}"]`);
-    await expect(section(left!)).toHaveAttribute("data-pane-list-open", "true");
-    await expect(section(left!).locator("[data-thread-list-view]")).toHaveText([/a\.md/]);
-    await expect(section(other!)).not.toHaveAttribute("data-pane-list-open", "true");
-    await expect(section(other!)).toHaveAttribute("aria-label", / · 1$/);
-    await expect(page.locator("[data-pane-list-file]")).toHaveText([/notes\.md/]);
+    // The usual screen: the list is the pane the keyboard was on, its name at the head and its one View, and the file the
+    // operator opened, which no pane owns, at the foot; the other pane's View is not in it.
+    const head = page.locator("[data-pane-list-head]");
+    const views = page.locator("[data-thread-list] [data-thread-list-view]");
+    await expect(head).toHaveAttribute("data-pane-list-head", left!);
+    await expect(views).toHaveText([/a\.md/]);
+    await expect(page.locator('[data-thread-list] [data-thread-list-group="files"]')).toContainText("notes.md");
 
-    // Focus mode keeps the list, its left pane open; the other pane's line takes the mode to that pane, which opens.
-    await pairButton(page, left!).click();
-    await expect(page.locator(`[data-pair-pane="${left}"]`)).toBeVisible();
-    await expect(section(left!)).toHaveAttribute("data-pane-list-open", "true");
-    await section(other!).click();
+    // Pressing the other pane's terminal moves the list to it.
+    await paneView(page, other!).locator("[data-terminal-host]").click();
+    await expect(head).toHaveAttribute("data-pane-list-head", other!);
+    await expect(views).toHaveText([/b\.md/]);
+
+    // Focus mode draws the same list for its left pane, and the sidebar's row of the other agent moves both there.
+    await pairButton(page, other!).click();
     await expect(page.locator(`[data-pair-pane="${other}"]`)).toBeVisible();
+    await expect(head).toHaveAttribute("data-pane-list-head", other!);
+    await page.locator(`nav[data-sidebar] [data-agent-open="${left}"]`).first().click();
+    await expect(page.locator(`[data-pair-pane="${left}"]`)).toBeVisible();
     await expect(screen(page)).toHaveAttribute("data-lane-mode", "pair");
-    await expect(section(other!)).toHaveAttribute("data-pane-list-open", "true");
-    await expect(section(other!).locator("[data-thread-list-view]")).toHaveText([/b\.md/]);
-    await expect(section(left!)).toHaveAttribute("aria-label", / · 1$/);
+    await expect(head).toHaveAttribute("data-pane-list-head", left!);
+    await expect(views).toHaveText([/a\.md/]);
     await screenshot(page, "pair-pane-list");
   } finally {
     daemon?.stop();

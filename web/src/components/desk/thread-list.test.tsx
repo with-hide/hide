@@ -6,7 +6,7 @@ import type { DeskOutput } from "../../desk";
 import type { Mission, MissionNode, SessionPull, ViewDisplaySnapshot } from "../../snapshot";
 import { threadList, type ListSession, type ThreadListInput } from "../../threadList";
 import { TooltipProvider } from "../ui/tooltip";
-import { ThreadList, type ThreadListActions } from "./thread-list";
+import { ThreadList, threadViews, type ThreadListActions } from "./thread-list";
 
 // The list column of a thread's left as the design draws it (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi
 // page rDxwRPDU0I, frames 1, 4, 5; mission-141 decisions D-A, D-B, D-C; operator, thread #94, 2026-12-11).
@@ -47,7 +47,7 @@ async function draw(props: Partial<Parameters<typeof ThreadList>[0]> = {}) {
   document.body.append(host);
   const root = createRoot(host);
   roots.push(root);
-  await act(async () => root.render(<TooltipProvider><ThreadList model={model()} picked={{ session: null, views: false }} reveal={null} actions={actions} {...props} /></TooltipProvider>));
+  await act(async () => root.render(<TooltipProvider><ThreadList model={model()} views={threadViews(props.model ?? model(), actions)} picked={{ session: null, views: false }} reveal={null} actions={actions} {...props} /></TooltipProvider>));
   const press = async (selector: string) => act(async () => host.querySelector<HTMLElement>(selector)!.click());
   return { host, calls, press };
 }

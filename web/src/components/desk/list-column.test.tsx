@@ -9,7 +9,7 @@ import type { DeskLane, Mission, MissionNode } from "../../snapshot";
 import { threadList, type ListSession } from "../../threadList";
 import { TooltipProvider } from "../ui/tooltip";
 import { DeskListColumn } from "./list-column";
-import { ThreadList, type ThreadListActions } from "./thread-list";
+import { ThreadList, threadViews, type ThreadListActions } from "./thread-list";
 import { ThreadListRail } from "./thread-list-rail";
 
 // A thread's list column folds to its icon rail and unfolds back (operator decision 2026-12-10, thread80 mockup ②, ③).
@@ -50,8 +50,8 @@ async function draw(lane: DeskLane) {
   const picked = { session: "mine", views: false };
   await act(async () => root.render(
     <TooltipProvider>
-      <DeskListColumn tool="list" lane={lane} rail={<ThreadListRail model={model} picked={picked} actions={actions} />} onChange={(change) => changes.push(change)}>
-        <ThreadList model={model} picked={picked} reveal={null} actions={actions} />
+      <DeskListColumn tool="list" lane={lane} rail={<ThreadListRail model={model} views={threadViews(model, actions)} picked={picked} actions={actions} />} onChange={(change) => changes.push(change)}>
+        <ThreadList model={model} views={threadViews(model, actions)} picked={picked} reveal={null} actions={actions} />
       </DeskListColumn>
     </TooltipProvider>,
   ));
