@@ -75,6 +75,7 @@ These already draw a thing Hide shows in several places; use them instead of dra
 | A file or folder mark | `FileMark` |
 | A device | `DeviceChip`, `device-rail.tsx`; the chip's `variant="inline"` puts its icon and name in a caption line without a border or padding, and `variant="remote"` fills it in the other-device colour (`--device-remote`) for the mission map's card and panel |
 | What a close would take with it | `SubtreeList` |
+| What each pane of an Agent tab made, beside a Workspace's desk | `PaneList` and its folded `PaneListRail` (`components/pane-list.tsx`) in `DeskListColumn`, drawn from a thread list's own rows (`LineMark`, `Group`, `ViewLine`, `MissionLines`, `SessionLine`, `PullLine`, `TabLine` in `components/desk/thread-list.tsx`) without the controls only a thread has |
 | A column's edge that drags its width (the sidebar's, a Hide Bot thread's list column's) | `ColumnEdge` (`column-edge.tsx`): its owner turns the pointer's travel into a width, draws the column alone at it and lands it once on release |
 | A state that stands in a box | `StateBox` |
 | The children chip (`≡ ● 2 · • 3 ⌄`) | `TreeChipFace` (`tree-chip.tsx`), which the desktop pane header's button and the phone's chip on a list row and a detail's state strip all draw at their own sizes |

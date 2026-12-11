@@ -12,7 +12,7 @@ The headings after the table keep every section name and anchor this file had, s
 
 | Piece | Code |
 | --- | --- |
-| [Web workspace, notices and the right lane](ui-behavior/workspace.md) | `web/src/WorkspaceScreen.tsx`, `web/src/workspace.ts`, `web/src/TitleRow.tsx`, `web/src/ui.ts`, `web/src/computers.ts`, `web/src/Overlays.tsx`, `web/src/RenderBoundary.tsx`, `web/src/LaneDivider.tsx`, `web/src/laneCalls.ts`, `desktop/src/main/windowChrome.ts` |
+| [Web workspace, notices and the right lane](ui-behavior/workspace.md) | `web/src/WorkspaceScreen.tsx`, `web/src/workspace.ts`, `web/src/TitleRow.tsx`, `web/src/ui.ts`, `web/src/computers.ts`, `web/src/Overlays.tsx`, `web/src/RenderBoundary.tsx`, `web/src/LaneDivider.tsx`, `web/src/laneCalls.ts`, `web/src/DeskPaneList.tsx`, `web/src/paneList.ts`, `web/src/components/pane-list.tsx`, `desktop/src/main/windowChrome.ts` |
 | [Agent areas, focus mode and the pane floor](ui-behavior/areas.md) | `hide-core/src/agent_groups.rs`, `web/src/TabBar.tsx`, `web/src/PaneGrid.tsx`, `web/src/PairLayer.tsx`, `web/src/pairView.ts`, `hide-core/src/runtime/pair_view.rs`, `hide-core/src/runtime/pane_floor.rs`, `hided/src/pane_sizes.rs` |
 | [Views: areas, tabs, opening and comments](ui-behavior/views.md) | `web/src/ViewAreas.tsx`, `hide-core/src/workspace_views.rs`, `hide-core/src/view_layout.rs`, `web/src/ViewComments.tsx`, `web/src/viewFeedback.ts`, `web/src/editor/comments.ts` |
 | [Agent pane headers and the Agents explorer](ui-behavior/agent-panes.md) | `web/src/PaneView.tsx`, `web/src/PaneHead.tsx`, `web/src/PaneHeaderBand.tsx`, `web/src/sidebar.tsx`, `web/src/components/agent-tree.tsx`, `web/src/components/letter-mark.tsx` |

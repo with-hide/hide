@@ -1,6 +1,6 @@
 # Web workspace, notices and the right lane
 
-- Code: `web/src/WorkspaceScreen.tsx`, `web/src/workspace.ts`, `web/src/TitleRow.tsx`, `web/src/ui.ts`, `web/src/computers.ts`, `web/src/Overlays.tsx`, `web/src/RenderBoundary.tsx`, `web/src/LaneDivider.tsx`, `web/src/laneCalls.ts`, `desktop/src/main/windowChrome.ts`
+- Code: `web/src/WorkspaceScreen.tsx`, `web/src/workspace.ts`, `web/src/TitleRow.tsx`, `web/src/ui.ts`, `web/src/computers.ts`, `web/src/Overlays.tsx`, `web/src/RenderBoundary.tsx`, `web/src/LaneDivider.tsx`, `web/src/laneCalls.ts`, `web/src/DeskPaneList.tsx`, `web/src/paneList.ts`, `web/src/components/pane-list.tsx`, `desktop/src/main/windowChrome.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Web Workspace
@@ -138,6 +138,15 @@ The Explorer's and Changes' header names its tool, then its scope behind one sma
 The scopes read `Explorer · <checkout>` and `Changes · <checkout>`; a new checkout in front updates them.
 The Project tool has a head of its own (see The Project tool).
 The viewing column has no header of its own: the desk draws its View areas with their tabs, a card's tab among them.
+At the desk's left stands a list of what each pane of its Agent tab made, on the usual screen and in focus mode alike (operator decision 2026-12-11, mockup ⑤; `PaneList` in `web/src/components/pane-list.tsx`, placed by `paneList` in `web/src/paneList.ts`).
+It is grouped by pane in the tab's order, each pane its sidebar row's mark, its agent's logo and its name, a shell its title.
+The pane the operator is on, focus mode's left pane or else the one the keyboard was last on, stands open with a Hide Bot thread's list's groups and rows: 볼 것, its Views as its `뷰 N` menu lists them, the first five and then `모두 보기`; 미션, the mission it conducts; 작업, its direct children in its children chip's order, each with its state's mark and the task list's word; PR, its own and its descendants' pull requests, newest first.
+Every other pane is one line, its mark, logo, name, how many lines it holds and `›`, so its 볼 것 dot or turn still shows.
+The desk's browser and file tabs no pane owns, what the operator opened there, stand at the foot as 브라우저 and 파일, newest first, as a thread's list keeps the operator's files.
+A pane that made nothing is not drawn, and with no line at all the list is not drawn and the desk takes the width.
+Each press is the one the same thing takes elsewhere: a folded pane's line goes to that pane as its sidebar row does, and in focus mode the mode moves with it as ⌃⇥ moves it; a child goes to its pane as its children chip's tree does; a View comes forward as its `뷰 N` menu brings it; a mission opens its map as its chip does; a pull request opens its card as its PR mark does; a tab the operator opened comes to the front.
+The rows have no `×` and no `⋯`: the tab's `✕` closes a View, and the sidebar ends a session.
+The list's column is a thread's (`DeskListColumn`), its edge dragging the width the core keeps for every list of its kind and folding it to an icon rail of one item per pane, the open one picked ([A Hide Bot thread's list](hide-bot-thread-list.md)).
 A desk tab is its kind's mark and its name alone, never the opening agent's name after it (D-30, B13): a file its name, an image pasted into a terminal `붙여넣은 이미지` (`Pasted image`) rather than the name Hide gave its file, a page its title, a card its short name (`PR #12`, a mission's or a plan's title, `기록` for a session's record), the full name in its tooltip; who opened it is the logo at the right of its path toolbar ([View openers and comments](views.md#view-openers-and-comments)), and a View the operator opened has none.
 A card tab's path line, where a file has its path toolbar, says what the card points at: a pull request its number and title (`PR #12 · <title>`), a record `세션 기록 · <agent>`, a plan or a mission its full name, and a card whose tab already names it whole the place it covers (a project's or a worktree's folder, a cost card's last seven days); a mission's adds `모든 미션` and ⚙, and a pull request's GitHub page is the card's own button, not the path line's.
 The agent a card belongs to is the logo at the path line's right, its hint `이 카드의 에이전트`, pressed to go to it, as an agent's View has its opener: the core's one owner, the agent a card pressed where no agent is opens beside (a record's or a plan's session, a mission's Conductor, the agent that made a pull request); a card with no such agent here has none.
