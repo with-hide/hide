@@ -58,13 +58,13 @@ export function useKeyboardOwner(): KeyboardOwner {
 export function keyboardCommandOwner(): KeyboardOwner { return commandOwner; }
 
 /**
- * Where in Hide Bot's room the keyboard was put last: its right side (a thread, 개요, the bot settings), its left (a
- * session, the desk's tabs, a thread's list), or neither. Recorded as the owner is, so the keyboard falling to the page
- * when what held it goes away (a session at the left giving way to a file) leaves it where it was.
+ * Whether the keyboard was put last in Hide Bot's room's left (a session, the desk's tabs, a thread's list or file
+ * tree), the one part of the room the recent chord walks on its own (`threadScope` in `areaCycle.ts`). Recorded as the
+ * owner is, so the keyboard falling to the page when what held it goes away (a session at the left giving way to a
+ * file) leaves it where it was.
  */
-export type DeskKeyboardPlace = "side" | "left" | null;
-let deskPlace: DeskKeyboardPlace = null;
-export function keyboardDeskPlace(): DeskKeyboardPlace { return deskPlace; }
+let inDeskLeft = false;
+export function keyboardInDeskLeft(): boolean { return inDeskLeft; }
 /**
  * The shell moved the keyboard into the room's left (a thread cycle's commit on a session or a tab): it leaves the
  * element that held it, and what the left shows takes it once it stands, a terminal or a page; a session with nothing
@@ -73,10 +73,7 @@ export function keyboardDeskPlace(): DeskKeyboardPlace { return deskPlace; }
 export function moveKeyboardToDeskLeft(): void {
   const held = typeof document === "undefined" ? null : document.activeElement;
   if (held instanceof HTMLElement && held !== document.body) held.blur();
-  deskPlace = "left";
-}
-function deskPlaceOf(target: Element | null): DeskKeyboardPlace {
-  return target?.closest('[data-desk-tab-panel="left"]') ? "left" : target?.closest('[data-desk-find-scope="side"]') ? "side" : null;
+  inDeskLeft = true;
 }
 // The shell element a native page took the keyboard from. To deliver a menu
 // command pressed in a page, the host hands the keyboard back to the shell,
@@ -162,7 +159,7 @@ export function installKeyboardOwner(): () => void {
     handedBack = null;
     if (!target?.closest('[data-palette], [role="menu"]')) {
       commandOwner = commandOwnerOf(target);
-      deskPlace = deskPlaceOf(target);
+      inDeskLeft = target?.closest('[data-desk-tab-panel="left"]') != null;
     }
     publishKeyboardOwner(ownerOf(target) ?? owner);
   };
@@ -188,7 +185,7 @@ export function installKeyboardOwner(): () => void {
     const located = locateDisplay(view.layout.root, event.id);
     if (!located) return;
     inputRevision++;
-    deskPlace = onDesk ? "left" : null;
+    inDeskLeft = onDesk;
     noteKeyboardOwner({ kind: "view", workspace: screen, areaId: located.area.id });
     commandOwner = owner;
     handedBack = document.activeElement !== document.body ? document.activeElement : null;
@@ -213,7 +210,7 @@ export function installKeyboardOwner(): () => void {
     window.removeEventListener("blur", browserWindowFocus);
     window.removeEventListener("focus", browserWindowFocus);
     windowActive = true;
-    deskPlace = null;
+    inDeskLeft = false;
     noteKeyboardOwner({ kind: "none" });
     commandOwner = owner;
     handedBack = null;

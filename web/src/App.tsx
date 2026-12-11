@@ -161,8 +161,8 @@ export function App() {
     // state. The operator's next press or click ends a commit's wait.
     // Focus that lands outside both areas (the sidebar, a palette) is not a
     // move between surfaces.
-    // In a Hide Bot thread, the keyboard going into one of its items (its conversation, the session at its left, a tab
-    // of its desk) is that item's visit in the thread's order; its list and file tree are where one is picked, never one.
+    // In a Hide Bot thread's left, the keyboard going into one of its items (the session there, a tab of its desk) is
+    // that item's visit in the thread's order; its list and file tree are where one is picked, never one.
     const observeFocus = (event: FocusEvent) => {
       if (event.target instanceof Element && event.target.closest("[data-agent-area], [data-view-area]")) observeRecent(useShellStore.getState().rest, true);
       if (event.target instanceof Element && !event.target.closest("[data-desk-tool-column]")) observeThreadVisit(useShellStore.getState().rest);
