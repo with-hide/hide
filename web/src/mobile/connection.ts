@@ -461,6 +461,8 @@ function settleLoss(ws: PhoneSocket, refused: boolean): void {
   refuseWaitingBotCalls();
   if (state.missionAnswer) patch({ missionAnswer: null, missionAnswerError: { mission: state.missionAnswer.mission, notice: missionAnswerFailure("offline") } });
   if (state.missionReopen) patch({ missionReopen: null, missionAnswerError: { mission: state.missionReopen.mission, notice: missionReopenFailure("offline") } });
+  if (lastNow) patch({ missionAnswerError: { mission: lastNow.mission, notice: missionAnswerFailure("offline") } });
+  lastNow = null;
   // A choice on its way may have landed: each is answered in the terminal from now on.
   for (const requestId of Object.keys(state.answering)) settleChoice(requestId, false, "uncertain");
   if (state.pendingInput && state.pendingInput.kind !== "choice") patch({ pendingInput: null, inputError: inputFailure("offline") });
@@ -784,10 +786,15 @@ export function answerMission(mission: PhoneMission, choice: MissionAnswerChoice
  * nothing changes nothing.
  */
 export function answerMissionNow(mission: PhoneMission, key: number): boolean {
-  const sent = send({ type: "answer_mission", request_id: newRequestId(), mission: mission.id, key, now: true });
-  if (!sent) patch({ missionAnswerError: { mission: mission.id, notice: missionAnswerFailure("offline") } });
+  const requestId = newRequestId();
+  const sent = send({ type: "answer_mission", request_id: requestId, mission: mission.id, key, now: true });
+  lastNow = sent ? { requestId, mission: mission.id } : null;
+  patch({ missionAnswerError: sent ? null : { mission: mission.id, notice: missionAnswerFailure("offline") } });
   return sent;
 }
+
+/** The last `지금 보내기` sent, so hided's refusal of it is told on its mission's line (review round 2, F6). */
+let lastNow: { requestId: string; mission: string } | null = null;
 
 /** Drops the sent answer's own drawing once the core's state stands for it. */
 export function settleMissionAnswer(): void {
@@ -891,6 +898,12 @@ function onMissionResult(frame: Extract<ServerFrame, { type: "mission_result" }>
     const asked = lastNet;
     lastNet = null;
     if (!frame.ok) patch({ missionNetError: { mission: asked.mission, notice: missionNetFailure(frame.reason) } });
+    return;
+  }
+  if (lastNow && frame.request_id === lastNow.requestId) {
+    const asked = lastNow;
+    lastNow = null;
+    if (!frame.ok) patch({ missionAnswerError: { mission: asked.mission, notice: missionAnswerFailure(frame.reason) } });
     return;
   }
   if (lastMaterial && frame.request_id === lastMaterial.requestId) {
@@ -1537,6 +1550,7 @@ function forgetRequests(): void {
   lastReply = null;
   lastMissionAnswer = null;
   lastMaterial = null;
+  lastNow = null;
   lastStart = null;
   lastMerge = null;
   lastAutomation = null;

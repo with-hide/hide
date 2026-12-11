@@ -21,7 +21,15 @@ export type MissionAnswerText = { mission: string; question: string; answer: str
  * question's key (the screen's `answerView`), else null; `unreachable` greys out `다시 보내기`. With no `onOpen` the
  * line presses nothing (a mission the screen does not hold).
  */
-export type MissionAnswerLook = { sent: AnswerView["sent"]; unreachable: boolean; onOpen?: () => void; onResend?: () => void; onNow?: () => void };
+export type MissionAnswerLook = {
+  sent: AnswerView["sent"];
+  unreachable: boolean;
+  onOpen?: () => void;
+  onResend?: () => void;
+  onNow?: () => void;
+  /** Why the screen's last press on this line did not reach the core (the phone's hided refused it, or it was offline), in the screen's words. */
+  failure?: string | null;
+};
 
 /** A mission's name on the line: `M148`, or its id for a mission of another shape (the line holds no title). */
 function missionName(id: string): string {
@@ -58,6 +66,7 @@ export function MissionAnswerLine({ answer, look, size = "compact" }: { answer: 
           {sent.canNow && look?.onNow ? <Button variant="text-link" size="inline" className="pointer-events-auto" onClick={look.onNow} data-mission-answer-now="true">{t("mission.banner.now")}</Button> : null}
         </span>
       ) : null}
+      {look?.failure ? <span role="alert" className="relative min-w-0 basis-full break-keep text-mission-failed" data-mission-answer-failure="true">{look.failure}</span> : null}
     </div>
   );
 }

@@ -953,8 +953,8 @@ it("draws the operator's answer to a mission as the desktop's one line, where it
 
 // Review round 1 of mission-149, F2 and F4: a resend pressed on the thread's answer line shows as sending until the core's
 // state stands for it, so the line follows the mission again and a second resend goes; `지금 보내기` goes as the banner's `now`.
-it("settles a resend pressed on the thread's answer line, takes a second one, and sends 지금 보내기", async () => {
-  const { q, serve, click, answer, unmount } = await connect();
+it("settles a resend pressed on the thread's answer line, takes a second one, and sends 지금 보내기, telling its refusal on the line", async () => {
+  const { q, serve, click, answer, lose, unmount } = await connect();
   try {
     const mission = (state: "unconfirmed" | "waiting", hold?: "working"): PhoneMission => ({
       id: "mission-148", title: "목록 열", device_id: "local", device_label: null, status: "running", decision: "목록 열이 끌 때 어떻게 따라올까요?",
@@ -990,6 +990,21 @@ it("settles a resend pressed on the thread's answer line, takes a second one, an
     await serve({ type: "missions", items: [mission("waiting", "working")], failed: false });
     await click("[data-mission-answer-now]");
     expect(sentAnswers().at(-1)).toMatchObject({ mission: "mission-148", key: 2, now: true });
+    expect(q("[data-mission-answer-failure]")).toBeNull();
+    // Review round 2, F6: hided refused it (a Mac before `now` answers invalid_request): the line says so where it was pressed.
+    await serve({ type: "mission_result", request_id: sentAnswers().at(-1)!.request_id, mission: "mission-148", ok: false, reason: "invalid_request" });
+    expect(q("[data-mission-answer-failure]")?.textContent).toBeTruthy();
+    // Pressed again and accepted: the refusal goes.
+    await click("[data-mission-answer-now]");
+    expect(q("[data-mission-answer-failure]")).toBeNull();
+    await serve({ type: "mission_result", request_id: sentAnswers().at(-1)!.request_id, mission: "mission-148", ok: true, reason: null });
+    expect(q("[data-mission-answer-failure]")).toBeNull();
+    // Offline, the press cannot go: the line says so at once.
+    const before = sentAnswers().length;
+    await lose();
+    await click("[data-mission-answer-now]");
+    expect(sentAnswers()).toHaveLength(before);
+    expect(q("[data-mission-answer-failure]")?.textContent).toBeTruthy();
   } finally {
     await unmount();
   }

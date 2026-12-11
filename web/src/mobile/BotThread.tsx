@@ -39,7 +39,7 @@ import { useThreadTray } from "../components/desk/thread-tray";
 import { PageHead } from "./layout";
 import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone, PhoneChip } from "./parts";
-import type { PhoneBot, PhoneThreadMade } from "./protocol";
+import { noticeText, type PhoneBot, type PhoneThreadMade } from "./protocol";
 import { answerSentFor, closeThread, openAutomation, openMission, openThread, usePhone } from "./store";
 import { answerView, NO_ANSWER_SOURCE, usePressedAnswer } from "../missionAnswer";
 import { answerLineSent } from "../threadMission";
@@ -287,6 +287,7 @@ function ThreadChat({ bot, thread, page, items, desk, olderMore, olderReading, o
   const bots = usePhone((s) => s.bots?.bots);
   const missions = usePhone((s) => s.missions);
   const sentAnswer = usePhone((s) => s.missionAnswer);
+  const answerError = usePhone((s) => s.missionAnswerError);
   // A resend pressed on an answer's line shows as sending until the core's state stands for it, as on the mission's
   // page, which runs the same cleanup (`usePressedAnswer`); the thread runs it for the mission it was pressed on.
   const pressedMission = (sentAnswer && missions?.find((one) => one.id === sentAnswer.mission)) || null;
@@ -318,7 +319,9 @@ function ThreadChat({ bot, thread, page, items, desk, olderMore, olderReading, o
       if (!mission) return null;
       const view = answerView(mission, mission.device_label, answerSentFor(sentAnswer, mission.id)?.pressed ?? null);
       const sent = answerLineSent(item.key, view);
-      return { sent, unreachable: view.unreachable || !connected, onOpen: () => openMission(mission.id), onResend: () => void answerMission(mission, { resend: true }, sent?.text ?? item.answer), onNow: () => void answerMissionNow(mission, item.key) };
+      // A refusal of the last resend or 지금 보내기 pressed here is told on the line it was pressed on (review round 2, F6).
+      const failure = answerError?.mission === mission.id ? noticeText(t, answerError.notice) : null;
+      return { sent, unreachable: view.unreachable || !connected, onOpen: () => openMission(mission.id), onResend: () => void answerMission(mission, { resend: true }, sent?.text ?? item.answer), onNow: () => void answerMissionNow(mission, item.key), failure };
     },
     onAutomation: (id) => (automations?.some((one) => one.id === id) ? openAutomation(id) : undefined),
     // A session the thread started has no row on the phone to open (B40): its start line has no press.
