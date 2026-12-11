@@ -20,9 +20,9 @@
 # another branch (`gh workflow run agent-pins.yml --ref <branch>`) proposes
 # into that branch and never into main.
 #
-# Monday 04:17 UTC, after Sunday's 17:17 UTC nightly measured Linux and
-# macOS: until Monday's Linux-only run, the record holds both systems at the
-# same release.
+# Monday 04:17 UTC, after Sunday's 17:17 UTC nightly measured every system:
+# until Monday's run, which leaves macOS out, the record holds every system
+# at the same release.
 name: agent pins
 
 on:

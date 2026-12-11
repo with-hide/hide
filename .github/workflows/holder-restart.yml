@@ -12,7 +12,9 @@
 # runs its pane on is fetched from its NuGet pin (contracts/conpty.json) into
 # the binaries' folder. `pr.yml` runs
 # it for a change to the holder, the node's holder code, the pins or this
-# lane's scripts (scripts/ci-plan.py), and `nightly.yml` every night.
+# lane's scripts (scripts/ci-plan.py), and `nightly.yml` every night, a
+# second time with each CLI's latest release for the agent canary
+# (`clis-table`; docs/VERIFICATION.md, The agent canary).
 name: holder restart
 
 on:
@@ -36,6 +38,18 @@ on:
         description: Comma-separated adapter IDs; every agent when empty.
         type: string
         default: ''
+      clis-table:
+        description: >-
+          A table of contracts/agent-clis.json's shape to install and measure instead of the pins;
+          the nightly's agent canary passes each CLI's latest release (nightly.yml).
+        type: string
+        default: ''
+      report-name:
+        description: >-
+          The artifact name before `-<system>`, so a second call in one run (the nightly's agent
+          canary) keeps its reports apart from the first's.
+        type: string
+        default: holder-restart
 
 permissions:
   contents: read
@@ -93,6 +107,16 @@ jobs:
         if: runner.os == 'Windows'
         with:
           python-version: "3.12"
+      - name: Measure the CLI versions the caller named
+        # The install and each cell's version check read this table instead
+        # of the pins (scripts/agent_journey/clis.py).
+        if: ${{ inputs.clis-table != '' }}
+        timeout-minutes: 1
+        env:
+          TABLE: ${{ inputs.clis-table }}
+        run: |
+          printf '%s\n' "$TABLE" > "$RUNNER_TEMP/agent-clis.json"
+          echo "HIDE_AGENT_CLIS_TABLE=$RUNNER_TEMP/agent-clis.json" >> "$GITHUB_ENV"
       - name: Install the pinned agent CLIs
         timeout-minutes: 10
         run: '"$PYTHON" scripts/install-agent-clis.py --all'
@@ -132,7 +156,8 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: holder-restart-${{ matrix.system }}
+          # A hand run has no `report-name` input.
+          name: ${{ inputs.report-name || 'holder-restart' }}-${{ matrix.system }}
           path: |
             ${{ env.RUN_DIR }}/report.*
             ${{ env.RUN_DIR }}/*.jsonl
