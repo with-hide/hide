@@ -1569,9 +1569,12 @@ function OpenAgentRows({ checkout, groupTabs, deviceId, agentRows, sleeping, ins
   </ul>;
   // A checkout with no named group keeps the core's own order for its ungrouped
   // collection, at the column a checkout's own tabs have always stood on, and its bot groups under it.
+  // With nothing to draw it draws no list either, so its row stands as a folded Git project's does, with no margin under it.
+  const bots = shown.filter((collection) => collection.group.id !== null);
+  if (groupTabs && ungrouped && !hasNamed && checkout.agent_groups && ungrouped.segments.length === 0 && ungrouped.drafts.length === 0 && bots.length === 0 && sleeping.length === 0) return null;
   if (groupTabs && ungrouped && !hasNamed && checkout.agent_groups) return <ul className="isolate mt-xxs mb-sm" data-checkout-agents-open={checkout.id}>
     <CollectionRows checkout={checkout} deviceId={deviceId} collection={ungrouped} inset={inset} guideColumn={glyphColumn} guideSize="var(--size-checkout-icon)" context={context} />
-    {shown.filter((collection) => collection.group.id !== null).map((collection, index) => <NamedCollection key={collection.group.id} checkout={checkout} deviceId={deviceId} collection={collection} first={index === 0 && ungrouped.segments.length === 0 && ungrouped.drafts.length === 0} inset={inset} glyphColumn={glyphColumn} context={context} />)}
+    {bots.map((collection, index) => <NamedCollection key={collection.group.id} checkout={checkout} deviceId={deviceId} collection={collection} first={index === 0 && ungrouped.segments.length === 0 && ungrouped.drafts.length === 0} inset={inset} glyphColumn={glyphColumn} context={context} />)}
     {sleeping.map((session) => <SleepingSessionRow key={session.sleep_id} session={session} actions={context.actions} inset={inset} />)}
   </ul>;
   // The list before any catalog answered for its groups: one segment per tab, in
