@@ -1,7 +1,7 @@
 // The sidebar's width (PRD sidebar-typography B10-B12) on an isolated
 // engine and hided: the right edge drags between 220 and 440 and stops there,
-// the nav alone follows the pointer while the center and its terminal stay
-// put, one ui_state_update lands the width on release, a reload keeps it, and
+// a guide alone follows the pointer while the nav, the center and its
+// terminal stay put, one ui_state_update lands the width on release, a reload keeps it, and
 // a double-click returns it to 292. Captures land in HIDE_E2E_SCREENSHOT_DIR.
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -63,12 +63,16 @@ test("the sidebar's edge drags between its bounds, lands once, survives a reload
     await expect(line).toHaveCSS("opacity", "1");
     await expect(edge).toHaveCSS("cursor", "col-resize");
 
-    // B10, B12: dragged far past the maximum, the nav follows and stops at
-    // 440 while the center and its terminal have not moved.
+    // B10, B12: dragged far past the maximum, a guide alone follows and stops
+    // at 440, holding the shell's drag mark, while the nav, the center and its
+    // terminal have not moved (operator decision 2026-12-12, mission-148).
+    const guide = async () => Number(await nav.locator("[data-column-guide]").getAttribute("data-column-guide"));
     const mainBefore = await main.boundingBox();
     const before = new Map(sent);
     const release = await dragEdge(page, edge, 400);
-    expect(await width(nav)).toBe(440 + RAIL);
+    expect(await guide()).toBe(440 + RAIL);
+    await expect(page.locator("html")).toHaveAttribute("data-view-drag", "col-resize");
+    expect(await width(nav)).toBe(292 + RAIL);
     expect(await width(box)).toBe(292 + RAIL);
     expect(await main.boundingBox()).toEqual(mainBefore);
     expect((sent.get("ui_state_update") ?? 0) - (before.get("ui_state_update") ?? 0)).toBe(0);
@@ -85,7 +89,8 @@ test("the sidebar's edge drags between its bounds, lands once, survives a reload
 
     // Dragged far past the minimum, it stops at 220.
     const shrink = await dragEdge(page, edge, -600);
-    expect(await width(nav)).toBe(220 + RAIL);
+    expect(await guide()).toBe(220 + RAIL);
+    expect(await width(nav), "the nav waits for the release").toBe(440 + RAIL);
     await shrink();
     await expect.poll(() => width(box)).toBe(220 + RAIL);
     expect(last.get("ui_state_update")?.sidebar_width).toBe(220);
