@@ -3638,6 +3638,13 @@ export type DeskItem =
    * their own words.
    */
   | { kind: "ask"; id: number; question: string; choices: string[]; session: DeskAskSession | null; at_ms: number; answer: DeskAskAnswer | null; replaced?: boolean }
+  /**
+   * The operator answered a question of a mission the thread records (mission-149), written by the core where it was
+   * given: `question` the decision's own words (cut at 512 bytes), `answer` as the mission took it, `option` the one
+   * pressed from 1 (absent for words of their own), `key` the question's key, under which the mission's own answer says
+   * where it is, and `node` the plan node it is about, when it names one. It starts no turn and makes nothing unread.
+   */
+  | { kind: "mission_answer"; id: number; mission: string; question: string; answer: string; option?: number; key: number; node?: string; at_ms: number }
   /** Desk started or queued a job; its card is `jobs`' entry `job_id`. */
   | { kind: "job"; id: number; job_id: string };
 
@@ -4203,8 +4210,6 @@ export type DeskThreadRow = {
   asking_missions?: string[];
   /** Every mission its line records, oldest first, at most 64: each finished one leaves its completion card, which `made`'s chips, cut to the open and the newest, would lose; absent while it records none. */
   missions?: string[];
-  /** The operator's last answer to each of those missions, kept by the thread once the mission delivered and forgot it; absent while none. */
-  mission_answers?: { mission: string; text: string; at_unix_ms: number }[];
   /**
    * The missions its row stands for on every list, each worn as its chip (mission-147): those still open, the ones that ask
    * first, then those that closed since a window last showed the thread; absent while none and from an older core.

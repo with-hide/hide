@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { answerView } from "./missionAnswer";
 import { turnItems } from "./missions";
 import type { Mission, MissionNode } from "./snapshot";
-import { threadMissions, threadMissionView } from "./threadMission";
+import { answerLineSent, pendingAnswer, threadMissions, threadMissionView } from "./threadMission";
 
 // with-hide/hide issue 3802: what a Hide Bot thread draws of the mission its
 // sessions conduct, read from the mission's own record: what it asks over the
-// box, the answer sent, and its end.
+// box, where the answer its conversation keeps stands, and its end.
 
 function node(key: string, extra: Partial<MissionNode> = {}): MissionNode {
   return { key, title: key, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, ...extra, prs: extra.prs ?? (extra.pr != null ? [{ number: extra.pr, state: extra.pr_state ?? null, url: null }] : []) };
@@ -63,32 +63,45 @@ describe("the missions a thread shows", () => {
 });
 
 describe("what the thread draws of it", () => {
-  it("asks its decision with the choices and the recommendation until a choice is pressed, then shows the answer as the operator's", () => {
+  it("asks its decision with the choices and the recommendation until a choice is pressed", () => {
     const one = asking("mission-140");
     const open = view(one);
     expect(open.decision?.options).toEqual(["Files an agent opened", "The same folder"]);
     expect(open.decision?.recommend).toBe(1);
-    expect(open.answered).toBeNull();
+    // Pressed: the card goes at once, before the core keeps the answer.
+    expect(view(one, { key: 3, text: "Files an agent opened", failed: null, resend: false }).decision).toBeNull();
+  });
+});
 
-    // Pressed: the card goes and the answer stands at once, before the core keeps it.
-    const pressed = view(one, { key: 3, text: "Files an agent opened", failed: null, resend: false });
-    expect(pressed.decision).toBeNull();
-    expect(pressed.answered?.text).toBe("Files an agent opened");
-    expect(pressed.answered?.sent?.state).toBe("sending");
+describe("the answer's line in the conversation (mission-149)", () => {
+  const one = asking("mission-140");
+  const item = { kind: "mission_answer", mission: "mission-140", key: 3 };
 
-    // Kept by the core while it waits for the Conductor's turn.
-    const kept = view({ ...one, answer: { key: 3, text: "Files an agent opened", option: 1, state: "waiting" } });
-    expect([kept.decision, kept.answered?.sent?.state]).toEqual([null, "waiting"]);
-    // Delivered, the mission settles the question and forgets the answer (`settle_answered`, verify round 1 F1): the
-    // thread's own record of it stands, alone.
-    const delivered = { ...one, decision: null, question: null, asks: [], answer: null };
-    const recorded = { text: "Files an agent opened" };
-    expect(threadMissionView(delivered, answerView(delivered, null, null), [], recorded).answered).toEqual({ text: "Files an agent opened", sent: null });
-    expect(view(delivered).answered).toBeNull();
-    // A newer question waiting on the operator puts the old answer away until it is answered.
-    expect(threadMissionView(one, answerView(one, null, null), [], recorded).answered).toBeNull();
+  it("shows a press as sending at once, at the conversation's end, until the core's item for it reaches the page", () => {
+    const pressed = answerView(one, null, { key: 3, text: "Files an agent opened", failed: null, resend: false });
+    expect(pendingAnswer(pressed, [], "mission-140")).toMatchObject({ text: "Files an agent opened", state: "sending" });
+    // The core kept it and its item came: the item's own line says where it is, nothing stands apart.
+    const kept = answerView({ ...one, answer: { key: 3, text: "Files an agent opened", option: 1, state: "waiting" } }, null, null);
+    expect(pendingAnswer(kept, [], "mission-140")?.state).toBe("waiting");
+    expect(pendingAnswer(kept, [item], "mission-140")).toBeNull();
+    expect(answerLineSent(3, kept)?.state).toBe("waiting");
+    // Another mission's item, or this mission's item for an older question, leaves the press standing.
+    expect(pendingAnswer(pressed, [{ ...item, mission: "mission-9" }, { ...item, key: 2 }], "mission-140")?.state).toBe("sending");
+    expect(pendingAnswer(answerView(one, null, null), [], "mission-140")).toBeNull();
   });
 
+  it("says where the answer is only while the mission holds it under that question, and its words alone after", () => {
+    const unconfirmed = answerView({ ...one, answer: { key: 3, text: "Files an agent opened", option: 1, state: "unconfirmed" } }, null, null);
+    expect(answerLineSent(3, unconfirmed)).toMatchObject({ line: "unconfirmed", word: "mission.banner.unconfirmed" });
+    // An older question's line, once a newer one is asked, says no state.
+    expect(answerLineSent(2, unconfirmed)).toBeNull();
+    // Delivered: the mission settles the question and forgets the answer; the line stands alone.
+    const delivered = { ...one, decision: null, question: null, asks: [], answer: null };
+    expect(answerLineSent(3, answerView(delivered, null, null))).toBeNull();
+  });
+});
+
+describe("what else the thread draws of it", () => {
   it("puts every other thing the mission asks of the operator on the card, not what it only shows", () => {
     const gate = node("ui", { status: "working", attention: { to: "operator", reason: "human_gate", since_unix_ms: 5 } as MissionNode["attention"] });
     const one = mission("mission-140", { nodes: [gate], asks: [{ kind: "attention", node: "ui", since_unix_ms: 5 }] });

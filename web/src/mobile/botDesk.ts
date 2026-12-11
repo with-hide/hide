@@ -134,6 +134,8 @@ export function deskPageOf(page: PhoneThreadPage, items: readonly PhoneItem[]): 
         return [{ kind: "answered", id: item.id, agent_id: null, pane_id: "", name: item.name, sent: item.sent, ...(item.answer ? { answer: item.answer } : {}), ...(item.words !== undefined ? { words: item.words } : {}), at_ms: item.at_ms }];
       case "session_end":
         return [{ kind: "session_end", id: item.id, agent_id: "", pane_id: "", name: item.name, end: item.end, turn: 0, at_ms: item.at_ms }];
+      case "mission_answer":
+        return [{ kind: "mission_answer", id: item.id, mission: item.mission, question: item.question, answer: item.answer, ...(item.option !== undefined ? { option: item.option } : {}), key: item.key, at_ms: item.at_ms }];
       case "ask":
         return [{ kind: "ask", id: item.id, question: item.question, choices: item.choices, session: item.session ? { agent_id: null, pane_id: "", name: item.session } : null, at_ms: item.at_ms, answer: item.answer, replaced: item.replaced }];
       case "approval":

@@ -26,7 +26,7 @@ import { cn } from "../lib/utils";
 import { missionListed } from "../notices";
 import { threadTabName } from "../threadTabs";
 import { useConversationFoot } from "../useConversationFoot";
-import { closeThreadLooks, goBack, openFoldedSession, openPrPage, openThreadLook, openThreadLooks } from "./connection";
+import { answerMission, closeThreadLooks, goBack, openFoldedSession, openPrPage, openThreadLook, openThreadLooks } from "./connection";
 import { BotBoxComposer, botRefusalText, useBotBar } from "./BotBox";
 import { BotFace } from "./BotFace";
 import { deskPageOf } from "./botDesk";
@@ -40,7 +40,9 @@ import { PageHead } from "./layout";
 import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone, PhoneChip } from "./parts";
 import type { PhoneBot, PhoneThreadMade } from "./protocol";
-import { closeThread, openAutomation, openMission, openThread, usePhone } from "./store";
+import { answerSentFor, closeThread, openAutomation, openMission, openThread, usePhone } from "./store";
+import { answerView } from "../missionAnswer";
+import { answerLineSent } from "../threadMission";
 
 export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   const { t } = useInterfaceTranslation();
@@ -284,6 +286,7 @@ function ThreadChat({ bot, thread, page, items, desk, olderMore, olderReading, o
   const olderRows = usePhone((s) => s.botRoomOlder?.rows);
   const bots = usePhone((s) => s.bots?.bots);
   const missions = usePhone((s) => s.missions);
+  const sentAnswer = usePhone((s) => s.missionAnswer);
   const automations = usePhone((s) => s.automations);
   const writer = useMemo(() => ({ face: { default: bot.default, name: bot.name, look: bot.look, photo: null }, name: bot.name, agent: page.row.agent }), [bot, page.row.agent]);
   // The desktop thread's working line at the foot, from the row the phone holds: `생각 중` while its agent works, Hide AI's
@@ -302,6 +305,15 @@ function ThreadChat({ bot, thread, page, items, desk, olderMore, olderReading, o
     onCopy: copyOnPhone,
     onMention,
     onMission: (id) => (missions?.some((one) => one.id === id) ? openMission(id) : undefined),
+    // The operator's answer to a mission, where it was given (mission-149): where it stands while the mission holds it,
+    // as the mission's page says, and a press opens that page, which the phone has in place of the desktop's map.
+    missionAnswer: (item) => {
+      const mission = missions?.find((one) => one.id === item.mission);
+      if (!mission) return null;
+      const view = answerView(mission, mission.device_label, answerSentFor(sentAnswer, mission.id)?.pressed ?? null);
+      const sent = answerLineSent(item.key, view);
+      return { sent, unreachable: view.unreachable || !connected, onOpen: () => openMission(mission.id), onResend: () => void answerMission(mission, { resend: true }, sent?.text ?? item.answer) };
+    },
     onAutomation: (id) => (automations?.some((one) => one.id === id) ? openAutomation(id) : undefined),
     // A session the thread started has no row on the phone to open (B40): its start line has no press.
     onOpen: nothing,

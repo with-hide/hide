@@ -786,6 +786,8 @@ export type PhoneItem =
   | { kind: "answered"; id: number; name: string; sent: string; answer?: DeskAnswered; words?: string; at_ms: number }
   /** Hide's line for a session the thread started that ended its turn without a word to it. */
   | { kind: "session_end"; id: number; name: string; end: SessionEndKind; at_ms: number }
+  /** The operator's answer to a mission the thread records, where it was given (mission-149): its press opens the mission's page. */
+  | { kind: "mission_answer"; id: number; mission: string; question: string; answer: string; option?: number; key: number; at_ms: number }
   | { kind: "ask"; id: number; question: string; choices: string[]; session: string | null; at_ms: number; answer: DeskAskAnswer | null; replaced: boolean }
   | { kind: "approval"; id: number; card: DeskCardKind; command: string; state: DeskApprovalState }
   | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null }

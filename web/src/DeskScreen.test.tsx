@@ -1179,6 +1179,30 @@ describe("Hide Bot's room", () => {
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
   });
 
+  // mission-149, the operator's thread 105: an answer to the mission stood at the conversation's foot below every later
+  // reply. It is the core's item now, drawn as one line where it was given; the bot's reply after it stands after it, and a
+  // press opens the mission's map at the thread's left, at the question's node.
+  it("draws the operator's answer to a mission as one line where it was given, and a press opens the map at its question's node", async () => {
+    const answered = missionOf("mission-148", { nodes: [{ key: "rail", title: "목록 열" } as unknown as Mission["nodes"][number]] });
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread([
+      { kind: "reply", id: 2, agent: "claude", text: "미션이 물어요", at_ms: 1, state: "done", thought_ms: null, mentions: [], missions: [] },
+      { kind: "mission_answer", id: 3, mission: "mission-148", question: "목록 열이 끌 때 어떻게 따라올까요?", answer: "실시간으로 따라오게", option: 1, key: 2, node: "rail", at_ms: 2 },
+      { kind: "reply", id: 4, agent: "claude", text: "답을 받았어요", at_ms: 3, state: "done", thought_ms: null, mentions: [], missions: [] },
+    ], { row: { missions: ["mission-148"] } }));
+    await act(async () => useShellStore.setState({ rest: { ...rest, missions: { items: [answered] } } as unknown as SnapshotRest }));
+    const chat = document.body.querySelector(`${OPEN} [data-desk-chat]`)!;
+    const text = chat.textContent ?? "";
+    expect([text.indexOf("미션이 물어요"), text.indexOf("M148 asked:"), text.indexOf("답을 받았어요")].every((at, index, all) => at >= 0 && (index === 0 || at > all[index - 1]!)), text).toBe(true);
+    const line = chat.querySelector("[data-desk-item='mission_answer']")!;
+    expect(line.textContent).toBe("M148 asked:목록 열이 끌 때 어떻게 따라올까요?→ Me:실시간으로 따라오게");
+    expect(line.getAttribute("data-mission-answer-state"), "the mission no longer holds it").toBe("settled");
+    expect(document.body.querySelector("[data-thread-mission-foot]"), "nothing stands apart at the foot").toBeNull();
+    await press(`${OPEN} [data-desk-item='mission_answer'] [data-mission-answer-open]`);
+    expect(sent("desk_view_open").at(-1)).toMatchObject({ kind: "card", card: { kind: "mission", mission: "mission-148" }, thread: 1 });
+    expect(useUiStore.getState().missionPick).toEqual({ mission: "mission-148", node: "rail" });
+  });
+
   // Operator, thread #94, 2026-12-11: with thread 1 open, a press on thread 2's PR mark or its sessions' line opened what
   // it named beside thread 1. It brings thread 2 to the right, as a press on its bar does, and opens it at thread 2's left,
   // thread 1 keeping the left it had.

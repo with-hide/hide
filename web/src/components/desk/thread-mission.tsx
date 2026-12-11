@@ -1,4 +1,4 @@
-import { CheckIcon, CircleAlertIcon, PencilIcon } from "lucide-react";
+import { PencilIcon } from "lucide-react";
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Actions } from "../../actions";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -10,12 +10,13 @@ import { useWorkerEscalation } from "../../missionWorkers";
 import { MissionTurnItem } from "../../MissionTurn";
 import { PR_LOOK } from "../../prMark";
 import { machineName } from "../../screenMachine";
-import type { DeskThreadRow, LinkedView, Mission } from "../../snapshot";
+import type { DeskItem, LinkedView, Mission } from "../../snapshot";
 import { useShellStore } from "../../store";
-import { threadMissions, threadMissionView, type ThreadMissionView } from "../../threadMission";
+import { answerLineSent, pendingAnswer, threadMissions, threadMissionView, type ThreadMissionView } from "../../threadMission";
+import { useUiStore } from "../../ui";
+import { MissionAnswerLine, type MissionAnswerLook } from "../conversation/mission-answer-line";
 import { MissionTakeOver } from "../../MissionTakeOver";
 import { DecisionViews } from "../../MissionDecision";
-import { ThreadMessage } from "../conversation/thread-message";
 import { Elapsed } from "../elapsed";
 import { KindIcon } from "../kind-mark";
 import { MissionPrMark } from "../mission-pr";
@@ -24,26 +25,27 @@ import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Input } from "../ui/input";
 import { RowButton } from "../ui/row-button";
-import { AuthorFace } from "./post-author";
 
 // A Hide Bot thread's mission, in the thread (with-hide/hide issue 3802, the
 // approved drawing ① ②): what the mission asks, over the thread's box, its
 // decision's choices as rows with the recommended one marked, a press the
 // operator's own answer to the mission, `직접 답하기` the one way to answer it
 // in words (the box's words always go to the bot, operator 2026-12-09), and
-// every other thing it asks as the map's 내 차례 row; the answer sent, as the
-// operator's line at the conversation's foot; and the mission's end, a card
-// with its count, what it left waiting and the way to its report and pull
-// requests.
+// every other thing it asks as the map's 내 차례 row; the answer, a line of the
+// conversation the core writes where it was given (mission-149), whose state
+// and presses this reads; and the mission's end, a card with its count, what it
+// left waiting and the way to its report and pull requests.
 
 /**
  * What the thread draws of its missions, from its row (`asking_missions`, the core's one choice of what asks, and
- * `missions`, every one its line records) and the window's mission records: `ask`, the card over its box for the mission in its slot, and
- * `foot`, each finished mission's answer and completion card, oldest first, then the slot's answer sent. A press shows
- * as sent until the core's own answer stands for it (`usePressedAnswer`), as the mission's banner does, and only on the
- * mission it was made on.
+ * `missions`, every one its line records), the window's mission records and the conversation it holds (`items`):
+ * `ask`, the card over its box for the mission in its slot; `foot`, each finished mission's completion card, oldest
+ * first, then an answer to the slot's mission that the conversation does not hold yet (a press, shown as sending at
+ * once until the core's item for it comes, `pendingAnswer`); and `missionAnswer`, where each answer line of the
+ * conversation stands and where its press goes. A press shows as sent until the core's own answer stands for it
+ * (`usePressedAnswer`), as the mission's banner does, and only on the mission it was made on.
  */
-export function useThreadMission(thread: number, asking: readonly string[], recorded: readonly string[], answers: readonly ThreadAnswer[], actions: Actions): { ask: ReactNode; foot: ReactNode } {
+export function useThreadMission(thread: number, asking: readonly string[], recorded: readonly string[], items: readonly DeskItem[], actions: Actions): { ask: ReactNode; foot: ReactNode; missionAnswer: (item: MissionAnswerItem) => MissionAnswerLook | null } {
   const { t } = useInterfaceTranslation();
   const kept = useShellStore((s) => (s.rest?.missions?.failed ? null : s.rest?.missions?.items));
   const { slot: mission, ended } = threadMissions(asking, recorded, kept);
@@ -59,9 +61,33 @@ export function useThreadMission(thread: number, asking: readonly string[], reco
   const view = answerView(mission ?? NO_SOURCE, device, pressed);
   // What was pressed shows until the core answers for it, refuses it, or asks something else (B26).
   usePressedAnswer(mission ?? NO_SOURCE, pressed, view, () => setPress(null));
-  if (!mission && ended.length === 0) return { ask: null, foot: null };
-  const answerOf = (id: string) => answers.find((one) => one.mission === id) ?? null;
-  const shown = mission ? threadMissionView(mission, view, turnItems(mission, escalationOf), answerOf(mission.id)) : null;
+  // A press on an answer's line opens the mission's map at the question's node, the history of what it asked and
+  // what the operator answered, or the map itself for a question about no node.
+  const openAt = (id: string, node: string | null) => {
+    useUiStore.getState().setMissionPick(node === null ? null : { mission: id, node });
+    actions.openMission(id);
+  };
+  const resend = (one: Mission, key: number, text: string) => {
+    actions.answerMission(one.id, key, { resend: true });
+    if (one === mission) setPress({ mission: one.id, press: { key, text, failed: one.answer_failed, resend: true } });
+  };
+  const lookOf = (one: Mission, key: number, node: string | null): MissionAnswerLook => {
+    const shown = one === mission ? view : answerView(one, null, null);
+    const sent = answerLineSent(key, shown);
+    return {
+      sent,
+      unreachable: shown.unreachable,
+      onOpen: () => openAt(one.id, node),
+      onResend: () => resend(one, key, sent?.text ?? ""),
+      onNow: () => actions.answerMission(one.id, key, { now: true }),
+    };
+  };
+  const missionAnswer = (item: MissionAnswerItem): MissionAnswerLook | null => {
+    const one = kept?.find((candidate) => candidate.id === item.mission);
+    return one ? lookOf(one, item.key, item.node ?? null) : null;
+  };
+  if (!mission && ended.length === 0) return { ask: null, foot: null, missionAnswer };
+  const shown = mission ? threadMissionView(mission, view, turnItems(mission, escalationOf)) : null;
   const open = (id: string) => actions.openMission(id);
   const ask = mission && shown && (shown.decision || shown.others.length > 0) ? (
     // A new question is a new card: nothing written for the one before carries over to it (B26).
@@ -80,45 +106,25 @@ export function useThreadMission(thread: number, asking: readonly string[], reco
       onOpen={() => open(mission.id)}
     />
   ) : null;
-  const slotFoot = mission && shown && !ended.includes(mission) ? shown : null;
-  const foot = ended.length > 0 || slotFoot?.answered ? (
-    <div className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col gap-sm pb-sm" data-thread-mission-foot={[...ended, ...(slotFoot ? [mission!] : [])].map((one) => one.id).join(" ")}>
+  const pending = mission ? pendingAnswer(view, items, mission.id) : null;
+  const foot = ended.length > 0 || pending ? (
+    <div className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col gap-sm pb-sm" data-thread-mission-foot={ended.map((one) => one.id).join(" ")}>
       {ended.map((one) => {
-        const drawn = one === mission && shown ? shown : threadMissionView(one, answerView(one, null, null), [], answerOf(one.id));
-        return <MissionFoot key={one.id} mission={one} shown={drawn} unreachable={one === mission ? view.unreachable : true} actions={actions} />;
+        const over = (one === mission && shown ? shown : threadMissionView(one, answerView(one, null, null), [])).ended;
+        return over ? <div key={one.id} className="px-lg"><ThreadMissionEnd mission={one} ended={over} onReport={() => actions.openMission(one.id)} onPull={(number) => actions.openPrCard(one.workspace_id, number)} /></div> : null;
       })}
-      {slotFoot && mission ? (
-        <MissionFoot
-          mission={mission}
-          shown={slotFoot}
-          unreachable={view.unreachable}
-          actions={actions}
-          onResend={() => {
-            actions.answerMission(mission.id, view.key, { resend: true });
-            setPress({ mission: mission.id, press: { key: view.key, text: slotFoot.answered!.text, failed: mission.answer_failed, resend: true } });
-          }}
-          onNow={() => actions.answerMission(mission.id, view.key, { now: true })}
-        />
+      {pending && mission ? (
+        <div className="px-lg py-xs" data-thread-mission-pending={mission.id}>
+          <MissionAnswerLine answer={{ mission: mission.id, question: mission.decision ?? "", answer: pending.text, key: view.key }} look={{ ...lookOf(mission, view.key, mission.question?.node ?? null), sent: pending }} />
+        </div>
       ) : null}
     </div>
   ) : null;
-  return { ask, foot };
+  return { ask, foot, missionAnswer };
 }
 
-/** One mission at the conversation's foot: the operator's answer to it, then its completion card once it ended. */
-function MissionFoot({ mission, shown, unreachable, actions, onResend, onNow }: { mission: Mission; shown: ThreadMissionView; unreachable: boolean; actions: Actions; onResend?: () => void; onNow?: () => void }) {
-  return (
-    <>
-      {shown.answered ? <ThreadMissionAnswered answered={shown.answered} unreachable={unreachable || !onResend} onResend={onResend ?? noop} onNow={onNow ?? noop} /> : null}
-      {shown.ended ? <div className="px-lg"><ThreadMissionEnd mission={mission} ended={shown.ended} onReport={() => actions.openMission(mission.id)} onPull={(number) => actions.openPrCard(mission.workspace_id, number)} /></div> : null}
-    </>
-  );
-}
-
-const noop = () => undefined;
-
-/** The operator's answer a thread keeps for one of its missions (`DeskThreadRow.mission_answers`). */
-type ThreadAnswer = NonNullable<DeskThreadRow["mission_answers"]>[number];
+/** An answer line of the thread's conversation (`DeskItem` `mission_answer`). */
+type MissionAnswerItem = Extract<DeskItem, { kind: "mission_answer" }>;
 
 /** What `usePressedAnswer` reads while the thread names no mission: nothing asked, nothing answered. */
 const NO_SOURCE: AnswerSource = { decision: null, question: null, answer: null, answer_failed: null, stale: false, conductor: { present: false, takes_answers: false } };
@@ -240,32 +246,6 @@ function DecisionPart({ mission, view, device, onSend, onView }: { mission: Miss
       )}
       {reason ? <p className={cn("min-w-0 break-keep text-caption", view.refused ? "text-mission-failed" : "text-muted-foreground")} data-thread-mission-reason={view.reason?.kind}>{reason}</p> : null}
     </>
-  );
-}
-
-/** ② The operator's answer, as their line at the conversation's foot, with where it stands while its question is asked. */
-export function ThreadMissionAnswered({ answered, unreachable, onResend, onNow }: { answered: NonNullable<ThreadMissionView["answered"]>; unreachable: boolean; onResend: () => void; onNow: () => void }) {
-  const { t } = useInterfaceTranslation();
-  const sent = answered.sent;
-  return (
-    <ThreadMessage
-      face={<AuthorFace author={null} />}
-      name={<>{t("desk.list.me")} <span className="font-normal text-caption text-muted-foreground">{t("desk.thread.mission.answered")}</span></>}
-      at={null}
-      grouped={false}
-      ends
-      data-thread-mission-answered={sent?.state ?? "settled"}
-    >
-      <p className="min-w-0 break-keep text-body text-foreground">{answered.text}</p>
-      {sent ? (
-        <p className="flex min-w-0 flex-wrap items-center gap-xs text-caption text-muted-foreground">
-          {sent.line === "delivered" ? <CheckIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-mission-done" /> : <CircleAlertIcon aria-hidden="true" className={cn("size-(--size-icon-sm) shrink-0", sent.line === "unreadable" ? "text-mission-failed" : "text-mission-hold")} />}
-          <span className="min-w-0 break-keep">{t(sent.word)}</span>
-          {sent.line === "unconfirmed" ? <Button variant="text-link" size="inline" disabled={unreachable} onClick={onResend} data-thread-mission-resend="true">{t("mission.banner.resend")}</Button> : null}
-          {sent.canNow ? <Button variant="text-link" size="inline" onClick={onNow} data-thread-mission-now="true">{t("mission.banner.now")}</Button> : null}
-        </p>
-      ) : null}
-    </ThreadMessage>
   );
 }
 

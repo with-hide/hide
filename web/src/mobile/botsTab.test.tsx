@@ -919,6 +919,38 @@ it("opens the phone's mission page from a mission a reply names", async () => {
   }
 });
 
+// mission-149: the operator's answer to a mission stands in the thread's conversation where it was given, drawn with the
+// desktop's line at the phone's size: where it is while the mission holds it, and a press opens the mission's page.
+it("draws the operator's answer to a mission as the desktop's one line, where it was given, and opens the mission's page", async () => {
+  const { q, serve, click, answer, store, unmount } = await connect();
+  try {
+    const mission: PhoneMission = {
+      id: "mission-148", title: "목록 열", device_id: "local", device_label: null, status: "running", decision: "목록 열이 끌 때 어떻게 따라올까요?",
+      question: { key: 2, why: null, options: ["실시간으로 따라오게", "놓을 때만"], recommend: 1, node: null, asked_at_unix_ms: NOW - 60_000 },
+      answer: { key: 2, text: "실시간으로 따라오게", option: 1, state: "unconfirmed" }, answer_failed: null,
+      landing_order: [], created_at_unix_ms: NOW - 60_000, started_at_unix_ms: NOW - 60_000, closed_at_unix_ms: null, stale: false,
+      conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: null }, nodes: [],
+    };
+    await serve({ type: "missions", items: [mission], failed: false });
+    await serve(BOTS);
+    await click("[data-phone-bot-ask] button");
+    const answered = { kind: "mission_answer" as const, id: 41, mission: "mission-148", question: "목록 열이 끌 때 어떻게 따라올까요?", answer: "실시간으로 따라오게", option: 1, key: 2, at_ms: NOW - 10_000 };
+    const reply = { kind: "reply" as const, id: 42, agent: "claude" as const, text: "답을 받았어요", at_ms: NOW, state: "done" as const, sessions: [], missions: [] };
+    await answer({ ok: true, value: { ...page(), items: [...page().items, answered, reply] } });
+    const line = q("[data-desk-item='mission_answer']")!;
+    expect(line.textContent).toContain("M148");
+    expect(line.textContent).toContain("실시간으로 따라오게");
+    expect(line.getAttribute("data-mission-answer-state")).toBe("unconfirmed");
+    expect(line.querySelector("[data-mission-answer-resend]")).not.toBeNull();
+    const text = q("[data-desk-chat]")!.textContent ?? "";
+    expect(text.indexOf("실시간으로 따라오게")).toBeLessThan(text.indexOf("답을 받았어요"));
+    await click("[data-desk-item='mission_answer'] [data-mission-answer-open]");
+    expect(store.usePhone.getState()).toMatchObject({ tab: "missions", missionOpen: "mission-148" });
+  } finally {
+    await unmount();
+  }
+});
+
 /** A pull request as every PR list draws it (`SessionPull`), as the core sends it on a thread's `made`. */
 const madePull = (url: string, number: number, title: string) => ({ url, number, title, state: "pending" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null });
 
