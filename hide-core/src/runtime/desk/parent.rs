@@ -3147,6 +3147,62 @@ pub(super) mod tests {
         );
     }
 
+    /// A connected device's mission asks at the same address its phone
+    /// projection finds, even when no bounded frame carries the row.
+    #[test]
+    fn a_connected_mission_ask_carries_the_address_the_phone_projection_finds() {
+        use crate::model::{RemoteFileListSnapshot, RemoteSessionSnapshot, RemoteStatusSnapshot};
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let pane = "remote:device-b:pane:w1:p2";
+        bot.row(|row| {
+            row.pane_id = pane.into();
+            row.bot_thread = None;
+            row.bot_mission = Some(1);
+            row.unlisted = true;
+            native_question(row);
+        });
+        let agents = std::mem::take(&mut bot.runtime.snapshot.navigator.agents);
+        bot.runtime.snapshot.status.remote = vec![RemoteStatusSnapshot {
+            target_id: "device-b".into(),
+            state: "connected".into(),
+            message: None,
+            session: Some(RemoteSessionSnapshot {
+                agents,
+                workspaces: Vec::new(),
+                active_tab_ids: Default::default(),
+                focused_workspace_id: None,
+                focused_checkout_id: None,
+                focused_tab_id: None,
+                focused_pane_id: None,
+                pane_layouts: Vec::new(),
+                pane_hook_tokens: Default::default(),
+                issue_tokens: Default::default(),
+                issue_links: Default::default(),
+            }),
+            files: RemoteFileListSnapshot::idle(),
+            catalog: Default::default(),
+            unreachable_since_unix_ms: None,
+        }];
+        bot.runtime.desk_note_session_asks();
+        let section = bot.runtime.snapshot.desk_threads.as_ref().unwrap();
+        let ask = &section.asks[0];
+        assert_eq!(ask.mission_device.as_deref(), Some("device-b"));
+        assert_eq!(ask.mission_pane.as_deref(), Some(pane));
+        let rest = serde_json::to_value(&bot.runtime.snapshot).unwrap();
+        let projection = crate::agent_state::phone::project(&rest, NODE);
+        let key = crate::agent_state::phone::AgentKey {
+            device_id: ask.mission_device.clone().unwrap(),
+            pane_id: ask.mission_pane.clone().unwrap(),
+        };
+        assert!(
+            projection.find(&key).is_some(),
+            "the phone opens this exact address"
+        );
+        assert!(projection.groups.is_empty(), "the session has no list row");
+        assert_eq!(projection.off_list.len(), 1);
+    }
+
     /// mission-147 (operator decision 2026-12-11, choice 1): what a mission's
     /// Conductor the thread started asks of its own (a question on its
     /// screen, a person's step) calls the operator at once as the thread's
@@ -3184,6 +3240,7 @@ pub(super) mod tests {
         // Its pane rides on the line, so a phone opens the session to answer.
         let section = bot.runtime.snapshot.desk_threads.clone().unwrap();
         assert_eq!(section.asks[0].mission_pane.as_deref(), Some(CHILD_PANE));
+        assert_eq!(section.asks[0].mission_device.as_deref(), Some(NODE));
 
         // A native approval that left no words says what it waits on.
         bot.row(|row| {

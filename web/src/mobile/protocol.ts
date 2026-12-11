@@ -59,6 +59,8 @@ export type PhoneAgent = {
   tool?: string;
   /** The Hide Bot thread that handed this mission's Conductor off, the desktop row's (`AgentRow.bot_conductor`): the row wears that bot's face and opens the thread; absent on every other row, and from a Mac that predates it. */
   bot_conductor?: { bot?: string; thread: number };
+  /** The thread whose mission this session belongs to; its detail may outlive a bounded list frame. */
+  bot_mission?: number;
   agent_kind: string;
   title: string;
   place: string | null;
@@ -750,8 +752,8 @@ export type PhoneThreadMade = {
   pulls?: SessionPull[];
 };
 
-/** A thread's line of 내 차례 (`desk_threads.asks`), the pane of a session it names left on the computer. */
-export type PhoneBotAsk = Omit<DeskThreadAsk, "ask" | "menu"> & { bot: string; ask: DeskAskWords; /** The pane of the mission's session it asks for, which the phone opens to answer it (mission-147); absent otherwise. */ pane_id?: string };
+/** A thread's line of 내 차례 (`desk_threads.asks`); only a mission session carries its address to the phone. */
+export type PhoneBotAsk = Omit<DeskThreadAsk, "ask" | "menu" | "mission_pane" | "mission_device"> & { bot: string; ask: DeskAskWords; /** The pane of the mission's session it asks for, which the phone opens to answer it (mission-147); absent otherwise. */ pane_id?: string; /** That pane's device, as the core projection keys it. */ device_id?: string };
 
 /** A call on Hide Bot's threads; `send` with `ask` answers that card, `way` saying how. */
 export type BotThreadCall =
@@ -805,7 +807,7 @@ export type PhoneThreadPage = {
   /** The model and effort that bar shows, the desktop page's own (`DeskThreadPage.choice`); absent where nothing says and from an older computer. */
   choice?: ThreadChoice;
   /** What the thread asks, read or not, until answered or folded, which the tray over its box lists (`DeskThreadPage.question`), the value its dot reads; absent while none and from a Mac that predates it. */
-  question?: { id: string; since_unix_ms: number; ask: DeskAskWords; /** The pane of the mission's session it asks for (mission-147), which the phone opens to answer it. */ pane_id?: string };
+  question?: { id: string; since_unix_ms: number; ask: DeskAskWords; /** The pane of the mission's session it asks for (mission-147), which the phone opens to answer it. */ pane_id?: string; /** That pane's device, as the core projection keys it. */ device_id?: string };
   /** The question the thread holds while `question` is another ask before it, the tray's second line (`DeskThreadPage.held_question`); absent while none and from an older Mac. */
   held_question?: { id: string; since_unix_ms: number; ask: DeskAskWords };
 };

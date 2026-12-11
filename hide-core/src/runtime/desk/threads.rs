@@ -2232,16 +2232,22 @@ impl Runtime {
             .desk_session_call(line, facts)
             .filter(|call| call.now || !own)
         {
-            let mission_pane = match &call.of {
+            let mission_address = match &call.of {
                 super::parent::SessionCallOf::Ask(asked) if asked.mission => {
-                    Some(asked.pane_id.clone())
+                    Some(crate::agent_state::phone::AgentKey::for_pane(
+                        self.node.as_str(),
+                        &asked.pane_id,
+                    ))
                 }
                 _ => None,
             };
             let kind = self.desk_session_call_kind(call.of);
             let mut ask =
                 self.desk_thread_ask_line(line, facts, call.since_ms, call.since_ms, kind);
-            ask.mission_pane = mission_pane;
+            if let Some(address) = mission_address {
+                ask.mission_device = Some(address.device_id);
+                ask.mission_pane = Some(address.pane_id);
+            }
             return Some((ask, None));
         }
         question
@@ -2472,6 +2478,7 @@ impl Runtime {
                 .map(|(_, id)| id.to_owned())
                 .collect(),
             mission_pane: None,
+            mission_device: None,
         }
     }
 

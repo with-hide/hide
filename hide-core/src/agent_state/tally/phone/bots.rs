@@ -246,6 +246,9 @@ pub struct PhoneBotAsk {
     /// absent for every other ask, whose session's pane stays on the Mac.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pane_id: Option<String>,
+    /// The device of that pane in the phone projection, never the relay host.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -491,6 +494,7 @@ fn phone_ask(ask: &DeskThreadAsk) -> PhoneBotAsk {
         since_unix_ms: ask.since_unix_ms,
         ask: phone_ask_kind(&ask.ask),
         pane_id: ask.mission_pane.clone(),
+        device_id: ask.mission_device.clone(),
     }
 }
 
@@ -797,6 +801,7 @@ mod tests {
                 menu: Default::default(),
                 missions: Vec::new(),
                 mission_pane: Some("w1:p2".into()),
+                mission_device: Some("local".into()),
                 ask: DeskThreadAskKind::Session {
                     name: "conductor".into(),
                     pane_id: "w1:p2".into(),
@@ -809,6 +814,7 @@ mod tests {
         };
         let bots = PhoneBots::project(Some(&desk(true, vec![bot("b1", false)])), Some(&threads));
         assert_eq!(bots.asks[0].pane_id.as_deref(), Some("w1:p2"));
+        assert_eq!(bots.asks[0].device_id.as_deref(), Some("local"));
     }
 
     /// B36, B37: the bots with their dots and counts, every listed row
@@ -829,6 +835,7 @@ mod tests {
                 menu: Default::default(),
                 missions: Vec::new(),
                 mission_pane: None,
+                mission_device: None,
                 ask: DeskThreadAskKind::Session {
                     name: "release-check".into(),
                     pane_id: "secret-pane".into(),
@@ -910,6 +917,7 @@ mod tests {
             menu: Default::default(),
             missions: Vec::new(),
             mission_pane: None,
+            mission_device: None,
             ask: DeskThreadAskKind::Session {
                 name: "release-check".into(),
                 pane_id: "secret-pane".into(),
@@ -1069,6 +1077,7 @@ mod tests {
                 menu: Default::default(),
                 missions: Vec::new(),
                 mission_pane: None,
+                mission_device: None,
                 ask: DeskThreadAskKind::Approval {
                     card: DeskCardKind::Command,
                 },

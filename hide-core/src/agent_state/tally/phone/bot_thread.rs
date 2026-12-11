@@ -86,6 +86,9 @@ pub struct PhoneThreadQuestion {
     /// answer it; absent for every other question.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pane_id: Option<String>,
+    /// The device of that pane in the phone projection's address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
 }
 
 /// The page's question as the core writes it (`DeskThreadPage::question`),
@@ -98,6 +101,8 @@ struct QuestionIn {
     ask: DeskThreadAskKind,
     #[serde(default)]
     mission_pane: Option<String>,
+    #[serde(default)]
+    mission_device: Option<String>,
 }
 
 impl From<QuestionIn> for PhoneThreadQuestion {
@@ -107,6 +112,7 @@ impl From<QuestionIn> for PhoneThreadQuestion {
             since_unix_ms: question.since_unix_ms,
             ask: phone_ask_kind(&question.ask),
             pane_id: question.mission_pane,
+            device_id: question.mission_device,
         }
     }
 }
@@ -1145,6 +1151,24 @@ mod tests {
         let none =
             serde_json::to_value(PhoneThreadPage::of_wire(page(json!([]))).unwrap()).unwrap();
         assert!(none.get("question").is_none());
+    }
+
+    /// A mission session's question carries its exact projection address
+    /// through the thread tray, including a connected device's pane.
+    #[test]
+    fn a_page_carries_a_mission_questions_device_and_pane() {
+        let mut wire = page(json!([]));
+        wire["question"] = json!({"id": "desk:4:9", "thread": 4, "bot": "b", "title": "t", "since_unix_ms": 9,
+            "mission_device": "device-b", "mission_pane": "remote:device-b:pane:w1:p2",
+            "ask": {"kind": "session", "name": "conductor", "pane_id": "remote:device-b:pane:w1:p2", "line": "Approve?"},
+            "menu": {"replies": 1, "unread": false, "running": 0}});
+        let sent = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
+        assert_eq!(
+            sent["question"],
+            json!({"id": "desk:4:9", "since_unix_ms": 9,
+            "device_id": "device-b", "pane_id": "remote:device-b:pane:w1:p2",
+            "ask": {"kind": "session", "name": "conductor", "line": "Approve?"}})
+        );
     }
 
     /// B36, B46, B49: the thread's words, its letters, what the bot

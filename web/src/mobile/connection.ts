@@ -43,7 +43,7 @@ import {
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
 import type { DeskOutputKind, QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { CLOSED_SHEET, agentOf, foldedAgents, answerSentFor, applyFrame, automationOf, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
+import { CLOSED_SHEET, agentOf, answerSentFor, applyFrame, automationOf, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
@@ -528,28 +528,25 @@ function reopenDetail(): void {
   send({ type: "open", device_id: detail.key.device_id, pane_id: detail.key.pane_id, view: detail.view, thread: true, background_end: true, turn_end: true });
 }
 
-/** Opens an agent's detail; a `look` row of the list opens it on 볼 것 (B11), any other row on the conversation. */
 /**
- * Opens the session of a mission a Hide Bot thread started that a thread's line asks for (`pane_id` on the ask, mission-147),
+ * Opens the session of a mission a Hide Bot thread started at the address its core sent on the ask (mission-147),
  * where the phone answers it; false when the open computer sent no such session, which the caller opens the thread for.
  */
-export function openFoldedSession(pane: string | undefined, name = ""): boolean {
-  if (!pane) return false;
-  const state = usePhone.getState();
-  const found = foldedAgents(state.folded).find((agent) => agent.pane_id === pane);
-  // Past the room the frame gives them, a session is not sent; it is still this computer's, opened by its address there.
-  const device = found?.device_id ?? state.devices.find((one) => one.local)?.device_id;
-  if (!device) return false;
+export function openFoldedSession(pane: string | undefined, device: string | undefined, name = ""): boolean {
+  if (!pane || !device) return false;
   openDetail({ device_id: device, pane_id: pane }, "conversation", name);
   return true;
 }
 
+/** Opens a listed or addressed session, keeping a mission session answerable through later bounded frame omissions. */
 export function openDetail(key: AgentKey, tab: DetailTab = "conversation", offList?: string): void {
   const state = usePhone.getState();
   if (!state.groups) {
     patch({ pendingOpen: key });
     return;
   }
+  const agent = agentOf(state.groups, key, state.folded);
+  offList ??= agent?.bot_mission !== undefined ? agent.title : undefined;
   const view: DetailView = "conversation";
   dropTransfer();
   if (!sameKey(state.detail?.key ?? null, key)) dropFilesOf(REPLY_BAR);
@@ -584,7 +581,7 @@ export function setTab(tab: DetailTab): void {
 export function goBack(fallback: () => void): void {
   const place = popBack();
   if (!place) { fallback(); return; }
-  if (place.kind === "agent") openDetail(place.key, place.view);
+  if (place.kind === "agent") openDetail(place.key, place.view, place.offList);
 }
 
 export function closeDetail(): void {

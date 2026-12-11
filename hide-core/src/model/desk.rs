@@ -2619,6 +2619,10 @@ pub struct DeskThreadAsk {
     /// answer it; absent for every other ask.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mission_pane: Option<String>,
+    /// That pane's device in the phone projection's address, made by
+    /// `phone::AgentKey::for_pane` for this node or a connected device.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mission_device: Option<String>,
 }
 
 /// The menu facts for each ask/resting row, including the ones beyond

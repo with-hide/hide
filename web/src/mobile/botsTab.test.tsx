@@ -426,7 +426,7 @@ it("wears the chips on a thread's 내 차례 line and opens the mission's sessio
     const conductor: PhoneAgent = { device_id: "local", pane_id: "w1:p2", root_pane_id: "w1:p2", group: "seen", mark: "waiting", wait: null, descendants_working: 0, agent_kind: "claude", title: "conductor", place: null, device_label: null, changed_at_unix_ms: NOW - 5_000, line: null, status_code: "idle", demand: "approval", emphasized: false, holds_notification: false };
     await serve({ type: "agents", groups: [], devices: [], interface_language: "en", color_theme: null, folded: [conductor] } as ServerFrame);
     await serve({ type: "missions", items: [MADE_MISSION], failed: false });
-    const ask: PhoneBotAsk = { ...ASK, ask: { kind: "session", name: "conductor", line: "Allow git push?" }, pane_id: "w1:p2" };
+    const ask: PhoneBotAsk = { ...ASK, ask: { kind: "session", name: "conductor", line: "Allow git push?" }, pane_id: "w1:p2", device_id: "local" };
     await serve({ ...BOTS, asks: [ask], rows: [row(12, { missions: ["m7"] })] } as ServerFrame);
     await serve({ type: "notices", items: [notice("bot_thread_asks", { kind: "bot", device: "local", bot: "deploy", thread: 12 }, "needs_you")], omitted: 0, needs_you: 1 });
     await click('[data-phone-tab="agents"]');
@@ -439,28 +439,70 @@ it("wears the chips on a thread's 내 차례 line and opens the mission's sessio
   }
 });
 
-// mission-147, review round 3 S1: a mission's session that asks past the room the frame gives those sessions is not sent, yet
-// its thread's line opens it by its address on the computer the line came from, and it takes a reply; it is gone only when the
-// computer says so, as one that ended is.
-it("opens an asking mission session the frame left out from its line, takes a reply, and shows it gone only when the computer says", async () => {
-  const { q, serve, click, store, unmount } = await connect();
+// A bounded frame may omit a live mission session. Its core-provided address must survive every open path, and a reply
+// must actually leave for that address; an enabled field alone cannot detect a reply routed to the relay host instead.
+it.each([
+  { device_id: "mac-1", pane_id: "w1:p2" },
+  { device_id: "device-b", pane_id: "remote:device-b:pane:w1:p2" },
+])("opens and replies to an omitted mission session on $device_id from its line and thread tray", async (key) => {
+  const { q, connection, serve, click, type, submit, answer, store, unmount } = await connect();
   try {
     const here = { device_id: "mac-1", label: null, local: true as const, connected: true, needs_you: 0, working: 0 };
-    await serve({ type: "agents", groups: [], devices: [here], interface_language: "en", color_theme: null } as ServerFrame);
-    const ask: PhoneBotAsk = { ...ASK, ask: { kind: "session", name: "conductor", line: "Allow git push?" }, pane_id: "w1:p2" };
+    await serve({ type: "agents", groups: [], devices: [here], interface_language: "en", color_theme: null });
+    const ask: PhoneBotAsk = { ...ASK, ...key, ask: { kind: "session", name: "conductor", line: "Allow git push?" } };
     await serve({ ...BOTS, asks: [ask], rows: [row(12)] } as ServerFrame);
-    await serve({ type: "notices", items: [notice("bot_thread_asks", { kind: "bot", device: "local", bot: "deploy", thread: 12 }, "needs_you")], omitted: 0, needs_you: 1 });
-    await click('[data-phone-tab="agents"]');
     await click(`[data-phone-bot-ask="${ask.id}"] > button`);
-    expect(store.usePhone.getState().detail).toMatchObject({ key: { device_id: "mac-1", pane_id: "w1:p2" }, offList: "conductor" });
-    const key = { device_id: "mac-1", pane_id: "w1:p2" };
-    await serve({ type: "rows", ...key, state: "ok", text: "Allow git push? (y/n)", lines: 1, more: false } as ServerFrame);
+    expect(FakeSocket.instances.at(-1)!.sent.at(-1)).toMatchObject({ type: "open", ...key });
+    await serve({ type: "rows", ...key, state: "ok", text: "Allow git push? (y/n)", lines: 1, more: false });
+    await type("[data-phone-reply]", "yes, push");
+    await submit("[data-phone-reply]");
+    expect(FakeSocket.instances.at(-1)!.sent.at(-1)).toMatchObject({ type: "input", ...key, text: "yes, push" });
+
+    // The thread page carries the same address even when no list row ever arrived.
+    await act(async () => { connection.closeDetail(); store.openThread("deploy", 12); });
+    await answer({ ok: true, value: { ...page(), question: { id: ask.id, since_unix_ms: NOW, ask: ask.ask, ...key } } satisfies PhoneThreadPage });
+    await click("[data-phone-bot-box] [data-desk-thread-ask]");
+    expect(FakeSocket.instances.at(-1)!.sent.at(-1)).toMatchObject({ type: "open", ...key });
+    await serve({ type: "rows", ...key, state: "ok", text: "Still waiting", lines: 1, more: false });
+    await type("[data-phone-reply]", "continue");
+    await submit("[data-phone-reply]");
+    expect(FakeSocket.instances.at(-1)!.sent.at(-1)).toMatchObject({ type: "input", ...key, text: "continue" });
+    await serve({ type: "rows", ...key, state: "gone" });
+    expect((q("[data-phone-reply]") as HTMLInputElement).disabled).toBe(true);
+  } finally {
+    await unmount();
+  }
+});
+
+it("keeps a noticed mission session answerable after a later frame omits it, including back and reentry, until rows says gone", async () => {
+  const { q, connection, serve, type, submit, store, unmount } = await connect();
+  try {
+    const key = { device_id: "device-b", pane_id: "remote:device-b:pane:w1:p2" };
+    const conductor: PhoneAgent = { ...key, bot_mission: 12, root_pane_id: key.pane_id, group: "seen", mark: "waiting", wait: null, descendants_working: 0, agent_kind: "claude", title: "conductor", place: null, device_label: null, changed_at_unix_ms: NOW, line: null, status_code: "idle", demand: "approval", emphasized: false, holds_notification: false };
+    await serve({ type: "agents", groups: [], devices: [], interface_language: "en", color_theme: null, folded: [conductor] });
+    await act(async () => connection.openNoticed(key));
+    await serve({ type: "rows", ...key, state: "ok", text: "Allow git push?", lines: 1, more: false });
+    await serve({ type: "agents", groups: [], devices: [], interface_language: "en", color_theme: null });
     expect((q("[data-phone-reply]") as HTMLInputElement).disabled).toBe(false);
-    // Another list without it does not end it.
-    await serve({ type: "agents", groups: [], devices: [here], interface_language: "en", color_theme: null } as ServerFrame);
+    await type("[data-phone-reply]", "yes after omission");
+    await submit("[data-phone-reply]");
+    expect(FakeSocket.instances.at(-1)!.sent.at(-1)).toMatchObject({ type: "input", ...key, text: "yes after omission" });
+    // Cross-page back records the detail even though the later frame has no row to recover its kind from.
+    await serve({ type: "missions", items: [MADE_MISSION], failed: false });
+    await act(async () => store.openMission("m7"));
+    await act(async () => connection.goBack(() => { throw new Error("expected the recorded detail"); }));
+    await serve({ type: "rows", ...key, state: "ok", text: "Still waiting", lines: 1, more: false });
     expect((q("[data-phone-reply]") as HTMLInputElement).disabled).toBe(false);
-    // The computer says it ended: gone.
-    await serve({ type: "rows", ...key, state: "gone" } as ServerFrame);
+    await type("[data-phone-reply]", "yes after back");
+    await submit("[data-phone-reply]");
+    expect(FakeSocket.instances.at(-1)!.sent.at(-1)).toMatchObject({ type: "input", ...key, text: "yes after back" });
+    await act(async () => { connection.closeDetail(); connection.openNoticed(key); });
+    await serve({ type: "rows", ...key, state: "ok", text: "Still waiting", lines: 1, more: false });
+    expect((q("[data-phone-reply]") as HTMLInputElement).disabled).toBe(false);
+    await type("[data-phone-reply]", "yes after reentry");
+    await submit("[data-phone-reply]");
+    expect(FakeSocket.instances.at(-1)!.sent.at(-1)).toMatchObject({ type: "input", ...key, text: "yes after reentry" });
+    await serve({ type: "rows", ...key, state: "gone" });
     expect((q("[data-phone-reply]") as HTMLInputElement).disabled).toBe(true);
   } finally {
     await unmount();

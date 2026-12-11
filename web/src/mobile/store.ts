@@ -48,7 +48,7 @@ export type PhonePlace =
   | { kind: "automation"; id: string }
   | { kind: "bot"; id: string }
   | { kind: "thread"; bot: string; thread: number }
-  | { kind: "agent"; key: AgentKey; view: DetailTab; under: Exclude<PhonePlace, { kind: "agent" }> };
+  | { kind: "agent"; key: AgentKey; view: DetailTab; offList?: string; under: Exclude<PhonePlace, { kind: "agent" }> };
 
 /** The most screens the back record keeps; past it the oldest is dropped, so a long walk across tabs never grows it without end. */
 export const BACK_TRAIL_CAP = 16;
@@ -171,9 +171,9 @@ export type Detail = {
   /** The words the pane's terminal input holds, which the strip over the reply shows; null while it holds none or the computer sends none. */
   leftover: ThreadLeftover | null;
   /**
-   * Opened by its address while no list frame holds it (a session of a mission a Hide Bot thread started, past the room the frame
-   * gives them, mission-147), with the name its line gave it, "" for none: such a session is gone only when the computer answers
-   * so (`rows` `gone`), never for being absent from a frame. Absent for a session the list holds.
+   * A session that may leave a bounded list frame (a mission a Hide Bot thread started, mission-147), with its name, "" for
+   * none. Kept from its first open, even while listed, and in back history: only the computer can say it is gone (`rows`
+   * `gone`). Absent for ordinary sessions, whose list membership decides their lifetime.
    */
   offList?: string;
 };
@@ -799,7 +799,7 @@ export function followBotAddress(state: PhoneState, previous: PhoneState): void 
 /** The screen on view now, as the back record keeps it; Settings is no place of its own, since it opens only over a list. */
 export function placeOf(state: PhoneState): PhonePlace {
   const under = pageOf(state);
-  return state.detail ? { kind: "agent", key: state.detail.key, view: state.detail.tab, under } : under;
+  return state.detail ? { kind: "agent", key: state.detail.key, view: state.detail.tab, ...(state.detail.offList === undefined ? {} : { offList: state.detail.offList }), under } : under;
 }
 
 function pageOf(state: PhoneState): Exclude<PhonePlace, { kind: "agent" }> {

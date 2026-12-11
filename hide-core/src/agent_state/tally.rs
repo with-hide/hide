@@ -739,6 +739,15 @@ pub mod phone {
     }
 
     impl AgentKey {
+        /// The address the phone projection uses for a core pane: a connected
+        /// device's id, or this node's, with the core's pane id kept whole.
+        pub(crate) fn for_pane(node: &str, pane: &str) -> Self {
+            Self {
+                device_id: crate::address::split_pane(node, pane).0.to_owned(),
+                pane_id: pane.to_owned(),
+            }
+        }
+
         /// The notification tag: one notification per root agent, replaced in place.
         pub fn tag(&self) -> String {
             format!("{}|{}", self.device_id, self.pane_id)
@@ -1314,10 +1323,11 @@ pub mod phone {
             // A task the operator put away (해결) asks nothing, whatever its
             // row still says: no notice follows it and none is held for it.
             let put_away = agent.get("resolved").is_some_and(|value| !value.is_null());
+            let key = AgentKey::for_pane(device_id, pane_id);
             out.push(PhoneAgent {
                 whose,
-                device_id: device_id.to_owned(),
-                pane_id: pane_id.to_owned(),
+                device_id: key.device_id,
+                pane_id: key.pane_id,
                 root_pane_id: roots
                     .get(pane_id)
                     .cloned()

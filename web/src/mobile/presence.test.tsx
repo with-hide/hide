@@ -137,10 +137,13 @@ it("gives another computer's thread row the chips of its missions from that comp
 });
 
 // mission-147, review round 3 S1: another computer's thread line that its mission's session asks opens that session on that computer,
-// by its own device id and the session's pane, whether or not that computer's list sent the session.
-it("opens another computer's mission session a thread line asks for on that computer by its address", async () => {
+// by the supplied projection device and pane, whether or not that computer's list sent the session.
+it.each([
+  { device_id: "mini-1", pane_id: "w1:p2" },
+  { device_id: "device-b", pane_id: "remote:device-b:pane:w1:p2" },
+])("opens another computer's mission session on $device_id by its supplied address", async (key) => {
   const deploy: PhoneBot = { id: "deploy", name: "배포 점검", default: false, look: { animal: "fox", color: "teal" }, agent: "claude", model: null, effort: null, unread: false, turn: true, counts: { asking: 1, active: 0 }, more: false };
-  const ask: PhoneBotAsk = { id: "desk:12:40", thread: 12, bot: "deploy", title: "다중 레포 PRD", since_unix_ms: 1_000, ask: { kind: "session", name: "conductor", line: "Allow git push?" }, pane_id: "w1:p2" };
+  const ask: PhoneBotAsk = { id: "desk:12:40", thread: 12, bot: "deploy", title: "다중 레포 PRD", since_unix_ms: 1_000, ask: { kind: "session", name: "conductor", line: "Allow git push?" }, ...key };
   await act(async () => root.render(<Gathered hosts={[MAC, MINI]} activeRoom={MAC.room} watch={watchHost} />));
   const send = async (frame: unknown) => act(async () => sockets[0]!.onmessage!({ data: JSON.stringify(frame) }));
   await send({ type: "hello" });
@@ -149,7 +152,7 @@ it("opens another computer's mission session a thread line asks for on that comp
   await send({ type: "agents", groups: [], devices: [{ device_id: "mini-1", label: null, local: true, connected: true, needs_you: 0, working: 0 }] });
   const there = container.querySelector<HTMLElement>('[data-phone-gathered-bot-asks] [data-phone-bot-ask="desk:12:40"]')!;
   await act(async () => there.querySelector<HTMLElement>("button")!.click());
-  expect(assign).toHaveBeenCalledWith(`/?${new URLSearchParams({ host: MINI.room, open: "mini-1|w1:p2" })}`);
+  expect(assign).toHaveBeenCalledWith(`/?${new URLSearchParams({ host: MINI.room, open: `${key.device_id}|${key.pane_id}` })}`);
 });
 
 // PRD Hide Bot 2 B37: a Hide Bot thread's question is one line of 내 차례 wherever it waits. In 모두, this computer's and another
