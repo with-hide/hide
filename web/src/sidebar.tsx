@@ -134,15 +134,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
   const direct = directWords(devices, frontId, t);
   const storedWidth = useShellStore((s) => s.rest?.ui_state?.sidebar_width ?? null);
   const columns = useSidebarColumns();
-  // A drag draws the nav alone at the width under the pointer, over the
-  // center, so nothing beside it (a terminal above all) reflows per move; the
-  // box beside the center takes the width once the core carries it.
-  const [preview, setPreview] = useState<number | null>(null);
-  const drag = useRef<{ start: number; landed: number } | null>(null);
   const navRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (drag.current === null) setPreview(null);
-  }, [storedWidth]);
   const focusRequest = useUiStore((s) => s.sidebarFocus);
   useEffect(() => {
     if (!visible || !focusRequest || body === "disconnected") return;
@@ -154,8 +146,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
   if (!visible) return null;
   const land = (current: number, landed: number) => {
     const send = sidebarWidthToSend(storedWidth ?? current, landed);
-    if (send === null) setPreview(null);
-    else actions.setSidebarWidth(send);
+    if (send !== null) actions.setSidebarWidth(send);
   };
   // The width the operator sets is the content column's: the nav less the rail column while one shows.
   const navWidth = () => {
@@ -175,12 +166,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
     <div className="relative h-full w-(--sidebar-total) shrink-0" style={columns} data-sidebar-box="true">
       <nav
         ref={navRef}
-        className={cn("absolute inset-y-0 left-0 flex w-(--sidebar-total) border-r border-input bg-sidebar text-foreground", preview !== null && "z-30")}
-        style={
-          preview === null
-            ? undefined
-            : ({ "--sidebar-width": `${preview}px`, "--sidebar-total": "calc(var(--sidebar-width) + var(--sidebar-rail))" } as CSSProperties)
-        }
+        className="absolute inset-y-0 left-0 flex w-(--sidebar-total) border-r border-input bg-sidebar text-foreground"
         data-sidebar="projects"
         data-sidebar-rail={rail ? "device" : "none"}
       >
@@ -188,7 +174,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
         {rail ? <DeviceRail actions={actions} /> : null}
         <div className="sidebar-header-container flex min-h-0 min-w-0 flex-1 flex-col">
           <SidebarHeader
-            compact={(preview ?? storedWidth ?? tokenPx("--size-sidebar-ideal")) < tokenPx("--size-sidebar-ideal")}
+            compact={(storedWidth ?? tokenPx("--size-sidebar-ideal")) < tokenPx("--size-sidebar-ideal")}
             overview={{ selected: overviewSelected, chord: overviewChord || null, onOpen: () => actions.openOverviewEntry() }}
             missions={{ selected: missionsSelected, chord: missionsChord || null, off: missionsSelected ? null : direct?.missions, onOpen: () => actions.openMissions() }}
             automations={{ selected: automationsSelected, count: automationsCount, off: automationsSelected ? null : direct?.automations, onOpen: () => actions.openAutomations() }}
@@ -225,31 +211,20 @@ export function Sidebar({ actions }: { actions: Actions }) {
             )}
           </div>
         </div>
-        {/* The edge (PRD sidebar-typography B10-B12) follows the pointer between `--size-sidebar-min` and
-            `--size-sidebar-max` and lands once on release; a double-click returns it to `--size-sidebar-ideal`. Widths
-            are measured on the content column, so the start is what the operator sees. */}
+        {/* The edge (PRD sidebar-typography B10-B12) moves a guide between `--size-sidebar-min` and `--size-sidebar-max`
+            and lands once on release; a double-click returns it to `--size-sidebar-ideal`. Widths are measured on the
+            content column, so the start is what the operator sees; the guide stands past the rail column. */}
         <ColumnEdge
           label={t("sidebar.resize")}
           data-sidebar-edge="true"
           onBegin={() => {
             const start = navWidth();
-            drag.current = { start, landed: start };
-            setPreview(start);
-          }}
-          onMove={(travel) => {
-            const current = drag.current;
-            if (!current) return;
-            current.landed = draggedSidebarWidth(current.start, travel, { min: tokenPx("--size-sidebar-min"), max: tokenPx("--size-sidebar-max") });
-            setPreview(current.landed);
-          }}
-          onLand={() => {
-            const current = drag.current;
-            drag.current = null;
-            if (current) land(current.start, current.landed);
-          }}
-          onCancel={() => {
-            drag.current = null;
-            setPreview(null);
+            const rail = navRef.current!.getBoundingClientRect().width - start;
+            const at = (travel: number) => draggedSidebarWidth(start, travel, { min: tokenPx("--size-sidebar-min"), max: tokenPx("--size-sidebar-max") });
+            return {
+              guide: (travel) => rail + at(travel),
+              land: (travel) => land(start, at(travel)),
+            };
           }}
           onReset={() => land(navWidth(), tokenPx("--size-sidebar-ideal"))}
         />

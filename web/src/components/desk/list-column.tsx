@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { draggedListColumn, listColumnToSend, resetListColumn, storedListColumn, type ListColumn, type ListColumnBounds, type ListColumnChange } from "../../listColumn";
@@ -10,12 +10,13 @@ import { ColumnEdge } from "../column-edge";
 /**
  * The column at a thread's left edge (operator decision 2026-12-10, thread80 mockup ②, ③): the thread's list, or the
  * project's file tree while `파일` holds the column, at the width the core keeps (`listColumn.ts`), its right edge
- * dragging that width as the sidebar's does (`ColumnEdge`): the column alone follows the pointer over what the left
- * shows, which takes the width once, on release, and a double-click returns it to its first width, the floor
- * (`--size-list-min`, narrower than a file tree's own floor, operator 2026-12-11). Past the floor the list folds to its rail (`rail`), and the rail's edge dragged out or
- * double-clicked unfolds it to its width. The
- * tree has no rail: while it holds the column the edge stops at the floor, and a folded list's column shows the tree at
- * its width. The column never takes more than half the left, so what the left shows keeps the rest.
+ * dragging that width as the sidebar's does (`ColumnEdge`): a guide follows the pointer and the column takes the width
+ * once, on release (operator decision 2026-12-12, mission-148 option 1), and a double-click returns it to its first
+ * width, the floor (`--size-list-min`, narrower than a file tree's own floor, operator 2026-12-11). Past the floor the
+ * guide stands at the rail's edge and the release folds the list to its rail (`rail`); the rail's edge dragged out shows
+ * the guide at the width it unfolds to, and double-clicked unfolds it there. The tree has no rail: while it holds the
+ * column the edge stops at the floor, and a folded list's column shows the tree at its width. The column never takes
+ * more than half the left, so what the left shows keeps the rest.
  */
 export function DeskListColumn({ tool, lane, rail, onChange, children }: {
   /** What the column holds: the thread's list, which folds to `rail`, or the file tree. */
@@ -36,70 +37,49 @@ export function DeskListColumn({ tool, lane, rail, onChange, children }: {
   });
   // The list starts at its floor, the narrowest it stands, so what it lists beside takes the most width (operator, 2026-12-11).
   const stored = () => storedListColumn(lane, tokenPx("--size-list-min"), bounds());
-  const [preview, setPreview] = useState<ListColumn | null>(null);
-  const drag = useRef<{ start: ListColumn; landed: ListColumn; bounds: ListColumnBounds } | null>(null);
-  // The preview stands until the core carries what it landed, so the column never draws the old width in between.
-  useEffect(() => {
-    if (drag.current === null) setPreview(null);
-  }, [lane.list_width, lane.list_folded]);
   const land = (landed: ListColumn) => {
     const send = listColumnToSend(stored(), landed);
-    if (send === null) setPreview(null);
-    else onChange(send);
+    if (send !== null) onChange(send);
   };
-  const rests = tool === "list" && lane.list_folded === true;
-  const folded = preview === null ? rests : tool === "list" && preview.folded;
+  const folded = tool === "list" && lane.list_folded === true;
   return (
     <div
       ref={box}
-      className={cn("relative flex shrink-0", !rests && "min-w-(--size-list-min) max-w-[min(var(--size-sidebar-max),50%)]")}
-      style={{ width: rests ? "var(--size-rail)" : (lane.list_width ?? "var(--size-list-min)") }}
+      className={cn("relative flex shrink-0", !folded && "min-w-(--size-list-min) max-w-[min(var(--size-sidebar-max),50%)]")}
+      style={{ width: folded ? "var(--size-rail)" : (lane.list_width ?? "var(--size-list-min)") }}
       data-desk-tool-column={tool}
       data-desk-list-column={folded ? "rail" : "list"}
     >
-      <div
-        className={cn("absolute inset-y-0 left-0 flex min-w-0 flex-col border-r border-border bg-sidebar", preview === null ? "w-full" : "z-20")}
-        style={preview === null ? undefined : { width: folded ? "var(--size-rail)" : preview.width }}
-        data-desk-list-drawn={preview === null ? "rest" : "preview"}
-      >
-        {folded ? rail : children}
-        <ColumnEdge
-          label={t("desk.room.listWidth")}
-          data-desk-list-edge="true"
-          onBegin={() => {
-            // The start is what the operator sees: the column as drawn, at most half the left; the bounds stop there too.
-            const left = box.current!.parentElement!.getBoundingClientRect().width;
-            const limits = bounds();
-            const within = { ...limits, max: Math.max(limits.min, Math.min(limits.max, Math.floor(left / 2))) };
-            const now = stored();
-            const start = rests ? now : { width: Math.round(box.current!.getBoundingClientRect().width), folded: now.folded };
-            drag.current = { start, landed: start, bounds: within };
-            setPreview(start);
-          }}
-          onMove={(travel) => {
-            const current = drag.current;
-            if (!current) return;
-            current.landed = tool === "list" ? draggedListColumn(current.start, travel, current.bounds) : { width: draggedSidebarWidth(current.start.width, travel, current.bounds), folded: current.start.folded };
-            setPreview(current.landed);
-          }}
-          onLand={() => {
-            const current = drag.current;
-            drag.current = null;
-            if (!current) return;
+      <div className="absolute inset-y-0 left-0 flex w-full min-w-0 flex-col border-r border-border bg-sidebar">{folded ? rail : children}</div>
+      <ColumnEdge
+        label={t("desk.room.listWidth")}
+        data-desk-list-edge="true"
+        onBegin={() => {
+          // The start is what the operator sees: the column as drawn, at most half the left; the bounds stop there too.
+          const left = box.current!.parentElement!.getBoundingClientRect().width;
+          const limits = bounds();
+          const within = { ...limits, max: Math.max(limits.min, Math.min(limits.max, Math.floor(left / 2))) };
+          const now = stored();
+          const start = folded ? now : { width: Math.round(box.current!.getBoundingClientRect().width), folded: now.folded };
+          const at = (travel: number): ListColumn => (tool === "list" ? draggedListColumn(start, travel, within) : { width: draggedSidebarWidth(start.width, travel, within), folded: start.folded });
+          return {
+            // The guide stands where the edge would: the rail's while the release would fold, else the width it lands.
+            guide: (travel) => {
+              const landed = at(travel);
+              return tool === "list" && landed.folded ? limits.rail : landed.width;
+            },
             // A press that did not move changes nothing, even where the left's half drew the column under its width.
-            if (current.landed === current.start) setPreview(null);
-            else land(current.landed);
-          }}
-          onCancel={() => {
-            drag.current = null;
-            setPreview(null);
-          }}
-          onReset={() => {
-            const now = stored();
-            land(tool === "list" ? resetListColumn(now, tokenPx("--size-list-min")) : { width: tokenPx("--size-list-min"), folded: now.folded });
-          }}
-        />
-      </div>
+            land: (travel) => {
+              const landed = at(travel);
+              if (travel !== 0 && (landed.width !== start.width || landed.folded !== start.folded)) land(landed);
+            },
+          };
+        }}
+        onReset={() => {
+          const now = stored();
+          land(tool === "list" ? resetListColumn(now, tokenPx("--size-list-min")) : { width: tokenPx("--size-list-min"), folded: now.folded });
+        }}
+      />
     </div>
   );
 }

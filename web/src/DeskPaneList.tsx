@@ -5,15 +5,14 @@
 // its own. Each press is the one the same thing takes elsewhere: a View its `뷰 N` menu's, a child its children chip's,
 // a mission its chip's, a pull request its PR mark's.
 
-import { TerminalSquareIcon } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import type { Actions } from "./actions";
-import { AgentMark } from "./AgentMark";
 import { taskListWord } from "./agentRow";
 import { DeskListColumn } from "./components/desk/list-column";
 import { ThreadList, type ListActions, type ListViews } from "./components/desk/thread-list";
-import { ThreadListRail } from "./components/desk/thread-list-rail";
+import { SessionMark, ThreadListRail } from "./components/desk/thread-list-rail";
 import { useInterfaceTranslation } from "./i18n/client";
+import { cn } from "./lib/utils";
 import { missionOfPane } from "./missions";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { drawnPair } from "./pairView";
@@ -55,7 +54,12 @@ export function DeskPaneList({ actions, children }: { actions: Actions; children
         <DeskListColumn
           tool="list"
           lane={lane}
-          rail={<ThreadListRail model={list.model} views={views} picked={NO_PICK} actions={listActions} onUnfold={() => actions.deskListColumn({ list_folded: false })} label={t("panes.lane.opened")} />}
+          rail={
+            <>
+              <ListHead list={list} compact />
+              <ThreadListRail model={list.model} views={views} picked={NO_PICK} actions={listActions} onUnfold={() => actions.deskListColumn({ list_folded: false })} label={t("panes.lane.opened")} />
+            </>
+          }
           onChange={actions.deskListColumn}
         >
           <ListHead list={list} />
@@ -67,12 +71,16 @@ export function DeskPaneList({ actions, children }: { actions: Actions; children
   );
 }
 
-/** Whose list it is, in the tab strip's height beside it: the session's agent logo, or a shell's mark, and its name. */
-function ListHead({ list }: { list: PaneList }) {
+/**
+ * Whose list it is, in the tab strip's height beside it: the session's agent logo, or a shell's mark, and its name;
+ * `compact`, on the folded rail, the mark alone in the rail's icon column, so the rail lines up with the tab strip and
+ * with the head it unfolds to (operator decision 2026-12-12, mission-148).
+ */
+function ListHead({ list, compact = false }: { list: PaneList; compact?: boolean }) {
   return (
-    <p className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border px-md text-caption font-medium text-foreground" data-pane-list-head={list.pane}>
-      {list.agent ? <AgentMark kind={list.agent} /> : <TerminalSquareIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />}
-      <span className="min-w-0 truncate">{list.name}</span>
+    <p className={cn("flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border text-caption font-medium text-foreground", compact ? "px-sm" : "px-md")} data-pane-list-head={list.pane} data-pane-list-head-compact={compact ? "true" : undefined}>
+      <span className={cn("flex shrink-0", compact && "w-(--size-agent-badge-compact) justify-center")}><SessionMark agent={list.agent} /></span>
+      {compact ? <span className="sr-only">{list.name}</span> : <span className="min-w-0 truncate">{list.name}</span>}
     </p>
   );
 }
