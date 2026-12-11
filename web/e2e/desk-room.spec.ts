@@ -561,8 +561,9 @@ test("a child session beside Desk names its ancestors before its name, as its pa
     await expect(head.locator("[data-desk-session-title]")).toHaveText("Agent two");
     await screenshot(page, "desk-room-ancestors");
     await expect(ancestor.getByText("Agent one", { exact: true })).toBeVisible();
+    // The parent opens on its terminal, as every way in opens a session (operator, thread #94, 2026-12-11).
     await ancestor.click();
-    await expect(page.locator(`[data-desk-thread-panel="${parent}"]`)).toBeVisible();
+    await expect(page.locator(`[data-desk-left-session="${parent}"] [data-desk-session-terminal-view="${parent}"]`)).toBeVisible();
     await expect(head.locator("[data-pane-return]")).toHaveCount(0);
   } finally {
     daemon.stop();

@@ -1,18 +1,20 @@
 // A Hide Bot thread's list, the column of its left (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page
-// rDxwRPDU0I, frames 1, 4, 5; mission-141 decisions D-A, D-B): what the thread opened, in five groups in a fixed order,
-// 볼 것, 미션, 작업, PR, 브라우저, an empty one not drawn and a dot that lights never moving a row. Every value is one the
+// rDxwRPDU0I, frames 1, 4, 5; mission-141 decisions D-A, D-B; operator, thread #94, 2026-12-11): what the thread opened,
+// in six groups in a fixed order, 볼 것, 미션, 작업, PR, 브라우저, 파일, an empty one not drawn and a dot that lights never
+// moving a row. Every value is one the
 // core or the window already decided (the thread row's `made`, the missions' records, the sessions' marks and words, the
 // thread desk's tabs); this module only places them, once, so the column and the head's toggle count the same lines.
 
 import { shelfViews } from "./components/desk/output-shelf";
 import type { DeskOutput } from "./desk";
+import { outputKey, shownKey } from "./deskThreads";
 import type { Mission, RowMark, SessionPull, ViewDisplaySnapshot } from "./snapshot";
 
 /** How many 볼 것 lines the list shows; the rest are one `이전 N개 ›` line (frame 4). */
 export const VIEW_LINES = 5;
 
-/** How many lines a folded group (PR, 브라우저) shows once unfolded, before its `더 보기` (frame 2, 많아지면 접기). */
-export const FOLD_LINES = 3;
+/** How many lines PR, 브라우저 and 파일 show before their `모두 보기` (frame 2, 많아지면 접기). */
+export const FIRST_LINES = 3;
 
 /** One session as the list draws it: its sidebar row's mark and the task list's word for it, or its card's when it ended. */
 export type ListSession = {
@@ -41,7 +43,9 @@ export type ThreadListModel = {
   work: ListSession[];
   pulls: SessionPull[];
   browser: ViewDisplaySnapshot[];
-  /** Every line the list holds, folded ones included: the number the head's panel toggle wears. */
+  /** The file tabs of the thread's desk no View of the thread shows: the files the operator opened there (`operatorFiles`). */
+  files: ViewDisplaySnapshot[];
+  /** Every line the list holds, those past `모두 보기` included: the number the head's panel toggle wears. */
   count: number;
 };
 
@@ -66,15 +70,18 @@ export type ThreadListInput = {
   /** The lines the operator cleared from this list with `×` (`listKey`). */
   cleared: ReadonlySet<string>;
   pulls: readonly SessionPull[];
-  /** The thread desk's tabs. */
-  displays: readonly ViewDisplaySnapshot[];
+  /**
+   * The thread's desk: the place the core keeps it at, which a View of it names as its device and checkout, and its
+   * tabs in the order its areas hold them; null while the thread has none.
+   */
+  desk: { device_id: string; path: string; displays: readonly ViewDisplaySnapshot[] } | null;
 };
 
 /**
  * The list of a thread. Under each mission its Conductor, then its workers the thread started or the operator opened at
  * this left (D-A, D-B); a session of a listed mission is never listed in 작업, which holds the rest of the sessions the
- * thread started. Pull requests and the desk's browser tabs come newest first: a pull request by its number, which its
- * host gives in the order they were opened, a tab the last one placed leading.
+ * thread started. Pull requests and the desk's browser and file tabs come newest first: a pull request by its number,
+ * which its host gives in the order they were opened, a tab the last one placed leading.
  */
 export function threadList(input: ThreadListInput): ThreadListModel {
   const placed = new Set<string>();
@@ -100,10 +107,31 @@ export function threadList(input: ThreadListInput): ThreadListModel {
   const outputs = [...split.toLook, ...split.seen].filter((output) => !input.cleared.has(key(output)));
   const total = outputs.length;
   const views = total > 0 ? { lines: outputs.slice(0, VIEW_LINES), older: Math.max(0, total - VIEW_LINES), total, all: outputs, more: input.more } : null;
-  const browser = input.displays.filter((display) => display.kind === "browser").reverse();
+  const tabs = [...(input.desk?.displays ?? [])].reverse();
+  const browser = tabs.filter((display) => display.kind === "browser");
+  const files = input.desk ? operatorFiles(input.desk, tabs, input.outputs) : [];
   const pulls = [...input.pulls].sort((a, b) => b.number - a.number);
-  const count = total + missions.reduce((sum, one) => sum + 1 + one.sessions.length, 0) + work.length + pulls.length + browser.length;
-  return { views, viewKey: key, missions, work, pulls, browser, count };
+  const count = total + missions.reduce((sum, one) => sum + 1 + one.sessions.length, 0) + work.length + pulls.length + browser.length + files.length;
+  return { views, viewKey: key, missions, work, pulls, browser, files, count };
+}
+
+/**
+ * The file tabs of the thread's desk that no View of the thread shows, each file once (operator, thread #94,
+ * 2026-12-11): what the operator opened there, such as a file name pressed in the conversation. A View shows a tab's
+ * file when it is that tab, named by its desk's place as a View id is only one desk's (`outputKey`), or names the same
+ * file on its machine (`shownKey`), as a session's View of a file in its checkout and the operator's tab of it on the
+ * desk do; a View the operator cleared from 볼 것 with `×` still shows it, so clearing it never moves it here.
+ */
+function operatorFiles(desk: { device_id: string; path: string }, tabs: readonly ViewDisplaySnapshot[], outputs: readonly DeskOutput[]): ViewDisplaySnapshot[] {
+  const views = new Set(outputs.map(outputKey));
+  const shown = new Set(outputs.map(shownKey));
+  const files = new Map<string, ViewDisplaySnapshot>();
+  for (const tab of tabs) {
+    if (tab.kind !== "file" || views.has(outputKey({ device_id: desk.device_id, checkout: desk.path, id: tab.id }))) continue;
+    const file = shownKey({ id: tab.id, device_id: tab.origin?.device_id ?? null, checkout: tab.origin?.path ?? null, path: tab.path, url: null });
+    if (!shown.has(file) && !files.has(file)) files.set(file, tab);
+  }
+  return [...files.values()];
 }
 
 /**

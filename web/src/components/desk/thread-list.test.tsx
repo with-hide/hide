@@ -9,7 +9,7 @@ import { TooltipProvider } from "../ui/tooltip";
 import { ThreadList, type ThreadListActions } from "./thread-list";
 
 // The list column of a thread's left as the design draws it (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi
-// page rDxwRPDU0I, frames 1, 4, 5; mission-141 decisions D-A, D-B, D-C).
+// page rDxwRPDU0I, frames 1, 4, 5; mission-141 decisions D-A, D-B, D-C; operator, thread #94, 2026-12-11).
 
 const roots: Root[] = [];
 beforeEach(() => {
@@ -27,11 +27,12 @@ const output = (id: string, seen = false): DeskOutput => ({ id, kind: "doc", lab
 const line = (pane: string, extra: Partial<ListSession> = {}): ListSession => ({ pane, name: `session ${pane}`, mark: "going", read: false, words: "Working", ended: false, agent: "claude", ...extra });
 const pull = (number: number): SessionPull => ({ url: `https://github.com/o/r/pull/${number}`, number, title: `PR ${number}`, state: "pending", own: true, holders: [], stale: false, last_read_at_unix_ms: null });
 const tab = (id: string): ViewDisplaySnapshot => ({ id, tab_id: null, path: "", label: id, kind: "browser", committed: null, preview: false, state: "open", reason: null, url: `https://${id}.example`, title: id });
+const file = (id: string): ViewDisplaySnapshot => ({ id, tab_id: null, path: `/repo/notes/${id}.md`, label: `${id}.md`, kind: "file", origin: { device_id: "mac", path: "/repo" }, committed: null, preview: false, state: "open", reason: null });
 const mission = { id: "mission-141", title: "Open list", conductor: { pane_id: "cond" }, nodes: [{ key: "a", status: "done", pane_id: "w1" }, { key: "b", status: "working", pane_id: null }] } as unknown as Mission & { nodes: MissionNode[] };
 
 function model(extra: Partial<ThreadListInput> = {}) {
   const lines = new Map([line("cond", { name: "hide issues" }), line("w1", { name: "worker" }), line("mine", { name: "Windows check", mark: "turn", words: "Needs you" }), line("old", { name: "arrow key", ended: true, mark: null, words: "Ended" })].map((one) => [one.pane, one]));
-  return threadList({ more: false, stamps: new Map(), outputs: [output("report"), output("mock"), output("a", true), output("b", true), output("c", true), output("d", true)], missions: [mission], started: ["cond", "mine", "old"], opened: ["w1"], lines, cleared: new Set(), pulls: [pull(1), pull(2), pull(3), pull(4)], displays: [tab("b1"), tab("b2")], ...extra });
+  return threadList({ more: false, stamps: new Map(), outputs: [output("report"), output("mock"), output("a", true), output("b", true), output("c", true), output("d", true)], missions: [mission], started: ["cond", "mine", "old"], opened: ["w1"], lines, cleared: new Set(), pulls: [pull(1), pull(2), pull(3), pull(4)], desk: { device_id: "mac", path: "hide:desk/thread/1", displays: [tab("b1"), tab("b2"), file("plan")] }, ...extra });
 }
 
 async function draw(props: Partial<Parameters<typeof ThreadList>[0]> = {}) {
@@ -40,7 +41,7 @@ async function draw(props: Partial<Parameters<typeof ThreadList>[0]> = {}) {
     onView: (one) => calls.push(`view:${one.id}`), onViewClose: (one) => calls.push(`close:${one.id}`), onViewsAll: () => calls.push("all"),
     onMission: (id) => calls.push(`mission:${id}`), onSession: (pane) => calls.push(`session:${pane}`), onClear: (pane) => calls.push(`clear:${pane}`),
     onWorkspace: (pane) => calls.push(`workspace:${pane}`), onEnd: (pane) => calls.push(`end:${pane}`), onPull: (one) => calls.push(`pull:${one.number}`),
-    onBrowser: (one) => calls.push(`browser:${one.id}`), onRevealed: () => calls.push("revealed"),
+    onTab: (one) => calls.push(`tab:${one.id}`), onRevealed: () => calls.push("revealed"),
   };
   const host = document.createElement("div");
   document.body.append(host);
@@ -51,9 +52,9 @@ async function draw(props: Partial<Parameters<typeof ThreadList>[0]> = {}) {
   return { host, calls, press };
 }
 
-it("draws 볼 것, 미션, 작업, PR and 브라우저 in that order, five Views with the rest as one older line", async () => {
+it("draws 볼 것, 미션, 작업, PR, 브라우저 and 파일 in that order, five Views with the rest as one older line", async () => {
   const { host } = await draw();
-  expect([...host.querySelectorAll("[data-thread-list-group]")].map((group) => group.getAttribute("data-thread-list-group"))).toEqual(["views", "missions", "work", "pulls", "browser"]);
+  expect([...host.querySelectorAll("[data-thread-list-group]")].map((group) => group.getAttribute("data-thread-list-group"))).toEqual(["views", "missions", "work", "pulls", "browser", "files"]);
   expect([...host.querySelectorAll("[data-thread-list-view]")].map((row) => [row.getAttribute("data-thread-list-view"), row.getAttribute("data-thread-list-view-unseen")])).toEqual([["report", "true"], ["mock", "true"], ["a", null], ["b", null], ["c", null]]);
   expect(host.querySelector("[data-thread-list-older]")?.textContent).toBe("1 older");
   expect(host.querySelector("[data-thread-list-views-all]")?.textContent).toBe("To look at6");
@@ -105,43 +106,42 @@ it("draws each session's own mark and words, gives a running one ⋯ and no clos
   expect(calls).toEqual(["clear:old"]);
 });
 
-it("folds PR and 브라우저 to one line each, unfolding to the first three, then all", async () => {
+// Operator, thread #94, 2026-12-11: PR, 브라우저 and 파일 stand open from the first draw, which thread #66 had folded to one line.
+it("draws PR, 브라우저 and 파일 open, each its newest three and then 모두 보기, a tab's line bringing that tab to the front", async () => {
   const { host, calls, press } = await draw();
-  expect(host.querySelector("[data-thread-list-fold='pulls']")?.textContent).toBe("PRs4");
-  expect(host.querySelectorAll("[data-thread-list-pull]")).toHaveLength(0);
-  await press("[data-thread-list-fold='pulls']");
+  expect(host.querySelector("[data-thread-list-group='pulls']")?.textContent).toMatch(/^PRs4/u);
   expect([...host.querySelectorAll("[data-thread-list-pull]")].map((row) => row.getAttribute("data-thread-list-pull"))).toEqual(["4", "3", "2"]);
+  expect(host.querySelector("[data-thread-list-more='browser']"), "two tabs need no 모두 보기").toBeNull();
   await press("[data-thread-list-more='pulls']");
   expect(host.querySelectorAll("[data-thread-list-pull]")).toHaveLength(4);
+  expect(host.querySelector("[data-thread-list-more='pulls']")).toBeNull();
   await press("[data-thread-list-pull='1']");
-  await press("[data-thread-list-fold='browser']");
   await press("[data-thread-list-browser='b2']");
-  expect(calls).toEqual(["pull:1", "browser:b2"]);
+  expect(host.querySelector("[data-thread-list-file='plan']")?.textContent).toBe("plan.md");
+  await press("[data-thread-list-file='plan']");
+  expect(calls).toEqual(["pull:1", "tab:b2", "tab:plan"]);
 });
 
-it("scrolls to the line a head chip asked for, unfolding the PR group, and says so once", async () => {
-  const { host, calls } = await draw({ reveal: "pulls" });
-  expect(host.querySelector("[data-thread-list-group='pulls']")?.getAttribute("data-thread-list-open")).toBe("true");
+it("scrolls to the line a head chip asked for and says so once", async () => {
+  const { calls } = await draw({ reveal: "pulls" });
   expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
   expect(calls).toEqual(["revealed"]);
 });
 
 it("draws no empty group", async () => {
-  const { host } = await draw({ model: threadList({ outputs: [], more: false, stamps: new Map(), missions: [], started: [], opened: [], lines: new Map(), cleared: new Set(), pulls: [pull(1)], displays: [] }) });
+  const { host } = await draw({ model: threadList({ outputs: [], more: false, stamps: new Map(), missions: [], started: [], opened: [], lines: new Map(), cleared: new Set(), pulls: [pull(1)], desk: null }) });
   expect([...host.querySelectorAll("[data-thread-list-group]")].map((group) => group.getAttribute("data-thread-list-group"))).toEqual(["pulls"]);
 });
 
 it("puts every line's mark in one left column, the 볼 것 dot of a View not looked at there and no dot on its kind's mark, and the agent's logo after a session's dot (operator 2026-12-10; gate d1)", async () => {
   const { host } = await draw();
-  await act(async () => host.querySelector<HTMLElement>("[data-thread-list-fold='pulls']")!.click());
-  await act(async () => host.querySelector<HTMLElement>("[data-thread-list-fold='browser']")!.click());
-  const lines = [...host.querySelectorAll<HTMLElement>("[data-thread-list-view], [data-thread-list-older], [data-thread-list-mission], [data-thread-list-session], [data-thread-list-pull], [data-thread-list-browser]")];
+  const lines = [...host.querySelectorAll<HTMLElement>("[data-thread-list-view], [data-thread-list-older], [data-thread-list-mission], [data-thread-list-session], [data-thread-list-pull], [data-thread-list-browser], [data-thread-list-file]")];
   expect(lines.length).toBeGreaterThan(10);
   for (const line of lines) expect([...line.children].find((part) => part.getAttribute("data-slot") !== "row-overlay-button")?.hasAttribute("data-thread-list-mark"), line.outerHTML.slice(0, 80)).toBe(true);
   const marks = (selector: string) => [...host.querySelectorAll(selector)].map((line) => line.querySelector("[data-thread-list-mark]")!.getAttribute("data-thread-list-mark"));
   expect(marks("[data-thread-list-view]")).toEqual(["look", "look", "none", "none", "none"]);
   expect(marks("[data-thread-list-session]")).toEqual(["going", "going", "turn", "none"]);
-  expect(marks("[data-thread-list-mission], [data-thread-list-pull], [data-thread-list-browser]").every((mark) => mark === "none")).toBe(true);
+  expect(marks("[data-thread-list-mission], [data-thread-list-pull], [data-thread-list-browser], [data-thread-list-file]").every((mark) => mark === "none")).toBe(true);
   expect(host.querySelector("[data-thread-list] [data-corner-dot]"), "no dot on a kind's mark").toBeNull();
   const row = host.querySelector<HTMLElement>("[data-thread-list-session='mine']")!;
   const order = [...row.children].map((part) => (part.hasAttribute("data-thread-list-mark") ? "dot" : part.hasAttribute("data-thread-list-session-agent") ? "agent" : part.textContent));

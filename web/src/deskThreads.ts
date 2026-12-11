@@ -101,14 +101,14 @@ export function groupsWith(before: number, at: number): boolean {
 }
 
 /** One View wherever it is listed: its id on its machine and checkout. */
-export const outputKey = (output: DeskOutput) => `${output.device_id}:${output.checkout}:${output.id}`;
+export const outputKey = (output: Pick<DeskOutput, "device_id" | "checkout" | "id">) => `${output.device_id}:${output.checkout}:${output.id}`;
 
 /**
  * What a View shows, whoever opened it: the file on its machine, the page, or with neither the View itself. A
  * session's View of a file in its checkout and the bot's View of it on Desk's desk are two Views of one file, which a
  * list names once (operator 2026-12-03).
  */
-export const shownKey = (output: DeskOutput) => `${output.device_id}:${output.path ?? output.url ?? `${output.checkout}:${output.id}`}`;
+export const shownKey = (output: Pick<DeskOutput, "id" | "device_id" | "checkout" | "path" | "url">) => `${output.device_id}:${output.path ?? output.url ?? `${output.checkout}:${output.id}`}`;
 
 /** `items` with each file or page once (`shownKey`), where it was first listed, not looked at while any of its Views is not. */
 export function oneRowPerShown<T extends DeskOutput>(items: readonly T[]): T[] {

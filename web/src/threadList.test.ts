@@ -9,7 +9,7 @@ import { listKey, staleListKeys, threadList, type ListSession, type ThreadListIn
 const output = (id: string, seen = false): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen, pr_state: null, device_id: "mac", checkout: "/repo", path: `/repo/${id}.md`, url: null });
 const line = (pane: string, extra: Partial<ListSession> = {}): ListSession => ({ pane, name: `session ${pane}`, mark: "going", read: false, words: "작업 중", ended: false, agent: "claude", ...extra });
 const pull = (number: number): SessionPull => ({ url: `https://github.com/o/r/pull/${number}`, number, title: `PR ${number}`, state: "pending", own: true, holders: [], stale: false, last_read_at_unix_ms: null });
-const tab = (id: string, kind: ViewDisplaySnapshot["kind"]): ViewDisplaySnapshot => ({ id, tab_id: null, path: "", label: id, kind, committed: null, preview: false, state: "open", reason: null });
+const tab = (id: string, kind: ViewDisplaySnapshot["kind"], path = ""): ViewDisplaySnapshot => ({ id, tab_id: null, path, label: id, kind, committed: null, preview: false, state: "open", reason: null, ...(kind === "file" ? { origin: { device_id: "mac", path: "/repo" } } : {}) });
 
 function mission(id: string, conductor: string, workers: string[] = []): Mission {
   const nodes = workers.map((pane, index) => ({ key: `n${index}`, pane_id: pane }) as MissionNode);
@@ -17,8 +17,12 @@ function mission(id: string, conductor: string, workers: string[] = []): Mission
 }
 
 function input(extra: Partial<ThreadListInput> = {}): ThreadListInput {
-  return { outputs: [], more: false, stamps: new Map(), missions: [], started: [], opened: [], lines: new Map(), cleared: new Set(), pulls: [], displays: [], ...extra };
+  return { outputs: [], more: false, stamps: new Map(), missions: [], started: [], opened: [], lines: new Map(), cleared: new Set(), pulls: [], desk: null, ...extra };
 }
+
+/** The thread's desk, kept by the core at its place on this machine, holding `displays`. */
+const DESK = { device_id: "mac", path: "hide:desk/thread/9" };
+const desk = (displays: ViewDisplaySnapshot[]) => ({ ...DESK, displays });
 
 const groups = (model: ReturnType<typeof threadList>) => [
   ...(model.views ? ["views"] : []),
@@ -26,6 +30,7 @@ const groups = (model: ReturnType<typeof threadList>) => [
   ...(model.work.length ? ["work"] : []),
   ...(model.pulls.length ? ["pulls"] : []),
   ...(model.browser.length ? ["browser"] : []),
+  ...(model.files.length ? ["files"] : []),
 ];
 
 describe("a thread's list", () => {
@@ -33,6 +38,7 @@ describe("a thread's list", () => {
     expect(groups(threadList(input()))).toEqual([]);
     expect(threadList(input()).count).toBe(0);
     expect(groups(threadList(input({ pulls: [pull(3)], outputs: [output("a")] })))).toEqual(["views", "pulls"]);
+    expect(groups(threadList(input({ desk: desk([tab("notes", "file", "/repo/notes.md"), tab("b1", "browser")]), outputs: [output("a")] })))).toEqual(["views", "browser", "files"]);
   });
 
   it("shows the first five Views in the core's order, the rest one older line, and counts every one", () => {
@@ -115,11 +121,39 @@ describe("a thread's list", () => {
     const model = threadList(input({
       started: ["gone"],
       pulls: [{ ...pull(1), state: "failed" }, pull(4), pull(3), pull(2)],
-      displays: [tab("file", "file"), tab("b1", "browser"), tab("card", "card"), tab("b2", "browser")],
+      desk: desk([tab("diff", "diff", "/repo/a.md"), tab("b1", "browser"), tab("card", "card"), tab("b2", "browser")]),
     }));
     expect(model.work).toEqual([]);
     expect(model.pulls.map((one) => one.number)).toEqual([4, 3, 2, 1]);
     expect(model.browser.map((one) => one.id)).toEqual(["b2", "b1"]);
+    expect(model.files).toEqual([]);
     expect(model.count).toBe(6);
+  });
+
+  // Operator, thread #94, 2026-12-11: a file the operator opened on the thread's desk, such as a file name pressed in
+  // the conversation, stood only as a tab, so the list stood empty beside it.
+  it("lists the desk's file tabs no View of the thread shows, each file once, the last placed first", () => {
+    // The session's View of a.md in its checkout, and the bot's own View of b.md on this desk (named by the desk's
+    // place, on a device's checkout), both in 볼 것.
+    const session = { ...output("a"), id: "d2" };
+    const bot = { ...output("d4"), device_id: DESK.device_id, checkout: DESK.path, path: "/repo/b.md" };
+    const displays = [
+      tab("d1", "file", "/repo/a.md"),
+      // A tab of this desk whose id another desk's View has: ids are each desk's own, so it is still the operator's.
+      tab("d2", "file", "/repo/e.md"),
+      tab("d3", "browser"),
+      { ...tab("d4", "file", "/repo/b.md"), origin: { device_id: "mini", path: "/repo" } },
+      tab("d5", "file", "/repo/d.md"),
+      tab("d6", "file", "/repo/c.md"),
+    ];
+    const model = threadList(input({ outputs: [session, bot], desk: desk(displays) }));
+    expect(model.files.map((one) => one.id)).toEqual(["d6", "d5", "d2"]);
+    expect(model.count).toBe(2 + 1 + 3);
+    // A View cleared from 볼 것 with × is still the thread's, so its file does not move to 파일.
+    const cleared = new Set([listKey({ view: session, stamp: null }), listKey({ view: bot, stamp: null })]);
+    expect(threadList(input({ outputs: [session, bot], desk: desk(displays), cleared })).files.map((one) => one.id)).toEqual(["d6", "d5", "d2"]);
+    // The same path on another machine is another file.
+    const elsewhere = { ...tab("d7", "file", "/repo/a.md"), origin: { device_id: "mini", path: "/repo" } };
+    expect(threadList(input({ outputs: [session], desk: desk([elsewhere]) })).files.map((one) => one.id)).toEqual(["d7"]);
   });
 });

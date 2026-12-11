@@ -107,6 +107,7 @@ import { askingSession } from "./sessionWork";
 import { taskListWord } from "./agentRow";
 import { jobStateWords } from "./components/desk/desk-job-card";
 import { useShellStore } from "./store";
+import { focusTerminal } from "./terminals";
 import { useUiStore } from "./ui";
 import { AgentMark } from "./AgentMark";
 import { DeskWideButton } from "./DeskPairControls";
@@ -758,11 +759,14 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
   const session = place.left?.session ?? null;
   const listActions = useThreadListActions(actions, room, here?.openOutput ?? null, here?.list.viewKey ?? null);
   const origin = useViewOrigin();
-  // A thread's left has its list in the column, unless the file tree took the column's place (frame 2, 파일 찾기).
+  // A thread's left has its list in the column, unless the file tree took the column's place (frame 2, 파일 찾기); a list
+  // with no line has no column, and what the left shows takes its width until a line comes, the column's kept width and
+  // fold untouched (operator, thread #94, 2026-12-11).
   const picked = { session: session?.pane ?? null, views: place.left?.views ?? false };
-  const column = here && place.left && !tree ? <ThreadList model={here.list} picked={picked} reveal={place.reveal} actions={listActions} /> : null;
+  const listed = here !== null && place.left !== null && !tree && here.list.count > 0;
+  const column = listed ? <ThreadList model={here.list} picked={picked} reveal={place.reveal} actions={listActions} /> : null;
   // The list folded to its rail, which the operator alone folds and unfolds (operator decision 2026-12-10).
-  const rail = here && place.left && !tree ? <ThreadListRail model={here.list} picked={picked} actions={listActions} /> : null;
+  const rail = listed ? <ThreadListRail model={here.list} picked={picked} actions={listActions} /> : null;
   const views = here && place.left?.views ? <ThreadViews outputs={here.list.views?.all ?? NO_OUTPUTS} more={here.list.views?.more ?? false} origin={origin} onOpen={here.openOutput} /> : null;
   const side = rightSide(place, lane.bot_sides?.[place.bot]?.glance_folded ?? false);
   // A session at the left keeps Escape for itself (its ■, its terminal), so it is no Escape layer and Escape never folds
@@ -818,14 +822,14 @@ function useThreadListActions(actions: Actions, room: RoomActions, openOutput: (
     },
     onViewsAll: () => actions.deskShowViews(),
     onMission: room.mission,
-    // A session's row opens its terminal, its conversation a press of `터미널 ⌘J` away; one asleep or ended has no
+    // A session's row opens it as every way in does, on its terminal (`openSession`); one asleep or ended has no
     // terminal to show and opens on its conversation or its record (operator decision 2026-12-10, thread #80).
-    onSession: (pane) => room.pane(pane, { terminal: true }),
+    onSession: (pane) => room.pane(pane),
     onClear: (pane) => actions.deskListClear(listKey({ session: pane })),
     onWorkspace: (pane) => actions.openAgent(pane),
     onEnd: (pane) => actions.closeSession(pane),
     onPull: (pull) => openPullRequest(actions, pull.url, `#${pull.number}`),
-    onBrowser: (display) => actions.deskFocusTab(display.id),
+    onTab: (display) => actions.deskFocusTab(display.id),
     onRevealed: () => actions.deskListRevealed(),
   }), [actions, room, openOutput, key]);
 }
@@ -1040,7 +1044,7 @@ function useThreadSessionLines(sessions: readonly ThreadSession[]): ThreadSessio
 /**
  * The thread's list (`threadList`, operator decision 2026-12-09, thread #66): its Views, the missions it records with
  * their Conductors and the workers opened at its left, the sessions it started, its pull requests and its desk's
- * browser tabs, each session with the state its card or row already says.
+ * browser and file tabs, each session with the state its card or row already says.
  */
 function useThreadListModel(thread: number, row: DeskThreadRow | null, sessions: readonly ThreadSession[]): ThreadListModel {
   const { t } = useInterfaceTranslation();
@@ -1082,7 +1086,7 @@ function useThreadListModel(thread: number, row: DeskThreadRow | null, sessions:
       lines,
       cleared: new Set(left?.cleared ?? NO_PANES),
       pulls: row?.made?.pulls ?? NO_MADE_PULLS,
-      displays: view ? layoutDisplays<ViewDisplaySnapshot>(view.layout.root) : [],
+      desk: view ? { device_id: view.device_id, path: view.path, displays: layoutDisplays<ViewDisplaySnapshot>(view.layout.root) } : null,
     });
   }, [agents, remote, jobs, kept, view, left, glance, row, sessions, t]);
 }
@@ -1633,7 +1637,10 @@ function DeskDeskView({ view, actions, scope, column, rail, lane, onColumn, expa
             <CardOnDesk.Provider value={true}>
               <DeskViewAreas view={view} ends={ends} actions={actions} />
             </CardOnDesk.Provider>
-          ) : <p className="m-auto px-md text-caption text-muted-foreground" data-desk-panel-empty="true">{t("desk.room.explorerEmpty")}</p>}
+          ) : (
+            // What stands at the left, a tree or the thread's list, is where a file is picked; with neither, the thread opened nothing yet.
+            <p className="m-auto px-md text-caption text-muted-foreground" data-desk-panel-empty={scope || column ? "pick" : "none"}>{t(scope || column ? "desk.room.explorerEmpty" : "desk.room.threadEmpty")}</p>
+          )}
         </div>
       )}
     </div>
@@ -1799,6 +1806,12 @@ function DeskLivePanel({ paneId, terminalAsked, expanded, identity, asleep, acti
   useEffect(() => {
     if (terminalAsked && !terminal) useUiStore.getState().setDeskRoom(endTerminal);
   }, [terminalAsked, terminal]);
+  // A press that asked for the keyboard (`answer`) finds the terminal while it shows; the conversation's box takes it otherwise.
+  useEffect(() => {
+    if (!terminal || !answer) return;
+    focusTerminal(paneId);
+    useUiStore.getState().setDeskRoom((now) => takeAnswer(now, paneId));
+  }, [terminal, answer, paneId]);
   const title = row?.identity_label ?? job?.title ?? identity?.title ?? "";
   const [waking, setWaking] = useState<SessionIdentity | null>(null);
   useWakeFollow(waking, paneId, () => setWaking(null));
@@ -1904,8 +1917,8 @@ function useWakeFollow(waking: SessionIdentity | null, oldPane: string, done: ()
       );
       if (!woke) return;
       end.current();
-      // The woken session opens where the old one stood.
-      if (leftSession(useUiStore.getState().deskRoom) === oldPane) useUiStore.getState().setDeskRoom((now) => openSession(now, woke.pane_id));
+      // The woken session opens where the old one stood, on the conversation it was woken from.
+      if (leftSession(useUiStore.getState().deskRoom) === oldPane) useUiStore.getState().setDeskRoom((now) => openSession(now, woke.pane_id, { terminal: false }));
     };
     const unsubscribe = useShellStore.subscribe(check);
     const limit = window.setTimeout(() => end.current(), WAKE_FOLLOW_MS);
