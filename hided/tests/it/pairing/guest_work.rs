@@ -50,6 +50,21 @@ pub(super) const PROGRAMS: [&str; 4] = ["hided", "hide", "hide-agent-hooks", "hi
 /// program the system checks first, a pane's shell, a dial after a restart.
 pub(super) const WITHIN: Duration = Duration::from_secs(90);
 
+/// A program for a pane that reads its terminal raw, as an agent's composer
+/// does, and says when each read came: it leaves the first file once it
+/// reads raw, then the second, each read's time in seconds and its bytes in
+/// hex a line, once a read held an Enter.
+const READS: &str = r#"import os, sys, time, tty
+tty.setraw(0)
+open(sys.argv[1], "w").write("raw")
+reads = []
+while not reads or b"\r" not in reads[-1][1]:
+    data = os.read(0, 4096)
+    reads.append((time.monotonic(), data))
+open(sys.argv[2] + ".part", "w").write("".join("%.4f %s\n" % (at, data.hex()) for at, data in reads))
+os.rename(sys.argv[2] + ".part", sys.argv[2])
+"#;
+
 /// One of the two machines: its account, its state folder and the shipped
 /// `hide` at its terminal, which starts and stops its daemon.
 pub(super) struct Machine {
@@ -541,6 +556,44 @@ async fn a_guests_work_runs_on_its_host_from_the_guests_build_and_outlives_each_
     );
     types(&host, &host.own_pane(), &sends).await;
     assert_eq!(left(&at("f10")), shell);
+    // with-hide/hide#3903: the send's Enter reaches the pane's program the
+    // prompt's gap after its text, never in the text's burst, which an
+    // agent that reads fast keys as a paste (Codex) takes as a line break.
+    std::fs::write(at("reads.py"), READS).unwrap();
+    types(
+        &host,
+        &pane,
+        &format!(
+            "python3 {} {} {}",
+            at("reads.py").display(),
+            at("f13").display(),
+            at("f14").display()
+        ),
+    )
+    .await;
+    left(&at("f13"));
+    let sends = format!("{} pane send '{pane}' hello --enter", host.hide.display());
+    types(&host, &host.own_pane(), &sends).await;
+    let reads: Vec<(f64, String)> = left(&at("f14"))
+        .lines()
+        .map(|line| {
+            let (at, bytes) = line.split_once(' ').unwrap();
+            (at.parse().unwrap(), bytes.to_owned())
+        })
+        .collect();
+    let [.., (typed, text), (entered, enter)] = reads.as_slice() else {
+        panic!("the text and its Enter in one read: {reads:?}");
+    };
+    assert_eq!(
+        (text.as_str(), enter.as_str()),
+        (hex::encode("hello").as_str(), "0d"),
+        "{reads:?}"
+    );
+    assert!(
+        entered - typed >= hide_node_link::prompt::PROMPT_SUBMIT_DELAY.as_secs_f64() * 0.8,
+        "the Enter {:.0} ms after the text: {reads:?}",
+        (entered - typed) * 1000.0
+    );
     // B9: the guest's operator types into it through the guest's own core.
     types(&guest, &on_guest, &itself("f2")).await;
     assert_eq!(left(&at("f2")), shell);

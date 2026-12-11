@@ -743,6 +743,7 @@ pub fn shape() -> Value {
                 "paste": hex_byte(tap::kind::PASTE),
                 "resize": hex_byte(tap::kind::RESIZE),
                 "terminate": hex_byte(tap::kind::TERMINATE),
+                "submit": hex_byte(tap::kind::SUBMIT),
                 "redraw": hex_byte(tap::kind::REDRAW),
             },
             "to_host": {

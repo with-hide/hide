@@ -13,13 +13,20 @@ use std::fmt;
 
 pub const MAGIC: [u8; 8] = *b"HIDETAP1";
 pub const OLDEST_TAP: u16 = 1;
-pub const NEWEST_TAP: u16 = PASTE_TAP;
+pub const NEWEST_TAP: u16 = SUBMIT_TAP;
 /// The first tap that carries [`ToNode::Paste`]: a screen's paste, which the
 /// node hands the pane's holder to wrap for the program's paste mode
 /// (with-hide/hide issue 2952). A node on 1 skips that kind, so a host sends it
 /// only to a node that welcomed it at this version or later, and types a
 /// paste as [`ToNode::Input`] to one on 1, as it did before.
 pub const PASTE_TAP: u16 = 2;
+/// The first tap that carries [`ToNode::Submit`]: text a host's
+/// `hide pane send` types with its Enter, which the node types as one
+/// submission with the prompt's gap between them (with-hide/hide issue
+/// 3903). A node on 2 or earlier skips that kind, so a host sends it only to
+/// a node that welcomed it at this version or later, and types the text and
+/// its Enter as one [`ToNode::Input`] to an older one, as it did before.
+pub const SUBMIT_TAP: u16 = 3;
 
 /// The most bytes of output a node keeps waiting for a slow host.
 pub const CAP_BYTES: usize = 4 * 1024 * 1024;
@@ -56,6 +63,15 @@ pub enum ToNode {
     /// Text a screen pasted, its line breaks carriage returns; from tap 2.
     Paste {
         pane: String,
+        text: Vec<u8>,
+    },
+    /// One line of text and then Enter, typed as a prompt for the pane's
+    /// `agent` (its kind, empty when none is known): the node types the
+    /// text, waits the prompt's gap and then presses Enter, as one
+    /// submission its pane's holder keeps whole; from tap 3.
+    Submit {
+        pane: String,
+        agent: String,
         text: Vec<u8>,
     },
     Resize {
@@ -126,6 +142,7 @@ pub mod kind {
     pub const RESIZE: u8 = 0x03;
     pub const PASTE: u8 = 0x04;
     pub const TERMINATE: u8 = 0x05;
+    pub const SUBMIT: u8 = 0x06;
     pub const REDRAW: u8 = 0x10;
     pub const WELCOME: u8 = 0x81;
     pub const OUTPUT: u8 = 0x90;
@@ -226,6 +243,12 @@ impl ToNode {
                 out.extend_from_slice(text);
                 kind::PASTE
             }
+            Self::Submit { pane, agent, text } => {
+                put_pane(&mut out, pane)?;
+                put_pane(&mut out, agent)?;
+                out.extend_from_slice(text);
+                kind::SUBMIT
+            }
             Self::Resize { pane, rows, cols } => {
                 put_pane(&mut out, pane)?;
                 put_size(&mut out, *rows, *cols);
@@ -262,6 +285,11 @@ impl ToNode {
             },
             kind::PASTE => Self::Paste {
                 pane: reader.pane()?,
+                text: reader.rest(),
+            },
+            kind::SUBMIT => Self::Submit {
+                pane: reader.pane()?,
+                agent: reader.pane()?,
                 text: reader.rest(),
             },
             kind::RESIZE => Self::Resize {
@@ -405,6 +433,16 @@ mod tests {
             ToNode::Paste {
                 pane: pane(),
                 text: b"one\rtwo".to_vec(),
+            },
+            ToNode::Submit {
+                pane: pane(),
+                agent: "codex".to_owned(),
+                text: b"/status".to_vec(),
+            },
+            ToNode::Submit {
+                pane: pane(),
+                agent: String::new(),
+                text: b"ls".to_vec(),
             },
             ToNode::Resize {
                 pane: pane(),

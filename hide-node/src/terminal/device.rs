@@ -649,6 +649,36 @@ impl NodeTerminals {
         lock(&self.holders).clone()
     }
 
+    /// Types `text` into `pane` as a prompt for an agent of `kind` (empty
+    /// for none known) and then Enter once the prompt's gap has passed, as
+    /// one submission through this node's holders, as the core's engine
+    /// types one ([`hide_node_link::prompt`]): what a host's `hide pane
+    /// send` asks of a guest's node on its tap. The pane runs on this
+    /// machine, whose system decides what goes with the text. Returns once
+    /// the Enter was handed over, the gap included, so it is called from a
+    /// thread of the node's own that may wait; refused before the node
+    /// started its holders.
+    pub fn submit_prompt(
+        &self,
+        pane: &str,
+        kind: &str,
+        text: Vec<u8>,
+    ) -> Result<(), hide_node_link::holders::HolderError> {
+        use hide_node_link::holders::{HolderKey, PaneInput};
+        use hide_node_link::prompt::{PROMPT_SUBMIT_DELAY, prompt_text};
+        let holders =
+            self.holders()
+                .ok_or_else(|| hide_node_link::holders::HolderError::Unreachable {
+                    message: "this node has not started its pane holders".to_owned(),
+                })?;
+        holders.letter(
+            pane,
+            prompt_text(kind, cfg!(windows), PaneInput::Bytes(text)),
+            PaneInput::Keys(vec![HolderKey::Enter]),
+            PROMPT_SUBMIT_DELAY,
+        )
+    }
+
     /// Calls `tell` with a pane whose holder died without saying why
     /// (`Holders::on_holder_lost`); nothing before the node started its
     /// holders. What the node does about it is the caller's.

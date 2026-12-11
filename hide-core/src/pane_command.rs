@@ -407,6 +407,9 @@ pub(crate) enum Step {
         terminals: std::sync::Arc<dyn hide_node_link::terminal::TerminalRoutes>,
         text: Option<String>,
         enter: bool,
+        /// The kind of the agent the guest's core told runs in the pane,
+        /// whose prompt the text and Enter are typed as.
+        agent: Option<String>,
     },
     /// A read or a send another machine's core answers
     /// (`Runtime::core_pane_forward`).
@@ -558,12 +561,21 @@ impl Prepared {
                 terminals,
                 text,
                 enter,
+                agent,
             } => {
                 let still = || match &thread_answer {
                     Some(answer) => answer.still(&runtime),
                     None => Ok(()),
                 };
-                return send_to_guest(terminals.as_ref(), &caller, pane, text, enter, still);
+                return send_to_guest(
+                    terminals.as_ref(),
+                    &caller,
+                    pane,
+                    text,
+                    enter,
+                    agent.as_deref(),
+                    still,
+                );
             }
             // A Hide Bot thread never reaches another core's pane: that
             // core's boundary passes on no code-owned identity.
@@ -807,41 +819,59 @@ struct Landed {
 }
 
 /// Types `text` and then Enter into the guest's pane `pane`, once the
-/// guest's node is there to take them. The bytes go as keys typed on this
-/// machine's screen go; nothing here reads the pane, so a send's checks of
-/// what is in it (a person's draft, someone typing) are not made, and the
-/// answer says what was handed to the node. `still` is asked once the
-/// permit came, right before the bytes go: a refusal sends none.
+/// guest's node is there to take them. Text with its Enter goes as one
+/// submission the node types as a prompt for the pane's `agent`, with the
+/// prompt's gap between them (`TerminalNode::type_prompt`), since an agent
+/// that reads fast keys as a paste takes an Enter in the text's burst as a
+/// line break, as Codex does (with-hide/hide issue 3903); text or Enter
+/// alone goes as the keys a screen types. Nothing here reads the pane, so a
+/// send's checks of what is in it (a person's draft, someone typing) are
+/// not made, and the answer says what was handed to the node. `still` is
+/// asked once the permit came, right before anything goes: a refusal sends
+/// nothing.
 fn send_to_guest(
     terminals: &dyn hide_node_link::terminal::TerminalRoutes,
     caller: &str,
     pane: String,
     text: Option<String>,
     enter: bool,
+    agent: Option<&str>,
     still: impl FnOnce() -> Result<(), &'static str>,
 ) -> Result<Value, String> {
-    let mut bytes = text.clone().map(String::into_bytes).unwrap_or_default();
-    if enter {
-        bytes.push(b'\r');
-    }
-    let permitted = hide_node_link::terminal::wait_for_input_permit(terminals, &pane, bytes.len());
+    let bytes = text.as_ref().map_or(0, String::len) + usize::from(enter);
+    let permitted = hide_node_link::terminal::wait_for_input_permit(terminals, &pane, bytes);
     if permitted.is_ok() {
         still().map_err(str::to_owned)?;
     }
+    let handed = permitted.is_ok()
+        && match text.as_deref() {
+            Some(line) if enter && !line.is_empty() => {
+                terminals.type_prompt(&pane, agent.unwrap_or_default(), line.as_bytes().to_vec())
+            }
+            _ => {
+                let mut keys = text.clone().map(String::into_bytes).unwrap_or_default();
+                if enter {
+                    keys.push(b'\r');
+                }
+                terminals.type_into(
+                    hide_node_link::terminal::KeyTarget::Pane(pane.clone()),
+                    hide_node_link::terminal::ScreenInput::Keys(keys),
+                    crate::observed::now_unix_ms(),
+                );
+                true
+            }
+        };
     crate::diagnostic!(
         json!({"component":"pane_command","kind":"pane_command.sent",
         "caller":caller,"pane_id":pane,
         "text_bytes":text.as_ref().map_or(0, String::len),"keys":0,
         "enter":enter,"paste":false,
-        "outcome":if permitted.is_ok() { "sent" } else { "pane_unavailable" },
-        "text_landed":permitted.is_ok() && text.is_some(),"keys_landed":permitted.is_ok() && enter})
+        "outcome":if handed { "sent" } else { "pane_unavailable" },
+        "text_landed":handed && text.is_some(),"keys_landed":handed && enter})
     );
-    permitted.map_err(|_| "pane_unavailable".to_owned())?;
-    terminals.type_into(
-        hide_node_link::terminal::KeyTarget::Pane(pane.clone()),
-        hide_node_link::terminal::ScreenInput::Keys(bytes),
-        crate::observed::now_unix_ms(),
-    );
+    if !handed {
+        return Err("pane_unavailable".to_owned());
+    }
     serde_json::to_value(PaneSent {
         pane,
         text_sent: text.is_some(),

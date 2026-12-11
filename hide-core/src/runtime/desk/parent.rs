@@ -3290,7 +3290,7 @@ pub(super) mod tests {
 
         let guest = super::super::super::pane_command::tests::GuestRoutes {
             tap_connected: true,
-            typed: std::sync::Mutex::default(),
+            ..Default::default()
         };
         let guest = std::sync::Arc::new(guest);
         let routes: std::sync::Arc<dyn hide_node_link::terminal::TerminalRoutes> = guest.clone();
@@ -3301,6 +3301,7 @@ pub(super) mod tests {
                 terminals: routes,
                 text: Some("1".into()),
                 enter: true,
+                agent: None,
             },
             noted: None,
             caller: String::new(),
@@ -3315,7 +3316,7 @@ pub(super) mod tests {
             "the prompt moved on before the guest's permit came"
         );
         assert!(
-            guest.typed.lock().unwrap().is_empty(),
+            guest.typed.lock().unwrap().is_empty() && guest.prompted.lock().unwrap().is_empty(),
             "no key reached the guest"
         );
     }
