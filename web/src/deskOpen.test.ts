@@ -133,7 +133,7 @@ describe("what Desk opens on its own desk", () => {
     actions.openDeskSession("p-session");
     sent = [];
     actions.deskToggleExplorer();
-    expect(useUiStore.getState().deskRoom.left).toEqual({ session: { pane: "p-session", terminal: false }, tree: { pane: "p-session" }, expanded: false, views: false, opened: ["p-session"], cleared: [] });
+    expect(useUiStore.getState().deskRoom.left).toEqual({ session: { pane: "p-session", terminal: true }, tree: { pane: "p-session" }, expanded: false, views: false, opened: ["p-session"], cleared: [] });
     actions.deskToggleExplorer();
     expect(useUiStore.getState().deskRoom.left?.tree).toBeNull();
     expect(sent).toEqual([]);
@@ -163,10 +163,10 @@ describe("what Desk opens on its own desk", () => {
 
   // Operator decision 2026-12-01: ⌘J in Desk shows the session's own terminal at the left, Desk staying; leaving Desk
   // gives the terminal back to its tab and folds the left, and in that tab the same chord toggles the pane's
-  // conversation (pane conversation B10).
+  // conversation (pane conversation B10). A session opened on its conversation is turned to its terminal.
   it("shows the session's terminal in place at the left, then toggles the pane's conversation in its own tab (B26, pane conversation B10)", () => {
     actions.deskOpen(mission);
-    actions.openDeskSession("p-session");
+    actions.openDeskSession("p-session", { terminal: false });
     actions.deskTerminal();
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
     expect(useUiStore.getState().deskRoom.left).toEqual({ session: { pane: "p-session", terminal: true }, tree: null, expanded: false, views: false, opened: ["p-session"], cleared: [] });

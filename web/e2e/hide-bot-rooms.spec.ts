@@ -158,18 +158,24 @@ test("a thread's head is one row whose panel toggle opens the left with the file
     await expect(list.locator("[data-thread-list-view]")).toHaveText([/install-check\.md/]);
     await screenshot(page, "hide-bot-rooms-shelf");
 
-    // The reply's one session chip opens that session at the room's left; the thread stays at the right.
+    // The reply's one session chip opens that session at the room's left on its terminal, which holds the keyboard
+    // (operator, thread #94, 2026-12-11); the thread stays at the right.
     await thread.locator("[data-desk-session-chip]").click();
     const left = page.locator(`[data-desk-tab-panel] [data-desk-left-session="${other}"]`);
-    await expect(left.locator(`[data-desk-thread-panel="${other}"]`)).toBeVisible();
+    const terminal = left.locator(`[data-desk-session-terminal-view="${other}"]`);
+    await expect(terminal.locator(".xterm-screen")).toBeVisible();
+    await expect(terminal.locator(".xterm-helper-textarea")).toBeFocused();
     await expect(thread).toBeVisible();
     await screenshot(page, "hide-bot-rooms-left-session");
 
-    // ⌘J shows its terminal in its place and brings the conversation back, the thread staying; Escape stays the session's.
-    await left.locator("[data-desk-composer-input]").click();
+    // ⌘J brings its conversation in its place, its box holding the keyboard, and its terminal back, the thread
+    // staying; Escape stays the session's.
     await page.keyboard.press(chord("desk_terminal"));
-    await expect(page.locator(`[data-desk-tab-panel] [data-desk-session-terminal-view="${other}"] .xterm-screen`)).toBeVisible();
+    await expect(left.locator(`[data-desk-thread-panel="${other}"]`)).toBeVisible();
+    await expect(left.locator("[data-desk-composer-input]")).toBeFocused();
     await expect(thread).toBeVisible();
+    await page.keyboard.press(chord("desk_terminal"));
+    await expect(terminal.locator(".xterm-screen")).toBeVisible();
     await page.keyboard.press(chord("desk_terminal"));
     await expect(left.locator("[data-desk-composer-input]")).toBeFocused();
     await page.keyboard.press("Escape");

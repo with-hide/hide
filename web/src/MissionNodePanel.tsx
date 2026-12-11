@@ -198,7 +198,7 @@ function WorkerWays({ mission, node, actions }: { mission: Mission; node: Missio
       ) : null}
       {onDesk ? (
         <Hint label={t("mission.toConversation")}>
-          <Button size="sm" variant="secondary" className="shrink-0 px-xs mission-panel-words:px-sm" aria-label={t("mission.toConversation")} disabled={!node.pane_id} onClick={() => node.pane_id && actions.openDeskSession(node.pane_id)} data-node-conversation="true">
+          <Button size="sm" variant="secondary" className="shrink-0 px-xs mission-panel-words:px-sm" aria-label={t("mission.toConversation")} disabled={!node.pane_id} onClick={() => node.pane_id && actions.openDeskSession(node.pane_id, { terminal: false })} data-node-conversation="true">
             <MessageSquareIcon aria-hidden="true" className="mission-panel-words:hidden" />
             <span className="hidden mission-panel-words:inline">{t("mission.panel.conversation")}</span>
           </Button>

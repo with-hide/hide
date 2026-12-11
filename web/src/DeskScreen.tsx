@@ -107,6 +107,7 @@ import { askingSession } from "./sessionWork";
 import { taskListWord } from "./agentRow";
 import { jobStateWords } from "./components/desk/desk-job-card";
 import { useShellStore } from "./store";
+import { focusTerminal } from "./terminals";
 import { useUiStore } from "./ui";
 import { AgentMark } from "./AgentMark";
 import { DeskWideButton } from "./DeskPairControls";
@@ -821,9 +822,9 @@ function useThreadListActions(actions: Actions, room: RoomActions, openOutput: (
     },
     onViewsAll: () => actions.deskShowViews(),
     onMission: room.mission,
-    // A session's row opens its terminal, its conversation a press of `터미널 ⌘J` away; one asleep or ended has no
+    // A session's row opens it as every way in does, on its terminal (`openSession`); one asleep or ended has no
     // terminal to show and opens on its conversation or its record (operator decision 2026-12-10, thread #80).
-    onSession: (pane) => room.pane(pane, { terminal: true }),
+    onSession: (pane) => room.pane(pane),
     onClear: (pane) => actions.deskListClear(listKey({ session: pane })),
     onWorkspace: (pane) => actions.openAgent(pane),
     onEnd: (pane) => actions.closeSession(pane),
@@ -1802,6 +1803,12 @@ function DeskLivePanel({ paneId, terminalAsked, expanded, identity, asleep, acti
   useEffect(() => {
     if (terminalAsked && !terminal) useUiStore.getState().setDeskRoom(endTerminal);
   }, [terminalAsked, terminal]);
+  // A press that asked for the keyboard (`answer`) finds the terminal while it shows; the conversation's box takes it otherwise.
+  useEffect(() => {
+    if (!terminal || !answer) return;
+    focusTerminal(paneId);
+    useUiStore.getState().setDeskRoom((now) => takeAnswer(now, paneId));
+  }, [terminal, answer, paneId]);
   const title = row?.identity_label ?? job?.title ?? identity?.title ?? "";
   const [waking, setWaking] = useState<SessionIdentity | null>(null);
   useWakeFollow(waking, paneId, () => setWaking(null));
@@ -1907,8 +1914,8 @@ function useWakeFollow(waking: SessionIdentity | null, oldPane: string, done: ()
       );
       if (!woke) return;
       end.current();
-      // The woken session opens where the old one stood.
-      if (leftSession(useUiStore.getState().deskRoom) === oldPane) useUiStore.getState().setDeskRoom((now) => openSession(now, woke.pane_id));
+      // The woken session opens where the old one stood, on the conversation it was woken from.
+      if (leftSession(useUiStore.getState().deskRoom) === oldPane) useUiStore.getState().setDeskRoom((now) => openSession(now, woke.pane_id, { terminal: false }));
     };
     const unsubscribe = useShellStore.subscribe(check);
     const limit = window.setTimeout(() => end.current(), WAKE_FOLLOW_MS);
