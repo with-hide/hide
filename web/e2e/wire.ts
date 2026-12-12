@@ -90,7 +90,10 @@ export async function screenshot(page: Page, name: string, clip?: { x: number; y
   return page.screenshot({ path: path.join(dir, `${name}.png`), clip });
 }
 
-export type LaneTool = "project" | "memory" | "explorer" | "changes";
+export type LaneTool = "project" | "memory" | "changes";
+
+/** The file tree in the viewing column's list column (mission-152), on a Workspace. */
+export const TREE = '[data-lane="tree"]';
 
 /**
  * Shows one tool in the lane's tool column: its rail icon opens the column
@@ -241,10 +244,24 @@ export async function bindChordlessCommand(page: Page, id: string, keys: string)
   await expect.poll(() => before.evaluate((node) => node === document.activeElement)).toBe(true);
 }
 
-/** Shows the Explorer in the tool column, beside the documents or alone (PRD lane-two-columns B4, B5). */
+/**
+ * Shows the file tree in the viewing column's list column with the rail's folder, the desk beside it, its empty place
+ * when nothing is open (mission-152); the tool column is left as it is. A press on the pressed folder would take the
+ * tree away, so a pressed folder is left alone.
+ */
 export async function showExplorer(page: Page): Promise<void> {
-  await showTool(page, "explorer");
-  await expect(page.locator('[data-lane="explorer"] [data-explorer]')).toBeVisible();
+  const folder = page.locator('[data-lane-tool="explorer"]');
+  if ((await folder.getAttribute("aria-pressed")) !== "true") await folder.click();
+  await expect(folder).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(`${TREE} [data-explorer]`)).toBeVisible();
+}
+
+/** Takes the file tree away with the rail's folder, the list column standing again (mission-152). */
+export async function hideExplorer(page: Page): Promise<void> {
+  const folder = page.locator('[data-lane-tool="explorer"]');
+  if ((await folder.getAttribute("aria-pressed")) === "true") await folder.click();
+  await expect(folder).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(TREE)).toHaveCount(0);
 }
 
 /**

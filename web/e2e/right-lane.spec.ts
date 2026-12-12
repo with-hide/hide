@@ -207,8 +207,9 @@ test("the rail draws the viewing column's buttons over a rule and one divider be
     await expect(hideAiHeader.getByRole("switch")).toHaveCount(1);
     await expect(hideAiHeader.getByRole("button")).toHaveCount(2);
     await expect(hideAiHeader.locator('[data-lane-tool-close="memory"]')).toBeVisible();
-    // Every checkout tool reads `name · scope`, with decoration only, and ends with one ×.
-    for (const [tool, name, icon] of [["explorer", "Explorer", "git-branch"], ["changes", "Changes", "git-branch"]] as const) {
+    // The checkout's tool reads `name · scope`, with decoration only, and ends with one ×; the file tree is no tool, so no
+    // header of the tool column ever names it (mission-152).
+    for (const [tool, name, icon] of [["changes", "Changes", "git-branch"]] as const) {
       await showTool(page, tool);
       const header = page.locator("[data-lane-header]");
       const scope = header.locator("[data-lane-scope]");
@@ -225,7 +226,7 @@ test("the rail draws the viewing column's buttons over a rule and one divider be
   }
 });
 
-test("closing the last view closes the lane when no tool shows, hands the keyboard to the pane, and the lane chord brings the Explorer back (B12, B15)", async ({ page }) => {
+test("closing the last view closes the lane when no tool shows, hands the keyboard to the pane, and the lane chord brings the file tree back beside the empty desk (B12, B15; mission-152)", async ({ page }) => {
   test.setTimeout(120_000);
   const lane = await startLane(page, "lane-last-view");
   try {
@@ -236,73 +237,93 @@ test("closing the last view closes the lane when no tool shows, hands the keyboa
     await documentArea(page).locator(".cm-content").click();
     await page.keyboard.press(chord("close_tab"));
     await expect(screen(page)).toHaveAttribute("data-lane-mode", "closed");
-    await expect(page.locator('[data-lane="explorer"]')).toHaveCount(0);
+    await expect(page.locator('[data-lane="tree"]')).toHaveCount(0);
     await expect(pane(page, lane.fixture.panes[0]!).locator(".xterm-helper-textarea")).toBeFocused();
     await expect(railTool(page, "documents")).toBeDisabled();
     await railTool(page, "documents").hover();
     await expect(page.locator('[role="tooltip"]')).toHaveText(/No open document/);
 
-    // A lane with no column and no document comes back on the Explorer.
+    // A lane with no column and no document comes back on the file tree, its desk's empty place where a file opens.
     await page.keyboard.press(chord("toggle_lane"));
-    await expect(screen(page)).toHaveAttribute("data-lane-shows", "explorer");
-    await expect(screen(page)).toHaveAttribute("data-lane-view", "none");
-    await expect(page.locator('[data-lane="explorer"] [data-explorer]')).toBeVisible();
+    await expect(screen(page)).toHaveAttribute("data-lane-shows", "none");
+    await expect(screen(page)).toHaveAttribute("data-lane-view", "documents");
+    await expect(screen(page)).toHaveAttribute("data-lane-tree", "true");
+    await expect(page.locator('[data-lane="tree"] [data-explorer]')).toBeVisible();
+    await expect(page.locator('[data-area-empty="pick"]')).toHaveText("Pick a file to open it here");
   } finally {
     lane.daemon.stop();
     lane.fixture.stop();
   }
 });
 
-test("the Explorer floats beside the standing desk without narrowing it, stays through a tool switch and the last view closing, and its chord closes the column alone (B4, B5, B7, B8, B12, B14; D-50) @platform", async ({ page }) => {
+test("the file tree stands in the viewing column's list column, the head's folder, the rail's folder and its chord one state, beside any tool, a file it opens moving nothing and an open file going to its tab (B4-B8, B12, B14; mission-152) @platform", async ({ page }) => {
   test.setTimeout(120_000);
   const lane = await startLane(page, "lane-explorer");
   try {
     await openOnDesk(lane, "a.md");
     await expect(front(page)).toHaveAttribute("aria-label", /\/a\.md/);
-    const width = (await documentArea(page).boundingBox())!.width;
+    const frame = () => page.locator("[data-lane-frame]").boundingBox().then((box) => Math.round(box!.width));
+    const width = await frame();
     await expect(railTool(page, "explorer")).toHaveAttribute("aria-pressed", "false");
+    // The session's list stands at the desk's left under its head, whose folder is the tree's (`파일 · <project>`).
+    const headFolder = page.locator("[data-pane-list-files]");
+    await expect(headFolder).toHaveAttribute("data-list-files", "list");
 
-    await railTool(page, "explorer").click();
-    await expect(page.locator('[data-lane="explorer"] [data-explorer]')).toBeVisible();
+    // The head's folder turns the same column into the tree, and the rail's folder is pressed with it; the viewing
+    // column keeps its width, and no Explorer column stands at the right (B4).
+    await headFolder.click();
+    await expect(page.locator('[data-lane="tree"] [data-explorer]')).toBeVisible();
+    await expect(page.locator('[data-pane-list-head="tree"]')).toHaveText("fixture");
+    await expect(headFolder).toHaveAttribute("data-list-files", "tree");
     await expect(railTool(page, "explorer")).toHaveAttribute("aria-pressed", "true");
-    await expect(railTool(page, "documents")).toHaveAttribute("aria-pressed", "true");
+    await expect(screen(page)).toHaveAttribute("data-lane-shows", "none");
+    await expect(page.locator('[data-lane-column="tool"]')).toHaveCount(0);
     await expect(railTool(page, "documents")).toHaveAttribute("aria-description", "1 view open");
-    expect(Math.abs((await documentArea(page).boundingBox())!.width - width)).toBeLessThanOrEqual(1);
-    // The Explorer has nothing of its own to turn off: no toggle, no hint about a tree alone (B5).
+    expect(Math.abs((await frame()) - width)).toBeLessThanOrEqual(1);
+    // The tree has nothing of its own to turn off: no toggle, no hint about a tree alone (B5).
     await expect(page.locator("[data-lane-tree-toggle], [data-lane-tree-footer]")).toHaveCount(0);
     await screenshot(page, "right-lane-explorer");
 
-    // Another tool replaces the Explorer in the tool column; the documents stay.
+    // A tool stands at the right while the tree stays at the left (mission-152).
     await railTool(page, "changes").click();
     await expect(screen(page)).toHaveAttribute("data-lane-shows", "changes");
-    await expect(screen(page)).toHaveAttribute("data-lane-view", "documents");
-    await railTool(page, "explorer").click();
-    await expect(page.locator('[data-lane="explorer"] [data-explorer]')).toBeVisible();
+    await expect(screen(page)).toHaveAttribute("data-lane-tree", "true");
+    await expect(railTool(page, "explorer")).toHaveAttribute("aria-pressed", "true");
+    await railTool(page, "changes").click();
+    await expect(screen(page)).toHaveAttribute("data-lane-shows", "none");
 
-    // The last view closed closes the viewing column; the Explorer stays (B12).
+    // The last view closed leaves the tree beside the desk's empty place, at the desk's width (B12, choice ㄱ).
     await page.getByRole("button", { name: "Close view a.md" }).click();
-    await expect(screen(page)).toHaveAttribute("data-lane-view", "none");
-    await expect(screen(page)).toHaveAttribute("data-lane-shows", "explorer");
-    await expect(screen(page)).toHaveAttribute("data-lane-mode", "overlay");
-    await expect(railTool(page, "documents")).toBeDisabled();
-    await screenshot(page, "right-lane-explorer-alone");
-
-    // Picking a file opens it floating beside the same Explorer (B6, D-50);
-    // the chord closes the Explorer column alone, and the desk stands (B14).
-    await page.locator('[data-lane="explorer"]').evaluate((column) => { (column as HTMLElement).dataset.probe = "kept"; });
-    await page.locator('[data-explorer-row$="/b.md"]').dblclick();
-    await expect(front(page)).toHaveAttribute("aria-label", /\/b\.md/);
-    await expect(page.locator('[data-lane="explorer"][data-probe="kept"]')).toBeVisible();
-    await expect(screen(page)).toHaveAttribute("data-lane-mode", "overlay");
-    await page.locator('[data-lane-frame] [data-view-area="true"] .cm-content').click();
-    await page.keyboard.press(chord("toggle_lane_explorer"));
-    await expect(page.locator('[data-lane="explorer"]')).toHaveCount(0);
+    await expect(page.locator('[data-area-empty="pick"]')).toHaveText("Pick a file to open it here");
     await expect(screen(page)).toHaveAttribute("data-lane-view", "documents");
     await expect(screen(page)).toHaveAttribute("data-lane-mode", "docked");
+    await expect(railTool(page, "documents")).toBeDisabled();
+    const empty = await frame();
+    await screenshot(page, "right-lane-explorer-alone");
+
+    // A file picked there opens beside the same tree and moves nothing (B6); pressing it again goes to its tab, which
+    // the tree marks open, rather than opening another.
+    await page.locator('[data-lane="tree"]').evaluate((column) => { (column as HTMLElement).dataset.probe = "kept"; });
+    await page.locator('[data-explorer-row$="/b.md"]').dblclick();
     await expect(front(page)).toHaveAttribute("aria-label", /\/b\.md/);
-    // The chord opens it again beside the document.
+    await expect(page.locator('[data-lane="tree"][data-probe="kept"]')).toBeVisible();
+    expect(Math.abs((await frame()) - empty)).toBeLessThanOrEqual(1);
+    await expect(page.locator('[data-explorer-row$="/b.md"]')).toHaveAttribute("data-explorer-opened", "true");
+    await page.locator('[data-explorer-row$="/a.md"]').click();
+    await expect(front(page)).toHaveAttribute("aria-label", /\/a\.md/);
+    await page.locator('[data-explorer-row$="/b.md"]').click();
+    await expect(front(page)).toHaveAttribute("aria-label", /\/b\.md/);
+    await expect(page.locator('[data-view-tab-bar] [role="tab"]')).toHaveCount(2);
+
+    // The chord takes the tree away, the desk standing, and the rail's folder brings it back (B14).
+    await page.locator('[data-lane-frame] [data-view-area="true"] .cm-content').click();
     await page.keyboard.press(chord("toggle_lane_explorer"));
-    await expect(page.locator('[data-lane="explorer"] [data-explorer]')).toBeVisible();
+    await expect(page.locator('[data-lane="tree"]')).toHaveCount(0);
+    await expect(railTool(page, "explorer")).toHaveAttribute("aria-pressed", "false");
+    await expect(screen(page)).toHaveAttribute("data-lane-view", "documents");
+    await expect(front(page)).toHaveAttribute("aria-label", /\/b\.md/);
+    await railTool(page, "explorer").click();
+    await expect(page.locator('[data-lane="tree"] [data-explorer]')).toBeVisible();
     await expect(screen(page)).toHaveAttribute("data-lane-view", "documents");
   } finally {
     lane.daemon.stop();

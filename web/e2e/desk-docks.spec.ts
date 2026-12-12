@@ -8,12 +8,14 @@ import { startFixture, type AgentFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { chord } from "./chords";
 import { quietFor } from "./wait";
-import { countSent, enterWorkspace, screenshot, showTool } from "./wire";
+import { countSent, enterWorkspace, screenshot, showExplorer, showTool, TREE } from "./wire";
 
 // PRD lane-desk-pair-view D-50: the desk takes its place on the right and
 // the tab's panes narrow beside it; a tool floats over the panes and moves
-// none; a file opened from a floating tool floats with it, and settles when
-// the tool closes. Each test starts one stack of two panes side by side.
+// none; a file opened while a tool floats floats with it, and settles when
+// the tool closes; the file tree stands in the desk's list column, so it and
+// what it opens stand with the desk (mission-152). Each test starts one stack
+// of two panes side by side.
 
 const screen = (page: Page) => page.locator("[data-workspace-screen]");
 const railTool = (page: Page, tool: string) => page.locator(`[data-lane-tool="${tool}"]`);
@@ -36,6 +38,13 @@ async function startStack(page: Page, name: string): Promise<Stack> {
 }
 
 const resizes = (stack: Stack) => stack.sent.get("terminal_resize") ?? 0;
+
+/** `hide file open <file>` run in `pane`, the operator's watched pane: it calls an open lane (desk_views B1). */
+async function openFromPane(stack: Stack, pane: string, file: string): Promise<void> {
+  const hide = path.resolve("..", "target", "debug", fixtureExecutable("hide"));
+  const ran = await runInPane(stack.fixture, stack.daemon, pane, file, { env: { HIDE_STATE_DIR: stack.daemon.stateDir }, argv: [hide, "file", "open", file] });
+  expect(ran.status, ran.stderr).toBe(0);
+}
 
 /** Both panes' widths, left then right. */
 const widths = async (stack: Stack) => Promise.all(stack.fixture.panes.map(async (pane) => Math.round((await paneBox(stack.page, pane)).width)));
@@ -95,7 +104,7 @@ test("the desk takes its place on the right, both panes narrowing beside it once
   }
 });
 
-test("the Explorer floats over the panes; a file opened from it floats with it, and settles beside the panes when Escape closes the Explorer (D-50) @platform", async ({ page }) => {
+test("a tool floats over the panes; a file opened while it floats floats with it, and settles beside the panes when Escape closes the tool; the file tree stands with the desk (D-50; mission-152) @platform", async ({ page }) => {
   test.setTimeout(120_000);
   const stack = await startStack(page, "desk-docks-float");
   try {
@@ -103,16 +112,16 @@ test("the Explorer floats over the panes; a file opened from it floats with it, 
     const full = await widths(stack);
     const before = resizes(stack);
 
-    await showTool(page, "explorer");
+    await showTool(page, "project");
     await expect(screen(page)).toHaveAttribute("data-lane-mode", "overlay");
-    // The floating Explorer moves no pane.
+    // The floating tool moves no pane.
     expect(await widths(stack)).toEqual(full);
 
-    await page.locator('[data-explorer-row$="/a.md"]').click();
+    await openFromPane(stack, left!, "a.md");
     await expect(page.locator("[data-editor-body] .cm-content")).toBeVisible();
     await expect(screen(page)).toHaveAttribute("data-lane-view", "documents");
-    await expect(screen(page)).toHaveAttribute("data-lane-shows", "explorer");
-    // The desk floats on the Explorer's left, the two one layer over the panes.
+    await expect(screen(page)).toHaveAttribute("data-lane-shows", "project");
+    // The desk floats on the tool's left, the two one layer over the panes.
     await expect(screen(page)).toHaveAttribute("data-lane-mode", "overlay");
     const viewColumn = (await page.locator('[data-lane-column="view"]').boundingBox())!;
     const toolColumn = (await page.locator('[data-lane-column="tool"]').boundingBox())!;
@@ -120,33 +129,45 @@ test("the Explorer floats over the panes; a file opened from it floats with it, 
     expect(await widths(stack)).toEqual(full);
     await quietFor(page, 300, "nothing resized while the desk floats");
     expect(resizes(stack)).toBe(before);
-    await screenshot(page, "desk-docks-floating-with-explorer");
+    await screenshot(page, "desk-docks-floating-with-tool");
 
-    // Escape closes the Explorer; the desk settles and the panes narrow once.
-    await page.locator('[data-lane="explorer"] [data-explorer-tree]').focus();
+    // Escape closes the tool; the desk settles and the panes narrow once.
+    await page.locator('[data-lane-tool-close="project"]').focus();
     await page.keyboard.press("Escape");
     await expect(screen(page)).toHaveAttribute("data-lane-shows", "none");
     await expect(screen(page)).toHaveAttribute("data-lane-mode", "docked");
     const lane = await laneBox(page);
-    const rightPane = await paneBox(page, right);
+    const rightPane = await paneBox(page, right!);
     expect(rightPane.x + rightPane.width).toBeLessThanOrEqual(lane.x);
     await expect.poll(() => resizes(stack)).toBe(before + 2);
     await screenshot(page, "desk-docks-settled");
 
-    // The Explorer opened beside the standing desk floats at the right edge
-    // with the desk on its left, one layer, and moves no pane; a press on a
-    // pane closes it and the desk takes its place again.
+    // The file tree stands in the desk's list column, the desk keeping its width, so it moves no pane; a file it
+    // opens moves nothing either (mission-152).
     const standing = await widths(stack);
-    await showTool(page, "explorer");
+    const deskWidth = Math.round(lane.width);
+    await showExplorer(page);
+    await expect(screen(page)).toHaveAttribute("data-lane-mode", "docked");
+    expect(Math.round((await laneBox(page)).width)).toBe(deskWidth);
+    await page.locator(`${TREE} [data-explorer-row$="/b.md"]`).click();
+    await expect(page.locator('[data-view-tab-bar] [role="tab"][aria-selected="true"]')).toHaveAttribute("aria-label", /\/b\.md/);
+    expect(await widths(stack)).toEqual(standing);
+    expect(resizes(stack)).toBe(before + 2);
+
+    // A tool opened beside the standing desk floats at the right edge with the
+    // desk on its left, one layer, and moves no pane; a press on a pane closes
+    // it and the desk takes its place again, its tree with it.
+    await showTool(page, "project");
     await expect(screen(page)).toHaveAttribute("data-lane-mode", "docked");
     const desk = (await page.locator('[data-lane-column="view"]').boundingBox())!;
-    const tree = (await page.locator('[data-lane-column="tool"]').boundingBox())!;
-    expect(desk.x + desk.width).toBeLessThanOrEqual(tree.x);
+    const tool = (await page.locator('[data-lane-column="tool"]').boundingBox())!;
+    expect(desk.x + desk.width).toBeLessThanOrEqual(tool.x);
     expect(await widths(stack)).toEqual(standing);
-    await screenshot(page, "desk-docks-explorer-beside-standing-desk");
+    await screenshot(page, "desk-docks-tool-beside-standing-desk");
     await page.locator(`[data-pane-view="${left}"]`).click();
     await expect(screen(page)).toHaveAttribute("data-lane-shows", "none");
     await expect(screen(page)).toHaveAttribute("data-lane-mode", "docked");
+    await expect(page.locator(TREE)).toBeVisible();
     expect(await widths(stack)).toEqual(standing);
     expect(resizes(stack)).toBe(before + 2);
   } finally {
@@ -155,13 +176,13 @@ test("the Explorer floats over the panes; a file opened from it floats with it, 
   }
 });
 
-test("a press outside the floating desk and Explorer lands on what was pressed before the desk takes its place (D-50) @platform", async ({ page }) => {
+test("a press outside the floating desk and tool lands on what was pressed before the desk takes its place (D-50) @platform", async ({ page }) => {
   test.setTimeout(120_000);
   const stack = await startStack(page, "desk-docks-press");
   try {
     const [left] = stack.fixture.panes;
-    await showTool(page, "explorer");
-    await page.locator('[data-explorer-row$="/a.md"]').click();
+    await showTool(page, "project");
+    await openFromPane(stack, left!, "a.md");
     await expect(screen(page)).toHaveAttribute("data-lane-view", "documents");
     await expect(screen(page)).toHaveAttribute("data-lane-mode", "overlay");
 
@@ -174,7 +195,7 @@ test("a press outside the floating desk and Explorer lands on what was pressed b
     await quietFor(page, 300, "a desk that stood on the press would have been drawn by now");
     await expect(screen(page)).toHaveAttribute("data-lane-mode", "overlay");
     await page.mouse.up();
-    // The press zoomed the pane, then the Explorer closed and the desk stood.
+    // The press zoomed the pane, then the tool closed and the desk stood.
     await expect(page.locator('[data-canvas][data-zoomed="true"]')).toHaveCount(1);
     await expect(screen(page)).toHaveAttribute("data-lane-shows", "none");
     await expect(screen(page)).toHaveAttribute("data-lane-mode", "docked");
@@ -188,11 +209,10 @@ test("coming back to a Workspace whose desk stands fits each terminal to its nar
   test.setTimeout(120_000);
   const stack = await startStack(page, "desk-docks-return");
   try {
-    await showTool(page, "explorer");
-    await page.locator('[data-explorer-row$="/a.md"]').click();
+    // The tree stands the desk with it, and a file it opens keeps it standing (mission-152).
+    await showExplorer(page);
+    await page.locator(`${TREE} [data-explorer-row$="/a.md"]`).click();
     await expect(screen(page)).toHaveAttribute("data-lane-view", "documents");
-    await page.locator('[data-lane="explorer"] [data-explorer-tree]').focus();
-    await page.keyboard.press("Escape");
     await expect(screen(page)).toHaveAttribute("data-lane-mode", "docked");
     await quietFor(page, 500, "the panes narrowed beside the desk");
     const standing = await widths(stack);

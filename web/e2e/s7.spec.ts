@@ -412,8 +412,8 @@ test("Open to the side shows one document twice: edits and Korean input reach bo
     fs.chmodSync(shared, 0o644);
     await tab(page, "shared.txt").hover();
     await tab(page, "shared.txt").getByRole("button", { name: /Close view/ }).click();
-    // The last view gone, the View areas leave and the panel keeps the Explorer.
-    await expect(page.locator("[data-view-area]")).toHaveCount(0, { timeout: 10_000 });
+    // The last view gone, the View areas leave and the viewing column keeps the tree (mission-152).
+    await expect(page.locator("[data-view-area-id]")).toHaveCount(0, { timeout: 10_000 });
     await expect.poll(() => onDisk(shared)?.split("\n")[0]).toBe("line 001-B 한글안녕-C-D");
 
     // Unsaved text this page never loaded (a background view after a reload)
@@ -638,7 +638,7 @@ test("dragging a tab reorders, moves or splits once on a valid drop and leaves e
     await expect(drop).toHaveCount(0);
     await expect(floating).toHaveCount(0);
     // A drop on something that is not a View area (the file tree) lands nothing (B8).
-    const explorer = await boxOf(page.locator('[data-lane="explorer"]'));
+    const explorer = await boxOf(page.locator('[data-lane="tree"] [data-explorer]'));
     await dragTab(page, tab(area(page, 1), "c.txt"), { x: explorer.x + explorer.width / 2, y: explorer.y + explorer.height / 2 }, async () => {
       await expect(drop).toHaveCount(0);
       await expect(floating).toBeVisible();
@@ -900,8 +900,8 @@ test("splits, moves, resizes, focus and closes run from the tab menu, area comma
     await expect(divider).toHaveCount(0);
     await expect.poll(async () => Math.round((await boxOf(area(page, 0))).width)).toBe(Math.round(views.width));
 
-    // Closing the last view closes the viewing column and leaves the Explorer
-    // in its column, as part of the close (PRD lane-two-columns B12).
+    // Closing the last view leaves the tree beside the desk's empty place, as
+    // part of the close (PRD lane-two-columns B12; mission-152).
     const laneEvents = () => stack.events.filter((event) => event.kind === "workspace_view").length;
     const laneBefore = laneEvents();
     await page.locator('[data-lane-divider="lane"]').focus();
@@ -911,9 +911,9 @@ test("splits, moves, resizes, focus and closes run from the tab menu, area comma
     await page.locator('[data-lane-divider="lane"]').focus();
     await tabTo(page, tab(page, "a.txt"), "Tab");
     await menuByKeyboard(page, "close_view");
-    await expect(page.locator("[data-view-area]")).toHaveCount(0);
-    await expect(page.locator('[data-lane="explorer"] [data-explorer]')).toBeVisible();
-    await expect(workspace).toHaveAttribute("data-lane-view", "none");
+    await expect(page.locator("[data-view-area-id]")).toHaveCount(0);
+    await expect(page.locator('[data-lane="tree"] [data-explorer]')).toBeVisible();
+    await expect(workspace.locator('[data-area-empty="pick"]')).toBeVisible();
     expect(laneEvents()).toBe(laneBefore);
     await screenshot(page, "s7-keys-closed");
     expectFrontWorkspaceOnEveryViewEvent(stack);
@@ -1177,7 +1177,7 @@ test("a checkout holds at most thirty-two views: opening one more closes its vie
   }
 });
 
-type StoredWorkspace = { device_id: string; path: string; open: boolean; tool: string | null; document_width?: number; explorer_width?: number; trays: { tab: string; shown?: boolean; layout: unknown }[] };
+type StoredWorkspace = { device_id: string; path: string; open: boolean; tool: string | null; explorer?: boolean; document_width?: number; trays: { tab: string; shown?: boolean; layout: unknown }[] };
 
 /** The desk of the fixture's one Agent tab in a stored Workspace (PRD lane-desk-pair-view D-06). */
 function storedDesk(workspace: StoredWorkspace | null): unknown {
@@ -1202,7 +1202,8 @@ test("a window too narrow for both columns stacks them with one area and a way t
   await page.setViewportSize({ width: 1920, height: 1080 });
   const stack = await startStack(page, "s7-narrow", { "a.txt": "a\n", "b.txt": "b\n" });
   try {
-    // Two areas in the lane.
+    // Two areas in the lane's viewing column, its tree beside them, and Changes in its tool column.
+    await showTool(page, "changes");
     await keepOpenInTurn(page, ["a.txt", "b.txt"], (name) => explorerRow(page, stack, name));
     await widenLane(page);
     await tabMenu(page, page, "b.txt", "split_right");
@@ -1266,19 +1267,21 @@ test("a window too narrow for both columns stacks them with one area and a way t
     await expect(workspace).toHaveAttribute("data-lane-mode", "overlay");
     await expect(workspace).not.toHaveAttribute("data-lane-stacked", "true");
     await expect(workspace).toHaveAttribute("data-lane-view", "documents");
-    await expect(page.locator('[data-lane="explorer"] [data-explorer]')).toBeVisible();
+    await expect(page.locator('[data-lane="tree"] [data-explorer]')).toBeVisible();
+    await expect(workspace).toHaveAttribute("data-lane-shows", "changes");
     const stored = storedWorkspace(stack.daemon, stack.root);
-    expect([stored?.open, stored?.tool]).toEqual([true, "explorer"]);
+    expect([stored?.open, stored?.tool, stored?.explorer]).toEqual([true, "changes", true]);
     expectFrontWorkspaceOnEveryViewEvent(stack);
   } finally {
     stopStack(stack);
   }
 });
 
-test("in a stacked lane, Select in File Tree brings the Explorer in front even when it is already the tool (lane-two-columns B8, B19)", async ({ page }) => {
+test("in a stacked lane, the tree's chord and Select in File Tree bring the viewing column, its tree on, in front even when the tree is already on (lane-two-columns B8, B19; mission-152)", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   const stack = await startStack(page, "s7-stacked-reveal", { "a.txt": "a\n" });
   try {
+    await showTool(page, "changes");
     await keepOpenInTurn(page, ["a.txt"], (name) => explorerRow(page, stack, name));
     const workspace = page.locator("[data-workspace-screen]");
     const sidebar = (await boxOf(page.locator("[data-lane-row]"))).x;
@@ -1286,16 +1289,17 @@ test("in a stacked lane, Select in File Tree brings the Explorer in front even w
     await expect(workspace).toHaveAttribute("data-lane-stacked", "true");
     await expect(workspace).toHaveAttribute("data-lane-view", "documents");
 
-    // The tool is the Explorer already, so the reveal changes no lane field;
-    // the core still records which column it called, and that one comes to
-    // the front (B19), the row chosen.
-    await tabMenu(page, page, "a.txt", "select_in_tree");
-    await expect(workspace).toHaveAttribute("data-lane-shows", "explorer");
-    await expect(explorerRow(page, stack, "a.txt")).toHaveAttribute("data-selected", "true");
-    await showDocuments(page);
+    // The tool in front, the tree's chord brings the viewing column back in front: the tree is on already, so the call
+    // changes no lane field, and the core still records which column it called (B19).
+    await showTool(page, "changes");
+    await expect(workspace).toHaveAttribute("data-lane-view", "none");
+    await page.keyboard.press(chord("toggle_lane_explorer"));
     await expect(workspace).toHaveAttribute("data-lane-view", "documents");
+    await expect(workspace).toHaveAttribute("data-lane-tree", "true");
+    // A reveal is the viewing column's call too, the row chosen (B8).
     await tabMenu(page, page, "a.txt", "select_in_tree");
-    await expect(workspace).toHaveAttribute("data-lane-shows", "explorer");
+    await expect(workspace).toHaveAttribute("data-lane-view", "documents");
+    await expect(explorerRow(page, stack, "a.txt")).toHaveAttribute("data-selected", "true");
     expectFrontWorkspaceOnEveryViewEvent(stack);
   } finally {
     stopStack(stack);
@@ -1340,7 +1344,7 @@ test("a restart brings the View areas back as they were, and a file gone meanwhi
     await tab(area(page, 2), "e.txt").click();
     const before = await shape(page);
     expect(before).toBe("(a.txt >c.txt*) | (>b.txt) | @(d.txt >e.txt)");
-    await expect.poll(() => storedWorkspace(stack.daemon, stack.root)).toMatchObject({ open: true, tool: "explorer" });
+    await expect.poll(() => storedWorkspace(stack.daemon, stack.root)).toMatchObject({ open: true, explorer: true });
     await expect
       .poll(() => JSON.stringify(storedDesk(storedWorkspace(stack.daemon, stack.root))))
       .toMatch(/"ratio":0\.45.*"ratio":0\.55/);
@@ -1352,18 +1356,19 @@ test("a restart brings the View areas back as they were, and a file gone meanwhi
     await reopen(page, stack.daemon);
 
     // The same Workspace, not Main: the tree, ratios, order, preview, each
-    // area's view, the area in use, and the lane with the Explorer
-    // beside the documents, the desk standing, since whether it floated with
-    // the Explorer is not kept (B14; PRD right-lane B22; lane-two-columns B17; D-50).
+    // area's view, the area in use, and the lane with the file tree beside
+    // the documents, the desk standing (B14; PRD right-lane B22;
+    // lane-two-columns B17; D-50; mission-152).
     const workspace = page.locator("[data-workspace-screen]");
     await expect(workspace).toHaveAttribute("data-lane-mode", "docked", { timeout: 20_000 });
     await expect(workspace).toHaveAttribute("data-lane-view", "documents");
-    await expect(workspace).toHaveAttribute("data-lane-shows", "explorer");
+    await expect(workspace).toHaveAttribute("data-lane-tree", "true");
+    await expect(workspace).toHaveAttribute("data-lane-shows", "none");
     await expect(page.locator("[data-main-screen]")).toHaveCount(0);
     await expect.poll(() => shape(page), { timeout: 15_000 }).toBe(before);
     await expect(dividers.nth(0)).toHaveAttribute("aria-valuenow", "45");
     await expect(dividers.nth(1)).toHaveAttribute("aria-valuenow", "55");
-    await expect(page.locator('[data-lane="explorer"] [data-explorer]')).toBeVisible();
+    await expect(page.locator('[data-lane="tree"] [data-explorer]')).toBeVisible();
     await expect(tab(page, "c.txt").getByText("c.txt")).toHaveCSS("font-style", "italic");
     await expect(editor(page, 0)).toContainText("c text");
     await expect(editor(page, 1)).toContainText("b text");
@@ -1493,12 +1498,14 @@ test("the rail, tools, kind marks and an open while the lane is closed keep work
     await expect(page.locator("[data-tool-rail] [data-lane-tool]")).toHaveCount(5);
     await expect(page.locator("[data-workspace-toolbar] [data-lane-tool]")).toHaveCount(0);
 
-    // The first file opens one View area beside the Explorer (B2, B12).
-    await expect(workspace).toHaveAttribute("data-lane-shows", "explorer");
-    await expect(workspace).toHaveAttribute("data-lane-view", "none");
-    await expect(page.locator("[data-view-area]")).toHaveCount(0);
+    // The first file opens one View area beside the tree, in the desk's empty place (B2, B12; mission-152).
+    await expect(workspace).toHaveAttribute("data-lane-tree", "true");
+    await expect(workspace).toHaveAttribute("data-lane-shows", "none");
+    await expect(workspace).toHaveAttribute("data-lane-view", "documents");
+    await expect(page.locator("[data-view-area-id]")).toHaveCount(0);
+    await expect(page.locator('[data-area-empty="pick"]')).toBeVisible();
     await explorerRow(page, stack, "a.txt").dblclick();
-    await expect(page.locator("[data-view-area]")).toBeVisible();
+    await expect(page.locator("[data-view-area-id]")).toBeVisible();
     await expect(workspace).toHaveAttribute("data-lane-view", "documents");
     await expect.poll(() => shape(page)).toBe("@(>a.txt)");
     await expect(page.locator("[data-view-divider]")).toHaveCount(0);
@@ -1526,19 +1533,19 @@ test("the rail, tools, kind marks and an open while the lane is closed keep work
     await tabMenu(page, page, "b.txt", "split_right");
     await expect.poll(() => shape(page)).toBe("(a.txt >a.txt) | @(>b.txt)");
 
-    // The rail swaps the tool column's tool, closes the column and opens it
-    // again beside several areas, one event each, and the areas stay as they
-    // are (PRD lane-two-columns B7, B14).
+    // The rail opens the tool column beside the tree and several areas,
+    // closes it, and takes the tree away, one event each, and the areas stay
+    // as they are (PRD lane-two-columns B7, B14; mission-152).
     const toolsBefore = laneSent();
     const viewsBefore = viewEvents(stack).length;
     await page.locator('[data-lane-tool="changes"]').click();
-    await expect(page.locator("[data-explorer]")).toHaveCount(0);
+    await expect(page.locator('[data-lane="tree"] [data-explorer]')).toBeVisible();
     await expect(page.locator('[data-lane="changes"]')).toBeVisible();
     await page.locator('[data-lane-tool="changes"]').click();
     await expect(workspace).toHaveAttribute("data-lane-shows", "none");
     await expect(workspace).toHaveAttribute("data-lane-mode", "docked");
     await page.locator('[data-lane-tool="explorer"]').click();
-    await expect(page.locator('[data-lane="explorer"]')).toBeVisible();
+    await expect(page.locator('[data-lane="tree"]')).toHaveCount(0);
     expect(laneSent()).toBe(toolsBefore + 3);
     expect(viewEvents(stack).length).toBe(viewsBefore);
     await expect.poll(() => shape(page)).toBe("(a.txt >a.txt) | @(>b.txt)");
