@@ -20,12 +20,13 @@ answered by the agent journey's fake model with no key. For each agent:
    drew another screen first, is the holder's screen at that moment, as the
    holder's own read (a path apart from its frame encoder) gives it, judged
    only when no frame came between the two;
-5. a second prompt with another token, typed as Hide types a prompt (the
-   node's `prompt`: the text, then Enter once the prompt's gap has passed,
-   one submission whose gap the holder keeps, `hide_node_link::prompt`),
-   reaches the fake model and the CLI draws its answer. Keys typed with
-   Enter right behind them are not what Hide types: Codex 0.174 and later
-   read such an Enter as a line break of a paste (with-hide/hide#3899).
+5. a second prompt with another token, a sentence typed as Hide types a
+   prompt (the node's `prompt`: the text, then Enter once the prompt's gap
+   has passed, one submission whose gap the holder keeps,
+   `hide_node_link::prompt`), reaches the fake model and the CLI draws its
+   answer. Keys typed with Enter right behind them are not what Hide types:
+   Codex 0.174 and later read such an Enter as a line break of a paste
+   (with-hide/hide#3899).
 
 Nothing waits a fixed time: each step waits for the fake model's log, the
 holder's read or a frame. A cell that cannot run fails; the report names each
@@ -109,10 +110,24 @@ def token():
 
 
 def prompt(value):
-    """One word, so no shell or cmd.exe between the pane and the CLI can
-    split or requote it; the fake model answers the token alone, so a line
-    with the token and without `Reply_` is the answer."""
+    """The first prompt, on the CLI's command line: one word, so no shell or
+    cmd.exe between the pane and the CLI can split or requote it. The fake
+    model answers the token alone, so a line with the token and without
+    `ECHO` is the answer."""
     return "Reply_exactly_" + value
+
+
+def typed_prompt(value):
+    """The second prompt, typed into the pane: a sentence, as the journey's
+    prompts and an operator's are. Pasted alone, a word of letters, digits
+    and symbols such as `prompt`'s reads to omp 19.4.2 and later as a
+    credential, which it holds in its "Secret detected" dialog instead of
+    the draft, so the Enter after it submits nothing (with-hide/hide#3914)."""
+    return "Reply with exactly " + value
+
+
+# What both prompts' lines carry and an answer's does not.
+ECHO = "Reply"
 
 
 class Failed(Exception):
@@ -202,12 +217,18 @@ def turns(log, value):
     return found
 
 
-def wait_turn(log, value, seconds):
-    """Waits for the fake model to have answered `value`."""
+def wait_turn(log, value, seconds, node, pane):
+    """Waits for the fake model to have answered `value`; a turn that never
+    came fails with what the pane shows, which says where the prompt went."""
     deadline = time.monotonic() + seconds
     while turns(log, value) == 0:
         if time.monotonic() > deadline:
-            raise Failed(f"the fake model never received the turn of {value} in {seconds} s")
+            missed = f"the fake model never received the turn of {value} in {seconds} s"
+            try:
+                shown = f"pane {pane} shows:\n" + node.ask("read", pane=pane, lines=ROWS)["text"]
+            except (Failed, OSError) as error:
+                shown = f"pane {pane} could not be read: {error}"
+            raise Failed(f"{missed}; {shown}")
         time.sleep(0.2)
 
 
@@ -417,8 +438,8 @@ def cell(row, binaries, run):
             raise Failed(f"the holder {holder['pid']} does not run with the start time its record names "
                          f"({holder['started']}; the process table reads {holder_owned.started(holder['pid'])})")
         first_screen = node.ask("wait_full", pane=pane, since=0, timeout_ms=ATTACH * 1000)["hex"]
-        wait_turn(log, first, FIRST_TURN)
-        node.ask("wait_text", pane=pane, text=first, absent="Reply_", lines=ROWS, timeout_ms=TURN * 1000)
+        wait_turn(log, first, FIRST_TURN, node, pane)
+        node.ask("wait_text", pane=pane, text=first, absent=ECHO, lines=ROWS, timeout_ms=TURN * 1000)
         record["first_turn_seconds"] = round(time.monotonic() - started, 1)
         for attempt in range(1, SCREEN_TRIES + 1):
             record.setdefault("quiet_before_kill", []).append(
@@ -463,9 +484,9 @@ def cell(row, binaries, run):
         else:
             raise Failed(f"the screen moved between the frame and the read in {SCREEN_TRIES} restarts")
         typed = time.monotonic()
-        node.ask("prompt", pane=pane, kind=kind, text=prompt(second))
-        wait_turn(log, second, TURN)
-        node.ask("wait_text", pane=pane, text=second, absent="Reply_", lines=ROWS, timeout_ms=TURN * 1000)
+        node.ask("prompt", pane=pane, kind=kind, text=typed_prompt(second))
+        wait_turn(log, second, TURN, node, pane)
+        node.ask("wait_text", pane=pane, text=second, absent=ECHO, lines=ROWS, timeout_ms=TURN * 1000)
         record["second_turn_seconds"] = round(time.monotonic() - typed, 1)
         record["states"] = node.ask("states", pane=pane)["states"]
         record["result"] = PASS
