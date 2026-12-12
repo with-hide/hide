@@ -12,7 +12,8 @@
 // record-card-readability D-11, B19, B20): the HTML GitHub draws in a body
 // (folded details, pictures, line breaks, emphasis, code, keys, sub and
 // superscript, links to http and https) becomes those elements, and so do
-// Markdown's own pictures. Each tag is read on its own against an
+// Markdown's own pictures. A picture is a link to its own address, as GitHub
+// draws it, unless it stands in a link, which it then is part of. Each tag is read on its own against an
 // allow-list and built as a React element, never inserted as markup; a tag
 // that is not on the list, or carries an attribute or an address that is not,
 // stays as the text it was, and an HTML comment is not drawn.
@@ -27,7 +28,7 @@
 // muted line saying why.
 
 import type { SyntaxNode } from "@lezer/common";
-import { Fragment, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { CodeBlock, INLINE_CODE } from "../components/code-block";
 import { bareAddress, enclosingLink, fenceLanguage, linkAddress } from "../editor/markdownLive";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -626,14 +627,34 @@ function element(tag: Tag, children: ReactNode[], key: number): ReactNode {
  * (`LinkOpenContext`, docs/ui-behavior/terminal.md, Terminal links); the phone has none, and it leaves for its browser.
  */
 export function WebLink({ href, title, children }: { href: string; title?: string; children: ReactNode }) {
-  const opener = useContext(LinkOpenContext);
-  const open = opener ? (event: MouseEvent<HTMLAnchorElement>) => { event.preventDefault(); opener.open(href, opener.modifier(event)); } : undefined;
-  return <a href={href} title={title} target="_blank" rel="noopener noreferrer" onClick={open} className="text-file-blue underline underline-offset-2" data-markdown-html="a">{children}</a>;
+  const open = useLinkPress(href);
+  return (
+    <a href={href} title={title} target="_blank" rel="noopener noreferrer" onClick={open} className="text-file-blue underline underline-offset-2" data-markdown-html="a">
+      <InLink.Provider value>{children}</InLink.Provider>
+    </a>
+  );
 }
 
-/** A picture, which reads its description where it cannot be read (B19). */
+/** Whether the words drawn are a link's, so a picture among them opens that link and is no link of its own. */
+const InLink = createContext(false);
+
+/** A press on a link to `href`, opened by the one link rule where the app gives one (`LinkOpenContext`); the phone's own anchor otherwise. */
+function useLinkPress(href: string): ((event: MouseEvent<HTMLAnchorElement>) => void) | undefined {
+  const opener = useContext(LinkOpenContext);
+  return opener ? (event) => { event.preventDefault(); opener.open(href, opener.modifier(event)); } : undefined;
+}
+
+/**
+ * A picture, which reads its description where it cannot be read (B19). Pressed, it opens its own address as a link
+ * does, as GitHub's pictures do, so a screenshot in a pull request's body opens large in a View beside it; inside a
+ * link it is that link's.
+ */
 function Picture({ src, alt, title, width, height }: { src: string; alt: string; title?: string; width?: string; height?: string }) {
   const [failed, setFailed] = useState(false);
+  const inLink = useContext(InLink);
+  const open = useLinkPress(src);
   if (failed) return <span className="text-muted-foreground" data-markdown-html="img-alt">{alt}</span>;
-  return <img src={src} alt={alt} title={title} width={width} height={height} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} className="inline max-w-full rounded-xs" data-markdown-html="img" />;
+  const image = <img src={src} alt={alt} title={title} width={width} height={height} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} className="inline max-w-full rounded-xs" data-markdown-html="img" />;
+  if (inLink) return image;
+  return <a href={src} target="_blank" rel="noopener noreferrer" onClick={open} data-markdown-html="img-link">{image}</a>;
 }

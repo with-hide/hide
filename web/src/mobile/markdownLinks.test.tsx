@@ -9,17 +9,18 @@ import { renderMarkdown } from "./markdown";
 // answer), a link follows the one link rule (docs/ui-behavior/terminal.md,
 // Terminal links); the phone gives no opener and leaves it to its browser.
 
-function clicked(opener: LinkOpener | null, press: MouseEventInit = {}) {
+function clicked(opener: LinkOpener | null, press: MouseEventInit = {}, text = "[보고서](https://example.com/report)", at = "a") {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  act(() => root.render(<LinkOpenContext.Provider value={opener}>{renderMarkdown("[보고서](https://example.com/report)")}</LinkOpenContext.Provider>));
+  act(() => root.render(<LinkOpenContext.Provider value={opener}>{renderMarkdown(text, { html: true })}</LinkOpenContext.Provider>));
   const link = host.querySelector("a")!;
+  const anchors = host.querySelectorAll("a").length;
   const event = new MouseEvent("click", { bubbles: true, cancelable: true, ...press });
-  act(() => { link.dispatchEvent(event); });
+  act(() => { host.querySelector(at)!.dispatchEvent(event); });
   act(() => root.unmount());
   host.remove();
-  return { link, event };
+  return { link, event, anchors };
 }
 
 describe("a link the phone's renderer draws inside the app", () => {
@@ -29,6 +30,24 @@ describe("a link the phone's renderer draws inside the app", () => {
     expect(clicked(opener).event.defaultPrevented).toBe(true);
     clicked(opener, { metaKey: true });
     expect(open.mock.calls).toEqual([["https://example.com/report", false], ["https://example.com/report", true]]);
+  });
+
+  it("opens a pull request body's picture at its own address, Markdown's and HTML's alike, as GitHub does", () => {
+    for (const body of ["![화면](https://example.com/shot.png)", '<img src="https://example.com/shot.png" alt="화면">']) {
+      const open = vi.fn();
+      const { event } = clicked({ open, modifier: (press) => press.metaKey }, {}, body, "img");
+      expect(event.defaultPrevented).toBe(true);
+      expect(open.mock.calls).toEqual([["https://example.com/shot.png", false]]);
+    }
+  });
+
+  it("opens the link a picture stands in, never the picture's own address, and draws one link", () => {
+    for (const body of ["[![화면](https://example.com/shot.png)](https://example.com/report)", '<a href="https://example.com/report"><img src="https://example.com/shot.png"></a>']) {
+      const open = vi.fn();
+      const { anchors } = clicked({ open, modifier: () => false }, {}, body, "img");
+      expect(anchors).toBe(1);
+      expect(open.mock.calls).toEqual([["https://example.com/report", false]]);
+    }
   });
 
   it("leaves for the browser on the phone, which gives no opener", () => {
