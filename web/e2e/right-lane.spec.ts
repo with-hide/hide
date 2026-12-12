@@ -281,8 +281,16 @@ test("the file tree stands in the viewing column's list column, the head's folde
     await expect(page.locator('[data-lane-column="tool"]')).toHaveCount(0);
     await expect(railTool(page, "documents")).toHaveAttribute("aria-description", "1 view open");
     expect(Math.abs((await frame()) - width)).toBeLessThanOrEqual(1);
-    // The tree has nothing of its own to turn off: no toggle, no hint about a tree alone (B5).
-    await expect(page.locator("[data-lane-tree-toggle], [data-lane-tree-footer]")).toHaveCount(0);
+    // The tree has nothing of its own to turn off (B5). Under the head that names the project, its root line reads the
+    // folder, cut from the start so its name stays, and the root's buttons take no width until the pointer is on it
+    // (mission-152).
+    await expect(page.locator("[data-lane-tree-toggle]")).toHaveCount(0);
+    const rootLine = page.locator('[data-lane="tree"] [data-explorer-root]');
+    await expect(rootLine).toHaveText(/\/fixture$/);
+    const tools = page.locator('[data-lane="tree"] [data-explorer-root-tools]');
+    expect((await tools.boundingBox())?.width).toBe(0);
+    await page.locator('[data-lane="tree"] [data-explorer-root-row]').hover();
+    await expect.poll(async () => (await tools.boundingBox())?.width ?? 0).toBeGreaterThan(0);
     await screenshot(page, "right-lane-explorer");
 
     // A tool stands at the right while the tree stays at the left (mission-152).

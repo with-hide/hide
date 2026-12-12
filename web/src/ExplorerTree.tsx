@@ -59,6 +59,9 @@ const EMPTY_ROWS: ExplorerRow[] = [];
 
 /** The root row's creation and fold buttons show on hover and focus, and always where there is no hover; they keep their place in the layout either way, so the name never moves when they appear. */
 const ROOT_CONTROL = "opacity-0 group-hover/root:opacity-100 group-focus-within/root:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100";
+// The root line's buttons take no width while they are hidden, so in the list column's 165 the line's branch and path
+// are never cut to a letter or two (mission-152); the pointer or the keyboard on the line brings them in.
+const ROOT_TOOLS = "flex shrink-0 items-center max-w-0 overflow-hidden group-hover/root:max-w-max group-hover/root:overflow-visible group-focus-within/root:max-w-max group-focus-within/root:overflow-visible [@media(hover:none)]:max-w-max [@media(hover:none)]:overflow-visible";
 /** The folder a drag would land in, tinted as a pane move's target is, so it reads apart from the selection. */
 const DROP_TARGET = "bg-primary/10";
 
@@ -123,14 +126,15 @@ function baseName(path: string): string {
 export type ExplorerScope = { device: string; checkout: Checkout };
 
 /**
- * `hint` is the line under the filter and `footer` the line at the bottom,
- * which the lane's tree column fills (PRD right-lane B9, B12). `opened` holds
- * the files the viewer beside the tree shows as tabs, by path
+ * The tree stands in the list column under its head, which names the project
+ * (mission-152), so its root line reads the checkout's branch and its folder
+ * rather than the name again. `opened` holds the files the viewer beside the
+ * tree shows as tabs, by path
  * (`openedFiles`): such a row reads `열림` (mission-152), and pressing it
  * opens it as any row does, which the core answers by bringing forward the
  * tab of it used last rather than opening another (S7 B3).
  */
-export function ExplorerTree({ actions, hint, footer, scope, opened }: { actions: Actions; hint?: string; footer?: string; scope?: ExplorerScope; opened?: ReadonlySet<string> }) {
+export function ExplorerTree({ actions, scope, opened }: { actions: Actions; scope?: ExplorerScope; opened?: ReadonlySet<string> }) {
   const { t } = useInterfaceTranslation();
   const front = useShellStore((s) => (scope ? null : explorerContext(s.rest).checkout));
   const device = useShellStore((s) => (scope ? scope.device : explorerContext(s.rest).device));
@@ -140,7 +144,10 @@ export function ExplorerTree({ actions, hint, footer, scope, opened }: { actions
   const listings = useShellStore((s) => s.listings);
   // Git decorations come from the checkout's own host on either device; the
   // core drops a list read for another device before this could show it.
-  const changes = useShellStore((s) => changesFor(s.changes, s.rest?.navigator?.changes_root_path ?? null));
+  // Git decorations are the answer for this tree's own root only. The core reads Git for the tree of the checkout in
+  // front while it shows (`explorer_shown`), so only that tree waits on an answer with a spinner; a tree of a checkout
+  // the core was not asked about, as Hide Bot's desk shows, draws what an answer already holds and never waits.
+  const changes = useShellStore((s) => changesFor(s.changes, rootPath));
   const unavailable = useShellStore((s) => (s.directoryUnavailable && s.directoryUnavailable.device_id === device ? s.directoryUnavailable : null));
   const needsSettings = useShellStore((s) => helperNeedsSettings(s.rest?.navigator?.devices?.find((row) => row.id === device)?.host));
   const selectedPath = useShellStore((s) => s.rest?.ui_state?.selected_path ?? null);
@@ -186,7 +193,7 @@ export function ExplorerTree({ actions, hint, footer, scope, opened }: { actions
   /** The watch-frame count already acted on, per folder. */
   const seenChanges = useRef<Record<string, number>>({});
 
-  const gitMark = explorerGitMark(changes, t);
+  const gitMark = scope && !changes ? null : explorerGitMark(changes, t);
   const expandedKey = expandedPaths.join("\n");
   const rows = useMemo(() => {
     if (!rootPath) return EMPTY_ROWS;
@@ -594,11 +601,6 @@ export function ExplorerTree({ actions, hint, footer, scope, opened }: { actions
           />
         </span>
       </div>
-      {hint ? (
-        <p className="shrink-0 truncate px-md pt-xs text-micro text-muted-foreground" data-lane-tree-hint="true">
-          {hint}
-        </p>
-      ) : null}
       <div
         className={`group/root flex shrink-0 items-center gap-xs border-b border-border px-md py-xs text-caption text-subtle-foreground ${dropTarget === rootPath ? DROP_TARGET : ""}`}
         data-explorer-root-row="true"
@@ -611,9 +613,10 @@ export function ExplorerTree({ actions, hint, footer, scope, opened }: { actions
         }}
       >
         <Hint label={rootPath} reveals>
-        <span className="min-w-0 flex-1 truncate" data-explorer-root="true">
-          {baseName(rootPath)}
-        </span>
+          {/* Cut from the start, so the folder's own name, at the path's end, is what stays. */}
+          <span className="min-w-0 flex-1 truncate text-left [direction:rtl]" data-explorer-root="true">
+            <bdi dir="ltr">{checkout?.branch ? `${checkout.branch} · ${rootPath}` : rootPath}</bdi>
+          </span>
         </Hint>
         {gitMark ? (
           <Hint label={gitMark.text}>
@@ -626,6 +629,7 @@ export function ExplorerTree({ actions, hint, footer, scope, opened }: { actions
             )}
           </Hint>
         ) : null}
+        <span className={ROOT_TOOLS} data-explorer-root-tools="true">
         {[
           { id: "new-file", icon: <FilePlusIcon />, label: t("explorer.newFile"), disabled: false, run: () => beginCreate(rootPath, "file") },
           { id: "new-folder", icon: <FolderPlusIcon />, label: t("explorer.newFolder"), disabled: false, run: () => beginCreate(rootPath, "folder") },
@@ -655,7 +659,7 @@ export function ExplorerTree({ actions, hint, footer, scope, opened }: { actions
           <Button
             variant="ghost"
             size="icon-sm"
-            className="text-muted-foreground hover:bg-transparent hover:text-foreground"
+            className={`${ROOT_CONTROL} text-muted-foreground hover:bg-transparent hover:text-foreground`}
             aria-label={t("explorer.refreshTree")}
             onClick={() => {
               // A cached listing turns stale too, so the button re-reads what it
@@ -668,6 +672,7 @@ export function ExplorerTree({ actions, hint, footer, scope, opened }: { actions
             <RefreshCwIcon />
           </Button>
         </Hint>
+        </span>
       </div>
       {failure && !failure.onRow ? (
         <div className="break-words border-b border-border px-md py-xs text-caption text-destructive" data-explorer-failure={failure.path} data-core-error={failure.code}>
@@ -836,11 +841,6 @@ export function ExplorerTree({ actions, hint, footer, scope, opened }: { actions
           onRename={beginRename}
           onTrash={requestTrash}
         />
-      ) : null}
-      {footer ? (
-        <p className="shrink-0 truncate border-t border-border px-md py-xs text-micro text-muted-foreground" data-lane-tree-footer="true">
-          {footer}
-        </p>
       ) : null}
     </div>
   );
