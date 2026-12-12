@@ -11298,6 +11298,7 @@
                 "wait_self",
                 "wait_mission_unknown",
                 "wait_project_unknown",
+                "wait_memory_unread",
                 "wait_agent_unregistered"
             ],
             "repeats_at_most": null,
@@ -11335,6 +11336,7 @@
                 "wait_self",
                 "wait_mission_unknown",
                 "wait_project_unknown",
+                "wait_memory_unread",
                 "wait_agent_unregistered"
             ],
             "repeats_at_most": null,
@@ -11380,6 +11382,38 @@
                 "wait_self",
                 "wait_mission_unknown",
                 "wait_project_unknown",
+                "wait_memory_unread",
+                "wait_agent_unregistered"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "wait"
+            ],
+            "arguments": [],
+            "command": "wait memory",
+            "options": [
+                {
+                    "name": "--for",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "deadline"
+                    }
+                }
+            ],
+            "refusals": [
+                "wait_target_invalid",
+                "wait_deadline_invalid",
+                "wait_agent_full",
+                "wait_full",
+                "wait_unsupported",
+                "wait_self",
+                "wait_mission_unknown",
+                "wait_project_unknown",
+                "wait_memory_unread",
                 "wait_agent_unregistered"
             ],
             "repeats_at_most": null,
@@ -13506,7 +13540,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:bf2ddcc76a66060d3e6a166859fd9f26ab63e291261bc2ab2f1da3146c296e95",
+    "digest": "sha256:76e83a8e98a8e1609fb3c001e43d67cb93def43afb14c6bb4a41b8f99cecafa1",
     "envelopes": {
         "access": {
             "answer": "value",
