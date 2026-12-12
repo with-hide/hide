@@ -291,6 +291,8 @@ export const liveTheme = EditorView.theme({
   ".cm-md-html-block": { display: "block" },
   ".cm-md-html img": { display: "inline-block", maxWidth: "100%", height: "auto", verticalAlign: "middle" },
   ".cm-md-html a[href]": { color: "var(--file-blue)", textDecoration: "underline" },
+  // A picture that is a link to its own address keeps its look: no link colour or underline under it or its alt text.
+  ".cm-md-html a.cm-md-picture[href]": { color: "inherit", textDecoration: "none" },
   ".cm-md-html p, .cm-md-html ul, .cm-md-html ol, .cm-md-html table, .cm-md-html blockquote, .cm-md-html pre": { margin: "0 0 var(--spacing-sm)" },
   ".cm-md-html h1": { fontSize: "var(--text-editor-heading-1)", fontWeight: "600", lineHeight: "1.3", margin: "0 0 var(--spacing-sm)" },
   ".cm-md-html h2": { fontSize: "var(--text-editor-heading-2)", fontWeight: "600", lineHeight: "1.3", margin: "0 0 var(--spacing-sm)" },

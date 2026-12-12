@@ -5,7 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { initializeInterfaceI18n } from "../../../web/src/i18n/instance";
-import { REGISTRY, type Command } from "../../../web/src/shortcuts";
+import { keySystemOf, REGISTRY, type Command } from "../../../web/src/shortcuts";
 import { BROWSER_COMMAND_CHANNEL, BROWSER_CYCLE_END_CHANNEL, BROWSER_EVENT_CHANNEL, BROWSER_SYNC_CHANNEL } from "../channel";
 import { BrowserViews, PageRouteRefusal, type ResolvedPage } from "./browser";
 import { browserPartition, MAX_LIVE_VIEWS, viewKey } from "./browserSync";
@@ -327,14 +327,16 @@ function candidate() {
     contents.emit("before-input-event", event, { type, key, code: key === "Control" ? "ControlLeft" : key, control, alt, meta: false, shift: false, isComposing: false });
     return event.preventDefault;
   };
-  const page = (id: string) => {
+  const page = (id: string, grant?: string) => {
     let focused = true;
     const pageFocus = vi.fn();
-    const contents = Object.assign(new EventEmitter(), { isFocused: () => focused, isDestroyed: () => false, setWindowOpenHandler: vi.fn(), focus: pageFocus, navigationHistory: { canGoBack: () => false, canGoForward: () => false } });
-    const value = { key: id, source: Reflect.get(subject, "local"), workspace: "fixture", id, visible: true, view: { webContents: contents, setVisible: vi.fn() }, state: {}, report: null, route: null, applied: 1, partition: "fixture", shownAt: 0, settled: new Set() };
+    const history = { back: false, forward: false };
+    const navigation = { canGoBack: () => history.back, canGoForward: () => history.forward, goBack: vi.fn(), goForward: vi.fn() };
+    const contents = Object.assign(new EventEmitter(), { isFocused: () => focused, isDestroyed: () => false, setWindowOpenHandler: vi.fn(), focus: pageFocus, reload: vi.fn(), navigationHistory: navigation });
+    const value = { key: viewKey("fixture", id), source: Reflect.get(subject, "local"), workspace: "fixture", id, visible: true, view: { webContents: contents, setVisible: vi.fn() }, state: {}, report: null, route: null, applied: 1, partition: "fixture", shownAt: 0, settled: new Set(), ...(grant ? { grant } : {}) };
     const watch = Reflect.get(subject, "watch") as (page: unknown) => void;
     watch.call(subject, value);
-    (Reflect.get(subject, "pages") as Map<string, unknown>).set(id, value);
+    (Reflect.get(subject, "pages") as Map<string, unknown>).set(value.key, value);
     return {
       pageFocus,
       takeFocus: () => contents.emit("focus"),
@@ -342,6 +344,17 @@ function candidate() {
       show: (visible: boolean) => Reflect.get(subject, "show").call(subject, value, visible),
       visibility: value.view.setVisible,
       input: (type?: string, key?: string, control?: boolean, alt?: boolean) => input(contents, type, key, control, alt),
+      /** One key pressed in the page, by its code and modifiers, as `before-input-event` gives it; returns its `preventDefault`. */
+      key: (code: string, mods: { meta?: boolean; control?: boolean; alt?: boolean; shift?: boolean } = {}, extra: { isAutoRepeat?: boolean } = {}) => {
+        const event = { preventDefault: vi.fn() };
+        contents.emit("before-input-event", event, { type: "keyDown", key: code, code, control: false, alt: false, meta: false, shift: false, isComposing: false, isAutoRepeat: false, ...mods, ...extra });
+        return event.preventDefault;
+      },
+      history,
+      navigation,
+      reload: contents.reload,
+      /** The shell's toolbar command for this page, as the shell's bridge sends it. */
+      command: (name: string) => Reflect.get(subject, "command").call(subject, value.source, { workspace: "fixture", id }, name),
       /** A new document starts loading in the page, as a meta refresh or an agent's navigate does. */
       navigate: () => contents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false }),
       press: () => contents.emit("input-event", {}, { type: "mouseDown" }),
@@ -351,6 +364,64 @@ function candidate() {
   const forwarded = () => send.mock.calls.filter(([channel]) => channel === BROWSER_EVENT_CHANNEL).map(([, value]) => value as { kind: string; id: string; cycleId: number; key: string });
   return { page, forwarded, shellFocus, shellTakesFocus: () => shellContents.emit("focus"), shellInput: (type?: string, key?: string, control?: boolean, alt?: boolean) => input(shellContents, type, key, control, alt), registry: (rows: readonly Command[]) => subject.setRegistry(rows), blur: () => window.emit("blur"), windowReturn: () => window.emit("focus"), windowFocus: (focused: boolean) => { windowFocused = focused; } };
 }
+
+type PageChord = readonly [code: string, mods: { meta?: boolean; control?: boolean; alt?: boolean }];
+/** The page keys of the system the test runs on (docs/browser-displays/page-behavior.md, Page keys); `pageKeys.test.ts` reads both systems'. */
+const PAGE_KEYS: Readonly<Record<"reload" | "address" | "back" | "forward", PageChord>> = keySystemOf(process.platform) === "mac"
+  ? { reload: ["KeyR", { meta: true }], address: ["KeyL", { meta: true }], back: ["BracketLeft", { meta: true }], forward: ["BracketRight", { meta: true }] }
+  : { reload: ["KeyR", { control: true }], address: ["KeyL", { control: true }], back: ["ArrowLeft", { alt: true }], forward: ["ArrowRight", { alt: true }] };
+
+describe("page keys (docs/browser-displays/page-behavior.md, Page keys)", () => {
+  beforeEach(() => ipc.clear());
+  it("reloads the page and goes back and forward as its toolbar does, before the page or the menu sees the key", () => {
+    const { page } = candidate();
+    const shown = page("shown");
+    shown.history.back = true;
+    shown.history.forward = true;
+    expect(shown.key(...PAGE_KEYS.reload)).toHaveBeenCalledOnce();
+    expect(shown.reload).toHaveBeenCalledOnce();
+    shown.key(...PAGE_KEYS.back);
+    shown.key(...PAGE_KEYS.forward);
+    expect(shown.navigation.goBack).toHaveBeenCalledOnce();
+    expect(shown.navigation.goForward).toHaveBeenCalledOnce();
+    // A held key reloads once, and another modifier is another chord, which the page keeps.
+    const [code, mods] = PAGE_KEYS.reload;
+    expect(shown.key(code, mods, { isAutoRepeat: true })).not.toHaveBeenCalled();
+    expect(shown.key(code, { ...mods, shift: true })).not.toHaveBeenCalled();
+    expect(shown.reload).toHaveBeenCalledOnce();
+  });
+  it("names the page to the shell that placed it, and moves the keyboard only when its address field asks while the page holds it", () => {
+    const { page, shellFocus, forwarded } = candidate();
+    const shown = page("shown");
+    expect(shown.key(...PAGE_KEYS.address)).toHaveBeenCalledOnce();
+    expect(forwarded()).toEqual([{ kind: "address", workspace: "fixture", id: "shown" }]);
+    // A shell with no field for the page, or one older than the event, never asks: the page keeps the keyboard.
+    expect(shellFocus).not.toHaveBeenCalled();
+    shown.command("address");
+    expect(shellFocus).toHaveBeenCalledOnce();
+    // An answer that comes after the operator left the page takes nothing.
+    shown.focus(false);
+    shown.command("address");
+    expect(shellFocus).toHaveBeenCalledOnce();
+  });
+  it("leaves the address key to an outside file's page, which has no address field, and reloads it", () => {
+    const { page, shellFocus, forwarded } = candidate();
+    const outside = page("outside", "grant-1");
+    expect(outside.key(...PAGE_KEYS.address)).not.toHaveBeenCalled();
+    expect(shellFocus).not.toHaveBeenCalled();
+    expect(forwarded()).toEqual([]);
+    outside.key(...PAGE_KEYS.reload);
+    expect(outside.reload).toHaveBeenCalledOnce();
+  });
+  it("leaves a chord the operator bound to a command to that command", () => {
+    const { page, registry, shellFocus, forwarded } = candidate();
+    const [code, mods] = PAGE_KEYS.address;
+    registry(REGISTRY.map((row) => row.id === "search" ? { ...row, electron: { code, meta: mods.meta, ctrl: mods.control, alt: mods.alt } } : row));
+    expect(page("shown").key(code, mods)).not.toHaveBeenCalled();
+    expect(shellFocus).not.toHaveBeenCalled();
+    expect(forwarded()).toEqual([]);
+  });
+});
 
 describe("native held cycle delivery", () => {
   beforeEach(() => ipc.clear());

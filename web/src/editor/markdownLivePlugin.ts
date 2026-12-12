@@ -113,8 +113,13 @@ class CheckboxWidget extends WidgetType {
   }
 }
 
-/** One image: shown once its address is decided and its bytes are in, and as its alt text in the smallest muted form when it is refused or fails. */
-function drawImage(img: HTMLImageElement, src: string, drawing: Drawing, view: EditorView): void {
+/**
+ * One image: shown once its address is decided and its bytes are in, and as its alt text in the smallest muted form when
+ * it is refused or fails. Drawn or as its alt text, a picture from the web or from a file of the checkout is a link to
+ * that address, as a pull request's body draws a picture, unless it stands in a link (`inLink`, an `<a>` around it), so
+ * a press opens it as a link's does (`followLinks`); one that names its own bytes (`data:`) is none.
+ */
+function drawImage(img: HTMLImageElement, src: string, drawing: Drawing, view: EditorView, inLink = false): void {
   const base = drawing.files.base();
   const target = imageTarget(src, base);
   const alt = img.getAttribute("alt") ?? "";
@@ -127,7 +132,10 @@ function drawImage(img: HTMLImageElement, src: string, drawing: Drawing, view: E
     fallback.dataset.state = "failed";
     view.requestMeasure();
   };
-  img.replaceWith(fallback);
+  const linked = !inLink && !img.closest("a") && (target.kind === "remote" || target.kind === "file");
+  const link = linked ? pictureLink(src.trim(), drawing) : null;
+  img.replaceWith(link ?? fallback);
+  link?.append(fallback);
   if (target.kind === "refused") {
     fail();
     return;
@@ -188,6 +196,37 @@ function openLink(href: string, files: LiveFiles, external: boolean): void {
   files.openPath(path);
 }
 
+/** The link a picture is to its own address; a read-only text gives it the hand a link that opens there has. */
+function pictureLink(href: string, drawing: Drawing): HTMLAnchorElement {
+  const link = document.createElement("a");
+  link.className = drawing.plainClick ? "cm-md-picture cm-md-link-opens" : "cm-md-picture";
+  link.setAttribute("href", href);
+  return link;
+}
+
+/**
+ * The links a drawn widget holds (an HTML block's, a picture's) open as a text's do: on a modifier-press before the editor
+ * sees it, so the caret stays and the source does not open, and in a read-only text on a plain click too; every other
+ * press is the editor's, which places the caret and shows the source. A link never navigates the page itself, whichever
+ * button pressed it.
+ */
+function followLinks(root: HTMLElement, drawing: Drawing, view: EditorView): void {
+  const anchorOf = (event: Event) => (event.target instanceof Element ? event.target.closest("a") : null);
+  root.addEventListener("mousedown", (event) => {
+    const anchor = anchorOf(event);
+    if (!anchor || !holdsCommandKey(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openLink(anchor.getAttribute("href") ?? "", drawing.files, true);
+  });
+  for (const type of ["click", "auxclick"]) {
+    root.addEventListener(type, (event) => {
+      const anchor = anchorOf(event);
+      if (anchor) anchorClick(event as MouseEvent, anchor, drawing, view);
+    });
+  }
+}
+
 /** Sanitized HTML, drawn as a block (a whole HTML block) or inline (one `<img>` tag). */
 class HtmlWidget extends WidgetType {
   constructor(
@@ -195,11 +234,13 @@ class HtmlWidget extends WidgetType {
     readonly block: boolean,
     readonly key: string,
     private readonly drawing: Drawing,
+    /** An `<img>` tag in a Markdown link's words, which opens that link. */
+    readonly inLink = false,
   ) {
     super();
   }
   eq(other: HtmlWidget): boolean {
-    return other.html === this.html && other.block === this.block && other.key === this.key;
+    return other.html === this.html && other.block === this.block && other.key === this.key && other.inLink === this.inLink;
   }
   toDOM(view: EditorView): HTMLElement {
     const root: HTMLElement = document.createElement(this.block ? "div" : "span");
@@ -208,26 +249,8 @@ class HtmlWidget extends WidgetType {
     // The plan only draws a block that has something to show.
     if (!clean) return root;
     root.append(clean.fragment);
-    for (const { element, src } of clean.images) drawImage(element, src, this.drawing, view);
-    const anchorOf = (event: Event) => (event.target instanceof Element ? event.target.closest("a") : null);
-    // The modifier-click opens the link before the editor sees the press, so
-    // the caret stays and the source does not open; every other press is the
-    // editor's, which places the caret and shows the source.
-    root.addEventListener("mousedown", (event) => {
-      const anchor = anchorOf(event);
-      if (!anchor || !holdsCommandKey(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      openLink(anchor.getAttribute("href") ?? "", this.drawing.files, true);
-    });
-    // A link never navigates the page itself, whichever button pressed it; a
-    // read-only text opens it on a plain click.
-    for (const type of ["click", "auxclick"]) {
-      root.addEventListener(type, (event) => {
-        const anchor = anchorOf(event);
-        if (anchor) anchorClick(event as MouseEvent, anchor, this.drawing, view);
-      });
-    }
+    for (const { element, src } of clean.images) drawImage(element, src, this.drawing, view, this.inLink);
+    followLinks(root, this.drawing, view);
     return root;
   }
   ignoreEvent(): boolean {
@@ -243,11 +266,13 @@ class ImageWidget extends WidgetType {
     readonly title: string | undefined,
     readonly key: string,
     private readonly drawing: Drawing,
+    /** It stands in a Markdown link's words, which it then opens. */
+    readonly inLink = false,
   ) {
     super();
   }
   eq(other: ImageWidget): boolean {
-    return other.src === this.src && other.alt === this.alt && other.title === this.title && other.key === this.key;
+    return other.src === this.src && other.alt === this.alt && other.title === this.title && other.key === this.key && other.inLink === this.inLink;
   }
   toDOM(view: EditorView): HTMLElement {
     const root = document.createElement("span");
@@ -256,7 +281,8 @@ class ImageWidget extends WidgetType {
     img.alt = this.alt;
     if (this.title) img.title = this.title;
     root.append(img);
-    drawImage(img, this.src, this.drawing, view);
+    drawImage(img, this.src, this.drawing, view, this.inLink);
+    followLinks(root, this.drawing, view);
     return root;
   }
   ignoreEvent(): boolean {
@@ -606,7 +632,7 @@ function build(state: EditorState, reveal: boolean, drawing: Drawing): Decoratio
       case "html":
         if (!hasVisibleHtml(range.html ?? "")) break;
         ranges.push(
-          Decoration.replace({ widget: new HtmlWidget(range.html ?? "", range.block === true, key, drawing), block: range.block === true }).range(
+          Decoration.replace({ widget: new HtmlWidget(range.html ?? "", range.block === true, key, drawing, range.inLink === true), block: range.block === true }).range(
             range.from,
             range.to,
           ),
@@ -620,7 +646,7 @@ function build(state: EditorState, reveal: boolean, drawing: Drawing): Decoratio
         break;
       case "image":
         ranges.push(
-          Decoration.replace({ widget: new ImageWidget(range.src ?? "", range.alt ?? "", range.title, key, drawing) }).range(range.from, range.to),
+          Decoration.replace({ widget: new ImageWidget(range.src ?? "", range.alt ?? "", range.title, key, drawing, range.inLink === true) }).range(range.from, range.to),
         );
         break;
     }

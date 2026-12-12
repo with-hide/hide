@@ -1264,6 +1264,52 @@ test("zoom: the text-size commands zoom a focused page in Chrome's steps and a p
   await windowShot("browser-zoom-pinched");
 });
 
+// The keys every browser answers in its page (docs/browser-displays/page-behavior.md, Page keys), pressed in a
+// page as the operator would, through the page's own input, so the host's `before-input-event` sees them.
+test("page keys: a page reloads, goes back and forward, and hands its address field the keyboard as Chrome's keys do", { tag: "@platform" }, async () => {
+  ({ app } = await launchShell(run.env));
+  await fitWindow(app, WINDOW);
+  const page = await shellPage(app);
+  await enterWorkspaceWithLane(page, "fixture");
+  const pageA = `${origin}/a.html`;
+  const pageB = `${origin}/b.html`;
+  expect(await openFromCli(pageA, ["--wait"])).toMatchObject({ ok: true });
+  await expect.poll(async () => (await viewOf(pageA)).visible).toBe(true);
+  const mac = process.platform === "darwin";
+  const keys = mac
+    ? { reload: ["R", ["meta"]], address: ["L", ["meta"]], back: ["[", ["meta"]], forward: ["]", ["meta"]] }
+    : { reload: ["R", ["control"]], address: ["L", ["control"]], back: ["Left", ["alt"]], forward: ["Right", ["alt"]] };
+  const press = (url: string, [keyCode, modifiers]: (string | string[])[]) =>
+    app!.evaluate(({ BrowserWindow }, { url, keyCode, modifiers }) => {
+      const child = BrowserWindow.getAllWindows()[0]!.contentView.children.find((view) => (view as { webContents?: Electron.WebContents }).webContents?.getURL() === url) as unknown as { webContents: Electron.WebContents };
+      child.webContents.sendInputEvent({ type: "keyDown", keyCode, modifiers: modifiers as Electron.InputEvent["modifiers"] });
+    }, { url, keyCode: keyCode as string, modifiers: modifiers as string[] });
+
+  // Reload: what the document held is gone, and the page is the same address.
+  await inPage(pageA, "window.kept = 1");
+  await press(pageA, keys.reload);
+  await expect.poll(() => inPage<number | null>(pageA, "window.kept ?? null")).toBeNull();
+
+  // The address key moves the keyboard to the page's address field, the whole address selected for the next key to replace.
+  await press(pageA, keys.address);
+  const addressHeld = () => page.evaluate(() => {
+    const held = document.activeElement;
+    return held instanceof HTMLInputElement && held.matches('[data-browser-address="true"]') ? { value: held.value, from: held.selectionStart, to: held.selectionEnd } : null;
+  });
+  await expect.poll(addressHeld, { message: "the page's address field holds the keyboard with the whole address selected" }).toEqual({ value: pageA, from: 0, to: pageA.length });
+  await windowShot("browser-page-keys-address");
+  await page.keyboard.type(pageB);
+  await page.keyboard.press("Enter");
+  await viewOf(pageB);
+
+  // Back and forward walk the page's own history. A navigation the operator typed is one they can go back from;
+  // Chromium skips an entry a script added with no press, so the address field makes the step before.
+  await press(pageB, keys.back);
+  await viewOf(pageA);
+  await press(pageA, keys.forward);
+  await viewOf(pageB);
+});
+
 // Chromium focuses a page's view as each new document commits; a page that
 // reloads itself took the keyboard from the terminal the operator typed in.
 test("refresh focus: a page that loads itself again never takes the keyboard from the terminal", { tag: NEEDS_FOCUS }, async () => {
