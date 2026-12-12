@@ -455,6 +455,11 @@ impl Runtime {
     /// memory now says nothing of the moment the nodes after it start. It
     /// changes the book in place and saves nothing; whether the book moved.
     fn release_memory_waits(&mut self, now: u64) -> bool {
+        // With no memory wait open the pass ends here, before any walk of
+        // the book's nodes or their dependencies.
+        if !self.has_memory_waits() {
+            return false;
+        }
         type Line = Vec<(u64, MemoryWaiter, crate::waits::MemoryAsk)>;
         let mut line: std::collections::BTreeMap<String, Line> = std::collections::BTreeMap::new();
         let mut starts = Vec::new();
@@ -570,6 +575,22 @@ impl Runtime {
             self.stage_mission_events(id, events);
         }
         changed
+    }
+
+    /// Refusal `code` of a wait on `device`, with the machine's memory as
+    /// its detail when the size asked is above it, after `node` for a plan's
+    /// waiting node.
+    pub(super) fn memory_refusal(&self, code: &str, device: &str, node: Option<&str>) -> String {
+        let total = (code.ends_with("wait_memory_above_total"))
+            .then(|| self.memory_pressure.get(device)?.total_bytes())
+            .flatten()
+            .map(|bytes| format!("this machine has {}", crate::waits::Gb::of_bytes(bytes)));
+        match (node, total) {
+            (Some(node), Some(total)) => crate::coordination::refusal(code, &format!("{node}: {total}")),
+            (Some(node), None) => crate::coordination::refusal(code, node),
+            (None, Some(total)) => crate::coordination::refusal(code, &total),
+            (None, None) => code.to_owned(),
+        }
     }
 
     /// Whether any wait on free memory is open: an agent's, or a waiting
@@ -762,21 +783,20 @@ impl Runtime {
             // PSI, a node too old to answer the memory available) would hold
             // the wait to its deadline for nothing, and so would a size above
             // the machine's memory.
-            let reading = self.memory_pressure.get(device);
-            let Some(size) = ask.available else {
-                // The plain ask needs the level alone: a machine not read
-                // yet is waited on.
-                return reading?.unread_for(*ask).map(|_| "wait_memory_unread");
-            };
-            // A size is taken only against a reading that gives the memory
-            // available and the machine's memory, so one that can never be
-            // met is refused, never stored.
-            let Some(reading) = reading else {
-                return Some("wait_memory_not_read");
+            // A machine not read yet is unread too (its first reading comes
+            // within about 15 s), so a wait is taken only against a reading,
+            // and a size only against one that gives the memory available
+            // and the machine's memory: one that can never be met is
+            // refused, never stored.
+            let Some(reading) = self.memory_pressure.get(device) else {
+                return Some("wait_memory_unread");
             };
             if reading.unread_for(*ask).is_some() {
                 return Some("wait_memory_unread");
             }
+            let Some(size) = ask.available else {
+                return None;
+            };
             let Some(total) = reading.total_bytes() else {
                 return Some("wait_memory_unread");
             };
@@ -925,7 +945,7 @@ impl Runtime {
             })
             .map(|mission| mission.id.clone());
         if let Some(code) = self.wait_refusal(&target, own.as_deref(), device, project, &[]) {
-            return Err(code.into());
+            return Err(self.memory_refusal(code, device, None));
         }
         let held = self
             .snapshot

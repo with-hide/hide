@@ -41,6 +41,13 @@ impl Gb {
         (hundredths > 0 && hundredths <= MAX_GB * 100).then_some(Self(hundredths))
     }
 
+    /// `bytes` as a size, its hundredths rounded down: what a machine of
+    /// that much memory has, written as a size is.
+    pub fn of_bytes(bytes: u64) -> Self {
+        let hundredths = bytes.saturating_mul(100) / GB_BYTES;
+        Self(u32::try_from(hundredths).unwrap_or(u32::MAX).min(MAX_GB * 100))
+    }
+
     pub fn bytes(self) -> u64 {
         u64::from(self.0) * GB_BYTES / 100
     }
@@ -150,6 +157,8 @@ mod tests {
             assert_eq!(size.bytes(), bytes);
         }
         assert_eq!(Gb::parse("2.50GB").unwrap().to_string(), "2.5GB");
+        assert_eq!(Gb::of_bytes(16 << 30).to_string(), "16GB");
+        assert_eq!(Gb::of_bytes((16 << 30) - 1).to_string(), "15.99GB");
         for refused in [
             "4",
             "4gb",

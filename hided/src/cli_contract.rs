@@ -46,7 +46,6 @@ const WAIT_REFUSALS: &[&str] = &[
     "wait_project_unknown",
     "wait_memory_unread",
     "wait_memory_above_total",
-    "wait_memory_not_read",
     "wait_agent_unregistered",
 ];
 

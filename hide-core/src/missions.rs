@@ -4540,10 +4540,7 @@ pub fn next_action(code: &str) -> &'static str {
             "A wait cannot name its own mission, or a mission that waits on it; wait on a node of another mission, or order the work with depends_on"
         }
         "mission_wait_memory_unread" => {
-            "This machine cannot give what the memory wait needs (its pressure level needs PSI, /proc/pressure/memory, on Linux; an older Hide there answers no available memory, so wait on {\"memory\": true} there), so the wait would only run to its deadline; drop the node or order the work with depends_on"
-        }
-        "mission_wait_memory_not_read" => {
-            "Hide reads this machine's memory every 15 seconds and has not read it yet since Hide or the device started, so a size cannot be checked; plan again in a moment"
+            "Hide has not read this machine's memory yet (its first reading comes within about 15 seconds after Hide or the device starts, so plan again then) or cannot read what the memory wait needs (its pressure level needs PSI, /proc/pressure/memory, on Linux; an older Hide there answers no available memory, so wait on {\"memory\": true} there); otherwise drop the node or order the work with depends_on"
         }
         "mission_wait_memory_above_total" => {
             "The machine has less memory than the size the wait asks to be available, so it could never be met; ask for a smaller size above 0 with at most two decimals, such as {\"memory\": \"4GB\"} or {\"memory\": \"1.5GB\"}, or for {\"memory\": true}"
@@ -4555,10 +4552,7 @@ pub fn next_action(code: &str) -> &'static str {
             "Name one target: hide wait pr <n> [--ci], hide wait branch <name>, hide wait mission <id> [--node <key>], or hide wait memory [<size>] with a size such as 4GB or 1.5GB"
         }
         "wait_memory_unread" => {
-            "This machine cannot give what the memory wait needs (its pressure level needs PSI, /proc/pressure/memory, on Linux; an older Hide there answers no available memory, so wait without a size there), so the wait would only run to its deadline; go on with the step"
-        }
-        "wait_memory_not_read" => {
-            "Hide reads this machine's memory every 15 seconds and has not read it yet since Hide or the device started, so the size cannot be checked; ask again in a moment"
+            "Hide has not read this machine's memory yet (its first reading comes within about 15 seconds after Hide or the device starts, so ask again then) or cannot read what the memory wait needs (its pressure level needs PSI, /proc/pressure/memory, on Linux; an older Hide there answers no available memory, so wait without a size there); otherwise go on with the step"
         }
         "wait_memory_above_total" => {
             "This machine has less memory than the size you asked to be available, so the wait could never be met; ask for a smaller size above 0 with at most two decimals, such as hide wait memory 4GB or 1.5GB, or for hide wait memory alone"

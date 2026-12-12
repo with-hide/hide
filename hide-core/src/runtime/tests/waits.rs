@@ -1015,7 +1015,7 @@ fn a_memory_wait_is_met_only_by_a_fresh_normal_reading() {
 
 /// mission-151 (contract 5): a machine whose memory cannot be read refuses a
 /// new memory wait and a plan with a memory wait node, each with its own
-/// code; one not read yet takes both, and a waiting node on memory starts
+/// code, as one not read yet does, and a waiting node on memory starts
 /// waiting only once the nodes it depends on are done.
 #[test]
 fn a_memory_wait_is_refused_where_memory_cannot_be_read() {
@@ -1164,52 +1164,39 @@ fn a_sized_memory_wait_needs_normal_pressure_and_the_size_available() {
     let mut runtime = fixture.runtime.lock().unwrap();
     registered(&mut runtime);
     let start = crate::runtime::unix_milliseconds();
-    // No reading yet: a size cannot be checked, so it is refused, for an
-    // agent and for a plan, while the plain ask is taken.
-    let refused = wait(&mut runtime, "recipient", json!({"memory": "4GB"})).unwrap_err();
-    assert!(refused.contains("wait_memory_not_read"), "{refused}");
-    command(
-        &mut runtime,
-        "sender",
-        json!({"op": "create", "title": "Build"}),
-    )
-    .unwrap();
-    let refused = command(
-        &mut runtime,
-        "sender",
+    // No reading yet is unread: both forms are refused, for an agent and
+    // for a plan, and so is a size against a reading that gives the memory
+    // available but not the machine's.
+    command(&mut runtime, "sender", json!({"op": "create", "title": "Build"})).unwrap();
+    let plan = |size: Value| {
         json!({"op": "plan", "plan": {"nodes": [
-            {"key": "room", "title": "Room", "kind": "wait", "wait": {"memory": "4GB"}},
-        ]}}),
-    )
-    .unwrap_err();
-    assert!(
-        refused.contains("mission_wait_memory_not_read"),
-        "{refused}"
-    );
-    wait(&mut runtime, "recipient", json!({"memory": true})).unwrap();
-    command(
-        &mut runtime,
-        "recipient",
-        json!({"op": "wait_cancel", "id": "wait-1"}),
-    )
-    .unwrap();
-    // A reading that gives the memory available but not the machine's
-    // cannot check the size either.
-    runtime.ingest_memory_pressure(
-        None,
-        crate::memory_pressure::PressureReading {
-            answer: Ok(hide_node_link::memory::PressureAnswer {
-                available_bytes: Some(8 << 30),
-                ..hide_node_link::memory::PressureAnswer::level(
-                    MemoryPressure::Normal,
-                    hide_node_link::memory::PressureSource::System,
-                )
-            }),
-            read_at_unix_ms: start,
-        },
-    );
-    let refused = wait(&mut runtime, "recipient", json!({"memory": "4GB"})).unwrap_err();
-    assert!(refused.contains("wait_memory_unread"), "{refused}");
+            {"key": "room", "title": "Room", "kind": "wait", "wait": {"memory": size}},
+        ]}})
+    };
+    let no_total = |runtime: &mut Runtime| {
+        runtime.ingest_memory_pressure(
+            None,
+            crate::memory_pressure::PressureReading {
+                answer: Ok(hide_node_link::memory::PressureAnswer {
+                    available_bytes: Some(8 << 30),
+                    ..hide_node_link::memory::PressureAnswer::level(
+                        MemoryPressure::Normal,
+                        hide_node_link::memory::PressureSource::System,
+                    )
+                }),
+                read_at_unix_ms: start,
+            },
+        );
+    };
+    for (memory, reading) in [(json!(true), false), (json!("4GB"), false), (json!("4GB"), true)] {
+        if reading {
+            no_total(&mut runtime);
+        }
+        let refused = wait(&mut runtime, "recipient", json!({"memory": memory})).unwrap_err();
+        assert!(refused.contains("wait_memory_unread"), "{memory}: {refused}");
+        let refused = command(&mut runtime, "sender", plan(memory.clone())).unwrap_err();
+        assert!(refused.contains("mission_wait_memory_unread"), "{memory}: {refused}");
+    }
     // A node before sizes answers the level alone.
     memory(&mut runtime, Ok(MemoryPressure::Normal), start);
     let refused = wait(&mut runtime, "recipient", json!({"memory": "4GB"})).unwrap_err();
@@ -1217,6 +1204,7 @@ fn a_sized_memory_wait_needs_normal_pressure_and_the_size_available() {
     memory_sized(&mut runtime, MemoryPressure::Normal, Some(8), start);
     let refused = wait(&mut runtime, "recipient", json!({"memory": "32GB"})).unwrap_err();
     assert!(refused.contains("wait_memory_above_total"), "{refused}");
+    assert!(refused.contains("this machine has 16GB"), "{refused}");
     let refused = command(
         &mut runtime,
         "sender",
@@ -1229,6 +1217,7 @@ fn a_sized_memory_wait_needs_normal_pressure_and_the_size_available() {
         refused.contains("mission_wait_memory_above_total"),
         "{refused}"
     );
+    assert!(refused.contains("room: this machine has 16GB"), "{refused}");
 
     memory_sized(&mut runtime, MemoryPressure::Normal, Some(3), start);
     let (made, _) = wait(&mut runtime, "recipient", json!({"memory": "4GB"})).unwrap();
@@ -1243,7 +1232,7 @@ fn a_sized_memory_wait_needs_normal_pressure_and_the_size_available() {
         start + TICK_MS,
     );
     tick(&mut runtime, start + TICK_MS);
-    assert_eq!(outcome_of(&runtime, "wait-2"), None);
+    assert_eq!(outcome_of(&runtime, "wait-1"), None);
     // The same shape again moves nothing on screen; the size stops coming:
     // announced, still waiting, and the list says it cannot read it.
     assert!(!memory_sized(
@@ -1258,7 +1247,7 @@ fn a_sized_memory_wait_needs_normal_pressure_and_the_size_available() {
         start + 2 * TICK_MS
     ));
     tick(&mut runtime, start + 2 * TICK_MS);
-    assert_eq!(outcome_of(&runtime, "wait-2"), None);
+    assert_eq!(outcome_of(&runtime, "wait-1"), None);
     let (listed, _) = command(&mut runtime, "recipient", json!({"op": "wait_list"})).unwrap();
     assert_eq!(listed["waits"][0]["unread"], "available", "{listed}");
     memory_sized(
@@ -1269,7 +1258,7 @@ fn a_sized_memory_wait_needs_normal_pressure_and_the_size_available() {
     );
     tick(&mut runtime, start + 3 * TICK_MS);
     assert_eq!(
-        outcome_of(&runtime, "wait-2"),
+        outcome_of(&runtime, "wait-1"),
         Some(WaitOutcome::MemoryFree)
     );
     let ledger = runtime.delivery_ledger.as_ref().ok().cloned();
@@ -1278,7 +1267,7 @@ fn a_sized_memory_wait_needs_normal_pressure_and_the_size_available() {
         cells[0]
             .cell
             .line
-            .starts_with("memory is free on this machine, 4GB available (wait-2)"),
+            .starts_with("memory is free on this machine, 4GB available (wait-1)"),
         "{}",
         cells[0].cell.line
     );
