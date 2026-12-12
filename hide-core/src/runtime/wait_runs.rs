@@ -101,13 +101,11 @@ impl From<RunResult> for RunAnswer {
     }
 }
 
-/// A run in flight: its token, when it started, its name on the node, and
-/// when its call has ended at the latest (its timeout and
-/// [`RUN_ANSWER_GRACE_MS`]).
+/// A run in flight: its token, its name on the node, and when its call has
+/// ended at the latest (its timeout and [`RUN_ANSWER_GRACE_MS`]).
 #[derive(Clone, Debug)]
 struct InFlight {
     token: u64,
-    started: u64,
     run: String,
     call_until: u64,
 }
@@ -445,7 +443,6 @@ impl Runtime {
             let run = format!("{subject}#{}.{token}", runs.epoch);
             state.in_flight = Some(InFlight {
                 token,
-                started: now,
                 run: run.clone(),
                 call_until: now
                     .saturating_add(u64::from(state.ask.timeout_secs) * 1000)
