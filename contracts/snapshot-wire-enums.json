@@ -8,6 +8,7 @@
   "mission_node_status": ["planned", "working", "done", "dropped"],
   "mission_blocked": ["upstream_dropped"],
   "mission_attention_reason": ["merged_unproven", "worker_ended", "pr_closed", "unplanned_pr", "conductor_failed", "wake_refused", "close_refused", "human_gate", "not_started", "warning_stood", "wait_stood", "ci_failed", "mission_cancelled", "node_dropped", "wait_expired"],
+  "wait_memory_unread": ["level", "available"],
   "wait_outcome": ["merged", "closed_unmerged", "ci_passed", "ci_failed", "mission_done", "mission_cancelled", "node_done", "node_dropped", "memory_free", "expired"],
   "mission_attention_to": ["conductor", "operator"],
   "mission_hide_action": ["done", "attached", "woke"],

@@ -7,13 +7,13 @@
 
 use crate::env::Env;
 use hide_core::missions::{MissionCommand, next_action};
-use hide_core::waits::WaitInput;
+use hide_core::waits::{GB_FORM, Gb, MemoryAsk, WaitInput};
 use serde_json::json;
 
 /// The guide `hide wait help` prints.
 pub const HELP: &str = include_str!("../assets/wait/help.md");
 
-pub const USAGE: &str = "hide wait help\nhide wait pr <number> [--ci] [--for <2h|3d>]\nhide wait branch <name> [--for <2h|3d>]\nhide wait mission <id> [--node <key>] [--for <2h|3d>]\nhide wait memory [--for <2h|3d>]\nhide wait list\nhide wait cancel <wait-id>";
+pub const USAGE: &str = "hide wait help\nhide wait pr <number> [--ci] [--for <2h|3d>]\nhide wait branch <name> [--for <2h|3d>]\nhide wait mission <id> [--node <key>] [--for <2h|3d>]\nhide wait memory [<size>] [--for <2h|3d>]\nhide wait list\nhide wait cancel <wait-id>";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WaitCli {
@@ -110,13 +110,19 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<WaitCli, 
                 ..WaitInput::default()
             },
         },
-        "memory" if positional.is_empty() => MissionCommand::Wait {
-            wait: WaitInput {
-                memory: true,
-                for_span,
-                ..WaitInput::default()
-            },
-        },
+        "memory" if positional.len() <= 1 => {
+            let available = positional
+                .first()
+                .map(|size| Gb::parse(size).ok_or_else(|| format!("{size} is not {GB_FORM}")))
+                .transpose()?;
+            MissionCommand::Wait {
+                wait: WaitInput {
+                    memory: Some(MemoryAsk { available }),
+                    for_span,
+                    ..WaitInput::default()
+                },
+            }
+        }
         "list" if positional.is_empty() => MissionCommand::WaitList,
         "cancel" => MissionCommand::WaitCancel {
             id: one(&positional)?,
@@ -212,7 +218,12 @@ mod tests {
         let memory = input(&["memory", "--for", "2h"]);
         assert_eq!(
             (memory.memory, memory.for_span.as_deref()),
-            (true, Some("2h"))
+            (Some(MemoryAsk::default()), Some("2h"))
+        );
+        let sized = input(&["memory", "1.5GB"]);
+        assert_eq!(
+            serde_json::to_value(sized.memory).unwrap(),
+            serde_json::json!("1.5GB")
         );
         assert_eq!(
             parsed(&["list"]),
@@ -240,6 +251,11 @@ mod tests {
             &["mission", "mission-1", "mission-2"],
             &["list", "extra"],
             &["memory", "now"],
+            &["memory", "4"],
+            &["memory", "4gb"],
+            &["memory", "0GB"],
+            &["memory", "1.234GB"],
+            &["memory", "4GB", "8GB"],
             &["memory", "--ci"],
             &["memory", "--node", "n"],
             &["cancel"],

@@ -320,7 +320,7 @@ it("draws a waiting step's failed CI checks and a read that could not say, as th
     node("ci", "working", { kind: "wait", delivery: null, agent_runtime: null, worker_agent: null, wait_target: { ci: 12 }, wait_outcome: "ci_failed", wait_checks: ["rust workspace", "web e2e"], attention: { reason: "ci_failed", pr: 12, to: "conductor", since_unix_ms: Date.now() } }),
     node("read", "working", { kind: "wait", delivery: null, agent_runtime: null, worker_agent: null, wait_target: { pr: 13 }, unread: true }),
     // A wait on free memory arrives as its own field, never in `wait_target` (mission-151).
-    node("mem", "working", { kind: "wait", delivery: null, agent_runtime: null, worker_agent: null, wait_memory: true, unread: true }),
+    node("mem", "working", { kind: "wait", delivery: null, agent_runtime: null, worker_agent: null, wait_memory: "4GB", unread: true, wait_unread: "available" }),
   ] });
   const { container, click, unmount } = await connect([page]);
   try {
@@ -332,7 +332,7 @@ it("draws a waiting step's failed CI checks and a read that could not say, as th
     const read = container.querySelector('[data-mission-node="read"]')!;
     expect([read.querySelector("[data-node-wait-state]")?.getAttribute("data-node-wait-state"), read.querySelector("[data-wait-unread]")?.textContent]).toEqual(["unread", "couldn't check · reading again"]);
     const memory = container.querySelector('[data-mission-node="mem"]')!;
-    expect([memory.querySelector("[data-wait-condition]")?.textContent, memory.querySelector("[data-wait-unread]")?.textContent]).toEqual(["if memory is free", "couldn't check · reading again"]);
+    expect([memory.querySelector("[data-wait-condition]")?.textContent, memory.querySelector("[data-wait-unread]")?.textContent]).toEqual(["if memory is free · 4GB available", "can't read available memory"]);
   } finally {
     await unmount();
   }

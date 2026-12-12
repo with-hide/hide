@@ -373,12 +373,16 @@ pub struct PhoneNode {
     /// as a node target and would fail on it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_target: Option<crate::waits::WaitTarget>,
-    /// A waiting step that waits on free memory on the mission's machine
-    /// (`WaitTarget::Memory`, mission-151); absent otherwise and from a core
-    /// before it. An older bundle ignores it and draws the step as a wait
-    /// with no line.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub wait_memory: bool,
+    /// What a waiting step on free memory of the mission's machine asks
+    /// (`WaitTarget::Memory`, mission-151), `true` or its size, `"4GB"`;
+    /// absent otherwise and from a core before it. An older bundle ignores
+    /// it and draws the step as a wait with no line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_memory: Option<crate::waits::MemoryAsk>,
+    /// The value such a step's machine cannot give now (`unread` is set
+    /// with it); absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_unread: Option<crate::waits::MemoryValue>,
     /// When its wait passes its deadline (`NodeView::wait_until_unix_ms`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_until_unix_ms: Option<u64>,
@@ -736,6 +740,8 @@ struct NodeIn {
     wait: Option<PhoneWait>,
     #[serde(default)]
     wait_target: Option<crate::waits::WaitTarget>,
+    #[serde(default)]
+    wait_unread: Option<crate::waits::MemoryValue>,
     #[serde(default)]
     wait_until_unix_ms: Option<u64>,
     #[serde(default)]
@@ -1361,10 +1367,14 @@ fn phone_mission(
                     why: cut(&wait.why),
                     ..wait
                 }),
-                wait_memory: source.wait_target == Some(crate::waits::WaitTarget::Memory),
+                wait_memory: match &source.wait_target {
+                    Some(crate::waits::WaitTarget::Memory(ask)) => Some(*ask),
+                    _ => None,
+                },
+                wait_unread: source.wait_unread,
                 wait_target: source
                     .wait_target
-                    .filter(|target| *target != crate::waits::WaitTarget::Memory),
+                    .filter(|target| !matches!(target, crate::waits::WaitTarget::Memory(_))),
                 wait_until_unix_ms: source.wait_until_unix_ms,
                 wait_progress: source
                     .wait_progress
@@ -1687,7 +1697,7 @@ mod tests {
                 vec![
                     node(
                         "mem",
-                        json!({"kind": "wait", "wait_target": {"memory": true}, "unread": true}),
+                        json!({"kind": "wait", "wait_target": {"memory": "4GB"}, "unread": true, "wait_unread": "available"}),
                     ),
                     node("pr", json!({"kind": "wait", "wait_target": {"pr": 13}})),
                 ],
@@ -1696,8 +1706,9 @@ mod tests {
         );
         let sent = serde_json::to_value(projected(&rest)).unwrap();
         let memory = &sent["items"][0]["nodes"][0];
-        assert_eq!(memory["wait_memory"], true, "{memory}");
+        assert_eq!(memory["wait_memory"], json!("4GB"), "{memory}");
         assert_eq!(memory["unread"], true, "{memory}");
+        assert_eq!(memory["wait_unread"], "available", "{memory}");
         assert!(memory.get("wait_target").is_none(), "{memory}");
         let pr = &sent["items"][0]["nodes"][1];
         assert_eq!(pr["wait_target"], json!({"pr": 13}));

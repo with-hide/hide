@@ -16,6 +16,7 @@ use hide_node_link::protocol::Call;
 
 use crate::agent_sleep::DECISION_INTERVAL_MS;
 use crate::node_access::{NodeLink, call_as};
+use crate::waits::{MemoryAsk, MemoryValue};
 
 /// Read four times for each decision, so the minute acts on a level at most
 /// this old: once pressure ends, the next decision sees it. The read is one
@@ -53,28 +54,68 @@ impl PressureReading {
         }
     }
 
-    /// Whether a wait on free memory is met by it: a fresh answer of normal.
-    /// A warning, a critical, a failed or a stale reading keeps it waiting.
-    pub(crate) fn free(&self, now_unix_ms: u64) -> bool {
-        self.fresh(now_unix_ms)
-            && matches!(
-                self.answer,
-                Ok(PressureAnswer {
-                    level: MemoryPressure::Normal,
-                    ..
-                })
-            )
+    /// What it says of a wait on free memory asking `ask` at `now`: met when
+    /// it is fresh, its level normal and, with a size, that much memory
+    /// available; unread when it lacks a value the ask needs (a failed read
+    /// lacks the level); otherwise, a stale reading included, still waiting.
+    pub(crate) fn judge(&self, ask: MemoryAsk, now_unix_ms: u64) -> Judged {
+        let answer = match self.answer_for(ask) {
+            Ok(answer) => answer,
+            Err(value) => return Judged::Unread(value),
+        };
+        let available = match (ask.available, answer.available_bytes) {
+            (Some(size), Some(bytes)) => bytes >= size.bytes(),
+            _ => true,
+        };
+        if self.fresh(now_unix_ms) && answer.level == MemoryPressure::Normal && available {
+            Judged::Met
+        } else {
+            Judged::Waiting
+        }
     }
 
-    /// Whether the machine could not be read: its last read failed, such as
-    /// a Linux without PSI or a node too old to know the call.
-    pub(crate) fn unread(&self) -> bool {
-        self.answer.is_err()
+    /// The value `ask` needs that this reading cannot give, whatever its
+    /// age: the level when the read failed (a Linux without PSI, a node too
+    /// old to know the call), else the memory available a node before it
+    /// did not answer.
+    pub(crate) fn unread_for(&self, ask: MemoryAsk) -> Option<MemoryValue> {
+        self.answer_for(ask).err()
+    }
+
+    /// What it can give a memory wait: whether its read failed, and whether
+    /// it holds the memory available. A new reading of another shape moves
+    /// what a memory wait shows as unread.
+    pub(crate) fn shape(&self) -> (bool, bool) {
+        match &self.answer {
+            Err(_) => (true, false),
+            Ok(answer) => (false, answer.available_bytes.is_some()),
+        }
+    }
+
+    /// The machine's memory in bytes, when its answer gave it.
+    pub(crate) fn total_bytes(&self) -> Option<u64> {
+        self.answer.as_ref().ok()?.total_bytes
+    }
+
+    fn answer_for(&self, ask: MemoryAsk) -> Result<&PressureAnswer, MemoryValue> {
+        let answer = self.answer.as_ref().map_err(|_| MemoryValue::Level)?;
+        if ask.available.is_some() && answer.available_bytes.is_none() {
+            return Err(MemoryValue::Available);
+        }
+        Ok(answer)
     }
 
     fn fresh(&self, now_unix_ms: u64) -> bool {
         now_unix_ms.saturating_sub(self.read_at_unix_ms) <= FRESH_FOR_MS
     }
+}
+
+/// What a reading says of one wait on free memory.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Judged {
+    Met,
+    Waiting,
+    Unread(MemoryValue),
 }
 
 /// Reads one machine's pressure on a worker, every [`READ_INTERVAL`].
@@ -119,10 +160,7 @@ mod tests {
 
     fn reading(level: Result<MemoryPressure, String>) -> PressureReading {
         PressureReading {
-            answer: level.map(|level| PressureAnswer {
-                level,
-                source: PressureSource::System,
-            }),
+            answer: level.map(|level| PressureAnswer::level(level, PressureSource::System)),
             read_at_unix_ms: 1_000_000,
         }
     }
@@ -150,17 +188,63 @@ mod tests {
         assert_eq!(level(&reading(Ok(MemoryPressure::Critical)), stale), None);
     }
 
-    /// Only a fresh normal answer is free; warning, critical, an error and a
-    /// stale normal answer are not, and only an error is unread.
+    /// The plain ask is met only by a fresh normal answer; warning,
+    /// critical, an error and a stale normal answer do not meet it, and
+    /// only an error is unread.
     #[test]
-    fn only_a_fresh_normal_answer_is_free() {
+    fn the_plain_ask_is_met_only_by_a_fresh_normal_answer() {
+        let plain = MemoryAsk::default();
         let now = 1_000_000 + DECISION_INTERVAL_MS;
-        assert!(reading(Ok(MemoryPressure::Normal)).free(now));
-        assert!(!reading(Ok(MemoryPressure::Normal)).free(now + 1));
-        assert!(!reading(Ok(MemoryPressure::Warning)).free(now));
-        assert!(!reading(Ok(MemoryPressure::Critical)).free(now));
-        assert!(!reading(Err("no psi".into())).free(now));
-        assert!(reading(Err("no psi".into())).unread());
-        assert!(!reading(Ok(MemoryPressure::Warning)).unread());
+        let judge = |level, at| reading(level).judge(plain, at);
+        assert_eq!(judge(Ok(MemoryPressure::Normal), now), Judged::Met);
+        assert_eq!(judge(Ok(MemoryPressure::Normal), now + 1), Judged::Waiting);
+        assert_eq!(judge(Ok(MemoryPressure::Warning), now), Judged::Waiting);
+        assert_eq!(judge(Ok(MemoryPressure::Critical), now), Judged::Waiting);
+        assert_eq!(
+            judge(Err("no psi".into()), now),
+            Judged::Unread(MemoryValue::Level)
+        );
+    }
+
+    /// A sized ask needs normal pressure and the size available, in GB of
+    /// 2^30 bytes; a node that answers no size is unread for it, and a
+    /// failed read is unread for every ask.
+    #[test]
+    fn a_sized_ask_needs_normal_pressure_and_the_size_available() {
+        let sized = MemoryAsk {
+            available: crate::waits::Gb::parse("4GB"),
+        };
+        let now = 1_000_000;
+        let with = |level, available: Option<u64>| PressureReading {
+            answer: Ok(PressureAnswer {
+                available_bytes: available,
+                ..PressureAnswer::level(level, PressureSource::System)
+            }),
+            read_at_unix_ms: now,
+        };
+        assert_eq!(
+            with(MemoryPressure::Normal, Some(4 << 30)).judge(sized, now),
+            Judged::Met
+        );
+        assert_eq!(
+            with(MemoryPressure::Normal, Some((4 << 30) - 1)).judge(sized, now),
+            Judged::Waiting
+        );
+        assert_eq!(
+            with(MemoryPressure::Warning, Some(8 << 30)).judge(sized, now),
+            Judged::Waiting
+        );
+        assert_eq!(
+            with(MemoryPressure::Normal, None).judge(sized, now),
+            Judged::Unread(MemoryValue::Available)
+        );
+        assert_eq!(
+            with(MemoryPressure::Normal, None).unread_for(MemoryAsk::default()),
+            None
+        );
+        assert_eq!(
+            reading(Err("no psi".into())).unread_for(sized),
+            Some(MemoryValue::Level)
+        );
     }
 }

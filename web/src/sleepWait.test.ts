@@ -18,8 +18,12 @@ it("names what a sleeping agent waits on as its code host writes a pull request,
 
 it("names a wait on free memory, and says when its machine's memory cannot be read (mission-151)", () => {
   expect(sleepWaitWords({ target: { memory: true }, until_unix_ms: now + 3 * 24 * hour }, now, t())).toBe("메모리 여유 기다림");
-  expect(sleepWaitWords({ target: { memory: true }, until_unix_ms: now + 2 * hour, unread: true }, now, t())).toBe("메모리 여유 기다림 · 확인 못 함 · 다시 읽는 중 · 2시간 남음");
+  expect(sleepWaitWords({ target: { memory: true }, until_unix_ms: now + 2 * hour, unread: "level" }, now, t())).toBe("메모리 여유 기다림 · 메모리 압박을 읽을 수 없음 · 2시간 남음");
   expect(sleepWaitWords({ target: { memory: true }, until_unix_ms: now + 3 * 24 * hour }, now, initializeInterfaceI18n("en").t)).toBe("waiting for free memory");
+  // A size is named as written, in the row's language.
+  expect(sleepWaitWords({ target: { memory: "4GB" }, until_unix_ms: now + 3 * 24 * hour }, now, t())).toBe("메모리 여유 · 4GB 이상 기다림");
+  expect(sleepWaitWords({ target: { memory: "1.5GB" }, until_unix_ms: now + 3 * 24 * hour, unread: "available" }, now, initializeInterfaceI18n("en").t)).toBe("waiting for free memory · 1.5GB available · can't read available memory");
+  expect(sleepWaitWords({ target: { memory: "4GB" }, until_unix_ms: now + 3 * 24 * hour }, now, initializeInterfaceI18n("ja").t)).toBe("メモリの余裕 · 4GB 以上待ち");
   // A target a later core adds draws no line rather than failing the row.
   expect(sleepWaitWords({ target: { later: 1 } as unknown as SleepWait["target"], until_unix_ms: now + hour }, now, t())).toBeNull();
 });

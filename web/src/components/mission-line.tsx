@@ -19,7 +19,7 @@ import type { ReactNode } from "react";
 import { ChevronRightIcon, CircleCheckIcon, CircleHelpIcon, CircleXIcon, ClockIcon, FileTextIcon, GitBranchIcon, GitPullRequestDraftIcon, GitPullRequestIcon, HourglassIcon, ListChecksIcon, MemoryStickIcon, RocketIcon, SearchIcon, ShieldCheckIcon, UserRoundIcon, WaypointsIcon, WorkflowIcon, type LucideIcon } from "lucide-react";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
-import { linePrLabel, lineToLabel, lineToWords, resultLineWords, waitConditionWords, waitFailureWords, waitTurnWords, type BranchLine, type LineMark, type ResultLine, type ResultTone, type WaitCard, type WaitState } from "../missionLine";
+import { linePrLabel, lineToLabel, lineToWords, resultLineWords, waitConditionWords, waitFailureWords, waitTurnWords, waitUnreadWords, type BranchLine, type LineMark, type ResultLine, type ResultTone, type WaitCard, type WaitState } from "../missionLine";
 import { PR_LOOK } from "../prMark";
 import { ProgressCells } from "./mission-tone";
 import type { MissionNodePreset, PrState } from "../snapshot";
@@ -238,7 +238,7 @@ export function WaitCardLines({ card }: { card: WaitCard }) {
               <span className="shrink-0 tabular-nums" data-wait-progress="true">{t("mission.wait.progress", { done: String(progress.done), total: String(progress.total) })}</span>
             </>
           ) : null}
-          {card.state === "unread" ? <span className="min-w-0 truncate text-mission-hold" data-wait-unread="true">{t("mission.wait.unread")}</span> : null}
+          {card.state === "unread" ? <span className="min-w-0 truncate text-mission-hold" data-wait-unread={card.unreadValue ?? "true"}>{waitUnreadWords(card.unreadValue, t)}</span> : null}
           {card.state === "met" ? <span className="text-mission-done" data-wait-met="true">{t("mission.wait.met")}</span> : null}
           {card.failure ? <span className="min-w-0 truncate text-mission-failed" data-wait-failed={card.failure.reason}>{waitFailureWords(card.failure, t)}</span> : null}
           {open && card.left != null ? (

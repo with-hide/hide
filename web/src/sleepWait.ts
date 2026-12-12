@@ -6,6 +6,7 @@
 // session row and their tests read one value.
 
 import type { TFunction } from "i18next";
+import { waitUnreadWords } from "./missionLine";
 import type { SleepWait } from "./snapshot";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -20,12 +21,12 @@ export function sleepWaitWords(wait: SleepWait, now: number, t: TFunction<"trans
     : "pr" in target ? t("agents.sleep.wait.pr", { pr: pr(target.pr) })
       : "branch" in target ? t("agents.sleep.wait.branch", { branch: target.branch })
         : "mission" in target ? t("agents.sleep.wait.mission", { mission: target.mission })
-          : "memory" in target ? t("agents.sleep.wait.memory")
+          : "memory" in target ? (target.memory === true ? t("agents.sleep.wait.memory") : t("agents.sleep.wait.memorySize", { size: target.memory }))
             : "node" in target ? t("agents.sleep.wait.node", { mission: target.node.mission, node: target.node.node })
               : null;
   if (what === null) return null;
   const parts = [what];
-  if (wait.unread) parts.push(t("mission.wait.unread"));
+  if (wait.unread) parts.push(waitUnreadWords(wait.unread, t));
   const left = wait.until_unix_ms - now;
   if (left > 0 && left < DAY_MS) parts.push(t("mission.wait.left", { hours: String(Math.max(1, Math.ceil(left / HOUR_MS))) }));
   return parts.join(" · ");

@@ -1959,7 +1959,10 @@ mod tests {
             task_view: TaskView::Project,
             ..UiStateSnapshot::default()
         };
-        for target in [WaitTarget::Pr(12), WaitTarget::Memory] {
+        for target in [
+            WaitTarget::Pr(12),
+            WaitTarget::Memory(crate::waits::MemoryAsk::default()),
+        ] {
             let id = state.waits.allocate();
             state.waits.waits.push(AgentWait {
                 id,

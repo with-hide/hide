@@ -326,14 +326,15 @@ impl Runtime {
     /// Nothing on screen changes and no idle clock moves; a failed read is
     /// logged when it first fails, or fails anew. An answer that lands after
     /// its device was removed is dropped, as its stored one went with it
-    /// (`forget_device_sleep`).
+    /// (`forget_device_sleep`). Whether what a wait on free memory shows as
+    /// unread moved, which the caller announces (mission-151).
     pub(crate) fn ingest_memory_pressure(
         &mut self,
         device: Option<&str>,
         reading: crate::memory_pressure::PressureReading,
-    ) {
+    ) -> bool {
         if device.is_some_and(|device| !self.device_registration_exists(device)) {
-            return;
+            return false;
         }
         let machine = device.unwrap_or(self.node.as_str()).to_owned();
         if let Err(error) = &reading.answer
@@ -349,7 +350,16 @@ impl Runtime {
                 "message": error,
             }));
         }
-        self.memory_pressure.insert(machine, reading);
+        let shape = reading.shape();
+        let before = self
+            .memory_pressure
+            .insert(machine, reading)
+            .map(|before| before.shape());
+        let moved = before != Some(shape) && self.has_memory_waits();
+        if moved {
+            self.wait_rows_moved();
+        }
+        moved
     }
 
     /// Reconciles the records with a fresh local session before it is

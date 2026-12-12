@@ -335,6 +335,10 @@ pub struct NodeView {
     /// · build 외 1`; absent for any other outcome.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub wait_checks: Vec<String>,
+    /// The value a wait on free memory names that its machine cannot give
+    /// now (`unread` is set with it); absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_unread: Option<crate::waits::MemoryValue>,
     /// Where an outside node's work goes, the end of its branch line (PRD
     /// mission-destination D-14, D-52); shown only, its done stays the merge or
     /// landing it waits on (D-07). Absent for a node that is not outside.
@@ -1123,6 +1127,10 @@ struct ViewsMadeFrom {
     /// for, whose keeping a disconnect or a level moves without the book
     /// (B16).
     tools: Vec<Option<crate::model::ConnectionStarter>>,
+    /// Per mission in book order: what its waiting nodes on free memory
+    /// cannot read now, which a new reading moves without the book
+    /// (`memory_unread_of_missions`, mission-151).
+    memory_unread: Vec<Vec<Option<crate::waits::MemoryValue>>>,
     /// The start whose run holds the start line, which counts under its
     /// mission's cap as admission counts it (`coordination::running`); the
     /// line announces when it moves (`executor::StartLine`).
@@ -3770,6 +3778,7 @@ impl Runtime {
                 Some("wait_mission_unknown") => "mission_wait_unknown",
                 Some("wait_self") => "mission_wait_self",
                 Some("wait_memory_unread") => "mission_wait_memory_unread",
+                Some("wait_memory_above_total") => "mission_wait_memory_above_total",
                 Some(_) => "mission_wait_unsupported",
             };
             return Err(crate::coordination::refusal(code, &node.key));
@@ -5781,6 +5790,16 @@ impl Runtime {
                 let criteria_met =
                     count(|state| matches!(state, CriterionState::Pass | CriterionState::Skipped));
                 let criteria_skipped = count(|state| state == CriterionState::Skipped);
+                // A wait on free memory whose machine cannot give a value it
+                // names waits on, and says which (mission-151).
+                let wait_unread = match &node.plan.wait_target {
+                    Some(crate::waits::WaitTarget::Memory(ask))
+                        if super::mission_outside::judged(node) =>
+                    {
+                        self.memory_unread_on(&mission.device_id, *ask)
+                    }
+                    _ => None,
+                };
                 let mut view = NodeView {
                     key: node.key.clone(),
                     title: node.title().to_owned(),
@@ -5888,14 +5907,11 @@ impl Runtime {
                             }),
                             crate::waits::WaitTarget::Mission(_)
                             | crate::waits::WaitTarget::Node { .. }
-                            | crate::waits::WaitTarget::Memory => None,
+                            | crate::waits::WaitTarget::Memory(_) => None,
                         }),
-                    // A wait on free memory whose machine cannot be read
-                    // waits on, and says so (mission-151).
                     unread: self.missions.outside.unread(&mission.id, &node.key)
-                        || (node.plan.wait_target == Some(crate::waits::WaitTarget::Memory)
-                            && super::mission_outside::judged(node)
-                            && self.machine_memory_unread(&mission.device_id)),
+                        || wait_unread.is_some(),
+                    wait_unread,
                     reopened: node.reopened,
                     started_at_unix_ms: node.started_at_unix_ms,
                     finished_at_unix_ms: node.finished_at_unix_ms,
@@ -6279,6 +6295,7 @@ impl Runtime {
             .map(|mission| self.mission_tool(mission))
             .collect();
         let running = crate::coordination::running();
+        let memory_unread = self.memory_unread_of_missions();
         let before = &self.missions.views;
         let same_ledger = match (&before.ledger, &ledger) {
             (Some(weak), Some(ledger)) => std::ptr::eq(weak.as_ptr(), Arc::as_ptr(ledger)),
@@ -6298,6 +6315,7 @@ impl Runtime {
             && same_ledger
             && before.present == present
             && before.unreadable == unreadable
+            && before.memory_unread == memory_unread
             && before.rows_and_holds == rows_and_holds
             && before.views_generation == views_generation
             && now < before.until
@@ -6402,6 +6420,7 @@ impl Runtime {
             views_generation,
             defaults,
             tools,
+            memory_unread,
             made: true,
             announced: false,
         };

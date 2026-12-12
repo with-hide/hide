@@ -11299,6 +11299,7 @@
                 "wait_mission_unknown",
                 "wait_project_unknown",
                 "wait_memory_unread",
+                "wait_memory_above_total",
                 "wait_agent_unregistered"
             ],
             "repeats_at_most": null,
@@ -11337,6 +11338,7 @@
                 "wait_mission_unknown",
                 "wait_project_unknown",
                 "wait_memory_unread",
+                "wait_memory_above_total",
                 "wait_agent_unregistered"
             ],
             "repeats_at_most": null,
@@ -11383,6 +11385,7 @@
                 "wait_mission_unknown",
                 "wait_project_unknown",
                 "wait_memory_unread",
+                "wait_memory_above_total",
                 "wait_agent_unregistered"
             ],
             "repeats_at_most": null,
@@ -11392,7 +11395,15 @@
             "answers": [
                 "wait"
             ],
-            "arguments": [],
+            "arguments": [
+                {
+                    "name": "size",
+                    "required": false,
+                    "value": {
+                        "type": "size"
+                    }
+                }
+            ],
             "command": "wait memory",
             "options": [
                 {
@@ -11414,6 +11425,7 @@
                 "wait_mission_unknown",
                 "wait_project_unknown",
                 "wait_memory_unread",
+                "wait_memory_above_total",
                 "wait_agent_unregistered"
             ],
             "repeats_at_most": null,
@@ -13540,7 +13552,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:76e83a8e98a8e1609fb3c001e43d67cb93def43afb14c6bb4a41b8f99cecafa1",
+    "digest": "sha256:aeb9266a1092295f76be35ce1dca89472a98b9807f58c0687291da1b02d5feeb",
     "envelopes": {
         "access": {
             "answer": "value",
@@ -13847,6 +13859,7 @@
         "ratio": "two decimal integers as <passed>/<total>, such as 6/6",
         "ref": "an element of a browser page as a snapshot names it: @N, or @<tag>:N in a cross-origin frame",
         "session": "non-empty, at most 4096 bytes, no control characters, does not start with -",
+        "size": "a size in GB of 2^30 bytes, above 0 with at most two decimals, then GB, such as 4GB or 1.5GB",
         "span": "whole minutes or hours, such as 30m or 2h",
         "text": "non-empty, no control characters, does not start with --",
         "thread": "a Hide Bot thread: its number above 0, bare or as #12",

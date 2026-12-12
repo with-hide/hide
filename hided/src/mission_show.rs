@@ -442,7 +442,11 @@ fn waits_on(node: &Value) -> Result<Option<String>, String> {
         WaitingOn::Ci => "waits on CI".to_owned(),
         WaitingOn::Merge => "waits on the merge".to_owned(),
         WaitingOn::Target { target } if node["unread"] == true => {
-            format!("waits on {} · not readable", target.words())
+            let what = serde_json::from_value::<hide_core::waits::MemoryValue>(
+                node["wait_unread"].clone(),
+            )
+            .map_or("its target", |value| value.words());
+            format!("waits on {} · cannot read {what}", target.words())
         }
         WaitingOn::Target { target } => format!("waits on {}", target.words()),
         WaitingOn::Conductor => "waits on the Conductor".to_owned(),

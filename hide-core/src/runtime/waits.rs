@@ -73,10 +73,10 @@ pub(super) fn settle_wait_deadlines(book: &mut crate::missions::MissionBook, now
 }
 
 /// What `hide wait list` and an answer say of one wait, with how it ended
-/// when it already did (a mission closed before the wait was made).
-/// A memory target whose machine cannot be read says so beside it
+/// when it already did (a mission closed before the wait was made). A
+/// memory target whose machine cannot give a value it names says which
 /// (`unread`), and its words with it.
-fn wait_json(wait: &AgentWait, unread: bool) -> Value {
+fn wait_json(wait: &AgentWait, unread: Option<crate::waits::MemoryValue>) -> Value {
     let mut answer = json!({
         "id": wait.id,
         "target": wait.target,
@@ -86,11 +86,15 @@ fn wait_json(wait: &AgentWait, unread: bool) -> Value {
     if let Some(fields) = answer.as_object_mut() {
         if let Some(ended) = &wait.ended {
             fields.insert("ended".into(), json!(ended.outcome.key()));
-        } else if unread {
-            fields.insert("unread".into(), json!(true));
+        } else if let Some(value) = unread {
+            fields.insert("unread".into(), json!(value.key()));
             fields.insert(
                 "words".into(),
-                json!(format!("{} (memory not readable)", wait.target.words())),
+                json!(format!(
+                    "{} (cannot read {})",
+                    wait.target.words(),
+                    value.words()
+                )),
             );
         }
     }
@@ -420,32 +424,39 @@ impl Runtime {
         true
     }
 
-    /// Whether `wait` is on free memory of a machine whose last pressure
-    /// read failed (mission-151): it still waits, and where it is named it
-    /// says the memory cannot be read.
-    fn memory_unread(&self, wait: &AgentWait) -> bool {
-        wait.open() && wait.target == WaitTarget::Memory && self.machine_memory_unread(&wait.device)
+    /// The value an open wait on free memory names that its machine cannot
+    /// give now (mission-151): it still waits, and where it is named it says
+    /// which.
+    fn memory_unread(&self, wait: &AgentWait) -> Option<crate::waits::MemoryValue> {
+        match &wait.target {
+            WaitTarget::Memory(ask) if wait.open() => self.memory_unread_on(&wait.device, *ask),
+            _ => None,
+        }
     }
 
-    /// Whether machine `device`'s last memory pressure read failed.
-    pub(super) fn machine_memory_unread(&self, device: &str) -> bool {
-        self.memory_pressure
-            .get(device)
-            .is_some_and(crate::memory_pressure::PressureReading::unread)
+    /// The value `ask` needs that machine `device`'s last reading cannot
+    /// give; none while it has no reading yet.
+    pub(super) fn memory_unread_on(
+        &self,
+        device: &str,
+        ask: crate::waits::MemoryAsk,
+    ) -> Option<crate::waits::MemoryValue> {
+        self.memory_pressure.get(device)?.unread_for(ask)
     }
 
-    /// Lets go of the waits on free memory (mission-151): on each machine
-    /// whose last pressure reading is free now (`PressureReading::free`),
-    /// its oldest waiter, agents' waits and waiting nodes in one line by
-    /// when each started, and only when none was let go there in the last
-    /// minute (operator decision D1), so the heavy steps they hold back do
-    /// not start together and press the memory again. A waiting node on
+    /// Lets go of the waits on free memory (mission-151): on each machine,
+    /// the oldest waiter whose own ask its last reading meets now
+    /// (`PressureReading::judge`), agents' waits and waiting nodes in one
+    /// line by when each started, and only when none was let go there in the
+    /// last minute (operator decision D1), so the heavy steps they hold back
+    /// do not start together and press the memory again; a waiter whose
+    /// limit is not met holds no younger one whose limit is. A waiting node on
     /// memory starts waiting once its own dependencies are met, since free
     /// memory now says nothing of the moment the nodes after it start. It
     /// changes the book in place and saves nothing; whether the book moved.
     fn release_memory_waits(&mut self, now: u64) -> bool {
-        let mut line: std::collections::BTreeMap<String, Vec<(u64, MemoryWaiter)>> =
-            std::collections::BTreeMap::new();
+        type Line = Vec<(u64, MemoryWaiter, crate::waits::MemoryAsk)>;
+        let mut line: std::collections::BTreeMap<String, Line> = std::collections::BTreeMap::new();
         let mut starts = Vec::new();
         for mission in &self.missions.book.missions {
             if !mission.status.open() {
@@ -453,9 +464,10 @@ impl Runtime {
             }
             let mut lines = None;
             for (at, node) in mission.nodes().enumerate() {
-                if node.plan.wait_target != Some(WaitTarget::Memory)
-                    || !super::mission_outside::judged(node)
-                {
+                let Some(WaitTarget::Memory(ask)) = node.plan.wait_target else {
+                    continue;
+                };
+                if !super::mission_outside::judged(node) {
                     continue;
                 }
                 if node.status == crate::missions::NodeStatus::Planned {
@@ -476,14 +488,16 @@ impl Runtime {
                         mission: mission.id.clone(),
                         at,
                     },
+                    ask,
                 ));
             }
         }
         for wait in self.snapshot.ui_state.waits.open() {
-            if wait.target == WaitTarget::Memory {
+            if let WaitTarget::Memory(ask) = wait.target {
                 line.entry(wait.device.clone()).or_default().push((
                     wait.created_at_unix_ms,
                     MemoryWaiter::Agent(wait.id.clone()),
+                    ask,
                 ));
             }
         }
@@ -492,19 +506,25 @@ impl Runtime {
             book_moved |= self.settle_memory_node(&id, at, None, now);
         }
         for (machine, waiters) in line {
-            let free = self
-                .memory_pressure
-                .get(&machine)
-                .is_some_and(|reading| reading.free(now));
+            let Some(reading) = self.memory_pressure.get(&machine) else {
+                continue;
+            };
             let rested = self
                 .missions
                 .memory_released
                 .get(&machine)
                 .is_none_or(|at| now.saturating_sub(*at) >= MEMORY_RELEASE_EVERY_MS);
-            if !free || !rested {
+            if !rested {
                 continue;
             }
-            let Some((_, first)) = waiters.into_iter().min() else {
+            let Some((_, first)) = waiters
+                .into_iter()
+                .filter(|(_, _, ask)| {
+                    reading.judge(*ask, now) == crate::memory_pressure::Judged::Met
+                })
+                .map(|(started, waiter, _)| (started, waiter))
+                .min()
+            else {
                 continue;
             };
             crate::diagnostic!(json!({
@@ -549,8 +569,50 @@ impl Runtime {
         changed
     }
 
+    /// Whether any wait on free memory is open: an agent's, or a waiting
+    /// node of an open mission.
+    pub(super) fn has_memory_waits(&self) -> bool {
+        self.snapshot
+            .ui_state
+            .waits
+            .open()
+            .any(|wait| matches!(wait.target, WaitTarget::Memory(_)))
+            || self.missions.book.missions.iter().any(|mission| {
+                mission.status.open()
+                    && mission
+                        .nodes()
+                        .any(|node| matches!(node.plan.wait_target, Some(WaitTarget::Memory(_))))
+            })
+    }
+
+    /// What each open mission's waiting nodes on free memory cannot read
+    /// now, per mission in book order, which a new reading moves without the
+    /// book: an input of the missions' views (`refresh_missions`).
+    pub(super) fn memory_unread_of_missions(&self) -> Vec<Vec<Option<crate::waits::MemoryValue>>> {
+        self.missions
+            .book
+            .missions
+            .iter()
+            .map(|mission| {
+                if !mission.status.open() {
+                    return Vec::new();
+                }
+                mission
+                    .nodes()
+                    .filter(|node| super::mission_outside::judged(*node))
+                    .filter_map(|node| match &node.plan.wait_target {
+                        Some(WaitTarget::Memory(ask)) => {
+                            Some(self.memory_unread_on(&mission.device_id, *ask))
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     /// Draws the sleeping rows again: a wait their line reads moved.
-    fn wait_rows_moved(&mut self) {
+    pub(super) fn wait_rows_moved(&mut self) {
         self.refresh_agent_sleep_rows();
         self.refresh_dormant_rows();
     }
@@ -681,7 +743,8 @@ impl Runtime {
     /// book does not hold (another machine's included, D-10), the caller's
     /// own mission or one that waits on it (D-22), a pull request or CI
     /// the project's code host cannot read by number (D-14), or free memory
-    /// on a machine whose memory cannot be read (mission-151). `extra` are
+    /// on a machine that cannot give a value it names or has less memory
+    /// than it asks free (mission-151). `extra` are
     /// waits the same change adds, `(waiting mission, target mission)`.
     pub(super) fn wait_refusal(
         &self,
@@ -691,15 +754,21 @@ impl Runtime {
         project: Option<&str>,
         extra: &[(String, String)],
     ) -> Option<&'static str> {
-        if *target == WaitTarget::Memory {
-            // A machine whose memory cannot be read (a Linux without PSI, a
-            // node too old to answer) would hold the wait to its deadline
-            // for nothing; one not read yet is waited on.
-            return self
-                .memory_pressure
-                .get(device)
-                .is_some_and(crate::memory_pressure::PressureReading::unread)
-                .then_some("wait_memory_unread");
+        if let WaitTarget::Memory(ask) = target {
+            // A machine that cannot give a value the ask needs (a Linux
+            // without PSI, a node too old to answer the memory available)
+            // would hold the wait to its deadline for nothing, and so would a
+            // size above the machine's memory; one not read yet is waited on.
+            let reading = self.memory_pressure.get(device)?;
+            if reading.unread_for(*ask).is_some() {
+                return Some("wait_memory_unread");
+            }
+            let total = reading.total_bytes();
+            return ask
+                .available
+                .zip(total)
+                .is_some_and(|(size, total)| size.bytes() > total)
+                .then_some("wait_memory_above_total");
         }
         if let Some(id) = target.mission() {
             let book = &self.missions.book;
@@ -883,7 +952,7 @@ impl Runtime {
             branch_ahead: None,
             ended: None,
         };
-        let answer = wait_json(&wait, false);
+        let answer = wait_json(&wait, None);
         store.waits.push(wait);
         crate::diagnostic!(json!({
             "component": "waits", "kind": "wait.started", "wait": id, "agent_id": agent,
@@ -900,7 +969,7 @@ impl Runtime {
             if let Some(outcome) = crate::waits::judge_book(&self.missions.book, &target) {
                 self.end_agent_wait(&id, outcome, now);
             }
-        } else if target == WaitTarget::Memory {
+        } else if matches!(target, WaitTarget::Memory(_)) {
             // Met at once when the memory is free and no waiter there was
             // let go in the last minute; the pass may let go an older
             // waiting node instead, which the book keeps.

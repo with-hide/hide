@@ -565,10 +565,7 @@ fn pressure(runtime: &mut Runtime, level: MemoryPressure, now: u64) {
     runtime.ingest_memory_pressure(
         None,
         PressureReading {
-            answer: Ok(PressureAnswer {
-                level,
-                source: PressureSource::System,
-            }),
+            answer: Ok(PressureAnswer::level(level, PressureSource::System)),
             read_at_unix_ms: now,
         },
     );

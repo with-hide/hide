@@ -45,6 +45,7 @@ const WAIT_REFUSALS: &[&str] = &[
     "wait_mission_unknown",
     "wait_project_unknown",
     "wait_memory_unread",
+    "wait_memory_above_total",
     "wait_agent_unregistered",
 ];
 
@@ -126,6 +127,9 @@ pub enum Input {
     /// A finite number, which may be negative or written with an exponent
     /// (`-1.5`, `1e3`).
     Number,
+    /// A size in GB of 2^30 bytes: above 0 with at most two decimals, then
+    /// `GB` (`4GB`, `1.5GB`), as a wait on free memory names it.
+    Size,
     /// An issue's number above 0, bare or as `#7`.
     Issue,
     /// A decimal integer from 0 to 2^32 - 1.
@@ -175,6 +179,7 @@ impl Input {
             Ref => "ref",
             Point => "point",
             Number => "number",
+            Size => "size",
             Issue => "issue",
             Unsigned32 => "unsigned32",
             Any => "any",
@@ -459,8 +464,8 @@ const fn spec(
 
 use Input::{
     Address, Any, Approval, Body, Card, ChangeRequest, Commit, Deadline, Either, Filled, Issue,
-    Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Ratio, Ref, Session, Span, Text,
-    Thread, Unsigned, Unsigned32, Word, Words,
+    Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Ratio, Ref, Session, Size, Span,
+    Text, Thread, Unsigned, Unsigned32, Word, Words,
 };
 
 const ID: &[Arg] = &[Arg {
@@ -3103,7 +3108,12 @@ pub const COMMANDS: &[Spec] = &[
     },
     Spec {
         words: &["wait", "memory"],
-        arguments: &[],
+        arguments: &[Arg {
+            name: "size",
+            value: Size,
+            required: false,
+            value_with: None,
+        }],
         repeats: None,
         needs_one_of: &[],
         options: &[optional("--for", Deadline)],
@@ -4198,6 +4208,7 @@ fn body() -> Value {
             "ref": "an element of a browser page as a snapshot names it: @N, or @<tag>:N in a cross-origin frame",
             "point": "a point of a browser page as <x>,<y>, two decimal numbers",
             "number": "a finite number, which may be negative or written with an exponent, such as -1.5 or 1e3",
+            "size": "a size in GB of 2^30 bytes, above 0 with at most two decimals, then GB, such as 4GB or 1.5GB",
             "issue": "an issue's number above 0, bare or as #7",
             "unsigned32": "a decimal integer from 0 to 4294967295",
             "any": "any one word, empty or with line breaks and other control characters; one that starts with -- goes after the command's --",
@@ -4561,6 +4572,7 @@ mod tests {
             Ref => ("@1", "1"),
             Point => ("10,-20.5", "10"),
             Number => ("-1.5", "x"),
+            Size => ("1.5GB", "4"),
             Issue => ("#7", "!7"),
             Unsigned32 => ("4294967295", "4294967296"),
             Any => return ("line one\nline two".to_owned(), None),
@@ -4827,6 +4839,7 @@ mod tests {
             "thread" => "#12".to_owned(),
             "ref" => "@1".to_owned(),
             "number" => "-1.5".to_owned(),
+            "size" => "1.5GB".to_owned(),
             "word" => "--a-word".to_owned(),
             "either" => exported_sample(&value["of"][0]),
             other => panic!("no sample for {other}"),

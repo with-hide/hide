@@ -1,6 +1,7 @@
 //! Memory: this process's own heap, giving the system back what it freed,
-//! the machine's memory pressure as its operating system judges it, and how
-//! much memory the machine has.
+//! the machine's memory pressure as its operating system judges it, how
+//! much memory the machine has, and how much of it a new program can have
+//! now.
 //!
 //! An allocator keeps the pages of freed blocks for the next allocation, so
 //! a burst of work leaves a resident process holding memory it no longer
@@ -61,6 +62,23 @@ pub fn total() -> io::Result<u64> {
         ));
     }
     Ok(total)
+}
+
+/// The memory the system can give a new program now without swapping or
+/// compressing, in bytes, read once with no child process:
+///
+/// - macOS: free pages (the kernel's free count, speculative pages included)
+///   plus file-backed and purgeable pages, from `host_statistics64`
+///   (`HOST_VM_INFO64`), which is Activity Monitor's free memory and cached
+///   files; compressed and wired memory count as used.
+/// - Linux: `/proc/meminfo`'s `MemAvailable`, the kernel's own estimate. A
+///   kernel without it (before 3.14) is an error, never a guess. Inside a
+///   container it is the host's figure, not the container's limit.
+/// - Windows: `GlobalMemoryStatusEx`'s available physical memory.
+///
+/// Another system answers `ErrorKind::Unsupported`.
+pub fn available() -> io::Result<u64> {
+    usage::available()
 }
 
 /// Asks the allocator to return the pages its free blocks hold to the
@@ -282,6 +300,129 @@ mod pressure {
 }
 
 #[cfg(any(target_os = "linux", test))]
+mod meminfo {
+    use std::io;
+
+    /// One `/proc/meminfo` field in bytes: `<name>: <n> kB`. A file without
+    /// it, or with another unit, is an error.
+    fn field(text: &str, name: &str) -> io::Result<u64> {
+        let invalid = |what: String| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("/proc/meminfo has {what}"),
+            )
+        };
+        let line = text
+            .lines()
+            .find(|line| line.split(':').next() == Some(name))
+            .ok_or_else(|| invalid(format!("no {name}")))?;
+        let mut words = line[name.len() + 1..].split_whitespace();
+        let (Some(count), Some("kB"), None) = (words.next(), words.next(), words.next()) else {
+            return Err(invalid(format!("{name} not in kB: {line:?}")));
+        };
+        count
+            .parse::<u64>()
+            .ok()
+            .and_then(|kib| kib.checked_mul(1024))
+            .ok_or_else(|| invalid(format!("{name} is {count:?}")))
+    }
+
+    /// `MemAvailable`.
+    pub(super) fn available(text: &str) -> io::Result<u64> {
+        field(text, "MemAvailable")
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod usage {
+    use std::io;
+
+    fn meminfo() -> io::Result<String> {
+        std::fs::read_to_string("/proc/meminfo")
+            .map_err(|error| io::Error::new(error.kind(), format!("/proc/meminfo: {error}")))
+    }
+
+    pub(super) fn available() -> io::Result<u64> {
+        super::meminfo::available(&meminfo()?)
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod usage {
+    use std::io;
+
+    fn page_size() -> io::Result<u64> {
+        // SAFETY: plain call.
+        let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        u64::try_from(size)
+            .ok()
+            .filter(|size| *size > 0)
+            .ok_or_else(io::Error::last_os_error)
+    }
+
+    pub(super) fn available() -> io::Result<u64> {
+        // SAFETY: zeroed is a valid `vm_statistics64`, which the call fills.
+        let mut stats: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
+        let mut count = libc::HOST_VM_INFO64_COUNT;
+        // SAFETY: `stats` and `count` outlive the call and `count` says how
+        // many integers `stats` holds; the host port needs no release.
+        #[allow(deprecated)] // libc's mach_host_self, which the mach2 crate would only repeat
+        let status = unsafe {
+            libc::host_statistics64(
+                libc::mach_host_self(),
+                libc::HOST_VM_INFO64,
+                (&raw mut stats).cast(),
+                &mut count,
+            )
+        };
+        if status != libc::KERN_SUCCESS {
+            return Err(io::Error::other(format!(
+                "host_statistics64 answered {status}"
+            )));
+        }
+        // The kernel's free count holds the speculative pages already
+        // (`vm_stat` prints free as free_count - speculative_count).
+        let pages = u64::from(stats.free_count)
+            + u64::from(stats.external_page_count)
+            + u64::from(stats.purgeable_count);
+        pages
+            .checked_mul(page_size()?)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "available memory overflows"))
+    }
+}
+
+#[cfg(windows)]
+mod usage {
+    use std::io;
+
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+    pub(super) fn available() -> io::Result<u64> {
+        // SAFETY: a zeroed `MEMORYSTATUSEX` with its length set, as the
+        // call requires; it fills the rest.
+        let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+        status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        // SAFETY: `status` outlives the call and says its own length.
+        if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(status.ullAvailPhys)
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+mod usage {
+    use std::io;
+
+    pub(super) fn available() -> io::Result<u64> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this system has no reader of its available memory",
+        ))
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
 mod psi {
     use std::io;
 
@@ -444,6 +585,30 @@ mod tests {
             "some avg10=-1\nfull avg10=0.00\n",
         ] {
             let error = super::psi::level(text).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidData, "{text:?}");
+        }
+    }
+
+    const MEMINFO: &str = "MemTotal:       16303340 kB\nMemFree:          412300 kB\nMemAvailable:    9876544 kB\nBuffers:          102400 kB\nSwapTotal:       2097148 kB\nSwapFree:        1048572 kB\n";
+
+    #[test]
+    fn linux_available_memory_comes_from_meminfo_in_bytes() {
+        assert_eq!(
+            super::meminfo::available(MEMINFO).unwrap(),
+            9_876_544 * 1024
+        );
+    }
+
+    #[test]
+    fn a_meminfo_without_mem_available_or_in_another_unit_is_an_error_not_a_guess() {
+        // A kernel before 3.14 has no MemAvailable: never estimated from MemFree.
+        for text in [
+            "MemTotal: 2048 kB\nMemFree: 1024 kB\n",
+            "MemAvailable: 12 MB\n",
+            "MemAvailable: lots kB\n",
+            "MemAvailable:\n",
+        ] {
+            let error = super::meminfo::available(text).unwrap_err();
             assert_eq!(error.kind(), std::io::ErrorKind::InvalidData, "{text:?}");
         }
     }

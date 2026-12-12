@@ -201,8 +201,8 @@ function plan(state: string, now: number): MissionNode[] {
  * pull request 2848; PRD core-wait D-15-D-17): beside the running mission's
  * outside node, a waiting node for each target in each state its card draws:
  * waiting, under a day, met and failed, then a read that could not say and a
- * deadline that passed, and a wait on free memory waiting, unread and met
- * (mission-151).
+ * deadline that passed, and a wait on free memory, plain and with a size,
+ * waiting, unread and met (mission-151).
  */
 function waits(fixture: ReturnType<typeof missionFixture>, now: number) {
   const raise = (reason: "ci_failed" | "mission_cancelled" | "node_dropped" | "wait_expired" | "pr_closed") => ({ reason, pr: null, to: "conductor" as const, since_unix_ms: now - 4 * MINUTE, choices: ["leave" as const, "drop" as const] });
@@ -215,6 +215,7 @@ function waits(fixture: ReturnType<typeof missionFixture>, now: number) {
   const mission = { wait_target: { mission: "mission-91" }, wait_progress: { done: 2, total: 7 } };
   const gitlab = { wait_target: { node: { mission: "mission-91", node: "gitlab-write" } } };
   const memory = { wait_target: { memory: true as const } };
+  const sized = { wait_target: { memory: "4GB" } };
   fixture.mission.nodes.push(
     waiting("vendor-sdk", "SDK 업데이트 들어오면", pr(2528, "pending")),
     waiting("vendor-merged", "SDK 업데이트 들어오면", { ...pr(2528, "merged"), ...met }),
@@ -233,8 +234,11 @@ function waits(fixture: ReturnType<typeof missionFixture>, now: number) {
     waiting("gitlab-dropped", "GitLab 쓰기 들어오면", { ...gitlab, wait_outcome: "node_dropped", attention: raise("node_dropped") }),
     waiting("release-ci-unread", "릴리스 후보 CI 확인", { ...ci(1232), unread: true }),
     waiting("memory", "메모리 여유 기다림", memory),
-    waiting("memory-unread", "메모리 여유 기다림", { ...memory, unread: true }),
+    waiting("memory-unread", "메모리 여유 기다림", { ...memory, unread: true, wait_unread: "level" }),
     waiting("memory-free", "메모리 여유 기다림", { ...memory, ...met }),
+    waiting("memory-sized", "빌드 전 메모리", sized),
+    waiting("memory-sized-unread", "빌드 전 메모리", { ...sized, unread: true, wait_unread: "available" }),
+    waiting("memory-sized-met", "빌드 전 메모리", { ...sized, ...met }),
     waiting("vendor-expired", "SDK 업데이트 들어오면", { ...pr(2528, "pending"), wait_until_unix_ms: now - MINUTE, wait_outcome: "expired", attention: raise("wait_expired") }),
   );
   return fixture;

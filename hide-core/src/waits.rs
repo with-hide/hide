@@ -12,6 +12,10 @@
 
 use serde::{Deserialize, Serialize};
 
+mod memory;
+
+pub use memory::{GB_BYTES, GB_FORM, Gb, MemoryAsk, MemoryValue};
+
 use crate::missions::{MissionBook, MissionStatus, NodeStatus};
 use crate::model::{CiEnd, PullRequestBadge, PullRequestSnapshot};
 
@@ -42,23 +46,11 @@ pub enum WaitTarget {
     Mission(String),
     /// A node of another mission on this machine, until it is done.
     Node { mission: String, node: String },
-    /// Free memory on the waiter's machine: a fresh reading of its memory
-    /// pressure below warning (`PressureReading::free`). Written
-    /// `{"memory": true}`, the shape every other target has.
-    #[serde(serialize_with = "memory_out", deserialize_with = "memory_in")]
-    Memory,
-}
-
-fn memory_out<S: serde::Serializer>(serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.serialize_bool(true)
-}
-
-fn memory_in<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
-    if bool::deserialize(deserializer)? {
-        Ok(())
-    } else {
-        Err(serde::de::Error::custom("a memory wait is written as true"))
-    }
+    /// Free memory on the waiter's machine: normal pressure, and with a
+    /// size that much memory available (`{"memory": true}`, `{"memory":
+    /// "4GB"}`), judged by the machine's last fresh reading
+    /// (`PressureReading::judge`).
+    Memory(MemoryAsk),
 }
 
 impl WaitTarget {
@@ -92,14 +84,14 @@ impl WaitTarget {
             Self::Ci(number) => format!("#{number} CI"),
             Self::Mission(id) => id.clone(),
             Self::Node { mission, node } => format!("{mission} node {node}"),
-            Self::Memory => "free memory".to_owned(),
+            Self::Memory(ask) => ask.words(),
         }
     }
 }
 
 /// A wait as a plan entry or `hide wait` names it (D-02, B1, B14): one
-/// target, `ci` only beside `pr`, `node` only beside `mission`, `memory` only
-/// as `true`, and an optional deadline (`for`, `30m`, `2h` or `3d`).
+/// target, `ci` only beside `pr`, `node` only beside `mission`, and an
+/// optional deadline (`for`, `30m`, `2h` or `3d`).
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WaitInput {
@@ -113,9 +105,9 @@ pub struct WaitInput {
     pub mission: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<String>,
-    /// Free memory on the machine (`{"memory": true}`); `false` names nothing.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub memory: bool,
+    /// Free memory on the machine: `true`, or a size available, `"4GB"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<MemoryAsk>,
     #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
     pub for_span: Option<String>,
 }
@@ -123,8 +115,7 @@ pub struct WaitInput {
 /// Why a wait's input is refused, before anything is read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InputRefusal {
-    /// No target, two targets, `ci` without `pr` or `node` without `mission`,
-    /// or `memory` as `false`.
+    /// No target, two targets, `ci` without `pr` or `node` without `mission`.
     Target,
     /// The deadline is not `30m`, `2h` or `3d` between an hour and 30 days.
     Deadline,
@@ -137,7 +128,7 @@ impl WaitInput {
             self.pr.is_some(),
             self.branch.is_some(),
             self.mission.is_some(),
-            self.memory,
+            self.memory.is_some(),
         ]
         .iter()
         .filter(|named| **named)
@@ -148,8 +139,8 @@ impl WaitInput {
         {
             return Err(InputRefusal::Target);
         }
-        if self.memory {
-            return Ok(WaitTarget::Memory);
+        if let Some(ask) = self.memory {
+            return Ok(WaitTarget::Memory(ask));
         }
         let key = |text: &str| crate::delivery::valid_key(text);
         Ok(match (self.pr, &self.branch, &self.mission, &self.node) {
@@ -294,7 +285,12 @@ impl WaitOutcome {
             Self::MissionCancelled => format!("{what} was cancelled"),
             Self::NodeDone => format!("{what} is done"),
             Self::NodeDropped => format!("{what} was dropped from its plan"),
-            Self::MemoryFree => "memory is free on this machine".to_owned(),
+            Self::MemoryFree => match target {
+                WaitTarget::Memory(MemoryAsk {
+                    available: Some(size),
+                }) => format!("memory is free on this machine, {size} available"),
+                _ => "memory is free on this machine".to_owned(),
+            },
             Self::Expired => format!("the wait for {what} passed its deadline"),
         }
     }
@@ -381,7 +377,9 @@ pub(crate) fn judge_book(book: &MissionBook, target: &WaitTarget) -> Option<Wait
                 },
             }
         }
-        WaitTarget::Pr(_) | WaitTarget::Ci(_) | WaitTarget::Branch(_) | WaitTarget::Memory => None,
+        WaitTarget::Pr(_) | WaitTarget::Ci(_) | WaitTarget::Branch(_) | WaitTarget::Memory(_) => {
+            None
+        }
     }
 }
 
@@ -498,11 +496,11 @@ pub struct WaitLine {
     pub until_unix_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference: Option<crate::code_host::ChangeRequestRef>,
-    /// A memory target whose machine's last pressure read failed: it still
-    /// waits, and the row says it cannot read the memory; the reason is in
-    /// the diagnostic log.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub unread: bool,
+    /// The value a memory target's machine cannot give now (its pressure
+    /// level, available memory or swap): it still waits, and the row says
+    /// which; the reason is in the diagnostic log.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unread: Option<MemoryValue>,
 }
 
 /// Every agent's wait, open and ended-unseen.
@@ -642,11 +640,25 @@ mod tests {
         );
         assert_eq!(
             input(json!({"memory": true, "for": "2h"})).target(),
-            Ok(WaitTarget::Memory)
+            Ok(WaitTarget::Memory(MemoryAsk::default()))
         );
+        let sized = input(json!({"memory": "4GB"}));
+        assert_eq!(
+            sized.target().unwrap().words(),
+            "free memory · 4GB available"
+        );
+        for written in [
+            json!({"memory": false}),
+            json!({"memory": "4"}),
+            json!({"memory": {}}),
+        ] {
+            assert!(
+                serde_json::from_value::<WaitInput>(written.clone()).is_err(),
+                "{written}"
+            );
+        }
         for refused in [
             json!({}),
-            json!({"memory": false}),
             json!({"memory": true, "pr": 1}),
             json!({"memory": true, "mission": "mission-9"}),
             json!({"memory": true, "node": "api"}),
@@ -692,12 +704,11 @@ mod tests {
         };
         let text = serde_json::to_string(&node).unwrap();
         assert_eq!(text, r#"{"node":{"mission":"mission-1","node":"a"}}"#);
-        let memory = serde_json::to_string(&WaitTarget::Memory).unwrap();
-        assert_eq!(memory, r#"{"memory":true}"#);
-        assert_eq!(
-            serde_json::from_str::<WaitTarget>(&memory).unwrap(),
-            WaitTarget::Memory
-        );
+        let plain = WaitTarget::Memory(MemoryAsk::default());
+        assert_eq!(serde_json::to_string(&plain).unwrap(), r#"{"memory":true}"#);
+        let memory = r#"{"memory":"2.5GB"}"#;
+        let read: WaitTarget = serde_json::from_str(memory).unwrap();
+        assert_eq!(serde_json::to_string(&read).unwrap(), memory);
         assert!(serde_json::from_str::<WaitTarget>(r#"{"memory":false}"#).is_err());
     }
 
