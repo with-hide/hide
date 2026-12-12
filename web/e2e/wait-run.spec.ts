@@ -139,13 +139,14 @@ test("a worker's run wait sleeps it until its command exits 0, and a run waiting
     expect(shownNode).toContain(`waits on command \`${nodeCommand}\` · every 10s, timeout 5m · last run`);
     const paneChip = page.locator("[data-pane-mission-chip]");
     await paneChip.click();
+    // The map draws its cards in columns to measure them, then places them, which draws each card anew in the same box; a press
+    // between the two lands on a card that is gone, so the card is pressed once the map has placed it.
+    await expect(page.locator('[data-card="mission"] [data-dependency-layout="layered"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the map's placed layout after the chip's press
     const card = page.locator('[data-card="mission"] [data-mission-node="ready"]');
     await expect(card.locator("[data-wait-last-run]")).toContainText("exit 1", { timeout: 20_000 }); // wait-ok: the card's last run once the snapshot carries it
     await expect(card).not.toContainText(nodeCommand);
     await card.screenshot({ path: test.info().outputPath("wait-run-node-waiting.png") });
-    // The card is a button pressed by the keyboard: its last run's line redraws it every ten seconds here and the fitted map
-    // moves it, so a mouse press and release can land a frame apart and make no click; Enter on the focused card is one event.
-    await card.press("Enter");
+    await card.click();
     const panel = page.locator('[data-mission-panel="ready"]');
     await expect(panel.locator("[data-panel-run-command]")).toHaveText(nodeCommand, { timeout: 20_000 }); // wait-ok: the node's panel drawn after the card's press
     await panel.screenshot({ path: test.info().outputPath("wait-run-node-panel.png") });
