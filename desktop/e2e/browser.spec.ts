@@ -1300,10 +1300,11 @@ test("page keys: a page reloads, goes back and forward, and hands its address fi
 
   // The address key moves the keyboard to the page's address field, the whole address selected for the next key to replace.
   await press(pageB, keys.address);
-  const field = page.locator('input[data-browser-address="true"]:focus');
-  await expect(field).toHaveCount(1);
-  await expect(field).toHaveValue(pageB);
-  expect(await field.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([0, pageB.length]);
+  const addressHeld = () => page.evaluate(() => {
+    const held = document.activeElement;
+    return held instanceof HTMLInputElement && held.matches('[data-browser-address="true"]') ? { value: held.value, from: held.selectionStart, to: held.selectionEnd } : null;
+  });
+  await expect.poll(addressHeld, { message: "the page's address field holds the keyboard with the whole address selected" }).toEqual({ value: pageB, from: 0, to: pageB.length });
   await windowShot("browser-page-keys-address");
 });
 
