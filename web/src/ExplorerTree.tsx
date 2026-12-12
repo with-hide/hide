@@ -124,9 +124,12 @@ export type ExplorerScope = { device: string; checkout: Checkout };
 
 /**
  * `hint` is the line under the filter and `footer` the line at the bottom,
- * which the lane's tree column fills (PRD right-lane B9, B12).
+ * which the lane's tree column fills (PRD right-lane B9, B12). `opened` holds
+ * the files the viewer beside the tree shows as tabs, by path, each to its
+ * tab (`openedFiles`): such a row reads `열림`, and pressing it goes to that
+ * tab (`onOpened`) instead of opening another (mission-152).
  */
-export function ExplorerTree({ actions, hint, footer, scope }: { actions: Actions; hint?: string; footer?: string; scope?: ExplorerScope }) {
+export function ExplorerTree({ actions, hint, footer, scope, opened, onOpened }: { actions: Actions; hint?: string; footer?: string; scope?: ExplorerScope; opened?: ReadonlyMap<string, string>; onOpened?: (displayId: string) => void }) {
   const { t } = useInterfaceTranslation();
   const front = useShellStore((s) => (scope ? null : explorerContext(s.rest).checkout));
   const device = useShellStore((s) => (scope ? scope.device : explorerContext(s.rest).device));
@@ -370,7 +373,9 @@ export function ExplorerTree({ actions, hint, footer, scope }: { actions: Action
 
   const openRow = (row: ExplorerRow, preview: boolean) => {
     setSelection(row.path);
+    const tab = row.isDirectory ? undefined : opened?.get(row.path);
     if (row.isDirectory) toggleFolder(row.path);
+    else if (tab !== undefined && onOpened) onOpened(tab);
     else actions.openFile(row.path, preview);
   };
 
@@ -767,6 +772,7 @@ export function ExplorerTree({ actions, hint, footer, scope }: { actions: Action
                   selected={row.path === selection}
                   top={virtualRow.start}
                   needsRefresh={needsRefresh}
+                  opened={!row.isDirectory && opened?.has(row.path) === true}
                   onOpen={openRow}
                   onRefresh={() => {
                     pending.current.delete(row.path);
@@ -993,6 +999,7 @@ function ExplorerRowView({
   selected,
   top,
   needsRefresh,
+  opened,
   onOpen,
   onRefresh,
   onContextMenu,
@@ -1006,6 +1013,8 @@ function ExplorerRowView({
   selected: boolean;
   top: number;
   needsRefresh: boolean;
+  /** The file stands as a tab in the viewer beside the tree. */
+  opened: boolean;
   onOpen: (row: ExplorerRow, preview: boolean) => void;
   onRefresh: () => void;
   onContextMenu: (event: React.MouseEvent) => void;
@@ -1025,13 +1034,14 @@ function ExplorerRowView({
       aria-selected={selected}
       aria-level={row.depth + 1}
       aria-expanded={row.isDirectory ? row.expanded : undefined}
-      aria-label={rowAccessibilityLabel(row, t)}
+      aria-label={opened ? `${rowAccessibilityLabel(row, t)}, ${t("explorer.opened")}` : rowAccessibilityLabel(row, t)}
       draggable
       data-explorer-row={row.path}
       data-selected={selected ? "true" : "false"}
       data-decoration={row.decoration?.status ?? ""}
       data-drop={dropOver ? "true" : "false"}
       data-cut={cut ? "true" : "false"}
+      data-explorer-opened={opened ? "true" : undefined}
       className={`absolute inset-x-0 flex cursor-default items-center gap-xs pr-md text-subhead text-foreground ${
         dropOver ? DROP_TARGET : selected ? "bg-secondary" : "hover:bg-accent"
       } ${cut ? "opacity-50" : ""}`}
@@ -1063,6 +1073,11 @@ function ExplorerRowView({
       </span>
       <FileMark icon={row.icon} className="size-(--size-tree-mark)" />
       <span className={`min-w-0 flex-1 truncate ${!row.isDirectory && row.decoration ? gitBadgeColor(row.decoration.status) : ""}`}>{row.name}</span>
+      {opened ? (
+        <Hint label={t("explorer.openedHint")}>
+          <span className="shrink-0 text-micro text-muted-foreground">{t("explorer.opened")}</span>
+        </Hint>
+      ) : null}
       {needsRefresh ? (
         <Hint label={t("explorer.unwatched")}>
           <Button

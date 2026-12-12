@@ -4,7 +4,6 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DeskJob, DeskThreadPage } from "../../snapshot";
 import { TooltipProvider } from "../ui/tooltip";
-import { useShellStore } from "../../store";
 import { standingSessions, ThreadFilesButton, ThreadHead, ThreadPanelToggle, threadSessions, useThreadFilesRequest, type ThreadFolder, type ThreadSession, type ThreadSessionLine } from "./desk-thread-panel";
 
 // Expected answers are final.html ⑥⑦ (operator 2026-12-05): the thread's head is two rows as a pane's head is, the first
@@ -130,57 +129,68 @@ it("keeps every session the thread started, in order, and counts as standing onl
   expect(standingSessions(sessions).map((one) => one.job)).toEqual(["a"]);
 });
 
-// Doop 12-04 ⑨, 3: the replies tab's 파일 toggles its one project's folder; with several a press, or ⇧⌘E (`request`),
-// first opens `Open file tree`, one row per project. Drawn as the replies tab's row draws it: the chord heard above the
-// button, which a thread with no project does not draw.
-function FilesRow({ folders, request, onToggle }: { folders: ThreadFolder[]; request: number; onToggle: (project: string) => void }) {
-  const { picking, onPicking } = useThreadFilesRequest(request, folders, onToggle);
-  return folders.length > 0 ? <ThreadFilesButton folders={folders} shown={null} chord={null} picking={picking} onPicking={onPicking} onToggle={onToggle} /> : null;
+// Doop 12-04 ⑨, 3; mission-152: a thread's 파일, on its head row and at its list column head's right end (`back`), acts
+// by the thread's one rule (`onPress`, `threadFilesPress`): a press, or ⇧⌘E (`request`), opens or closes a project at
+// once, and with several and none remembered first opens `Open file tree`, one row per project. Drawn as the head row
+// draws it: the chord heard above the button, which a thread with no project does not draw there.
+function FilesRow({ folders, request, press, onPick, back = false, shown = null, remembered = null }: { folders: ThreadFolder[]; request: number; press: () => boolean; onPick: (project: string) => void; back?: boolean; shown?: string | null; remembered?: string | null }) {
+  const { picking, onPicking } = useThreadFilesRequest(request, press);
+  return folders.length > 0 || back ? <ThreadFilesButton back={back} folders={folders} shown={shown} remembered={remembered} chord={null} picking={picking} onPicking={onPicking} onPress={press} onPick={onPick} /> : null;
 }
-async function files(folders: ThreadFolder[], toggled: string[], request = 0) {
+async function files(folders: ThreadFolder[], log: string[], request = 0, more: { back?: boolean; asks?: boolean; shown?: string | null; remembered?: string | null } = {}) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   mounted.push(root);
-  const toggle = (id: string) => void toggled.push(id);
-  const draw = (count: number) => root.render(<TooltipProvider><FilesRow folders={folders} request={count} onToggle={toggle} /></TooltipProvider>);
+  const press = () => { log.push("press"); return more.asks === true; };
+  const pick = (id: string) => void log.push(`pick ${id}`);
+  const draw = (count: number) => root.render(<TooltipProvider><FilesRow folders={folders} request={count} press={press} onPick={pick} back={more.back} shown={more.shown} remembered={more.remembered} /></TooltipProvider>);
   await act(async () => draw(request));
   return { press: (count: number) => act(async () => draw(count)) };
 }
 const APP: ThreadFolder = { id: "ws-app", label: "app", path: "/repo/app" };
 const DOCS: ThreadFolder = { id: "ws-docs", label: "docs", path: "/repo/docs" };
 
-it("toggles a thread's one project's folder with a press or the chord, and asks which of several first", async () => {
-  const toggled: string[] = [];
-  const one = await files([APP], toggled, 4);
-  expect(toggled, "a request made before it stood presses nothing").toEqual([]);
+it("presses a thread's one project's 파일 with a click or the chord, and opens the pick of several only when the rule asks for it", async () => {
+  const log: string[] = [];
+  const one = await files([APP], log, 4);
+  expect(log, "a request made before it stood presses nothing").toEqual([]);
   await act(async () => document.querySelector<HTMLElement>("[data-desk-thread-files]")!.click());
   await one.press(5);
-  expect(toggled).toEqual(["ws-app", "ws-app"]);
+  expect(log).toEqual(["press", "press"]);
   document.body.innerHTML = "";
-  const several = await files([APP, DOCS], toggled);
+  // Several with one remembered: the press opens it, and no menu.
+  log.length = 0;
+  const remembered = await files([APP, DOCS], log, 0, { remembered: "ws-docs" });
+  await remembered.press(1);
+  expect(log).toEqual(["press"]);
+  expect(document.querySelector("[data-desk-thread-folder]")).toBeNull();
+  document.body.innerHTML = "";
+  // Several and none remembered: the rule asks for the pick, one row per project, and a row opens its project.
+  log.length = 0;
+  const several = await files([APP, DOCS], log, 0, { asks: true });
   await several.press(1);
   expect(Array.from(document.querySelectorAll<HTMLElement>("[data-desk-thread-folder]")).map((row) => row.textContent)).toEqual(["app/repo/app", "docs/repo/docs"]);
   await act(async () => document.querySelector<HTMLElement>('[data-desk-thread-folder="ws-docs"]')!.click());
-  expect(toggled).toEqual(["ws-app", "ws-app", "ws-docs"]);
+  expect(log).toEqual(["press", "pick ws-docs"]);
   // One project's 파일 is a toggle and says so; several's is a menu's trigger, which says it is open instead.
   const trigger = document.querySelector<HTMLElement>('[data-desk-thread-files="2"]')!;
   expect([trigger.hasAttribute("aria-pressed"), trigger.getAttribute("aria-expanded")]).toEqual([false, "false"]);
 });
 
-it("leaves a diagnostic for the chord on a thread with no project, which draws no 파일", async () => {
-  const saved = useShellStore.getState();
-  const notes: string[] = [];
-  useShellStore.setState({ noteDiagnostic: (message: string) => void notes.push(message) });
-  try {
-    const toggled: string[] = [];
-    const none = await files([], toggled);
-    expect(document.querySelector("[data-desk-thread-files]")).toBeNull();
-    await none.press(1);
-    expect([toggled, notes]).toEqual([[], ["desk files: the thread's replies list no project's folder"]]);
-  } finally {
-    useShellStore.setState(saved, true);
-  }
+it("draws the list column head's 파일 dimmed and pressing nothing for a thread with no project, and the list icon while the tree stands", async () => {
+  const log: string[] = [];
+  await files([], log, 0, { back: true });
+  const off = document.querySelector<HTMLElement>("[data-desk-thread-files]")!;
+  expect([off.getAttribute("aria-disabled"), off.dataset.listFiles]).toEqual(["true", "off"]);
+  await act(async () => off.click());
+  expect(log, "a dimmed 파일 presses nothing").toEqual([]);
+  document.body.innerHTML = "";
+  await files([APP], log, 0, { back: true, shown: "ws-app" });
+  const back = document.querySelector<HTMLElement>("[data-desk-thread-files]")!;
+  expect([back.dataset.listFiles, back.getAttribute("aria-label")]).toEqual(["tree", "Back to the list"]);
+  await act(async () => back.click());
+  expect(log).toEqual(["press"]);
 });
 
 // PRD bot-thread-analysis B1, B2: the head names the thread by Hide AI's title, and its first post shows on the

@@ -1,6 +1,6 @@
 # Explorer, editor preview and file documents
 
-- Code: `web/src/explorer.ts`, `web/src/ExplorerTree.tsx`, `hide-core/src/changes.rs`, `hide-core/src/runtime/editor.rs`, `hide-core/src/runtime/html_views.rs`, `web/src/Editor.tsx`, `web/src/components/DocumentFormSwitch.tsx`, `web/src/viewers/FileViewer.tsx`, `web/src/editor/markdownLive.ts`
+- Code: `web/src/explorer.ts`, `web/src/ExplorerTree.tsx`, `web/src/explorerOpened.ts`, `hide-core/src/changes.rs`, `hide-core/src/runtime/editor.rs`, `hide-core/src/runtime/html_views.rs`, `web/src/Editor.tsx`, `web/src/components/DocumentFormSwitch.tsx`, `web/src/viewers/FileViewer.tsx`, `web/src/editor/markdownLive.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Explorer file management
@@ -11,6 +11,11 @@ The Projects tab draws no size for it and starts no measurement, and the Project
 A pane in a folder inside another registered project sits under that project, not under the home folder, in the sidebar, the tabs and `hide session`; a pane in a folder no project holds sits under the home folder once it is registered.
 
 Web owner: `web/src/ExplorerTree.tsx`, `web/src/explorer.ts`. Core owner: `hide-core/src/changes.rs`.
+
+The tree has one place on every screen: the list column at the viewer's left (operator decision 2026-12-12, mission-152, Hide Bot thread 105).
+On a Workspace it is the viewing column's list column, which the list column head's folder, the rail's folder and ⇧⌘E turn on and off together ([The right lane](workspace.md#the-right-lane)); in a Hide Bot thread it is the left's column, which the thread's `파일` opens ([A Hide Bot thread's list](hide-bot-thread-list.md)).
+Both draw the same parts: the list column (`DeskListColumn`), its head (`ListHead`) and this tree.
+A file the viewer beside the tree already shows as a file tab reads `열림` (`Open`) at its row's right end, its hint saying a press goes to that tab, and a press, single or double, brings that tab forward instead of opening another; a file is matched to a tab by its machine, its checkout and its path (`openedFiles` in `web/src/explorerOpened.ts`), never by a View id alone, which repeats on another desk.
 
 A row reads as it does in VS Code: one indent per level with a hairline under each ancestor's chevron, a chevron on a folder that turns down while it is open, the item's mark, then its name.
 The mark is the one the Material Icon Theme draws for that name (`web/src/fileIcons.ts`): a whole file name such as `package.json` first, then its longest extension, then a plain file; a folder has its own mark, open or closed, and a plain folder one otherwise.
@@ -123,7 +128,7 @@ The decoration is not a control and cannot intercept file open, disclosure, inli
 
 Git state comes from the root-scoped History projection.
 Rename keeps both previous and current relative paths, conflict remains an independent status, and folder state is derived from the complete changed set rather than only loaded outline children.
-Explorer visibility reuses the History reader's bounded refresh outside the runtime mutex.
+The tree's visibility (`ui_state.explorer_shown`, which the core sets from the front Workspace's lane, `WorkspaceViewSnapshot::shows_explorer`) reuses the History reader's bounded refresh outside the runtime mutex, whatever the tool column shows; a connected device's tree is watched while it shows (`device_target_from_rest` in `hided/src/watch.rs`).
 Switching Workspaces replaces the decoration root, and no per-row, hover, selection, or scroll path starts Git.
 
 ## Editor preview tab

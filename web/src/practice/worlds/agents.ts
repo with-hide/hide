@@ -5,7 +5,7 @@
 // agent finishing into Unread while the reviewer asks into Needs You, the
 // reviewer finishing and opening a file for the learner to look at (a View, the
 // row's 볼 것, to read in Unread too), closing and reopening an agent, the keyboard going back to the
-// agent used before, and the files the lead changed in the Explorer.
+// agent used before, and the files the lead changed in the file tree.
 // Whatever words the learner sends the lead start the reviewer, since a
 // practice understands no words; the reviewer's own turns end by themselves
 // (`later`).
@@ -73,8 +73,8 @@ export type AgentsModel = DeskModel & {
   calls: number;
   /** The pane focus mode draws on the left, its View's chip having asked for it; null while the mode is off. */
   pair: string | null;
-  /** The Explorer shown beside the lane, and its open folders. */
-  tool: "explorer" | null;
+  /** The file tree shown in the viewing column's list column (mission-152), and its open folders. */
+  explorer: boolean;
   expanded: string[];
 };
 
@@ -86,7 +86,7 @@ export const besideLead = (model: AgentsModel) => {
 };
 /** Whether the keyboard is in the pane of the reviewer. */
 export const inReviewer = (model: AgentsModel) => paneOf(model, "rev")?.id === focusedPane(model);
-export const showsExplorer = (model: AgentsModel) => model.tool === "explorer";
+export const showsExplorer = (model: AgentsModel) => model.explorer;
 /** Whether the last reopen brought the closed pane back as it was: in its tab, with its agent and its title. */
 export function reopenedAsClosed(model: AgentsModel): boolean {
   const back = model.reopened;
@@ -114,7 +114,7 @@ function initial(): AgentsModel {
     groups: [{ id: null, name: null, tabs: ["t1", "t2"] }],
     selectedGroup: null, activeTab: "t1", nextId: 4, operations: [],
     stage: 0, times: { 0: Date.now() }, draft: "", draftIn: null, said: [], answer: null,
-    recent: [LEAD, DOCS], closed: [], reopened: null, looked: false, switched: false, viewed: false, calls: 0, pair: null, tool: null, expanded: [],
+    recent: [LEAD, DOCS], closed: [], reopened: null, looked: false, switched: false, viewed: false, calls: 0, pair: null, explorer: false, expanded: [],
   };
 }
 
@@ -283,14 +283,14 @@ function apply(model: AgentsModel, event: CoreEvent): AgentsModel | null {
       const back = reopen(model);
       return back && visited(back);
     }
-    // The Explorer shown or taken down, or the lane put away with what it showed.
+    // The file tree shown or taken away, or the lane put away with what it showed.
     case "workspace_view": {
-      let tool = model.tool;
-      if ("tool" in p) tool = p.tool === "explorer" ? "explorer" : null;
-      if (typeof p.reveal === "string") tool = "explorer";
-      if (p.open === false) tool = null;
+      let explorer = model.explorer;
+      if (typeof p.explorer === "boolean") explorer = p.explorer;
+      if (typeof p.reveal === "string") explorer = true;
+      if (p.open === false || p.documents === false) explorer = false;
       const viewed = p.open === false ? false : model.viewed;
-      return tool === model.tool && viewed === model.viewed ? null : { ...model, tool, viewed };
+      return explorer === model.explorer && viewed === model.viewed ? null : { ...model, explorer, viewed };
     }
     // The Explorer folds a folder through the core's ui state.
     case "ui_state_update": {
@@ -430,17 +430,19 @@ const NOTES = [
 
 const REVIEW: ViewedFile = { path: REVIEW_PATH, label: REVIEW_FILE, contents: NOTES, workspaceId: PLACE.project, checkoutId: CHECKOUT };
 
-/** The lane as the core draws it: the Explorer beside the View, and the reviewer's notes as the View's one display. */
+/** The lane as the core draws it: the file tree in the viewing column's list column, and the reviewer's notes as the View's one display. */
 function viewOf(model: AgentsModel, view: NonNullable<WorldSnapshot["rest"]["workspace_view"]>): NonNullable<WorldSnapshot["rest"]["workspace_view"]> {
-  const lane = { ...view, open: model.tool !== null || model.viewed, tool: model.tool, lane_called: model.calls, lane_calls: model.calls, lane_called_side: "view" as const };
+  const lane = { ...view, open: model.explorer || model.viewed, explorer: model.explorer, tray: { ...view.tray, shown: model.explorer || view.tray.shown }, lane_called: model.calls, lane_calls: model.calls, lane_called_side: "view" as const };
   const desk = model.viewed ? withViewedFile(lane, REVIEW) : lane;
   // Focus mode draws its pane beside the desk while the reviewer's file is on it, and alone otherwise (D-53).
   const tab = model.pair === null ? undefined : model.tabs.find((row) => panesOf(row.root).includes(model.pair!));
   if (!tab || model.pair === null) return desk;
-  const beside = model.viewed && roleOf(model.panes.find((row) => row.id === model.pair)!) === "rev";
+  const shown = model.viewed && roleOf(model.panes.find((row) => row.id === model.pair)!) === "rev";
+  // The tree stands the desk beside the pane too, as the core's `pair_desk_beside` does.
+  const beside = shown || model.explorer;
   return {
     ...desk,
-    tray: { ...desk.tray, pair: { tab_id: tab.id, pane_id: model.pair, alone: !beside, shown: beside ? 1 : 0, folded: [] } },
+    tray: { ...desk.tray, pair: { tab_id: tab.id, pane_id: model.pair, alone: !beside, shown: shown ? 1 : 0, folded: [] } },
     pair_mode: { on: true, ratio: null },
     panes_with_views: beside ? [model.pair] : [],
   };

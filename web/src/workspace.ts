@@ -13,19 +13,21 @@ import type { Checkout, DetailItem, SnapshotRest, StripTab, ViewLayoutSnapshot }
 export { TOOLS, type Tool } from "./laneTools";
 import type { Tool } from "./laneTools";
 
-/** What a tool is about: the Project (the Project tool) or the front checkout (Explorer, Changes). The rail and the tool column's header draw it (PRD work-tab-pr-lens D-37). */
+/** What a tool is about: the Project (the Project tool) or the front checkout (Changes). The rail and the tool column's header draw it (PRD work-tab-pr-lens D-37). */
 export type ToolScope = "project" | "checkout";
-export const TOOL_SCOPES: Record<Tool, ToolScope> = { project: "project", memory: "project", explorer: "checkout", changes: "checkout" };
+export const TOOL_SCOPES: Record<Tool, ToolScope> = { project: "project", memory: "project", changes: "checkout" };
 
 /**
  * What the viewing column shows (PRD lane-desk-pair-view D-06): the desk of
- * the Agent tab in front while the core says it is shown and has a tab, else
- * nothing. Read with the lane closed too, so a closed lane's shape is known.
+ * the Agent tab in front while the core says it is shown and has a tab, or
+ * while the file tree stands in its list column, its desk's empty place
+ * beside the tree then (mission-152); else nothing. Read with the lane closed
+ * too, so a closed lane's shape is known.
  */
 export type LaneView = "documents" | "none";
 
-export function laneViewOf(view: Pick<WorkspaceView, "tray"> | null, hasViews: boolean): LaneView {
-  return view?.tray.shown && hasViews ? "documents" : "none";
+export function laneViewOf(view: Pick<WorkspaceView, "tray" | "explorer"> | null, hasViews: boolean): LaneView {
+  return view?.explorer === true || (view?.tray.shown && hasViews) ? "documents" : "none";
 }
 
 /** The front Workspace's presentation as the core published it. */
@@ -37,10 +39,10 @@ export type WorkspaceView = {
   open: boolean;
   /** The tool column's tool, or null while there is none. */
   tool: Tool | null;
+  /** The file tree stands in the viewing column's list column, at the list column's width (mission-152); kept while the lane is closed, as `tool`. */
+  explorer: boolean;
   /** The documents' width in CSS pixels, or null for the default until it is resized (D-09). */
   document_width: number | null;
-  /** The Explorer column's width, the same way. */
-  explorer_width: number | null;
   /** The width the Project tool and Changes share, the same way. */
   panel_width: number | null;
   /** The core's latest width acknowledgement, absent before any named request. Never saved. */
@@ -49,7 +51,7 @@ export type WorkspaceView = {
   lane_called: number;
   /** How many lane calls the core has numbered, in any Workspace. */
   lane_calls: number;
-  /** Which column the last call brought forward (B19): the viewing column for an open, a card, the desk button or ⌘E, the tool column for a tool, a reveal or a folder link. */
+  /** Which column the last call brought forward (B19): the viewing column for an open, a card, the desk button, the tree, a reveal, a folder link or ⌘E, the tool column for a tool. */
   lane_called_side: LaneSide;
   /** The Workspace the operator last chose, now or before a restart, so the page opens on it (PRD right-lane D-11). */
   resumed?: boolean;
@@ -131,8 +133,6 @@ export type LaneSizes = {
   viewIdeal: number;
   /** The document width a page opened in the lane widens it to (`pageLaneWidth`). */
   lanePage: number;
-  explorerMin: number;
-  explorerIdeal: number;
   /** The Project tool and Changes. */
   panelMin: number;
   panelIdeal: number;
@@ -159,7 +159,7 @@ export type LaneSizes = {
 export type LaneMode = "closed" | "docked" | "overlay" | "expanded" | "pair";
 
 /** The Workspace widths the columns draw from (D-09). */
-export type LaneWidthField = "document_width" | "explorer_width" | "panel_width";
+export type LaneWidthField = "document_width" | "panel_width";
 
 /** Which of the two columns a rail button or a stack brings in front. */
 export type LaneSide = "view" | "tool";
@@ -189,7 +189,6 @@ export type LaneInput = {
   view: LaneView;
   tool: Tool | null;
   documentWidth: number | null;
-  explorerWidth: number | null;
   panelWidth: number | null;
   expanded: boolean;
   /** The desk floats with the tool (`tray.floats`, D-50); else a drawn desk stands where it fits. */
@@ -216,7 +215,6 @@ function viewWant(input: LaneInput): Want | null {
 function toolWant(input: LaneInput): Want | null {
   const { sizes } = input;
   if (input.tool === null) return null;
-  if (input.tool === "explorer") return { field: "explorer_width", want: Math.max(sizes.explorerMin, input.explorerWidth ?? sizes.explorerIdeal), min: sizes.explorerMin };
   return { field: "panel_width", want: Math.max(sizes.panelMin, input.panelWidth ?? sizes.panelIdeal), min: sizes.panelMin };
 }
 

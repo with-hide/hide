@@ -43,7 +43,8 @@ export type { ViewFocusRequest } from "./viewLayout";
  * tool column's tool, each `none`/null while that column is not drawn, a
  * stacked lane's back column included (PRD lane-two-columns B19).
  */
-export type DrawnLane = { mode: LaneMode; view: LaneView; tool: Tool | null; stacked: boolean };
+/** `explorer`: the viewing column is drawn with the file tree in its list column (mission-152). */
+export type DrawnLane = { mode: LaneMode; view: LaneView; tool: Tool | null; explorer: boolean; stacked: boolean };
 
 /**
  * A close the operator is being asked about. The sheet holds only what is
@@ -801,7 +802,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   drawnPages: NO_DRAWN_PAGES,
   pageWiden: null,
   browserDevices: {},
-  drawnLane: { mode: "closed", view: "none", tool: null, stacked: false },
+  drawnLane: { mode: "closed", view: "none", tool: null, explorer: false, stacked: false },
   explorerDraft: null,
   pendingTrash: null,
   explorerClipboard: null,
@@ -897,7 +898,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   },
   setDrawnLane: (drawn) => {
     const current = get().drawnLane;
-    if (current.mode !== drawn.mode || current.view !== drawn.view || current.tool !== drawn.tool || current.stacked !== drawn.stacked) set({ drawnLane: drawn });
+    if (current.mode !== drawn.mode || current.view !== drawn.view || current.tool !== drawn.tool || current.explorer !== drawn.explorer || current.stacked !== drawn.stacked) set({ drawnLane: drawn });
   },
   setExplorerDraft: (explorerDraft) => set({ explorerDraft }),
   setPendingTrash: (pendingTrash) => set({ pendingTrash }),

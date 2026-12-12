@@ -152,7 +152,7 @@ function deviceViews(views: boolean): WorkspaceView {
     tool: null,
     
     document_width: null,
-    explorer_width: null,
+    explorer: false,
     panel_width: null,
     lane_called: 0, lane_calls: 0, lane_called_side: "view",
     layout: { root: { area: { id: "a1", active: "d2", displays: [notes] } }, active_area: "a1", limits: { areas: 6, depth: 3, displays: 64 }, display_count: 1 },
@@ -279,7 +279,7 @@ describe("commands with an SSH device selected", () => {
       useUiStore.setState({ notices: [], pendingClose: null });
       seed({ ...rest("studio", state), workspace_view: deviceViews(true) });
       const { sent, actions } = recorder();
-      useUiStore.setState({ screen: { kind: "workspace" }, drawnLane: { mode: "overlay", view: "documents", tool: null, stacked: false } });
+      useUiStore.setState({ screen: { kind: "workspace" }, drawnLane: { mode: "overlay", view: "documents", tool: null, explorer: false, stacked: false } });
       noteKeyboardOwner({ kind: "view", workspace: frontCheckout(useShellStore.getState().rest)!.id, areaId: "a1" });
       actions.closeFocused();
       expect(sent).toHaveLength(1);

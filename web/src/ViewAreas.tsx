@@ -46,8 +46,10 @@ export function ViewAreas({ actions }: { actions: Actions }) {
   if (!layout) {
     return <AreaEmpty state="view-layout-missing" text={t("documents.view.noLayout")} />;
   }
+  // Beside the file tree the empty desk is where a file the operator picks opens, at the desk's width, so a pick moves
+  // nothing (mission-152, decision ㄱ); otherwise a desk drawn with no tab is one whose file is still on its way.
   if (layout.display_count === 0) {
-    return <AreaEmpty state="view-opening" text={t("documents.view.opening")} />;
+    return view.explorer ? <AreaEmpty state="pick" text={t("desk.room.explorerEmpty")} /> : <AreaEmpty state="view-opening" text={t("documents.view.opening")} />;
   }
   // One tree per Workspace: a front that moves to another Workspace ends a
   // drag, a divider drag or a menu begun on this one, whose ids (a1, d2, s1)

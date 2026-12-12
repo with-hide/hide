@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentShowDesk, clearFromList, closeLastTab, forgetFromList, showViews, toggleLeft, closeSide, deskFindPlace, deskThread, editAutomationOver, leftSession, openAutomationSide, openBot, openNow, openSettings, openWeek, rightSide, toggleProjectFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, roomWidths, showDesk, takeAnswer, takeReply, takeSeek, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
+import { agentShowDesk, clearFromList, closeLastTab, forgetFromList, showViews, toggleLeft, closeSide, deskFindPlace, deskThread, editAutomationOver, leftSession, openAutomationSide, openBot, openNow, openSettings, openWeek, rightSide, toggleProjectFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, roomWidths, showDesk, takeAnswer, takeReply, takeSeek, toggleExpanded, toggleExplorer, toggleTerminal, threadFilesPress, threadPick, type DeskRoomWindow } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -385,6 +385,27 @@ describe("a thread at the right", () => {
     const beside = toggleProjectFiles(openSession(replies, "p4"), "ws-app", 0);
     expect(beside.left, "beside a session").toEqual({ session: { pane: "p4", terminal: true }, tree: { project: "ws-app" }, expanded: false, views: false, opened: ["p4"], cleared: [], opener: "content" });
     expect(toggleProjectFiles(beside, "ws-app", 0).left?.session, "closing it keeps the session").toEqual({ pane: "p4", terminal: true });
+  });
+
+  // Mission-152: every way into a thread's 파일 (its list column head, the folded rail, the head row, ⇧⌘E) acts by one rule.
+  it("decides a thread's 파일 press by its projects: none dimmed, one at once, several remembered or picked, a shown tree closed", () => {
+    const thread = openThread(DESK_ROOM_CLOSED, 12);
+    expect(threadFilesPress(thread, [])).toEqual({ kind: "none" });
+    expect(threadFilesPress(thread, ["ws-app"])).toEqual({ kind: "toggle", project: "ws-app" });
+    expect(threadFilesPress(thread, ["ws-app", "ws-docs"]), "several and none remembered: the pick").toEqual({ kind: "pick" });
+    // The pick opens a project, and the thread remembers it: the next press opens it at once, after the tree closed too.
+    const picked = toggleProjectFiles(thread, "ws-docs", 0);
+    expect(threadFilesPress(picked, ["ws-app", "ws-docs"]), "the tree shown closes").toEqual({ kind: "toggle", project: "ws-docs" });
+    const closed = toggleProjectFiles(picked, "ws-docs", 0);
+    expect(closed.left).toBeNull();
+    expect(threadPick(closed, ["ws-app", "ws-docs"])).toBe("ws-docs");
+    expect(threadFilesPress(closed, ["ws-app", "ws-docs"]), "remembered").toEqual({ kind: "toggle", project: "ws-docs" });
+    // A remembered project no longer listed asks again; another thread remembers its own; leaving the room forgets them.
+    expect(threadFilesPress(closed, ["ws-app", "ws-web"])).toEqual({ kind: "pick" });
+    const other = openThread(closed, 13);
+    expect(threadFilesPress(other, ["ws-app", "ws-docs"]), "thread 13 remembers nothing").toEqual({ kind: "pick" });
+    expect(threadFilesPress(openThread(other, 12), ["ws-app", "ws-docs"]), "back on thread 12").toEqual({ kind: "toggle", project: "ws-docs" });
+    expect(threadPick(leaveRoom(closed), ["ws-docs"])).toBeNull();
   });
 
   it("brings 한눈에 back when the thread closes", () => {
