@@ -448,7 +448,7 @@ impl Runtime {
                 && self.snapshot.ui_state.right_panel_section == section
         };
         if !section_visible(RightPanelSection::Changes)
-            && !section_visible(RightPanelSection::Explorer)
+            && !self.snapshot.ui_state.explorer_shown
             && self.active_diff_tab().is_none()
             && self.visible_view_diffs().is_empty()
             && !self.new_tab_visible()

@@ -5069,6 +5069,8 @@ impl Runtime {
                         .as_deref()
                         .and_then(RightPanelSection::parse)
                         .unwrap_or(current.right_panel_section),
+                    // The lane's publish owns it; a ui_state event never moves it.
+                    explorer_shown: current.explorer_shown,
                     resolved_sessions: current.resolved_sessions,
                     revisit_sessions: current.revisit_sessions,
                     stray_dismissals: current.stray_dismissals,

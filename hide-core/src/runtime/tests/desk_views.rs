@@ -598,8 +598,8 @@ fn an_agent_closing_the_last_view_leaves_the_lane_open() {
 
 /// B2, D-36: from the pane the operator watches, `hide view select` leaves a
 /// closed lane closed and marks the View To look at; into an open lane it
-/// calls the lane as a click does, and a file opened while the Explorer shows
-/// opens beside it, the Explorer staying (lane-two-columns B6).
+/// calls the lane as a click does, and a file opened while the tree shows
+/// opens beside it, the tree staying (lane-two-columns B6).
 #[test]
 fn a_watched_panes_open_calls_an_open_lane_and_keeps_the_explorer() {
     let (mut runtime, checkout, directory) = setup("front-open");
@@ -636,10 +636,12 @@ fn a_watched_panes_open_calls_an_open_lane_and_keeps_the_explorer() {
     assert!(view.lane_called > calls, "the select calls the lane");
     assert_eq!(fronts(&runtime, &directory), ["a.md"]);
 
-    // The Explorer shows alone, and the open keeps it beside the document.
+    // The tree shows with its desk empty, and the open keeps it beside the
+    // document (mission-152).
     let (mut runtime, _checkout, directory) = setup("front-open-tree");
-    view_event(&mut runtime, serde_json::json!({"tool": "explorer"}));
-    assert!(!runtime.snapshot.workspace_view.as_ref().unwrap().tray.shown);
+    view_event(&mut runtime, serde_json::json!({"explorer": true}));
+    let view = runtime.snapshot.workspace_view.as_ref().unwrap();
+    assert!(view.explorer && view.tray.shown && view.layout.display_count == 0);
     control_file(
         &mut runtime,
         "w-order:t1:p",
@@ -651,9 +653,9 @@ fn a_watched_panes_open_calls_an_open_lane_and_keeps_the_explorer() {
     assert_eq!(strip(&runtime, &directory), ["b.md"]);
     let view = runtime.snapshot.workspace_view.as_ref().unwrap();
     assert_eq!(
-        (view.tray.shown, view.tool),
-        (true, Some(crate::workspace_views::Tool::Explorer)),
-        "the Explorer stays beside the opened file"
+        (view.tray.shown, view.explorer),
+        (true, true),
+        "the tree stays beside the opened file"
     );
 }
 
@@ -2135,7 +2137,7 @@ fn leaving_focus_mode_closes_the_lane_with_its_tool_and_keeps_the_view_it_showed
     let (mut runtime, checkout, directory) = setup("pair-gives-back");
     control_file(&mut runtime, "w-order:t1:p", &directory, "a.md", "a");
     open(&mut runtime, &checkout, &directory, "c.md");
-    view_event(&mut runtime, serde_json::json!({"tool": "explorer"}));
+    view_event(&mut runtime, serde_json::json!({"tool": "changes"}));
     assert_eq!(
         fronts(&runtime, &directory),
         ["c.md"],
@@ -2149,7 +2151,7 @@ fn leaving_focus_mode_closes_the_lane_with_its_tool_and_keeps_the_view_it_showed
     );
     pair_event(&mut runtime, None);
     let view = runtime.snapshot.workspace_view.as_ref().unwrap();
-    assert!(!view.open, "neither the desk nor the Explorer stands");
+    assert!(!view.open, "neither the desk nor the tool stands");
     assert!(!runtime.snapshot.ui_state.right_panel_visible);
     assert_eq!(lane_of(&runtime, &directory, TABS[0]), (false, false));
     assert_eq!(fronts(&runtime, &directory), ["a.md"], "the View it showed");
@@ -3171,6 +3173,45 @@ fn pair_desk_event(runtime: &mut Runtime, shown: bool) -> bool {
     ))
 }
 
+/// Mission-152: in focus mode the tree stands the desk beside a pane drawn
+/// alone, its list column holding the tree, and the tree is read while it
+/// stands; ⌘E folds the desk and the tree with it, and the tree called again
+/// stands them back; the tree taken away leaves the pane alone again.
+#[test]
+fn the_tree_stands_the_desk_beside_a_pane_drawn_alone_in_focus_mode() {
+    let (mut runtime, _checkout, directory) = setup("pair-alone-tree");
+    engine_splits_first_tab_with(&mut runtime, &directory, false);
+    pair_event(&mut runtime, Some("w-order:t1:q"));
+    runtime.sync_workspace_view();
+    assert!(front_pair(&runtime).alone);
+    assert!(!runtime.snapshot.ui_state.explorer_shown);
+
+    view_event(&mut runtime, serde_json::json!({"explorer": true}));
+    runtime.sync_workspace_view();
+    assert!(!front_pair(&runtime).alone, "the tree stands the desk");
+    assert!(runtime.snapshot.ui_state.explorer_shown);
+
+    assert!(pair_desk_event(&mut runtime, false));
+    runtime.sync_workspace_view();
+    assert!(front_pair(&runtime).alone, "⌘E folds the desk");
+    assert!(
+        !runtime.snapshot.ui_state.explorer_shown,
+        "and the tree with it"
+    );
+
+    view_event(&mut runtime, serde_json::json!({"explorer": true}));
+    runtime.sync_workspace_view();
+    assert!(
+        !front_pair(&runtime).alone,
+        "the tree called again stands it"
+    );
+
+    view_event(&mut runtime, serde_json::json!({"explorer": false}));
+    runtime.sync_workspace_view();
+    assert!(front_pair(&runtime).alone, "nothing else to stand for");
+    assert!(!runtime.snapshot.ui_state.explorer_shown);
+}
+
 /// D-57: in focus mode ⌘E folds the desk, which draws the pane alone at the
 /// full width, and shows it again; the mode stays on, and a desk with
 /// nothing the strip shows has nothing to stand.
@@ -3395,8 +3436,8 @@ fn desk_floats(runtime: &Runtime) -> bool {
 }
 
 /// D-50, D-53: in focus mode a pane drawn alone has no desk on screen, so a
-/// file the operator opens from the floating Explorer floats its desk with
-/// the tool, though that file itself stands the desk (#2775 review 5).
+/// file the operator opens beside the floating Changes floats its desk
+/// with the tool, though that file itself stands the desk (#2775 review 5).
 #[test]
 fn a_file_opened_beside_a_pane_drawn_alone_floats_with_the_tool() {
     let (mut runtime, checkout, directory) = setup("pair-alone-floats");
@@ -3404,7 +3445,7 @@ fn a_file_opened_beside_a_pane_drawn_alone_floats_with_the_tool() {
     pair_event(&mut runtime, Some("w-order:t1:q"));
     runtime.sync_workspace_view();
     assert!(front_pair(&runtime).alone);
-    view_event(&mut runtime, serde_json::json!({"tool": "explorer"}));
+    view_event(&mut runtime, serde_json::json!({"tool": "changes"}));
     runtime.sync_workspace_view();
     open(&mut runtime, &checkout, &directory, "a.md");
     runtime.sync_workspace_view();
@@ -3412,15 +3453,15 @@ fn a_file_opened_beside_a_pane_drawn_alone_floats_with_the_tool() {
     assert!(desk_floats(&runtime), "the operator never saw it drawn");
 }
 
-/// D-50: a file opened while the Explorer floats shows its desk floating
-/// with the Explorer; the tool closing settles the desk, which then stands
+/// D-50: a file opened while a tool floats shows its desk floating
+/// with the tool; the tool closing settles the desk, which then stands
 /// with the lane open. A tool opened beside a standing desk leaves it
 /// standing, and ⌘E bringing back a lane that closed while the desk floated
 /// stands it.
 #[test]
 fn a_file_opened_beside_a_floating_tool_floats_with_it_until_the_tool_closes() {
     let (mut runtime, checkout, directory) = setup("desk-floats");
-    view_event(&mut runtime, serde_json::json!({"tool": "explorer"}));
+    view_event(&mut runtime, serde_json::json!({"tool": "changes"}));
     open(&mut runtime, &checkout, &directory, "a.md");
     runtime.sync_workspace_view();
     assert!(lane_documents(&runtime) && desk_floats(&runtime));
@@ -3432,12 +3473,12 @@ fn a_file_opened_beside_a_floating_tool_floats_with_it_until_the_tool_closes() {
     assert!(lane_documents(&runtime), "the desk stays");
     assert!(!desk_floats(&runtime), "and settles");
 
-    view_event(&mut runtime, serde_json::json!({"tool": "explorer"}));
+    view_event(&mut runtime, serde_json::json!({"tool": "changes"}));
     open(&mut runtime, &checkout, &directory, "c.md");
     runtime.sync_workspace_view();
     assert_eq!(
         lane_tool(&runtime),
-        Some(crate::workspace_views::Tool::Explorer)
+        Some(crate::workspace_views::Tool::Changes)
     );
     assert!(!desk_floats(&runtime), "a standing desk keeps standing");
 
@@ -3446,7 +3487,7 @@ fn a_file_opened_beside_a_floating_tool_floats_with_it_until_the_tool_closes() {
         &mut runtime,
         serde_json::json!({"tool": null, "documents": false}),
     );
-    view_event(&mut runtime, serde_json::json!({"tool": "explorer"}));
+    view_event(&mut runtime, serde_json::json!({"tool": "changes"}));
     open(&mut runtime, &checkout, &directory, "d.md");
     runtime.sync_workspace_view();
     assert!(desk_floats(&runtime));
@@ -3458,12 +3499,12 @@ fn a_file_opened_beside_a_floating_tool_floats_with_it_until_the_tool_closes() {
 
 /// D-50: a desk left shown with no View on it (a back tab's desk emptied,
 /// which `close_emptied_lane` does not fold) is not drawn, so a file opened
-/// beside the floating Explorer floats with it rather than standing while
+/// beside a floating tool floats with it rather than standing while
 /// the operator is still choosing.
 #[test]
 fn a_shown_desk_with_no_view_floats_when_a_file_comes_beside_a_floating_tool() {
     let (mut runtime, checkout, directory) = setup("desk-floats-empty");
-    view_event(&mut runtime, serde_json::json!({"tool": "explorer"}));
+    view_event(&mut runtime, serde_json::json!({"tool": "changes"}));
     let key = runtime.front_workspace_key().unwrap();
     let tab = runtime.front_tab(&key);
     let store = runtime.workspace_views.as_mut().unwrap();
@@ -3473,17 +3514,17 @@ fn a_shown_desk_with_no_view_floats_when_a_file_comes_beside_a_floating_tool() {
     open(&mut runtime, &checkout, &directory, "a.md");
     runtime.sync_workspace_view();
     assert!(lane_documents(&runtime), "the desk is drawn");
-    assert!(desk_floats(&runtime), "and floats with the Explorer");
+    assert!(desk_floats(&runtime), "and floats with the tool");
 }
 
 /// D-50: the desk shown for a file that is still loading, no View on it
-/// yet, already floats with the Explorer, since the shell draws it then; a
+/// yet, already floats with the tool, since the shell draws it then; a
 /// snapshot without the flag would stand it for a moment and resize every
 /// terminal twice.
 #[test]
 fn a_desk_shown_for_a_file_still_loading_floats_with_the_tool() {
     let (mut runtime, _checkout, _directory) = setup("desk-floats-loading");
-    view_event(&mut runtime, serde_json::json!({"tool": "explorer"}));
+    view_event(&mut runtime, serde_json::json!({"tool": "changes"}));
     let key = runtime.front_workspace_key().unwrap();
     let tab = runtime.front_tab(&key);
     runtime.open_tray_for(&key, &Place::Tray(tab));
@@ -3493,7 +3534,7 @@ fn a_desk_shown_for_a_file_still_loading_floats_with_the_tool() {
         0
     );
     assert!(lane_documents(&runtime), "the desk is shown");
-    assert!(desk_floats(&runtime), "and floats with the Explorer");
+    assert!(desk_floats(&runtime), "and floats with the tool");
 }
 
 /// Review 3 of #2775: the operator's own tab the mode is entered on, by ⌘.

@@ -811,6 +811,7 @@ fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition)
             device_rail_visible: stored.device_rail_visible,
             right_panel_visible: stored.right_panel_visible,
             right_panel_section: stored.right_panel_section,
+            explorer_shown: false,
             expanded_paths: stored.expanded_paths,
             device_expanded_paths: stored.device_expanded_paths,
             add_project_folder: stored.add_project_folder,

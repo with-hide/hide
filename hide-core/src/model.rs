@@ -357,11 +357,13 @@ pub struct WorkspaceViewSnapshot {
     pub open: bool,
     /// The tool column's tool, or null while there is none.
     pub tool: Option<crate::workspace_views::Tool>,
+    /// Whether the viewing column's list column shows the checkout's file
+    /// tree (mission-152), at the list column's width; closed, the lane keeps
+    /// it for the next open, as `tool`.
+    pub explorer: bool,
     /// The tray's width, in CSS pixels, or null for the shell's default
     /// until it is resized (D-09).
     pub document_width: Option<u32>,
-    /// The tool column's width with the Explorer, the same way.
-    pub explorer_width: Option<u32>,
     /// The tool column's width with the Project or Changes, the same way.
     pub panel_width: Option<u32>,
     /// The last width request the core accepted for this Workspace. Runtime
@@ -411,6 +413,16 @@ pub struct WorkspaceViewSnapshot {
     /// session-files D-14); absent while there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub session_drafts: Vec<SessionDraftsSnapshot>,
+}
+
+impl WorkspaceViewSnapshot {
+    /// Whether the file tree is on screen: in the open lane's viewing
+    /// column, or in the desk focus mode stands beside its pane. The one
+    /// rule the readers that gate on the tree read (the device Explorer
+    /// watch, the Explorer's Git marks), whatever the tool column shows.
+    pub fn shows_explorer(&self) -> bool {
+        self.explorer && (self.open || self.tray.pair.as_ref().is_some_and(|pair| !pair.alone))
+    }
 }
 
 /// One Agent tab's tray as the screen draws it (PRD lane-desk-pair-view
@@ -5820,6 +5832,13 @@ pub struct UiStateSnapshot {
     /// and the section has to come back the way it was left.
     #[serde(default)]
     pub right_panel_section: RightPanelSection,
+    /// Whether the front Workspace's file tree is on screen
+    /// (`WorkspaceViewSnapshot::shows_explorer`), set with the panel above
+    /// as the view publishes: what the tree's readers (the device Explorer
+    /// watch, the Explorer's Git marks) gate on, whatever the tool column
+    /// shows. Never stored or sent.
+    #[serde(skip)]
+    pub explorer_shown: bool,
     pub expanded_paths: Vec<String>,
     /// Folders expanded in each SSH device's Explorer, by device id; this
     /// machine's are `expanded_paths`. A path means something only on its
@@ -6955,6 +6974,7 @@ impl Default for UiStateSnapshot {
             device_rail_visible: true,
             right_panel_visible: true,
             right_panel_section: RightPanelSection::default(),
+            explorer_shown: false,
             expanded_paths: Vec::new(),
             device_expanded_paths: BTreeMap::new(),
             add_project_folder: None,
