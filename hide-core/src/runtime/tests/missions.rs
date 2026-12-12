@@ -23,6 +23,9 @@ use serde_json::{Value, json};
 #[path = "stills_tests.rs"]
 mod still_owners;
 
+#[path = "thread_conductor_tests.rs"]
+mod thread_conductor;
+
 pub(super) const PROJECT: &str = "/checkouts/fixture";
 
 pub(super) struct Fixture {
@@ -430,6 +433,7 @@ fn only_the_conductor_changes_its_mission() {
         json!({"op": "create", "title": "Fix the bug"}),
     )
     .unwrap();
+    // The refusal names the open mission (PRD bot-thread-conductor D-21).
     assert_eq!(
         command(
             &mut runtime,
@@ -437,7 +441,7 @@ fn only_the_conductor_changes_its_mission() {
             json!({"op": "create", "title": "Another"})
         )
         .unwrap_err(),
-        "mission_already_conducting"
+        crate::coordination::refusal("mission_already_conducting", "mission-1 (planning)")
     );
     assert_eq!(
         command(
@@ -15473,13 +15477,17 @@ fn asked_gate(runtime: &Runtime) -> Option<(String, Option<String>)> {
         .map(|(question, line)| (line, question.node.clone()))
 }
 
-/// PRD mission-human-gate D-15, B14, B24 (review F1): a replan that changes
-/// or takes away the gate whose question stands takes that question with
-/// it, so the gate waiting behind it asks, and the changed gate asks with
-/// its new words; a question of the Conductor's own stays through a replan
-/// of a gate.
+/// PRD bot-thread-conductor D-19, B21 (PRD mission-human-gate D-15, B14,
+/// B24): a gate that asks the operator, or that they passed, is theirs
+/// whoever conducts. A plan that takes it away, or changes one they passed,
+/// is refused `mission_gate_operator_only` and its question stays, while the
+/// plan's other changes to the same node go through; a gate that asks may
+/// be reworded and asks again in its new words; a gate still ahead is the
+/// plan's as before; and a question of the Conductor's own stays through a
+/// replan of a gate.
 #[test]
-fn a_replan_of_an_asked_gate_takes_its_question_and_the_next_gate_asks() {
+fn a_gate_that_asks_or_passed_stays_through_a_replan() {
+    use crate::runtime::mission_gates::GateState;
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     command(
@@ -15495,78 +15503,132 @@ fn a_replan_of_an_asked_gate_takes_its_question_and_the_next_gate_asks() {
     )
     .unwrap();
     command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
-    with_worker_and_reviewer(&mut runtime);
-    checkout_at(&mut runtime, HEAD);
-    met_fix(&mut runtime);
+    // Ahead, before its node works: the plan's to change.
     command(
         &mut runtime,
         "sender",
-        json!({"op": "node", "node": "docs", "patch": {"status": "working", "agent_id": "agent-2"}}),
+        two_gates(
+            json!("the parser on a v1 file"),
+            json!("the guide's first page"),
+        ),
     )
     .unwrap();
+    // The worker's own lines met and its review still open: the gate asks,
+    // and its pass leaves the node at work.
+    with_worker_and_reviewer(&mut runtime);
+    checkout_at(&mut runtime, HEAD);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"status": "working", "agent_id": "agent-2", "pr": 7, "reviewer": "agent-3"}}),
+    )
+    .unwrap();
+    command(&mut runtime, "recipient", record_of("fix", "c1", json!({}))).unwrap();
     command(
         &mut runtime,
         "recipient",
-        record_of("docs", "c1", json!({})),
+        record_of("fix", "check", json!({"commit": HEAD})),
     )
     .unwrap();
     runtime.drive_mission_health(crate::runtime::unix_milliseconds());
-    assert_eq!(
-        asked_gate(&runtime),
-        Some((
-            "Check the parser on a v1 file and tell me".into(),
-            Some("fix".into())
-        ))
+    let fix_asks = Some((
+        "Check the parser on a v1 file and tell me".to_owned(),
+        Some("fix".to_owned()),
+    ));
+    assert_eq!(asked_gate(&runtime), fix_asks);
+    let refused = |runtime: &mut Runtime, plan: Value| {
+        let refused = command(runtime, "sender", plan).unwrap_err();
+        let (code, node) = crate::coordination::split_refusal(&refused);
+        (code.to_owned(), node.map(str::to_owned))
+    };
+    let gate_refusal = (
+        "mission_gate_operator_only".to_owned(),
+        Some("fix".to_owned()),
     );
 
-    // Taken away: its question goes, and the gate behind it asks.
-    command(
-        &mut runtime,
-        "sender",
-        two_gates(Value::Null, json!("the guide page")),
-    )
-    .unwrap();
-    let mission = runtime.missions.book.get("mission-1").unwrap();
-    assert!(mission.question.is_none() && mission.decision.is_none());
-    runtime.drive_mission_health(crate::runtime::unix_milliseconds());
+    // Taken away while it asks: refused, and its question stays.
     assert_eq!(
-        asked_gate(&runtime),
-        Some((
-            "Check the guide page and tell me".into(),
-            Some("docs".into())
-        ))
+        refused(
+            &mut runtime,
+            two_gates(Value::Null, json!("the guide's first page"))
+        ),
+        gate_refusal
     );
+    assert_eq!(asked_gate(&runtime), fix_asks);
 
-    // Changed: it asks again with its new words.
-    command(
-        &mut runtime,
-        "sender",
-        two_gates(Value::Null, json!("the guide's first page")),
-    )
-    .unwrap();
+    // The plan's other change to the node goes through with the gate as it
+    // stands, which still asks.
+    let mut retitled = two_gates(
+        json!("the parser on a v1 file"),
+        json!("the guide's first page"),
+    );
+    retitled["plan"]["nodes"][0]["title"] = json!("Fix the parser");
+    command(&mut runtime, "sender", retitled).unwrap();
+    assert_eq!(node_view(&runtime, "fix").title, "Fix the parser");
+    assert_eq!(asked_gate(&runtime), fix_asks);
+
+    // Reworded while it asks: still the node's gate, asking again in its
+    // new words.
+    let mut reworded = two_gates(
+        json!("the parser on a v2 file"),
+        json!("the guide's first page"),
+    );
+    reworded["plan"]["nodes"][0]["title"] = json!("Fix the parser");
+    command(&mut runtime, "sender", reworded).unwrap();
     assert!(asked_gate(&runtime).is_none());
     runtime.drive_mission_health(crate::runtime::unix_milliseconds());
     assert_eq!(
         asked_gate(&runtime),
         Some((
-            "Check the guide's first page and tell me".into(),
-            Some("docs".into())
+            "Check the parser on a v2 file and tell me".into(),
+            Some("fix".into())
         ))
     );
 
-    // The Conductor's own question stays through a replan of the gate.
+    // Passed on the card: the operator's pass stands through any replan.
+    let key = runtime
+        .missions
+        .book
+        .get("mission-1")
+        .unwrap()
+        .question
+        .as_ref()
+        .unwrap()
+        .key;
+    assert!(runtime.mission_answer_event("mission-1", key, Some(1), None, false));
+    for plan in [
+        two_gates(Value::Null, json!("the guide's first page")),
+        two_gates(
+            json!("the parser on a v3 file"),
+            json!("the guide's first page"),
+        ),
+    ] {
+        let mut plan = plan;
+        plan["plan"]["nodes"][0]["title"] = json!("Fix the parser");
+        assert_eq!(refused(&mut runtime, plan), gate_refusal);
+        let gate = node_view(&runtime, "fix").gate.unwrap();
+        assert_eq!(
+            (gate.state, gate.look.as_str()),
+            (GateState::Passed, "the parser on a v2 file")
+        );
+    }
+
+    assert_eq!(node_view(&runtime, "fix").status, NodeStatus::Working);
+
+    // The Conductor's own question stays through a replan of a gate still
+    // ahead.
     command(
         &mut runtime,
         "sender",
         json!({"op": "decide", "line": "Which name should the guide use?"}),
     )
     .unwrap();
-    command(
-        &mut runtime,
-        "sender",
-        two_gates(Value::Null, json!("the guide's last page")),
-    )
-    .unwrap();
+    let mut later = two_gates(
+        json!("the parser on a v2 file"),
+        json!("the guide's last page"),
+    );
+    later["plan"]["nodes"][0]["title"] = json!("Fix the parser");
+    command(&mut runtime, "sender", later).unwrap();
     runtime.drive_mission_health(crate::runtime::unix_milliseconds());
     assert_eq!(
         asked_gate(&runtime),
@@ -16454,7 +16516,10 @@ fn an_interrupted_shelved_reopen_restores_its_body_before_the_next_shelf_evictio
                 json!({"op":"create","title":"Cannot open twice"}),
             )
             .unwrap_err();
-            assert_eq!(failure, "mission_already_conducting");
+            assert_eq!(
+                crate::coordination::split_refusal(&failure).0,
+                "mission_already_conducting"
+            );
             "recipient"
         } else {
             "sender"

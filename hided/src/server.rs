@@ -2727,17 +2727,30 @@ async fn scoped_client_loop(
                                     ScopedRequest::Mission(command) => {
                                         // A take hands the former Conductor's
                                         // children to the caller's registration,
-                                        // so the caller has one first (B43).
-                                        if matches!(
-                                            *command,
-                                            hide_core::missions::MissionCommand::Take { .. }
-                                        ) {
+                                        // so the caller has one first (B43); a
+                                        // Hide Bot thread's create records the
+                                        // thread's registration as its
+                                        // Conductor's (PRD bot-thread-conductor
+                                        // D-20).
+                                        let registers = match *command {
+                                            hide_core::missions::MissionCommand::Take {
+                                                ..
+                                            } => true,
+                                            hide_core::missions::MissionCommand::Create {
+                                                ..
+                                            } => cap.is_desk(),
+                                            _ => false,
+                                        };
+                                        if registers {
                                             crate::hook_request::delivery(
                                             &core,
                                             &cap,
                                             hide_core::delivery::Command::Agents {
+                                                // A seat has no checkout: the
+                                                // thread's record names none.
                                                 command: hide_core::coordination::Command::RegisterSelf {
-                                                    project: Some(cap.context.checkout_path.clone()),
+                                                    project: (!cap.is_desk())
+                                                        .then(|| cap.context.checkout_path.clone()),
                                                 },
                                             },
                                             None,
@@ -7351,6 +7364,29 @@ mod tests {
         assert_eq!(
             hide_core::access::admit(&hide_core::access::Mode::Full, under.access_need()),
             Err(hide_core::access::SPAWN_PARENT)
+        );
+        // A seat's thread makes and conducts its missions, which a full
+        // connection still does not; taking one over stays a pane agent's
+        // (PRD bot-thread-conductor D-20, B23).
+        let create =
+            ScopedRequest::Mission(Box::new(hide_core::missions::MissionCommand::Create {
+                title: "Fix the bug".into(),
+                scope: None,
+                cap: None,
+                github: None,
+            }));
+        assert_eq!(admit_command(&desk, &create), Ok(()));
+        assert_eq!(
+            hide_core::access::admit(&hide_core::access::Mode::Full, create.access_need()),
+            Err(hide_core::access::NEEDS_AGENT)
+        );
+        let take = ScopedRequest::Mission(Box::new(hide_core::missions::MissionCommand::Take {
+            mission: "mission-1".into(),
+            handover: None,
+        }));
+        assert_eq!(
+            admit_command(&desk, &take).unwrap_err().0,
+            "access_needs_agent"
         );
     }
 

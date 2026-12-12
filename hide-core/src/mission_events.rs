@@ -58,6 +58,10 @@ pub enum EventKind {
     AnswerUndelivered,
     /// An answer from the banner typed without the engine confirming it arrived.
     AnswerUnconfirmed,
+    /// A Hide Bot thread Conductor took its question back with no answer
+    /// from the operator's screen (PRD bot-thread-conductor D-09, B20): no
+    /// decision rests on it.
+    Withdrawn,
     Reported,
     Cancelled,
     /// The Conductor went past a finish line; `criterion` is its key and

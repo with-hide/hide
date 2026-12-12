@@ -213,6 +213,11 @@ pub struct ConductorView {
     /// types only into the agents it rings (PRD mission-plan-visibility
     /// B26), and the banner sends any other to the conversation.
     pub takes_answers: bool,
+    /// The Hide Bot thread that conducts, by its number, where a thread does
+    /// (PRD bot-thread-conductor D-02): `hide mission show` names it `#n`
+    /// rather than as a pane.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -2975,8 +2980,15 @@ impl Runtime {
                 cap,
                 github,
             } => {
-                if self.missions.book.conducted_open(&actor).is_some() {
-                    return Err("mission_already_conducting".into());
+                self.refuse_thread_session(&actor)?;
+                // One Conductor conducts one open mission, one waiting for
+                // its merges too: the refusal names it (PRD
+                // bot-thread-conductor D-21, B3).
+                if let Some(open) = self.missions.book.conducted_open(&actor) {
+                    return Err(crate::coordination::refusal(
+                        "mission_already_conducting",
+                        &format!("{} ({})", open.id, open.status.as_str()),
+                    ));
                 }
                 if let Some(store) = &self.missions.event_store {
                     let pending = store.unsaved_shelved().len();
@@ -2990,12 +3002,28 @@ impl Runtime {
                         ));
                     }
                 }
+                // A Hide Bot thread names no checkout: its mission works in
+                // the project its spawns go to, kept from now on (PRD
+                // bot-thread-conductor D-20, B2).
+                let thread = actor.desk_thread_number().is_some();
+                let (context, place) = if thread {
+                    match self.desk_mission_context(&actor) {
+                        Some(context) => {
+                            let place = self.mission_project_of(device, &context.checkout_path);
+                            (context, place)
+                        }
+                        None => (context, None),
+                    }
+                } else {
+                    (context, place)
+                };
                 let (project, plain_folder) = match place {
                     Some(place) => place,
                     // Before the machine's projects are first read, an unknown checkout says nothing yet.
                     None if self.projects_loading(device) => {
                         return Err("mission_projects_loading".into());
                     }
+                    None if thread => return Err("mission_thread_project_unknown".into()),
                     None => return Err("mission_project_unknown".into()),
                 };
                 let settings = self.snapshot.ui_state.conductor_settings.clone();
@@ -3082,6 +3110,7 @@ impl Runtime {
                 // the Conductor pane's own chip (PRD mission-pane-chip D-02).
                 let mut next =
                     crate::missions::apply_plan(&current, &plan, now, self.interface_language())?;
+                self.keep_operator_gates(&current, &next)?;
                 // A replan does not make a node an agent on another machine
                 // works or checks one only the project's machine runs.
                 for node in next.nodes().filter(|node| !node.runs_elsewhere()) {
@@ -3520,6 +3549,7 @@ impl Runtime {
                 if target.conductor.actor.same_identity(&actor) {
                     return Ok((json!({"mission": self.mission_view_of(&mission)}), false));
                 }
+                self.refuse_thread_session(&actor)?;
                 // A Conductor still there is taken over only with the
                 // operator's handover made on it, by the session it was
                 // made for, once (PRD mission-node-simple B15).
@@ -4339,6 +4369,27 @@ impl Runtime {
         })
     }
 
+    /// Refuses a mission's create or take from a session a Hide Bot thread
+    /// started under itself (PRD bot-thread-conductor D-11, B24): the
+    /// thread conducts the missions it starts directly, so the one look at
+    /// the session's parent says whether the session is the thread's.
+    fn refuse_thread_session(&self, actor: &Actor) -> Result<(), String> {
+        let ledger = self.delivery_state()?;
+        let parent = ledger
+            .agents
+            .iter()
+            .rev()
+            .find(|record| !record.ended && record.actor.same_identity(actor))
+            .and_then(|record| record.parent.as_deref())
+            .and_then(|parent| ledger.agents.iter().find(|record| record.id == parent));
+        match parent {
+            Some(parent) if parent.actor.desk_thread_number().is_some() => Err(
+                crate::coordination::refusal("mission_thread_session", &parent.actor.pane_id),
+            ),
+            _ => Ok(()),
+        }
+    }
+
     /// The live registration `actor` holds, as `conductor_of` names it.
     fn live_registration(&self, actor: &Actor) -> Option<String> {
         self.delivery_ledger
@@ -4352,6 +4403,20 @@ impl Runtime {
     }
 
     fn conductor_of(&self, device: &str, pane: &str, actor: Actor) -> Conductor {
+        let agent_id = self.live_registration(&actor);
+        // A Hide Bot thread conducts as itself: its registration, made
+        // before the create (hided's `RegisterSelf`), and its line's session
+        // and profile (PRD bot-thread-conductor D-20).
+        if let Some(thread) = actor.desk_thread_number() {
+            let (session, profile, profile_unknown) = self.desk_thread_run(thread);
+            return Conductor {
+                actor,
+                session,
+                agent_id,
+                profile,
+                profile_unknown,
+            };
+        }
         let session = self
             .machine_agents(device)
             .iter()
@@ -4379,14 +4444,6 @@ impl Runtime {
                     session_id: actor.session.clone()?,
                 })
             });
-        let agent_id = self.delivery_state().ok().and_then(|ledger| {
-            ledger
-                .agents
-                .iter()
-                .rev()
-                .find(|record| !record.ended && record.actor.same_identity(&actor))
-                .map(|record| record.id.clone())
-        });
         // The profile its pane's launch record says the session started
         // with, by the rule a child's start reads its parent's.
         let (profile, profile_unknown) = match self.caller_launch_profile(&actor, &actor.kind) {
@@ -6013,6 +6070,7 @@ impl Runtime {
                 takes_answers: crate::delivery::doorbell::bell_target(
                     &mission.conductor.actor.kind,
                 ),
+                thread: mission.conductor.actor.desk_thread_number(),
             },
             nodes,
             landing_order: landing_order(mission, |node| {

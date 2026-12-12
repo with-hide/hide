@@ -4432,6 +4432,35 @@ impl Runtime {
         seat.grant = Some(TEST_DESK_GRANT);
     }
 
+    /// Seat 0's process now speaks for thread `thread`, under the same
+    /// grant: what a seat that went to another thread acts as.
+    pub(in crate::runtime) fn test_desk_seat_thread(&mut self, thread: u64) {
+        self.desk.test_seat_mut().thread = Some(thread);
+    }
+
+    /// Seat 0's process ended: its grant acts as no thread any more.
+    pub(in crate::runtime) fn test_desk_release(&mut self) {
+        let seat = self.desk.test_seat_mut();
+        seat.host.open = false;
+        seat.grant = None;
+    }
+
+    /// The default bot's default project is the registered project
+    /// `workspace` at `path`, none with `None`.
+    pub(in crate::runtime) fn test_bot_project(&mut self, project: Option<(&str, &str)>) {
+        let bot = self
+            .desk
+            .bots
+            .list
+            .get_mut(crate::desk::bots::DEFAULT_BOT)
+            .expect("the default bot");
+        bot.project = project.map(|(id, path)| crate::desk::bots::BotProject {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            path: path.to_owned(),
+        });
+    }
+
     /// A turn under way in seat 0, in its thread, that no message started.
     pub(in crate::runtime) fn test_turn_start(&mut self) {
         let thread = self.test_thread();

@@ -1176,6 +1176,8 @@ export function eventWords(event: MissionEvent, t: TFunction<"translation">, pul
       return { what: t("mission.event.undelivered"), line };
     case "answer_unconfirmed":
       return { what: t("mission.event.unconfirmed"), line };
+    case "withdrawn":
+      return { what: t("mission.event.withdrawn"), line: null };
     case "reported":
       return { what: t("mission.event.reported"), line: null };
     case "cancelled":

@@ -494,11 +494,14 @@ impl Runtime {
     }
 
     /// Where a Hide Bot thread's session works when its spawn names no
-    /// project (B9): a project the operator's newest message in the thread,
-    /// the one being answered, names with `@`, else its bot's default
-    /// project, each while it is a registered project of this machine, where
-    /// a bot runs; an earlier message's project is that message's alone.
-    /// None for any other caller, or a spawn on another machine.
+    /// project (B9): the checkout of the mission the thread conducts while
+    /// it is open, which its project was fixed to when the thread made it
+    /// (PRD bot-thread-conductor D-20, B2); else a project the operator's
+    /// newest message in the thread, the one being answered, names with
+    /// `@`, else its bot's default project, each while it is a registered
+    /// project of this machine, where a bot runs; an earlier message's
+    /// project is that message's alone. None for any other caller, or a
+    /// spawn on another machine.
     pub(in crate::runtime) fn desk_bot_place(
         &self,
         actor: &crate::delivery::Actor,
@@ -508,6 +511,9 @@ impl Runtime {
         let node = self.node.as_str();
         if machine.is_some_and(|machine| machine != node) {
             return None;
+        }
+        if let Some(mission) = self.missions.book.conducted_open(actor) {
+            return Some(mission.checkout_path.clone());
         }
         // A project chip names its folder; a bot's default project its id.
         let registered = |found: &dyn Fn(&crate::model::WorkspaceSnapshot) -> bool| {
@@ -609,16 +615,76 @@ impl Runtime {
             Some(thread) => self.desk_thread_project(thread)?,
             None => self.desk_bot_registered_project(self.desk_grant_post(grant)?)?,
         };
-        let checkout = workspace
-            .checkouts
-            .iter()
-            .find(|checkout| checkout.path == workspace.path)?;
-        Some(crate::workspace_control::Context {
-            device_id: workspace.device_id.clone(),
-            workspace_id: workspace.id.clone(),
-            checkout_id: checkout.id.clone(),
-            checkout_path: checkout.path.clone(),
-        })
+        project_context(workspace)
+    }
+
+    /// What the Conductor record of a mission Hide Bot thread `thread` makes
+    /// keeps of the session it runs (PRD bot-thread-conductor D-20): its
+    /// line's agent session, which a take of the mission resumes, and the
+    /// profile the thread runs in, as this machine lists it; a profile it no
+    /// longer lists, or whose account its node has not keyed, is not known
+    /// (`Conductor::profile_unknown`), so a resume asks the machine rather
+    /// than assume the built-in default.
+    pub(in crate::runtime) fn desk_thread_run(
+        &self,
+        thread: u64,
+    ) -> (
+        Option<crate::links::ledger::SessionIdentity>,
+        Option<crate::launch::LaunchProfile>,
+        bool,
+    ) {
+        let node = self.node.as_str();
+        let Some(line) = self.desk.threads.line(thread) else {
+            return (None, None, true);
+        };
+        let session = line
+            .agent
+            .zip(line.session.as_ref())
+            .and_then(|(agent, id)| {
+                Some(crate::links::ledger::SessionIdentity {
+                    device_id: node.to_owned(),
+                    agent: hide_session::Agent::from_kind(agent.as_str())?
+                        .as_str()
+                        .to_owned(),
+                    session_id: id.clone(),
+                })
+            });
+        let Some(id) = super::profiles::kept(line.profile.clone()) else {
+            return (session, None, false);
+        };
+        let listed = line.agent.and_then(|agent| {
+            self.machine_profiles(node)?
+                .profiles
+                .iter()
+                .find(|profile| profile.kind == agent.catalog().id && profile.id == id)
+                .and_then(|profile| {
+                    Some(crate::launch::LaunchProfile {
+                        id: hide_agent_adapter::ProfileId(profile.id.clone()),
+                        name: profile.name.clone(),
+                        account: profile.account_key.clone()?,
+                    })
+                })
+        });
+        let unknown = listed.is_none();
+        (session, listed, unknown)
+    }
+
+    /// Where a mission Hide Bot thread `actor` makes works (PRD
+    /// bot-thread-conductor D-20, B2): the project a spawn of its that names
+    /// none starts in (`desk_bot_place`), the one its operator's newest
+    /// message names, else its bot's default project, at that project's own
+    /// folder. The mission keeps it, so a project a later message names
+    /// does not move it. None for any other caller, or a thread that names
+    /// no registered project of this machine.
+    pub(in crate::runtime) fn desk_mission_context(
+        &self,
+        actor: &crate::delivery::Actor,
+    ) -> Option<crate::workspace_control::Context> {
+        let path = self.desk_bot_place(actor, None)?;
+        let node = self.node.as_str();
+        project_context(self.catalog_workspaces().find(|workspace| {
+            workspace.registered && workspace.device_id == node && workspace.path == path
+        })?)
     }
 
     /// Which kind of bot a line naming `bot` is of, as the usage
@@ -1302,6 +1368,23 @@ impl Runtime {
         }
         by_bot
     }
+}
+
+/// The context of `workspace`'s own folder, the checkout at its path: none
+/// while the catalog lists no such checkout.
+fn project_context(
+    workspace: &crate::model::WorkspaceSnapshot,
+) -> Option<crate::workspace_control::Context> {
+    let checkout = workspace
+        .checkouts
+        .iter()
+        .find(|checkout| checkout.path == workspace.path)?;
+    Some(crate::workspace_control::Context {
+        device_id: workspace.device_id.clone(),
+        workspace_id: workspace.id.clone(),
+        checkout_id: checkout.id.clone(),
+        checkout_path: checkout.path.clone(),
+    })
 }
 
 #[cfg(test)]
