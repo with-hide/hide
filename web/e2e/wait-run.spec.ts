@@ -112,10 +112,10 @@ test("a worker's run wait sleeps it until its command exits 0, and a run waiting
       await screenshot(page, shot);
     };
     // The row names the command on one short line, its start of 48 columns and `…` (operator decision d1).
-    const shown = command.length > 48 ? `${command.slice(0, 48)}…` : command;
-    await hover(`waiting on a command · ${shown} · last run`, "wait-run-worker-asleep");
+    const cut = command.length > 48 ? `${command.slice(0, 48)}…` : command;
+    await hover(`waiting on a command · ${cut} · last run`, "wait-run-worker-asleep");
     await withControl(live, (control) => chooseCoreLanguage(control, "ko"));
-    await hover(`명령 기다림 · ${shown} · 마지막 실행`, "wait-run-worker-asleep-ko");
+    await hover(`명령 기다림 · ${cut} · 마지막 실행`, "wait-run-worker-asleep-ko");
     await withControl(live, (control) => chooseCoreLanguage(control, "en"));
     await page.mouse.move(800, 500);
 
