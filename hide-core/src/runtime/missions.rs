@@ -992,6 +992,12 @@ pub(crate) struct MissionRuntime {
     /// request by number there before then (PRD core-wait D-13). Memory
     /// only, one entry per host.
     pub(super) hosts_resting: std::collections::BTreeMap<String, u64>,
+    /// When a wait on free memory was last met on each machine, by device id
+    /// (this machine's under its node id), which lets the next go a minute
+    /// later at the earliest (operator decision D1, mission-151). Memory
+    /// only, one entry per machine: a restart forgets it, so the first
+    /// waiter after one may be met less than a minute after the last before.
+    pub(super) memory_released: HashMap<String, u64>,
     /// The agents whose wait's sleep mark the sleep pass dropped for a
     /// reason that lasts (an agent that cannot sleep, another session in
     /// its pane), which the wait clock does not mark again until the agent
@@ -3731,7 +3737,8 @@ impl Runtime {
     /// Refuses a plan whose waiting nodes name what cannot be waited on
     /// (PRD core-wait B10, B12, B19): a mission or node this machine does
     /// not hold, the mission itself or one that waits on it, a pull request
-    /// or CI its code host cannot read by number, or more open waits than
+    /// or CI its code host cannot read by number, free memory on a machine
+    /// whose memory cannot be read (mission-151), or more open waits than
     /// the machine holds. A wait the plan keeps as it was is not asked again.
     fn check_planned_waits(&self, current: &Mission, next: &Mission) -> Result<(), String> {
         let extra: Vec<(String, String)> = next
@@ -3762,6 +3769,7 @@ impl Runtime {
                 None => continue,
                 Some("wait_mission_unknown") => "mission_wait_unknown",
                 Some("wait_self") => "mission_wait_self",
+                Some("wait_memory_unread") => "mission_wait_memory_unread",
                 Some(_) => "mission_wait_unsupported",
             };
             return Err(crate::coordination::refusal(code, &node.key));
@@ -5879,9 +5887,15 @@ impl Runtime {
                                 reference: None,
                             }),
                             crate::waits::WaitTarget::Mission(_)
-                            | crate::waits::WaitTarget::Node { .. } => None,
+                            | crate::waits::WaitTarget::Node { .. }
+                            | crate::waits::WaitTarget::Memory => None,
                         }),
-                    unread: self.missions.outside.unread(&mission.id, &node.key),
+                    // A wait on free memory whose machine cannot be read
+                    // waits on, and says so (mission-151).
+                    unread: self.missions.outside.unread(&mission.id, &node.key)
+                        || (node.plan.wait_target == Some(crate::waits::WaitTarget::Memory)
+                            && super::mission_outside::judged(node)
+                            && self.machine_memory_unread(&mission.device_id)),
                     reopened: node.reopened,
                     started_at_unix_ms: node.started_at_unix_ms,
                     finished_at_unix_ms: node.finished_at_unix_ms,

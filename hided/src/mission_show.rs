@@ -441,6 +441,9 @@ fn waits_on(node: &Value) -> Result<Option<String>, String> {
         WaitingOn::Verify => "waits on verify".to_owned(),
         WaitingOn::Ci => "waits on CI".to_owned(),
         WaitingOn::Merge => "waits on the merge".to_owned(),
+        WaitingOn::Target { target } if node["unread"] == true => {
+            format!("waits on {} · not readable", target.words())
+        }
         WaitingOn::Target { target } => format!("waits on {}", target.words()),
         WaitingOn::Conductor => "waits on the Conductor".to_owned(),
     };

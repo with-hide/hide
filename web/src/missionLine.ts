@@ -149,7 +149,8 @@ export type WaitAim =
   | { kind: "pr" | "ci"; pr: string; mark: LineMark }
   | { kind: "branch"; branch: string; to: string | null }
   | { kind: "mission"; mission: string }
-  | { kind: "node"; mission: string; node: string };
+  | { kind: "node"; mission: string; node: string }
+  | { kind: "memory" };
 
 /** Where a waiting node's wait stands, its head's icon and its border: waiting (dotted), read again after a read that failed (`확인 못 함`), met (solid) or failed. */
 export type WaitState = "waiting" | "unread" | "met" | "failed";
@@ -200,7 +201,7 @@ export function waitCard(node: LineNode, look: NodeLook, now: number): WaitCard 
   };
 }
 
-/** What it waits on; a waiting node from a core before waits names only its pull request or branch (`external`). */
+/** What it waits on; a waiting node from a core before waits names only its pull request or branch (`external`), and a target this build does not know names nothing. */
 function waitAim(node: LineNode): WaitAim | null {
   const target = node.wait_target ?? node.external ?? null;
   if (!target) return null;
@@ -210,10 +211,12 @@ function waitAim(node: LineNode): WaitAim | null {
   if ("ci" in target) return { kind: "ci", pr: pr(target.ci), mark };
   if ("branch" in target) return { kind: "branch", branch: target.branch, to: node.outside?.base ?? null };
   if ("mission" in target) return { kind: "mission", mission: target.mission };
-  return { kind: "node", mission: target.node.mission, node: target.node.node };
+  if ("memory" in target) return { kind: "memory" };
+  if ("node" in target) return { kind: "node", mission: target.node.mission, node: target.node.node };
+  return null;
 }
 
-/** The condition in one sentence: `PR 머지되면`, `PR CI 통과하면`, `main에 release/1.3 들어오면`, `mission-91 끝나면`, `mission-91 · gitlab-write 끝나면`. */
+/** The condition in one sentence: `PR 머지되면`, `PR CI 통과하면`, `main에 release/1.3 들어오면`, `mission-91 끝나면`, `mission-91 · gitlab-write 끝나면`, `메모리 여유 생기면`. */
 export function waitConditionWords(aim: WaitAim, t: TFunction<"translation">): string {
   switch (aim.kind) {
     case "pr":
@@ -226,6 +229,8 @@ export function waitConditionWords(aim: WaitAim, t: TFunction<"translation">): s
       return t("mission.wait.if.mission", { mission: aim.mission });
     case "node":
       return t("mission.wait.if.node", { mission: aim.mission, node: aim.node });
+    case "memory":
+      return t("mission.wait.if.memory");
   }
 }
 

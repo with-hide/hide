@@ -12,8 +12,10 @@
 //! A mission or node target is judged from the mission book on every save
 //! of it (`judge_book_waits`, D-11) and a pull request, CI or branch target
 //! by the code host reads `runtime/mission_outside.rs` makes for waiting
-//! nodes too. The core's tick (`tick_waits`) passes deadlines, ends the waits
-//! of agents that ended (D-22) and looks again at every followed project.
+//! nodes too. A free memory target is judged by its machine's last pressure
+//! reading, the one agent sleep reads (`release_memory_waits`, mission-151).
+//! The core's tick (`tick_waits`) passes deadlines, ends the waits of agents
+//! that ended (D-22) and looks again at every followed project.
 
 use std::collections::BTreeSet;
 
@@ -34,6 +36,19 @@ const TICK_EVERY_MS: u64 = 10_000;
 /// A deadline's seven days, given to a waiting node from before deadlines
 /// at the first read of this build (D-19).
 const DEFAULT_WAIT_MS: u64 = crate::waits::DEFAULT_WAIT_MINUTES as u64 * 60_000;
+
+/// The least time between two waits on free memory met on one machine
+/// (operator decision D1, mission-151): the step the first starts has a
+/// minute to take its memory before the next is let go.
+pub(crate) const MEMORY_RELEASE_EVERY_MS: u64 = 60_000;
+
+/// One wait on free memory in its machine's line, an agent's or a waiting
+/// node's (D1): ordered by when it started, then by what it is.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum MemoryWaiter {
+    Agent(String),
+    Node { mission: String, at: usize },
+}
 
 /// The subject of the notice about agent wait `id`.
 pub(crate) fn wait_subject(id: &str) -> String {
@@ -59,15 +74,25 @@ pub(super) fn settle_wait_deadlines(book: &mut crate::missions::MissionBook, now
 
 /// What `hide wait list` and an answer say of one wait, with how it ended
 /// when it already did (a mission closed before the wait was made).
-fn wait_json(wait: &AgentWait) -> Value {
+/// A memory target whose machine cannot be read says so beside it
+/// (`unread`), and its words with it.
+fn wait_json(wait: &AgentWait, unread: bool) -> Value {
     let mut answer = json!({
         "id": wait.id,
         "target": wait.target,
         "words": wait.target.words(),
         "until_unix_ms": wait.until_unix_ms,
     });
-    if let (Some(ended), Some(fields)) = (&wait.ended, answer.as_object_mut()) {
-        fields.insert("ended".into(), json!(ended.outcome.key()));
+    if let Some(fields) = answer.as_object_mut() {
+        if let Some(ended) = &wait.ended {
+            fields.insert("ended".into(), json!(ended.outcome.key()));
+        } else if unread {
+            fields.insert("unread".into(), json!(true));
+            fields.insert(
+                "words".into(),
+                json!(format!("{} (memory not readable)", wait.target.words())),
+            );
+        }
     }
     answer
 }
@@ -87,9 +112,15 @@ impl Runtime {
         let ends_before = self.snapshot.ui_state.waits.seq;
         let mut changed = self.end_waits_of_ended_agents(now);
         changed |= self.pass_wait_deadlines(now);
-        if self.missions.unreadable.is_none() && self.judge_book_waits(now) {
-            self.save_missions();
-            changed = true;
+        if self.missions.unreadable.is_none() {
+            if self.judge_book_waits(now) {
+                self.save_missions();
+                changed = true;
+            }
+        } else {
+            // A book that could not be read holds no waiting node: the
+            // agents' waits on free memory still go, and nothing is saved.
+            self.release_memory_waits(now);
         }
         changed |= self.look_at_followed(now);
         self.mark_waiting_agents();
@@ -235,7 +266,9 @@ impl Runtime {
     /// is made (D-22). Runs on every save of the book and changes it in
     /// place, so it saves nothing itself; whether the book moved.
     pub(super) fn judge_book_waits(&mut self, now: u64) -> bool {
-        let mut book_moved = false;
+        // A waiting node met by free memory can meet a wait on that node in
+        // the rounds below.
+        let mut book_moved = self.release_memory_waits(now);
         let rounds = self
             .missions
             .book
@@ -387,6 +420,135 @@ impl Runtime {
         true
     }
 
+    /// Whether `wait` is on free memory of a machine whose last pressure
+    /// read failed (mission-151): it still waits, and where it is named it
+    /// says the memory cannot be read.
+    fn memory_unread(&self, wait: &AgentWait) -> bool {
+        wait.open() && wait.target == WaitTarget::Memory && self.machine_memory_unread(&wait.device)
+    }
+
+    /// Whether machine `device`'s last memory pressure read failed.
+    pub(super) fn machine_memory_unread(&self, device: &str) -> bool {
+        self.memory_pressure
+            .get(device)
+            .is_some_and(crate::memory_pressure::PressureReading::unread)
+    }
+
+    /// Lets go of the waits on free memory (mission-151): on each machine
+    /// whose last pressure reading is free now (`PressureReading::free`),
+    /// its oldest waiter, agents' waits and waiting nodes in one line by
+    /// when each started, and only when none was let go there in the last
+    /// minute (operator decision D1), so the heavy steps they hold back do
+    /// not start together and press the memory again. A waiting node on
+    /// memory starts waiting once its own dependencies are met, since free
+    /// memory now says nothing of the moment the nodes after it start. It
+    /// changes the book in place and saves nothing; whether the book moved.
+    fn release_memory_waits(&mut self, now: u64) -> bool {
+        let mut line: std::collections::BTreeMap<String, Vec<(u64, MemoryWaiter)>> =
+            std::collections::BTreeMap::new();
+        let mut starts = Vec::new();
+        for mission in &self.missions.book.missions {
+            if !mission.status.open() {
+                continue;
+            }
+            let mut lines = None;
+            for (at, node) in mission.nodes().enumerate() {
+                if node.plan.wait_target != Some(WaitTarget::Memory)
+                    || !super::mission_outside::judged(node)
+                {
+                    continue;
+                }
+                if node.status == crate::missions::NodeStatus::Planned {
+                    let lines = lines.get_or_insert_with(|| self.lines_now(mission));
+                    if node
+                        .plan
+                        .depends_on
+                        .iter()
+                        .any(|key| mission.dependency_met(key, lines).is_none())
+                    {
+                        continue;
+                    }
+                    starts.push((mission.id.clone(), at));
+                }
+                line.entry(mission.device_id.clone()).or_default().push((
+                    node.started_at_unix_ms.unwrap_or(now),
+                    MemoryWaiter::Node {
+                        mission: mission.id.clone(),
+                        at,
+                    },
+                ));
+            }
+        }
+        for wait in self.snapshot.ui_state.waits.open() {
+            if wait.target == WaitTarget::Memory {
+                line.entry(wait.device.clone())
+                    .or_default()
+                    .push((wait.created_at_unix_ms, MemoryWaiter::Agent(wait.id.clone())));
+            }
+        }
+        let mut book_moved = false;
+        for (id, at) in starts {
+            book_moved |= self.settle_memory_node(&id, at, None, now);
+        }
+        for (machine, waiters) in line {
+            let free = self
+                .memory_pressure
+                .get(&machine)
+                .is_some_and(|reading| reading.free(now));
+            let rested = self
+                .missions
+                .memory_released
+                .get(&machine)
+                .is_none_or(|at| now.saturating_sub(*at) >= MEMORY_RELEASE_EVERY_MS);
+            if !free || !rested {
+                continue;
+            }
+            let Some((_, first)) = waiters.into_iter().min() else {
+                continue;
+            };
+            crate::diagnostic!(json!({
+                "component": "waits", "kind": "wait.memory_released", "machine": machine,
+                "at_unix_ms": now,
+                "waiter": match &first {
+                    MemoryWaiter::Agent(id) => id.clone(),
+                    MemoryWaiter::Node { mission, at } => format!("{mission}#{at}"),
+                },
+            }));
+            self.missions.memory_released.insert(machine, now);
+            match first {
+                MemoryWaiter::Agent(id) => {
+                    self.end_agent_wait(&id, WaitOutcome::MemoryFree, now);
+                }
+                MemoryWaiter::Node { mission, at } => {
+                    book_moved |=
+                        self.settle_memory_node(&mission, at, Some(WaitOutcome::MemoryFree), now);
+                }
+            }
+        }
+        book_moved
+    }
+
+    /// Settles waiting node `at` of mission `id` on free memory, its events
+    /// staged; whether it changed.
+    fn settle_memory_node(
+        &mut self,
+        id: &str,
+        at: usize,
+        outcome: Option<WaitOutcome>,
+        now: u64,
+    ) -> bool {
+        let Some(mission) = self.missions.book.get_mut(id) else {
+            return false;
+        };
+        let (events, changed) =
+            super::mission_outside::settle_wait_node(mission, at, outcome, now);
+        if changed {
+            // Staged only: this runs inside the book's save.
+            self.stage_mission_events(id, events);
+        }
+        changed
+    }
+
     /// Draws the sleeping rows again: a wait their line reads moved.
     fn wait_rows_moved(&mut self) {
         self.refresh_agent_sleep_rows();
@@ -517,8 +679,9 @@ impl Runtime {
     /// Why `target` cannot be waited on from mission `from` (the caller's
     /// own mission, if any) in `project` on `device`: a mission or node this
     /// book does not hold (another machine's included, D-10), the caller's
-    /// own mission or one that waits on it (D-22), or a pull request or CI
-    /// the project's code host cannot read by number (D-14). `extra` are
+    /// own mission or one that waits on it (D-22), a pull request or CI
+    /// the project's code host cannot read by number (D-14), or free memory
+    /// on a machine whose memory cannot be read (mission-151). `extra` are
     /// waits the same change adds, `(waiting mission, target mission)`.
     pub(super) fn wait_refusal(
         &self,
@@ -528,6 +691,16 @@ impl Runtime {
         project: Option<&str>,
         extra: &[(String, String)],
     ) -> Option<&'static str> {
+        if *target == WaitTarget::Memory {
+            // A machine whose memory cannot be read (a Linux without PSI, a
+            // node too old to answer) would hold the wait to its deadline
+            // for nothing; one not read yet is waited on.
+            return self
+                .memory_pressure
+                .get(device)
+                .is_some_and(crate::memory_pressure::PressureReading::unread)
+                .then_some("wait_memory_unread");
+        }
         if let Some(id) = target.mission() {
             let book = &self.missions.book;
             let loaded = book.get(id);
@@ -596,7 +769,7 @@ impl Runtime {
                     .waits
                     .open()
                     .filter(|wait| wait.agent_id == agent)
-                    .map(wait_json)
+                    .map(|wait| wait_json(wait, self.memory_unread(wait)))
                     .collect();
                 Ok((json!({"waits": waits}), false))
             }
@@ -649,7 +822,7 @@ impl Runtime {
         let minutes = input.minutes().map_err(|_| "wait_deadline_invalid")?;
         // Asked again, the same wait answers (engineering #11).
         if let Some(open) = self.snapshot.ui_state.waits.same(agent, &target) {
-            let mut answer = wait_json(open);
+            let mut answer = wait_json(open, self.memory_unread(open));
             answer["existing"] = json!(true);
             return Ok((answer, false));
         }
@@ -710,7 +883,7 @@ impl Runtime {
             branch_ahead: None,
             ended: None,
         };
-        let answer = wait_json(&wait);
+        let answer = wait_json(&wait, false);
         store.waits.push(wait);
         crate::diagnostic!(json!({
             "component": "waits", "kind": "wait.started", "wait": id, "agent_id": agent,
@@ -727,6 +900,13 @@ impl Runtime {
             if let Some(outcome) = crate::waits::judge_book(&self.missions.book, &target) {
                 self.end_agent_wait(&id, outcome, now);
             }
+        } else if target == WaitTarget::Memory {
+            // Met at once when the memory is free and no waiter there was
+            // let go in the last minute; the pass may let go an older
+            // waiting node instead, which the book keeps.
+            if self.release_memory_waits(now) && self.missions.unreadable.is_none() {
+                self.save_missions();
+            }
         } else if let Some(project) = project {
             self.follow_outside_stored(device, project);
         }
@@ -738,7 +918,7 @@ impl Runtime {
             .waits
             .iter()
             .find(|wait| wait.id == id)
-            .map_or(answer, wait_json);
+            .map_or(answer, |wait| wait_json(wait, self.memory_unread(wait)));
         Ok((answer, true))
     }
 
@@ -764,6 +944,7 @@ impl Runtime {
                 .project
                 .as_deref()
                 .and_then(|project| self.wait_reference(&wait.device, project, &wait.target)),
+            unread: self.memory_unread(wait),
         })
     }
 

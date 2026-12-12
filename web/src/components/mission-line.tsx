@@ -16,7 +16,7 @@
 // accessible name says these words; the line itself is for the eye.
 
 import type { ReactNode } from "react";
-import { ChevronRightIcon, CircleCheckIcon, CircleHelpIcon, CircleXIcon, ClockIcon, FileTextIcon, GitBranchIcon, GitPullRequestDraftIcon, GitPullRequestIcon, HourglassIcon, ListChecksIcon, RocketIcon, SearchIcon, ShieldCheckIcon, UserRoundIcon, WaypointsIcon, WorkflowIcon, type LucideIcon } from "lucide-react";
+import { ChevronRightIcon, CircleCheckIcon, CircleHelpIcon, CircleXIcon, ClockIcon, FileTextIcon, GitBranchIcon, GitPullRequestDraftIcon, GitPullRequestIcon, HourglassIcon, ListChecksIcon, MemoryStickIcon, RocketIcon, SearchIcon, ShieldCheckIcon, UserRoundIcon, WaypointsIcon, WorkflowIcon, type LucideIcon } from "lucide-react";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { linePrLabel, lineToLabel, lineToWords, resultLineWords, waitConditionWords, waitFailureWords, waitTurnWords, type BranchLine, type LineMark, type ResultLine, type ResultTone, type WaitCard, type WaitState } from "../missionLine";
@@ -203,6 +203,8 @@ function aimLook(card: WaitCard): { icon: LucideIcon; tone: string } {
       return { icon: WaypointsIcon, tone: "text-muted-foreground" };
     case "node":
       return { icon: WorkflowIcon, tone: "text-muted-foreground" };
+    case "memory":
+      return { icon: MemoryStickIcon, tone: "text-muted-foreground" };
   }
 }
 

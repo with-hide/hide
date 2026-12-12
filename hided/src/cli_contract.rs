@@ -33,8 +33,8 @@ fn hidden(spec: &Spec) -> bool {
     matches!(spec.words, ["device", verb] if BETWEEN_HIDES.contains(verb))
 }
 
-/// What `hide wait pr|branch|mission` can refuse (PRD core-wait B10, B12,
-/// B14, B15, B19).
+/// What `hide wait pr|branch|mission|memory` can refuse (PRD core-wait
+/// B10, B12, B14, B15, B19; `wait_memory_unread`, mission-151).
 const WAIT_REFUSALS: &[&str] = &[
     "wait_target_invalid",
     "wait_deadline_invalid",
@@ -44,6 +44,7 @@ const WAIT_REFUSALS: &[&str] = &[
     "wait_self",
     "wait_mission_unknown",
     "wait_project_unknown",
+    "wait_memory_unread",
     "wait_agent_unregistered",
 ];
 
@@ -3101,6 +3102,16 @@ pub const COMMANDS: &[Spec] = &[
         refusals: WAIT_REFUSALS,
     },
     Spec {
+        words: &["wait", "memory"],
+        arguments: &[],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[optional("--for", Deadline)],
+        rest: None,
+        answers: &["wait"],
+        refusals: WAIT_REFUSALS,
+    },
+    Spec {
         words: &["wait", "list"],
         arguments: &[],
         repeats: None,
@@ -3713,6 +3724,7 @@ pub const VERBS: &[(&str, &str)] = &[
         "look-ssh",
         "between two Hides: read what the other machine has",
     ),
+    ("memory", "wait for free memory on the machine"),
     ("mission", "wait for a mission or one of its nodes"),
     ("move", "move a View to another area"),
     ("network", "show a page's network requests"),
@@ -4365,7 +4377,9 @@ fn core_answers() -> Value {
     // hook keeps (`contracts/delivery-envelope.json`, `plan_context`).
     map.insert("plan".into(), shape(&["session", "plan"]));
     // An agent's wait (PRD core-wait D-21): its id, target, the target in
-    // words and its deadline; `existing` when the same wait was open.
+    // words and its deadline; `existing` when the same wait was open,
+    // `ended` when it ended at once, and `unread` for free memory on a
+    // machine whose memory cannot be read now.
     map.insert(
         "wait".into(),
         shape(&["id", "target", "words", "until_unix_ms"]),

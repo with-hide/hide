@@ -335,7 +335,7 @@
     "example": "hide task show"
   },
   "wait help": {
-    "line": "Prints the guide for waiting on a pull request, its CI, a branch, a mission or a mission's node: the targets, the deadline and the notice that ends a wait.",
+    "line": "Prints the guide for waiting on a pull request, its CI, a branch, a mission, a mission's node or free memory: the targets, the deadline and the notice that ends a wait.",
     "example": "hide wait help"
   },
   "wait pr": {
@@ -349,6 +349,10 @@
   "wait mission": {
     "line": "Waits until another mission on this machine closes as done, or with --node until one of its nodes is done.",
     "example": "hide wait mission mission-91 --node gitlab-write"
+  },
+  "wait memory": {
+    "line": "Waits until your machine has free memory, its memory pressure below warning, before a heavy build or test run; several waiters on one machine go one a minute, oldest first.",
+    "example": "hide wait memory --for 2h"
   },
   "wait list": {
     "line": "Shows your open waits with their targets and deadlines.",

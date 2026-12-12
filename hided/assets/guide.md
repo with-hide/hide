@@ -83,11 +83,12 @@ hide agent end <id> [--actor <id>] [--keep-pane]
 hide wait pr <number> [--ci] [--for <2h|3d>]
 hide wait branch <name> [--for <2h|3d>]
 hide wait mission <id> [--node <key>] [--for <2h|3d>]
+hide wait memory [--for <2h|3d>]
 hide wait list        hide wait cancel <wait-id>        hide wait help
 ```
 
-- When your next step needs a pull request merged, its CI ended, a branch in main, or another mission or one of its nodes finished, ask Hide to wait instead of polling in a shell: `hide wait` answers its id, target and deadline (7 days unless `--for` says otherwise), and running it again for the same target answers the same wait.
-- Then end your turn. Resting off the operator's screen with no letter unread, you are put to sleep as after a report; one Hide notice tells you the wait was met, failed (closed without a merge, CI failed with the checks named, mission cancelled, node dropped) or passed its deadline, and wakes you if you sleep.
+- When your next step needs a pull request merged, its CI ended, a branch in main, another mission or one of its nodes finished, or free memory on your machine before a heavy build or test run, ask Hide to wait instead of polling in a shell: `hide wait` answers its id, target and deadline (7 days unless `--for` says otherwise), and running it again for the same target answers the same wait.
+- Then end your turn, unless the answer carries `ended` (the target was already met, such as memory that is free now): then carry on at once. Resting off the operator's screen with no letter unread, you are put to sleep as after a report; one Hide notice tells you the wait was met, failed (closed without a merge, CI failed with the checks named, mission cancelled, node dropped) or passed its deadline, and wakes you if you sleep.
 - A Conductor waits inside its plan with a waiting node (`kind: wait`) instead; `hide wait help` has the targets, limits and refusals.
 
 ## Agent profiles

@@ -439,7 +439,13 @@ export type AgentSleep = {
 };
 
 /** What a sleeping agent waits on (`WaitLine`): its target, its deadline and, for a pull request or its CI, how its code host writes it. */
-export type SleepWait = { target: MissionWaitTarget; until_unix_ms: number; reference?: MissionWaitReference | null };
+export type SleepWait = {
+  target: MissionWaitTarget;
+  until_unix_ms: number;
+  reference?: MissionWaitReference | null;
+  /** A wait on free memory whose machine's memory could not be read this time; absent while it reads. */
+  unread?: boolean;
+};
 
 /** Why Hide put an agent to sleep (`contracts/snapshot-wire-enums.json`: `sleep_cause`): its machine was short of memory. */
 export type SleepCause = "memory_pressure";
@@ -1674,8 +1680,8 @@ export type MissionGate = {
 /** A waiting node's pull request or branch (`external`), the shape the branch line reads. */
 export type MissionExternal = { pr: number } | { branch: string };
 
-/** What a waiting node waits on (`WaitTarget`, PRD core-wait D-02). */
-export type MissionWaitTarget = { pr: number } | { ci: number } | { branch: string } | { mission: string } | { node: { mission: string; node: string } };
+/** What a waiting node waits on (`WaitTarget`, PRD core-wait D-02); `{ memory: true }` is free memory on its machine (mission-151). */
+export type MissionWaitTarget = { pr: number } | { ci: number } | { branch: string } | { mission: string } | { node: { mission: string; node: string } } | { memory: true };
 /** How a waiting node's wait failed (`wait_outcome`, D-17); met and open carry none. */
 export type MissionWaitOutcome = "closed_unmerged" | "ci_failed" | "mission_cancelled" | "node_dropped" | "expired";
 /** The change request a pull request or CI target names, as its code host writes it (`#12`, `!12`) and its page. */

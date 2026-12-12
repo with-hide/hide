@@ -12162,6 +12162,7 @@ mod wire_enum_tests {
                 WaitOutcome::MissionCancelled,
                 WaitOutcome::NodeDone,
                 WaitOutcome::NodeDropped,
+                WaitOutcome::MemoryFree,
                 WaitOutcome::Expired,
             ];
             for variant in &outcomes {
@@ -12174,6 +12175,7 @@ mod wire_enum_tests {
                     | WaitOutcome::MissionCancelled
                     | WaitOutcome::NodeDone
                     | WaitOutcome::NodeDropped
+                    | WaitOutcome::MemoryFree
                     | WaitOutcome::Expired => {}
                 }
             }

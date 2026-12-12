@@ -1363,6 +1363,7 @@ impl Runtime {
         self.node_sleep_next_decision_unix_ms.remove(device);
         self.node_sleep_shown_tabs.remove(device);
         self.memory_pressure.remove(device);
+        self.missions.memory_released.remove(device);
     }
 
     fn agent_sleep_tab_panes(&self, tab_id: &str) -> Vec<String> {

@@ -2451,6 +2451,10 @@ impl Runtime {
                         "ui_state.overview_graph_unknown",
                         "Some of the Overview map's stored choices were not recognized; the rest loaded",
                     ),
+                    persistence::UnrecognizedField::Waits => (
+                        "ui_state.waits_unknown",
+                        "Some of the agents' stored waits were not recognized; the rest loaded",
+                    ),
                     persistence::UnrecognizedField::ConductorSettings => (
                         "ui_state.conductor_settings_unknown",
                         "The stored Settings > Mission was not recognized; the defaults were used",

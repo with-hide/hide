@@ -368,9 +368,17 @@ pub struct PhoneNode {
     /// D-15, B22): every target, the pull request and branch too; absent on
     /// any other step and from a core before it. An older bundle ignores it
     /// and draws the step from `external_pr`/`external_branch`, a step of
-    /// another target as a wait with no line.
+    /// another target as a wait with no line. A wait on free memory is not
+    /// here but in `wait_memory`: the bundle before it reads any other shape
+    /// as a node target and would fail on it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_target: Option<crate::waits::WaitTarget>,
+    /// A waiting step that waits on free memory on the mission's machine
+    /// (`WaitTarget::Memory`, mission-151); absent otherwise and from a core
+    /// before it. An older bundle ignores it and draws the step as a wait
+    /// with no line.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub wait_memory: bool,
     /// When its wait passes its deadline (`NodeView::wait_until_unix_ms`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_until_unix_ms: Option<u64>,
@@ -1353,7 +1361,10 @@ fn phone_mission(
                     why: cut(&wait.why),
                     ..wait
                 }),
-                wait_target: source.wait_target,
+                wait_memory: source.wait_target == Some(crate::waits::WaitTarget::Memory),
+                wait_target: source
+                    .wait_target
+                    .filter(|target| *target != crate::waits::WaitTarget::Memory),
                 wait_until_unix_ms: source.wait_until_unix_ms,
                 wait_progress: source
                     .wait_progress
@@ -1661,6 +1672,36 @@ mod tests {
             own.get("wait_checks").is_none() && own.get("unread").is_none(),
             "{own}"
         );
+    }
+
+    /// A bundle before memory waits reads every `wait_target` shape it does
+    /// not know as a node target and fails, so a memory wait travels as
+    /// `wait_memory` beside no `wait_target`.
+    #[test]
+    fn a_wait_on_free_memory_reaches_the_phone_as_its_own_field() {
+        let rest = rest(
+            vec![mission(
+                "m1",
+                10,
+                "running",
+                vec![
+                    node(
+                        "mem",
+                        json!({"kind": "wait", "wait_target": {"memory": true}, "unread": true}),
+                    ),
+                    node("pr", json!({"kind": "wait", "wait_target": {"pr": 13}})),
+                ],
+            )],
+            json!({}),
+        );
+        let sent = serde_json::to_value(projected(&rest)).unwrap();
+        let memory = &sent["items"][0]["nodes"][0];
+        assert_eq!(memory["wait_memory"], true, "{memory}");
+        assert_eq!(memory["unread"], true, "{memory}");
+        assert!(memory.get("wait_target").is_none(), "{memory}");
+        let pr = &sent["items"][0]["nodes"][1];
+        assert_eq!(pr["wait_target"], json!({"pr": 13}));
+        assert!(pr.get("wait_memory").is_none(), "{pr}");
     }
 
     #[test]

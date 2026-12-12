@@ -584,6 +584,9 @@ pub(super) fn settle_wait_node(
     match &outcome {
         None => {
             next.status = NodeStatus::Working;
+            // When it started waiting, which orders the waits on free memory
+            // of one machine (mission-151).
+            next.started_at_unix_ms.get_or_insert(now);
             // Open again, as CI on a new push: the failed checks' line this
             // wrote no longer stands.
             if let Some(WaitOutcome::CiFailed { .. }) = next.wait_outcome.take() {

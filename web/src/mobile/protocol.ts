@@ -224,6 +224,8 @@ export type PhoneMissionNode = MissionNodeBrief & {
   external_state?: PrState;
   /** What a waiting step waits on, when it is due, the progress of a mission it waits on and how it failed (PRD core-wait B22); absent from a Mac before waits. Its pull request is named by `external_reference`. */
   wait_target?: MissionWaitTarget;
+  /** A waiting step on free memory of the mission's machine (mission-151), which `wait_target` leaves out so a bundle before it, which would fail on that shape, draws a wait with no line; absent otherwise and from a Mac before it. */
+  wait_memory?: boolean;
   wait_until_unix_ms?: number;
   wait_progress?: { done: number; total: number };
   wait_outcome?: MissionWaitOutcome;

@@ -1,5 +1,6 @@
 //! Each machine's memory pressure, as its own node answers it
-//! (`Call::MemoryPressure`), for agent sleep's pressure rule.
+//! (`Call::MemoryPressure`), for agent sleep's pressure rule and for a wait
+//! on free memory (`waits::WaitTarget::Memory`).
 //!
 //! The read never runs under `Mutex<Runtime>`: a machine's session-sync
 //! coordinator drives a [`PressureReader`], whose worker asks the node and
@@ -38,7 +39,7 @@ impl PressureReading {
     /// The answer the minute decision sleeps an agent for: a fresh one of
     /// warning or critical. A failed, stale or normal reading sleeps nothing.
     pub(crate) fn pressing(&self, now_unix_ms: u64) -> Option<PressureAnswer> {
-        if now_unix_ms.saturating_sub(self.read_at_unix_ms) > FRESH_FOR_MS {
+        if !self.fresh(now_unix_ms) {
             return None;
         }
         match self.answer {
@@ -50,6 +51,29 @@ impl PressureReading {
             ) => Some(answer),
             Ok(_) | Err(_) => None,
         }
+    }
+
+    /// Whether a wait on free memory is met by it: a fresh answer of normal.
+    /// A warning, a critical, a failed or a stale reading keeps it waiting.
+    pub(crate) fn free(&self, now_unix_ms: u64) -> bool {
+        self.fresh(now_unix_ms)
+            && matches!(
+                self.answer,
+                Ok(PressureAnswer {
+                    level: MemoryPressure::Normal,
+                    ..
+                })
+            )
+    }
+
+    /// Whether the machine could not be read: its last read failed, such as
+    /// a Linux without PSI or a node too old to know the call.
+    pub(crate) fn unread(&self) -> bool {
+        self.answer.is_err()
+    }
+
+    fn fresh(&self, now_unix_ms: u64) -> bool {
+        now_unix_ms.saturating_sub(self.read_at_unix_ms) <= FRESH_FOR_MS
     }
 }
 
@@ -124,5 +148,19 @@ mod tests {
         assert_eq!(level(&reading(Err("no psi".into())), now), None);
         let stale = now + 1;
         assert_eq!(level(&reading(Ok(MemoryPressure::Critical)), stale), None);
+    }
+
+    /// Only a fresh normal answer is free; warning, critical, an error and a
+    /// stale normal answer are not, and only an error is unread.
+    #[test]
+    fn only_a_fresh_normal_answer_is_free() {
+        let now = 1_000_000 + DECISION_INTERVAL_MS;
+        assert!(reading(Ok(MemoryPressure::Normal)).free(now));
+        assert!(!reading(Ok(MemoryPressure::Normal)).free(now + 1));
+        assert!(!reading(Ok(MemoryPressure::Warning)).free(now));
+        assert!(!reading(Ok(MemoryPressure::Critical)).free(now));
+        assert!(!reading(Err("no psi".into())).free(now));
+        assert!(reading(Err("no psi".into())).unread());
+        assert!(!reading(Ok(MemoryPressure::Warning)).unread());
     }
 }

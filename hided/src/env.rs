@@ -297,7 +297,7 @@ pub const REGISTRY: &[EnvKey] = &[
         key: HIDE_TEST_MEMORY_PRESSURE_FILE,
         required: false,
         format: "absolute path of a file holding `normal`, `warning` or `critical`, read at each answer; test-only, set by a runtime test or an isolated candidate",
-        absent_behavior: "This machine's node answers the memory pressure its operating system reports (`hide_platform::memory::pressure`), which agent sleep reads to put the longest-idle agent to sleep under pressure",
+        absent_behavior: "This machine's node answers the memory pressure its operating system reports (`hide_platform::memory::pressure`), which agent sleep reads to put the longest-idle agent to sleep under pressure and a wait on free memory reads to be met",
     },
     EnvKey {
         key: HOME,

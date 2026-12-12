@@ -201,7 +201,8 @@ function plan(state: string, now: number): MissionNode[] {
  * pull request 2848; PRD core-wait D-15-D-17): beside the running mission's
  * outside node, a waiting node for each target in each state its card draws:
  * waiting, under a day, met and failed, then a read that could not say and a
- * deadline that passed.
+ * deadline that passed, and a wait on free memory waiting, unread and met
+ * (mission-151).
  */
 function waits(fixture: ReturnType<typeof missionFixture>, now: number) {
   const raise = (reason: "ci_failed" | "mission_cancelled" | "node_dropped" | "wait_expired" | "pr_closed") => ({ reason, pr: null, to: "conductor" as const, since_unix_ms: now - 4 * MINUTE, choices: ["leave" as const, "drop" as const] });
@@ -213,6 +214,7 @@ function waits(fixture: ReturnType<typeof missionFixture>, now: number) {
   const branch = { wait_target: { branch: "release/1.3" }, external: { branch: "release/1.3" }, outside: { base: "main" } };
   const mission = { wait_target: { mission: "mission-91" }, wait_progress: { done: 2, total: 7 } };
   const gitlab = { wait_target: { node: { mission: "mission-91", node: "gitlab-write" } } };
+  const memory = { wait_target: { memory: true as const } };
   fixture.mission.nodes.push(
     waiting("vendor-sdk", "SDK 업데이트 들어오면", pr(2528, "pending")),
     waiting("vendor-merged", "SDK 업데이트 들어오면", { ...pr(2528, "merged"), ...met }),
@@ -230,6 +232,9 @@ function waits(fixture: ReturnType<typeof missionFixture>, now: number) {
     waiting("gitlab-done", "GitLab 쓰기 들어오면", { ...gitlab, ...met }),
     waiting("gitlab-dropped", "GitLab 쓰기 들어오면", { ...gitlab, wait_outcome: "node_dropped", attention: raise("node_dropped") }),
     waiting("release-ci-unread", "릴리스 후보 CI 확인", { ...ci(1232), unread: true }),
+    waiting("memory", "메모리 여유 기다림", memory),
+    waiting("memory-unread", "메모리 여유 기다림", { ...memory, unread: true }),
+    waiting("memory-free", "메모리 여유 기다림", { ...memory, ...met }),
     waiting("vendor-expired", "SDK 업데이트 들어오면", { ...pr(2528, "pending"), wait_until_unix_ms: now - MINUTE, wait_outcome: "expired", attention: raise("wait_expired") }),
   );
   return fixture;
