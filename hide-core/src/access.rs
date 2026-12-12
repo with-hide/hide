@@ -1112,6 +1112,12 @@ pub enum Need {
     Agent,
     /// A spawn under a parent: a connection is never one (B23).
     Parent,
+    /// Makes a mission or changes one its caller conducts: an agent in a
+    /// Hide pane, or a Hide Bot seat's thread, which conducts the missions
+    /// it makes itself (PRD bot-thread-conductor D-20, B23); a connection
+    /// conducts none, a Conductor it starts does (PRD hide-external-control
+    /// D-12).
+    Conduct,
     /// Reads the caller's project's Memory: an agent's checkout, or a Hide
     /// Bot seat's bot's default project, the one its hooks are answered for
     /// (ADR 0068). A connection has no project and starts an agent there.
@@ -1151,7 +1157,7 @@ pub fn admit(mode: &Mode, need: Need) -> Result<(), &'static str> {
         (_, Need::Talk) | (Mode::Full, Need::Full) => Ok(()),
         (Mode::Bot { .. }, _) => Err(BOT_TALK_ONLY),
         (Mode::Full, Need::Operator) => Err(OPERATOR_ONLY),
-        (Mode::Full, Need::Agent | Need::Project) => Err(NEEDS_AGENT),
+        (Mode::Full, Need::Agent | Need::Project | Need::Conduct) => Err(NEEDS_AGENT),
         (Mode::Full, Need::Parent) => Err(SPAWN_PARENT),
     }
 }
@@ -1162,10 +1168,12 @@ pub fn admit(mode: &Mode, need: Need) -> Result<(), &'static str> {
 /// asks of its sessions read (PRD Hide Bot 2 D-33). A parent the thread is
 /// not is refused by the ledger, as for any caller. It also reads its bot's
 /// default project's Memory, which the core resolves for the seat (ADR
-/// 0068).
+/// 0068), and conducts the missions its thread makes (PRD
+/// bot-thread-conductor D-20): which mission is its thread's, and what of
+/// one only the operator answers, the core judges where the command runs.
 pub fn admit_seat(need: Need) -> Result<(), &'static str> {
     match need {
-        Need::Parent | Need::Project => Ok(()),
+        Need::Parent | Need::Project | Need::Conduct => Ok(()),
         need => admit(&Mode::Full, need),
     }
 }
@@ -1229,12 +1237,33 @@ pub fn pane_need(command: &crate::pane_command::PaneCommand) -> Need {
 }
 
 /// What a mission command needs: reading missions needs a full connection;
-/// a connection leads none, a Conductor it starts does (D-12).
+/// making one and conducting it needs its Conductor, a pane's agent or a
+/// Hide Bot thread (PRD bot-thread-conductor D-20); taking one over and a
+/// wait are a pane agent's alone, since a thread conducts only what it made
+/// and a wait wakes a pane's turn (PRD core-wait D-21).
 pub fn mission_need(command: &crate::missions::MissionCommand) -> Need {
     use crate::missions::MissionCommand;
     match command {
         MissionCommand::List | MissionCommand::Show { .. } => Need::Full,
-        _ => Need::Agent,
+        MissionCommand::Take { .. }
+        | MissionCommand::Wait { .. }
+        | MissionCommand::WaitList
+        | MissionCommand::WaitCancel { .. } => Need::Agent,
+        MissionCommand::Create { .. }
+        | MissionCommand::Plan { .. }
+        | MissionCommand::Node { .. }
+        | MissionCommand::Start { .. }
+        | MissionCommand::Decide { .. }
+        | MissionCommand::Delay { .. }
+        | MissionCommand::Close { .. }
+        | MissionCommand::Reopen { .. }
+        | MissionCommand::Record { .. }
+        | MissionCommand::Skip { .. }
+        | MissionCommand::Gate { .. }
+        | MissionCommand::GateShow { .. }
+        | MissionCommand::Defect { .. }
+        | MissionCommand::Rename { .. }
+        | MissionCommand::Settings => Need::Conduct,
     }
 }
 
@@ -1874,6 +1903,7 @@ mod tests {
         assert_eq!(admit(&Mode::Full, Need::Agent), Err(NEEDS_AGENT));
         assert_eq!(admit(&Mode::Full, Need::Project), Err(NEEDS_AGENT));
         assert_eq!(admit(&Mode::Full, Need::Parent), Err(SPAWN_PARENT));
+        assert_eq!(admit(&Mode::Full, Need::Conduct), Err(NEEDS_AGENT));
         assert_eq!(admit(&bot(), Need::Talk), Ok(()));
         for need in [
             Need::Full,
@@ -1881,11 +1911,38 @@ mod tests {
             Need::Agent,
             Need::Project,
             Need::Parent,
+            Need::Conduct,
         ] {
             assert_eq!(admit(&bot(), need), Err(BOT_TALK_ONLY), "{need:?}");
         }
         assert_eq!(admit_seat(Need::Project), Ok(()));
         assert_eq!(admit_seat(Need::Agent), Err(NEEDS_AGENT));
+    }
+
+    /// PRD bot-thread-conductor D-20, B23: a Hide Bot seat makes and conducts
+    /// missions, which a full connection still does not, and taking one over
+    /// or waiting stays a pane agent's.
+    #[test]
+    fn a_seat_conducts_missions_and_a_full_connection_still_does_not() {
+        use crate::missions::MissionCommand;
+        let create = MissionCommand::Create {
+            title: "Fix the bug".into(),
+            scope: None,
+            cap: None,
+            github: None,
+        };
+        let take = MissionCommand::Take {
+            mission: "mission-1".into(),
+            handover: None,
+        };
+        assert_eq!(admit_seat(mission_need(&create)), Ok(()));
+        assert_eq!(admit(&Mode::Full, mission_need(&create)), Err(NEEDS_AGENT));
+        assert_eq!(admit_seat(mission_need(&take)), Err(NEEDS_AGENT));
+        assert_eq!(
+            admit_seat(mission_need(&MissionCommand::WaitList)),
+            Err(NEEDS_AGENT)
+        );
+        assert_eq!(admit_seat(mission_need(&MissionCommand::List)), Ok(()));
     }
 
     #[test]

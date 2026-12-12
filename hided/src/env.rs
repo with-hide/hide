@@ -38,6 +38,11 @@ pub const HIDE_PANE_ID: &str = hide_agent_hooks::pane::HIDE_PANE_ID;
 pub const HIDE_INSTALL: &str = hide_agent_hooks::route::INSTALL_VARIABLE;
 pub const HIDE_INSTALL_CLI: &str = hide_agent_hooks::route::CLI_VARIABLE;
 pub const HIDE_CAP_REF: &str = "HIDE_CAP_REF";
+/// Set by Desk on a Hide Bot seat's process (optional): when its
+/// `HIDE_CAP_REF` is gone, the seat ended and the command is refused
+/// `desk_not_running`, never retried as a pane's bootstrap. Absent, a gone
+/// reference falls back to that bootstrap as before.
+pub const HIDE_DESK_SEAT: &str = hide_desk::adapter::SEAT_VARIABLE;
 /// Which bot a `hide` command runs as, when its home keeps several bots'
 /// keys (`access_cli`).
 pub const HIDE_BOT: &str = "HIDE_BOT";

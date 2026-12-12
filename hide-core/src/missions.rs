@@ -118,6 +118,17 @@ pub enum MissionStatus {
 }
 
 impl MissionStatus {
+    /// Its stored spelling, which a refusal that names a mission says it in.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Planning => "planning",
+            Self::Running => "running",
+            Self::MergeWait => "merge_wait",
+            Self::Done => "done",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
     /// Whether the mission still runs work, which is when its cap applies.
     pub fn open(self) -> bool {
         matches!(self, Self::Planning | Self::Running | Self::MergeWait)
@@ -3893,9 +3904,11 @@ pub(crate) fn apply_plan(
             node
         })
         .collect();
-    // The question a gate asked goes with that gate when the plan changes
-    // or takes it away, so the next gate can ask; a question of the
-    // Conductor's own stays (PRD mission-human-gate D-15, B14).
+    // The question a gate asked goes with it when the plan rewords it, so
+    // it asks again in its new words; a question of the Conductor's own
+    // stays (PRD mission-human-gate D-15, B14). A plan that would take away
+    // or move a gate that asks is refused before it is kept
+    // (`Runtime::keep_operator_gates`, PRD bot-thread-conductor D-19).
     if let Some(owner) = gate_asked(mission)
         && (changes.removed.contains(&owner.key) || changes.gates.contains(&owner.key))
     {
@@ -4417,10 +4430,16 @@ pub fn next_action(code: &str) -> &'static str {
             "Another session conducts this mission; ask the operator before taking it over"
         }
         "mission_not_conductor" => {
-            "Only the mission's Conductor can change it, but a node's worker sets its own node's --pr, --branch and --line; take it over with hide mission take <id> once it has none"
+            "Only the mission's Conductor can change it, but a node's worker in a pane sets its own node's --pr, --branch and --line; an agent in a pane takes it over with hide mission take <id> once it has none, and a Hide Bot thread conducts only the mission it made"
         }
         "mission_already_conducting" => {
-            "Close or cancel the mission you conduct before creating another"
+            "You conduct one open mission at a time, and the refusal names the one you conduct now: finish it first (one waiting for its merges ends once the operator merges what hide mission show lists, so tell them what to merge), or close or cancel it with hide mission close, then create the next"
+        }
+        "mission_thread_project_unknown" => {
+            "This thread names no project for the mission: ask the operator in your reply which registered project it works in; they name it with @ in their next message, or give this bot a default project in its settings, and you create the mission again"
+        }
+        "mission_thread_session" => {
+            "A Hide Bot thread conducts the missions it starts itself, so a session it started neither makes nor takes one: report what you found to the thread the refusal names with hide letter send <it> --kind report, and it makes the mission"
         }
         "mission_cancelled" => "A cancelled mission does not reopen; create a new mission",
         "mission_closed" => "Reopen the mission with hide mission reopen before changing it",
@@ -4494,7 +4513,7 @@ pub fn next_action(code: &str) -> &'static str {
             "Give a preset only to a general node (\"kind\": \"general\", \"preset\": \"research\", \"verify\" or \"deploy\"); an old kind name (\"research\", \"verify\") stands for its own preset"
         }
         "mission_gate_before_start" => {
-            "The node's start gate waits on the operator: start its worker once they pass it on the map, or relay their go with hide mission gate <node> --pass --said <their words>; after a fix they asked for, make it and record its line, and the gate asks again; a dropped node's gate cannot ask, so plan its work again as a new node with a new key, whose start gate asks, or, on the operator's word only, give the dropped node \"gate\": null"
+            "The node's start gate waits on the operator: start its worker once they pass it on the map, or, from a Conductor's pane, relay their go with hide mission gate <node> --pass --said <their words> (a Hide Bot thread asks them to answer on the card instead); after a fix they asked for, make it and record its line, and the gate asks again; a dropped node's gate cannot ask, so plan its work again as a new node with a new key, whose start gate asks, or, on the operator's word only, give the dropped node \"gate\": null"
         }
         "mission_gate_node_started" => {
             "A start gate asks before the node's worker is bound, and this node already started: give it an end gate, or none with \"gate\": null"
@@ -4675,7 +4694,7 @@ pub fn next_action(code: &str) -> &'static str {
             "A done node's gate cannot change, since the operator can no longer look before it finishes: put the check on a node not yet done"
         }
         "mission_gate_operator_only" => {
-            "A gate passes only on the operator's answer: they answer on the decision card or the phone, or you relay what they said in your pane with hide mission gate <node> --pass|--fix --said \"<their words>\""
+            "A gate is the operator's: it passes or reopens only on their answer on the decision card, the map or the phone, which a Conductor in a pane may relay from its pane with hide mission gate <node> --pass|--fix --said \"<their words>\" and a Hide Bot thread does not relay; a plan keeps a gate that asks or that passed where it stands, with its node, kind and preset (a gate that asks may be reworded), so plan the other changes without it; to give up the node's work, drop it with hide mission node <key> --status dropped, which leaves its gate unanswered"
         }
         "mission_gate_words_missing" => {
             "Quote the operator's own words with --said \"<what they said>\"; a gate never passes or reopens without them"

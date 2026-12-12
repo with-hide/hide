@@ -219,6 +219,59 @@ impl Runtime {
             && (asks(mission.question.as_ref(), node) || self.gate_reached(mission, node))
     }
 
+    /// Refuses a plan that would take from the operator a gate that is
+    /// theirs now (PRD bot-thread-conductor D-19, B21), whoever conducts:
+    /// a gate that waits on their answer (`gate_open`) keeps its node, the
+    /// node's kind and preset (the work the gate looks at), and asks where it
+    /// did, before the node starts or at its end after the same step, so no
+    /// work goes past it unanswered; a gate they passed keeps all that and
+    /// its words, so their pass is never carried to other work or replaced
+    /// by another gate. Rewording a waiting gate of the same work is no
+    /// removal: it stays the node's gate and asks again in its new words. A
+    /// gate still ahead, and every other change to the same node, are the
+    /// plan's as before.
+    pub(super) fn keep_operator_gates(
+        &self,
+        current: &Mission,
+        next: &Mission,
+    ) -> Result<(), String> {
+        for node in current.nodes() {
+            let Some(line) = crate::mission_criteria::gate(&node.criteria) else {
+                continue;
+            };
+            let passed = line.state == CriterionState::Pass;
+            if !self.gate_held(current, node) {
+                continue;
+            }
+            let kept = next
+                .node(&node.key)
+                .filter(|after| {
+                    after.plan.kind == node.plan.kind && after.plan.preset == node.plan.preset
+                })
+                .and_then(|after| crate::mission_criteria::gate(&after.state.criteria))
+                .is_some_and(|after| {
+                    after.when == line.when
+                        && after.after == line.after
+                        && (!passed || after.text == line.text)
+                });
+            if !kept {
+                return Err(crate::coordination::refusal(
+                    "mission_gate_operator_only",
+                    &node.key,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `node`'s gate is the operator's now: it waits on their
+    /// answer, or they passed it (PRD bot-thread-conductor D-19).
+    pub(super) fn gate_held(&self, mission: &Mission, node: Node<'_>) -> bool {
+        crate::mission_criteria::gate(&node.criteria)
+            .is_some_and(|line| line.state == CriterionState::Pass)
+            || self.gate_open(mission, node)
+    }
+
     /// Whether each of `mission`'s nodes, in the record's order, waits on
     /// the operator's answer to its gate and owes nothing else: a start gate
     /// open, or an end gate open with every other line met. An end gate
@@ -527,6 +580,16 @@ impl Runtime {
         now: u64,
     ) -> Result<(Value, bool), String> {
         let id = self.gate_mission(actor, named)?;
+        // A Hide Bot thread relays no one's words: its box takes the
+        // operator's and an outside connection's alike, so only the
+        // operator's own answer on a screen passes or reopens its gate (PRD
+        // bot-thread-conductor D-09, B19).
+        if actor.desk_thread_number().is_some() {
+            return Err(crate::coordination::refusal(
+                "mission_gate_operator_only",
+                node,
+            ));
+        }
         let answer = if pass {
             GateAnswer::Pass
         } else {

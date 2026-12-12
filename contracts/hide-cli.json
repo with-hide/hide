@@ -9629,6 +9629,8 @@
                 "mission_full",
                 "mission_projects_loading",
                 "mission_project_unknown",
+                "mission_thread_project_unknown",
+                "mission_thread_session",
                 "mission_cap_out_of_range"
             ],
             "repeats_at_most": null,
@@ -9715,6 +9717,7 @@
                 "mission_preset_invalid",
                 "mission_gate_node_started",
                 "mission_gate_after_invalid",
+                "mission_gate_operator_only",
                 "mission_device_node_refused",
                 "mission_profile_unknown"
             ],
@@ -10342,6 +10345,7 @@
                 "mission_gate_not_open",
                 "mission_gate_passed",
                 "mission_gate_words_missing",
+                "mission_gate_operator_only",
                 "mission_closed"
             ],
             "repeats_at_most": null,
@@ -10659,7 +10663,8 @@
             "refusals": [
                 "mission_conducted",
                 "mission_cancelled",
-                "mission_other_project"
+                "mission_other_project",
+                "mission_thread_session"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -13552,7 +13557,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:aeb9266a1092295f76be35ce1dca89472a98b9807f58c0687291da1b02d5feeb",
+    "digest": "sha256:65095c9e1668dbe5f70db47c77d3ac4679ad69829fb7b62361118b8ba9da15d5",
     "envelopes": {
         "access": {
             "answer": "value",

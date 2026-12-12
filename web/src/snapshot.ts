@@ -1758,6 +1758,7 @@ export type MissionEvent = {
   options?: string[];
   count?: number;
   pr?: number;
+  /** Where an `answered` event's answer came from; an `answered` event with none is a Hide Bot thread Conductor's question taken back (거둠). */
   source?: "banner" | "conversation";
   /** A skipped line's key, or for `reopened` the node that found the defect. */
   criterion?: string;

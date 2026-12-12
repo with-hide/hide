@@ -507,6 +507,11 @@ fn draw_mission(mission: &Value, now: u64) -> Result<String, String> {
     if let Some(decision) = mission["decision"].as_str() {
         let _ = writeln!(out, "decision · {decision}");
     }
+    // A Hide Bot thread conducts as itself, not from a pane (PRD
+    // bot-thread-conductor D-02).
+    if let Some(thread) = mission["conductor"]["thread"].as_u64() {
+        let _ = writeln!(out, "Conductor · Hide Bot thread #{thread}");
+    }
     if mission["conductor"]["present"] == false && mission["status"] != "done" {
         let _ = writeln!(out, "no Conductor · take it over with hide mission take");
     }
@@ -980,6 +985,20 @@ mod tests {
              \x20 later · planned · waiting · disk · 40m left · waits on show\n\
              \x20 old · dropped\n"
         );
+    }
+
+    /// PRD bot-thread-conductor D-02: a mission a Hide Bot thread conducts
+    /// names the thread, never a pane.
+    #[test]
+    fn a_thread_conductor_is_named_by_its_thread() {
+        let mut shown = mission();
+        shown["mission"]["conductor"] = json!({"present": true, "thread": 109});
+        let drawn = draw(&shown, NOW).unwrap();
+        assert!(
+            drawn.contains("\nConductor · Hide Bot thread #109\n"),
+            "{drawn}"
+        );
+        assert!(!draw(&mission(), NOW).unwrap().contains("Hide Bot thread"));
     }
 
     /// mission-82 c2: a node's time splits at its start and where its

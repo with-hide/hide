@@ -298,13 +298,17 @@ impl Runtime {
         self.desk.stored.settings.enabled && self.desk.threads.line(thread).is_some()
     }
 
-    /// Whether a Hide Bot thread started `conductor`'s session, by its
+    /// Whether a Hide Bot thread conducts the mission itself (PRD
+    /// bot-thread-conductor D-01) or started `conductor`'s session, by its
     /// registration or, before it has one, its pane and session (PRD Hide
     /// Bot 2 D-48: a mission's `from`).
     pub(in crate::runtime) fn bot_started_conductor(
         &self,
         conductor: &crate::missions::Conductor,
     ) -> bool {
+        if conductor.actor.desk_thread_number().is_some() {
+            return true;
+        }
         let started = &self.hide_started;
         started
             .bot_work

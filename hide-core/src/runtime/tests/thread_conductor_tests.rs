@@ -1,0 +1,674 @@
+//! A Hide Bot thread conducts the mission it makes itself (PRD
+//! bot-thread-conductor D-20, D-21, D-09, D-11): its seat's credential makes,
+//! plans and starts the mission in the project its spawns go to, fixed from
+//! then on, and the Conductor record is the thread; what only the operator
+//! answers (a gate's pass or fix, a decision's answer) is never the
+//! thread's, and a session the thread started makes or takes no mission.
+
+use super::*;
+use crate::runtime::desk::test_desk_caller;
+
+/// Thread 1 of the default bot, whose agent session is `thread-session`,
+/// sits in seat 0 with its process open on that session; the bot's default
+/// project is the fixture's, this machine's projects are read, and the
+/// ledger, as the core installs it, holds the thread's registration
+/// (`agent-9`, which hided makes before a thread's create) beside the
+/// fixture's panes, whose `recipient` and `reviewer` the thread started.
+fn thread_seat(runtime: &mut Runtime) -> u64 {
+    runtime.snapshot.git_worktrees_loading = false;
+    let thread = runtime.test_bot_thread(None, "thread-session", &[], 1, 0);
+    runtime.open_test_desk();
+    runtime.test_desk_seat_session(crate::desk::AdapterId::CLAUDE, "thread-session", None);
+    runtime.test_bot_project(Some(("workspace", PROJECT)));
+    with_worker_and_reviewer(runtime);
+    let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+    let actor = Actor::desk_thread(thread, crate::node::TEST_NODE);
+    let mut record = ledger.agents[0].clone();
+    record.id = "agent-9".into();
+    record.name = Some(actor.name.clone());
+    record.session = actor.name.clone();
+    record.instance = actor.pane_id.clone();
+    record.pane = actor.pane_id.clone();
+    record.parent = None;
+    record.actor = actor;
+    for worker in &mut ledger.agents[1..] {
+        worker.parent = Some("agent-9".into());
+    }
+    ledger.agents.push(record);
+    runtime.hide_started = crate::coordination::started::hide_started(&ledger);
+    runtime.delivery_ledger = Ok(Arc::new(ledger));
+    thread
+}
+
+/// The fixture's pane rows, each with the Hide Bot owner the core lays on it
+/// (`Runtime::lay_bot_work`).
+fn rows_owned(runtime: &mut Runtime, rows: &[(&str, Option<crate::model::BotOwner>)]) {
+    runtime.snapshot.navigator.agents = rows
+        .iter()
+        .map(|(pane, owner)| {
+            let mut row = crate::sidebar::project_agents(
+                serde_json::from_value(json!({"agents": [{
+                    "pane_id": pane, "agent": "codex", "agent_status": "idle",
+                    "state_change_seq": 1,
+                }]}))
+                .unwrap(),
+            )
+            .agents
+            .remove(0);
+            row.bot_owner = owner.clone();
+            row
+        })
+        .collect();
+}
+
+/// A `hide mission` command from the seat's process, as hided hands it on.
+fn by_thread(runtime: &mut Runtime, command: Value) -> Result<(Value, bool), String> {
+    let node = crate::node::TEST_NODE;
+    runtime.mission_command(
+        node,
+        &test_desk_caller(),
+        &crate::desk::desk_context(node),
+        serde_json::from_value(command).unwrap(),
+    )
+}
+
+fn code(refused: &str) -> &str {
+    crate::coordination::split_refusal(refused).0
+}
+
+/// D-20, B1, B2: the thread makes, plans and starts its mission in its
+/// bot's default project, at the project's own folder, and conducts it as
+/// itself: its registration, its agent session and the thread's number on
+/// `hide mission show`. A project a later message names moves neither the
+/// mission nor where the thread's sessions for it start.
+#[test]
+fn a_thread_makes_its_mission_in_its_project_and_conducts_it_as_itself() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let thread = thread_seat(&mut runtime);
+    by_thread(
+        &mut runtime,
+        json!({"op": "create", "title": "Fix the bug"}),
+    )
+    .unwrap();
+    let mission = runtime.missions.book.get("mission-1").unwrap();
+    assert_eq!(
+        (
+            mission.project.as_str(),
+            mission.checkout_path.as_str(),
+            mission.workspace_id.as_str()
+        ),
+        (PROJECT, PROJECT, "workspace")
+    );
+    let conductor = &mission.conductor;
+    assert_eq!(
+        conductor.actor,
+        Actor::desk_thread(thread, crate::node::TEST_NODE)
+    );
+    assert_eq!(conductor.agent_id.as_deref(), Some("agent-9"));
+    assert_eq!(
+        conductor
+            .session
+            .as_ref()
+            .map(|session| session.session_id.as_str()),
+        Some("thread-session")
+    );
+    assert_eq!(
+        (conductor.profile.as_ref(), conductor.profile_unknown),
+        (None, false)
+    );
+    assert_eq!(
+        runtime
+            .mission_view_of("mission-1")
+            .unwrap()
+            .conductor
+            .thread,
+        Some(thread)
+    );
+    by_thread(&mut runtime, criteria_plan()).unwrap();
+    by_thread(&mut runtime, json!({"op": "start"})).unwrap();
+    assert_eq!(
+        runtime.missions.book.get("mission-1").unwrap().status,
+        MissionStatus::Running
+    );
+    let actor = Actor::desk_thread(thread, crate::node::TEST_NODE);
+    assert!(
+        runtime
+            .mission_spawn_admission(&actor, None, "mission-1:fix", true)
+            .unwrap()
+            .is_some(),
+        "the thread's spawn for a node is its mission's"
+    );
+
+    // The operator's newest message names another registered project: the
+    // mission's sessions still start in its own.
+    let mut api = runtime.snapshot.navigator.workspaces[0].clone();
+    api.id = "ws-api".into();
+    api.path = "/work/api".into();
+    api.checkouts[0].path = "/work/api".into();
+    api.checkouts[0].workspace_id = "ws-api".into();
+    runtime.snapshot.navigator.workspaces.push(api);
+    let conversation = runtime.test_conversation_of(thread);
+    let id = conversation.next_id();
+    conversation.push(crate::model::DeskItem::User {
+        id,
+        text: "@project(/work/api api) next".into(),
+        at_ms: 2,
+        mentions: vec![crate::model::DeskMention {
+            kind: crate::model::DeskMentionKind::Project,
+            id: "/work/api".into(),
+            name: "api".into(),
+        }],
+        attachments: Vec::new(),
+        author: Default::default(),
+        intent: None,
+    });
+    assert_eq!(
+        runtime.desk_bot_place(&actor, None).as_deref(),
+        Some(PROJECT)
+    );
+    assert_eq!(
+        runtime.missions.book.get("mission-1").unwrap().project,
+        PROJECT
+    );
+}
+
+/// D-20, B2: a thread whose words and bot name no registered project makes
+/// no mission, and the answer says what the operator chooses.
+#[test]
+fn a_thread_with_no_project_makes_no_mission_and_is_told_what_to_choose() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    thread_seat(&mut runtime);
+    runtime.test_bot_project(None);
+    assert_eq!(
+        by_thread(
+            &mut runtime,
+            json!({"op": "create", "title": "Fix the bug"})
+        )
+        .unwrap_err(),
+        "mission_thread_project_unknown"
+    );
+    assert!(runtime.missions.book.missions.is_empty());
+    assert!(crate::missions::next_action("mission_thread_project_unknown").contains(" with @ "));
+}
+
+/// D-21, B3: a thread conducts one open mission, one waiting for its merges
+/// too: its second create is refused naming the open one, which stays.
+#[test]
+fn a_thread_waiting_for_its_merges_makes_no_second_mission() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    thread_seat(&mut runtime);
+    by_thread(
+        &mut runtime,
+        json!({"op": "create", "title": "Fix the bug"}),
+    )
+    .unwrap();
+    runtime
+        .missions
+        .book
+        .missions
+        .iter_mut()
+        .for_each(|mission| mission.status = MissionStatus::MergeWait);
+    assert_eq!(
+        by_thread(
+            &mut runtime,
+            json!({"op": "create", "title": "The next one"})
+        )
+        .unwrap_err(),
+        crate::coordination::refusal("mission_already_conducting", "mission-1 (merge_wait)")
+    );
+    let missions = &runtime.missions.book.missions;
+    assert_eq!(missions.len(), 1);
+    assert_eq!(
+        (missions[0].title(), missions[0].status),
+        ("Fix the bug", MissionStatus::MergeWait)
+    );
+}
+
+/// B23: a seat's credential commands only the mission its own thread
+/// conducts: once the seat speaks for another thread, the mission is not
+/// its (`mission_not_conductor`), taking one over is a pane agent's
+/// (`access_needs_agent`), and a released seat is refused
+/// `desk_not_running`; the mission stays as it was.
+#[test]
+fn a_seat_commands_only_its_own_threads_mission_while_it_runs() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let thread = thread_seat(&mut runtime);
+    by_thread(
+        &mut runtime,
+        json!({"op": "create", "title": "Fix the bug"}),
+    )
+    .unwrap();
+    let other = runtime.test_new_thread();
+    runtime.test_desk_seat_thread(other);
+    for command in [
+        json!({"op": "plan", "mission": "mission-1", "plan": criteria_plan()["plan"]}),
+        json!({"op": "start", "mission": "mission-1"}),
+        json!({"op": "close", "mission": "mission-1", "end": "cancelled", "report": "not mine"}),
+    ] {
+        assert_eq!(
+            by_thread(&mut runtime, command.clone()).unwrap_err(),
+            "mission_not_conductor",
+            "{command}"
+        );
+    }
+    assert_eq!(
+        by_thread(&mut runtime, json!({"op": "take", "mission": "mission-1"})).unwrap_err(),
+        crate::access::NEEDS_AGENT
+    );
+    runtime.test_desk_seat_thread(thread);
+    runtime.test_desk_release();
+    assert_eq!(
+        by_thread(&mut runtime, criteria_plan()).unwrap_err(),
+        "desk_not_running"
+    );
+    let mission = runtime.missions.book.get("mission-1").unwrap();
+    assert_eq!(
+        (mission.status, mission.nodes.len()),
+        (MissionStatus::Planning, 0)
+    );
+}
+
+/// D-09, B19, B20, B22: what the operator answers is never the thread's. Its
+/// `gate --pass` or `--fix` is refused `mission_gate_operator_only` and the
+/// gate stays open; its `decide --clear` takes the question back as
+/// withdrawn, with no answer recorded and no decision kept, so a skip of the
+/// failed CI on that question is refused.
+#[test]
+fn a_threads_gate_and_clear_are_never_the_operators_answer() {
+    use crate::mission_criteria::{CriterionKind, CriterionState};
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    thread_seat(&mut runtime);
+    by_thread(
+        &mut runtime,
+        json!({"op": "create", "title": "Fix the bug"}),
+    )
+    .unwrap();
+    by_thread(
+        &mut runtime,
+        two_gates(json!("the parser on a v1 file"), Value::Null),
+    )
+    .unwrap();
+    by_thread(&mut runtime, json!({"op": "start"})).unwrap();
+    checkout_at(&mut runtime, HEAD);
+    by_thread(
+        &mut runtime,
+        json!({"op": "node", "node": "fix", "patch": {"status": "working", "agent_id": "agent-2", "pr": 7}}),
+    )
+    .unwrap();
+    ci_read(&mut runtime, PullRequestChecks::Failed, &["verify"]);
+    assert_eq!(line_state(&runtime, "ci"), CriterionState::Fail);
+
+    for pass in [true, false] {
+        let refused = by_thread(
+            &mut runtime,
+            json!({"op": "gate", "node": "fix", "pass": pass, "said": "looks fine"}),
+        )
+        .unwrap_err();
+        assert_eq!(code(&refused), "mission_gate_operator_only");
+    }
+    let gate = |runtime: &Runtime| {
+        let mission = runtime.missions.book.get("mission-1").unwrap();
+        mission.nodes[0]
+            .criteria
+            .iter()
+            .find(|line| line.kind == CriterionKind::Human)
+            .map(|line| (line.state, line.evidence.clone()))
+    };
+    assert_eq!(gate(&runtime), Some((CriterionState::Open, None)));
+
+    by_thread(
+        &mut runtime,
+        json!({"op": "decide", "line": "Skip the failing verify job?", "node": "fix"}),
+    )
+    .unwrap();
+    let key = runtime
+        .missions
+        .book
+        .get("mission-1")
+        .unwrap()
+        .question
+        .as_ref()
+        .unwrap()
+        .key;
+    by_thread(&mut runtime, json!({"op": "decide", "line": null})).unwrap();
+    let mission = runtime.missions.book.get("mission-1").unwrap();
+    assert!(mission.question.is_none() && mission.decided.is_empty());
+    // Kept as an `answered` event with no source: no one answered. Review
+    // round 2, S7: every field of it is one an older build has, so a build
+    // that writes the history again keeps the mark.
+    let last = runtime.missions.events["mission-1"]
+        .events
+        .last()
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        (last.kind, last.source),
+        (crate::mission_events::EventKind::Answered, None)
+    );
+    assert_eq!(
+        serde_json::to_value(&last).unwrap(),
+        json!({"at_unix_ms": last.at_unix_ms, "kind": "answered", "node": "fix"})
+    );
+    let refused = by_thread(
+        &mut runtime,
+        json!({"op": "skip", "node": "fix", "line": "ci", "reason": "the operator said so", "decision": key}),
+    )
+    .unwrap_err();
+    assert_eq!(code(&refused), "mission_criteria_protected");
+    assert_eq!(line_state(&runtime, "ci"), CriterionState::Fail);
+    assert_eq!(gate(&runtime), Some((CriterionState::Open, None)));
+}
+
+/// PRD mission-map-git-criteria B12, beside D-09: a pane Conductor's clear
+/// says the operator answered in its pane, so the map says answered and the
+/// decision a skip of the node's failed CI rests on is kept, as it was; only a
+/// thread's clear withdraws.
+#[test]
+fn a_pane_conductors_clear_keeps_the_decision_a_skip_rests_on() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    running_criteria_mission(&mut runtime);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "decide", "line": "Skip the failing verify job?", "node": "fix"}),
+    )
+    .unwrap();
+    let key = runtime
+        .missions
+        .book
+        .get("mission-1")
+        .unwrap()
+        .question
+        .as_ref()
+        .unwrap()
+        .key;
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "decide", "line": null}),
+    )
+    .unwrap();
+    let mission = runtime.missions.book.get("mission-1").unwrap();
+    assert_eq!(
+        mission
+            .decided
+            .iter()
+            .map(|decided| (decided.key, decided.node.as_str()))
+            .collect::<Vec<_>>(),
+        [(key, "fix")]
+    );
+    let last = runtime.missions.events["mission-1"]
+        .events
+        .last()
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        (last.kind, last.source),
+        (
+            crate::mission_events::EventKind::Answered,
+            Some(crate::mission_events::AnswerSource::Conversation)
+        )
+    );
+}
+
+/// D-11, B24: a session a thread started under itself neither makes nor
+/// takes a mission, and the answer names the thread that conducts; a
+/// session no thread started makes one as before.
+#[test]
+fn a_session_a_thread_started_neither_makes_nor_takes_a_mission() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let thread = thread_seat(&mut runtime);
+    rows_owned(
+        &mut runtime,
+        &[
+            ("sender", None),
+            ("recipient", Some(crate::model::BotOwner::kept(thread))),
+        ],
+    );
+    let named = format!("hide:thread:{thread}");
+    assert_eq!(
+        command(
+            &mut runtime,
+            "recipient",
+            json!({"op": "create", "title": "Fix the bug"})
+        )
+        .unwrap_err(),
+        crate::coordination::refusal("mission_thread_session", &named)
+    );
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Fix the bug"}),
+    )
+    .unwrap();
+    assert_eq!(
+        command(
+            &mut runtime,
+            "recipient",
+            json!({"op": "take", "mission": "mission-1"})
+        )
+        .unwrap_err(),
+        crate::coordination::refusal("mission_thread_session", &named)
+    );
+    assert_eq!(
+        runtime
+            .missions
+            .book
+            .get("mission-1")
+            .unwrap()
+            .conductor
+            .actor
+            .pane_id,
+        "sender"
+    );
+}
+
+/// Review round 1, S4 (D-20): a mission made during the turn that opened the
+/// thread's session, before the thread's line keeps that session, records
+/// the session and the profile the seat's process runs, not the line's.
+#[test]
+fn a_mission_made_in_the_first_turn_records_the_session_its_seat_runs() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let thread = thread_seat(&mut runtime);
+    runtime.test_thread_session(thread, None);
+    runtime.test_desk_seat_session(crate::desk::AdapterId::CLAUDE, "opened-session", None);
+    by_thread(
+        &mut runtime,
+        json!({"op": "create", "title": "Fix the bug"}),
+    )
+    .unwrap();
+    let conductor = &runtime.missions.book.get("mission-1").unwrap().conductor;
+    assert_eq!(
+        conductor
+            .session
+            .as_ref()
+            .map(|session| session.session_id.as_str()),
+        Some("opened-session")
+    );
+}
+
+/// Review rounds 2 and 3, S4 (D-20): a create the seat's process sent before
+/// its session opened (it acts from its bind) records no session, never the
+/// line's, which may not resume; the session the seat opens fills it once it
+/// does, the new session of a later seat whose resume failed replaces it,
+/// and so does one opened in the old profile after a switch, which the turn
+/// under way runs in. Another thread's open moves nothing.
+#[test]
+fn a_thread_conductors_record_follows_the_session_its_seat_opens() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let thread = thread_seat(&mut runtime);
+    runtime.test_desk_seat_bound();
+    by_thread(
+        &mut runtime,
+        json!({"op": "create", "title": "Fix the bug"}),
+    )
+    .unwrap();
+    let session = |runtime: &Runtime| {
+        runtime
+            .missions
+            .book
+            .get("mission-1")
+            .unwrap()
+            .conductor
+            .session
+            .as_ref()
+            .map(|session| (session.agent.clone(), session.session_id.clone()))
+    };
+    assert_eq!(session(&runtime), None);
+    runtime.test_desk_seat_opened("opened-session", false);
+    assert_eq!(
+        session(&runtime),
+        Some(("claude".to_owned(), "opened-session".to_owned()))
+    );
+    runtime.test_desk_seat_opened("fresh-session", true);
+    assert_eq!(
+        session(&runtime),
+        Some(("claude".to_owned(), "fresh-session".to_owned()))
+    );
+
+    // Switched to another profile while the seat opened: the turn runs in
+    // the old profile's session, which the record names.
+    runtime.test_thread_profile(thread, Some("p-work"));
+    runtime.test_desk_seat_opened("old-profile-session", false);
+    assert_eq!(
+        session(&runtime),
+        Some(("claude".to_owned(), "old-profile-session".to_owned()))
+    );
+    let conductor = &runtime.missions.book.get("mission-1").unwrap().conductor;
+    assert_eq!(
+        (conductor.profile.as_ref(), conductor.profile_unknown),
+        (None, false)
+    );
+
+    // The seat taken by another thread opens its session: this mission keeps
+    // the one its own thread runs.
+    let other = runtime.test_bot_thread(None, "other-session", &[], 2, 0);
+    runtime.test_desk_seat_thread(other);
+    runtime.test_desk_seat_opened("other-line-session", false);
+    assert_eq!(
+        session(&runtime),
+        Some(("claude".to_owned(), "old-profile-session".to_owned()))
+    );
+}
+
+/// Review round 1, S2 (B23): a seat's thread commands only the mission it
+/// conducts, even where another mission bound its registration as a node's
+/// worker: that node's fields and lines stay that mission's Conductor's and
+/// its pane workers'.
+#[test]
+fn a_seat_commands_no_node_of_another_mission_it_was_bound_to() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    thread_seat(&mut runtime);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Fix the bug"}),
+    )
+    .unwrap();
+    command(&mut runtime, "sender", criteria_plan()).unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"status": "working", "agent_id": "agent-9"}}),
+    )
+    .unwrap();
+    for command in [
+        json!({"op": "node", "mission": "mission-1", "node": "fix", "patch": {"line": "mine"}}),
+        json!({"op": "node", "node": "fix", "patch": {"line": "mine"}}),
+        json!({"op": "record", "mission": "mission-1", "node": "fix", "line": "c1", "pass": true, "evidence": "it ran"}),
+    ] {
+        let refused = by_thread(&mut runtime, command.clone()).unwrap_err();
+        assert!(
+            ["mission_not_conductor", "mission_none"].contains(&code(&refused)),
+            "{command}: {refused}"
+        );
+    }
+    // Review round 2, S2: with a mission of its own that is done, a command
+    // naming none means that one and is refused as closed; it never falls
+    // through to the open mission its registration works in.
+    by_thread(&mut runtime, json!({"op": "create", "title": "Its own"})).unwrap();
+    runtime.missions.book.get_mut("mission-2").unwrap().status = MissionStatus::Done;
+    for command in [
+        json!({"op": "node", "node": "fix", "patch": {"line": "mine"}}),
+        json!({"op": "record", "node": "fix", "line": "c1", "pass": true, "evidence": "it ran"}),
+    ] {
+        let refused = by_thread(&mut runtime, command.clone()).unwrap_err();
+        assert_eq!(code(&refused), "mission_closed", "{command}: {refused}");
+    }
+    let fix = node_view(&runtime, "fix");
+    assert_eq!(fix.line, None);
+    assert_eq!(
+        line_state(&runtime, "c1"),
+        crate::mission_criteria::CriterionState::Open
+    );
+}
+
+/// Review round 1, S5 (D-11, B24): the refusal reads the row's owner the
+/// core lays once: a session below one the thread started, kept by the
+/// thread, makes no mission, and one whose row the thread does not answer
+/// (a mission's session the thread only stands for) is not refused here.
+#[test]
+fn a_session_the_thread_keeps_by_its_row_makes_no_mission() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let thread = thread_seat(&mut runtime);
+    rows_owned(
+        &mut runtime,
+        &[
+            ("reviewer", Some(crate::model::BotOwner::kept(thread))),
+            ("sender", Some(crate::model::BotOwner::mission(thread))),
+        ],
+    );
+    assert_eq!(
+        command(
+            &mut runtime,
+            "reviewer",
+            json!({"op": "create", "title": "Fix the bug"})
+        )
+        .unwrap_err(),
+        crate::coordination::refusal("mission_thread_session", &format!("hide:thread:{thread}"))
+    );
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Fix the bug"}),
+    )
+    .unwrap();
+}
+
+/// Review round 1, S8: a thread Conductor's own check of a node no worker
+/// ever had is recorded in the folder its mission works in; it has no pane.
+#[test]
+fn a_thread_records_its_own_check_in_its_missions_folder() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    thread_seat(&mut runtime);
+    by_thread(
+        &mut runtime,
+        json!({"op": "create", "title": "Fix the bug"}),
+    )
+    .unwrap();
+    by_thread(&mut runtime, criteria_plan()).unwrap();
+    by_thread(&mut runtime, json!({"op": "start"})).unwrap();
+    checkout_at(&mut runtime, HEAD);
+    by_thread(
+        &mut runtime,
+        json!({"op": "record", "node": "fix", "line": "check", "pass": true, "evidence": "cargo test passed", "commit": HEAD}),
+    )
+    .unwrap();
+    assert_eq!(
+        line_state(&runtime, "check"),
+        crate::mission_criteria::CriterionState::Pass
+    );
+}

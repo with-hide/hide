@@ -3403,6 +3403,7 @@ impl Runtime {
                 };
                 // The process's identity, which acts from its bind (D-06).
                 held.grant = Some(grant);
+                held.session = Some((adapter, session_id.clone()));
                 held.rss_bytes = None;
                 // A new session whose first message is a command is not told
                 // the guide yet; it is kept to load again once it is, as is
@@ -3450,6 +3451,14 @@ impl Runtime {
                         self.push_notice(thread, DeskNotice::ResumeFailed, Some(adapter), None);
                     }
                     self.desk.threads.changed(thread);
+                }
+                // The mission the thread in this seat conducts names the
+                // session this seat opened, in whichever profile: a turn
+                // under way after a switch runs in it, and the thread's next
+                // open, in its own profile, is followed again. Only this
+                // seat's own thread is moved.
+                if let Some(thread) = thread {
+                    self.follow_thread_conductor(thread);
                 }
                 self.learn_choices(adapter, &choices);
                 self.save_desk();
@@ -3940,6 +3949,7 @@ impl Runtime {
                     return false;
                 };
                 held.untold = None;
+                held.session = None;
                 held.grant = None;
                 held.rss_bytes = None;
                 // Its work ended with it.
@@ -4430,6 +4440,90 @@ impl Runtime {
         seat.thread = Some(thread);
         seat.host.open = true;
         seat.grant = Some(TEST_DESK_GRANT);
+    }
+
+    /// Seat 0's process now speaks for thread `thread`, under the same
+    /// grant: what a seat that went to another thread acts as.
+    pub(in crate::runtime) fn test_desk_seat_thread(&mut self, thread: u64) {
+        self.desk.test_seat_mut().thread = Some(thread);
+    }
+
+    /// Thread `thread`'s line keeps `session`, none before a turn in its
+    /// session ended done.
+    pub(in crate::runtime) fn test_thread_session(&mut self, thread: u64, session: Option<&str>) {
+        self.desk
+            .threads
+            .line_mut(thread)
+            .expect("a thread")
+            .session = session.map(str::to_owned);
+    }
+
+    /// Thread `thread` was switched to `profile` from its box, as the line
+    /// keeps it while its seat's process still runs the old one.
+    pub(in crate::runtime) fn test_thread_profile(&mut self, thread: u64, profile: Option<&str>) {
+        self.desk
+            .threads
+            .line_mut(thread)
+            .expect("a thread")
+            .profile = profile.map(str::to_owned);
+    }
+
+    /// Seat 0's process runs `session` of `agent` in `profile`, as its open
+    /// reported, before any turn in it ended done.
+    pub(in crate::runtime) fn test_desk_seat_session(
+        &mut self,
+        agent: AdapterId,
+        session: &str,
+        profile: Option<&str>,
+    ) {
+        let seat = self.desk.test_seat_mut();
+        seat.session = Some((agent, session.to_owned()));
+        seat.profile = profile.map(str::to_owned);
+    }
+
+    /// Seat 0's process answers the open it was ordered with Claude's
+    /// session `session`, under the grant it was bound with, a new one when
+    /// its resume `failed`.
+    pub(in crate::runtime) fn test_desk_seat_opened(&mut self, session: &str, failed: bool) {
+        let seat = self.desk.test_seat_mut();
+        let tag = *seat.opening.get_or_insert(1);
+        self.test_seat_report(SeatReport::Opened {
+            tag,
+            adapter: AdapterId::CLAUDE,
+            session_id: session.to_owned(),
+            resume_failed: failed,
+            choices: Choices::default(),
+            grant: TEST_DESK_GRANT,
+        });
+    }
+
+    /// Seat 0's process is bound and its session not open yet: what its
+    /// session-start hooks run in.
+    pub(in crate::runtime) fn test_desk_seat_bound(&mut self) {
+        self.desk.test_seat_mut().session = None;
+    }
+
+    /// Seat 0's process ended: its grant acts as no thread any more.
+    pub(in crate::runtime) fn test_desk_release(&mut self) {
+        let seat = self.desk.test_seat_mut();
+        seat.host.open = false;
+        seat.grant = None;
+    }
+
+    /// The default bot's default project is the registered project
+    /// `workspace` at `path`, none with `None`.
+    pub(in crate::runtime) fn test_bot_project(&mut self, project: Option<(&str, &str)>) {
+        let bot = self
+            .desk
+            .bots
+            .list
+            .get_mut(crate::desk::bots::DEFAULT_BOT)
+            .expect("the default bot");
+        bot.project = project.map(|(id, path)| crate::desk::bots::BotProject {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            path: path.to_owned(),
+        });
     }
 
     /// A turn under way in seat 0, in its thread, that no message started.
