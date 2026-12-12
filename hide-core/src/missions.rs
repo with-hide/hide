@@ -7975,7 +7975,10 @@ pub(crate) mod tests {
             "mission_wait_invalid",
         ] {
             let next = next_action(code);
-            assert!(next.contains("4GB") && next.contains("memory"), "{code}: {next}");
+            assert!(
+                next.contains("4GB") && next.contains("memory"),
+                "{code}: {next}"
+            );
         }
     }
 }

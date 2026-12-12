@@ -586,7 +586,9 @@ impl Runtime {
             .flatten()
             .map(|bytes| format!("this machine has {}", crate::waits::Gb::of_bytes(bytes)));
         match (node, total) {
-            (Some(node), Some(total)) => crate::coordination::refusal(code, &format!("{node}: {total}")),
+            (Some(node), Some(total)) => {
+                crate::coordination::refusal(code, &format!("{node}: {total}"))
+            }
             (Some(node), None) => crate::coordination::refusal(code, node),
             (None, Some(total)) => crate::coordination::refusal(code, &total),
             (None, None) => code.to_owned(),
@@ -794,9 +796,8 @@ impl Runtime {
             if reading.unread_for(*ask).is_some() {
                 return Some("wait_memory_unread");
             }
-            let Some(size) = ask.available else {
-                return None;
-            };
+            // The plain ask needs the level alone.
+            let size = ask.available?;
             let Some(total) = reading.total_bytes() else {
                 return Some("wait_memory_unread");
             };

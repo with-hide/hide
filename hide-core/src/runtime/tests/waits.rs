@@ -1167,7 +1167,12 @@ fn a_sized_memory_wait_needs_normal_pressure_and_the_size_available() {
     // No reading yet is unread: both forms are refused, for an agent and
     // for a plan, and so is a size against a reading that gives the memory
     // available but not the machine's.
-    command(&mut runtime, "sender", json!({"op": "create", "title": "Build"})).unwrap();
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Build"}),
+    )
+    .unwrap();
     let plan = |size: Value| {
         json!({"op": "plan", "plan": {"nodes": [
             {"key": "room", "title": "Room", "kind": "wait", "wait": {"memory": size}},
@@ -1188,14 +1193,24 @@ fn a_sized_memory_wait_needs_normal_pressure_and_the_size_available() {
             },
         );
     };
-    for (memory, reading) in [(json!(true), false), (json!("4GB"), false), (json!("4GB"), true)] {
+    for (memory, reading) in [
+        (json!(true), false),
+        (json!("4GB"), false),
+        (json!("4GB"), true),
+    ] {
         if reading {
             no_total(&mut runtime);
         }
         let refused = wait(&mut runtime, "recipient", json!({"memory": memory})).unwrap_err();
-        assert!(refused.contains("wait_memory_unread"), "{memory}: {refused}");
+        assert!(
+            refused.contains("wait_memory_unread"),
+            "{memory}: {refused}"
+        );
         let refused = command(&mut runtime, "sender", plan(memory.clone())).unwrap_err();
-        assert!(refused.contains("mission_wait_memory_unread"), "{memory}: {refused}");
+        assert!(
+            refused.contains("mission_wait_memory_unread"),
+            "{memory}: {refused}"
+        );
     }
     // A node before sizes answers the level alone.
     memory(&mut runtime, Ok(MemoryPressure::Normal), start);

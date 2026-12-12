@@ -45,7 +45,11 @@ impl Gb {
     /// that much memory has, written as a size is.
     pub fn of_bytes(bytes: u64) -> Self {
         let hundredths = bytes.saturating_mul(100) / GB_BYTES;
-        Self(u32::try_from(hundredths).unwrap_or(u32::MAX).min(MAX_GB * 100))
+        Self(
+            u32::try_from(hundredths)
+                .unwrap_or(u32::MAX)
+                .min(MAX_GB * 100),
+        )
     }
 
     pub fn bytes(self) -> u64 {
