@@ -36,6 +36,7 @@
   --text-title: calc(15px * var(--interface-scale, 1));
   --text-headline: calc(18px * var(--interface-scale, 1));
   --radius-reply-bar-agent: 3px;
+  --text-mobile-message-name: calc(16px * var(--interface-scale, 1));
 }
 
 @theme inline {
