@@ -91,14 +91,22 @@ test("a worker's memory wait sleeps it at warning and its notice wakes it at nor
 
     // At rest and off the operator's screen, the waiting worker sleeps within the minute pass.
     await expect.poll(lifecycle, { message: `the waiting worker sleeps; ${records()}`, timeout: 150_000, intervals: [2_000] }).toBe("asleep");
+    // The worker is the lead's child, folded under its row until shown.
+    await page.locator("nav[data-sidebar]").getByRole("button", { name: /^Show the children of / }).first().click();
+    // The sleeping row says what it waits on in its hover card, beside its moon.
     const row = page.locator(`nav[data-sidebar] [data-pane="${workerPane}"]`);
-    await expect(row).toContainText("waiting for free memory", { timeout: 20_000 });
-    await row.scrollIntoViewIfNeeded();
-    await screenshot(page, "wait-memory-worker-asleep");
+    await expect(row.locator('[data-agent-status="sleeping"]')).toBeVisible({ timeout: 20_000 });
+    const hover = async (words: string, shot: string) => {
+      await page.mouse.move(800, 500);
+      await row.locator("[data-agent-open]").hover();
+      await expect(page.getByRole("tooltip")).toContainText(words, { timeout: 20_000 });
+      await screenshot(page, shot);
+    };
+    await hover("waiting for free memory", "wait-memory-worker-asleep");
     await withControl(live, (control) => chooseCoreLanguage(control, "ko"));
-    await expect(row).toContainText("메모리 여유 기다림", { timeout: 20_000 });
-    await screenshot(page, "wait-memory-worker-asleep-ko");
+    await hover("메모리 여유 기다림", "wait-memory-worker-asleep-ko");
     await withControl(live, (control) => chooseCoreLanguage(control, "en"));
+    await page.mouse.move(800, 500);
 
     // Normal pressure ends the wait as met, and its notice wakes the worker into its own conversation.
     fs.writeFileSync(pressure, "normal\n");
