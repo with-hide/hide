@@ -1168,19 +1168,106 @@ pub struct ConnectionStarter {
     pub name: String,
 }
 
-/// The Hide Bot thread that handed a mission's Conductor off (PRD Hide Bot 2
-/// D-39): the Conductor stays the operator's and listed, and its row wears
-/// the bot's face and opens that thread. Read from the coordination ledger's
-/// handoffs (`HideStarted::bot_handoffs`), the record that places the
-/// Conductor in its thread's tab, never judged again from the row.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct BotConductorSnapshot {
+/// A Hide Bot thread named on a row: its number and its bot, which a row
+/// whose press opens that thread (`SidebarAgentSnapshot::opens`) wears the
+/// face of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotThreadRef {
     /// The thread's bot (`ThreadLine::bot`); absent for the default bot's,
     /// as a thread row leaves it out (`DeskThreadRow::bot`).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot: Option<String>,
     /// The thread's number.
     pub thread: u64,
+}
+
+/// The Hide Bot thread that owns a row (mission-150): the one relation every
+/// rule about a thread's sessions reads, laid by `Runtime::lay_bot_work`
+/// from the coordination ledger and the missions' records while Hide Bot is
+/// on, never from a name. Its methods are the decisions; no reader compares
+/// its parts on its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotOwner {
+    /// The thread's number.
+    pub thread: u64,
+    /// The thread's bot; absent for the default bot's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+    pub hold: BotHold,
+}
+
+/// How a thread holds a row it owns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BotHold {
+    /// Work the thread keeps (PRD Hide Bot 2 D-26, D-33): a session it
+    /// started under itself or one delegated below it, unless it or a
+    /// session above it conducts a mission (D-39). The thread answers what
+    /// the row asks first, so nothing on the row calls the operator; the
+    /// thread's own Needs You line does when it must.
+    Kept,
+    /// A session of a mission the thread started (`Runtime::bot_mission_work`):
+    /// a session under the thread that went on to conduct one, whoever
+    /// conducts a mission the thread records now, and every session either
+    /// delegated. The thread's row stands for it on the operator's lists and
+    /// calls for what it asks (operator decision 2026-12-11, mission-147),
+    /// while the thread never answers it (D-39).
+    Mission,
+    /// The mission's Conductor the thread handed off itself
+    /// (`Runtime::bot_starts` less `bot_work_kept`): a `Mission` row whose
+    /// row in the thread's tab wears the bot's face and opens that thread
+    /// (operator 2026-12-10).
+    Conductor,
+}
+
+impl BotOwner {
+    /// The thread answers what the row asks first (`BotHold::Kept`).
+    pub fn thread_answers(&self) -> bool {
+        self.hold == BotHold::Kept
+    }
+
+    /// Thread `thread` keeps the row: the one rule that lets that thread's
+    /// agent type into the row's prompt (D-34).
+    pub fn kept_by(&self, thread: u64) -> bool {
+        self.thread_answers() && self.thread == thread
+    }
+
+    /// The thread's row stands for this one on every list of the
+    /// operator's, so the row itself stands on none (mission-147).
+    pub fn stood_for(&self) -> bool {
+        !self.thread_answers()
+    }
+
+    /// What a press on the row opens instead of its own session: the
+    /// thread, for the Conductor it handed off. The row is read whenever
+    /// that thread is (`agent_state::looked_through_threads`).
+    pub fn opens(&self) -> Option<BotThreadRef> {
+        (self.hold == BotHold::Conductor).then(|| BotThreadRef {
+            bot: self.bot.clone(),
+            thread: self.thread,
+        })
+    }
+}
+
+#[cfg(test)]
+impl BotOwner {
+    /// Work thread `thread` of the default bot keeps.
+    pub(crate) fn kept(thread: u64) -> Self {
+        Self {
+            thread,
+            bot: None,
+            hold: BotHold::Kept,
+        }
+    }
+
+    /// A session of a mission thread `thread` of the default bot started.
+    pub(crate) fn mission(thread: u64) -> Self {
+        Self {
+            thread,
+            bot: None,
+            hold: BotHold::Mission,
+        }
+    }
 }
 
 /// The home's turn: the operator is to act on the work the agent did
@@ -2942,37 +3029,22 @@ pub struct SidebarAgentSnapshot {
     /// `contracts/hided-ws.schema.json`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool: Option<ConnectionStarter>,
-    /// The Hide Bot thread whose work this row is (PRD Hide Bot 2 D-26,
-    /// D-33): a session the thread started under itself, or one delegated
-    /// below it, unless it or a session above it conducts a mission (D-39).
-    /// The thread answers what the row asks first, so nothing on the row
-    /// calls the operator; the thread's own Needs You line does when it
-    /// must (`DeskThreadAskKind::Session`). Set by the runtime from the
-    /// coordination ledger, so a session read never makes it; absent for
-    /// every other row.
+    /// The Hide Bot thread that owns this row and how (`BotOwner`); absent
+    /// for every other row, and for every row while Hide Bot is off or once
+    /// the thread left, when they are the operator's own again.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub bot_thread: Option<u64>,
-    /// The Hide Bot thread that handed this row's session off as a mission's
-    /// Conductor (`BotConductorSnapshot`), which its row wears the bot's face
-    /// for and opens; absent for every other row, a thread's own work
-    /// (`bot_thread`) included.
+    pub bot_owner: Option<BotOwner>,
+    /// What a press on the row opens instead of its own session
+    /// (`BotOwner::opens`), whose bot's face the row wears in its agent
+    /// logo's place; a screen follows it and judges nothing of its own.
+    /// Laid with `bot_owner`; absent for every row a press opens itself.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub bot_conductor: Option<BotConductorSnapshot>,
-    /// The Hide Bot thread whose mission this row's session works in: the
-    /// mission's Conductor the thread handed off, or a session under the
-    /// thread that went on to conduct one, and every session either
-    /// delegated (`Runtime::bot_mission_work`). The thread's row stands for
-    /// the mission on the operator's lists and calls for what the row asks
-    /// (operator decision 2026-12-11, mission-147), so the row stands on
-    /// none of them, while the thread still never answers it (D-39). Set by
-    /// the runtime from the coordination ledger while Hide Bot is on; absent
-    /// for every other row, a thread's own work (`bot_thread`) included.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub bot_mission: Option<u64>,
+    pub opens: Option<BotThreadRef>,
     /// The operator's own lists leave this row out
     /// (`agent_state::listed_for_operator`): work Hide AI's home, an
     /// external tool or a Hide Bot thread keeps, while it asks nothing of
-    /// the operator, and a thread's mission (`bot_mission`), always. Written
+    /// the operator, and a row its thread's stands for
+    /// (`BotOwner::stood_for`), always. Written
     /// with the group, so a wire reader (the phone) follows the core's one
     /// decision instead of making its own; absent while the row is listed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]

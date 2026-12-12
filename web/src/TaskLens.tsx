@@ -8,7 +8,7 @@ import type { TFunction } from "i18next";
 import type { Actions } from "./actions";
 import { deviceScope } from "./agentScope";
 import { AgentRowMark } from "./AgentRowMark";
-import { conductorBotFace } from "./deskBots";
+import { opensBotFace } from "./deskBots";
 import { agentProductName } from "./agentAdapters";
 import { QUIET_LINE_TONE, taskLineTone, agentWithProfile, detailLine, leftTail, asksBehindTail, recordWords, forkLabel, leadWord, lineParts, markTone, markWords, rowDimmed, rowLine, rowSentence, stateLine, withoutLook, type LineParts } from "./agentRow";
 import { AgentForkMark } from "./components/fork-mark";
@@ -543,7 +543,7 @@ function TaskRow({ entry, open, selected, number, showProject, disabled, actions
   // The visible second line follows the button and is read after it, so the name leaves the sentence to it.
   const name = [agent.identity_label, entry.device, forkLabel(t, agent), agentWithProfile(t, agent), recordWords(t, agent), agent.record_summary, words, hideAiWords(t, agent.hide_ai, names, agent.request?.pull_requests)].filter(Boolean).join(", ");
   const lines = useTaskLines(entry, showProject, actions);
-  const conductor = useShellStore((s) => conductorBotFace(agent, s.desk));
+  const conductor = useShellStore((s) => opensBotFace(agent, s.desk));
   return (
     <EntryContextMenu asChild label={t("taskLens.more", { name: agent.identity_label })} title={agent.identity_label} items={menu.items} onSelect={menu.select} disabled={disabled} data-task-context={agent.pane_id}>
     <li className={cn("group/task group/turn relative flex min-w-0 items-stretch rounded-xs pr-xs", !disabled && "cursor-pointer", selected ? "bg-selected" : "hover:bg-accent focus-within:bg-accent", rowDimmed(agent) && "opacity-(--opacity-dimmed)")}

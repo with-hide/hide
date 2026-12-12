@@ -16,6 +16,7 @@ import { notice, noticesOf } from "../test/notices";
 import { useShellStore } from "./store";
 import { TaskLens } from "./TaskLens";
 import { useUiStore } from "./ui";
+import { shownThread } from "./windowThread";
 
 // The sidebar's 태스크 list over a device scope the core already decided
 // (PRD sidebar-task-lens B4-B18). Expected groups, order and lines come from
@@ -224,10 +225,12 @@ it("draws a View to look at as its chip, never the line, ahead of a question the
   expect(container.querySelector('[data-task-row="tool"]')?.textContent).not.toContain("Which order?");
 });
 
-// Operator 2026-12-10: a mission's Conductor a bot's thread handed off stays on the board (D-39) wearing that bot's face in
-// its logo's place, from the core's record of the handoff (`bot_conductor`), and a press opens that thread in its room.
-it("draws a Conductor a bot's thread handed off with the bot's face and opens that thread when pressed", async () => {
-  const conductor = row("conductor", { bot_conductor: { bot: "planner", thread: 7 } } as Partial<AgentRow>);
+// mission-150 T2, the desktop's part (operator 2026-12-10): a row whose press the core laid to open a bot's thread (`opens`, a
+// Conductor the thread handed off) wears that bot's face in its logo's place, and the press, unread as the row is, opens that thread
+// in its room and nothing else: the window then shows that thread (`shownThread`, its `window_thread` report), which the core reads
+// the row with (`thread_look.rs`, `a_conductor_whose_press_opens_its_thread_is_read_when_the_thread_is`).
+it("draws a row the core laid to open a bot's thread with the bot's face, and its press shows that thread, which reads it", async () => {
+  const conductor = row("conductor", { opens: { bot: "planner", thread: 7 }, unread: true } as Partial<AgentRow>);
   const own = row("own");
   const { container, sent } = await render(snapshot([conductor, own], [card("conductor", "working", "hide-main"), card("own", "working", "hide-main")]), [conductor, own]);
   const planner = { id: "planner", name: "Planner", default: false, look: { animal: "owl", color: "teal" }, photo: null };
@@ -239,6 +242,7 @@ it("draws a Conductor a bot's thread handed off with the bot's face and opens th
   await act(async () => task.querySelector<HTMLButtonElement>('[data-task-focus="row"]')!.click());
   const room = useUiStore.getState().deskRoom;
   expect([room.bot, room.thread]).toEqual(["planner", 7]);
+  expect(shownThread(), "the thread the window reports it shows").toBe(7);
   expect(sent.map((event) => event.kind)).not.toContain("focus_pane");
 });
 

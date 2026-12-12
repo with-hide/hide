@@ -121,8 +121,10 @@ pub struct ThreadSession {
     /// A display name when available without a sidebar row, including a bot's name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The Hide Bot thread whose own seat the session is
+    /// (`Actor::desk_thread_number`), which its chip names by its bot.
     #[serde(skip)]
-    pub bot_thread: Option<u64>,
+    pub desk_thread: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

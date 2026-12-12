@@ -472,20 +472,19 @@ pub mod phone {
         /// it reads nothing new.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub tool: Option<String>,
-        /// The Hide Bot thread that handed this mission's Conductor off
-        /// (`SidebarAgentSnapshot::bot_conductor`), whose bot's face the
-        /// phone's row wears and whose thread it opens, as the desktop's
-        /// does. Absent on every other row, so a phone that predates it
-        /// reads nothing new.
+        /// What a press on the row opens instead of its own detail, the
+        /// desktop row's (`SidebarAgentSnapshot::opens`): the Hide Bot
+        /// thread, whose bot's face the row wears. Absent on every other
+        /// row, so a phone that predates it reads nothing new; a phone reads
+        /// an older Mac's `bot_conductor` as this (`rowOpens`).
         #[serde(skip_serializing_if = "Option::is_none")]
-        pub bot_conductor: Option<crate::model::BotConductorSnapshot>,
-        /// The Hide Bot thread whose mission this session works in
-        /// (`SidebarAgentSnapshot::bot_mission`, mission-147): the row stands
-        /// on no list, its thread's row standing for it, and rides beside
-        /// the list (`WireGroups::folded`) so the phone still opens it and
-        /// answers what it asks. Absent on every other row.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub bot_mission: Option<u64>,
+        pub opens: Option<crate::model::BotThreadRef>,
+        /// The Hide Bot thread that owns the row (`SidebarAgentSnapshot::bot_owner`),
+        /// read off the row by [`bot_owner_of`]: a row its thread's stands
+        /// for stands on no list and rides beside it (`WireGroups::folded`),
+        /// so the phone still opens it and answers what it asks.
+        #[serde(skip)]
+        pub bot_owner: Option<crate::model::BotOwner>,
         /// The row's mark (`RowMark`): `turn`, `going`, `waiting`, `done`, `unread`, `quiet` or `asleep`.
         pub mark: String,
         /// What an in-progress row waits on (`AgentWait`), which its line
@@ -964,7 +963,7 @@ pub mod phone {
         pub groups: Cow<'a, [Group]>,
         pub omitted: usize,
         /// The sessions of the missions Hide Bot's threads started, each with
-        /// its children, which no group lists (`PhoneAgent::bot_mission`):
+        /// its children, which no group lists (`BotOwner::stood_for`):
         /// sent beside the groups so a phone opens one from its thread's
         /// 내 차례 line or its mission's page and answers what it asks
         /// (mission-147), within a quarter of the frame's room (`fit_folded`):
@@ -987,7 +986,12 @@ pub mod phone {
             let roots: Vec<&PhoneAgent> = self
                 .off_list
                 .iter()
-                .filter(|agent| agent.bot_mission.is_some())
+                .filter(|agent| {
+                    agent
+                        .bot_owner
+                        .as_ref()
+                        .is_some_and(crate::model::BotOwner::stood_for)
+                })
                 .collect();
             let (folded, left_out) = fit_folded(&roots, room / 4);
             let mut wire = fit_groups(&self.groups, room.saturating_sub(wire_len(&folded)));
@@ -1114,6 +1118,23 @@ pub mod phone {
             let comma = usize::from(!list.is_empty());
             *over = over.saturating_sub(wire_len(&item) + comma);
             *omitted += agents(&item);
+        }
+    }
+
+    /// The Hide Bot thread that owns a row, as the core laid it
+    /// (`SidebarAgentSnapshot::bot_owner`); a value it cannot read is
+    /// logged and read as none, as an invalid task card is.
+    fn bot_owner_of(agent: &Value) -> Option<crate::model::BotOwner> {
+        let owner = agent.get("bot_owner")?;
+        match crate::model::BotOwner::deserialize(owner) {
+            Ok(owner) => Some(owner),
+            Err(error) => {
+                crate::diagnostic!(serde_json::json!({
+                    "component": "mobile_phone", "kind": "agent.bot_owner_invalid",
+                    "pane_id": agent.get("pane_id"), "error": error.to_string(),
+                }));
+                None
+            }
         }
     }
 
@@ -1307,8 +1328,11 @@ pub mod phone {
             // (`Projection::off_list`), where it stood before the thread's
             // row took its place (mission-147): its detail, and the answer to
             // what it asks (`pane_ask`), still find it.
+            let bot_owner = bot_owner_of(agent);
             if agent.get("unlisted").and_then(Value::as_bool) == Some(true)
-                && agent.get("bot_mission").is_none_or(Value::is_null)
+                && !bot_owner
+                    .as_ref()
+                    .is_some_and(crate::model::BotOwner::stood_for)
             {
                 continue;
             }
@@ -1356,16 +1380,8 @@ pub mod phone {
                     .pointer("/tool/name")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
-                bot_conductor: agent.get("bot_conductor").and_then(|conductor| {
-                    Some(crate::model::BotConductorSnapshot {
-                        bot: conductor
-                            .get("bot")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
-                        thread: conductor.get("thread")?.as_u64()?,
-                    })
-                }),
-                bot_mission: agent.get("bot_mission").and_then(Value::as_u64),
+                opens: bot_owner.as_ref().and_then(crate::model::BotOwner::opens),
+                bot_owner,
                 mark: str_of(agent, "mark").to_owned(),
                 wait: agent.get("wait").and_then(Value::as_str).map(str::to_owned),
                 descendants_working: agent

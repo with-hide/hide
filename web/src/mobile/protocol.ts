@@ -57,10 +57,10 @@ export type PhoneAgent = {
   starred?: true;
   /** The external tool whose work the row is, by name, leading its second line as on the desktop's sidebar row (PRD hide-external-control B46); absent on the operator's own rows, and from a Mac that predates it. */
   tool?: string;
-  /** The Hide Bot thread that handed this mission's Conductor off, the desktop row's (`AgentRow.bot_conductor`): the row wears that bot's face and opens the thread; absent on every other row, and from a Mac that predates it. */
+  /** What a press on the row opens instead of its detail, the desktop row's (`AgentRow.opens`): a Hide Bot thread, whose bot's face the row wears. Read through `rowOpens`; absent on every other row. */
+  opens?: { bot?: string; thread: number };
+  /** The same from a Mac before it (1.4.2): read only by `rowOpens`, which can drop it once the phone no longer speaks to a Mac that old. */
   bot_conductor?: { bot?: string; thread: number };
-  /** The thread whose mission this session belongs to; its detail may outlive a bounded list frame. */
-  bot_mission?: number;
   agent_kind: string;
   title: string;
   place: string | null;
@@ -167,6 +167,14 @@ export type PhoneDevice = {
 /** The mark a reached device's row wears for how it is reached, as Settings › Devices' rows do (`WayBadge`): SSH and WSL only. */
 export function linkMark(device: PhoneDevice): "SSH" | "WSL" | null {
   return device.link === "ssh" ? "SSH" : device.link === "wsl" ? "WSL" : null;
+}
+
+/**
+ * What a press on the row opens instead of its detail, as the open computer laid it (`opens`, mission-150): the one reader, which
+ * also takes a 1.4.2 Mac's `bot_conductor` (PHONE_PROTOCOL stays 6); none for every other row.
+ */
+export function rowOpens(agent: PhoneAgent): { bot?: string; thread: number } | null {
+  return agent.opens ?? agent.bot_conductor ?? null;
 }
 
 /** Every agent the list holds and its folded sessions, a parent before its children, preserving each row. */

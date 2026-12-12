@@ -103,7 +103,7 @@ fn thread_rows(runtime: &mut Runtime, thread: u64, tabs: &[&str]) {
         serde_json::from_value(json!({ "agents": agents })).unwrap();
     runtime.snapshot.navigator.agents = crate::sidebar::project_agents(payload).agents;
     for row in &mut runtime.snapshot.navigator.agents {
-        row.bot_thread = Some(thread);
+        row.bot_owner = Some(crate::model::BotOwner::kept(thread));
     }
 }
 
@@ -474,14 +474,16 @@ fn a_conductor_a_thread_handed_off_joins_the_thread_s_tab() {
     assert_eq!(bot_group(&runtime, "hide").unwrap().tabs, [TABS[1]]);
 }
 
-/// A Conductor a thread handed off is no work the thread keeps (D-39); its
-/// row names the thread that started it and that thread's bot
-/// (`bot_conductor`), so in the thread's tab it wears the bot's face and
-/// opens the thread, and the thread whose row stands for its mission on the
-/// operator's lists (`bot_mission`, mission-147), which list it no more; the
-/// thread's own session stays the thread's work and names neither.
+/// A Conductor a thread handed off is no work the thread keeps (D-39): its
+/// row is the thread's as the Conductor of the mission it started
+/// (`BotHold::Conductor`, mission-150), with that thread's bot, so in the
+/// thread's tab it wears the bot's face and a press opens the thread
+/// (`opens`), and the thread's row stands for it on the operator's lists
+/// (mission-147), which list it no more; the thread's own session stays the
+/// thread's work and opens itself.
 #[test]
 fn a_conductor_a_thread_handed_off_names_its_thread_and_bot_on_its_row() {
+    use crate::model::{BotHold, BotOwner, BotThreadRef};
     let (runtime, _) = tab_order_runtime(PATH);
     let mut runtime = with_new_views(runtime, "desk-group");
     runtime.live = Some(FakeEngine::absent().live());
@@ -494,7 +496,7 @@ fn a_conductor_a_thread_handed_off_names_its_thread_and_bot_on_its_row() {
     let mut rows = runtime.snapshot.navigator.agents.clone();
     let started = &runtime.hide_started;
     for row in &mut rows {
-        row.bot_thread = None;
+        row.bot_owner = None;
         row.lineage_session = started
             .bot_work
             .iter()
@@ -504,23 +506,26 @@ fn a_conductor_a_thread_handed_off_names_its_thread_and_bot_on_its_row() {
     }
     runtime.lay_bot_work(&mut rows);
     let of = |pane: &str| rows.iter().find(|row| row.pane_id == pane).unwrap();
+    let owner = |hold| BotOwner {
+        thread,
+        bot: Some("planner".into()),
+        hold,
+    };
     assert_eq!(
-        of("w-order:t2:p").bot_thread,
-        Some(thread),
+        of("w-order:t2:p").bot_owner,
+        Some(owner(BotHold::Kept)),
         "the thread's own session"
     );
-    assert_eq!(of("w-order:t2:p").bot_conductor, None);
-    assert_eq!(of("w-order:t2:p").bot_mission, None);
+    assert_eq!(of("w-order:t2:p").opens, None, "it opens itself");
     assert_eq!(
-        of("w-order:t3:p").bot_thread,
-        None,
+        of("w-order:t3:p").bot_owner,
+        Some(owner(BotHold::Conductor)),
         "the Conductor is no work the thread keeps"
     );
-    assert_eq!(of("w-order:t3:p").bot_mission, Some(thread));
     assert!(!crate::agent_state::listed_for_operator(of("w-order:t3:p")));
     assert_eq!(
-        of("w-order:t3:p").bot_conductor,
-        Some(crate::model::BotConductorSnapshot {
+        of("w-order:t3:p").opens,
+        Some(BotThreadRef {
             bot: Some("planner".into()),
             thread
         })
@@ -533,10 +538,10 @@ fn a_conductor_a_thread_handed_off_names_its_thread_and_bot_on_its_row() {
         .find(|row| row.pane_id == "w-order:t3:p")
         .unwrap();
     assert_eq!(
-        conductor.bot_conductor, None,
-        "with Hide Bot off no thread names it"
+        conductor.bot_owner, None,
+        "with Hide Bot off no thread owns it"
     );
-    assert_eq!(conductor.bot_mission, None);
+    assert_eq!(conductor.opens, None, "a press opens it again");
     assert!(
         crate::agent_state::listed_for_operator(conductor),
         "the operator's own row again"

@@ -127,6 +127,29 @@ it("tells a computer that reads open threads which one its page shows, and marks
   }
 });
 
+// mission-150 T2, the phone's part (operator 2026-12-10): a row whose press the computer laid to open a bot's thread (`opens`, or a
+// 1.4.2 Mac's `bot_conductor`, which `rowOpens` alone reads) wears that bot's face in its logo's place, and the press, unread as the
+// row is, opens that thread's page instead of the row's detail: the phone then tells the computer it shows that thread
+// (`bot_viewing`, the `phone_viewing` threads hided hands the core), which reads the row (`thread_look.rs`,
+// `a_conductor_whose_press_opens_its_thread_is_read_when_the_thread_is`). Any other row keeps its logo.
+it.each(["opens", "bot_conductor"] as const)("opens the thread a row's press is laid to open (%s) and tells the computer it shows it", async (field) => {
+  const { q, serve, click, answer, unmount } = await connect(false, { thread_look: true });
+  const told = () => FakeSocket.instances.at(-1)!.sent.filter((message) => message.type === "bot_viewing" || message.type === "open");
+  try {
+    const finished = (pane: string, over: Partial<PhoneAgent> = {}): PhoneAgent => ({ device_id: "local", pane_id: pane, root_pane_id: pane, group: "done", mark: "unread", wait: null, descendants_working: 0, agent_kind: "claude", title: pane, place: null, device_label: null, changed_at_unix_ms: NOW - 60_000, line: null, status_code: "done", demand: "none", emphasized: true, holds_notification: false, ...over });
+    await serve(BOTS);
+    await serve({ type: "agents", groups: [{ group: "done", count: 2, rows: [{ kind: "agent", ...finished("w1:p4", { [field]: { bot: "deploy", thread: 12 } }) }, { kind: "agent", ...finished("w1:p5") }] }], devices: [], interface_language: "en", color_theme: null });
+    await click('[data-phone-tab="agents"]');
+    expect(q('[data-phone-row="local|w1:p4"] [data-phone-conductor-bot="deploy"] [data-bot-face]')).not.toBeNull();
+    expect(q('[data-phone-row="local|w1:p5"] [data-phone-conductor-bot]')).toBeNull();
+    await click('[data-phone-agent="local|w1:p4"]');
+    await answer({ ok: true, value: page() satisfies PhoneThreadPage });
+    expect(told(), "the thread's page, never the row's detail").toEqual([{ type: "bot_viewing", thread: 12 }]);
+  } finally {
+    await unmount();
+  }
+});
+
 it("refreshes a thread outside the bots frame and updates its older room row after reading", async () => {
   const { q, serve, click, calls, answer, unmount } = await connect();
   try {
@@ -478,7 +501,7 @@ it("keeps a noticed mission session answerable after a later frame omits it, inc
   const { q, connection, serve, type, submit, store, unmount } = await connect();
   try {
     const key = { device_id: "device-b", pane_id: "remote:device-b:pane:w1:p2" };
-    const conductor: PhoneAgent = { ...key, bot_mission: 12, root_pane_id: key.pane_id, group: "seen", mark: "waiting", wait: null, descendants_working: 0, agent_kind: "claude", title: "conductor", place: null, device_label: null, changed_at_unix_ms: NOW, line: null, status_code: "idle", demand: "approval", emphasized: false, holds_notification: false };
+    const conductor: PhoneAgent = { ...key, root_pane_id: key.pane_id, group: "seen", mark: "waiting", wait: null, descendants_working: 0, agent_kind: "claude", title: "conductor", place: null, device_label: null, changed_at_unix_ms: NOW, line: null, status_code: "idle", demand: "approval", emphasized: false, holds_notification: false };
     await serve({ type: "agents", groups: [], devices: [], interface_language: "en", color_theme: null, folded: [conductor] });
     await act(async () => connection.openNoticed(key));
     await serve({ type: "rows", ...key, state: "ok", text: "Allow git push?", lines: 1, more: false });

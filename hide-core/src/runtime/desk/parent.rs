@@ -320,16 +320,17 @@ impl Runtime {
             })
     }
 
-    /// Lays on each row the thread whose work it is (`bot_thread`), by its
-    /// pane and the session its registration holds, so an agent that took
-    /// the pane later is not the thread's; a start's pane is the thread's
-    /// while the start waits for its agent's session (`BotWork::agent_id`).
-    /// A thread's start it no longer keeps, a mission's Conductor, gets the
-    /// thread and its bot instead (`bot_conductor`), so its row in the
-    /// thread's tab wears the bot's face and opens that thread; it and every
-    /// session of its mission get the thread whose row stands for them
-    /// (`bot_mission`).
+    /// Lays on each row the Hide Bot thread that owns it (`BotOwner`), the
+    /// one place the relation is decided, and what a press on the row opens
+    /// (`BotOwner::opens`). Work a thread keeps is matched by its pane and
+    /// the session its registration holds, so an agent that took the pane
+    /// later is not the thread's, and a start's pane is the thread's while
+    /// the start waits for its agent's session (`BotWork::agent_id`); every
+    /// other session of a mission a thread started is the thread's mission
+    /// row (`bot_mission_work`), its Conductor when the thread handed it off
+    /// itself (`bot_starts` less `bot_work_kept`).
     pub(in crate::runtime) fn lay_bot_work(&self, agents: &mut [SidebarAgentSnapshot]) {
+        use crate::model::{BotHold, BotOwner};
         let kept = self.bot_work_kept();
         let missions = self.bot_mission_work();
         let node = self.node.as_str();
@@ -341,53 +342,33 @@ impl Runtime {
             }
             None => work.agent_id.is_none() && work.pane(node) == agent.pane_id,
         };
-        let starting: Vec<(String, u64)> = kept
-            .iter()
-            .filter(|work| work.agent_id.is_none())
-            .map(|work| (work.pane(node), work.thread))
-            .collect();
-        // A thread's own start its threads no longer keep is a mission's
-        // Conductor (D-39): `bot_starts` less `bot_work_kept`, the records
-        // that place it in its thread's tab, a handoff or a session under
-        // the thread that went on to conduct.
+        // Every start a thread no longer keeps is one of its missions'
+        // (`bot_mission_work`), so a Conductor is a mission row too.
         let starts = self.bot_starts();
+        let owner = |thread: u64, hold: BotHold| BotOwner {
+            thread,
+            bot: self
+                .desk
+                .threads
+                .line(thread)
+                .and_then(|line| line.bot.clone()),
+            hold,
+        };
         for agent in agents {
-            agent.bot_thread = kept
+            agent.bot_owner = kept
                 .iter()
-                .find(|work| {
-                    work.pane_id == agent.pane_id
-                        && work.session.is_some()
-                        && work.session == agent.lineage_session
-                })
-                .map(|work| work.thread)
+                .find(|work| runs(work, agent))
+                .map(|work| owner(work.thread, BotHold::Kept))
                 .or_else(|| {
-                    starting
-                        .iter()
-                        .find(|(pane, _)| *pane == agent.pane_id)
-                        .map(|(_, thread)| *thread)
+                    let work = missions.iter().find(|work| runs(work, agent))?;
+                    let hold = if starts.iter().any(|start| runs(start, agent)) {
+                        BotHold::Conductor
+                    } else {
+                        BotHold::Mission
+                    };
+                    Some(owner(work.thread, hold))
                 });
-            agent.bot_mission = if agent.bot_thread.is_some() {
-                None
-            } else {
-                missions
-                    .iter()
-                    .find(|work| runs(work, agent))
-                    .map(|work| work.thread)
-            };
-            agent.bot_conductor = if agent.bot_thread.is_some() {
-                None
-            } else {
-                starts.iter().find(|work| runs(work, agent)).map(|work| {
-                    crate::model::BotConductorSnapshot {
-                        bot: self
-                            .desk
-                            .threads
-                            .line(work.thread)
-                            .and_then(|line| line.bot.clone()),
-                        thread: work.thread,
-                    }
-                })
-            };
+            agent.opens = agent.bot_owner.as_ref().and_then(BotOwner::opens);
         }
     }
 
@@ -473,7 +454,9 @@ impl Runtime {
         let row = self
             .reachable_agent_rows()
             .find(|row| {
-                row.bot_thread == Some(thread)
+                row.bot_owner
+                    .as_ref()
+                    .is_some_and(|owner| owner.kept_by(thread))
                     && crate::address::same_pane(node, node, &row.pane_id, pane)
             })
             .ok_or(crate::access::DESK_NOT_OWN_PANE)?;
@@ -740,15 +723,14 @@ impl Runtime {
             if row.lineage_depth != 0 {
                 continue;
             }
+            let Some(owner) = &row.bot_owner else {
+                continue;
+            };
             // A mission's root the thread started asks the operator through
             // the thread's line at once, never the thread's agent (D-39,
             // mission-147).
-            let (thread, mission) = match (row.bot_thread, row.bot_mission) {
-                (Some(thread), _) => (thread, false),
-                (None, Some(thread)) => (thread, true),
-                (None, None) => continue,
-            };
-            let found = self.desk_session_asks(row, mission);
+            let thread = owner.thread;
+            let found = self.desk_session_asks(row, !owner.thread_answers());
             if !found.is_empty() {
                 asks.entry(thread).or_default().extend(found);
             }
@@ -1898,7 +1880,7 @@ pub(super) mod tests {
                     )
                     .agents
                     .remove(0);
-                    row.bot_thread = Some(1);
+                    row.bot_owner = Some(crate::model::BotOwner::kept(1));
                     row.changed_at_unix_ms = Some(5);
                     asking(&mut row);
                     row
@@ -1953,7 +1935,7 @@ pub(super) mod tests {
             )
             .agents
             .remove(0);
-            row.bot_thread = Some(1);
+            row.bot_owner = Some(crate::model::BotOwner::kept(1));
             row.changed_at_unix_ms = Some(5);
             doing(&mut row);
             self.runtime.snapshot.navigator.agents = vec![row];
@@ -2013,7 +1995,7 @@ pub(super) mod tests {
                     )
                     .agents
                     .remove(0);
-                    row.bot_thread = Some(1);
+                    row.bot_owner = Some(crate::model::BotOwner::kept(1));
                     row.lineage_session = actor.session.clone();
                     row.changed_at_unix_ms = Some(turn + 5);
                     row.turn.number = *turn;
@@ -2086,7 +2068,7 @@ pub(super) mod tests {
             self.runtime
                 .lay_turns(&mut payload, str::to_owned, |_| true, now);
             let mut row = crate::sidebar::project_agents(payload).agents.remove(0);
-            row.bot_thread = Some(1);
+            row.bot_owner = Some(crate::model::BotOwner::kept(1));
             let turn = (row.turn.number, row.turn.rested_start_unix_ms);
             self.runtime.snapshot.navigator.agents = vec![row];
             self.settle_at(now);
@@ -2461,7 +2443,11 @@ pub(super) mod tests {
         asking(&mut rows[0]);
         rows[0].changed_at_unix_ms = Some(5);
         bot.runtime.lay_bot_work(&mut rows);
-        assert_eq!(rows[0].bot_thread, Some(1), "the thread's work");
+        assert_eq!(
+            rows[0].bot_owner,
+            Some(crate::model::BotOwner::kept(1)),
+            "the thread's work"
+        );
 
         bot.runtime.snapshot.navigator.agents = rows;
         assert_eq!(bot.send_refusal("w1:p3"), None, "its agent answers there");
@@ -3002,8 +2988,10 @@ pub(super) mod tests {
     /// delegated are the thread's work, laid on their rows, while Hide Bot
     /// is on; once that session takes a mission, it and its workers leave
     /// the thread's work, which never answers them, and its row stands for
-    /// them instead (`bot_mission`, mission-147): they stand on no list of
-    /// the operator's and call no one from their rows. With Hide Bot off,
+    /// them instead (mission-147): the session is the mission's Conductor
+    /// the thread started (`BotHold::Conductor`), its workers the mission's
+    /// rows (`BotHold::Mission`), on no list of the operator's and calling
+    /// no one from their rows. With Hide Bot off,
     /// or once the thread left, no row stands for them, and they are the
     /// operator's own rows again.
     #[test]
@@ -3049,8 +3037,7 @@ pub(super) mod tests {
             rows.iter()
                 .map(|row| {
                     (
-                        row.bot_thread,
-                        row.bot_mission,
+                        row.bot_owner.as_ref().map(|owner| owner.hold),
                         crate::agent_state::listed_for_operator(row),
                         crate::agent_state::ownership_of(row),
                     )
@@ -3058,15 +3045,17 @@ pub(super) mod tests {
                 .collect::<Vec<_>>()
         };
         use crate::agent_state::Ownership::{Bot as Kept, Operator};
+        use crate::model::BotHold;
+        let kept = Some(BotHold::Kept);
         assert_eq!(
             laid(&bot.runtime),
-            [(Some(1), None, false, Kept), (Some(1), None, false, Kept)],
+            [(kept, false, Kept), (kept, false, Kept)],
             "the thread's work"
         );
         // D-35: with Hide Bot switched off, its sessions run on as the
         // operator's, their questions coming to the operator.
         bot.runtime.desk.stored.settings.enabled = false;
-        let theirs = [(None, None, true, Operator), (None, None, true, Operator)];
+        let theirs = [(None, true, Operator), (None, true, Operator)];
         assert_eq!(laid(&bot.runtime), theirs, "Hide Bot is off");
         bot.runtime.desk.stored.settings.enabled = true;
 
@@ -3075,7 +3064,10 @@ pub(super) mod tests {
         bot.runtime.missions.book.missions.push(mission);
         assert_eq!(
             laid(&bot.runtime),
-            [(None, Some(1), false, Kept), (None, Some(1), false, Kept)],
+            [
+                (Some(BotHold::Conductor), false, Kept),
+                (Some(BotHold::Mission), false, Kept)
+            ],
             "the thread's mission: its row stands for them"
         );
         bot.runtime.desk.stored.settings.enabled = false;
@@ -3083,6 +3075,163 @@ pub(super) mod tests {
         bot.runtime.desk.stored.settings.enabled = true;
         bot.runtime.desk.threads.remove(1);
         assert_eq!(laid(&bot.runtime), theirs, "the thread left");
+    }
+
+    /// mission-150 T1 (B20, B43, D-35, D-39; mission-147): every list of
+    /// the operator's and the phone's reads one relation. A session thread 1
+    /// keeps, a mission's Conductor it handed off and the worker under that
+    /// Conductor, each with a question on its screen, stand on none of the
+    /// operator's lists, the sidebar's 내 차례, 작업 중 and 읽을 것 and its
+    /// sessions (the machine's raised groups and listed rows), the 태스크
+    /// list and Overview (its task cards), nor on the phone's list, while
+    /// the thread's line carries the Conductor's question; with Hide Bot off,
+    /// or once the thread left, each is the operator's own row on every one
+    /// of them again. On every input the phone lists a row exactly when the
+    /// core does.
+    #[test]
+    fn a_thread_s_sessions_stand_on_no_list_and_the_phone_reads_the_same() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let thread = bot.thread.clone();
+        let origin = bot
+            .ledger
+            .agents
+            .iter()
+            .find(|agent| agent.actor.same_identity(&thread))
+            .expect("thread 1 registered")
+            .id
+            .clone();
+        let lead = Child {
+            machine: NODE,
+            pane: "w1:p4",
+            session: "lead",
+        };
+        spawn(&mut bot.ledger, &thread, &origin, false, None, "lead", lead).unwrap();
+        let lead_id = bot.ledger.agents.last().unwrap().id.clone();
+        let mut conductor = pane_on(NODE, "w1:p4", "lead");
+        conductor.name = "child-lead".into();
+        let work = Child {
+            machine: NODE,
+            pane: "w1:p5",
+            session: "work",
+        };
+        spawn(
+            &mut bot.ledger,
+            &conductor,
+            &lead_id,
+            true,
+            None,
+            "work",
+            work,
+        )
+        .unwrap();
+        bot.install();
+        const ROWS: [(&str, &str, Option<&str>); 3] = [
+            (CHILD_PANE, "session", None),
+            ("w1:p4", "lead", None),
+            ("w1:p5", "work", Some("w1:p4")),
+        ];
+        // One project of this machine with a tab for each, so a listed row
+        // is a task its lists and the phone place.
+        {
+            use crate::runtime::tests::{checkout, pane, tab, workspace};
+            let local = bot.runtime.snapshot.navigator.devices[0].id.clone();
+            let mut main = checkout("w1", "w1-main", "/fixture", None);
+            main.has_panes = true;
+            main.tabs = ROWS
+                .iter()
+                .enumerate()
+                .map(|(at, (id, _, _))| {
+                    let mut one = tab("w1", "w1-main", Some(pane(id, "/fixture")));
+                    one.id = Some(format!("w1-main:tab{at}"));
+                    one
+                })
+                .collect();
+            let mut project = workspace("w1", "w1", "/fixture", vec![main]);
+            project.device_id = local;
+            bot.runtime.snapshot.navigator.workspaces = vec![project];
+        }
+        // Each row asking, as a pass lays it; then whether each stands on a
+        // list of the core's and on the phone's.
+        let lists = |bot: &mut Bot| -> Vec<(bool, bool)> {
+            bot.runtime.snapshot.navigator.agents = ROWS
+                .iter()
+                .map(|(pane, session, parent)| {
+                    let mut row = crate::sidebar::project_agents(
+                        serde_json::from_value(json!({"agents": [{
+                            "pane_id": pane, "agent": "claude", "agent_status": "idle",
+                            "state_change_seq": 1,
+                        }]}))
+                        .unwrap(),
+                    )
+                    .agents
+                    .remove(0);
+                    row.lineage_session = crate::engine::tokens::session_digest(session);
+                    row.declared_parent_pane_id = parent.map(str::to_owned);
+                    row.changed_at_unix_ms = Some(5);
+                    row.unread = true;
+                    native_question(&mut row);
+                    row
+                })
+                .collect();
+            bot.runtime.refresh_agent_lineage();
+            bot.runtime.refresh_agent_scopes();
+            bot.runtime.desk_note_session_asks();
+            let scope = &bot.runtime.snapshot.navigator.devices[0].agent_scope;
+            let rest = serde_json::to_value(&bot.runtime.snapshot).unwrap();
+            let phone = crate::agent_state::phone::project(&rest, NODE);
+            ROWS.iter()
+                .map(|(pane, _, _)| {
+                    // `listed` is the pool search and links find a row in,
+                    // every row of the machine, so no list reads it here.
+                    let core = scope.raised.iter().any(|group| {
+                        group
+                            .shown
+                            .iter()
+                            .chain(&group.more)
+                            .any(|row| row.pane_id == *pane)
+                    }) || scope.tasks.cards.iter().any(|card| {
+                        card.root == *pane || card.members.iter().any(|member| member == pane)
+                    });
+                    (core, phone_lists(&phone, pane))
+                })
+                .collect()
+        };
+        let conductor_asks = |bot: &Bot| {
+            bot.asks().iter().any(|ask| {
+                matches!(ask, DeskThreadAskKind::Session { pane_id, .. } if pane_id == "w1:p4")
+            })
+        };
+
+        assert_eq!(lists(&mut bot), [(false, false); 3], "the thread's rows");
+        assert!(conductor_asks(&bot), "the thread's line calls for it");
+
+        bot.runtime.desk.stored.settings.enabled = false;
+        assert_eq!(lists(&mut bot), [(true, true); 3], "Hide Bot is off");
+        assert!(!conductor_asks(&bot));
+
+        bot.runtime.desk.stored.settings.enabled = true;
+        bot.runtime.desk.threads.remove(1);
+        assert_eq!(lists(&mut bot), [(true, true); 3], "the thread left");
+        assert!(!conductor_asks(&bot));
+    }
+
+    /// Whether the phone's list draws `pane`: a group's row, shown or behind
+    /// its fold, or a child hung under one.
+    fn phone_lists(phone: &crate::agent_state::phone::Projection, pane: &str) -> bool {
+        fn holds(agent: &crate::agent_state::phone::PhoneAgent, pane: &str) -> bool {
+            agent.pane_id == pane
+                || agent
+                    .children
+                    .iter()
+                    .chain(&agent.more_children)
+                    .any(|child| holds(child, pane))
+        }
+        phone.groups.iter().any(|group| {
+            group.rows.iter().chain(&group.more).any(|row| {
+                matches!(row, crate::agent_state::phone::GroupRow::Agent(agent) if holds(agent, pane))
+            })
+        })
     }
 
     /// mission-147, review round 1 S2: a session of the operator's own
@@ -3131,7 +3280,9 @@ pub(super) mod tests {
                 })
                 .collect();
             runtime.lay_bot_work(&mut rows);
-            rows.iter().map(|row| row.bot_mission).collect::<Vec<_>>()
+            rows.iter()
+                .map(|row| row.bot_owner.clone())
+                .collect::<Vec<_>>()
         };
         let mut mission = crate::missions::tests::mission();
         mission.conductor.agent_id = Some(taker_id);
@@ -3139,9 +3290,10 @@ pub(super) mod tests {
         bot.runtime.missions.book.missions.push(mission);
         assert_eq!(laid(&bot.runtime), [None, None], "no thread records it");
         bot.runtime.test_thread_mission(1, &id);
+        let mission = Some(crate::model::BotOwner::mission(1));
         assert_eq!(
             laid(&bot.runtime),
-            [Some(1), Some(1)],
+            [mission.clone(), mission],
             "the thread's mission"
         );
     }
@@ -3173,10 +3325,14 @@ pub(super) mod tests {
         mission.conductor.agent_id = Some(taker_id);
         let id = mission.id.clone();
         bot.runtime.missions.book.missions.push(mission);
-        let folded = |runtime: &Runtime| runtime.snapshot.navigator.agents[0].bot_mission;
+        let folded = |runtime: &Runtime| runtime.snapshot.navigator.agents[0].bot_owner.clone();
         bot.runtime.test_thread_mission(1, &id);
         bot.runtime.refresh_desk_mission_calls();
-        assert_eq!(folded(&bot.runtime), Some(1), "laid on the thread's record");
+        assert_eq!(
+            folded(&bot.runtime),
+            Some(crate::model::BotOwner::mission(1)),
+            "laid on the thread's record"
+        );
         bot.runtime.desk.stored.settings.enabled = false;
         bot.runtime.refresh_desk_mission_calls();
         assert_eq!(
@@ -3196,8 +3352,7 @@ pub(super) mod tests {
         let pane = "remote:device-b:pane:w1:p2";
         bot.row(|row| {
             row.pane_id = pane.into();
-            row.bot_thread = None;
-            row.bot_mission = Some(1);
+            row.bot_owner = Some(crate::model::BotOwner::mission(1));
             row.unlisted = true;
             native_question(row);
         });
@@ -3256,8 +3411,7 @@ pub(super) mod tests {
         mission.conductor.agent_id = Some(child_id);
         bot.runtime.missions.book.missions.push(mission);
         bot.row(|row| {
-            row.bot_thread = None;
-            row.bot_mission = Some(1);
+            row.bot_owner = Some(crate::model::BotOwner::mission(1));
             row.lineage_session = crate::engine::tokens::session_digest("session");
             native_question(row);
         });
@@ -3283,8 +3437,7 @@ pub(super) mod tests {
 
         // A native approval that left no words says what it waits on.
         bot.row(|row| {
-            row.bot_thread = None;
-            row.bot_mission = Some(1);
+            row.bot_owner = Some(crate::model::BotOwner::mission(1));
             row.lineage_session = crate::engine::tokens::session_digest("session");
             asking(row);
         });
@@ -3299,8 +3452,7 @@ pub(super) mod tests {
 
         // A question a session it delegated raised to it calls the same way.
         bot.row(|row| {
-            row.bot_thread = None;
-            row.bot_mission = Some(1);
+            row.bot_owner = Some(crate::model::BotOwner::mission(1));
             row.raised = vec![crate::agent_state::escalation::RaisedAsk {
                 verb: crate::agent_state::escalation::Verb::Approval,
                 what: Some("Merge now?".into()),
@@ -3487,7 +3639,7 @@ pub(super) mod tests {
             )
             .agents
             .remove(0);
-            row.bot_thread = Some(1);
+            row.bot_owner = Some(crate::model::BotOwner::kept(1));
             row.lineage_depth = depth;
             row.changed_at_unix_ms = Some(5);
             row
@@ -3623,7 +3775,7 @@ pub(super) mod tests {
         );
         bot.row(|row| {
             asking(row);
-            row.bot_thread = Some(2);
+            row.bot_owner = Some(crate::model::BotOwner::kept(2));
         });
         assert!(bot.send_refused(CHILD_PANE), "not its thread's row");
 
@@ -3761,7 +3913,7 @@ pub(super) mod tests {
         )
         .agents
         .remove(0);
-        row.bot_thread = Some(1);
+        row.bot_owner = Some(crate::model::BotOwner::kept(1));
         row.changed_at_unix_ms = Some(5);
         asking(&mut row);
         crate::runtime::delivery::tests::show_rows(&mut bot.runtime, Some("mini"), vec![row]);

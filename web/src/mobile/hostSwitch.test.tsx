@@ -265,7 +265,7 @@ it.each(["own", "other"] as const)("renders a thread mission page from %s comput
     await act(async () => source.open());
     await serve(source, hello("Mac B"));
   }
-  const conductor: PhoneAgent = { ...listed, pane_id: "w1:p2", root_pane_id: "w1:p2", title: "Conductor", bot_mission: 12 };
+  const conductor: PhoneAgent = { ...listed, pane_id: "w1:p2", root_pane_id: "w1:p2", title: "Conductor" };
   const worker: PhoneAgent = { ...conductor, pane_id: "w1:p3", root_pane_id: "w1:p3", title: "Build release" };
   const mission: PhoneMission = {
     id: "m-thread", title: "Thread release", device_id: "local", device_label: null, status: "running", decision: null, question: null, answer: null, answer_failed: null,

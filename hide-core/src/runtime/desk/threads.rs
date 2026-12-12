@@ -1357,7 +1357,7 @@ impl Runtime {
 
     /// The thread whose line started the session `row` runs (D-28), by the
     /// session that line keeps, whatever the cards' cap and the thread rows'
-    /// window hold, and whatever the row's current owner (`bot_thread`) is:
+    /// window hold, and whatever the row's current owner (`bot_owner`) is:
     /// the record's first message is the task that thread's bot handed
     /// (operator 2026-12-04). One walk of the thread lines, bounded by
     /// [`MAX_THREADS`], for the one session a conversation is open on.
