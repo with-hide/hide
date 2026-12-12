@@ -68,6 +68,8 @@ pub fn split_refusal(refusal: &str) -> (&str, Option<&str>) {
             | "mission_cap_reached"
             | "mission_profile_unknown"
             | "mission_conducted"
+            | "mission_already_conducting"
+            | "mission_thread_session"
             | "mission_criteria_missing"
             | "mission_criteria_too_many"
             | "mission_dependency_unknown"

@@ -82,6 +82,9 @@ enum Binding {
 
 /// What a Desk command refused for an ended Desk process says to do.
 const DESK_NEXT_ACTION: &str = "Restart Hide Bot from its room in Hide";
+/// What a seat's command hears once the reference its seat gave it is gone
+/// (`workspace_cli::DESK_ENDED`): the seat ended and nothing ran.
+pub(crate) const DESK_ENDED_NEXT_ACTION: &str = "This Hide Bot thread's seat ended, and the credential it gave this process with it; nothing ran. The thread's next turn runs in a new seat and can run the command again";
 
 #[derive(Clone)]
 pub struct Capability {

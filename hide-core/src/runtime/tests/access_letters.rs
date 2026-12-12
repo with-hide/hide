@@ -487,11 +487,13 @@ fn a_desk_command_under_another_context_is_refused_as_changed() {
 }
 
 /// D22: Desk works as a bot of the whole Hide does: it reads panes and
-/// missions, and what means an agent in a pane (opening a pane, leading a
-/// mission) is refused it with the table's codes; typing into a pane it did
-/// not start and an agent's sleep are refused it too.
+/// missions, and what means an agent in a pane (opening a pane, taking a
+/// mission over) is refused it with the table's codes; typing into a pane it
+/// did not start and an agent's sleep are refused it too. The missions its
+/// thread makes itself are `thread_conductor_tests`' (PRD
+/// bot-thread-conductor D-20).
 #[test]
-fn desk_reads_panes_and_missions_and_leads_nothing() {
+fn desk_reads_panes_and_missions_and_takes_no_mission_over() {
     let fixture = Fixture::start();
     fixture.runtime.lock().unwrap().open_test_desk();
     let desk_context = crate::desk::desk_context(crate::node::TEST_NODE);
@@ -542,18 +544,16 @@ fn desk_reads_panes_and_missions_and_leads_nothing() {
         crate::missions::MissionCommand::List,
     );
     assert!(listed.is_ok(), "{listed:?}");
-    let created = runtime.mission_command(
+    let taken = runtime.mission_command(
         node,
         &test_desk_caller(),
         &desk_context,
-        crate::missions::MissionCommand::Create {
-            title: "desk's".into(),
-            scope: None,
-            cap: None,
-            github: None,
+        crate::missions::MissionCommand::Take {
+            mission: "mission-1".into(),
+            handover: None,
         },
     );
-    assert_eq!(created.err().as_deref(), Some("access_needs_agent"));
+    assert_eq!(taken.err().as_deref(), Some("access_needs_agent"));
     let slept = runtime.agent_sleep_command(
         node,
         &test_desk_caller(),

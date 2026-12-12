@@ -163,6 +163,11 @@ pub(super) struct Seat {
     /// message's turn ended done in an open session, so a session loaded
     /// again is always one that was told; it lives in memory only.
     pub(super) untold: Option<(AdapterId, String)>,
+    /// The agent session its open process runs, from the open's report,
+    /// until the seat lets that process go: what a mission its thread makes
+    /// records as its Conductor's session, which the thread's line holds only
+    /// once a turn in it ended done (PRD bot-thread-conductor D-20).
+    pub(super) session: Option<(AdapterId, String)>,
     /// What it was opened for ahead of a post, until a message comes
     /// (mission-132): a thread's box sits in it as that thread, a bot's box
     /// for a new post with no thread.
@@ -194,6 +199,7 @@ impl Seat {
         self.grant = None;
         self.rss_bytes = None;
         self.untold = None;
+        self.session = None;
         self.profile = None;
         self.preload = None;
         self.opening = None;

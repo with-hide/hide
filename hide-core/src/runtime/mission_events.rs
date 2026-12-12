@@ -388,6 +388,7 @@ impl Runtime {
             _ => Vec::new(),
         };
         let mission = self.missions.book.get(id).ok_or("mission_unknown")?;
+        let thread = mission.conductor.actor.desk_thread_number().is_some();
         let mut events = Vec::new();
         let key_before = mission.question.as_ref().map_or(0, |question| question.key);
         let asked = mission
@@ -407,12 +408,19 @@ impl Runtime {
                 events.push(event);
             }
         } else if line.is_none() && mission.decision.is_some() {
+            // A pane Conductor's clear says the operator answered it in its
+            // pane; a Hide Bot thread's box is no answer, whoever wrote in it,
+            // so its clear only takes the question back, an `answered` event
+            // with no source (`MissionEvent::source`, PRD
+            // bot-thread-conductor D-09, B20).
             let mut event = MissionEvent::new(now, EventKind::Answered);
-            event.source = Some(AnswerSource::Conversation);
+            if !thread {
+                event.source = Some(AnswerSource::Conversation);
+            }
             event.node.clone_from(&asked);
             events.push(event);
         }
-        let cleared_after_answer = line.is_none() && mission.decision.is_some();
+        let cleared_after_answer = line.is_none() && mission.decision.is_some() && !thread;
         let target = self.missions.book.get_mut(id).ok_or("mission_unknown")?;
         if let Some(line) = gate
             .and_then(|key| target.nodes.iter_mut().find(|node| node.key == key))
@@ -424,8 +432,9 @@ impl Runtime {
         {
             line.asked = None;
         }
-        // Clearing a decision is the Conductor saying the operator answered
-        // it (PRD mission-map-git-criteria B12).
+        // A pane Conductor clearing a decision says the operator answered it
+        // (PRD mission-map-git-criteria B12); only a screen's answer is a
+        // thread's operator's (`mission_answer_event`).
         if cleared_after_answer {
             super::mission_criteria::note_decided(target, key_before, asked.as_deref());
         }

@@ -782,10 +782,12 @@ impl Runtime {
 
 impl Runtime {
     /// The identity a command acts as when its caller is no pane and works
-    /// over the whole Hide: a connection's (`access_authority`), or Desk
-    /// while its process runs, which the one table judges as a full
-    /// connection, so what is the operator's alone or means an agent in a
-    /// pane is refused it. Any other caller is no such caller.
+    /// over the whole Hide: a connection's (`access_authority`), or a Hide
+    /// Bot seat's thread while its process runs, which the one table judges
+    /// as hided does (`crate::access::admit_seat`): what a full connection
+    /// runs and the missions its thread conducts, so what is the operator's
+    /// alone or means an agent in a pane is refused it. Any other caller is
+    /// no such caller.
     pub(super) fn broad_authority(
         &self,
         device: &str,
@@ -797,7 +799,7 @@ impl Runtime {
             Caller::Access { connection, .. } => self.access_authority(device, connection, need),
             Caller::Desk { grant } => {
                 let (_, actor) = self.desk_authority(device, grant)?;
-                crate::access::admit(&Mode::Full, need)?;
+                crate::access::admit_seat(need)?;
                 Ok((actor, Mode::Full))
             }
             Caller::Pane(_) | Caller::Checkout { .. } => Err("broad_caller_required".into()),

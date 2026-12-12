@@ -64,7 +64,7 @@ const MAX_TEXT = 8192;
  */
 export const MAX_EXTERNAL_LISTED = 512;
 const MAX_EXTENT = 100_000;
-const COMMANDS: ReadonlySet<string> = new Set<BrowserCommand>(["back", "forward", "reload", "stop", "focus", "zoom_in", "zoom_out", "zoom_reset"]);
+const COMMANDS: ReadonlySet<string> = new Set<BrowserCommand>(["back", "forward", "reload", "stop", "focus", "address", "zoom_in", "zoom_out", "zoom_reset"]);
 /** The widest viewport a device size may ask for, in CSS pixels. */
 const MAX_DEVICE_WIDTH = 4096;
 const LOADABLE_PROTOCOLS: ReadonlySet<string> = new Set(["http:", "https:", "file:"]);

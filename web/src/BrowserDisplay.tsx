@@ -170,6 +170,7 @@ function HostedPage({ display, workspace, actions, external = false }: { display
           <>
             <AddressField
               address={address}
+              pageKey={key}
               onSubmit={(url) => actions.navigateBrowser(display.id, url)}
               trailing={size || !zoomed(page?.zoom ?? 1) ? null : <ZoomBadge zoom={page?.zoom ?? 1} command={command} />}
             />
@@ -334,14 +335,29 @@ function DeviceButton({ device, drawn, onChoose }: { device: BrowserDevice; draw
 }
 
 /**
+ * Each drawn page's address field, by the page's host key, which ⌘L pressed in
+ * the page focuses before it asks the host for the keyboard
+ * (docs/browser-displays/page-behavior.md, Page keys).
+ */
+const addressFields = new Map<string, () => void>();
+
+/**
  * The page's address, shown without a web scheme until it is edited so a
  * narrow area still shows the host; focusing it shows the whole address
  * selected. Return loads what was typed, Escape puts the page's address back.
  */
-function AddressField({ address, onSubmit, autoFocus = false, trailing = null }: { address: string; onSubmit: (url: string) => void; autoFocus?: boolean; trailing?: ReactNode }) {
+function AddressField({ address, onSubmit, autoFocus = false, trailing = null, pageKey }: { address: string; onSubmit: (url: string) => void; autoFocus?: boolean; trailing?: ReactNode; pageKey?: string }) {
   const { t } = useInterfaceTranslation();
   const [draft, setDraft] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!pageKey) return undefined;
+    const focus = () => field.current?.focus();
+    addressFields.set(pageKey, focus);
+    return () => {
+      if (addressFields.get(pageKey) === focus) addressFields.delete(pageKey);
+    };
+  }, [pageKey]);
   // Focus swaps the shown address for the whole one, which drops any
   // selection; selecting in the commit that swaps it means the first key
   // after focus replaces the address rather than landing after it.
@@ -499,6 +515,13 @@ export function BrowserHost({ actions }: { actions: Actions }) {
       } else if (event.kind === "open-file") {
         const workspace = parseWorkspaceKey(event.workspace);
         if (workspace) latest.current.openPageFile(workspace, event.id, event.root, event.path);
+      } else if (event.kind === "address") {
+        // With no field drawn for the page, the page keeps the keyboard.
+        const take = addressFields.get(hostKey(event.workspace, event.id));
+        if (take) {
+          take();
+          bridge.command(event.workspace, event.id, "address");
+        }
       } else if (event.kind === "focus") {
         const rest = useShellStore.getState().rest;
         const ui = useUiStore.getState();

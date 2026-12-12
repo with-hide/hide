@@ -331,6 +331,7 @@ pub(crate) fn mission(
             session: None,
             present,
             takes_answers: true,
+            thread: None,
         },
         nodes: vec![NodeView {
             key: "fix".into(),

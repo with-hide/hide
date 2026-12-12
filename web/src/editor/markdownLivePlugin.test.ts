@@ -253,6 +253,73 @@ describe("markdown live links", () => {
   });
 });
 
+// A picture is a link to its own address, as a pull request's body draws it (docs/ui-behavior/files.md, Pictures).
+describe("markdown live pictures", () => {
+  const shot = "https://example.com/shot.png";
+  const forms = {
+    markdown: `보고서\n\n![화면](${shot})`,
+    tag: `보고서 <img src="${shot}" alt="화면">`,
+    block: `보고서\n\n<p align="center"><img src="${shot}" alt="화면"></p>`,
+  };
+  /** A text whose relative links resolve inside `/work/repo` and whose opens are recorded, a tab as `tab:`. */
+  const files = () => {
+    const opened: string[] = [];
+    const files: LiveFiles = {
+      base: () => ({ docPath: "/work/repo/docs/README.md", root: "/work/repo", source: null }),
+      openUrl: (url, external) => opened.push(external ? `system:${url}` : url),
+      openPath: (path) => opened.push(`tab:${path}`),
+    };
+    return { opened, files };
+  };
+  const readOnly = (doc: string) => {
+    const { opened, files: drawn } = files();
+    return { view: open(doc, { reveal: false, files: drawn }, [EditorState.readOnly.of(true), EditorView.editable.of(false)]), opened };
+  };
+  const clickOn = (target: Element, init: MouseEventInit = {}) => {
+    target.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, ...init }));
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, detail: 1, ...init });
+    target.dispatchEvent(click);
+    return click;
+  };
+  const pictures = (view: EditorView) => Array.from(view.contentDOM.querySelectorAll("a.cm-md-picture"));
+
+  it("opens a read-only text's picture at its own address on a plain click, a Markdown image, a tag and one in an HTML block alike", () => {
+    for (const doc of Object.values(forms)) {
+      const { view, opened } = readOnly(doc);
+      const [picture] = pictures(view);
+      expect(picture?.getAttribute("href"), doc).toBe(shot);
+      expect(picture?.classList.contains("cm-md-link-opens")).toBe(true);
+      expect(clickOn(picture!).defaultPrevented).toBe(true);
+      expect(opened, doc).toEqual([shot]);
+    }
+  });
+
+  it("leaves a picture in a link to that link, drawing no link of its own", () => {
+    for (const doc of [`[![화면](${shot})](https://example.com/report)`, `[<img src="${shot}">](https://example.com/report)`, `<p><a href="https://example.com/report"><img src="${shot}"></a></p>`]) {
+      expect(pictures(readOnly(`보고서\n\n${doc}`).view), doc).toHaveLength(0);
+    }
+  });
+
+  it("opens a document's own picture as its file's tab, and draws no link for a picture that names its own bytes", () => {
+    const { view, opened } = readOnly("보고서\n\n![도표](../images/chart.png)");
+    clickOn(pictures(view)[0]!);
+    expect(opened).toEqual(["tab:/work/repo/images/chart.png"]);
+    expect(pictures(readOnly("보고서\n\n![점](data:image/png;base64,iVBORw0KGgo=)").view)).toHaveLength(0);
+  });
+
+  it("keeps the editor's rule: a plain click opens nothing and a modifier-press hands the picture's address to the system", () => {
+    on("MacIntel");
+    const { opened, files: drawn } = files();
+    const view = open(forms.markdown, { files: drawn });
+    const [picture] = pictures(view);
+    expect(picture?.classList.contains("cm-md-link-opens")).toBe(false);
+    clickOn(picture!);
+    expect(opened).toEqual([]);
+    picture!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, metaKey: true }));
+    expect(opened).toEqual([`system:${shot}`]);
+  });
+});
+
 describe("markdown live tables", () => {
   const table = "| 장치 | 질문 |\n|:---|---:|\n| 70년 | 왜 [지금](https://example.com/now)? |";
   const doc = `intro\n\n${table}\n\nend`;

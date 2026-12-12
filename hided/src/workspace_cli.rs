@@ -130,7 +130,8 @@ impl<'a> Credential<'a> {
     /// gone or the credential was already bootstrapped, so a request retries
     /// once.
     fn renew(&mut self, reason: &str) -> Result<bool, String> {
-        if !self.named || !matches!(reason, "credential_expired" | UNREACHABLE) {
+        let seat = std::env::var_os(crate::env::HIDE_DESK_SEAT).is_some();
+        if !renews(self.named, reason, seat)? {
             return Ok(false);
         }
         *self = Self::one_shot(self.env)?;
@@ -172,6 +173,25 @@ enum AfterAnswer {
 /// `hide_unavailable`, the reason a caller already acts on, except by a
 /// hook request (`hook_request`), whose reasons name the step that failed.
 const UNREACHABLE: &str = "hide_unreachable";
+
+/// A Hide Bot seat's command whose reference is gone: the seat ended
+/// (`HIDE_DESK_SEAT`), as the daemon says of a seat it no longer holds.
+pub(crate) const DESK_ENDED: &str = "desk_not_running";
+
+/// Whether a request that failed for `reason` runs again on a bare
+/// bootstrap: only a named reference that is gone. A Hide Bot seat's
+/// reference (`seat`) ends with its seat (D-06), and its process has no pane
+/// to bootstrap from, so it hears that the seat ended (PRD
+/// bot-thread-conductor B23).
+fn renews(named: bool, reason: &str, seat: bool) -> Result<bool, String> {
+    if !named || !matches!(reason, "credential_expired" | UNREACHABLE) {
+        return Ok(false);
+    }
+    if seat {
+        return Err(DESK_ENDED.to_owned());
+    }
+    Ok(true)
+}
 
 fn reported(reason: String) -> String {
     if reason == UNREACHABLE {
@@ -1762,6 +1782,26 @@ async fn claim(socket: &mut WorkspaceSocket, path: &Path) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// PRD bot-thread-conductor B23: a seat's gone reference is the seat's
+    /// end, never a pane's bootstrap; any other named reference that is
+    /// gone bootstraps once, and an answer that says nothing of the
+    /// reference does not.
+    #[test]
+    fn a_seats_gone_reference_says_its_seat_ended() {
+        assert_eq!(
+            renews(true, "credential_expired", true),
+            Err(DESK_ENDED.to_owned())
+        );
+        assert_eq!(renews(true, UNREACHABLE, true), Err(DESK_ENDED.to_owned()));
+        assert_eq!(renews(true, "credential_expired", false), Ok(true));
+        assert_eq!(renews(false, "credential_expired", true), Ok(false));
+        assert_eq!(renews(true, "mission_not_conductor", true), Ok(false));
+        assert_eq!(
+            crate::cli::request_next_action(DESK_ENDED),
+            crate::pane_auth::DESK_ENDED_NEXT_ACTION
+        );
+    }
 
     /// PRD external-connections D-31: a `read --wait` outlasts the daemon's
     /// own end of the wait, which the exchange's ten seconds would cut (and
