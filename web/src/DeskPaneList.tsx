@@ -75,7 +75,7 @@ export function DeskPaneList({ actions, children }: { actions: Actions; children
           {/* The tree keeps the keyboard as a lane's tool did (`viewFocus.ts`): a View's chords do not reach past it. */}
           <div className="contents" data-lane="tree">
             <ListHead mark={<FolderOpenIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />} name={place?.project ?? t("desk.room.files")} label={place ? `${place.project} · ${place.branch} · ${place.root}` : t("desk.room.files")} files={files} data-pane-list-head="tree" />
-            <ExplorerTree actions={actions} hint={t("panes.lane.treeHint")} opened={opened} onOpened={(display) => actions.focusView(display, true)} />
+            <ExplorerTree actions={actions} hint={t("panes.lane.treeHint")} opened={opened} />
           </div>
         </DeskListColumn>
       ) : list && listActions ? (

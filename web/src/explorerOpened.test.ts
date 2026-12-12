@@ -11,13 +11,13 @@ function layout(...areas: ViewDisplaySnapshot[][]): ViewLayoutSnapshot {
 }
 
 describe("openedFiles", () => {
-  it("marks a Workspace desk's file tabs of the tree's checkout, the first tab of a path in the areas' order", () => {
+  it("marks a Workspace desk's file tabs of the tree's checkout, a path once however many areas show it", () => {
     const desk = { device_id: "mac", path: "/repo", layout: layout([tab("d1", "/repo/a.md"), tab("d2", "/repo/b.md", { kind: "diff" })], [tab("d3", "/repo/a.md"), tab("d4", "/repo/c.md")]) };
     const opened = openedFiles(desk, { device: "mac", root: "/repo" });
-    expect([...opened]).toEqual([["/repo/a.md", "d1"], ["/repo/c.md", "d4"]]);
+    expect([...opened]).toEqual(["/repo/a.md", "/repo/c.md"]);
   });
 
-  it("reads no tab of another machine or another checkout as open, though its path and View id repeat", () => {
+  it("reads no tab of another machine or another checkout as open, though its path repeats", () => {
     const desk = { device_id: "mac", path: "/repo", layout: layout([tab("d2", "/repo/a.md")]) };
     expect(openedFiles(desk, { device: "studio", root: "/repo" }).size).toBe(0);
     expect(openedFiles(desk, { device: "mac", root: "/other" }).size).toBe(0);
@@ -25,8 +25,8 @@ describe("openedFiles", () => {
 
   it("matches a tab of Hide Bot's desk by the checkout it names, not the desk's own", () => {
     const desk = { device_id: "mac", path: "/desk", layout: layout([tab("d2", "/repo/a.md", { origin: { device_id: "studio", path: "/repo" } }), tab("d3", "/repo/b.md", { origin: { device_id: "mac", path: "/repo" } })]) };
-    expect([...openedFiles(desk, { device: "studio", root: "/repo" })]).toEqual([["/repo/a.md", "d2"]]);
-    expect([...openedFiles(desk, { device: "mac", root: "/repo" })]).toEqual([["/repo/b.md", "d3"]]);
+    expect([...openedFiles(desk, { device: "studio", root: "/repo" })]).toEqual(["/repo/a.md"]);
+    expect([...openedFiles(desk, { device: "mac", root: "/repo" })]).toEqual(["/repo/b.md"]);
   });
 
   it("has nothing open with no desk, no layout or no tree", () => {

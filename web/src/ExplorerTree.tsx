@@ -125,11 +125,12 @@ export type ExplorerScope = { device: string; checkout: Checkout };
 /**
  * `hint` is the line under the filter and `footer` the line at the bottom,
  * which the lane's tree column fills (PRD right-lane B9, B12). `opened` holds
- * the files the viewer beside the tree shows as tabs, by path, each to its
- * tab (`openedFiles`): such a row reads `열림`, and pressing it goes to that
- * tab (`onOpened`) instead of opening another (mission-152).
+ * the files the viewer beside the tree shows as tabs, by path
+ * (`openedFiles`): such a row reads `열림` (mission-152), and pressing it
+ * opens it as any row does, which the core answers by bringing forward the
+ * tab of it used last rather than opening another (S7 B3).
  */
-export function ExplorerTree({ actions, hint, footer, scope, opened, onOpened }: { actions: Actions; hint?: string; footer?: string; scope?: ExplorerScope; opened?: ReadonlyMap<string, string>; onOpened?: (displayId: string) => void }) {
+export function ExplorerTree({ actions, hint, footer, scope, opened }: { actions: Actions; hint?: string; footer?: string; scope?: ExplorerScope; opened?: ReadonlySet<string> }) {
   const { t } = useInterfaceTranslation();
   const front = useShellStore((s) => (scope ? null : explorerContext(s.rest).checkout));
   const device = useShellStore((s) => (scope ? scope.device : explorerContext(s.rest).device));
@@ -373,9 +374,7 @@ export function ExplorerTree({ actions, hint, footer, scope, opened, onOpened }:
 
   const openRow = (row: ExplorerRow, preview: boolean) => {
     setSelection(row.path);
-    const tab = row.isDirectory ? undefined : opened?.get(row.path);
     if (row.isDirectory) toggleFolder(row.path);
-    else if (tab !== undefined && onOpened) onOpened(tab);
     else actions.openFile(row.path, preview);
   };
 
