@@ -469,6 +469,20 @@ fn item_text(text: &mut String, item: &Value, cards: &[Value], now: u64) {
                 line(&item["sent"])
             );
         }
+        Some("mission_answer") => {
+            let _ = writeln!(
+                text,
+                "\n[{}] operator answered {} · {}",
+                item["id"],
+                line(&item["mission"]),
+                age(now, &item["at_ms"])
+            );
+            let _ = writeln!(text, "question: {}", line(&item["question"]));
+            let option = item["option"]
+                .as_u64()
+                .map_or_else(String::new, |option| format!(" (option {option})"));
+            let _ = writeln!(text, "answer: {}{option}", line(&item["answer"]));
+        }
         Some("ask") => {
             let about = item["session"]["name"]
                 .as_str()
@@ -647,6 +661,8 @@ mod tests {
             "items": [
                 {"kind": "reply", "id": 7, "text": "정리했어요\n둘째 줄", "at_ms": 0},
                 {"kind": "job", "id": 8, "job_id": "j1"},
+                {"kind": "mission_answer", "id": 9, "mission": "mission-148", "question": "목록 열을\n어떻게 할까요?",
+                    "answer": "실시간으로 따라오게", "option": 1, "key": 3, "at_ms": 0},
             ],
             "spawned": [{"job_id": "j1", "pane_id": "w1:p3",
                 "card": {"id": "j1", "title": "login cleanup", "state": "open", "activity": "working"}}],
@@ -660,6 +676,7 @@ mod tests {
              \nearlier replies left out; hide thread read 12 --before 7 reads them\n\
              \n[7] Hide Bot · just now\n정리했어요\n둘째 줄\n\
              \nsession login cleanup · working\n\
+             \n[9] operator answered mission-148 · just now\nquestion: 목록 열을 어떻게 할까요?\nanswer: 실시간으로 따라오게 (option 1)\n\
              \noperator · waiting to be sent\n하나 더\n"
         );
     }

@@ -517,11 +517,20 @@ impl Runtime {
                 (None, Some(text)) => answer_text(text),
                 _ => None,
             };
+            let question = mission.decision.clone().unwrap_or_default();
             let answered = self.answer_gate(id, &node, (option, text), via);
             if answered == Ok(true)
                 && let Some(given) = given
             {
-                self.desk_note_mission_answer(id, &given, now);
+                self.desk_note_mission_answer(answer_to_draw(
+                    id,
+                    &question,
+                    given,
+                    option,
+                    key,
+                    Some(node),
+                    now,
+                ));
             }
             return answered;
         }
@@ -580,6 +589,7 @@ impl Runtime {
             .question
             .as_ref()
             .and_then(|question| question.node.clone());
+        let question = mission.decision.clone().unwrap_or_default();
         let target = self.missions.book.get_mut(id).ok_or("mission_unknown")?;
         super::mission_criteria::note_decided(target, key, node.as_deref());
         target.answer = Some(Answer {
@@ -596,9 +606,17 @@ impl Runtime {
             "mission": id, "key": key,
         }));
         self.save_missions();
-        // A thread that records the mission keeps the answer, which the
-        // mission forgets once it reached the Conductor (with-hide/hide#3802).
-        self.desk_note_mission_answer(id, &text, now);
+        // A thread that records the mission keeps the answer in its
+        // conversation, where it was given (mission-149).
+        self.desk_note_mission_answer(answer_to_draw(
+            id,
+            &question,
+            text,
+            option,
+            key,
+            node.clone(),
+            now,
+        ));
         Ok(true)
     }
 
@@ -1079,4 +1097,28 @@ pub(crate) fn merged_event(node: Node<'_>, number: u32, now: u64) -> MissionEven
     let mut event = MissionEvent::new(now, EventKind::PrMerged).node(&node.key);
     event.pr = Some(number);
     event
+}
+
+/// The operator's answer to mission `mission`'s question `question` (its
+/// decision's line, cut as a conversation keeps it), as a thread's
+/// conversation keeps it (`DeskItem::MissionAnswer`); `option` is the one
+/// pressed, none for words of the operator's own.
+fn answer_to_draw(
+    mission: &str,
+    question: &str,
+    answer: String,
+    option: Option<u8>,
+    key: u64,
+    node: Option<String>,
+    at_ms: u64,
+) -> crate::desk::thread_store::MissionAnswerToDraw {
+    crate::desk::thread_store::MissionAnswerToDraw {
+        mission: mission.to_owned(),
+        question: crate::desk::cut_text(question, crate::desk::MAX_MISSION_QUESTION_BYTES),
+        answer,
+        option,
+        key,
+        node,
+        at_ms,
+    }
 }

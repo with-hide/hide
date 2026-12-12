@@ -41,7 +41,7 @@ export const HIDE_BOT_SCENES = [
   { state: "asking", label: "④ A thread that asks: the card waits in its replies (B53)" },
   { state: "mission-asks", label: "미션이 묻는 것 (with-hide/hide issue 3802 ①): the mission its session conducts asks over the thread's box, a long question and two long choices wrapped whole, the first marked 추천, 직접 답하기 under them, and the file and page the question shows as the mission screen's 볼 자료 rows, one not looked at, one closed (operator decision 2026-12-09)" },
   { state: "mission-net", label: "미션 안전망 (mission-144 E1, E2): the thread's mission card holds the safety net after thread #86 got it first, `Conductor에게 다시 맡기기` and each held step's `⋯`, as the map's 내 차례 draws it" },
-  { state: "mission-done", label: "미션 완료 (with-hide/hide issue 3802 ②): the answer as the operator's line at the conversation's foot, then the completion card with what waits to merge, 보고서 보기 and PR 목록" },
+  { state: "mission-done", label: "미션 완료 (with-hide/hide issue 3802 ②, mission-149): the operator's answer as the conversation's one line `M140 물음: … → 나: …`, where it was given, with the bot's reply after it, then the completion card with what waits to merge, 보고서 보기 and PR 목록" },
   { state: "child-work", label: "답글줄 둘째 줄 (operator 2026-12-10, child-working-9 B): sessions at work, a mission running, a mission and sessions, a session asking for approval, a mission's turn, a merge wait, the bot thinking over a session, and a thread whose work all ended" },
   { state: "running", label: "도는 중 (mission-135 running-tray-bot): a thread whose session still works and whose agent still runs a subagent and a background command, one line in the tray over its box, unfolded a row each" },
   { state: "connection", label: "외부 연결 ③: a thread Hermes opened from outside, its posts under Hermes and 외부 연결, its question answered by Hermes and the approval saying only Hide answers it (PRD external-connections B11-B13; final3.html ③)" },
@@ -159,6 +159,11 @@ function page(now: number, state: SceneState, opened: DeskThreadRow, cards: Desk
     ...(state === "connection" ? [
       { kind: "ask", id: 22, question: "2번 장소에 예약 문의 메일을 보낼까요?", choices: [], session: null, at_ms: at(5), answer: { choice: null, text: "응 보내줘", at_ms: at(4), message: 23, author: HERMES } } as DeskItem,
       { kind: "user", id: 23, text: "응 보내줘", at_ms: at(4), mentions: [], author: HERMES } as DeskItem,
+    ] : []),
+    // The operator's answer to the mission, where it was given, and the bot's reply after it (mission-149).
+    ...(state === "mission-done" ? [
+      { kind: "mission_answer", id: 22, mission: "mission-140", question: THREAD_QUESTION, answer: THREAD_ANSWER, option: 1, key: 2, at_ms: at(4) } as DeskItem,
+      { kind: "reply", mentions: [], missions: [], agent: "claude", id: 23, text: "미션이 답을 받았어요. 에이전트가 연 파일만 보이게 바꾸는 중이에요.", at_ms: at(3), state: "done", thought_ms: null } as DeskItem,
     ] : []),
     ...(state === "asking" || state === "connection" ? [{ kind: "approval", id: 24, card: "command", command: "npm run build", folder: "~/projects/hide-app/web", reason: null, state: "waiting", options: CLAUDE_OPTIONS, chosen: null, refusal: null } as DeskItem] : []),
   ];
@@ -451,7 +456,8 @@ function sessionRows(now: number, cards: DeskJob[]): { agents: AgentRow[]; missi
   };
 }
 
-/** The operator's answer the thread keeps in the `mission-done` state. */
+/** The mission's question and the operator's answer the thread's conversation keeps in the `mission-done` state. */
+const THREAD_QUESTION = "에이전트가 프로젝트 바깥에서 연 파일을 Hide 안에서 어디까지 보여 줄까요? 같은 폴더의 다른 파일까지 열어 두면 편하지만, 운영자가 보지 않은 파일이 화면에 나올 수 있어요.";
 const THREAD_ANSWER = "에이전트가 연 파일만 보여 주고, 같은 폴더의 다른 파일은 운영자가 직접 열 때까지 감춰 둬요";
 
 /** The mission a thread's session conducts in the `mission-*` states: asking a decision, or done with one pull request still open. */
@@ -469,10 +475,9 @@ function threadMissionScene(state: SceneState, now: number): Mission | null {
     };
   }
   if (state === "mission-asks") {
-    const question = "에이전트가 프로젝트 바깥에서 연 파일을 Hide 안에서 어디까지 보여 줄까요? 같은 폴더의 다른 파일까지 열어 두면 편하지만, 운영자가 보지 않은 파일이 화면에 나올 수 있어요.";
     return {
-      ...mission, decision: question, answer: null, answer_failed: null,
-      question: { key: 2, why: null, options: ["에이전트가 연 파일만 보여 주고, 같은 폴더의 다른 파일은 운영자가 직접 열 때까지 감춰 둬요", "같은 폴더의 파일까지 함께 보여 줘요"], recommend: 1, node: null, asked_at_unix_ms: now - 20_000 },
+      ...mission, decision: THREAD_QUESTION, answer: null, answer_failed: null,
+      question: { key: 2, why: null, options: [THREAD_ANSWER, "같은 폴더의 파일까지 함께 보여 줘요"], recommend: 1, node: null, asked_at_unix_ms: now - 20_000 },
       asks: [{ kind: "decision", since_unix_ms: now - 20_000 }],
       // What the question shows to look at (`--show`): a file not looked at yet and a page that closed since.
       decision_views: [
@@ -482,7 +487,7 @@ function threadMissionScene(state: SceneState, now: number): Mission | null {
     };
   }
   const nodes = mission.nodes.map((node, index) => ({ ...node, status: "done" as const, ...(index === 0 ? { pr: 1503, pr_state: "mergeable" as const, prs: [{ number: 1503, state: "mergeable" as const, url: null }] } : {}) }));
-  // Delivered, the mission forgot the answer; the thread keeps it (`THREAD_ANSWER`).
+  // Delivered, the mission forgot the answer; the thread's conversation keeps it (`THREAD_ANSWER`).
   return { ...mission, status: "done", nodes, decision: null, question: null, asks: [], closed_at_unix_ms: now - 60_000, answer: null };
 }
 
@@ -630,7 +635,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     const asked = threadMissionScene(state, now);
     const withMade = (many ? list.map((row) => (row.number === thread ? { ...row, projects: PROJECTS.map(({ id, label }) => ({ id, label })) } : row)) : shownList)
       .map((row) => (asked && row.number === thread
-        ? { ...row, made: { ...madeOf(row.number), missions: [asked.id] }, missions: [asked.id], asking_missions: asked.asks?.length ? [asked.id] : [], mission_answers: state === "mission-done" ? [{ mission: asked.id, text: THREAD_ANSWER, at_unix_ms: now - 120_000 }] : [] }
+        ? { ...row, made: { ...madeOf(row.number), missions: [asked.id] }, missions: [asked.id], asking_missions: asked.asks?.length ? [asked.id] : [] }
         : { ...row, made: madeOf(row.number) }));
     const deskThreads = section(withMade, asks);
     const scope = { ...EMPTY_GALLERY_SCOPE, raised: [], desk_asks: asks.map((ask) => ask.thread) };

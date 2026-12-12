@@ -919,6 +919,97 @@ it("opens the phone's mission page from a mission a reply names", async () => {
   }
 });
 
+// mission-149: the operator's answer to a mission stands in the thread's conversation where it was given, drawn with the
+// desktop's line at the phone's size: where it is while the mission holds it, and a press opens the mission's page.
+it("draws the operator's answer to a mission as the desktop's one line, where it was given, and opens the mission's page", async () => {
+  const { q, serve, click, answer, store, unmount } = await connect();
+  try {
+    const mission: PhoneMission = {
+      id: "mission-148", title: "목록 열", device_id: "local", device_label: null, status: "running", decision: "목록 열이 끌 때 어떻게 따라올까요?",
+      question: { key: 2, why: null, options: ["실시간으로 따라오게", "놓을 때만"], recommend: 1, node: null, asked_at_unix_ms: NOW - 60_000 },
+      answer: { key: 2, text: "실시간으로 따라오게", option: 1, state: "unconfirmed" }, answer_failed: null,
+      landing_order: [], created_at_unix_ms: NOW - 60_000, started_at_unix_ms: NOW - 60_000, closed_at_unix_ms: null, stale: false,
+      conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: null }, nodes: [],
+    };
+    await serve({ type: "missions", items: [mission], failed: false });
+    await serve(BOTS);
+    await click("[data-phone-bot-ask] button");
+    const answered = { kind: "mission_answer" as const, id: 41, mission: "mission-148", question: "목록 열이 끌 때 어떻게 따라올까요?", answer: "실시간으로 따라오게", option: 1, key: 2, at_ms: NOW - 10_000 };
+    const reply = { kind: "reply" as const, id: 42, agent: "claude" as const, text: "답을 받았어요", at_ms: NOW, state: "done" as const, sessions: [], missions: [] };
+    await answer({ ok: true, value: { ...page(), items: [...page().items, answered, reply] } });
+    const line = q("[data-desk-item='mission_answer']")!;
+    expect(line.textContent).toContain("M148");
+    expect(line.textContent).toContain("실시간으로 따라오게");
+    expect(line.getAttribute("data-mission-answer-state")).toBe("unconfirmed");
+    expect(line.querySelector("[data-mission-answer-resend]")).not.toBeNull();
+    const text = q("[data-desk-chat]")!.textContent ?? "";
+    expect(text.indexOf("실시간으로 따라오게")).toBeLessThan(text.indexOf("답을 받았어요"));
+    await click("[data-desk-item='mission_answer'] [data-mission-answer-open]");
+    expect(store.usePhone.getState()).toMatchObject({ tab: "missions", missionOpen: "mission-148" });
+  } finally {
+    await unmount();
+  }
+});
+
+// Review round 1 of mission-149, F2 and F4: a resend pressed on the thread's answer line shows as sending until the core's
+// state stands for it, so the line follows the mission again and a second resend goes; `지금 보내기` goes as the banner's `now`.
+it("settles a resend pressed on the thread's answer line, takes a second one, and sends 지금 보내기, telling its refusal on the line", async () => {
+  const { q, serve, click, answer, lose, unmount } = await connect();
+  try {
+    const mission = (state: "unconfirmed" | "waiting", hold?: "working"): PhoneMission => ({
+      id: "mission-148", title: "목록 열", device_id: "local", device_label: null, status: "running", decision: "목록 열이 끌 때 어떻게 따라올까요?",
+      question: { key: 2, why: null, options: ["실시간으로 따라오게", "놓을 때만"], recommend: 1, node: null, asked_at_unix_ms: NOW - 60_000 },
+      answer: { key: 2, text: "실시간으로 따라오게", option: 1, state, ...(hold ? { hold } : {}) }, answer_failed: null,
+      landing_order: [], created_at_unix_ms: NOW - 60_000, started_at_unix_ms: NOW - 60_000, closed_at_unix_ms: null, stale: false,
+      conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: null }, nodes: [],
+    });
+    const sentAnswers = () => FakeSocket.instances.flatMap((one) => one.sent).filter((message) => message.type === "answer_mission") as { request_id: string; resend?: boolean; now?: boolean; key: number }[];
+    await serve({ type: "missions", items: [mission("unconfirmed")], failed: false });
+    await serve(BOTS);
+    await click("[data-phone-bot-ask] button");
+    const answered = { kind: "mission_answer" as const, id: 41, mission: "mission-148", question: "목록 열이 끌 때 어떻게 따라올까요?", answer: "실시간으로 따라오게", option: 1, key: 2, at_ms: NOW - 10_000 };
+    await answer({ ok: true, value: { ...page(), items: [...page().items, answered] } });
+    const state = () => q("[data-desk-item='mission_answer']")!.getAttribute("data-mission-answer-state");
+
+    await click("[data-mission-answer-resend]");
+    expect(sentAnswers()).toHaveLength(1);
+    expect(sentAnswers()[0]).toMatchObject({ mission: "mission-148", key: 2, resend: true });
+    expect(state()).toBe("sending");
+    await serve({ type: "mission_result", request_id: sentAnswers()[0]!.request_id, mission: "mission-148", ok: true, reason: null });
+    // The core took it again, and its delivery was unconfirmed once more: the line follows the mission, and a second resend goes.
+    await serve({ type: "missions", items: [mission("waiting")], failed: false });
+    expect(state()).toBe("waiting");
+    await serve({ type: "missions", items: [mission("unconfirmed")], failed: false });
+    expect(state()).toBe("unconfirmed");
+    await click("[data-mission-answer-resend]");
+    expect(sentAnswers()).toHaveLength(2);
+    expect(state()).toBe("sending");
+    await serve({ type: "mission_result", request_id: sentAnswers()[1]!.request_id, mission: "mission-148", ok: true, reason: null });
+
+    // Waiting on the Conductor's work: 지금 보내기 stands on the line, as on the desktop, and sends the banner's `now`.
+    await serve({ type: "missions", items: [mission("waiting", "working")], failed: false });
+    await click("[data-mission-answer-now]");
+    expect(sentAnswers().at(-1)).toMatchObject({ mission: "mission-148", key: 2, now: true });
+    expect(q("[data-mission-answer-failure]")).toBeNull();
+    // Review round 2, F6: hided refused it (a Mac before `now` answers invalid_request): the line says so where it was pressed.
+    await serve({ type: "mission_result", request_id: sentAnswers().at(-1)!.request_id, mission: "mission-148", ok: false, reason: "invalid_request" });
+    expect(q("[data-mission-answer-failure]")?.textContent).toBeTruthy();
+    // Pressed again and accepted: the refusal goes.
+    await click("[data-mission-answer-now]");
+    expect(q("[data-mission-answer-failure]")).toBeNull();
+    await serve({ type: "mission_result", request_id: sentAnswers().at(-1)!.request_id, mission: "mission-148", ok: true, reason: null });
+    expect(q("[data-mission-answer-failure]")).toBeNull();
+    // Offline, the press cannot go: the line says so at once.
+    const before = sentAnswers().length;
+    await lose();
+    await click("[data-mission-answer-now]");
+    expect(sentAnswers()).toHaveLength(before);
+    expect(q("[data-mission-answer-failure]")?.textContent).toBeTruthy();
+  } finally {
+    await unmount();
+  }
+});
+
 /** A pull request as every PR list draws it (`SessionPull`), as the core sends it on a thread's `made`. */
 const madePull = (url: string, number: number, title: string) => ({ url, number, title, state: "pending" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null });
 

@@ -124,6 +124,10 @@ pub(crate) const MAX_LETTER_BYTES: usize = 4 * 1024;
 /// What a thread's agent typed into a session's prompt, as its line keeps
 /// it (PRD Hide Bot 2 B17); a longer one is cut with `…`.
 pub(crate) const MAX_ANSWERED_BYTES: usize = 512;
+/// A mission's question as the operator's answer to it keeps it
+/// (`DeskItem::MissionAnswer`); a longer one is cut with `…`. The answer
+/// itself is held to the mission's own cap (`missions::ANSWER_LIMIT`).
+pub(crate) const MAX_MISSION_QUESTION_BYTES: usize = 512;
 /// One thought's words; a longer thought is cut with `…`.
 pub(crate) const MAX_THOUGHT_BYTES: usize = 2 * 1024;
 /// One line at most, whatever its kind, so the turn's byte cap always has a

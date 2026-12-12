@@ -1018,9 +1018,10 @@ impl Runtime {
                 return None;
             }
         }
-        // The ends its record keeps to draw join its conversation now that
-        // it is here, whoever read it in (`parent::desk_draw_ends`).
-        self.desk_draw_ends(thread);
+        // The ends and the mission answers its line keeps to draw join its
+        // conversation now that it is here, whoever read it in
+        // (`parent::desk_draw_held`).
+        self.desk_draw_held(thread);
         Some(thread)
     }
 
@@ -4660,6 +4661,113 @@ impl Runtime {
             .body_mut(thread)
             .expect("a thread made here is loaded")
             .conversation
+    }
+
+    /// Thread `thread`'s conversation, for a test that writes one.
+    pub(in crate::runtime) fn test_conversation_of(&mut self, thread: u64) -> &mut Conversation {
+        &mut self
+            .desk
+            .threads
+            .body_mut(thread)
+            .expect("a thread made here is loaded")
+            .conversation
+    }
+
+    /// The turn seat 0, the seat a test of one thread uses, runs, by its
+    /// thread.
+    pub(in crate::runtime) fn test_seat_turn(&self) -> Option<u64> {
+        self.desk
+            .seats
+            .get(0)
+            .and_then(|seat| seat.turn.as_ref())
+            .map(|turn| turn.thread)
+    }
+
+    /// Thread `thread`'s conversation as memory holds it; none while its
+    /// body is away.
+    pub(in crate::runtime) fn test_thread_items(&self, thread: u64) -> Option<Vec<DeskItem>> {
+        self.desk
+            .threads
+            .body(thread)
+            .map(|body| body.conversation.items.clone())
+    }
+
+    /// Thread `thread`'s body leaves memory, as a quiet thread's does once
+    /// on disk; what it held, to read back in with
+    /// [`Self::test_thread_read_back`].
+    pub(in crate::runtime) fn test_thread_put_away(&mut self, thread: u64) -> ThreadBody {
+        let body = self
+            .desk
+            .threads
+            .body(thread)
+            .expect("a loaded thread")
+            .clone();
+        self.desk.threads.drop_body(thread);
+        assert!(self.desk.threads.body(thread).is_none());
+        body
+    }
+
+    /// `body`, read off the lock, joins its thread again.
+    pub(in crate::runtime) fn test_thread_read_back(&mut self, body: ThreadBody) {
+        let thread = body.number;
+        assert_eq!(
+            self.desk_thread_read_in(Some(DeskBodyRead {
+                thread,
+                body: Ok(Some(body)),
+            })),
+            Some(thread)
+        );
+    }
+
+    /// The operator's mission answers thread `thread`'s line holds to draw.
+    pub(in crate::runtime) fn test_thread_answers_held(
+        &self,
+        thread: u64,
+    ) -> Vec<crate::desk::thread_store::MissionAnswerToDraw> {
+        self.desk
+            .threads
+            .line(thread)
+            .map(|line| line.answers_to_draw.clone())
+            .unwrap_or_default()
+    }
+
+    /// Thread `thread`'s line holds `held` to draw, as an index written
+    /// before the one that let them go left it.
+    pub(in crate::runtime) fn test_thread_hold_answers(
+        &mut self,
+        thread: u64,
+        held: Vec<crate::desk::thread_store::MissionAnswerToDraw>,
+    ) {
+        self.desk
+            .threads
+            .line_mut(thread)
+            .expect("the thread")
+            .answers_to_draw = held;
+    }
+
+    /// A session of thread `thread` ended at `at_ms`, its end held on the
+    /// line to draw while the body is away.
+    pub(in crate::runtime) fn test_thread_end_to_draw(&mut self, thread: u64, at_ms: u64) {
+        let line = self.desk.threads.line_mut(thread).expect("the thread");
+        line.ends.told.insert("agent-9".into(), 1);
+        line.ends.unread.push(crate::desk::thread_store::ChildEnd {
+            agent_id: "agent-9".into(),
+            pane_id: "w1:p9".into(),
+            name: "worker".into(),
+            end: crate::model::SessionEnd::Done,
+            turn: 1,
+            at_ms,
+            to_draw: true,
+        });
+    }
+
+    /// How many of the operator's mission answers thread `thread`'s line
+    /// holds for its conversation to draw.
+    pub(in crate::runtime) fn test_thread_answers_to_draw(&self, thread: u64) -> usize {
+        self.desk
+            .threads
+            .line(thread)
+            .map_or(0, |line| line.answers_to_draw.len())
     }
 
     /// Desk installed and on, its process not running a session.

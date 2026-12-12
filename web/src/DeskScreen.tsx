@@ -1169,7 +1169,6 @@ function ThreadMade({ made, projects, actions, room, children }: { made: DeskThr
 }
 
 const NO_MADE_MISSIONS: readonly string[] = [];
-const NO_MISSION_ANSWERS: NonNullable<DeskThreadRow["mission_answers"]> = [];
 const NO_MADE_OUTPUTS: NonNullable<DeskThreadMade["outputs"]> = [];
 const NO_MADE_PULLS: NonNullable<DeskThreadMade["pulls"]> = [];
 
@@ -1335,7 +1334,7 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
   // Its card and its end open the mission's map, a pull request or a session at the thread's left, as every press in the
   // thread does, never the Workspace (operator, thread #94, 2026-12-11).
   const parts = useDeskPartActions(actions, room, null);
-  const threadMission = useThreadMission(thread, row.asking_missions ?? NO_MADE_MISSIONS, row.missions ?? NO_MADE_MISSIONS, row.mission_answers ?? NO_MISSION_ANSWERS, parts);
+  const threadMission = useThreadMission(thread, row.asking_missions ?? NO_MADE_MISSIONS, row.missions ?? NO_MADE_MISSIONS, items, parts);
   const trayLines = useThreadTray({
     question, folds: page?.question_folds ?? false, held: page?.held_question ?? null, head: trayHead, items, more: page?.more ?? false, earlier, work,
     onSessionAsk: (pane) => room.pane(pane, { answer: true }),
@@ -1366,7 +1365,7 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
               first={{ item: page.head.item, text: page.head.text, mentions: page.head.mentions, attachments: page.head.attachments, at_ms: page.head.at_unix_ms, replies: row.replies, author: row.opener }}
               bot={writer}
               earlier={page.more ? <Button variant="text" size="inline" className="text-caption text-muted-foreground" data-desk-thread-earlier="true" onClick={read.earlier}>{t("desk.panel.earlier")}</Button> : null}
-              jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} posts={posts} found={hitHeld ? hit : null} goTo={trayLines.goTo} onGoEnd={trayLines.onGoEnd} outsideReaches={outside} {...chatActions}
+              jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} posts={posts} found={hitHeld ? hit : null} goTo={trayLines.goTo} onGoEnd={trayLines.onGoEnd} outsideReaches={outside} {...chatActions} missionAnswer={threadMission.missionAnswer}
             />
             {quietLine && queued.length > 0 ? (
               <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col" data-desk-thread-queue={queued.length}>

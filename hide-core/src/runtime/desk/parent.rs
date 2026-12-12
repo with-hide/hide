@@ -932,7 +932,7 @@ impl Runtime {
                         .is_none_or(|turn| *turn <= end.turn)
             });
             moved.insert(number);
-            if !self.desk_draw_ends(number) {
+            if !self.desk_draw_held(number) {
                 self.desk.threads.changed(number);
             }
         }
@@ -976,9 +976,12 @@ impl Runtime {
     }
 
     /// Draws into thread `number`'s conversation, when its body is in
-    /// memory, each end its record keeps to draw: Hide's line, unless the
-    /// conversation holds that end already. Whether it drew any.
-    pub(in crate::runtime) fn desk_draw_ends(&mut self, number: u64) -> bool {
+    /// memory, what its line holds to draw: each end its record keeps (Hide's
+    /// line) and each answer of the operator's to one of its missions
+    /// (mission-149), in the order they happened whatever their kind, and
+    /// none the conversation holds already, which a stop between the body's
+    /// write and the index's leaves (engineering #11). Whether it drew any.
+    pub(in crate::runtime) fn desk_draw_held(&mut self, number: u64) -> bool {
         if self.desk.threads.body(number).is_none() {
             return false;
         }
@@ -990,33 +993,59 @@ impl Runtime {
             end.to_draw = false;
             undrawn.push(end.clone());
         }
-        if undrawn.is_empty() {
+        let mut answers = std::mem::take(&mut line.answers_to_draw);
+        if undrawn.is_empty() && answers.is_empty() {
             return false;
         }
         shed(number, &mut line.ends.unread);
         let Some(body) = self.desk.threads.body_mut(number) else {
             return false;
         };
-        let held: BTreeSet<_> = body
-            .conversation
-            .items
-            .iter()
-            .filter_map(|item| match item {
-                DeskItem::SessionEnd { agent_id, turn, .. } => Some((agent_id.as_str(), *turn)),
-                _ => None,
-            })
+        let mut held_ends = BTreeSet::new();
+        let mut held_answers = BTreeSet::new();
+        for item in &body.conversation.items {
+            match item {
+                DeskItem::SessionEnd { agent_id, turn, .. } => {
+                    held_ends.insert((agent_id.clone(), *turn));
+                }
+                DeskItem::MissionAnswer {
+                    mission,
+                    key,
+                    at_ms,
+                    ..
+                } => {
+                    held_answers.insert((mission.clone(), *key, *at_ms));
+                }
+                _ => {}
+            }
+        }
+        undrawn.retain(|end| !held_ends.contains(&(end.agent_id.clone(), end.turn)));
+        answers.retain(|answer| {
+            !held_answers.contains(&(answer.mission.clone(), answer.key, answer.at_ms))
+        });
+        let mut drawn: Vec<(u64, Held)> = undrawn
+            .into_iter()
+            .map(|end| (end.at_ms, Held::End(end)))
+            .chain(
+                answers
+                    .into_iter()
+                    .map(|answer| (answer.at_ms, Held::Answer(answer))),
+            )
             .collect();
-        undrawn.retain(|end| !held.contains(&(end.agent_id.as_str(), end.turn)));
-        for end in undrawn {
+        drawn.sort_by_key(|(at_ms, _)| *at_ms);
+        for (_, held) in drawn {
             let id = body.conversation.next_id();
-            body.conversation.items.push(DeskItem::SessionEnd {
-                id,
-                agent_id: end.agent_id,
-                pane_id: end.pane_id,
-                name: end.name,
-                end: end.end,
-                turn: end.turn,
-                at_ms: end.at_ms,
+            body.conversation.items.push(match held {
+                Held::End(end) => DeskItem::SessionEnd {
+                    id,
+                    agent_id: end.agent_id,
+                    pane_id: end.pane_id,
+                    name: end.name,
+                    end: end.end,
+                    turn: end.turn,
+                    at_ms: end.at_ms,
+                },
+                Held::Answer(answer) => answer.item(id),
             });
         }
         body.conversation.trim();
@@ -1528,8 +1557,9 @@ impl Runtime {
     }
 
     /// Reads off the lock the body of each thread its sessions owe a read
-    /// whose body memory does not hold, so `desk_dispatch` can start it.
-    fn desk_load_owed_bodies(&mut self) {
+    /// whose body memory does not hold, so `desk_dispatch` can start it, and
+    /// of each that holds an end or a mission answer to draw.
+    pub(in crate::runtime) fn desk_load_owed_bodies(&mut self) {
         let wanted: Vec<u64> = self
             .desk
             .threads
@@ -1537,7 +1567,9 @@ impl Runtime {
             .filter(|line| self.desk.threads.body(line.number).is_none())
             .filter(|line| !self.desk.parent.loading.contains(&line.number))
             .filter(|line| {
-                (self.desk_owes(line) && self.desk_thread_can_move(line)) || line.ends.to_draw()
+                (self.desk_owes(line) && self.desk_thread_can_move(line))
+                    || line.ends.to_draw()
+                    || !line.answers_to_draw.is_empty()
             })
             .map(|line| line.number)
             .collect();
@@ -1585,8 +1617,8 @@ impl Runtime {
         if changed {
             self.compose_desk_live();
         }
-        // A body read in only to draw its ends (a thread that does not go)
-        // leaves again once they are drawn.
+        // A body read in only to draw its ends or its mission answers (a
+        // thread that does not go) leaves again once they are drawn.
         if let Some(line) = self.desk.threads.line(number)
             && !self.desk_goes(line)
             && self.desk.threads.body(number).is_some()
@@ -1703,6 +1735,13 @@ fn moved_threads<T: PartialEq>(
         .copied()
         .filter(|number| before.get(number) != after.get(number))
         .collect()
+}
+
+/// What a thread's line holds for its conversation to draw once its body is
+/// in memory (`Runtime::desk_draw_held`).
+enum Held {
+    End(ChildEnd),
+    Answer(crate::desk::thread_store::MissionAnswerToDraw),
 }
 
 /// Keeps at most [`UNREAD_ENDS`] drawn ends for the next bot turn. Their
@@ -4186,7 +4225,7 @@ pub(super) mod tests {
         bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 20)]);
         assert_eq!(bot.end_lines().len(), 1);
         bot.runtime.desk.threads.line_mut(1).unwrap().ends.unread[0].to_draw = true;
-        assert!(bot.runtime.desk_draw_ends(1));
+        assert!(bot.runtime.desk_draw_held(1));
         assert_eq!(bot.end_lines().len(), 1, "drawn once");
     }
 

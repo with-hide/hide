@@ -17,6 +17,9 @@ export const PRESSED_MS = 5_000;
 /** What a screen needs of a mission to ask its decision. */
 export type AnswerSource = Pick<Mission, "decision" | "question" | "answer" | "answer_failed" | "stale"> & { conductor: Pick<Mission["conductor"], "present" | "takes_answers"> };
 
+/** What `usePressedAnswer` reads where no mission is pressed: nothing asked, nothing answered. */
+export const NO_ANSWER_SOURCE: AnswerSource = { decision: null, question: null, answer: null, answer_failed: null, stale: false, conductor: { present: false, takes_answers: false } };
+
 /** An answer this screen sent and has not yet seen the core keep, refuse or replace. `failed` is the failure shown when it was pressed, so only a new one ends it. */
 export type PressedAnswer = { key: number; text: string; failed: MissionAnswerFailure | null; resend: boolean };
 

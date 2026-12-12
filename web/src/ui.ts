@@ -542,6 +542,11 @@ type UiStore = {
   /** The pane whose plan chip is pinned open by its press or ⇧⌘U (PRD hide-plan B7). */
   planPane: string | null;
   /**
+   * The node a mission's map picks once it shows that mission (mission-149): a thread's answer line pressed opens the
+   * map at its question's node, whose panel holds what it asked and what the operator answered. Spent by the map.
+   */
+  missionPick: { mission: string; node: string } | null;
+  /**
    * The task and removal this page started, so their later answers (an agent
    * start after the creation dialog closed, a removal that finished after its
    * dialog was hidden) are reported here and another page's are not.
@@ -645,6 +650,7 @@ type UiStore = {
   setAddProjectDevice: (device: string | null) => void;
   setAddProjectOpener: (opener: AddProjectOpener | null) => void;
   setPlanPane: (paneId: string | null) => void;
+  setMissionPick: (pick: { mission: string; node: string } | null) => void;
   setWatchedTask: (id: number | null) => void;
   setFocusWhenListed: (paneId: string | null) => void;
   setOpening: (opening: Opening | null) => void;
@@ -816,6 +822,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   addProjectDevice: null,
   addProjectOpener: null,
   planPane: null,
+  missionPick: null,
   watchedTask: null,
   focusWhenListed: null,
   opening: null,
@@ -928,6 +935,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setAddProjectDevice: (addProjectDevice) => set({ addProjectDevice }),
   setAddProjectOpener: (addProjectOpener) => set({ addProjectOpener }),
   setPlanPane: (planPane) => set({ planPane }),
+  setMissionPick: (missionPick) => set({ missionPick }),
   setWatchedTask: (watchedTask) => set({ watchedTask }),
   setFocusWhenListed: (focusWhenListed) => set({ focusWhenListed }),
   setOpening: (opening) => set({ opening }),

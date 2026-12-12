@@ -4,9 +4,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { createActions } from "../../actions";
 import { clientI18n } from "../../i18n/translator";
-import type { Mission, SnapshotRest } from "../../snapshot";
+import type { DeskItem, Mission, SnapshotRest } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { useUiStore } from "../../ui";
+import { MissionAnswerLine } from "../conversation/mission-answer-line";
 import { TooltipProvider } from "../ui/tooltip";
 import { useThreadMission } from "./thread-mission";
 
@@ -21,8 +22,10 @@ afterAll(() => browserCanvas.restore());
 // with-hide/hide issue 3802 and its approved drawing ① ②: the mission a thread's
 // session conducts asks in the thread, over its box; a choice pressed there is
 // the operator's own answer, sent to the mission and never to the bot, the
-// card goes and the answer stands at the conversation's foot; `직접 답하기`
-// answers in words; the mission's end leaves its completion card.
+// card goes and the answer stands as the conversation's newest line until the
+// core's own item for it (mission-149) takes its place, the line saying where
+// the answer is while the mission holds it; `직접 답하기` answers in words; the
+// mission's end leaves its completion card.
 
 const roots: Root[] = [];
 
@@ -44,13 +47,24 @@ const asking = mission({
   asks: [{ kind: "decision", since_unix_ms: Date.now() }],
 });
 
-type Answers = { mission: string; text: string; at_unix_ms: number }[];
-function Harness({ actions, asking = ["mission-140"], made = ["mission-140"], answers = [] }: { actions: ReturnType<typeof createActions>; asking?: string[]; made?: string[]; answers?: Answers }) {
-  const { ask, foot } = useThreadMission(7, asking, made, answers, actions);
-  return <TooltipProvider><div data-ask="">{ask}</div><div data-foot="">{foot}</div></TooltipProvider>;
+type AnswerItem = Extract<DeskItem, { kind: "mission_answer" }>;
+function answerItem(extra: Partial<AnswerItem> = {}): AnswerItem {
+  return { kind: "mission_answer", id: 9, mission: "mission-140", question: "바깥 파일을 어디까지 보여 줄까요?", answer: LONG, option: 1, key: 3, at_ms: 1, ...extra };
 }
 
-async function mount(one: Mission | Mission[], lists: { asking?: string[]; made?: string[]; answers?: Answers } = {}): Promise<{ sent: unknown[]; host: HTMLElement; root: Root; actions: ReturnType<typeof createActions> }> {
+/** The hook's card and foot, and each answer line of the conversation drawn by the conversation's own part with the hook's look. */
+function Harness({ actions, asking = ["mission-140"], made = ["mission-140"], items = [] }: { actions: ReturnType<typeof createActions>; asking?: string[]; made?: string[]; items?: AnswerItem[] }) {
+  const { ask, foot, missionAnswer } = useThreadMission(7, asking, made, items, actions);
+  return (
+    <TooltipProvider>
+      <div data-ask="">{ask}</div>
+      <div data-items="">{items.map((item) => <MissionAnswerLine key={item.id} answer={item} look={missionAnswer(item)} />)}</div>
+      <div data-foot="">{foot}</div>
+    </TooltipProvider>
+  );
+}
+
+async function mount(one: Mission | Mission[], lists: { asking?: string[]; made?: string[]; items?: AnswerItem[] } = {}): Promise<{ sent: unknown[]; host: HTMLElement; root: Root; actions: ReturnType<typeof createActions> }> {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   await clientI18n.changeLanguage("ko");
   useShellStore.setState({ rest: { missions: { items: Array.isArray(one) ? one : [one] } } as unknown as SnapshotRest, connection: "live" });
@@ -75,9 +89,42 @@ it("asks the mission's question over the box, and a pressed choice is the operat
   await act(async () => (card.querySelector("[data-thread-mission-option='1']") as HTMLButtonElement).click());
   expect(sent).toEqual([{ schema_version: 2, kind: "mission_answer", payload: { mission: "mission-140", key: 3, option: 1 } }]);
   expect(host.querySelector("[data-thread-mission-ask]")).toBeNull();
-  const answered = host.querySelector("[data-thread-mission-answered]")!;
-  expect(answered.textContent).toContain("미션에 답함");
-  expect(answered.textContent).toContain(LONG);
+  // Shown as sending at once, as the conversation's newest line, before the core keeps it.
+  const pending = host.querySelector("[data-thread-mission-pending='mission-140'] [data-mission-answer-state='sending']")!;
+  expect(pending.textContent).toContain("M140 물음:");
+  expect(pending.textContent).toContain("바깥 파일을 어디까지 보여 줄까요?");
+  expect(pending.textContent).toContain(`→ 나:${LONG}`);
+});
+
+it("draws the answer once, on the core's item, which says where it is while the mission holds it", async () => {
+  const kept = { ...asking, answer: { key: 3, text: LONG, option: 1, state: "waiting" as const } };
+  // The mission kept the answer before the thread's page brought its item: the line stands at the foot until it comes.
+  const { host, root, actions } = await mount(kept);
+  expect(host.querySelector("[data-thread-mission-pending='mission-140'] [data-mission-answer-state='waiting']")).not.toBeNull();
+  await act(async () => root.render(<Harness actions={actions} items={[answerItem()]} />));
+  expect(host.querySelector("[data-thread-mission-pending]")).toBeNull();
+  const line = host.querySelector("[data-items] [data-mission-answer='mission-140']")!;
+  expect(line.getAttribute("data-mission-answer-state")).toBe("waiting");
+  expect(line.textContent).toContain("차례 기다림");
+});
+
+it("offers 다시 보내기 on the answer's line while its delivery is unconfirmed, and sends the mission's resend", async () => {
+  const unconfirmed = { ...asking, answer: { key: 3, text: LONG, option: 1, state: "unconfirmed" as const } };
+  const { sent, host } = await mount(unconfirmed, { items: [answerItem()] });
+  const line = host.querySelector("[data-items] [data-mission-answer='mission-140']")!;
+  expect(line.textContent).toContain("전달 확인 안 됨");
+  await act(async () => (line.querySelector("[data-mission-answer-resend]") as HTMLButtonElement).click());
+  expect(sent).toEqual([{ schema_version: 2, kind: "mission_answer", payload: { mission: "mission-140", key: 3, resend: true } }]);
+  expect(host.querySelector("[data-items] [data-mission-answer='mission-140']")?.getAttribute("data-mission-answer-state")).toBe("sending");
+});
+
+it("opens the mission's map at the question's node when the answer's line is pressed", async () => {
+  const settled = mission({ nodes: [{ key: "rail", title: "목록 열" } as unknown as Mission["nodes"][number]] });
+  const { host } = await mount(settled, { asking: [], items: [answerItem({ node: "rail" })] });
+  const line = host.querySelector("[data-items] [data-mission-answer='mission-140']")!;
+  expect(line.getAttribute("data-mission-answer-state")).toBe("settled");
+  await act(async () => (line.querySelector("[data-mission-answer-open]") as HTMLButtonElement).click());
+  expect(useUiStore.getState().missionPick).toEqual({ mission: "mission-140", node: "rail" });
 });
 
 it("answers in words from the card's own field", async () => {
@@ -95,14 +142,15 @@ it("answers in words from the card's own field", async () => {
 
 it("leaves the completion card when the mission ends, with its report and pull requests", async () => {
   const node = (key: string, pr: number, state: "merged" | "mergeable") => ({ key, title: key, kind: "change", depends_on: [], status: "done", pr, pr_state: state, prs: [{ number: pr, state, url: null }] }) as unknown as Mission["nodes"][number];
-  // Delivered and done: the mission forgot the answer (`settle_answered`), the thread's record of it stands (verify round 1 F1).
-  const { sent, host } = await mount(mission({ status: "done", nodes: [node("a", 11, "merged"), node("b", 12, "mergeable")], answer: null }), { answers: [{ mission: "mission-140", text: "같은 폴더까지", at_unix_ms: 1 }] });
+  // Delivered and done: the mission forgot the answer (`settle_answered`); the conversation's item for it stands alone.
+  const { sent, host } = await mount(mission({ status: "done", nodes: [node("a", 11, "merged"), node("b", 12, "mergeable")], answer: null }), { items: [answerItem({ answer: "같은 폴더까지" })] });
   expect(host.querySelector("[data-thread-mission-ask]")).toBeNull();
   const end = host.querySelector("[data-thread-mission-end='done']")!;
   expect(end.textContent).toContain("미션 완료 · 2/2");
   expect(end.textContent).toContain("머지를 기다리는 PR이 1개 있어요");
   expect(end.querySelector("[data-thread-mission-pulls='2']")).not.toBeNull();
-  expect(host.querySelector("[data-thread-mission-answered='settled']")?.textContent).toContain("같은 폴더까지");
+  expect(host.querySelector("[data-items] [data-mission-answer-state='settled']")?.textContent).toContain("같은 폴더까지");
+  expect(host.querySelector("[data-thread-mission-pending]")).toBeNull();
   await act(async () => (end.querySelector("[data-thread-mission-report]") as HTMLButtonElement).click());
   expect(sent.length).toBeGreaterThan(0);
 });
@@ -118,7 +166,7 @@ it("shows a press only on the mission it was made on, never on the next one in t
   useShellStore.setState({ rest: { missions: { items: [settled, b] } } as unknown as SnapshotRest });
   await act(async () => root.render(<Harness actions={actions} asking={["mission-2"]} made={["mission-1", "mission-2"]} />));
   expect(host.querySelector("[data-thread-mission-ask='mission-2']")?.textContent).toContain("다른 질문인가요?");
-  expect(host.querySelector("[data-thread-mission-answered]")).toBeNull();
+  expect(host.querySelector("[data-thread-mission-pending]")).toBeNull();
 });
 
 it("keeps a finished mission's completion card while another mission runs in the thread", async () => {

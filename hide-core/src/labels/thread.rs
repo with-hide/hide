@@ -153,7 +153,12 @@ pub(crate) fn events_after(
             } => {
                 events.push(event(LabelEventKind::Assistant, question, *at_ms, None, 0));
             }
-            DeskItem::Handed { .. }
+            // The operator's answer to a mission is no message to the bot
+            // (mission-149): it starts no turn and owes no reply, so Hide AI
+            // does not read it as a request, which would read the thread as
+            // waiting on its bot, nor title the thread after a mission's step.
+            DeskItem::MissionAnswer { .. }
+            | DeskItem::Handed { .. }
             | DeskItem::Answered { .. }
             | DeskItem::Job { .. }
             | DeskItem::Notice { .. }

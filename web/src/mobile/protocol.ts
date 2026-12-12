@@ -620,7 +620,7 @@ export type PhoneMessage =
   | { type: "attach_end"; stage: string }
   | { type: "attach_cancel"; stage: string }
   /** `option` counts from 1; one of `option`, `text` or `resend` (the desktop banner's own three). */
-  | { type: "answer_mission"; request_id: string; mission: string; key: number; option?: number; text?: string; resend?: boolean }
+  | { type: "answer_mission"; request_id: string; mission: string; key: number; option?: number; text?: string; resend?: boolean; /** `지금 보내기` for the answer the mission holds (mission-149); a Mac before it refuses it. */ now?: boolean }
   /** The decision card's `자료 요청` for the question `key` names; the core asks the Conductor once per question. */
   | { type: "ask_mission_material"; request_id: string; mission: string; key: number }
   /** A one-press choice on the mission's safety net card (mission-144): the card's `hand_back` with no node, or a held row's `resume` or `drop` with its node, with the `since_unix_ms` the card or the row was drawn with. */
@@ -786,6 +786,8 @@ export type PhoneItem =
   | { kind: "answered"; id: number; name: string; sent: string; answer?: DeskAnswered; words?: string; at_ms: number }
   /** Hide's line for a session the thread started that ended its turn without a word to it. */
   | { kind: "session_end"; id: number; name: string; end: SessionEndKind; at_ms: number }
+  /** The operator's answer to a mission the thread records, where it was given (mission-149): its press opens the mission's page. */
+  | { kind: "mission_answer"; id: number; mission: string; question: string; answer: string; option?: number; key: number; at_ms: number }
   | { kind: "ask"; id: number; question: string; choices: string[]; session: string | null; at_ms: number; answer: DeskAskAnswer | null; replaced: boolean }
   | { kind: "approval"; id: number; card: DeskCardKind; command: string; state: DeskApprovalState }
   | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null }

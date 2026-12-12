@@ -123,6 +123,13 @@ function MissionBody({ mission, actions }: { mission: Mission; actions: Actions 
     "[data-mission-node], [data-node-satellites]",
   );
   const node = selected ? mission.nodes.find((candidate) => candidate.key === selected)! : null;
+  // A thread's answer line pressed asks for the node its question was about (mission-149): picked once, then spent.
+  const asked = useUiStore((s) => (s.missionPick?.mission === mission.id ? s.missionPick.node : null));
+  useEffect(() => {
+    if (asked === null) return;
+    if (mission.nodes.some((one) => one.key === asked)) select(asked);
+    useUiStore.getState().setMissionPick(null);
+  }, [asked]);
   return (
     <MapPage
       pageRef={rootRef}

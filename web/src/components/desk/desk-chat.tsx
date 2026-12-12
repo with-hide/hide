@@ -39,6 +39,7 @@ import { SentAttachments } from "./desk-composer";
 import { messagePictures, PicturePreview, useOpenPicture } from "../conversation/image-preview";
 import { WorkingLine } from "./working-line";
 import { RuleLine } from "../conversation/rule-line";
+import { MissionAnswerLine, type MissionAnswerLook } from "../conversation/mission-answer-line";
 import { CompactionLine } from "../conversation/compaction-line";
 import { TurnEndLine } from "../conversation/turn-end-line";
 import { JOINED_ROOM, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
@@ -718,6 +719,11 @@ export type DeskChatActions = DeskJobCardActions & {
   onAutomation?: (id: string) => void;
   /** A file path an answer names, pressed: a project's file opens on Desk's desk, an outside one shows in the file manager. */
   onFile?: (file: FoundAnswerPath, external: boolean) => void;
+  /**
+   * Where the operator's answer to a mission stands now and where its line's press goes, as the screen's own store holds
+   * the mission (mission-149); absent, or null for a mission it does not hold, the line says the answer and presses nothing.
+   */
+  missionAnswer?: (item: Extract<DeskItem, { kind: "mission_answer" }>) => MissionAnswerLook | null;
 };
 
 const noFile = () => undefined;
@@ -844,6 +850,7 @@ function itemOnRail(item: DeskItem): boolean {
     case "approval":
     case "notice":
     case "ask":
+    case "mission_answer":
       return false;
   }
 }
@@ -1080,8 +1087,10 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
     switch (item.kind) {
       case "user":
         return { key: authorKey(item.author), at: item.at_ms, agent: null, author: item.author };
+      // The operator's answer to a mission is a line between messages, in time order, as a model change is.
       case "model":
       case "profile":
+      case "mission_answer":
         return null;
       case "session_end":
         // A session the thread started that ended stands in the bot's message, as its letter does (option B).
@@ -1176,6 +1185,12 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
       }
       case "answered":
         return <DeskAnswered item={item} onOpen={actions.onHanded} link={link} words={markedWords(actions.onMention)} />;
+      case "mission_answer":
+        return (
+          <div className="px-lg py-xs">
+            <MissionAnswerLine answer={item} look={actions.missionAnswer?.(item) ?? null} size={size === "phone" ? "phone" : "compact"} />
+          </div>
+        );
       case "ask":
         return <DeskBotAskCard item={item} who={posts?.bot || bot?.name || undefined} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
       case "job":

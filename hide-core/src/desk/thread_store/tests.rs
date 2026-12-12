@@ -1167,26 +1167,55 @@ fn a_line_keeps_its_missions_across_the_index_and_drops_the_oldest_finished_at_t
     assert_eq!(full.missions.last().map(String::as_str), Some("m-new"));
 }
 
-/// with-hide/hide#3802, verify round 1 F1: the operator's answer to a
-/// mission the line records is kept with the index, one a mission, and an
-/// answer to a mission it does not record is not.
+fn answer_to_draw(mission: &str, answer: &str, at_ms: u64) -> MissionAnswerToDraw {
+    MissionAnswerToDraw {
+        mission: mission.into(),
+        question: "어떻게 할까요?".into(),
+        answer: answer.into(),
+        option: Some(1),
+        key: 1,
+        node: None,
+        at_ms,
+    }
+}
+
+/// mission-149: an answer waiting for its body is kept with the index, the
+/// oldest going past the cap.
 #[test]
-fn a_line_keeps_the_operators_last_answer_to_each_of_its_missions() {
+fn a_line_holds_its_missions_answers_to_draw_with_the_index_up_to_its_cap() {
     let mut line = full_line(1);
-    assert_eq!(line.record_mission("m-1", |_| false), Ok(true));
-    assert!(
-        !line.record_mission_answer("m-9", "no", 1),
-        "not one of its missions"
-    );
-    assert!(line.record_mission_answer("m-1", "first", 1));
-    assert!(line.record_mission_answer("m-1", "second", 2));
-    let read = written(line);
-    assert_eq!(
-        read.mission_answers,
-        [ThreadMissionAnswer {
-            mission: "m-1".into(),
-            text: "second".into(),
-            at_ms: 2
-        }]
-    );
+    assert!(!line.hold_answer(answer_to_draw("m-1", "first", 1)));
+    let read = written(line.clone());
+    assert_eq!(read.answers_to_draw, [answer_to_draw("m-1", "first", 1)]);
+    for at in 2..=ANSWERS_TO_DRAW as u64 {
+        assert!(!line.hold_answer(answer_to_draw("m-1", "more", at)));
+    }
+    assert!(line.hold_answer(answer_to_draw("m-1", "newest", 99)));
+    assert_eq!(line.answers_to_draw.len(), ANSWERS_TO_DRAW);
+    assert_eq!(line.answers_to_draw[0].at_ms, 2, "the oldest went");
+    assert_eq!(line.answers_to_draw.last().unwrap().answer, "newest");
+}
+
+/// mission-149, transition: an index an older Hide wrote, which kept each
+/// mission's last answer on the line (`mission_answers`), still loads; those
+/// answers are read past, not folded into the conversation, and not written
+/// again.
+#[test]
+fn an_older_index_s_mission_answers_load_and_are_read_past() {
+    let older = r#"{"schema_version":1,"next_number":2,"bots":true,"lines":[
+ {"number":1,"opener":{"kind":"operator"},"at_ms":1,"last_at_ms":1,"agent":"claude","text":"글",
+  "missions":["mission-7"],
+  "mission_answers":[{"mission":"mission-7","text":"계속 진행","at_ms":5}]}
+]}"#;
+    let read: ThreadIndex = decode(older.as_bytes()).unwrap();
+    let line = &read.lines[0];
+    assert_eq!(line.missions, ["mission-7"]);
+    assert!(line.answers_to_draw.is_empty());
+    let again = written(line.clone());
+    assert!(again.answers_to_draw.is_empty());
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("index.json");
+    write(&path, &ThreadFile::Index(read)).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("mission_answers"), "{text}");
 }
