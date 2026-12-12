@@ -47,6 +47,7 @@ pub mod prompt;
 pub mod protocol;
 pub mod readers;
 pub mod register;
+pub mod run;
 pub mod save;
 pub mod sessions;
 pub mod terminal;

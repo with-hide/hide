@@ -331,6 +331,54 @@ pub fn command(program: impl AsRef<Path>) -> Command {
     command_on(account_path_now().as_deref(), program)
 }
 
+/// A command that runs `line`, one command line a person wrote, the way the
+/// account's own terminal would run a line it is handed: `/bin/sh -c` on
+/// macOS and Linux, and Windows PowerShell (`powershell.exe -NoProfile
+/// -NonInteractive -Command`) on Windows, with the account's login
+/// environment ([`account_environment`]). Where that environment cannot be
+/// read (why is logged where it was read), the line runs with the login
+/// variables alone and the account's search as its `PATH`, as every program
+/// a node starts by name does ([`command`]). Refused only on a Windows with
+/// no `SystemRoot` to find PowerShell under.
+pub fn line_command(line: &str) -> std::io::Result<Command> {
+    let mut command = shell_for_line(line)?;
+    crate::process::restrict_to_login_environment(&mut command);
+    match account_environment() {
+        Some(environment) => {
+            command.envs(environment.iter().map(|(name, value)| (name, value)));
+        }
+        None => {
+            if let Some(search) = account_path_now() {
+                command.env("PATH", search);
+            }
+        }
+    }
+    Ok(command)
+}
+
+#[cfg(not(windows))]
+fn shell_for_line(line: &str) -> std::io::Result<Command> {
+    let mut command = Command::new("/bin/sh");
+    command.arg("-c").arg(line);
+    Ok(command)
+}
+
+#[cfg(windows)]
+fn shell_for_line(line: &str) -> std::io::Result<Command> {
+    let system = host::variable("SystemRoot")
+        .map(PathBuf::from)
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "SystemRoot is not set"))?;
+    let mut command = Command::new(
+        system
+            .join("System32")
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe"),
+    );
+    command.args(["-NoProfile", "-NonInteractive", "-Command", line]);
+    Ok(command)
+}
+
 /// How long the account's search, as [`account_path_now`] last read it,
 /// serves before it is read again: an installer's edit to a startup file
 /// reaches the commands started after the next read.

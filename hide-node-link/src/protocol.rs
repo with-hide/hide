@@ -503,7 +503,10 @@ use crate::error::HostError;
 /// session, reader or report names `opencode`; a node on 111 could still
 /// report an OpenCode session the core no longer reads, so it is refused at
 /// Hello and upgraded with its core.
-pub const PROTOCOL_VERSION: u32 = 112;
+/// 113: a node runs a command line a wait names once (`RunLine`, mission-151)
+/// on a lane of its own (`Call::is_run`); a helper on 112 does not know the
+/// call, so it is refused at Hello and upgraded with its core.
+pub const PROTOCOL_VERSION: u32 = 113;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
@@ -1308,6 +1311,19 @@ pub enum Call {
     /// The machine's memory pressure now and where the node read it
     /// (`memory::PressureAnswer`), or an error where the machine cannot say.
     MemoryPressure,
+    /// Runs `line`, one line a wait names (`run::valid_line`), once in
+    /// `folder` through the account's shell with its login environment, no
+    /// input, and ends it with everything it started after `timeout_ms`
+    /// (`run::RUN_TIMEOUT_MIN` to `run::RUN_TIMEOUT_MAX`). Answers
+    /// `run::RunEnd`; what it wrote stays in the node's diagnostic log.
+    /// `subject` names what waits on it (`wait-3`, `mission-1/check`) for
+    /// the node's log only.
+    RunLine {
+        line: String,
+        folder: String,
+        timeout_ms: u64,
+        subject: String,
+    },
     /// Bytes free to an unprivileged writer on the volume holding `path`;
     /// `None` when the volume cannot say.
     VolumeFree {
@@ -1556,6 +1572,13 @@ impl Call {
         )
     }
 
+    /// A run of a command line a wait names (`RunLine`), which may last its
+    /// timeout, up to an hour: it runs on a lane of its own at both ends
+    /// (`run::RUN_LANE`), so it never holds a worker an ordinary call needs.
+    pub fn is_run(&self) -> bool {
+        matches!(self, Self::RunLine { .. })
+    }
+
     /// Whether a device's node answers this request. A device answers the
     /// work on its own files, repositories, sessions, processes, kit, panes
     /// and the Hide AI agents signed in there; GitHub, gitlab.com and the usage reads,
@@ -1639,6 +1662,7 @@ impl Call {
             | Self::DiskUsage { .. }
             | Self::ListeningPorts
             | Self::MemoryPressure
+            | Self::RunLine { .. }
             | Self::VolumeFree { .. }
             | Self::LabelTranscript { .. }
             | Self::SessionWorkTurn { .. }

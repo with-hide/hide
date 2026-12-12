@@ -118,6 +118,9 @@ pub const MAX_BACKGROUND_RUNNING: usize = hide_host::serve::BACKGROUND_CONCURREN
 /// The core's engine asking the node's pane holders ([`Call::is_pane`])
 /// running at once, on a lane of their own at both ends.
 pub const MAX_PANE_RUNNING: usize = hide_host::serve::PANE_CONCURRENCY;
+/// Runs of a command line a wait names ([`Call::is_run`]) running at once,
+/// on a lane of their own at both ends.
+pub const MAX_RUN_RUNNING: usize = hide_host::serve::RUN_CONCURRENCY;
 pub const MAX_QUEUED: usize = 32;
 
 /// This program, which a device runs in its node role (`hided node serve`,
@@ -413,8 +416,9 @@ impl fmt::Debug for RemoteHost {
 /// admits nothing new, and a request still waiting is refused rather than
 /// sent, because nothing went out for it (B52). A link has three: one for
 /// machine calls, one for link control (`Call::is_control`), one for
-/// background Git work (`Call::is_background`) and one for the core's engine
-/// asking the node's pane holders (`Call::is_pane`).
+/// background Git work (`Call::is_background`), one for the core's engine
+/// asking the node's pane holders (`Call::is_pane`) and one for the runs a
+/// wait names (`Call::is_run`).
 struct Gate {
     state: Mutex<Admission>,
     changed: Condvar,
@@ -548,6 +552,9 @@ struct Inner {
     /// Admission for the pane holders' requests, which never wait behind
     /// machine calls nor take their place.
     pane_gate: Gate,
+    /// Admission for the runs a wait names, which may last an hour and never
+    /// take a machine call's place.
+    run_gate: Gate,
     next_id: AtomicU64,
     /// Checkout roots this connection has opened, pinned to the directory
     /// they named then.
@@ -614,6 +621,8 @@ impl Inner {
             &self.background_gate
         } else if call.is_pane() {
             &self.pane_gate
+        } else if call.is_run() {
+            &self.run_gate
         } else {
             &self.gate
         }
@@ -625,6 +634,7 @@ impl Inner {
         self.control_gate.stop(reason);
         self.background_gate.stop(reason);
         self.pane_gate.stop(reason);
+        self.run_gate.stop(reason);
     }
 }
 
@@ -671,6 +681,8 @@ impl RemoteHost {
                 control_gate: Gate::new(MAX_CONTROL_RUNNING),
                 background_gate: Gate::new(MAX_BACKGROUND_RUNNING),
                 pane_gate: Gate::new(MAX_PANE_RUNNING),
+                run_gate: Gate::new(MAX_RUN_RUNNING),
+        run_gate: Gate::new(MAX_RUN_RUNNING),
                 next_id: AtomicU64::new(1),
                 roots: Mutex::new(HashMap::new()),
                 terminals: std::sync::OnceLock::new(),
@@ -1115,6 +1127,7 @@ impl NodeLink for RemoteHost {
                 host.inner.control_gate.wait_idle(deadline);
                 host.inner.background_gate.wait_idle(deadline);
                 host.inner.pane_gate.wait_idle(deadline);
+                host.inner.run_gate.wait_idle(deadline);
                 host.close(&drained);
             });
         if let Err(error) = spawned {
@@ -2566,6 +2579,7 @@ fn start_reader(
         control_gate: Gate::new(MAX_CONTROL_RUNNING),
         background_gate: Gate::new(MAX_BACKGROUND_RUNNING),
         pane_gate: Gate::new(MAX_PANE_RUNNING),
+        run_gate: Gate::new(MAX_RUN_RUNNING),
         next_id: AtomicU64::new(1),
         roots: Mutex::new(HashMap::new()),
         terminals: std::sync::OnceLock::new(),

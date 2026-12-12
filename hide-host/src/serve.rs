@@ -46,6 +46,12 @@ pub const BACKGROUND_CONCURRENCY: usize = 3;
 /// machine call's worker nor wait behind one; the core admits as many.
 pub const PANE_CONCURRENCY: usize = hide_node_link::holders::PANE_LANE;
 
+/// Runs of a command line a wait names (`Call::is_run`), which may each last
+/// up to an hour, on workers of their own, so they never take a machine
+/// call's worker nor wait behind one; the core starts at most as many per
+/// machine (`hide_node_link::run::RUN_LANE`).
+pub const RUN_CONCURRENCY: usize = hide_node_link::run::RUN_LANE;
+
 /// How long a link's end waits for the attachment writes it found under way
 /// (at most one 20 MiB file each, a write of milliseconds) before the node
 /// goes on to exit with them.
@@ -318,6 +324,7 @@ fn serve_in(
     let (control_sender, control_receiver) = mpsc::sync_channel::<Request>(QUEUED);
     let (background_sender, background_receiver) = mpsc::sync_channel::<Request>(QUEUED);
     let (pane_sender, pane_receiver) = mpsc::sync_channel::<Request>(QUEUED);
+    let (run_sender, run_receiver) = mpsc::sync_channel::<Request>(QUEUED);
     // Only the workers hold the receivers. A worker stops when its answer
     // cannot be written, which means the SSH channel is gone; once the last
     // one of a lane has stopped, the next request's send fails and the
@@ -326,6 +333,7 @@ fn serve_in(
     let control_receiver = Arc::new(Mutex::new(control_receiver));
     let background_receiver = Arc::new(Mutex::new(background_receiver));
     let pane_receiver = Arc::new(Mutex::new(pane_receiver));
+    let run_receiver = Arc::new(Mutex::new(run_receiver));
     // The link's end steps, run once, by whichever finds the end first: the
     // request loop once its input ended, or the watch of a node whose
     // process is its link, which exits after them.
@@ -387,7 +395,8 @@ fn serve_in(
                         &background_receiver,
                         BACKGROUND_CONCURRENCY,
                     ))
-                    .chain(std::iter::repeat_n(&pane_receiver, PANE_CONCURRENCY));
+                    .chain(std::iter::repeat_n(&pane_receiver, PANE_CONCURRENCY))
+                    .chain(std::iter::repeat_n(&run_receiver, RUN_CONCURRENCY));
                 for receiver in lanes {
                     let receiver = Arc::clone(receiver);
                     let panes = &panes;
@@ -498,9 +507,16 @@ fn serve_in(
                 drop(control_receiver);
                 drop(background_receiver);
                 drop(pane_receiver);
+                drop(run_receiver);
                 let result = read_requests(
                     &mut input,
-                    [&sender, &control_sender, &background_sender, &pane_sender],
+                    [
+                        &sender,
+                        &control_sender,
+                        &background_sender,
+                        &pane_sender,
+                        &run_sender,
+                    ],
                     output,
                     &running,
                     terminals,
@@ -514,6 +530,7 @@ fn serve_in(
                 drop(control_sender);
                 drop(background_sender);
                 drop(pane_sender);
+                drop(run_sender);
                 stop_link();
                 // What the core asked before its input ended is answered while the
                 // link carries it, and written before this returns, since a node
@@ -714,10 +731,12 @@ fn read_line(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
 }
 
 /// Reads requests and hands each to its lane: `[machine, control,
-/// background, pane]`.
+/// background, pane, run]`.
 fn read_requests(
     input: &mut impl BufRead,
-    [sender, control_sender, background_sender, pane_sender]: [&mpsc::SyncSender<Request>; 4],
+    [sender, control_sender, background_sender, pane_sender, run_sender]: [&mpsc::SyncSender<
+        Request,
+    >; 5],
     output: &Mutex<impl Write>,
     running: &Mutex<HashMap<u64, bool>>,
     terminals: Option<&dyn Terminals>,
@@ -796,6 +815,8 @@ fn read_requests(
             background_sender
         } else if request.call.is_pane() {
             pane_sender
+        } else if request.call.is_run() {
+            run_sender
         } else {
             sender
         };
@@ -1896,6 +1917,18 @@ pub fn handle_with_progress(
         }
         Call::ListeningPorts => to_value(crate::ports::read()),
         Call::MemoryPressure => to_value(crate::memory::pressure()?),
+        Call::RunLine {
+            line,
+            folder,
+            timeout_ms,
+            subject,
+        } => to_value(crate::run::run(
+            &line,
+            &absolute(&folder)?,
+            timeout_ms,
+            &subject,
+            &env.stop,
+        )?),
         Call::VolumeFree { path } => to_value(crate::disk::volume_free_bytes(&absolute(&path)?)),
         Call::HookDiagnosis => {
             let home = env.home("HOME is not set, so the agent hooks have no account to read")?;
