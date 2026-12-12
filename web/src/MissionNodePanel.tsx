@@ -32,7 +32,7 @@ import { formatBytes } from "./i18n/format";
 import { sessionOfAgent } from "./sessionWork";
 import type { MessageKey } from "./i18n/catalogs";
 import { presetIcon } from "./components/mission-line";
-import { lineNode, nodeKindWord, resultLine } from "./missionLine";
+import { lineNode, nodeKindWord, resultLine, runSpanWords } from "./missionLine";
 import type { Mission, MissionChecker, MissionCriterion, MissionEvent, MissionNode, PlanView } from "./snapshot";
 import { useShellStore } from "./store";
 import { pullLabel } from "./codeHost";
@@ -58,6 +58,7 @@ export function MissionNodePanel({ mission, node, events, end, onSelect, onClose
       <Gate mission={mission} node={node} />
       <Attention mission={mission} node={node} actions={actions} />
       <Now mission={mission} node={node} events={events} />
+      <RunWait node={node} />
       <Plan mission={mission} node={node} actions={actions} />
       {done ? null : made}
       {done ? null : criteria}
@@ -217,6 +218,25 @@ function WorkerWays({ mission, node, actions }: { mission: Mission; node: Missio
         </Button>
       </Hint>
     </>
+  );
+}
+
+/**
+ * A waiting node on a command line (mission-151): the command whole,
+ * wrapped and never cut, which the map's card leaves out (operator decision
+ * d1), and how long one run may take; how often it runs and how its last run
+ * ended are the line above it, as the card says them.
+ */
+function RunWait({ node }: { node: MissionNode }) {
+  const { t } = useInterfaceTranslation();
+  const target = node.wait_target;
+  if (node.kind !== "wait" || !target || !("run" in target)) return null;
+  const ask = target.run;
+  return (
+    <Part title={t("mission.panel.run")} part="run">
+      <pre className="w-full min-w-0 whitespace-pre-wrap break-all rounded-sm bg-secondary px-sm py-xs font-mono text-caption text-foreground" data-panel-run-command="true">{ask.command}</pre>
+      <p className="text-caption text-muted-foreground" data-panel-run-timeout="true">{t("mission.panel.runTimeout", { timeout: runSpanWords(ask.timeout_secs, t) })}</p>
+    </Part>
   );
 }
 

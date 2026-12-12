@@ -3902,6 +3902,7 @@ impl Runtime {
                     answer: None,
                     refusal: None,
                     runs: card.runs,
+                    plan_runs: card.plan_runs,
                 });
                 self.desk_mark_item(thread, id);
                 if let Some(held) = self.desk.seats.get_mut(seat) {
@@ -5797,6 +5798,7 @@ mod tests {
                 answer: None,
                 refusal: None,
                 runs: Vec::new(),
+                plan_runs: Vec::new(),
             }
         );
 

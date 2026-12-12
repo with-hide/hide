@@ -30,5 +30,9 @@ it("names a wait on free memory, and says when its machine's memory cannot be re
   expect(sleepWaitWords({ target: { run }, until_unix_ms: now + 3 * 24 * hour }, now, t())).toBe("명령 기다림 · test -f /tmp/done · 아직 실행 전");
   expect(sleepWaitWords({ target: { run }, until_unix_ms: now + 2 * hour, last_run: { at_unix_ms: now - 2 * 60_000, ended: "exited", code: 1 } }, now, t())).toBe("명령 기다림 · test -f /tmp/done · 마지막 실행 2분 전 · 종료 코드 1 · 2시간 남음");
   expect(sleepWaitWords({ target: { run }, until_unix_ms: now + 3 * 24 * hour, last_run: { at_unix_ms: now - 2 * 60_000, ended: "timed_out" } }, now, initializeInterfaceI18n("en").t)).toBe("waiting on a command · test -f /tmp/done · last run 2m ago · timed out (5m)");
+  // A long command is cut to its start on one line, by display width; the node's panel shows it whole (operator decision d1).
+  const long = { command: `pnpm --dir web exec vitest run ${"src/very/long/path.test.ts ".repeat(4)}`, every_secs: 60, timeout_secs: 300 };
+  expect(sleepWaitWords({ target: { run: long }, until_unix_ms: now + 3 * 24 * hour }, now, t())).toBe("명령 기다림 · pnpm --dir web exec vitest run src/very/long/pat… · 아직 실행 전");
+  expect(sleepWaitWords({ target: { run: { ...long, command: "가".repeat(30) } }, until_unix_ms: now + 3 * 24 * hour }, now, t())).toBe(`명령 기다림 · ${"가".repeat(24)}… · 아직 실행 전`);
   expect(sleepWaitWords({ target: { later: 1 } as unknown as SleepWait["target"], until_unix_ms: now + hour }, now, t())).toBeNull();
 });

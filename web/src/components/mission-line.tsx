@@ -225,7 +225,7 @@ export function WaitCardLines({ card }: { card: WaitCard }) {
   const { icon: Icon, tone } = aimLook(card);
   const condition = waitConditionWords(card.aim, t);
   const progress = open ? card.progress : null;
-  // A run wait's foot always says how its last run ended (mission-151).
+  // A run wait's foot says how its last run ended; its command is the node panel's (operator decision d1, mission-151).
   const run = card.aim.kind === "run" ? card.aim : null;
   const foot = progress || (open && card.left != null) || card.state !== "waiting" || run != null;
   return (
@@ -234,10 +234,7 @@ export function WaitCardLines({ card }: { card: WaitCard }) {
         <Icon className={cn("size-(--size-icon-sm) shrink-0", card.state === "met" ? "text-muted-foreground" : tone)} data-line-icon={card.aim.kind} data-line-mark={card.aim.kind === "pr" || card.aim.kind === "ci" ? card.aim.mark : undefined} />
         <span className={cn("min-w-0 truncate", open ? "text-foreground" : "text-muted-foreground")} title={condition} data-wait-condition="true">{condition}</span>
       </span>
-      {run ? (
-        // The command whole, wrapped and never cut: the operator reads what Hide runs.
-        <span aria-hidden="true" className={cn("min-w-0 whitespace-pre-wrap break-all font-mono text-caption", open ? "text-foreground" : "text-muted-foreground")} data-wait-run-command="true">{run.ask.command}</span>
-      ) : null}
+
       {foot ? (
         <span aria-hidden="true" className="flex min-w-0 items-center gap-xs border-t border-border pt-xs text-caption text-muted-foreground" data-node-foot="true" data-wait-foot={card.state}>
           {progress ? (

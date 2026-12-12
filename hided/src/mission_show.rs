@@ -403,7 +403,7 @@ fn merge_words(node: &Value) -> Option<&'static str> {
 
 /// What the node waits on, as the core decided it (`waiting_on`); a
 /// value this build cannot read is refused rather than drawn as nothing.
-fn waits_on(node: &Value, now: u64) -> Result<Option<String>, String> {
+fn waits_on(node: &Value, now: u64, whole: bool) -> Result<Option<String>, String> {
     let waiting: Option<WaitingOn> = serde_json::from_value(node["waiting_on"].clone())
         .map_err(|error| format!("node {} waiting_on: {error}", text(node, "key")))?;
     let Some(waiting) = waiting else {
@@ -468,9 +468,11 @@ fn waits_on(node: &Value, now: u64) -> Result<Option<String>, String> {
                     )
                 },
             );
+            // The node's line names the command on one short line, its
+            // detail whole (operator decision d1).
             format!(
                 "waits on {} · every {}, timeout {} · {last}",
-                ask.words(),
+                if whole { ask.whole_words() } else { ask.words() },
                 ask.every(),
                 ask.timeout()
             )
@@ -574,7 +576,7 @@ fn draw_mission(mission: &Value, now: u64) -> Result<String, String> {
         fields.extend(stop_words(node, now));
         fields.extend(pr_words(node));
         fields.extend(merge_words(node).map(str::to_owned));
-        fields.extend(waits_on(node, now)?);
+        fields.extend(waits_on(node, now, false)?);
         let mark = if warning_count(node) > 0 { WARN } else { " " };
         let _ = writeln!(out, "{mark} {}", fields.join(" · "));
     }
@@ -755,7 +757,7 @@ fn draw_node(result: &Value, now: u64) -> Result<String, String> {
     }
     // Its attention has a line of its own.
     if node["waiting_on"]["kind"] != "attention" {
-        state.extend(waits_on(node, now)?);
+        state.extend(waits_on(node, now, true)?);
     }
     let _ = writeln!(out, "state {}", state.join(" · "));
     // A change's pull request takes this branch as its base, unless it is

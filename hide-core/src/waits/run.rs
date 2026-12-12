@@ -22,6 +22,25 @@ pub const MIN_TIMEOUT_SECS: u32 = 1;
 /// The longest `timeout`: an hour.
 pub const MAX_TIMEOUT_SECS: u32 = 60 * 60;
 
+/// The most columns of display width of a command a list, a row or a
+/// notice shows before `…`.
+pub const SHORT_COMMAND_COLUMNS: usize = 48;
+
+/// The columns `ch` takes on a terminal: two for Hangul, the CJK scripts and
+/// full-width forms, one otherwise (the web's `shortCommand` counts the same).
+fn columns(ch: char) -> usize {
+    let code = u32::from(ch);
+    let wide = (0x1100..=0x115f).contains(&code)
+        || (0x2e80..=0xa4cf).contains(&code)
+        || (0xac00..=0xd7a3).contains(&code)
+        || (0xf900..=0xfaff).contains(&code)
+        || (0xfe30..=0xfe4f).contains(&code)
+        || (0xff00..=0xff60).contains(&code)
+        || (0xffe0..=0xffe6).contains(&code)
+        || (0x20000..=0x3fffd).contains(&code);
+    if wide { 2 } else { 1 }
+}
+
 /// The form a run wait takes, which a refusal names.
 pub const RUN_FORM: &str = "one line of at most 4 KiB, with \"every\" from 10s to 1h (default 1m) and \"timeout\" from 1s to 1h (default 5m), such as 30s, 5m or 1h";
 
@@ -60,9 +79,34 @@ impl RunAsk {
         })
     }
 
-    /// The ask in words, the command whole: `` command `make test` ``.
+    /// The ask in words, its command on one short line (operator decision
+    /// d1, mission-151): `` command `make test` ``, a longer command cut to
+    /// its start of [`SHORT_COMMAND_COLUMNS`] columns and `…`. Lists, rows and notices
+    /// name it so; a node's detail and the approval card show it whole
+    /// ([`Self::whole_words`]).
     pub fn words(&self) -> String {
+        format!("command `{}`", self.short())
+    }
+
+    /// The ask in words with its command whole, for a node's detail.
+    pub fn whole_words(&self) -> String {
         format!("command `{}`", self.command)
+    }
+
+    /// The command on one short line: whole up to [`SHORT_COMMAND_COLUMNS`]
+    /// columns of display width, else its start cut there with `…`.
+    pub fn short(&self) -> String {
+        let mut used = 0;
+        let mut cut = String::new();
+        for ch in self.command.chars() {
+            used += columns(ch);
+            if used > SHORT_COMMAND_COLUMNS {
+                cut.push('…');
+                return cut;
+            }
+            cut.push(ch);
+        }
+        cut
     }
 
     /// `every` as it is written back, `1m`.
@@ -164,6 +208,15 @@ mod tests {
             (60, 300, "1m".to_owned(), "5m".to_owned())
         );
         assert_eq!(ask.words(), "command `test -f x`");
+        let long = RunAsk::read(&format!("pnpm test {}", "é".repeat(60)), None, None).unwrap();
+        assert_eq!(long.short().chars().count(), SHORT_COMMAND_COLUMNS + 1);
+        assert!(long.short().starts_with("pnpm test ") && long.words().ends_with("…`"));
+        assert_eq!(long.whole_words(), format!("command `{}`", long.command));
+        let exact = RunAsk::read(&"x".repeat(SHORT_COMMAND_COLUMNS), None, None).unwrap();
+        assert_eq!(exact.short(), exact.command);
+        // A wide character takes two columns.
+        let korean = RunAsk::read(&"가".repeat(30), None, None).unwrap();
+        assert_eq!(korean.short(), format!("{}…", "가".repeat(24)));
         let ask = RunAsk::read("  make  test ", Some("10s"), Some("1h")).unwrap();
         assert_eq!(ask.command, "  make  test ", "kept exactly as written");
         assert_eq!((ask.every_secs, ask.timeout_secs), (10, 3600));

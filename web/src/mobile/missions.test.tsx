@@ -336,7 +336,9 @@ it("draws a waiting step's failed CI checks and a read that could not say, as th
     const memory = container.querySelector('[data-mission-node="mem"]')!;
     expect([memory.querySelector("[data-wait-condition]")?.textContent, memory.querySelector("[data-wait-unread]")?.textContent]).toEqual(["if memory is free · 4GB available", "can't read available memory"]);
     const run = container.querySelector('[data-mission-node="run"]')!;
-    expect([run.querySelector("[data-wait-condition]")?.textContent, run.querySelector("[data-wait-run-command]")?.textContent]).toEqual(["if the command exits 0 · every 1m", "test -f /tmp/done"]);
+    // The card names no command: that is its panel's (operator decision d1).
+    expect([run.querySelector("[data-wait-condition]")?.textContent, run.querySelector("[data-wait-run-command]")]).toEqual(["if the command exits 0 · every 1m", null]);
+    expect(run.textContent).not.toContain("test -f /tmp/done");
     // The map's clock moves by the minute, so the run reads one or two minutes ago.
     expect(run.querySelector("[data-wait-last-run]")?.textContent).toMatch(/^last run [12]m ago · exit 1$/);
   } finally {

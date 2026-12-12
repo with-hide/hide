@@ -172,12 +172,12 @@ it("says a run wait's condition, its command whole and how its last run ended, i
   expect(waitFootWords(card({ wait_last_run: { at_unix_ms: ago(180), ended: "not_run" } }), t())).toEqual(["마지막 실행 3시간 전 · 실행 못 함"]);
   // Met, the card says so and no last run.
   expect(waitFootWords(card({ status: "done", wait_last_run: { at_unix_ms: ago(1), ended: "exited", code: 0 } }), t())).toEqual(["끝남"]);
-  // The card's name holds the command whole.
-  expect(waitCardWords(card({ wait_last_run: { at_unix_ms: ago(2), ended: "exited", code: 1 } }), t())).toBe("명령이 0으로 끝나면 · 30초마다 · pnpm --dir web test && test -f done · 마지막 실행 2분 전 · 종료 코드 1");
+  // The card names no command: that is its panel's (operator decision d1).
+  expect(waitCardWords(card({ wait_last_run: { at_unix_ms: ago(2), ended: "exited", code: 1 } }), t())).toBe("명령이 0으로 끝나면 · 30초마다 · 마지막 실행 2분 전 · 종료 코드 1");
   const last = { wait_last_run: { at_unix_ms: ago(2), ended: "exited" as const, code: 1 } };
-  expect(waitCardWords(card(last), initializeInterfaceI18n("en").t)).toBe("if the command exits 0 · every 30s · pnpm --dir web test && test -f done · last run 2m ago · exit 1");
-  expect(waitCardWords(card(last), initializeInterfaceI18n("zh-CN").t)).toBe("命令以 0 结束时 · 每 30 秒 · pnpm --dir web test && test -f done · 上次运行 2 分钟前 · 退出码 1");
-  expect(waitCardWords(card(last), initializeInterfaceI18n("ja").t)).toBe("コマンドが 0 で終わったら · 30秒ごと · pnpm --dir web test && test -f done · 前回の実行 2分前 · 終了コード 1");
+  expect(waitCardWords(card(last), initializeInterfaceI18n("en").t)).toBe("if the command exits 0 · every 30s · last run 2m ago · exit 1");
+  expect(waitCardWords(card(last), initializeInterfaceI18n("zh-CN").t)).toBe("命令以 0 结束时 · 每 30 秒 · 上次运行 2 分钟前 · 退出码 1");
+  expect(waitCardWords(card(last), initializeInterfaceI18n("ja").t)).toBe("コマンドが 0 で終わったら · 30秒ごと · 前回の実行 2分前 · 終了コード 1");
 });
 
 it("gives a waiting card the state its head icon and border draw: waiting, unread, met or failed", () => {

@@ -7,7 +7,7 @@
 // session row and their tests read one value.
 
 import type { TFunction } from "i18next";
-import { lastRunWords, waitUnreadWords } from "./missionLine";
+import { lastRunWords, shortCommand, waitUnreadWords } from "./missionLine";
 import type { SleepWait } from "./snapshot";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -24,7 +24,7 @@ export function sleepWaitWords(wait: SleepWait, now: number, t: TFunction<"trans
         : "mission" in target ? t("agents.sleep.wait.mission", { mission: target.mission })
           : "memory" in target ? (target.memory === true ? t("agents.sleep.wait.memory") : t("agents.sleep.wait.memorySize", { size: target.memory }))
             : "node" in target ? t("agents.sleep.wait.node", { mission: target.node.mission, node: target.node.node })
-              : "run" in target ? t("agents.sleep.wait.run", { command: target.run.command })
+              : "run" in target ? t("agents.sleep.wait.run", { command: shortCommand(target.run.command) })
                 : null;
   if (what === null) return null;
   const parts = [what];

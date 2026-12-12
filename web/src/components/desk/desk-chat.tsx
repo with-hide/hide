@@ -572,12 +572,12 @@ function ApprovalCommand({ command }: { command: string }) {
  * whole and never folded (operator decision D3, mission-151): what the
  * operator approves with the line.
  */
-function ApprovalRuns({ runs }: { runs: readonly string[] | undefined }) {
+function ApprovalRuns({ runs, where }: { runs: readonly string[] | undefined; /** In the card's folder (`hide wait run`), or in the mission's checkout (a plan's run waits), which the line does not name. */ where: "folder" | "mission" }) {
   const { t } = useInterfaceTranslation();
   if (!runs?.length) return null;
   return (
-    <div className="flex min-w-0 flex-col gap-xxs" data-desk-approval-runs={runs.length}>
-      <span className="text-micro text-muted-foreground">{t("desk.approval.runs")}</span>
+    <div className="flex min-w-0 flex-col gap-xxs" data-desk-approval-runs={runs.length} data-desk-approval-runs-in={where}>
+      <span className="text-micro text-muted-foreground">{t(where === "folder" ? "desk.approval.runs" : "desk.approval.planRuns")}</span>
       {runs.map((run) => (
         <pre key={run} className="w-full min-w-0 whitespace-pre-wrap break-all rounded-sm bg-secondary px-sm py-xs font-mono text-caption text-foreground" data-desk-approval-run="true">{run}</pre>
       ))}
@@ -652,7 +652,8 @@ export function DeskApprovalCard({ item, onAnswer, defaultRefusal, hideOnly = fa
           <span className="min-w-0 truncate font-medium text-foreground">{t("desk.approval.title")}</span>
         </p>
         <ApprovalCommand command={item.command} />
-        <ApprovalRuns runs={item.runs} />
+        <ApprovalRuns runs={item.runs} where="folder" />
+        <ApprovalRuns runs={item.plan_runs} where="mission" />
         <p className="break-keep text-caption text-subtle-foreground" data-desk-approval-desktop="true">{t("desk.approval.onDesktop")}</p>
       </section>
     );
@@ -672,7 +673,8 @@ export function DeskApprovalCard({ item, onAnswer, defaultRefusal, hideOnly = fa
           <span className="min-w-0 truncate font-mono text-subtle-foreground" title={item.folder}>{item.folder}</span>
         </p>
       ) : null}
-      <ApprovalRuns runs={item.runs} />
+      <ApprovalRuns runs={item.runs} where="folder" />
+      <ApprovalRuns runs={item.plan_runs} where="mission" />
       {item.reason ? <p className="min-w-0 whitespace-normal break-keep text-caption text-subtle-foreground">{item.reason}</p> : null}
       {hideOnly ? (
         <p className="flex min-w-0 items-start gap-xs text-caption text-warning" data-desk-approval-hide-only="true">

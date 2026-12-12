@@ -106,10 +106,13 @@ pub struct Card {
     pub command: String,
     pub folder: Option<String>,
     pub reason: Option<String>,
-    /// The command lines the line's `hide` commands would have Hide run in
-    /// `folder` (a `hide wait run`, a plan's run waits), each whole
-    /// ([`hide_runs`]); empty for any other line.
+    /// The command lines the line's `hide wait run` would have Hide run in
+    /// `folder`, each whole ([`hide_runs`]); empty for any other line.
     pub runs: Vec<String>,
+    /// The command lines the plan a `hide mission plan` reads would have
+    /// Hide run in the mission's checkout on the mission's machine, which the
+    /// line does not name, each whole; empty for any other line.
+    pub plan_runs: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -153,6 +156,7 @@ pub fn card(action: &Action, place: &Place<'_>) -> Card {
             ),
             reason: reason.clone(),
             runs: Vec::new(),
+            plan_runs: Vec::new(),
         },
         Action::Edit { paths, reason } => Card {
             kind: CardKind::Edit,
@@ -164,6 +168,7 @@ pub fn card(action: &Action, place: &Place<'_>) -> Card {
             ),
             reason: reason.clone(),
             runs: Vec::new(),
+            plan_runs: Vec::new(),
         },
         Action::Read { what } => Card {
             kind: CardKind::Read,
@@ -172,6 +177,7 @@ pub fn card(action: &Action, place: &Place<'_>) -> Card {
             folder: Some(place.cwd.to_owned()),
             reason: None,
             runs: Vec::new(),
+            plan_runs: Vec::new(),
         },
         Action::Other { title, reason } => Card {
             kind: CardKind::Other,
@@ -179,6 +185,7 @@ pub fn card(action: &Action, place: &Place<'_>) -> Card {
             folder: None,
             reason: reason.clone(),
             runs: Vec::new(),
+            plan_runs: Vec::new(),
         },
     }
 }
@@ -197,14 +204,37 @@ pub fn ask(action: &Action, place: &Place<'_>) -> (Card, bool) {
     };
     let folder = card.folder.clone().unwrap_or_else(|| place.cwd.to_owned());
     let runs = hide_runs(command, &folder, place);
-    let answered = hide_line(command, place) && runs.as_ref().is_ok_and(Vec::is_empty);
-    card.runs = runs.unwrap_or_default();
+    let answered = hide_line(command, place) && runs.as_ref().is_ok_and(Runs::is_empty);
+    let runs = runs.unwrap_or_default();
+    card.runs = runs.here;
+    card.plan_runs = runs.mission;
     (card, answered)
 }
 
 /// The largest plan file [`hide_runs`] reads: `hide mission plan` takes no
 /// larger one.
 const PLAN_FILE_MAX_BYTES: u64 = 1024 * 1024;
+
+/// What a line's `hide` commands would have Hide run ([`hide_runs`]).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Runs {
+    /// A `hide wait run`'s command, run in the line's folder.
+    pub here: Vec<String>,
+    /// A plan's run waits, run in the mission's checkout.
+    pub mission: Vec<String>,
+}
+
+impl Runs {
+    pub fn is_empty(&self) -> bool {
+        self.here.is_empty() && self.mission.is_empty()
+    }
+
+    fn add(list: &mut Vec<String>, run: String) {
+        if !list.contains(&run) {
+            list.push(run);
+        }
+    }
+}
 
 /// Why [`hide_runs`] could not say what a line would run.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -221,8 +251,8 @@ pub enum RunsUnread {
 /// written. A plan that cannot be read or parsed is [`RunsUnread::Plan`],
 /// which a card asks, never answers. On Windows the line is read in both
 /// shells' syntax, as [`hide_line`] reads it.
-pub fn hide_runs(line: &str, folder: &str, place: &Place<'_>) -> Result<Vec<String>, RunsUnread> {
-    let mut runs = Vec::new();
+pub fn hide_runs(line: &str, folder: &str, place: &Place<'_>) -> Result<Runs, RunsUnread> {
+    let mut runs = Runs::default();
     for syntax in Syntax::ON_THIS_SYSTEM {
         for words in hide_shell::shell_line(line, *syntax).commands {
             let Some((program, rest)) = words.split_first() else {
@@ -232,10 +262,12 @@ pub fn hide_runs(line: &str, folder: &str, place: &Place<'_>) -> Result<Vec<Stri
                 continue;
             }
             let rest = hide_shell::retired::current(rest);
-            for run in command_runs(&rest, folder)? {
-                if !runs.contains(&run) {
-                    runs.push(run);
-                }
+            let found = command_runs(&rest, folder)?;
+            for run in found.here {
+                Runs::add(&mut runs.here, run);
+            }
+            for run in found.mission {
+                Runs::add(&mut runs.mission, run);
             }
         }
     }
@@ -243,7 +275,7 @@ pub fn hide_runs(line: &str, folder: &str, place: &Place<'_>) -> Result<Vec<Stri
 }
 
 /// What one `hide` command (`rest`, its words after `hide`) would run.
-fn command_runs(rest: &[String], folder: &str) -> Result<Vec<String>, RunsUnread> {
+fn command_runs(rest: &[String], folder: &str) -> Result<Runs, RunsUnread> {
     let words: Vec<&str> = rest.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["wait", "run", args @ ..] => {
@@ -253,10 +285,15 @@ fn command_runs(rest: &[String], folder: &str) -> Result<Vec<String>, RunsUnread
                 match args[at] {
                     "--every" | "--timeout" | "--for" => at += 2,
                     word if word.starts_with('-') => at += 1,
-                    word => return Ok(vec![word.to_owned()]),
+                    word => {
+                        return Ok(Runs {
+                            here: vec![word.to_owned()],
+                            mission: Vec::new(),
+                        });
+                    }
                 }
             }
-            Ok(Vec::new())
+            Ok(Runs::default())
         }
         ["mission", "plan", args @ ..] => {
             let mut plans = Vec::new();
@@ -279,9 +316,12 @@ fn command_runs(rest: &[String], folder: &str) -> Result<Vec<String>, RunsUnread
                 let plan: Value = serde_json::from_str(&plan).map_err(|_| RunsUnread::Plan)?;
                 plan_runs(&plan, &mut runs);
             }
-            Ok(runs)
+            Ok(Runs {
+                here: Vec::new(),
+                mission: runs,
+            })
         }
-        _ => Ok(Vec::new()),
+        _ => Ok(Runs::default()),
     }
 }
 

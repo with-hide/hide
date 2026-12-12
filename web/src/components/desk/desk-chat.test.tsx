@@ -261,10 +261,10 @@ it("draws a room post's addresses as links, but not one its cut end runs into", 
   expect(Array.from(container.querySelectorAll("a"), (link) => link.textContent)).toEqual([whole, "https://www.reddit.com/r/rust/comm"]);
 });
 
-it("shows on an approval each command line the asked line would have Hide run, whole, under its folder (D3, mission-151)", async () => {
+it("shows on an approval each command line the asked line would have Hide run, whole, and where: a plan's in the mission's folder (D3, mission-151)", async () => {
   const long = `pnpm --dir web test -- ${"src/very/long/path/test-file.test.ts ".repeat(8)}&& test -f done`;
   const items: DeskItem[] = [
-    { kind: "approval", id: 4, card: "command", command: "hide mission plan --file plan.json", folder: "/repo", reason: null, state: "waiting", options: [], chosen: null, refusal: null, runs: [long, "test -f /tmp/x"] },
+    { kind: "approval", id: 4, card: "command", command: "hide mission plan --file plan.json", folder: "/repo", reason: null, state: "waiting", options: [], chosen: null, refusal: null, plan_runs: [long, "test -f /tmp/x"] },
   ] as DeskItem[];
   const container = document.createElement("div");
   document.body.append(container);
@@ -285,5 +285,7 @@ it("shows on an approval each command line the asked line would have Hide run, w
   expect(runs.map((run) => run.textContent)).toEqual([long, "test -f /tmp/x"]);
   // Whole: never folded or cut.
   expect(runs.every((run) => !run.className.includes("line-clamp") && !run.className.includes("truncate"))).toBe(true);
-  expect(container.querySelector("[data-desk-approval-runs]")?.textContent).toContain("Commands Hide runs in this folder until one exits 0");
+  // They run in the mission's checkout, not the line's folder.
+  expect(container.querySelector('[data-desk-approval-runs-in="mission"]')?.textContent).toContain("Commands Hide runs in the mission's folder until one exits 0");
+  expect(container.querySelector('[data-desk-approval-runs-in="folder"]')).toBeNull();
 });
