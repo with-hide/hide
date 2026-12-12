@@ -645,16 +645,18 @@ function useLinkPress(href: string): ((event: MouseEvent<HTMLAnchorElement>) => 
 }
 
 /**
- * A picture, which reads its description where it cannot be read (B19). Pressed, it opens its own address as a link
- * does, as GitHub's pictures do, so a screenshot in a pull request's body opens large in a View beside it; inside a
- * link it is that link's.
+ * A picture, which reads its description where it cannot be read (B19). Drawn or as its description, a press opens its
+ * own address as a link does, as GitHub's pictures do, so a screenshot in a pull request's body opens large in a View
+ * beside it, where a picture this card could not load may load in the page's signed-in session; inside a link it is
+ * that link's. The document view's Live text draws its pictures by the same rule (`drawImage`).
  */
 function Picture({ src, alt, title, width, height }: { src: string; alt: string; title?: string; width?: string; height?: string }) {
   const [failed, setFailed] = useState(false);
   const inLink = useContext(InLink);
   const open = useLinkPress(src);
-  if (failed) return <span className="text-muted-foreground" data-markdown-html="img-alt">{alt}</span>;
-  const image = <img src={src} alt={alt} title={title} width={width} height={height} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} className="inline max-w-full rounded-xs" data-markdown-html="img" />;
-  if (inLink) return image;
-  return <a href={src} target="_blank" rel="noopener noreferrer" onClick={open} data-markdown-html="img-link">{image}</a>;
+  const shown = failed
+    ? <span className="text-muted-foreground" data-markdown-html="img-alt">{alt}</span>
+    : <img src={src} alt={alt} title={title} width={width} height={height} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} className="inline max-w-full rounded-xs" data-markdown-html="img" />;
+  if (inLink) return shown;
+  return <a href={src} target="_blank" rel="noopener noreferrer" onClick={open} data-markdown-html="img-link">{shown}</a>;
 }

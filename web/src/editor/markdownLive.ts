@@ -61,6 +61,8 @@ export type LiveRange = {
   src?: string;
   alt?: string;
   title?: string;
+  /** `image` and an `html` tag: it stands in a Markdown link's words, so it opens that link and is no link of its own. */
+  inLink?: boolean;
   /** `mermaid`: the diagram's source, the text between the fences; `table`: the table's source; `codeHead`: the block's code as it is copied; `listItem`: the mark it draws (a bullet of `LIST_BULLETS`, an ordered item's number, or nothing for a task, whose checkbox stands there). */
   source?: string;
   /** `codeHead`: the language the fence names, null when it names none. */
@@ -291,7 +293,7 @@ export function markdownLivePlan(tree: Tree, doc: Text, selection: { from: numbe
       if (name === "HTMLTag") {
         const tag = doc.sliceString(node.from, node.to);
         if (/^<img[\s/>]/i.test(tag) && !lineSpanTouched(node.from, node.to)) {
-          ranges.push({ from: node.from, to: node.to, kind: "html", block: false, html: tag });
+          ranges.push({ from: node.from, to: node.to, kind: "html", block: false, html: tag, ...(insideLink(node) ? { inLink: true } : {}) });
         }
         return;
       }
@@ -299,7 +301,7 @@ export function markdownLivePlan(tree: Tree, doc: Text, selection: { from: numbe
       if (name === "Image") {
         if (!lineSpanTouched(node.from, node.to)) {
           const image = imageParts(node, doc);
-          if (image) ranges.push({ from: node.from, to: node.to, kind: "image", ...image });
+          if (image) ranges.push({ from: node.from, to: node.to, kind: "image", ...image, ...(insideLink(node) ? { inLink: true } : {}) });
         }
         return false;
       }
@@ -430,6 +432,12 @@ function mermaidSource(node: SyntaxNode, doc: Text): string | null {
 }
 
 /** A Markdown image's address, alt text and title, or null when it has no address. */
+/** Whether `node` stands in a Markdown link's words (`[![picture](a.png)](page)`). */
+function insideLink(node: SyntaxNode): boolean {
+  for (let up = node.parent; up; up = up.parent) if (up.name === "Link") return true;
+  return false;
+}
+
 function imageParts(node: SyntaxNode, doc: Text): { src: string; alt: string; title?: string } | null {
   const marks: SyntaxNode[] = [];
   let url: SyntaxNode | null = null;

@@ -41,6 +41,21 @@ describe("a link the phone's renderer draws inside the app", () => {
     }
   });
 
+  it("keeps a picture that could not load a link to its address, as its description, which the page's own session may load", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const open = vi.fn();
+    act(() => root.render(<LinkOpenContext.Provider value={{ open, modifier: () => false }}>{renderMarkdown("![화면](https://example.com/private.png)", { html: true })}</LinkOpenContext.Provider>));
+    act(() => { host.querySelector("img")!.dispatchEvent(new Event("error")); });
+    const description = host.querySelector('[data-markdown-html="img-alt"]')!;
+    expect(description.textContent).toBe("화면");
+    act(() => { description.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); });
+    expect(open.mock.calls).toEqual([["https://example.com/private.png", false]]);
+    act(() => root.unmount());
+    host.remove();
+  });
+
   it("opens the link a picture stands in, never the picture's own address, and draws one link", () => {
     for (const body of ["[![화면](https://example.com/shot.png)](https://example.com/report)", '<a href="https://example.com/report"><img src="https://example.com/shot.png"></a>']) {
       const open = vi.fn();

@@ -211,6 +211,7 @@ An `https:` address loads in the browser with no referrer.
 A `data:image/*` address loads because it names its own bytes and opens no connection; it counts against the byte cap.
 `http:`, `file:`, protocol-relative and every other scheme are not loaded, and an issue body, which has no folder, loads `https:` and `data:` images only.
 An image that is not loaded, fails, or has not answered in 8 seconds (the request is cancelled) shows its alt text (its file name when it has none) in the muted caption size, with no banner; until then it takes no room.
+An `https:` image and an image of the checkout are each a link to their own address, drawn or as their alt text, as a pull request's body draws a picture: a press opens it as any link opens (below), a read-only text on a plain click and the editor on a modifier-click, a checkout image as its file's tab; one inside a link opens that link and is no link of its own, and a `data:` image is none (`drawImage` in `web/src/editor/markdownLivePlugin.ts`).
 A file that opens at its first line stays there while blocks and images above the fold are drawn and load; the first wheel, key, touch, caret move or edit ends that.
 One Live text loads at most 64 images, 32 MiB of file and data bytes and 8 MiB for one file; past a cap the image shows its alt text and the diagnostic log records the crossing once.
 A drawn block or image keeps its DOM, and its image, while the edit is outside it.
