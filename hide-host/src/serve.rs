@@ -522,6 +522,7 @@ fn serve_in(
                     output,
                     &running,
                     terminals,
+                    &env.runs,
                 );
                 // A link its watch ended says why.
                 let result = match liveness.gone() {
@@ -746,6 +747,7 @@ fn read_requests(
     output: &Mutex<impl Write>,
     running: &Mutex<HashMap<u64, bool>>,
     terminals: Option<&dyn Terminals>,
+    runs: &crate::run::Runs,
 ) -> io::Result<()> {
     loop {
         let Some(line) = read_line(input)? else {
@@ -826,9 +828,22 @@ fn read_requests(
         } else {
             sender
         };
+        // A run read off the link waits for a worker as queued, so that its
+        // stop, which overtakes it on the control lane, keeps it from
+        // starting (`Call::RunStop`).
+        let queued = match &request.call {
+            Call::RunLine { run, .. } => {
+                runs.queue(run);
+                Some(run.clone())
+            }
+            _ => None,
+        };
         match lane.try_send(request) {
             Ok(()) => {}
             Err(mpsc::TrySendError::Full(_)) => {
+                if let Some(run) = &queued {
+                    runs.unqueue(run);
+                }
                 lock(running).remove(&id);
                 write_line(
                     output,

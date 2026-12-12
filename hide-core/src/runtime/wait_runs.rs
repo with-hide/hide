@@ -12,12 +12,15 @@
 //! [`hide_node_link::run::RUN_LANE`] per machine (a due run past it waits
 //! for a slot, the one due longest first), at most `MACHINE_WAIT_LIMIT` run
 //! waits in all. A run its wait lets go of (cancelled, ended, replanned,
-//! dropped), and a run with no answer past its timeout and
-//! [`RUN_ANSWER_GRACE_MS`], is asked to stop on its node (`Call::RunStop`,
-//! asked again every [`STOP_RETRY_MS`] until the node answers) and keeps its
-//! machine's slot, and its wait's next run, until its answer says it ended
-//! or the node said it is not going and will not start: time alone never
-//! frees a slot, since a run can still wait in the node's queue. A due run
+//! dropped), and a run whose call ended with no answer whose effect is known
+//! (the link failed, the call timed out, past its timeout and
+//! [`RUN_ANSWER_GRACE_MS`] at the latest), is asked to stop on its node
+//! (`Call::RunStop`) and keeps its machine's slot, and its wait's next run,
+//! until it is settled: by its own call's answer from the node, or, once
+//! that call ended without one, by the node's answer that it is neither
+//! going nor able to start (asked again every [`STOP_RETRY_MS`] until
+//! then). Time alone never frees a slot, since a run can still wait in the
+//! node's queue. A due run
 //! is checked against its wait before it starts. Each run's name on its
 //! node carries the moment this core first started one, so no name of an
 //! earlier core's run comes back. The states are memory only: a restart
@@ -82,24 +85,53 @@ pub(crate) struct RunWork {
     pub(crate) stop: Vec<(u64, String)>,
 }
 
-/// A run in flight: its token, when it started and its name on the node.
+/// What a run's call came back with: an end the node settled (it exited,
+/// timed out, could not start, or the node refused it unrun), or nothing
+/// whose effect is known (the link failed, the call timed out), when the run
+/// may still be going or waiting on the node.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RunAnswer {
+    Settled(RunResult),
+    Unknown,
+}
+
+impl From<RunResult> for RunAnswer {
+    fn from(result: RunResult) -> Self {
+        Self::Settled(result)
+    }
+}
+
+/// A run in flight: its token, when it started, its name on the node, and
+/// when its call has ended at the latest (its timeout and
+/// [`RUN_ANSWER_GRACE_MS`]).
 #[derive(Clone, Debug)]
 struct InFlight {
     token: u64,
     started: u64,
     run: String,
+    call_until: u64,
 }
 
-/// A run to stop: its wait let go of it, or it went unanswered. It holds its
-/// machine's slot, and its owner's next run, until its answer comes or the
-/// node answers its stop.
+/// A run to stop: its wait let go of it, or its call ended with no known
+/// end. It holds its machine's slot, and its owner's next run, until it is
+/// settled.
 #[derive(Clone, Debug)]
 struct Stopping {
     owner: RunOwner,
     machine: String,
     run: String,
-    /// When its coordinator last asked the node to stop it.
-    asked_at: Option<u64>,
+    call_until: u64,
+    /// Whether its call ended with no known end.
+    call_ended: bool,
+    /// When its stop is asked (again).
+    retry_at: u64,
+}
+
+impl Stopping {
+    /// Whether its own call can no longer answer it.
+    fn call_over(&self, now: u64) -> bool {
+        self.call_ended || now >= self.call_until
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -150,18 +182,19 @@ impl WaitRuns {
     }
 
     /// Lets go of `owner`'s wait's state: a run it has in flight is to be
-    /// stopped, and keeps its slot until it ended.
+    /// stopped, and keeps its slot until it is settled.
     fn let_go(&mut self, owner: &RunOwner) {
         let Some(state) = self.states.remove(owner) else {
             return;
         };
         if let Some(flight) = state.in_flight {
-            self.stop(owner, state.machine, flight);
+            self.stop(owner, state.machine, flight, false);
         }
     }
 
-    /// Puts run `flight` of `owner` on `machine` among the runs to stop.
-    fn stop(&mut self, owner: &RunOwner, machine: String, flight: InFlight) {
+    /// Puts run `flight` of `owner` on `machine` among the runs to stop;
+    /// `call_ended` when its call already ended with no known end.
+    fn stop(&mut self, owner: &RunOwner, machine: String, flight: InFlight, call_ended: bool) {
         crate::diagnostic!(json!({
             "component": "waits", "kind": "wait.run_let_go",
             "subject": owner.subject(), "run": flight.run,
@@ -172,7 +205,9 @@ impl WaitRuns {
                 owner: owner.clone(),
                 machine,
                 run: flight.run,
-                asked_at: None,
+                call_until: flight.call_until,
+                call_ended,
+                retry_at: 0,
             },
         );
     }
@@ -328,45 +363,20 @@ impl Runtime {
         // A run with no answer past its timeout and the grace shows as not
         // run, and is stopped: its wait's next run waits until the node
         // says it is not going, since it may still wait in the node's queue.
-        let lost: Vec<RunOwner> = runs
+        let lost: Vec<(RunOwner, u64)> = runs
             .states
             .iter()
-            .filter(|(_, state)| {
-                state.in_flight.as_ref().is_some_and(|flight| {
-                    flight
-                        .started
-                        .saturating_add(u64::from(state.ask.timeout_secs) * 1000)
-                        .saturating_add(RUN_ANSWER_GRACE_MS)
-                        <= now
-                })
+            .filter_map(|(owner, state)| {
+                let flight = state.in_flight.as_ref()?;
+                (flight.call_until <= now).then(|| (owner.clone(), flight.token))
             })
-            .map(|(owner, _)| owner.clone())
             .collect();
-        for owner in lost {
+        for (owner, token) in lost {
             crate::diagnostic!(json!({
                 "component": "waits", "kind": "wait.run_unanswered",
                 "subject": owner.subject(),
             }));
-            let runs = &mut self.missions.wait_runs;
-            let Some(state) = runs.states.get_mut(&owner) else {
-                continue;
-            };
-            let Some(flight) = state.in_flight.take() else {
-                continue;
-            };
-            state.last = Some(RunSeen {
-                at_unix_ms: now,
-                result: RunResult::NotRun,
-            });
-            state.next_at = now.saturating_add(u64::from(state.ask.every_secs) * 1000);
-            let machine = state.machine.clone();
-            runs.stop(&owner, machine, flight);
-            match owner {
-                RunOwner::Agent(_) => self.wait_rows_moved(),
-                RunOwner::Node { .. } => {
-                    runs.nodes_revision = runs.nodes_revision.wrapping_add(1);
-                }
-            }
+            self.ingest_wait_run(&owner, token, RunAnswer::Unknown, now);
         }
         book_moved
     }
@@ -414,12 +424,8 @@ impl Runtime {
         }
         let mut work = RunWork::default();
         for (token, stopping) in &mut runs.stopping {
-            if stopping.machine == machine
-                && stopping
-                    .asked_at
-                    .is_none_or(|at| now.saturating_sub(at) >= STOP_RETRY_MS)
-            {
-                stopping.asked_at = Some(now);
+            if stopping.machine == machine && stopping.retry_at <= now {
+                stopping.retry_at = now.saturating_add(STOP_RETRY_MS);
                 work.stop.push((*token, stopping.run.clone()));
             }
         }
@@ -441,6 +447,9 @@ impl Runtime {
                 token,
                 started: now,
                 run: run.clone(),
+                call_until: now
+                    .saturating_add(u64::from(state.ask.timeout_secs) * 1000)
+                    .saturating_add(RUN_ANSWER_GRACE_MS),
             });
             crate::diagnostic!(json!({
                 "component": "waits", "kind": "wait.run_started",
@@ -500,9 +509,10 @@ impl Runtime {
         &mut self,
         owner: &RunOwner,
         token: u64,
-        result: RunResult,
+        answer: impl Into<RunAnswer>,
         now: u64,
     ) -> bool {
+        let answer = answer.into();
         let Some(state) = self
             .missions
             .wait_runs
@@ -510,12 +520,23 @@ impl Runtime {
             .get_mut(owner)
             .filter(|state| state.in_flight.as_ref().map(|flight| flight.token) == Some(token))
         else {
-            // A run let go of has ended: its slot is free.
-            if let Some(stopping) = self.missions.wait_runs.stopping.remove(&token) {
-                crate::diagnostic!(json!({
-                    "component": "waits", "kind": "wait.run_stopped",
-                    "subject": owner.subject(), "run": stopping.run,
-                }));
+            // A run to stop: its own settled answer frees its slot; a call
+            // that ended with no known end leaves it to its stop's answer.
+            let runs = &mut self.missions.wait_runs;
+            if let Some(stopping) = runs.stopping.get_mut(&token) {
+                match answer {
+                    RunAnswer::Settled(_) => {
+                        crate::diagnostic!(json!({
+                            "component": "waits", "kind": "wait.run_stopped",
+                            "subject": owner.subject(), "run": stopping.run,
+                        }));
+                        runs.stopping.remove(&token);
+                    }
+                    RunAnswer::Unknown => {
+                        stopping.call_ended = true;
+                        stopping.retry_at = 0;
+                    }
+                }
                 return false;
             }
             crate::diagnostic!(json!({
@@ -524,7 +545,33 @@ impl Runtime {
             }));
             return false;
         };
-        state.in_flight = None;
+        let result = match answer {
+            RunAnswer::Settled(result) => {
+                state.in_flight = None;
+                result
+            }
+            // Shown as not run, and stopped: it may still be going or waiting
+            // on the node, so it keeps its slot and its wait's next run.
+            RunAnswer::Unknown => {
+                if let Some(flight) = state.in_flight.take() {
+                    let machine = state.machine.clone();
+                    state.last = Some(RunSeen {
+                        at_unix_ms: now,
+                        result: RunResult::NotRun,
+                    });
+                    state.next_at = now.saturating_add(u64::from(state.ask.every_secs) * 1000);
+                    self.missions.wait_runs.stop(owner, machine, flight, true);
+                }
+                match owner {
+                    RunOwner::Agent(_) => self.wait_rows_moved(),
+                    RunOwner::Node { .. } => {
+                        let runs = &mut self.missions.wait_runs;
+                        runs.nodes_revision = runs.nodes_revision.wrapping_add(1);
+                    }
+                }
+                return true;
+            }
+        };
         state.last = Some(RunSeen {
             at_unix_ms: now,
             result,
@@ -576,24 +623,35 @@ impl Runtime {
         }
     }
 
-    /// Takes the node's answer to the stop of run `token`: answered, the run
-    /// is not going and will not start there, so its slot and its wait's
-    /// next run are free; unanswered, the stop is asked again after
-    /// [`STOP_RETRY_MS`].
-    pub(crate) fn ingest_wait_run_stop(&mut self, token: u64, answered: bool) {
+    /// Takes the node's answer to the stop of run `token` (`None` when it
+    /// did not answer): settled (the run is neither going nor able to start
+    /// there) once the run's own call ended with no known end, the slot and
+    /// its wait's next run are free; settled while that call can still
+    /// answer, the run's own answer frees them, and the stop is asked again
+    /// once the call is over; going, the run's own answer comes once it
+    /// ended; unanswered, the stop is asked again after [`STOP_RETRY_MS`].
+    pub(crate) fn ingest_wait_run_stop(
+        &mut self,
+        token: u64,
+        answer: Option<hide_node_link::run::StopAnswer>,
+        now: u64,
+    ) {
         let runs = &mut self.missions.wait_runs;
-        if !answered {
-            crate::diagnostic!(json!({
-                "component": "waits", "kind": "wait.run_stop_unanswered",
-                "token": token,
-            }));
+        let Some(stopping) = runs.stopping.get_mut(&token) else {
+            return;
+        };
+        crate::diagnostic!(json!({
+            "component": "waits", "kind": "wait.run_stop_answered",
+            "subject": stopping.owner.subject(), "run": stopping.run,
+            "answer": answer,
+        }));
+        if !answer.is_some_and(hide_node_link::run::StopAnswer::settled) {
             return;
         }
-        if let Some(stopping) = runs.stopping.remove(&token) {
-            crate::diagnostic!(json!({
-                "component": "waits", "kind": "wait.run_stopped",
-                "subject": stopping.owner.subject(), "run": stopping.run,
-            }));
+        if stopping.call_over(now) {
+            runs.stopping.remove(&token);
+        } else {
+            stopping.retry_at = stopping.call_until;
         }
     }
 

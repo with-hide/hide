@@ -27,6 +27,28 @@ pub fn valid_line(line: &str) -> bool {
         && !line.contains(['\n', '\r', '\0'])
 }
 
+/// What a node says of a run it was asked to stop
+/// ([`crate::protocol::Call::RunStop`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopAnswer {
+    /// It was going: its tree is being ended, and its own call answers once
+    /// it ended.
+    Going,
+    /// It had come and was waiting for a worker: it will not start.
+    Stopped,
+    /// Neither going nor waiting here: it ended, or it has not come yet, and
+    /// then it will not start.
+    Absent,
+}
+
+impl StopAnswer {
+    /// Whether the run is neither going nor able to start on that node.
+    pub fn settled(self) -> bool {
+        !matches!(self, Self::Going)
+    }
+}
+
 /// How [`crate::protocol::Call::RunLine`] ended on the node.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "ended", rename_all = "snake_case")]
@@ -81,6 +103,16 @@ mod tests {
             run: "wait-1#7".into(),
         };
         assert!(stop.answered_by_device() && stop.is_control() && !stop.is_run());
+        assert_eq!(
+            serde_json::to_value([StopAnswer::Going, StopAnswer::Stopped, StopAnswer::Absent])
+                .unwrap(),
+            json!(["going", "stopped", "absent"])
+        );
+        assert!(
+            !StopAnswer::Going.settled()
+                && StopAnswer::Stopped.settled()
+                && StopAnswer::Absent.settled()
+        );
     }
 
     #[test]

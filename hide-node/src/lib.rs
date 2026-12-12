@@ -202,6 +202,11 @@ impl NodeLink for Local {
             return Err(LinkError::Busy);
         }
         let admitted = Admitted(Arc::clone(lane));
+        // A run waits as queued until its thread holds it, so that a stop
+        // that comes first keeps it from starting (`Call::RunStop`).
+        if let Call::RunLine { run, .. } = &call {
+            self.env.runs.queue(run);
+        }
         let env = self.env.clone();
         let (answered, answer) = mpsc::sync_channel(1);
         let answered = Arc::new(answered);

@@ -1815,10 +1815,10 @@ fn publish_wait_runs(context: &SessionSyncContext, ended: crate::wait_runner::En
     let Ok(mut guard) = runtime.lock() else {
         return false;
     };
-    for (token, answered) in ended.stops {
-        guard.ingest_wait_run_stop(token, answered);
-    }
     let now = crate::runtime::unix_milliseconds();
+    for (token, answer) in ended.stops {
+        guard.ingest_wait_run_stop(token, answer, now);
+    }
     let mut moved = false;
     for (owner, token, result) in ended.runs {
         moved |= guard.ingest_wait_run(&owner, token, result, now);

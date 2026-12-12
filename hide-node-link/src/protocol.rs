@@ -1328,8 +1328,10 @@ pub enum Call {
         run: String,
     },
     /// Ends run `run` (`RunLine`) with everything it started, as its timeout
-    /// would: its wait was cancelled, ended or replanned. Answers whether
-    /// the node had that run; the run's own call then answers `Cancelled`.
+    /// would: its wait was cancelled, ended or replanned. A run that has not
+    /// started, waiting for a worker or not yet come, never starts. Answers
+    /// `run::StopAnswer`; a run going answers its own call `Cancelled` once
+    /// it ended.
     RunStop {
         run: String,
     },

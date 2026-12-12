@@ -9,22 +9,30 @@
 //! machine at [`hide_node_link::run::RUN_LANE`], a run being stopped
 //! included, so a coordinator holds at most that many run workers, and at
 //! most [`ASKING_LIMIT`] stops at once (a stop past it is asked again by the
-//! core later). A coordinator that ends asks its node to stop every run it
-//! has going and waits for those asks and those runs' answers for
-//! [`STOP_WAIT`] in all, outside the runtime's lock; a worker still waiting
-//! after that ends with its call, bounded by the run's timeout and
-//! [`ANSWER_GRACE`].
+//! core later); the process holds at most [`THREAD_LIMIT`] run threads and
+//! [`STOP_THREAD_LIMIT`] stop threads in all, however many coordinators came
+//! and went, and a run or a stop
+//! past it is not started (the run answers not run, nothing sent; the stop
+//! is asked again). A coordinator that ends asks its node to stop every run
+//! it has going and waits for those asks and those runs' answers for
+//! [`STOP_WAIT`] in all, outside the runtime's lock: a stopped run answers at
+//! once, and its link's close answers every call it holds. A worker whose
+//! node answers nothing even then ends with its call, by the run's timeout
+//! and [`ANSWER_GRACE`], and holds its place under [`THREAD_LIMIT`] until
+//! then.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, channel};
+use std::sync::{Arc, LazyLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use hide_node_link::LinkError;
 use hide_node_link::protocol::Call;
-use hide_node_link::run::RunEnd;
+use hide_node_link::run::{RunEnd, StopAnswer};
 
 use crate::node_access::{NodeLink, call_as};
-use crate::runtime::wait_runs::{RunJob, RunOwner};
+use crate::runtime::wait_runs::{RunAnswer, RunJob, RunOwner};
 use crate::waits::RunResult;
 
 /// How long past a run's own timeout its caller waits for the node's answer:
@@ -40,6 +48,50 @@ const STOP_WAIT: Duration = Duration::from_secs(10);
 /// The asks to stop a coordinator has going at once.
 const ASKING_LIMIT: usize = 2 * hide_node_link::run::RUN_LANE;
 
+/// The run threads, and apart from them the stop threads, the process holds
+/// at once across every coordinator: sixteen machines' worth of each, so a
+/// stop always has a place while runs fill theirs.
+const THREAD_LIMIT: usize = 16 * hide_node_link::run::RUN_LANE;
+const STOP_THREAD_LIMIT: usize = 16 * ASKING_LIMIT;
+
+/// The places under [`THREAD_LIMIT`] and [`STOP_THREAD_LIMIT`] the process's
+/// threads hold.
+static RUN_THREADS: LazyLock<Threads> = LazyLock::new(|| Threads {
+    held: Arc::default(),
+    limit: THREAD_LIMIT,
+});
+static STOP_THREADS: LazyLock<Threads> = LazyLock::new(|| Threads {
+    held: Arc::default(),
+    limit: STOP_THREAD_LIMIT,
+});
+
+/// A count of threads and its limit, shared by every coordinator (a test's
+/// own, in a test).
+#[derive(Clone)]
+struct Threads {
+    held: Arc<AtomicUsize>,
+    limit: usize,
+}
+
+/// One place under the limit, given back when its thread ends.
+struct Place(Arc<AtomicUsize>);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl Threads {
+    fn take(&self) -> Option<Place> {
+        if self.held.fetch_add(1, Ordering::AcqRel) >= self.limit {
+            self.held.fetch_sub(1, Ordering::AcqRel);
+            return None;
+        }
+        Some(Place(Arc::clone(&self.held)))
+    }
+}
+
 /// A thread's answer, and the thread, joined once it answered.
 struct Worker<T> {
     answer: Receiver<T>,
@@ -47,17 +99,35 @@ struct Worker<T> {
 }
 
 impl<T> Worker<T> {
-    /// Starts `work` on a thread named `name`; a thread the system refuses
-    /// answers `refused` at once.
-    fn start(name: &str, refused: T, work: impl FnOnce() -> T + Send + 'static) -> Self
+    /// Starts `work` on a thread named `name` holding a place of `threads`;
+    /// past the limit, or a thread the system refuses, answers `refused` at
+    /// once, nothing started.
+    fn start(
+        name: &str,
+        threads: &Threads,
+        refused: T,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Self
     where
         T: Send + 'static,
     {
         let (sender, answer) = channel();
+        let Some(place) = threads.take() else {
+            crate::diagnostic!(serde_json::json!({
+                "component": "waits", "kind": "wait.run_threads_full",
+                "thread": name, "limit": threads.limit,
+            }));
+            let _ = sender.send(refused);
+            return Self {
+                answer,
+                thread: None,
+            };
+        };
         let answered = sender.clone();
         let spawned = std::thread::Builder::new()
             .name(name.to_owned())
             .spawn(move || {
+                let _place = place;
                 // The receiver is gone once the coordinator ended.
                 let _ = answered.send(work());
             });
@@ -102,21 +172,21 @@ struct Running {
     owner: RunOwner,
     token: u64,
     run: String,
-    worker: Worker<RunResult>,
+    worker: Worker<RunAnswer>,
 }
 
 /// One ask to stop a run, by the run's token.
 struct Asking {
     token: u64,
-    worker: Worker<bool>,
+    worker: Worker<Option<StopAnswer>>,
 }
 
 /// What came back since the last look: each run's answer with its owner and
-/// token, and each stop's, by token, answered or not.
+/// token, and each stop's by token (`None` when the node did not answer).
 #[derive(Default)]
 pub(crate) struct Ended {
-    pub(crate) runs: Vec<(RunOwner, u64, RunResult)>,
-    pub(crate) stops: Vec<(u64, bool)>,
+    pub(crate) runs: Vec<(RunOwner, u64, RunAnswer)>,
+    pub(crate) stops: Vec<(u64, Option<StopAnswer>)>,
 }
 
 impl Ended {
@@ -128,14 +198,22 @@ impl Ended {
 /// The runs one machine's coordinator has in flight, and its asks to stop.
 pub(crate) struct RunWorkers {
     node: Arc<dyn NodeLink>,
+    run_threads: Threads,
+    stop_threads: Threads,
     running: Vec<Running>,
     asking: Vec<Asking>,
 }
 
 impl RunWorkers {
     pub(crate) fn new(node: Arc<dyn NodeLink>) -> Self {
+        Self::counted(node, RUN_THREADS.clone(), STOP_THREADS.clone())
+    }
+
+    fn counted(node: Arc<dyn NodeLink>, run_threads: Threads, stop_threads: Threads) -> Self {
         Self {
             node,
+            run_threads,
+            stop_threads,
             running: Vec::new(),
             asking: Vec::new(),
         }
@@ -147,9 +225,13 @@ impl RunWorkers {
         for job in jobs {
             let node = Arc::clone(&self.node);
             let (owner, token, run) = (job.owner.clone(), job.token, job.run.clone());
-            let worker = Worker::start("hide-wait-run", RunResult::NotRun, move || {
-                run_on(node.as_ref(), job)
-            });
+            // Past the threads' limit nothing is sent: a settled not run.
+            let worker = Worker::start(
+                "hide-wait-run",
+                &self.run_threads,
+                RunAnswer::Settled(RunResult::NotRun),
+                move || run_on(node.as_ref(), job),
+            );
             self.running.push(Running {
                 owner,
                 token,
@@ -173,7 +255,7 @@ impl RunWorkers {
                 continue;
             }
             let node = Arc::clone(&self.node);
-            let worker = Worker::start("hide-wait-run-stop", false, move || {
+            let worker = Worker::start("hide-wait-run-stop", &self.stop_threads, None, move || {
                 stop_on(node.as_ref(), run)
             });
             self.asking.push(Asking { token, worker });
@@ -183,8 +265,8 @@ impl RunWorkers {
     /// The answers that came since the last call.
     pub(crate) fn finished(&mut self) -> Ended {
         let mut ended = Ended::default();
-        self.running.retain_mut(
-            |running| match running.worker.answered(None, RunResult::NotRun) {
+        self.running.retain_mut(|running| {
+            match running.worker.answered(None, RunAnswer::Unknown) {
                 Some(result) => {
                     ended
                         .runs
@@ -192,10 +274,10 @@ impl RunWorkers {
                     false
                 }
                 None => true,
-            },
-        );
+            }
+        });
         self.asking
-            .retain_mut(|asking| match asking.worker.answered(None, false) {
+            .retain_mut(|asking| match asking.worker.answered(None, None) {
                 Some(answered) => {
                     ended.stops.push((asking.token, answered));
                     false
@@ -219,10 +301,14 @@ impl Drop for RunWorkers {
         let until = Instant::now() + STOP_WAIT;
         let left = || Some(until.saturating_duration_since(Instant::now()));
         for asking in &mut self.asking {
-            asking.worker.answered(left(), false);
+            asking.worker.answered(left(), None);
         }
         for running in &mut self.running {
-            if running.worker.answered(left(), RunResult::NotRun).is_none() {
+            if running
+                .worker
+                .answered(left(), RunAnswer::Unknown)
+                .is_none()
+            {
                 crate::diagnostic!(serde_json::json!({
                     "component": "waits", "kind": "wait.run_worker_left",
                     "run": running.run,
@@ -232,31 +318,28 @@ impl Drop for RunWorkers {
     }
 }
 
-/// Asks `node` to stop run `run`: whether the node answered, which means
-/// the run is not going there and will not start.
-fn stop_on(node: &dyn NodeLink, run: String) -> bool {
-    match call_as::<bool>(node, Call::RunStop { run: run.clone() }, STOP_WAIT) {
-        Ok(going) => {
-            crate::diagnostic!(serde_json::json!({
-                "component": "waits", "kind": "wait.run_stop_asked",
-                "run": run, "going": going,
-            }));
-            true
-        }
+/// Asks `node` to stop run `run`: what the node said of it, or `None` when
+/// it did not answer.
+fn stop_on(node: &dyn NodeLink, run: String) -> Option<StopAnswer> {
+    match call_as::<StopAnswer>(node, Call::RunStop { run: run.clone() }, STOP_WAIT) {
+        Ok(answer) => Some(answer),
         Err(error) => {
             crate::diagnostic!(serde_json::json!({
                 "component": "waits", "kind": "wait.run_stop_unasked",
                 "run": run,
                 "failure": crate::node_access::link_failure_code(&error),
             }));
-            false
+            None
         }
     }
 }
 
-/// Runs `job` on `node` and waits for its end: the node's answer, or not
-/// run when the node could not be asked or did not answer (why is logged).
-fn run_on(node: &dyn NodeLink, job: RunJob) -> RunResult {
+/// Runs `job` on `node` and waits for its end. The node's answer is settled
+/// (an end, or a refusal: the run is not going there), and so is a call
+/// that sent nothing; a call that failed on the way or went unanswered is
+/// unknown (why is logged), since the run may still be going or waiting on
+/// the node.
+fn run_on(node: &dyn NodeLink, job: RunJob) -> RunAnswer {
     let timeout = Duration::from_millis(job.timeout_ms) + ANSWER_GRACE;
     let subject = job.subject.clone();
     let call = Call::RunLine {
@@ -266,28 +349,37 @@ fn run_on(node: &dyn NodeLink, job: RunJob) -> RunResult {
         subject: job.subject,
         run: job.run,
     };
-    match call_as::<RunEnd>(node, call, timeout) {
-        Ok(RunEnd::Exited { code }) => RunResult::Exited { code },
-        Ok(RunEnd::TimedOut) => RunResult::TimedOut,
-        Ok(RunEnd::StartFailed) => RunResult::NotRun,
-        Err(error) => {
-            crate::diagnostic!(serde_json::json!({
-                "component": "waits", "kind": "wait.run_unasked",
-                "subject": subject,
-                "failure": crate::node_access::link_failure_code(&error),
-            }));
-            RunResult::NotRun
+    let failure = match call_as::<RunEnd>(node, call, timeout) {
+        Ok(RunEnd::Exited { code }) => return RunAnswer::Settled(RunResult::Exited { code }),
+        Ok(RunEnd::TimedOut) => return RunAnswer::Settled(RunResult::TimedOut),
+        Ok(RunEnd::StartFailed) => return RunAnswer::Settled(RunResult::NotRun),
+        Err(error) => error,
+    };
+    crate::diagnostic!(serde_json::json!({
+        "component": "waits", "kind": "wait.run_unasked",
+        "subject": subject,
+        "failure": crate::node_access::link_failure_code(&failure),
+    }));
+    match failure {
+        LinkError::NotConnected(_) | LinkError::Busy => RunAnswer::Settled(RunResult::NotRun),
+        // A run whose end the node could not follow is not settled.
+        LinkError::Refused(refused) if refused.code != hide_node_link::ErrorCode::Io => {
+            RunAnswer::Settled(RunResult::NotRun)
         }
+        LinkError::Refused(_) | LinkError::Unknown(_) => RunAnswer::Unknown,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hide_node_link::{LinkAnswer, LinkError};
+    use hide_node_link::{ErrorCode, HostError, LinkAnswer, LinkError};
+    use std::sync::{Condvar, Mutex};
 
     /// A node that answers each run by its line: `exit <n>`, `slow` past its
-    /// timeout, `gone` as a folder it cannot run in, anything else not at all.
+    /// timeout, `gone` as a folder it cannot run in, `refused` as a run it
+    /// refused unrun, `lost` with no known end, anything else as a link that
+    /// sent nothing.
     struct Node;
 
     impl NodeLink for Node {
@@ -305,6 +397,13 @@ mod tests {
             let end = match line.as_str() {
                 "slow" => RunEnd::TimedOut,
                 "gone" => RunEnd::StartFailed,
+                "refused" => {
+                    return Err(LinkError::Refused(HostError::new(
+                        ErrorCode::Cancelled,
+                        "stopped before it started",
+                    )));
+                }
+                "lost" => return Err(LinkError::Unknown("the link closed".into())),
                 line => match line.strip_prefix("exit ") {
                     Some(code) => RunEnd::Exited {
                         code: code.parse().ok(),
@@ -328,58 +427,107 @@ mod tests {
         }
     }
 
-    /// A node whose runs go until it is asked to stop them.
+    fn threads(limit: usize) -> Threads {
+        Threads {
+            held: Arc::default(),
+            limit,
+        }
+    }
+
+    /// A node whose runs go until it is asked to stop them, as a node's
+    /// runs do: the stop answers going, and the run's own call then answers
+    /// cancelled. It counts the run calls still waiting.
     #[derive(Default)]
     struct Holding {
-        stopped: std::sync::Mutex<Vec<String>>,
-        moved: std::sync::Condvar,
+        stopped: Mutex<Vec<String>>,
+        waiting: Mutex<usize>,
+        moved: Condvar,
     }
 
     impl NodeLink for Holding {
         fn call(&self, call: Call, timeout: Duration) -> Result<LinkAnswer, LinkError> {
             match call {
                 Call::RunLine { run, .. } => {
+                    *self.waiting.lock().unwrap() += 1;
                     let stopped = self.stopped.lock().unwrap();
                     let (stopped, _) = self
                         .moved
                         .wait_timeout_while(stopped, timeout, |stopped| !stopped.contains(&run))
                         .unwrap();
                     assert!(stopped.contains(&run), "the run was never stopped");
-                    Err(LinkError::NotConnected("stopped".into()))
+                    drop(stopped);
+                    *self.waiting.lock().unwrap() -= 1;
+                    Err(LinkError::Refused(HostError::new(
+                        ErrorCode::Cancelled,
+                        "stopped",
+                    )))
                 }
                 Call::RunStop { run } => {
                     self.stopped.lock().unwrap().push(run);
                     self.moved.notify_all();
-                    Ok(serde_json::json!(true).into())
+                    Ok(serde_json::to_value(StopAnswer::Going).unwrap().into())
                 }
                 call => panic!("only runs and stops are asked: {call:?}"),
             }
         }
     }
 
-    /// A run its wait let go of is asked to stop on its node, and a
-    /// coordinator that ends asks its node to stop every run it has going.
-    #[test]
-    fn a_let_go_run_and_a_coordinators_end_stop_the_runs_going() {
-        let node = Arc::new(Holding::default());
-        let mut workers = RunWorkers::new(Arc::clone(&node) as Arc<dyn NodeLink>);
-        workers.start(vec![job(1, "hold"), job(2, "hold")]);
-        workers.stop(vec![(1, "wait-1#1".to_owned())]);
-        drop(workers);
-        let mut stopped = node.stopped.lock().unwrap().clone();
-        stopped.sort();
-        stopped.dedup();
-        assert_eq!(stopped, ["wait-1#1", "wait-2#2"]);
-    }
-
-    /// Each run's answer comes back with its owner and token: the node's
-    /// end as the wait reads it, and a node that cannot be asked as not run.
+    /// A run its wait let go of is asked to stop on its node, which answers
+    /// it going; its own call then settles. A coordinator that ends asks its
+    /// node to stop every run it has going, and its workers have ended once
+    /// it is gone.
     #[test]
     #[allow(
         clippy::disallowed_methods,
         reason = "a bounded poll for the workers' answers"
     )]
-    fn each_run_answers_its_end_or_not_run() {
+    fn a_stopped_run_settles_by_its_own_answer_and_an_ending_coordinator_leaves_no_worker() {
+        let node = Arc::new(Holding::default());
+        let mut workers = RunWorkers::new(Arc::clone(&node) as Arc<dyn NodeLink>);
+        workers.start(vec![job(1, "hold"), job(2, "hold")]);
+        workers.stop(vec![(1, "wait-1#1".to_owned())]);
+        let until = Instant::now() + Duration::from_secs(10);
+        let (mut runs, mut stops) = (Vec::new(), Vec::new());
+        while (runs.is_empty() || stops.is_empty()) && Instant::now() < until {
+            let ended = workers.finished();
+            runs.extend(ended.runs);
+            stops.extend(ended.stops);
+            std::thread::sleep(Duration::from_millis(5)); // wait-ok: the stop's and the run's answers, within 10 s
+        }
+        assert_eq!(
+            stops,
+            [(1, Some(StopAnswer::Going))],
+            "going is not settled"
+        );
+        assert_eq!(
+            runs.iter()
+                .map(|(_, token, answer)| (*token, *answer))
+                .collect::<Vec<_>>(),
+            [(1, RunAnswer::Settled(RunResult::NotRun))],
+            "its own call settles it"
+        );
+        let held = Arc::clone(&workers.run_threads.held);
+        drop(workers);
+        let mut stopped = node.stopped.lock().unwrap().clone();
+        stopped.sort();
+        assert_eq!(stopped, ["wait-1#1", "wait-2#2"]);
+        assert_eq!(*node.waiting.lock().unwrap(), 0, "no run call left waiting");
+        let until = Instant::now() + Duration::from_secs(5);
+        while held.load(Ordering::Acquire) > 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5)); // wait-ok: the joined workers' places given back
+        }
+        assert_eq!(held.load(Ordering::Acquire), 0, "every worker ended");
+    }
+
+    /// Each run's answer comes back with its owner and token: an end the
+    /// node settled, a refusal or a call that sent nothing as a settled not
+    /// run, and a call with no known end as unknown.
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a bounded poll for the workers' answers"
+    )]
+    fn each_run_answers_its_end_and_a_lost_call_is_unknown() {
         let mut workers = RunWorkers::new(Arc::new(Node));
         workers.start(vec![
             job(1, "exit 0"),
@@ -387,28 +535,72 @@ mod tests {
             job(3, "slow"),
             job(4, "gone"),
             job(5, "away"),
+            job(6, "refused"),
+            job(7, "lost"),
         ]);
         let mut answers = Vec::new();
-        let until = std::time::Instant::now() + Duration::from_secs(10);
-        while answers.len() < 5 && std::time::Instant::now() < until {
+        let until = Instant::now() + Duration::from_secs(10);
+        while answers.len() < 7 && Instant::now() < until {
             answers.extend(workers.finished().runs);
             std::thread::sleep(Duration::from_millis(5)); // wait-ok: the workers' answers, each within its run's bound
         }
         answers.sort_by_key(|(_, token, _)| *token);
+        let settled = RunAnswer::Settled;
         assert_eq!(
             answers
                 .iter()
-                .map(|(_, token, result)| (*token, *result))
+                .map(|(_, token, answer)| (*token, *answer))
                 .collect::<Vec<_>>(),
             vec![
-                (1, RunResult::Exited { code: Some(0) }),
-                (2, RunResult::Exited { code: Some(3) }),
-                (3, RunResult::TimedOut),
-                (4, RunResult::NotRun),
-                (5, RunResult::NotRun),
+                (1, settled(RunResult::Exited { code: Some(0) })),
+                (2, settled(RunResult::Exited { code: Some(3) })),
+                (3, settled(RunResult::TimedOut)),
+                (4, settled(RunResult::NotRun)),
+                (5, settled(RunResult::NotRun)),
+                (6, settled(RunResult::NotRun)),
+                (7, RunAnswer::Unknown),
             ]
         );
         assert!(workers.finished().is_empty());
+    }
+
+    /// The process's run threads stay under their limit however many
+    /// coordinators come: a run past it is a settled not run, nothing sent,
+    /// and a stop still has a place of its own.
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a bounded poll for the workers' answers"
+    )]
+    fn runs_past_the_threads_limit_send_nothing_and_stops_keep_their_place() {
+        let node = Arc::new(Holding::default());
+        let (runs, stops) = (threads(2), threads(2));
+        let mut first = RunWorkers::counted(
+            Arc::clone(&node) as Arc<dyn NodeLink>,
+            runs.clone(),
+            stops.clone(),
+        );
+        let mut second =
+            RunWorkers::counted(Arc::clone(&node) as Arc<dyn NodeLink>, runs.clone(), stops);
+        first.start(vec![job(1, "hold")]);
+        second.start(vec![job(2, "hold"), job(3, "hold")]);
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut refused = Vec::new();
+        while refused.is_empty() && Instant::now() < until {
+            refused.extend(second.finished().runs);
+            std::thread::sleep(Duration::from_millis(5)); // wait-ok: the refused run's answer, at once
+        }
+        assert_eq!(
+            refused
+                .iter()
+                .map(|(_, token, answer)| (*token, *answer))
+                .collect::<Vec<_>>(),
+            [(3, RunAnswer::Settled(RunResult::NotRun))]
+        );
+        assert_eq!(runs.held.load(Ordering::Acquire), 2);
+        drop(first);
+        drop(second);
+        assert_eq!(*node.waiting.lock().unwrap(), 0, "both runs were stopped");
     }
 
     /// A node that never answers a run and holds each stop past its wait.
@@ -424,14 +616,16 @@ mod tests {
 
     /// A coordinator that ends waits for its asks and its runs' answers
     /// [`STOP_WAIT`] in all, never for a run's own timeout, and a stop the
-    /// node did not answer comes back unanswered for the core to ask again.
+    /// node did not answer comes back unanswered for the core to ask again;
+    /// the worker left waiting on that node keeps its place under the limit.
     #[test]
     #[allow(
         clippy::disallowed_methods,
         reason = "a bounded poll for the stop's answer"
     )]
     fn an_ending_coordinator_waits_a_bounded_time_and_an_unanswered_stop_says_so() {
-        let mut workers = RunWorkers::new(Arc::new(Deaf));
+        let runs = threads(4);
+        let mut workers = RunWorkers::counted(Arc::new(Deaf), runs.clone(), threads(4));
         workers.stop(vec![(9, "wait-9#9".to_owned())]);
         let until = Instant::now() + Duration::from_secs(30);
         let stops = loop {
@@ -441,7 +635,7 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(20)); // wait-ok: the stop's answer, within its 10 s wait
         };
-        assert_eq!(stops, [(9, false)]);
+        assert_eq!(stops, [(9, None)]);
         let mut long = job(1, "hold");
         long.timeout_ms = 3_600_000;
         workers.start(vec![long]);
@@ -451,6 +645,11 @@ mod tests {
             started.elapsed() < STOP_WAIT + Duration::from_secs(5),
             "{:?}",
             started.elapsed()
+        );
+        assert_eq!(
+            runs.held.load(Ordering::Acquire),
+            1,
+            "its place is held until its call ends"
         );
     }
 }

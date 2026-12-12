@@ -6,13 +6,13 @@
 //! without returning (`run_to_end_tied`). The answer is how it ended; what
 //! it wrote stays here, its kept output's last bytes in the diagnostic log.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use hide_node_link::run::{RUN_TIMEOUT_MAX, RUN_TIMEOUT_MIN, RunEnd, valid_line};
+use hide_node_link::run::{RUN_TIMEOUT_MAX, RUN_TIMEOUT_MIN, RunEnd, StopAnswer, valid_line};
 use hide_platform::process::RunFailure;
 
 use crate::error::{ErrorCode, HostError, HostResult};
@@ -23,27 +23,30 @@ use crate::error::{ErrorCode, HostError, HostResult};
 /// output's end is not kept, and the log says it was cut.
 const LOGGED_OUTPUT_BYTES: usize = 1024;
 
-/// The runs a node has going, each by the name its core gave it
-/// (`Call::RunLine`'s `run`), with the flag that ends it, and the names it
-/// was asked to stop before their run came: a run whose stop came first,
-/// still waiting in the run lane's queue or on the link, never starts.
-/// Closed with the node: every run going is ended and no other starts.
+/// The runs of one link (or of this machine's own node), each by the name
+/// its core gave it (`Call::RunLine`'s `run`): the ones read and waiting for
+/// a worker, the ones going with the flag that ends each, and the names
+/// asked to stop that were not going, so that such a run, waiting or not yet
+/// read off the link, never starts. It lives as long as its link and is
+/// closed with it: every run going is ended and no other starts.
 #[derive(Debug, Default)]
 pub struct Runs {
     going: Mutex<Going>,
 }
 
-/// The names stopped before their run came that a node keeps, oldest let go
-/// of first (engineering rule 15), each for [`STOPPED_KEPT_FOR`]: longer than
-/// a run waits in the lane's queue behind four runs of the longest timeout.
+/// The names asked to stop that were not going a link keeps, oldest let go
+/// of first (engineering rule 15). One that matters is a run already read
+/// and waiting, which a stop finds among `queued`, or one its core's stop
+/// overtook on the link, which comes right after; a name kept past those is
+/// a run that had ended, so letting the oldest go lets no run start.
 const STOPPED_KEPT: usize = 256;
-const STOPPED_KEPT_FOR: Duration = Duration::from_secs(5 * 60 * 60);
 
 #[derive(Debug, Default)]
 struct Going {
     closed: bool,
+    queued: HashSet<String>,
     stops: HashMap<String, Arc<AtomicBool>>,
-    stopped: VecDeque<(String, Instant)>,
+    stopped: VecDeque<String>,
 }
 
 impl Runs {
@@ -51,21 +54,36 @@ impl Runs {
         self.going.lock().unwrap_or_else(|error| error.into_inner())
     }
 
-    /// Ends run `run` (`Call::RunStop`), or, when it has not come yet,
-    /// keeps its name so that it never starts; whether it was going.
-    pub fn stop(&self, run: &str) -> bool {
+    /// Notes run `run` read off the link and waiting for a worker.
+    pub fn queue(&self, run: &str) {
+        self.going().queued.insert(run.to_owned());
+    }
+
+    /// Lets go of a run `queue` noted that never reached a worker (its lane
+    /// was full).
+    pub fn unqueue(&self, run: &str) {
+        self.going().queued.remove(run);
+    }
+
+    /// Ends run `run` (`Call::RunStop`), or keeps its name so that it never
+    /// starts.
+    pub fn stop(&self, run: &str) -> StopAnswer {
         let mut going = self.going();
         if let Some(stop) = going.stops.get(run) {
             stop.store(true, Ordering::Release);
-            return true;
+            return StopAnswer::Going;
         }
-        if !going.stopped.iter().any(|(name, _)| name == run) {
+        if !going.stopped.iter().any(|name| name == run) {
             if going.stopped.len() >= STOPPED_KEPT {
                 going.stopped.pop_front();
             }
-            going.stopped.push_back((run.to_owned(), Instant::now()));
+            going.stopped.push_back(run.to_owned());
         }
-        false
+        if going.queued.contains(run) {
+            StopAnswer::Stopped
+        } else {
+            StopAnswer::Absent
+        }
     }
 
     /// Ends every run going and refuses any other, as the node closes.
@@ -78,19 +96,18 @@ impl Runs {
     }
 
     /// Holds a place for run `run`: its stop flag, given back when the run
-    /// ends. Refused once the node closed, or for a name already going.
+    /// ends. Refused once the node closed, for a name asked to stop before
+    /// it started, and for a name already going.
     fn hold<'a>(&'a self, run: &str) -> HostResult<Held<'a>> {
         let mut going = self.going();
+        going.queued.remove(run);
         if going.closed {
             return Err(HostError::new(
                 ErrorCode::Cancelled,
                 "The node closed before the run started",
             ));
         }
-        going
-            .stopped
-            .retain(|(_, at)| at.elapsed() < STOPPED_KEPT_FOR);
-        if let Some(at) = going.stopped.iter().position(|(name, _)| name == run) {
+        if let Some(at) = going.stopped.iter().position(|name| name == run) {
             going.stopped.remove(at);
             return Err(HostError::new(
                 ErrorCode::Cancelled,
@@ -350,11 +367,20 @@ mod tests {
         assert_eq!(twice.code, ErrorCode::InvalidRequest, "one run per name");
         // A stop that comes before its run, still queued or on the link:
         // the run never starts.
-        assert!(!runs.stop("wait-1#9"), "no run of that name");
+        assert_eq!(runs.stop("wait-1#9"), StopAnswer::Absent, "not come yet");
         let late = run("exit 0", folder.path(), 10_000, "test", "wait-1#9", &runs).unwrap_err();
         assert_eq!(late.code, ErrorCode::Cancelled, "stopped before it started");
         let started = Instant::now();
-        assert!(runs.stop("wait-1#3"));
+        // A run read and waiting for a worker is stopped there.
+        runs.queue("wait-1#5");
+        assert_eq!(runs.stop("wait-1#5"), StopAnswer::Stopped);
+        let queued = run("exit 0", folder.path(), 10_000, "test", "wait-1#5", &runs).unwrap_err();
+        assert_eq!(
+            queued.code,
+            ErrorCode::Cancelled,
+            "a stopped queued run never starts"
+        );
+        assert_eq!(runs.stop("wait-1#3"), StopAnswer::Going);
         let stopped = going.join().unwrap().unwrap_err();
         assert_eq!(stopped.code, ErrorCode::Cancelled);
         assert!(

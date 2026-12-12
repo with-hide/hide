@@ -8,8 +8,9 @@
 use super::missions::{PROJECT, command, conducting, node_view};
 use super::*;
 use crate::missions::{NodeStatus, WakeEvent};
-use crate::runtime::wait_runs::{RUN_ANSWER_GRACE_MS, RunJob, RunOwner};
+use crate::runtime::wait_runs::{RUN_ANSWER_GRACE_MS, RunAnswer, RunJob, RunOwner, STOP_RETRY_MS};
 use crate::waits::{RunResult, WaitOutcome};
+use hide_node_link::run::StopAnswer;
 use serde_json::{Value, json};
 
 const MINUTE_MS: u64 = 60_000;
@@ -498,12 +499,17 @@ fn a_restart_runs_every_wait_again_at_once_and_drops_what_it_forgot() {
         "{work:?}"
     );
     assert_eq!(work.stop, [(lost.token, lost.run.clone())], "asked again");
-    runtime.ingest_wait_run_stop(lost.token, false);
+    runtime.ingest_wait_run_stop(lost.token, None, next);
     assert!(
         take(&mut runtime, next + 1).is_empty(),
         "an unanswered stop frees nothing"
     );
-    runtime.ingest_wait_run_stop(lost.token, true);
+    runtime.ingest_wait_run_stop(lost.token, Some(StopAnswer::Going), next + 1);
+    assert!(
+        take(&mut runtime, next + 1).is_empty(),
+        "a run still going frees nothing"
+    );
+    runtime.ingest_wait_run_stop(lost.token, Some(StopAnswer::Absent), next + 1);
     let again = take(&mut runtime, next + 2);
     assert_eq!(again.len(), 1, "{again:?}");
     assert_eq!(again[0].owner, lost.owner);
@@ -555,10 +561,19 @@ fn a_cancelled_run_wait_starts_no_run_and_stops_the_one_going() {
         runtime.take_wait_runs(None, now()).stop.is_empty(),
         "asked once"
     );
-    // Its answer frees the slot and is dropped; the queued wait was
-    // cancelled, so a new one takes the slot.
-    assert!(!runtime.ingest_wait_run(&stopped.owner, stopped.token, RunResult::NotRun, now()));
+    // While its own call can still answer, nothing but that answer frees
+    // its slot: not the node's going, nor a settled stop answer.
     wait(&mut runtime, "recipient", json!({"run": "test -f next"})).unwrap();
+    runtime.ingest_wait_run_stop(stopped.token, Some(StopAnswer::Going), now());
+    assert!(take(&mut runtime, now()).is_empty(), "held while going");
+    runtime.ingest_wait_run_stop(stopped.token, Some(StopAnswer::Absent), now());
+    assert!(
+        take(&mut runtime, now()).is_empty(),
+        "held until its own answer"
+    );
+    // Its own answer frees the slot and is dropped; the queued wait was
+    // cancelled, so the new one takes the slot.
+    assert!(!runtime.ingest_wait_run(&stopped.owner, stopped.token, RunResult::NotRun, now()));
     let next = take(&mut runtime, now());
     assert_eq!(next.len(), 1);
     assert_eq!(next[0].line, "test -f next");
@@ -605,14 +620,10 @@ fn a_run_node_replanned_stops_its_old_command() {
         work.start.is_empty(),
         "the old and the new command never overlap"
     );
-    runtime.ingest_wait_run_stop(old.token, true);
-    let work = runtime.take_wait_runs(None, now());
-    assert_eq!(
-        work.start
-            .iter()
-            .map(|job| job.line.as_str())
-            .collect::<Vec<_>>(),
-        ["test -f b"]
+    runtime.ingest_wait_run_stop(old.token, Some(StopAnswer::Going), now());
+    assert!(
+        take(&mut runtime, now()).is_empty(),
+        "the old command still going"
     );
     assert!(!runtime.ingest_wait_run(
         &old.owner,
@@ -625,4 +636,50 @@ fn a_run_node_replanned_stops_its_old_command() {
         NodeStatus::Done,
         "the old command's answer meets nothing"
     );
+    let work = runtime.take_wait_runs(None, now());
+    assert_eq!(
+        work.start
+            .iter()
+            .map(|job| job.line.as_str())
+            .collect::<Vec<_>>(),
+        ["test -f b"]
+    );
+}
+
+/// A run whose call ended with no known end (the link failed, the call
+/// timed out) shows as not run, but holds its slot and its wait's next run:
+/// it is stopped, asked again while the node does not answer or says it is
+/// going, and freed only by the node's answer that it is neither going nor
+/// able to start.
+#[test]
+fn a_run_whose_call_ended_unknown_is_stopped_before_its_next() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    ready(&mut runtime);
+    wait(
+        &mut runtime,
+        "recipient",
+        json!({"run": "test -f x", "every": "10s"}),
+    )
+    .unwrap();
+    let start = now();
+    let job = take(&mut runtime, start).pop().unwrap();
+    assert!(runtime.ingest_wait_run(&job.owner, job.token, RunAnswer::Unknown, start));
+    let words = listed_words(&mut runtime, "recipient");
+    assert!(words.contains("not run"), "it shows as not run: {words}");
+    let due = start + 11_000;
+    let work = runtime.take_wait_runs(None, due);
+    assert!(work.start.is_empty(), "its next waits for it: {work:?}");
+    assert_eq!(work.stop, [(job.token, job.run.clone())]);
+    runtime.ingest_wait_run_stop(job.token, None, due);
+    runtime.ingest_wait_run_stop(job.token, Some(StopAnswer::Going), due);
+    // A late answer of no known end changes nothing.
+    assert!(!runtime.ingest_wait_run(&job.owner, job.token, RunAnswer::Unknown, due));
+    let work = runtime.take_wait_runs(None, due + STOP_RETRY_MS);
+    assert!(work.start.is_empty());
+    assert_eq!(work.stop, [(job.token, job.run.clone())], "asked again");
+    runtime.ingest_wait_run_stop(job.token, Some(StopAnswer::Stopped), due + STOP_RETRY_MS);
+    let next = take(&mut runtime, due + STOP_RETRY_MS);
+    assert_eq!(next.len(), 1);
+    assert_ne!(next[0].run, job.run);
 }
