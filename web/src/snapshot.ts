@@ -439,7 +439,13 @@ export type AgentSleep = {
 };
 
 /** What a sleeping agent waits on (`WaitLine`): its target, its deadline and, for a pull request or its CI, how its code host writes it. */
-export type SleepWait = { target: MissionWaitTarget; until_unix_ms: number; reference?: MissionWaitReference | null };
+export type SleepWait = {
+  target: MissionWaitTarget;
+  until_unix_ms: number;
+  reference?: MissionWaitReference | null;
+  /** The value a wait on free memory's machine cannot give now; absent while it reads. */
+  unread?: MemoryUnread;
+};
 
 /** Why Hide put an agent to sleep (`contracts/snapshot-wire-enums.json`: `sleep_cause`): its machine was short of memory. */
 export type SleepCause = "memory_pressure";
@@ -1674,8 +1680,12 @@ export type MissionGate = {
 /** A waiting node's pull request or branch (`external`), the shape the branch line reads. */
 export type MissionExternal = { pr: number } | { branch: string };
 
-/** What a waiting node waits on (`WaitTarget`, PRD core-wait D-02). */
-export type MissionWaitTarget = { pr: number } | { ci: number } | { branch: string } | { mission: string } | { node: { mission: string; node: string } };
+/** What a wait on free memory asks (`MemoryAsk`, mission-151): `true`, normal pressure, or a size as written, `"4GB"`, normal pressure and that much memory available. */
+export type MemoryAsk = true | string;
+/** The value a memory wait's machine cannot give now (`wait_memory_unread` in snapshot-wire-enums.json). */
+export type MemoryUnread = "level" | "available";
+/** What a waiting node waits on (`WaitTarget`, PRD core-wait D-02); `memory` is free memory on its machine (mission-151). */
+export type MissionWaitTarget = { pr: number } | { ci: number } | { branch: string } | { mission: string } | { node: { mission: string; node: string } } | { memory: MemoryAsk };
 /** How a waiting node's wait failed (`wait_outcome`, D-17); met and open carry none. */
 export type MissionWaitOutcome = "closed_unmerged" | "ci_failed" | "mission_cancelled" | "node_dropped" | "expired";
 /** The change request a pull request or CI target names, as its code host writes it (`#12`, `!12`) and its page. */
@@ -1844,6 +1854,8 @@ export type MissionNode = {
   external: MissionExternal | null;
   /** What a waiting node waits on, when it is due and how it failed (PRD core-wait D-15-D-17); absent on every other node and from a core before waits. */
   wait_target?: MissionWaitTarget;
+  /** The value a wait on free memory's machine cannot give now, beside `unread`; absent otherwise and from a core before it. */
+  wait_unread?: MemoryUnread;
   wait_until_unix_ms?: number;
   /** The progress of the mission it waits on, `끝 2/7` (D-16). */
   wait_progress?: { done: number; total: number };

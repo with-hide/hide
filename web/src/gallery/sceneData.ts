@@ -464,6 +464,8 @@ export function sidebarScene(content: SceneContent, folds: SceneFolds, nowMs: nu
     checking: false,
     // One sleeps on its own wait and says what it waits on under its title, with the hours left under a day (PRD core-wait B18).
     ...(id === "codex-daemon-apply-spec" ? { wait: { target: { ci: 1232 }, until_unix_ms: nowMs + 5 * 3_600_000 - 60_000, reference: { label: `#${1232}`, url: "https://github.com/with-hide/hide/pull/1232" } } } : {}),
+    // The other holds its build until the machine has free memory (mission-151).
+    ...(id === "sticky-notes" ? { wait: { target: { memory: "4GB" }, until_unix_ms: nowMs + 2 * 86_400_000 } } : {}),
   }));
 
   const world = devices !== "one" ? deviceWorld(content, workspaces, now, folds, devices === "busy") : null;

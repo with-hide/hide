@@ -377,6 +377,7 @@ pub(crate) fn mission(
             wait_progress: None,
             wait_outcome: None,
             wait_checks: Vec::new(),
+            wait_unread: None,
             outside: None,
             unread: false,
             reopened: 0,
