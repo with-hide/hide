@@ -188,6 +188,8 @@ fn a_run_wait_node_turns_done_on_exit_zero_and_wakes_its_conductor() {
     mission.nodes[at].finished_at_unix_ms = Some(start);
     runtime.save_missions();
     assert_eq!(node_view(&runtime, "ready").status, NodeStatus::Working);
+    // Due from the save that started it.
+    let start = crate::runtime::unix_milliseconds();
     let job = take(&mut runtime, start).pop().expect("its first run, at once");
     assert_eq!(
         (job.folder.as_str(), job.subject.as_str()),
@@ -308,6 +310,7 @@ fn a_restart_runs_every_wait_again_at_once_and_drops_what_it_forgot() {
     )
     .unwrap();
     command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    let start = crate::runtime::unix_milliseconds();
     let before = take(&mut runtime, start);
     assert_eq!(before.len(), 2, "{before:?}");
 

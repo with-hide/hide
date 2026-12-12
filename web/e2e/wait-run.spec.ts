@@ -4,8 +4,9 @@
 // to sleep at its next rest, its row saying what it waits on and how its last
 // run ended; creating the file ends the wait with its notice, which wakes the
 // worker. A mission's waiting node on `{"run": "test -f <file>"}` shows its
-// command whole with its last run on the map and in `hide mission show`, and
-// turns done once the file is there, which wakes its Conductor.
+// last run on the map card, its command whole only in the node's panel and in
+// `hide mission show <node>` (operator decision d1), and turns done once the
+// file is there, which wakes its Conductor.
 
 import { expect, test } from "@playwright/test";
 import fs from "node:fs";
@@ -122,7 +123,7 @@ test("a worker's run wait sleeps it until its command exits 0, and a run waiting
     await expect.poll(lifecycle, { message: `the notice wakes the worker; ${records()}`, timeout: 90_000, intervals: [2_000] }).not.toBe("asleep"); // wait-ok: the notice's wake resuming the worker in its pane
     await withControl(live, (control) => control.until((rest) => (agentIn(rest, workerPane)?.session_id === session ? true : undefined), "the woken worker's own conversation", 30_000));
 
-    // A mission's waiting node on the same kind of command waits, shows its command whole and its last run, and turns done once the file is there.
+    // A mission's waiting node on the same kind of command waits, shows its last run on the card and its command whole in its detail, and turns done once the file is there.
     await expect.poll(async () => (await conductor(["mission", "create", "--title", "파서 테스트 끝나면 이어서"])).out, { timeout: 20_000 }).toContain('"ok":true'); // wait-ok: the core's first read of this machine's projects
     const nodeCommand = `test -f ${nodeFile}`;
     await ok(conductor, ["mission", "plan", "--inline", JSON.stringify({ scope: "pr", nodes: [
@@ -131,14 +132,21 @@ test("a worker's run wait sleeps it until its command exits 0, and a run waiting
     ] })]);
     await ok(conductor, ["mission", "start"]);
     const shown = async () => (await conductor(["mission", "show"])).out;
-    await expect.poll(shown, { timeout: 40_000 }).toContain(`waits on command \`${nodeCommand}\` · every 10s, timeout 5m · last run`); // wait-ok: the node's first run after the plan's save
-    await expect.poll(shown, { timeout: 20_000 }).toMatch(/· exit 1/); // wait-ok: the same run in the mission view
+    await expect.poll(shown, { timeout: 40_000 }).toMatch(/waits on command `test -f .*` · every 10s, timeout 5m · last run .* · exit 1/); // wait-ok: the node's first run after the plan's save
+    const shownNode = (await conductor(["mission", "show", "ready"])).out;
+    expect(shownNode).toContain(`waits on command \`${nodeCommand}\` · every 10s, timeout 5m · last run`);
     const paneChip = page.locator("[data-pane-mission-chip]");
     await paneChip.click();
     const card = page.locator('[data-card="mission"] [data-mission-node="ready"]');
-    await expect(card.locator("[data-wait-run-command]")).toHaveText(nodeCommand, { timeout: 20_000 }); // wait-ok: the mission card drawn after the chip's press
     await expect(card.locator("[data-wait-last-run]")).toContainText("exit 1", { timeout: 20_000 }); // wait-ok: the card's last run once the snapshot carries it
+    await expect(card).not.toContainText(nodeCommand);
     await card.screenshot({ path: test.info().outputPath("wait-run-node-waiting.png") });
+    await card.click();
+    const panel = page.locator('[data-mission-panel="ready"]');
+    await expect(panel.locator("[data-panel-run-command]")).toHaveText(nodeCommand, { timeout: 20_000 }); // wait-ok: the node's panel drawn after the card's press
+    await panel.screenshot({ path: test.info().outputPath("wait-run-node-panel.png") });
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-mission-panel]")).toHaveCount(0);
     await withControl(live, (control) => chooseCoreLanguage(control, "ko"));
     await expect(card.locator("[data-wait-last-run]")).toContainText("종료 코드 1", { timeout: 20_000 }); // wait-ok: the card drawn again in the core's new language
     await card.screenshot({ path: test.info().outputPath("wait-run-node-waiting-ko.png") });

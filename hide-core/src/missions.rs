@@ -3372,10 +3372,13 @@ impl MissionCommand {
                     && wait.for_span.as_deref().is_none_or(|span| span.len() <= 16)
                     && wait.every.as_deref().is_none_or(|span| span.len() <= 16)
                     && wait.timeout.as_deref().is_none_or(|span| span.len() <= 16)
+                    // A bound on the text alone: a command's own form, up to
+                    // 4 KiB, is the core's to refuse with the form it takes
+                    // (`wait_run_invalid`).
                     && wait
                         .run
                         .as_deref()
-                        .is_none_or(|line| line.len() <= crate::waits::run::RUN_LINE_MAX_BYTES)
+                        .is_none_or(|line| line.len() <= 4 * crate::waits::run::RUN_LINE_MAX_BYTES)
             }
             Self::WaitCancel { id } => valid_key(id),
         }

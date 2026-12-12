@@ -5384,6 +5384,10 @@ mod tests {
             "by design: span (minutes or hours) for a mission's hold and delay, deadline (1h to 30d) for a wait",
         ),
         (
+            "--timeout",
+            "by design: a number on browser wait, a span with its unit (10s, 5m, 1h) on wait run, as --for is a span on a wait",
+        ),
+        (
             "--intent",
             "text on agent spawn, key on letter send|reply; a calling tool (sasu) matches both types",
         ),
