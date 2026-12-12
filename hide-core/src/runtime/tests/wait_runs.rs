@@ -1,0 +1,350 @@
+//! mission-151: a wait on a command line through the runtime: a run is met
+//! by exit code 0 alone, a non-zero code, a timeout and a run that could
+//! not start keep it waiting with its last result shown, one wait has one
+//! run in flight, a machine at most four, oldest due first, a restart runs
+//! every wait again at once and drops what it forgot, and a wait that can
+//! never run is refused at both entry points.
+
+use super::missions::{PROJECT, command, conducting, node_view};
+use super::*;
+use crate::missions::{NodeStatus, WakeEvent};
+use crate::runtime::wait_runs::{RUN_ANSWER_GRACE_MS, RunJob, RunOwner};
+use crate::waits::{RunResult, WaitOutcome};
+use serde_json::{Value, json};
+
+const MINUTE_MS: u64 = 60_000;
+
+/// The fixture's sender and recipient registered as agents, and their
+/// checkout read as a Git checkout on this machine.
+fn ready(runtime: &mut Runtime) {
+    let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+    for (id, pane) in [("agent-1", "sender"), ("agent-2", "recipient")] {
+        let actor = runtime.delivery_observations[pane].actor.clone();
+        ledger.agents.push(crate::coordination::AgentRecord {
+            id: id.into(),
+            name: Some(format!("{pane}-agent")),
+            machine: crate::node::TEST_NODE.into(),
+            host_scope: "scope".into(),
+            native_machine: "fixture-machine".into(),
+            session: format!("{pane}-session"),
+            instance: format!("terminal-{pane}"),
+            pane: pane.into(),
+            parent: None,
+            origin: None,
+            project: None,
+            actor,
+            ended: false,
+            terminal_id: None,
+            forked: false,
+            successor: None,
+            end: None,
+            said_at: None,
+            child_turn: None,
+        });
+    }
+    ledger.next_id = 10;
+    runtime.delivery_ledger = Ok(Arc::new(ledger));
+    readable(runtime);
+}
+
+fn readable(runtime: &mut Runtime) {
+    runtime.catalog_paths = path_read(PROJECT, Some(hide_project::ProjectKind::Git));
+}
+
+fn wait(runtime: &mut Runtime, pane: &str, wait: Value) -> Result<(Value, bool), String> {
+    command(runtime, pane, json!({"op": "wait", "wait": wait}))
+}
+
+fn take(runtime: &mut Runtime, at: u64) -> Vec<RunJob> {
+    runtime.take_wait_runs(None, at)
+}
+
+fn tick(runtime: &mut Runtime, at: u64) {
+    runtime.missions.waits_next_tick_unix_ms = 0;
+    runtime.tick_waits(at);
+}
+
+fn outcome_of(runtime: &Runtime, id: &str) -> Option<WaitOutcome> {
+    runtime
+        .snapshot
+        .ui_state
+        .waits
+        .waits
+        .iter()
+        .find(|wait| wait.id == id)
+        .and_then(|wait| wait.ended.as_ref())
+        .map(|ended| ended.outcome.clone())
+}
+
+fn listed_words(runtime: &mut Runtime, pane: &str) -> String {
+    let (listed, _) = command(runtime, pane, json!({"op": "wait_list"})).unwrap();
+    listed["waits"][0]["words"].as_str().unwrap_or_default().to_owned()
+}
+
+/// Contract 4, 6: an agent's run wait runs at once in its pane's checkout,
+/// one run at a time; exit 1, a timeout and a run that could not start keep
+/// it waiting, each shown as its last result, and the next run comes
+/// `every` after the last ended; exit 0 ends it with one notice, and an
+/// answer for a run its wait no longer holds is dropped.
+#[test]
+fn a_run_wait_is_met_by_exit_zero_alone_and_shows_its_last_run() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    ready(&mut runtime);
+    let start = crate::runtime::unix_milliseconds();
+    let (made, changed) = wait(
+        &mut runtime,
+        "recipient",
+        json!({"run": "test -f done && echo ok", "every": "30s", "timeout": "5m", "for": "2h"}),
+    )
+    .unwrap();
+    assert!(changed);
+    assert_eq!(
+        made["target"],
+        json!({"run": {"command": "test -f done && echo ok", "every_secs": 30, "timeout_secs": 300}})
+    );
+    assert!(
+        made["words"]
+            .as_str()
+            .unwrap()
+            .starts_with("command `test -f done && echo ok` every 30s, timeout 5m (not run yet)"),
+        "{made}"
+    );
+
+    // Due at once, in the pane's checkout, with its timeout; one at a time.
+    let jobs = take(&mut runtime, start);
+    assert_eq!(jobs.len(), 1, "{jobs:?}");
+    let job = jobs[0].clone();
+    assert_eq!(
+        (job.line.as_str(), job.folder.as_str(), job.timeout_ms, job.subject.as_str()),
+        ("test -f done && echo ok", PROJECT, 300_000, "wait-1")
+    );
+    assert!(take(&mut runtime, start + MINUTE_MS).is_empty());
+
+    let mut job = job;
+    let mut at = start;
+    for (result, words) in [
+        (RunResult::Exited { code: Some(1) }, "exit 1"),
+        (RunResult::TimedOut, "timed out (5m)"),
+        (RunResult::NotRun, "could not run"),
+    ] {
+        assert!(runtime.ingest_wait_run(&job.owner, job.token, result, at));
+        assert_eq!(outcome_of(&runtime, "wait-1"), None);
+        let said = listed_words(&mut runtime, "recipient");
+        assert!(said.ends_with(&format!("(last run just now · {words})")), "{said}");
+        let agent = runtime.snapshot.ui_state.waits.waits[0].agent_id.clone();
+        assert_eq!(runtime.wait_line_of(&agent).unwrap().last_run.unwrap().result, result);
+        // The next run is due `every` after this one ended, not before.
+        assert!(take(&mut runtime, at + 29_000).is_empty());
+        at += 30_000;
+        job = take(&mut runtime, at).pop().expect("a run 30s after the last ended");
+    }
+    assert!(runtime.ingest_wait_run(&job.owner, job.token, RunResult::Exited { code: Some(0) }, at));
+    assert_eq!(outcome_of(&runtime, "wait-1"), Some(WaitOutcome::RunSucceeded));
+    let ledger = runtime.delivery_ledger.as_ref().ok().cloned();
+    let cells = runtime.wait_cells(ledger.as_deref());
+    assert_eq!(cells.len(), 1);
+    assert!(
+        cells[0]
+            .cell
+            .line
+            .starts_with("command `test -f done && echo ok` exited 0 (wait-1)"),
+        "{}",
+        cells[0].cell.line
+    );
+    // Ended, it runs no more, and a late answer of its run is dropped.
+    assert!(take(&mut runtime, at + 10 * MINUTE_MS).is_empty());
+    assert!(!runtime.ingest_wait_run(&job.owner, job.token, RunResult::Exited { code: Some(0) }, at));
+}
+
+/// Contract 3, 6: a mission's run wait node runs on the mission's machine in
+/// its checkout once the nodes before it are done, shows its last run on its
+/// card, and turns done on exit 0, waking its Conductor.
+#[test]
+fn a_run_wait_node_turns_done_on_exit_zero_and_wakes_its_conductor() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    ready(&mut runtime);
+    let start = crate::runtime::unix_milliseconds();
+    command(&mut runtime, "sender", json!({"op": "create", "title": "Ship"})).unwrap();
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "plan", "plan": {"nodes": [
+            {"key": "build", "title": "Build", "kind": "general", "criteria": ["it builds"]},
+            {"key": "ready", "title": "Ready", "kind": "wait",
+             "wait": {"run": "test -f build/done"}, "depends_on": ["build"]},
+        ]}}),
+    )
+    .unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    tick(&mut runtime, start);
+    // Its dependency not met, it does not run.
+    assert_eq!(node_view(&runtime, "ready").status, NodeStatus::Planned);
+    assert!(take(&mut runtime, start).is_empty());
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    let at = mission.nodes.iter().position(|node| node.key == "build").unwrap();
+    mission.nodes[at].status = NodeStatus::Done;
+    mission.nodes[at].finished_at_unix_ms = Some(start);
+    runtime.save_missions();
+    assert_eq!(node_view(&runtime, "ready").status, NodeStatus::Working);
+    let job = take(&mut runtime, start).pop().expect("its first run, at once");
+    assert_eq!(
+        (job.folder.as_str(), job.subject.as_str()),
+        (PROJECT, "mission-1/ready")
+    );
+    assert_eq!(
+        job.owner,
+        RunOwner::Node {
+            mission: "mission-1".into(),
+            node: "ready".into()
+        }
+    );
+    assert!(runtime.ingest_wait_run(&job.owner, job.token, RunResult::Exited { code: Some(2) }, start));
+    let view = node_view(&runtime, "ready");
+    assert_eq!(view.status, NodeStatus::Working);
+    assert_eq!(view.wait_last_run.unwrap().result, RunResult::Exited { code: Some(2) });
+
+    let job = take(&mut runtime, start + MINUTE_MS).pop().expect("a minute later");
+    assert!(runtime.ingest_wait_run(&job.owner, job.token, RunResult::Exited { code: Some(0) }, start + MINUTE_MS));
+    assert_eq!(node_view(&runtime, "ready").status, NodeStatus::Done);
+    let wakes = &runtime.missions.book.get("mission-1").unwrap().wakes;
+    assert_eq!(wakes.last().map(|wake| wake.event), Some(WakeEvent::OutsideDone));
+    assert!(take(&mut runtime, start + 10 * MINUTE_MS).is_empty());
+}
+
+/// Contract 5: a machine runs at most four waits at once; a run due past
+/// them starts when one ends, the one due longest first, and one wait never
+/// has two runs in flight.
+#[test]
+fn a_machine_runs_at_most_four_waits_at_once_oldest_due_first() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    ready(&mut runtime);
+    let start = crate::runtime::unix_milliseconds();
+    for index in 0..6 {
+        let pane = if index < 4 { "sender" } else { "recipient" };
+        wait(&mut runtime, pane, json!({"run": format!("test -f {index}")})).unwrap();
+    }
+    // Each was due at once; their due times are when each was made.
+    let first = take(&mut runtime, start + MINUTE_MS);
+    assert_eq!(first.len(), hide_node_link::run::RUN_LANE);
+    assert_eq!(hide_node_link::run::RUN_LANE, 4);
+    assert!(take(&mut runtime, start + MINUTE_MS).is_empty(), "the machine is full");
+    let done = &first[0];
+    assert!(runtime.ingest_wait_run(&done.owner, done.token, RunResult::Exited { code: Some(1) }, start + MINUTE_MS));
+    let next = take(&mut runtime, start + MINUTE_MS);
+    assert_eq!(next.len(), 1);
+    // The run that waited is one not in flight before, never the one that
+    // just ended (its next run is a minute away).
+    assert!(first.iter().all(|job| job.owner != next[0].owner));
+    // A device's runs are counted on their own machine.
+    assert!(runtime.take_wait_runs(Some("device-x"), start + MINUTE_MS).is_empty());
+}
+
+/// Contract 2, 3: a command that is not one line of at most 4 KiB, a span
+/// out of its bounds, and a folder Hide does not read on the machine are
+/// refused when the wait is made, by `hide wait` and by a plan, each with
+/// its own code; nothing is stored or run.
+#[test]
+fn a_run_wait_that_could_never_run_is_refused_at_both_entry_points() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    ready(&mut runtime);
+    command(&mut runtime, "sender", json!({"op": "create", "title": "Ship"})).unwrap();
+    let plan = |wait: Value| {
+        json!({"op": "plan", "plan": {"nodes": [
+            {"key": "w", "title": "W", "kind": "wait", "wait": wait},
+        ]}})
+    };
+    for bad in [
+        json!({"run": ""}),
+        json!({"run": "a\nb"}),
+        json!({"run": "x".repeat(4097)}),
+        json!({"run": "x", "every": "5s"}),
+        json!({"run": "x", "every": "2h"}),
+        json!({"run": "x", "timeout": "0s"}),
+        json!({"run": "x", "timeout": "61m"}),
+        json!({"pr": 1, "every": "1m"}),
+    ] {
+        let refused = wait(&mut runtime, "recipient", bad.clone()).unwrap_err();
+        assert!(refused.contains("wait_run_invalid"), "{bad}: {refused}");
+        let refused = command(&mut runtime, "sender", plan(bad.clone())).unwrap_err();
+        assert!(refused.contains("mission_wait_run_invalid"), "{bad}: {refused}");
+    }
+    // A checkout Hide has not read on this machine.
+    runtime.catalog_paths = Default::default();
+    let refused = wait(&mut runtime, "recipient", json!({"run": "true"})).unwrap_err();
+    assert!(refused.contains("wait_run_folder_unknown"), "{refused}");
+    let refused = command(&mut runtime, "sender", plan(json!({"run": "true"}))).unwrap_err();
+    assert!(refused.contains("mission_wait_run_folder_unknown"), "{refused}");
+    assert!(runtime.snapshot.ui_state.waits.waits.is_empty());
+    assert!(take(&mut runtime, crate::runtime::unix_milliseconds()).is_empty());
+    // Read, the same wait is taken.
+    readable(&mut runtime);
+    wait(&mut runtime, "recipient", json!({"run": "true"})).unwrap();
+    command(&mut runtime, "sender", plan(json!({"run": "true"}))).unwrap();
+}
+
+/// Contract 5: the runs' state is memory only. A restart forgets every run
+/// in flight and every last result: an answer that comes after it is
+/// dropped, and every open run wait, an agent's and a node's, runs again at
+/// once. A run with no answer past its timeout and the grace is taken as not
+/// run, and the wait goes on.
+#[test]
+fn a_restart_runs_every_wait_again_at_once_and_drops_what_it_forgot() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    ready(&mut runtime);
+    let start = crate::runtime::unix_milliseconds();
+    wait(&mut runtime, "recipient", json!({"run": "test -f a", "timeout": "10s"})).unwrap();
+    command(&mut runtime, "sender", json!({"op": "create", "title": "Ship"})).unwrap();
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "plan", "plan": {"nodes": [
+            {"key": "w", "title": "W", "kind": "wait", "wait": {"run": "test -f b"}},
+        ]}}),
+    )
+    .unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    let before = take(&mut runtime, start);
+    assert_eq!(before.len(), 2, "{before:?}");
+
+    // The restart: the store and the book stay, the runs' state is gone.
+    runtime.missions.wait_runs = Default::default();
+    for job in &before {
+        assert!(!runtime.ingest_wait_run(&job.owner, job.token, RunResult::Exited { code: Some(0) }, start));
+    }
+    assert_eq!(outcome_of(&runtime, "wait-1"), None);
+    tick(&mut runtime, start + 1);
+    let after = take(&mut runtime, start + 1);
+    assert_eq!(after.len(), 2, "both run again at once: {after:?}");
+    assert!(node_view(&runtime, "w").wait_last_run.is_none());
+
+    // No answer past the agent's 10s timeout and the grace: not run.
+    let late = start + 1 + 10_000 + RUN_ANSWER_GRACE_MS;
+    tick(&mut runtime, late);
+    let agent = runtime.snapshot.ui_state.waits.waits[0].agent_id.clone();
+    assert_eq!(
+        runtime.wait_line_of(&agent).unwrap().last_run.unwrap().result,
+        RunResult::NotRun
+    );
+    assert_eq!(outcome_of(&runtime, "wait-1"), None);
+}
+
+/// A cancelled wait runs no more, and its run's answer is dropped.
+#[test]
+fn a_cancelled_run_wait_drops_its_runs_answer() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    ready(&mut runtime);
+    let start = crate::runtime::unix_milliseconds();
+    wait(&mut runtime, "recipient", json!({"run": "true"})).unwrap();
+    let job = take(&mut runtime, start).pop().unwrap();
+    command(&mut runtime, "recipient", json!({"op": "wait_cancel", "id": "wait-1"})).unwrap();
+    tick(&mut runtime, start + 1);
+    assert!(!runtime.ingest_wait_run(&job.owner, job.token, RunResult::Exited { code: Some(0) }, start + 1));
+    assert!(runtime.snapshot.ui_state.waits.waits.is_empty());
+    assert!(take(&mut runtime, start + 10 * MINUTE_MS).is_empty());
+}

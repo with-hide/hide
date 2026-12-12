@@ -906,6 +906,10 @@ function CardStates() {
         <DeskApprovalCard item={LONG_CARD} onAnswer={noop} />
         <h3 className="pt-sm text-micro text-muted-foreground">같은 종류의 답이 여럿이면 에이전트가 붙인 이름 그대로 (Claude의 플랜 모드 나가기)</h3>
         <DeskApprovalCard item={{ ...WAITING_CARD, id: 58, card: "other", command: "ExitPlanMode", folder: null, options: PLAN_EXIT_OPTIONS }} onAnswer={noop} />
+        <h3 className="pt-sm text-micro text-muted-foreground">Hide가 실행할 명령이 든 계획은 에이전트대로에서도 물음 · 명령 전문과 폴더 (D3, mission-151)</h3>
+        <DeskApprovalCard item={{ ...WAITING_CARD, id: 59, command: "hide mission plan --file plan.json", folder: "~/projects/hide-app", runs: ["pnpm --dir web exec vitest run src/missionLine.test.ts && test -f build/release/done", "curl -sf http://localhost:8080/health"] }} onAnswer={noop} />
+        <h3 className="pt-sm text-micro text-muted-foreground">hide wait run 한 줄도 물음 (D2)</h3>
+        <DeskApprovalCard item={{ ...WAITING_CARD, id: 60, command: "hide wait run \"test -f ../feat-parser/test-results/done\" --every 30s", folder: "~/projects/hide-app", runs: ["test -f ../feat-parser/test-results/done"] }} onAnswer={noop} />
       </div>
     </div>
   );

@@ -121,3 +121,68 @@ fn run(node: &dyn NodeLink, job: RunJob) -> RunResult {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hide_node_link::{LinkAnswer, LinkError};
+
+    /// A node that answers each run by its line: `exit <n>`, `slow` past its
+    /// timeout, `gone` as a folder it cannot run in, anything else not at all.
+    struct Node;
+
+    impl NodeLink for Node {
+        fn call(&self, call: Call, timeout: Duration) -> Result<LinkAnswer, LinkError> {
+            let Call::RunLine { line, timeout_ms, .. } = call else {
+                panic!("only runs are asked: {call:?}");
+            };
+            assert!(timeout > Duration::from_millis(timeout_ms), "the caller waits past the run's own timeout");
+            let end = match line.as_str() {
+                "slow" => RunEnd::TimedOut,
+                "gone" => RunEnd::StartFailed,
+                line => match line.strip_prefix("exit ") {
+                    Some(code) => RunEnd::Exited { code: code.parse().ok() },
+                    None => return Err(LinkError::NotConnected("the device is away".into())),
+                },
+            };
+            Ok(serde_json::to_value(end).unwrap().into())
+        }
+    }
+
+    fn job(token: u64, line: &str) -> RunJob {
+        RunJob {
+            owner: RunOwner::Agent(format!("wait-{token}")),
+            token,
+            line: line.into(),
+            folder: "/repo".into(),
+            timeout_ms: 1_000,
+            subject: format!("wait-{token}"),
+        }
+    }
+
+    /// Each run's answer comes back with its owner and token: the node's
+    /// end as the wait reads it, and a node that cannot be asked as not run.
+    #[test]
+    fn each_run_answers_its_end_or_not_run() {
+        let mut workers = RunWorkers::new(Arc::new(Node));
+        workers.start(vec![job(1, "exit 0"), job(2, "exit 3"), job(3, "slow"), job(4, "gone"), job(5, "away")]);
+        let mut answers = Vec::new();
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while answers.len() < 5 && std::time::Instant::now() < until {
+            answers.extend(workers.finished());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        answers.sort_by_key(|(_, token, _)| *token);
+        assert_eq!(
+            answers.iter().map(|(_, token, result)| (*token, *result)).collect::<Vec<_>>(),
+            vec![
+                (1, RunResult::Exited { code: Some(0) }),
+                (2, RunResult::Exited { code: Some(3) }),
+                (3, RunResult::TimedOut),
+                (4, RunResult::NotRun),
+                (5, RunResult::NotRun),
+            ]
+        );
+        assert!(workers.finished().is_empty());
+    }
+}

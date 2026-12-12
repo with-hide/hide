@@ -201,8 +201,9 @@ function plan(state: string, now: number): MissionNode[] {
  * pull request 2848; PRD core-wait D-15-D-17): beside the running mission's
  * outside node, a waiting node for each target in each state its card draws:
  * waiting, under a day, met and failed, then a read that could not say and a
- * deadline that passed, and a wait on free memory, plain and with a size,
- * waiting, unread and met (mission-151).
+ * deadline that passed, a wait on free memory, plain and with a size,
+ * waiting, unread and met, and a wait on a command, before its first run,
+ * after an exit 1, after a timeout and met (mission-151).
  */
 function waits(fixture: ReturnType<typeof missionFixture>, now: number) {
   const raise = (reason: "ci_failed" | "mission_cancelled" | "node_dropped" | "wait_expired" | "pr_closed") => ({ reason, pr: null, to: "conductor" as const, since_unix_ms: now - 4 * MINUTE, choices: ["leave" as const, "drop" as const] });
@@ -216,6 +217,7 @@ function waits(fixture: ReturnType<typeof missionFixture>, now: number) {
   const gitlab = { wait_target: { node: { mission: "mission-91", node: "gitlab-write" } } };
   const memory = { wait_target: { memory: true as const } };
   const sized = { wait_target: { memory: "4GB" } };
+  const run = { wait_target: { run: { command: "pnpm --dir web exec vitest run src/missionLine.test.ts && test -f build/release/done", every_secs: 60, timeout_secs: 300 } } };
   fixture.mission.nodes.push(
     waiting("vendor-sdk", "SDK 업데이트 들어오면", pr(2528, "pending")),
     waiting("vendor-merged", "SDK 업데이트 들어오면", { ...pr(2528, "merged"), ...met }),
@@ -239,6 +241,10 @@ function waits(fixture: ReturnType<typeof missionFixture>, now: number) {
     waiting("memory-sized", "빌드 전 메모리", sized),
     waiting("memory-sized-unread", "빌드 전 메모리", { ...sized, unread: true, wait_unread: "available" }),
     waiting("memory-sized-met", "빌드 전 메모리", { ...sized, ...met }),
+    waiting("run", "다른 브랜치 테스트 끝남", run),
+    waiting("run-exit", "다른 브랜치 테스트 끝남", { ...run, wait_last_run: { at_unix_ms: now - 2 * MINUTE, ended: "exited", code: 1 } }),
+    waiting("run-timeout", "다른 브랜치 테스트 끝남", { ...run, wait_last_run: { at_unix_ms: now - 4 * MINUTE, ended: "timed_out" } }),
+    waiting("run-met", "다른 브랜치 테스트 끝남", { ...run, ...met, wait_last_run: { at_unix_ms: now - 12 * MINUTE, ended: "exited", code: 0 } }),
     waiting("vendor-expired", "SDK 업데이트 들어오면", { ...pr(2528, "pending"), wait_until_unix_ms: now - MINUTE, wait_outcome: "expired", attention: raise("wait_expired") }),
   );
   return fixture;

@@ -467,6 +467,10 @@ export function sidebarScene(content: SceneContent, folds: SceneFolds, nowMs: nu
     // The other holds its build until the machine has free memory (mission-151).
     ...(id === "sticky-notes" ? { wait: { target: { memory: "4GB" }, until_unix_ms: nowMs + 2 * 86_400_000 } } : {}),
   }));
+  // A second worker there waits until another branch's tests are done, a
+  // command Hide runs in its checkout every minute (mission-151).
+  const notes = sleeping.find((row) => row.sleep_id === "sleep-codex-daemon-apply-spec");
+  if (notes) sleeping.push({ ...notes, sleep_id: "sleep-codex-daemon-apply-spec-run", identity_label: "파서 브랜치 테스트 끝나면 이어서", since_unix_ms: nowMs - 2 * 3_600_000, wait: { target: { run: { command: "test -f ../feat-parser/test-results/done", every_secs: 60, timeout_secs: 300 } }, until_unix_ms: nowMs + 2 * 86_400_000, last_run: { at_unix_ms: nowMs - 2 * 60_000, ended: "exited", code: 1 } } });
 
   const world = devices !== "one" ? deviceWorld(content, workspaces, now, folds, devices === "busy") : null;
   const rest: SnapshotRest = {
