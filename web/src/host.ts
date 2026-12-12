@@ -125,6 +125,8 @@ export type BrowserHostEvent =
   | { kind: "open-file"; workspace: string; id: string; root: string; path: string }
   /** The operator clicked or tabbed into the page. */
   | { kind: "focus"; workspace: string; id: string }
+  /** The operator pressed the page's address key (⌘L) in it: the host gave this shell the keyboard, and the page's address field takes it. */
+  | { kind: "address"; workspace: string; id: string }
   | { kind: "cycle-input"; cycleId: number; workspace: string; id: string; type: "keyDown" | "keyUp"; key: string; code: string; control: boolean; alt: boolean; meta: boolean; shift: boolean }
   | { kind: "cycle-cancel"; cycleId: number; workspace: string; id: string };
 

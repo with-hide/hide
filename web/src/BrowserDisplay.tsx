@@ -170,6 +170,7 @@ function HostedPage({ display, workspace, actions, external = false }: { display
           <>
             <AddressField
               address={address}
+              pageKey={key}
               onSubmit={(url) => actions.navigateBrowser(display.id, url)}
               trailing={size || !zoomed(page?.zoom ?? 1) ? null : <ZoomBadge zoom={page?.zoom ?? 1} command={command} />}
             />
@@ -338,10 +339,25 @@ function DeviceButton({ device, drawn, onChoose }: { device: BrowserDevice; draw
  * narrow area still shows the host; focusing it shows the whole address
  * selected. Return loads what was typed, Escape puts the page's address back.
  */
-function AddressField({ address, onSubmit, autoFocus = false, trailing = null }: { address: string; onSubmit: (url: string) => void; autoFocus?: boolean; trailing?: ReactNode }) {
+/**
+ * Each drawn page's address field, by the page's host key, which ⌘L pressed in
+ * the page focuses: the host has handed this shell the keyboard and says which
+ * page's field takes it (docs/browser-displays/page-behavior.md, Page keys).
+ */
+const addressFields = new Map<string, () => void>();
+
+function AddressField({ address, onSubmit, autoFocus = false, trailing = null, pageKey }: { address: string; onSubmit: (url: string) => void; autoFocus?: boolean; trailing?: ReactNode; pageKey?: string }) {
   const { t } = useInterfaceTranslation();
   const [draft, setDraft] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!pageKey) return undefined;
+    const focus = () => field.current?.focus();
+    addressFields.set(pageKey, focus);
+    return () => {
+      if (addressFields.get(pageKey) === focus) addressFields.delete(pageKey);
+    };
+  }, [pageKey]);
   // Focus swaps the shown address for the whole one, which drops any
   // selection; selecting in the commit that swaps it means the first key
   // after focus replaces the address rather than landing after it.
@@ -499,6 +515,8 @@ export function BrowserHost({ actions }: { actions: Actions }) {
       } else if (event.kind === "open-file") {
         const workspace = parseWorkspaceKey(event.workspace);
         if (workspace) latest.current.openPageFile(workspace, event.id, event.root, event.path);
+      } else if (event.kind === "address") {
+        addressFields.get(hostKey(event.workspace, event.id))?.();
       } else if (event.kind === "focus") {
         const rest = useShellStore.getState().rest;
         const ui = useUiStore.getState();

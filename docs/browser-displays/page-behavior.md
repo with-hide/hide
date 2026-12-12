@@ -1,6 +1,6 @@
 # The page, its keyboard, popups, size, overlays and states
 
-- Code: `desktop/src/main/browserSync.ts`, `web/src/browserViews.ts`, `web/src/browserDevice.ts`, `web/src/shellDrag.ts`, `web/src/tooltipSide.ts`, `web/src/loopbackHost.ts`, `desktop/src/main/externalLink.ts`
+- Code: `desktop/src/main/browserSync.ts`, `desktop/src/main/pageKeys.ts`, `web/src/browserViews.ts`, `web/src/browserDevice.ts`, `web/src/shellDrag.ts`, `web/src/tooltipSide.ts`, `web/src/loopbackHost.ts`, `desktop/src/main/externalLink.ts`
 - Index: [BROWSER_DISPLAYS.md](../BROWSER_DISPLAYS.md)
 
 ## The page and its limits
@@ -92,6 +92,16 @@ A View area's New tab sends no name, since its address field takes the keyboard 
 The host focuses only a visible page in its already-focused candidate window; it never brings a window forward for this command.
 Cycle menu items are immediate command clicks without accelerators, so one physical key cannot also dispatch a menu selection.
 The keyboard area has a strong tab accent and a content boundary outside the native slot; other selected tabs remain readable, with no page blur or recurring capture for focus styling.
+
+## Page keys
+
+While a page holds the keyboard, the keys every browser answers in its page do the same there: ⌘R reloads it, ⌘[ and ⌘] go back and forward, and ⌘L takes its address field with the address selected.
+On Windows and Linux they are Chrome's keys there: Ctrl+R or F5, Alt+← and Alt+→, and Ctrl+L or Alt+D (`pressedPageKey` in `desktop/src/main/pageKeys.ts`).
+The host answers them in the page's `before-input-event`, before the page or the app menu sees the key, by what the toolbar's button does (`BrowserViews.act`), so a failed or routed page's reload asks its core again as the button's does.
+⌘L hands the keyboard to the shell that placed the page, this window's or another computer's screen, and names the page in an `address` event, whose address field then takes it as a press would.
+Only a first press counts, and only with exactly those modifiers, so a held key reloads once and ⇧⌘R stays the PR list's.
+A chord the operator bound to a command stays that command's, and a key pressed while the shell holds the keyboard is the shell's, so a terminal keeps Ctrl+R and Ctrl+L on Windows and Linux.
+A popup has none, and in a plain browser tab Chrome answers its own keys.
 
 ## Popups
 

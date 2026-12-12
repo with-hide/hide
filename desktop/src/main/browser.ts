@@ -27,7 +27,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { TFunction } from "i18next";
 import { fileURLToPath } from "node:url";
-import type { BrowserDevicePlacement, BrowserHostEvent, BrowserPageState, BrowserPlacement, BrowserRect, BrowserSync } from "../../../web/src/host";
+import type { BrowserCommand, BrowserDevicePlacement, BrowserHostEvent, BrowserPageState, BrowserPlacement, BrowserRect, BrowserSync } from "../../../web/src/host";
 import { hostChord, isCycleCommand, keySystemOf, matchHost, releaseModifier, systemRegistry, type Command, type CommandId } from "../../../web/src/shortcuts";
 import { BROWSER_CAPTURE_CHANNEL, BROWSER_COMMAND_CHANNEL, BROWSER_CYCLE_END_CHANNEL, BROWSER_EVENT_CHANNEL, BROWSER_SYNC_CHANNEL, REMOTE_BROWSER_EVENT_CHANNEL } from "../channel";
 import { appScheme, browserPartition, deviceEmulation, fileLink, IDLE_CHECK_MS, IDLE_UNLOAD_MS, idleExpired, isLocalNetworkHost, isPopup, linkedFile, loadable, localNetworkReach, localPageRequest, type LocalPageVerdict, MAX_AUTHORIZED_SCOPES, MAX_LIVE_VIEWS, MAX_POPUPS, offScreenBounds, offScreenEmulation, overCap, parseCommand, parseRemoteSync, parseSync, parseTarget, placeIn, popupBounds, PRESS_WITHIN_MS, protocolOf, REMOTE_BOUNDS, REMOTE_DEVICE_PARTITION, REMOTE_FILE_PARTITION, REMOTE_PAGE_PARTITION, remoteRequest, remoteRouteAddress, routedPageRequest, validPageProxy, routed, sameFileAddress, toBounds, viewKey, wireFileAddress } from "./browserSync";
@@ -36,6 +36,7 @@ import { nextZoomFactor, type PageZoom } from "../../../web/src/zoomSteps";
 import type { HostLog } from "./log";
 import type { CdpPage, CdpPurpose, CdpRetirement, CdpScope } from "./browserCdp";
 import { accelerator } from "./menu";
+import { pressedPageKey } from "./pageKeys";
 import { errorCode, externalPartition, type ExternalFiles, type LetGo } from "./externalFiles";
 import { egressWords, prepareDeviceProxy, type Listener } from "./remoteEgress";
 
@@ -352,7 +353,8 @@ export class BrowserViews {
   private asking: symbol | null = null;
   /** Contents whose app link the operator declined; they ask again only after their next navigation. */
   private readonly declined = new Set<number>();
-  private registry: readonly Command[] = systemRegistry(keySystemOf(process.platform));
+  private readonly system = keySystemOf(process.platform);
+  private registry: readonly Command[] = systemRegistry(this.system);
   private cycleInput: { page: Page; release: string; cycleId: number } | null = null;
   private cycleSequence = 0;
   /** The page a blur cancelled a hold on, owed the keyboard once the window is back and the page shown. */
@@ -594,6 +596,12 @@ export class BrowserViews {
       if (!page) return this.applyRemote(source);
     }
     if (!page) return;
+    this.act(page, command);
+  }
+
+  /** What one of a page's toolbar buttons does, pressed on its toolbar or by its page key. */
+  private act(page: Page, command: BrowserCommand): void {
+    const source = page.source;
     const contents = page.view.webContents;
     const zoom = SHELL_ZOOM_COMMANDS[command];
     if (zoom) this.zoom(page, zoom);
@@ -1747,6 +1755,7 @@ export class BrowserViews {
     contents.on("before-input-event", (event, input) => {
       if (pressKey(input)) page.pressedAt = this.idle.now();
       if (this.routeCycleInput(event, input, page)) return;
+      if (this.answerPageKey(event, input, page)) return;
       // ⌘+ reaches no menu item (the menu's zoom in is ⌘=), so the page
       // answers it here unless the operator bound that chord to a command.
       if (input.type !== "keyDown" || input.code !== "Equal" || !input.meta || !input.shift || input.alt || input.control) return;
@@ -2061,6 +2070,27 @@ export class BrowserViews {
   }
 
   /** One held origin and one ordered delivery route, independent of overlay coverage. */
+  /**
+   * A page key pressed in `page` (`pressedPageKey`: ⌘R, ⌘L, ⌘[ and ⌘] on macOS) does
+   * what the page's toolbar does, before the page or the menu sees it; ⌘L
+   * hands the keyboard to the shell that placed the page, whose address
+   * field takes it. A chord the operator bound to a command stays the
+   * command's. Answered only here, in the page, so a terminal keeps Ctrl+R
+   * and Ctrl+L on Windows and Linux.
+   */
+  private answerPageKey(event: { preventDefault(): void }, input: Input, page: Page): boolean {
+    const key = pressedPageKey(input, this.system);
+    if (!key || matchHost({ code: input.code, metaKey: input.meta, altKey: input.alt, shiftKey: input.shift, ctrlKey: input.control }, this.registry, "electron")) return false;
+    event.preventDefault();
+    if (key !== "address") {
+      this.act(page, key);
+      return true;
+    }
+    this.holder(page.source)?.focus();
+    this.emit(page.source, { kind: "address", workspace: page.workspace, id: page.id });
+    return true;
+  }
+
   private routeCycleInput(event: { preventDefault(): void }, input: Input, page?: Page): boolean {
     const held = this.cycleInput;
     if (!held && !page) return false;
