@@ -481,9 +481,10 @@ impl Runtime {
         }
         for wait in self.snapshot.ui_state.waits.open() {
             if wait.target == WaitTarget::Memory {
-                line.entry(wait.device.clone())
-                    .or_default()
-                    .push((wait.created_at_unix_ms, MemoryWaiter::Agent(wait.id.clone())));
+                line.entry(wait.device.clone()).or_default().push((
+                    wait.created_at_unix_ms,
+                    MemoryWaiter::Agent(wait.id.clone()),
+                ));
             }
         }
         let mut book_moved = false;
@@ -540,8 +541,7 @@ impl Runtime {
         let Some(mission) = self.missions.book.get_mut(id) else {
             return false;
         };
-        let (events, changed) =
-            super::mission_outside::settle_wait_node(mission, at, outcome, now);
+        let (events, changed) = super::mission_outside::settle_wait_node(mission, at, outcome, now);
         if changed {
             // Staged only: this runs inside the book's save.
             self.stage_mission_events(id, events);

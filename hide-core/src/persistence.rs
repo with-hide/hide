@@ -1993,9 +1993,17 @@ mod tests {
             disposition,
             LoadDisposition::Unrecognized(vec![UnrecognizedField::Waits])
         );
-        let ids: Vec<&str> = partial.waits.waits.iter().map(|wait| wait.id.as_str()).collect();
+        let ids: Vec<&str> = partial
+            .waits
+            .waits
+            .iter()
+            .map(|wait| wait.id.as_str())
+            .collect();
         assert_eq!(ids, ["wait-1"]);
-        assert_eq!(partial.waits.next, 2, "a later wait never takes the left-out id");
+        assert_eq!(
+            partial.waits.next, 2,
+            "a later wait never takes the left-out id"
+        );
         assert_eq!(partial.task_view, TaskView::Project);
 
         stored["waits"] = serde_json::json!("not a store");

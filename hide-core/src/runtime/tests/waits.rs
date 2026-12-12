@@ -902,7 +902,11 @@ fn a_rest_at_the_rate_floor_holds_a_pull_request_deadline_until_it_ends() {
 
 /// This machine's memory pressure as its coordinator hands it in, read at
 /// `at`: a level, or a failed read with its reason.
-fn memory(runtime: &mut Runtime, level: Result<hide_node_link::memory::MemoryPressure, &str>, at: u64) {
+fn memory(
+    runtime: &mut Runtime,
+    level: Result<hide_node_link::memory::MemoryPressure, &str>,
+    at: u64,
+) {
     use hide_node_link::memory::{PressureAnswer, PressureSource};
     runtime.ingest_memory_pressure(
         None,
@@ -948,7 +952,12 @@ fn a_memory_wait_is_met_only_by_a_fresh_normal_reading() {
     registered(&mut runtime);
     let start = crate::runtime::unix_milliseconds();
     memory(&mut runtime, Ok(MemoryPressure::Warning), start);
-    let (made, changed) = wait(&mut runtime, "recipient", json!({"memory": true, "for": "2h"})).unwrap();
+    let (made, changed) = wait(
+        &mut runtime,
+        "recipient",
+        json!({"memory": true, "for": "2h"}),
+    )
+    .unwrap();
     assert!(changed);
     assert_eq!(made["target"], json!({"memory": true}));
     assert_eq!(made["words"], "free memory");
@@ -959,7 +968,11 @@ fn a_memory_wait_is_met_only_by_a_fresh_normal_reading() {
     assert_eq!(outcome_of(&runtime, "wait-1"), None);
 
     // A read that fails keeps it waiting and says so on its list and row.
-    memory(&mut runtime, Err("no pressure stall information"), start + 2 * TICK_MS);
+    memory(
+        &mut runtime,
+        Err("no pressure stall information"),
+        start + 2 * TICK_MS,
+    );
     tick(&mut runtime, start + 2 * TICK_MS);
     assert_eq!(outcome_of(&runtime, "wait-1"), None);
     let (listed, _) = command(&mut runtime, "recipient", json!({"op": "wait_list"})).unwrap();
@@ -968,19 +981,33 @@ fn a_memory_wait_is_met_only_by_a_fresh_normal_reading() {
     assert!(runtime.wait_line_of(&agent).unwrap().unread);
 
     // A normal reading too old to stand for now meets nothing.
-    memory(&mut runtime, Ok(MemoryPressure::Normal), start + 3 * TICK_MS);
+    memory(
+        &mut runtime,
+        Ok(MemoryPressure::Normal),
+        start + 3 * TICK_MS,
+    );
     tick(&mut runtime, start + 5 * TICK_MS);
     assert_eq!(outcome_of(&runtime, "wait-1"), None);
     assert!(!runtime.wait_line_of(&agent).unwrap().unread);
 
-    memory(&mut runtime, Ok(MemoryPressure::Normal), start + 6 * TICK_MS);
+    memory(
+        &mut runtime,
+        Ok(MemoryPressure::Normal),
+        start + 6 * TICK_MS,
+    );
     tick(&mut runtime, start + 6 * TICK_MS);
-    assert_eq!(outcome_of(&runtime, "wait-1"), Some(WaitOutcome::MemoryFree));
+    assert_eq!(
+        outcome_of(&runtime, "wait-1"),
+        Some(WaitOutcome::MemoryFree)
+    );
     let ledger = runtime.delivery_ledger.as_ref().ok().cloned();
     let cells = runtime.wait_cells(ledger.as_deref());
     assert_eq!(cells.len(), 1);
     assert!(
-        cells[0].cell.line.starts_with("memory is free on this machine (wait-1)"),
+        cells[0]
+            .cell
+            .line
+            .starts_with("memory is free on this machine (wait-1)"),
         "{}",
         cells[0].cell.line
     );
@@ -1000,7 +1027,12 @@ fn a_memory_wait_is_refused_where_memory_cannot_be_read() {
     memory(&mut runtime, Err("no pressure stall information"), start);
     let refused = wait(&mut runtime, "recipient", json!({"memory": true})).unwrap_err();
     assert!(refused.contains("wait_memory_unread"), "{refused}");
-    command(&mut runtime, "sender", json!({"op": "create", "title": "Build"})).unwrap();
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Build"}),
+    )
+    .unwrap();
     let plan = json!({"op": "plan", "plan": {"nodes": [
         {"key": "build", "title": "Build", "kind": "general", "criteria": ["it builds"]},
         {"key": "room", "title": "Room", "kind": "wait", "wait": {"memory": true},
@@ -1019,7 +1051,11 @@ fn a_memory_wait_is_refused_where_memory_cannot_be_read() {
     tick(&mut runtime, start);
     assert_eq!(node_view(&runtime, "room").status, NodeStatus::Planned);
     set_other(&mut runtime, "mission-1", |mission| {
-        let at = mission.nodes.iter().position(|node| node.key == "build").unwrap();
+        let at = mission
+            .nodes
+            .iter()
+            .position(|node| node.key == "build")
+            .unwrap();
         mission.nodes[at].status = NodeStatus::Done;
         mission.nodes[at].finished_at_unix_ms = Some(start);
     });
@@ -1054,7 +1090,10 @@ fn memory_waits_on_one_machine_go_one_a_minute_oldest_first() {
     let free = start + TICK_MS;
     memory(&mut runtime, Ok(MemoryPressure::Normal), free);
     tick(&mut runtime, free);
-    assert_eq!(outcome_of(&runtime, "wait-1"), Some(WaitOutcome::MemoryFree));
+    assert_eq!(
+        outcome_of(&runtime, "wait-1"),
+        Some(WaitOutcome::MemoryFree)
+    );
     assert_eq!(node_view(&runtime, "wait").status, NodeStatus::Working);
     assert_eq!(outcome_of(&runtime, "wait-2"), None);
 
@@ -1075,7 +1114,10 @@ fn memory_waits_on_one_machine_go_one_a_minute_oldest_first() {
     assert_eq!(outcome_of(&runtime, "wait-2"), None);
     memory(&mut runtime, Ok(MemoryPressure::Normal), free + 130_000);
     tick(&mut runtime, free + 130_000);
-    assert_eq!(outcome_of(&runtime, "wait-2"), Some(WaitOutcome::MemoryFree));
+    assert_eq!(
+        outcome_of(&runtime, "wait-2"),
+        Some(WaitOutcome::MemoryFree)
+    );
 
     // Nobody went in the last minute and the memory is free: a new wait is
     // met at once, and its answer says so.
