@@ -1532,6 +1532,8 @@ test("the rail, tools, kind marks and an open while the lane is closed keep work
     await expect(page.locator("[data-agent-tab-bar] [data-tab-status]").first()).toBeVisible();
     await expect(page.locator("[data-agent-tab-bar] img")).toHaveCount(0);
     await screenshot(page, "s7-s6-kind-marks");
+    await page.locator('[data-lane-tool="changes"]').click();
+    await expect(workspace).toHaveAttribute("data-lane-shows", "none");
 
     // Two areas, the right one used last. The diff is pinned first, since
     // the next click would take its preview slot (B1).
