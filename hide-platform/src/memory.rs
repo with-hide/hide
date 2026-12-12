@@ -360,16 +360,46 @@ mod usage {
             .ok_or_else(io::Error::last_os_error)
     }
 
+    unsafe extern "C" {
+        /// libSystem: drops one user reference of `name`'s right in `task`.
+        fn mach_port_deallocate(
+            task: libc::mach_port_t,
+            name: libc::mach_port_t,
+        ) -> libc::kern_return_t;
+    }
+
+    /// This task's send right to the host port: `mach_host_self` adds a
+    /// user reference on each call, which the right gives back when it
+    /// drops, on every path out of a read.
+    pub(super) struct HostPort(pub(super) libc::mach_port_t);
+
+    impl HostPort {
+        #[allow(deprecated)] // libc's mach_host_self, which the mach2 crate would only repeat
+        pub(super) fn take() -> Self {
+            // SAFETY: plain call; it answers a send right this value owns.
+            Self(unsafe { libc::mach_host_self() })
+        }
+    }
+
+    impl Drop for HostPort {
+        #[allow(deprecated)] // libc's mach_task_self, which the mach2 crate would only repeat
+        fn drop(&mut self) {
+            // SAFETY: the right came from `mach_host_self` and is given back
+            // once, here; a failure leaves one reference and nothing else.
+            unsafe { mach_port_deallocate(libc::mach_task_self(), self.0) };
+        }
+    }
+
     pub(super) fn available() -> io::Result<u64> {
         // SAFETY: zeroed is a valid `vm_statistics64`, which the call fills.
         let mut stats: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
         let mut count = libc::HOST_VM_INFO64_COUNT;
+        let host = HostPort::take();
         // SAFETY: `stats` and `count` outlive the call and `count` says how
-        // many integers `stats` holds; the host port needs no release.
-        #[allow(deprecated)] // libc's mach_host_self, which the mach2 crate would only repeat
+        // many integers `stats` holds; `host` holds the port until it drops.
         let status = unsafe {
             libc::host_statistics64(
-                libc::mach_host_self(),
+                host.0,
                 libc::HOST_VM_INFO64,
                 (&raw mut stats).cast(),
                 &mut count,
@@ -611,6 +641,38 @@ mod tests {
             let error = super::meminfo::available(text).unwrap_err();
             assert_eq!(error.kind(), std::io::ErrorKind::InvalidData, "{text:?}");
         }
+    }
+
+    /// Each read takes the host port and gives it back: the task's count of
+    /// send references to it stays where it was however often it reads.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[allow(deprecated)] // libc's mach_task_self, which the mach2 crate would only repeat
+    fn reading_available_memory_on_macos_keeps_no_host_port_reference() {
+        unsafe extern "C" {
+            fn mach_port_get_refs(
+                task: libc::mach_port_t,
+                name: libc::mach_port_t,
+                right: u32,
+                refs: *mut u32,
+            ) -> libc::kern_return_t;
+        }
+        // MACH_PORT_RIGHT_SEND.
+        const SEND: u32 = 0;
+        let refs = || {
+            let host = super::usage::HostPort::take();
+            let mut refs = 0;
+            // SAFETY: `refs` outlives the call; the port is held by `host`.
+            let status =
+                unsafe { mach_port_get_refs(libc::mach_task_self(), host.0, SEND, &mut refs) };
+            assert_eq!(status, libc::KERN_SUCCESS);
+            refs
+        };
+        let before = refs();
+        for _ in 0..8 {
+            super::available().unwrap();
+        }
+        assert_eq!(refs(), before);
     }
 
     #[cfg(target_os = "macos")]

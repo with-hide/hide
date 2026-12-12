@@ -105,6 +105,13 @@ Terminal input and a document's keystrokes are no selection and skip the compari
 A reconnect that keeps a device in front is one selection that reads nothing, though its comparison still runs.
 It does no I/O, subprocess or serialization; regression owners are the `read_on_look.rs` tests, and no latency or CPU parity was measured.
 
+A wait on free memory (mission-151) adds no reader, timer or worker: the 15-second `PressureReader` of each machine's coordinator, which runs whether or not any wait exists, now also reads the memory available and the machine's memory in the same node call, off the lock (one `host_statistics64` with its host port given back, one `/proc/meminfo` read, or one `GlobalMemoryStatusEx`), and its answer grows by two integers.
+Under `Mutex<Runtime>`, the ingest compares the new reading's shape with the last (failed or not, a size or not) and only a change while a memory wait is open redraws the sleeping rows and announces a frame; the same shape again announces nothing, and a missions view takes what its memory nodes cannot read as one input compared per snapshot read.
+`release_memory_waits` runs on every wait tick (every 10 s) and every book save: it walks the open missions' nodes and the open agent waits once, both already capped (256 open waits per machine, `MACHINE_WAIT_LIMIT`; 8 per agent), and for a planned memory node only, its dependencies through `lines_now`, which reads nothing when no dependency names a finish line; with no memory wait it does the walk and nothing else.
+It ends at most one wait per machine per minute, through the existing wait end and node settle paths and their notices.
+Retained state: one release time per machine (`missions.memory_released`, removed with its device) and one floor for the core; memory only, nothing persisted, no I/O, subprocess or serialization under the lock.
+Regression owners are the `runtime::tests::waits` memory tests and `web/e2e/wait-memory.spec.ts`; no CPU or latency was measured.
+
 Every change adding resident work or touching a high-frequency path must explain its cost in the PR's Review section, even when it claims no performance improvement.
 This is a review requirement, not a new CI benchmark or permission to change runtime behavior through documentation.
 Apply engineering principle #14 by naming the resource's owner and cleanup on success, failure, cancellation, owner exit and partial startup.

@@ -11300,6 +11300,7 @@
                 "wait_project_unknown",
                 "wait_memory_unread",
                 "wait_memory_above_total",
+                "wait_memory_not_read",
                 "wait_agent_unregistered"
             ],
             "repeats_at_most": null,
@@ -11339,6 +11340,7 @@
                 "wait_project_unknown",
                 "wait_memory_unread",
                 "wait_memory_above_total",
+                "wait_memory_not_read",
                 "wait_agent_unregistered"
             ],
             "repeats_at_most": null,
@@ -11386,6 +11388,7 @@
                 "wait_project_unknown",
                 "wait_memory_unread",
                 "wait_memory_above_total",
+                "wait_memory_not_read",
                 "wait_agent_unregistered"
             ],
             "repeats_at_most": null,
@@ -11426,6 +11429,7 @@
                 "wait_project_unknown",
                 "wait_memory_unread",
                 "wait_memory_above_total",
+                "wait_memory_not_read",
                 "wait_agent_unregistered"
             ],
             "repeats_at_most": null,
@@ -13552,7 +13556,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:aeb9266a1092295f76be35ce1dca89472a98b9807f58c0687291da1b02d5feeb",
+    "digest": "sha256:8cc754341908e366c4a3c0e5cc9dec23b2b1b43c791c771a3adf13d1af9e2098",
     "envelopes": {
         "access": {
             "answer": "value",

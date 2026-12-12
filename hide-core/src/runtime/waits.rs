@@ -505,15 +505,18 @@ impl Runtime {
         for (id, at) in starts {
             book_moved |= self.settle_memory_node(&id, at, None, now);
         }
+        let floor = *self.missions.memory_released_floor.get_or_insert(now);
         for (machine, waiters) in line {
             let Some(reading) = self.memory_pressure.get(&machine) else {
                 continue;
             };
-            let rested = self
+            let last = self
                 .missions
                 .memory_released
                 .get(&machine)
-                .is_none_or(|at| now.saturating_sub(*at) >= MEMORY_RELEASE_EVERY_MS);
+                .copied()
+                .unwrap_or(floor);
+            let rested = now.saturating_sub(last) >= MEMORY_RELEASE_EVERY_MS;
             if !rested {
                 continue;
             }
@@ -755,20 +758,29 @@ impl Runtime {
         extra: &[(String, String)],
     ) -> Option<&'static str> {
         if let WaitTarget::Memory(ask) = target {
-            // A machine that cannot give a value the ask needs (a Linux
-            // without PSI, a node too old to answer the memory available)
-            // would hold the wait to its deadline for nothing, and so would a
-            // size above the machine's memory; one not read yet is waited on.
-            let reading = self.memory_pressure.get(device)?;
+            // A machine that cannot give what the ask needs (a Linux without
+            // PSI, a node too old to answer the memory available) would hold
+            // the wait to its deadline for nothing, and so would a size above
+            // the machine's memory.
+            let reading = self.memory_pressure.get(device);
+            let Some(size) = ask.available else {
+                // The plain ask needs the level alone: a machine not read
+                // yet is waited on.
+                return reading?.unread_for(*ask).map(|_| "wait_memory_unread");
+            };
+            // A size is taken only against a reading that gives the memory
+            // available and the machine's memory, so one that can never be
+            // met is refused, never stored.
+            let Some(reading) = reading else {
+                return Some("wait_memory_not_read");
+            };
             if reading.unread_for(*ask).is_some() {
                 return Some("wait_memory_unread");
             }
-            let total = reading.total_bytes();
-            return ask
-                .available
-                .zip(total)
-                .is_some_and(|(size, total)| size.bytes() > total)
-                .then_some("wait_memory_above_total");
+            let Some(total) = reading.total_bytes() else {
+                return Some("wait_memory_unread");
+            };
+            return (size.bytes() > total).then_some("wait_memory_above_total");
         }
         if let Some(id) = target.mission() {
             let book = &self.missions.book;

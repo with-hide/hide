@@ -88,8 +88,12 @@ test("a worker's memory waits sleep it until its machine has the memory, and a s
     await enterWorkspace(page, "fixture");
     await expect(page.locator(`[data-pane-view="${lead}"]`)).toBeVisible({ timeout: 20_000 }); // wait-ok: the fixture daemon's first snapshot drawing the lead pane
 
-    // The first reading lands within 15 s; until then a wait is still taken.
-    const made = await ok(worker, ["wait", "memory", "4GB", "--for", "2h"]);
+    // A size is taken once the machine's first reading lands, within 15 s; before it the wait is refused as not read yet.
+    let made: Answer = { ok: false };
+    await expect.poll(async () => {
+      made = await answer(worker, ["wait", "memory", "4GB", "--for", "2h"]);
+      return made.ok ? "taken" : made.error?.code ?? JSON.stringify(made);
+    }, { timeout: 40_000, intervals: [2_000] }).toBe("taken"); // wait-ok: the machine's first 15 s memory reading
     expect(made.value?.target).toEqual({ memory: "4GB" });
     expect(made.value?.words).toBe("free memory · 4GB available");
     expect(made.value?.ended, "with 2 GB available the wait does not end at once").toBeUndefined();

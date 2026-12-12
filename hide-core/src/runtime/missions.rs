@@ -999,9 +999,13 @@ pub(crate) struct MissionRuntime {
     /// When a wait on free memory was last met on each machine, by device id
     /// (this machine's under its node id), which lets the next go a minute
     /// later at the earliest (operator decision D1, mission-151). Memory
-    /// only, one entry per machine: a restart forgets it, so the first
-    /// waiter after one may be met less than a minute after the last before.
+    /// only, one entry per machine.
     pub(super) memory_released: HashMap<String, u64>,
+    /// When this core first let waits on free memory go, which stands for
+    /// every machine's last release until it has one of its own: a restart
+    /// forgets `memory_released`, so the first release after one waits a
+    /// minute from here and never comes within a minute of one before it.
+    pub(super) memory_released_floor: Option<u64>,
     /// The agents whose wait's sleep mark the sleep pass dropped for a
     /// reason that lasts (an agent that cannot sleep, another session in
     /// its pane), which the wait clock does not mark again until the agent
@@ -3779,6 +3783,7 @@ impl Runtime {
                 Some("wait_self") => "mission_wait_self",
                 Some("wait_memory_unread") => "mission_wait_memory_unread",
                 Some("wait_memory_above_total") => "mission_wait_memory_above_total",
+                Some("wait_memory_not_read") => "mission_wait_memory_not_read",
                 Some(_) => "mission_wait_unsupported",
             };
             return Err(crate::coordination::refusal(code, &node.key));

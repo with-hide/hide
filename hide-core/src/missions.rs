@@ -4542,8 +4542,11 @@ pub fn next_action(code: &str) -> &'static str {
         "mission_wait_memory_unread" => {
             "This machine cannot give what the memory wait needs (its pressure level needs PSI, /proc/pressure/memory, on Linux; an older Hide there answers no available memory, so wait on {\"memory\": true} there), so the wait would only run to its deadline; drop the node or order the work with depends_on"
         }
+        "mission_wait_memory_not_read" => {
+            "Hide reads this machine's memory every 15 seconds and has not read it yet since Hide or the device started, so a size cannot be checked; plan again in a moment"
+        }
         "mission_wait_memory_above_total" => {
-            "The machine has less memory than the size the wait asks to be available, so it could never be met; ask for less"
+            "The machine has less memory than the size the wait asks to be available, so it could never be met; ask for a smaller size above 0 with at most two decimals, such as {\"memory\": \"4GB\"} or {\"memory\": \"1.5GB\"}, or for {\"memory\": true}"
         }
         "mission_wait_unknown" => {
             "The mission or node is not on this machine, or the node's mission is already closed: run hide mission list, and wait on a closed mission itself; a mission on another machine cannot be waited on"
@@ -4554,8 +4557,11 @@ pub fn next_action(code: &str) -> &'static str {
         "wait_memory_unread" => {
             "This machine cannot give what the memory wait needs (its pressure level needs PSI, /proc/pressure/memory, on Linux; an older Hide there answers no available memory, so wait without a size there), so the wait would only run to its deadline; go on with the step"
         }
+        "wait_memory_not_read" => {
+            "Hide reads this machine's memory every 15 seconds and has not read it yet since Hide or the device started, so the size cannot be checked; ask again in a moment"
+        }
         "wait_memory_above_total" => {
-            "This machine has less memory than the size you asked to be available, so the wait could never be met; ask for less"
+            "This machine has less memory than the size you asked to be available, so the wait could never be met; ask for a smaller size above 0 with at most two decimals, such as hide wait memory 4GB or 1.5GB, or for hide wait memory alone"
         }
         "wait_deadline_invalid" => {
             "Give --for as minutes, hours or days between 1h and 30d, such as 2h or 3d; left out, the wait lasts 7 days"
@@ -7962,5 +7968,20 @@ pub(crate) mod tests {
         let saved = serde_json::to_value(&unknown).unwrap();
         assert_eq!(saved["profile_unknown"], true);
         assert_eq!(serde_json::from_value::<Conductor>(saved).unwrap(), unknown);
+    }
+
+    /// A refused memory wait says what to write instead (mission-151): the
+    /// size form, `4GB` or `1.5GB`, or the plain wait.
+    #[test]
+    fn a_refused_memory_size_names_the_form_it_takes() {
+        for code in [
+            "wait_target_invalid",
+            "wait_memory_above_total",
+            "mission_wait_memory_above_total",
+            "mission_wait_invalid",
+        ] {
+            let next = next_action(code);
+            assert!(next.contains("4GB") && next.contains("memory"), "{code}: {next}");
+        }
     }
 }
