@@ -15636,6 +15636,134 @@ fn a_gate_that_asks_or_passed_stays_through_a_replan() {
     );
 }
 
+/// PRD bot-thread-conductor D-19, B21: a gate that asks or that passed is
+/// not swapped by a replan that changes its node's preset (which would give
+/// the node the new preset's gate), nor taken out with its node, whoever
+/// conducts; a retitle of the node goes through. Giving the node's work up is
+/// `--status dropped`, which leaves its gate unanswered, never passed.
+#[test]
+fn a_replan_neither_swaps_nor_drops_a_gate_that_asks_or_passed() {
+    use crate::mission_criteria::{CriterionKind, CriterionState};
+    use crate::runtime::mission_gates::GateState;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let gated = |key: &str, preset: &str, title: &str| {
+        json!({"key": key, "title": title, "kind": "general", "preset": preset,
+               "criteria": ["it is live"]})
+    };
+    let plan = |nodes: Vec<Value>| json!({"op": "plan", "plan": {"nodes": nodes}});
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Ship the site"}),
+    )
+    .unwrap();
+    command(
+        &mut runtime,
+        "sender",
+        plan(vec![
+            gated("deploy", "deploy", "Deploy"),
+            gated("release", "deploy", "Release"),
+        ]),
+    )
+    .unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    runtime.drive_mission_health(crate::runtime::unix_milliseconds());
+    let asked = |runtime: &Runtime| asked_gate(runtime).and_then(|(_, node)| node);
+    assert_eq!(asked(&runtime).as_deref(), Some("deploy"));
+    let refusal = |runtime: &mut Runtime, nodes: Vec<Value>| {
+        let refused = command(runtime, "sender", plan(nodes)).unwrap_err();
+        let (code, node) = crate::coordination::split_refusal(&refused);
+        (code.to_owned(), node.map(str::to_owned))
+    };
+    let operator_only = |node: &str| {
+        (
+            "mission_gate_operator_only".to_owned(),
+            Some(node.to_owned()),
+        )
+    };
+    // The asking gate swapped for the research preset's (none), and the
+    // waiting one left out with its node.
+    assert_eq!(
+        refusal(
+            &mut runtime,
+            vec![
+                gated("deploy", "research", "Deploy"),
+                gated("release", "deploy", "Release")
+            ]
+        ),
+        operator_only("deploy")
+    );
+    assert_eq!(
+        refusal(&mut runtime, vec![gated("deploy", "deploy", "Deploy")]),
+        operator_only("release")
+    );
+    assert_eq!(asked(&runtime).as_deref(), Some("deploy"));
+    command(
+        &mut runtime,
+        "sender",
+        plan(vec![
+            gated("deploy", "deploy", "Deploy the site"),
+            gated("release", "deploy", "Release"),
+        ]),
+    )
+    .unwrap();
+    assert_eq!(node_view(&runtime, "deploy").title, "Deploy the site");
+    assert_eq!(asked(&runtime).as_deref(), Some("deploy"));
+
+    // Passed on the card: a preset change is refused as well.
+    let key = runtime
+        .missions
+        .book
+        .get("mission-1")
+        .unwrap()
+        .question
+        .as_ref()
+        .unwrap()
+        .key;
+    assert!(runtime.mission_answer_event("mission-1", key, Some(1), None, false));
+    assert_eq!(
+        node_view(&runtime, "deploy").gate.unwrap().state,
+        GateState::Passed
+    );
+    assert_eq!(
+        refusal(
+            &mut runtime,
+            vec![
+                gated("deploy", "research", "Deploy the site"),
+                gated("release", "deploy", "Release")
+            ]
+        ),
+        operator_only("deploy")
+    );
+
+    // Dropped, the waiting gate's node gives its work up and the gate stays
+    // unanswered.
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "release", "patch": {"status": "dropped"}}),
+    )
+    .unwrap();
+    let mission = runtime.missions.book.get("mission-1").unwrap();
+    let release = mission.node("release").unwrap();
+    assert_eq!(release.status, NodeStatus::Dropped);
+    assert_eq!(
+        release
+            .criteria
+            .iter()
+            .find(|line| line.kind == CriterionKind::Human)
+            .map(|line| line.state),
+        Some(CriterionState::Open)
+    );
+    assert!(
+        mission
+            .question
+            .as_ref()
+            .is_none_or(|question| question.node.as_deref() != Some("release"))
+    );
+}
+
 /// PRD mission-human-gate D-21, mission-node-simple D-15 (review F2): the
 /// operator's `끝으로` on a raise goes past the node's open lines and passes
 /// its gate through the gate's one entry, as their answer from the card

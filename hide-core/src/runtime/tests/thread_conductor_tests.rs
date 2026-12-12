@@ -331,6 +331,48 @@ fn a_threads_gate_and_clear_are_never_the_operators_answer() {
     assert_eq!(gate(&runtime), Some((CriterionState::Open, None)));
 }
 
+/// PRD mission-map-git-criteria B12, beside D-09: a pane Conductor's clear
+/// says the operator answered in its pane, so the map says answered and the
+/// decision a skip of the node's failed CI rests on is kept, as it was; only a
+/// thread's clear withdraws.
+#[test]
+fn a_pane_conductors_clear_keeps_the_decision_a_skip_rests_on() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    running_criteria_mission(&mut runtime);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "decide", "line": "Skip the failing verify job?", "node": "fix"}),
+    )
+    .unwrap();
+    let key = runtime
+        .missions
+        .book
+        .get("mission-1")
+        .unwrap()
+        .question
+        .as_ref()
+        .unwrap()
+        .key;
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "decide", "line": null}),
+    )
+    .unwrap();
+    let mission = runtime.missions.book.get("mission-1").unwrap();
+    assert_eq!(
+        mission
+            .decided
+            .iter()
+            .map(|decided| (decided.key, decided.node.as_str()))
+            .collect::<Vec<_>>(),
+        [(key, "fix")]
+    );
+    assert_eq!(kinds(&runtime).last().map(String::as_str), Some("answered"));
+}
+
 /// D-11, B24: a session a thread started under itself neither makes nor
 /// takes a mission, and the answer names the thread that conducts; a
 /// session no thread started makes one as before.

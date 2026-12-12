@@ -4682,7 +4682,7 @@ pub fn next_action(code: &str) -> &'static str {
             "A done node's gate cannot change, since the operator can no longer look before it finishes: put the check on a node not yet done"
         }
         "mission_gate_operator_only" => {
-            "A gate is the operator's: it passes or reopens only on their answer on the decision card, the map or the phone, which a Conductor in a pane may relay from its pane with hide mission gate <node> --pass|--fix --said \"<their words>\" and a Hide Bot thread does not relay; a plan keeps a gate that asks or that passed where it stands (a gate that asks may be reworded), so plan the other changes without it and ask the operator about the gate"
+            "A gate is the operator's: it passes or reopens only on their answer on the decision card, the map or the phone, which a Conductor in a pane may relay from its pane with hide mission gate <node> --pass|--fix --said \"<their words>\" and a Hide Bot thread does not relay; a plan keeps a gate that asks or that passed where it stands, with its node, kind and preset (a gate that asks may be reworded), so plan the other changes without it; to give up the node's work, drop it with hide mission node <key> --status dropped, which leaves its gate unanswered"
         }
         "mission_gate_words_missing" => {
             "Quote the operator's own words with --said \"<what they said>\"; a gate never passes or reopens without them"
