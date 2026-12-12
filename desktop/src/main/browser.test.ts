@@ -333,10 +333,10 @@ function candidate() {
     const history = { back: false, forward: false };
     const navigation = { canGoBack: () => history.back, canGoForward: () => history.forward, goBack: vi.fn(), goForward: vi.fn() };
     const contents = Object.assign(new EventEmitter(), { isFocused: () => focused, isDestroyed: () => false, setWindowOpenHandler: vi.fn(), focus: pageFocus, reload: vi.fn(), navigationHistory: navigation });
-    const value = { key: id, source: Reflect.get(subject, "local"), workspace: "fixture", id, visible: true, view: { webContents: contents, setVisible: vi.fn() }, state: {}, report: null, route: null, applied: 1, partition: "fixture", shownAt: 0, settled: new Set(), ...(grant ? { grant } : {}) };
+    const value = { key: viewKey("fixture", id), source: Reflect.get(subject, "local"), workspace: "fixture", id, visible: true, view: { webContents: contents, setVisible: vi.fn() }, state: {}, report: null, route: null, applied: 1, partition: "fixture", shownAt: 0, settled: new Set(), ...(grant ? { grant } : {}) };
     const watch = Reflect.get(subject, "watch") as (page: unknown) => void;
     watch.call(subject, value);
-    (Reflect.get(subject, "pages") as Map<string, unknown>).set(id, value);
+    (Reflect.get(subject, "pages") as Map<string, unknown>).set(value.key, value);
     return {
       pageFocus,
       takeFocus: () => contents.emit("focus"),
@@ -353,6 +353,8 @@ function candidate() {
       history,
       navigation,
       reload: contents.reload,
+      /** The shell's toolbar command for this page, as the shell's bridge sends it. */
+      command: (name: string) => Reflect.get(subject, "command").call(subject, value.source, { workspace: "fixture", id }, name),
       /** A new document starts loading in the page, as a meta refresh or an agent's navigate does. */
       navigate: () => contents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false }),
       press: () => contents.emit("input-event", {}, { type: "mouseDown" }),
@@ -388,11 +390,19 @@ describe("page keys (docs/browser-displays/page-behavior.md, Page keys)", () => 
     expect(shown.key(code, { ...mods, shift: true })).not.toHaveBeenCalled();
     expect(shown.reload).toHaveBeenCalledOnce();
   });
-  it("hands the keyboard to the shell that placed the page and names the page whose address field takes it", () => {
+  it("names the page to the shell that placed it, and moves the keyboard only when its address field asks while the page holds it", () => {
     const { page, shellFocus, forwarded } = candidate();
-    expect(page("shown").key(...PAGE_KEYS.address)).toHaveBeenCalledOnce();
-    expect(shellFocus).toHaveBeenCalledOnce();
+    const shown = page("shown");
+    expect(shown.key(...PAGE_KEYS.address)).toHaveBeenCalledOnce();
     expect(forwarded()).toEqual([{ kind: "address", workspace: "fixture", id: "shown" }]);
+    // A shell with no field for the page, or one older than the event, never asks: the page keeps the keyboard.
+    expect(shellFocus).not.toHaveBeenCalled();
+    shown.command("address");
+    expect(shellFocus).toHaveBeenCalledOnce();
+    // An answer that comes after the operator left the page takes nothing.
+    shown.focus(false);
+    shown.command("address");
+    expect(shellFocus).toHaveBeenCalledOnce();
   });
   it("leaves the address key to an outside file's page, which has no address field, and reloads it", () => {
     const { page, shellFocus, forwarded } = candidate();

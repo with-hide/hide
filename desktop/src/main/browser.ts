@@ -609,6 +609,10 @@ export class BrowserViews {
       // A remote screen's page takes the keyboard only from inside that screen.
       const inside = !source.remote || source.remote.focused() || this.focused()?.source === source;
       if (page.visible && this.window?.isFocused() && inside) this.focusPage(page);
+    } else if (command === "address") {
+      // The shell's address field took the page's ⌘L: the keyboard moves only
+      // from the page that still holds it, so a late answer takes nothing.
+      if (page.view.webContents.isFocused()) this.holder(source)?.focus();
     } else if (command === "back" && contents.navigationHistory.canGoBack()) contents.navigationHistory.goBack();
     else if (command === "forward" && contents.navigationHistory.canGoForward()) contents.navigationHistory.goForward();
     else if (command === "stop") contents.stop();
@@ -2069,29 +2073,25 @@ export class BrowserViews {
     }
   }
 
-  /** One held origin and one ordered delivery route, independent of overlay coverage. */
   /**
    * A page key pressed in `page` (`pressedPageKey`: ⌘R, ⌘L, ⌘[ and ⌘] on macOS) does
    * what the page's toolbar does, before the page or the menu sees it; ⌘L
-   * hands the keyboard to the shell that placed the page, whose address
-   * field takes it, and an outside file's page, which has no address field,
-   * keeps it. A chord the operator bound to a command stays the command's.
-   * Answered only here, in the page, so a terminal keeps Ctrl+R and Ctrl+L
-   * on Windows and Linux.
+   * goes to the shell that placed the page, whose address field takes it
+   * and asks for the keyboard with the `address` command, and an outside
+   * file's page, which has no address field, keeps it. A chord the operator
+   * bound to a command stays the command's. Answered only here, in the page,
+   * so a terminal keeps Ctrl+R and Ctrl+L on Windows and Linux.
    */
   private answerPageKey(event: { preventDefault(): void }, input: Input, page: Page): boolean {
     const key = pressedPageKey(input, this.system);
     if (!key || (key === "address" && page.grant) || matchHost({ code: input.code, metaKey: input.meta, altKey: input.alt, shiftKey: input.shift, ctrlKey: input.control }, this.registry, "electron")) return false;
     event.preventDefault();
-    if (key !== "address") {
-      this.act(page, key);
-      return true;
-    }
-    this.holder(page.source)?.focus();
-    this.emit(page.source, { kind: "address", workspace: page.workspace, id: page.id });
+    if (key === "address") this.emit(page.source, { kind: "address", workspace: page.workspace, id: page.id });
+    else this.act(page, key);
     return true;
   }
 
+  /** One held origin and one ordered delivery route, independent of overlay coverage. */
   private routeCycleInput(event: { preventDefault(): void }, input: Input, page?: Page): boolean {
     const held = this.cycleInput;
     if (!held && !page) return false;

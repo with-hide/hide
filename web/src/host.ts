@@ -91,8 +91,11 @@ export type BrowserSync = {
   external_shown?: string[];
 };
 
-/** `zoom_in`, `zoom_out` and `zoom_reset` step the page's zoom the way Chrome's ⌘= / ⌘- / ⌘0 do, without moving the keyboard. */
-export type BrowserCommand = "back" | "forward" | "reload" | "stop" | "focus" | "zoom_in" | "zoom_out" | "zoom_reset";
+/**
+ * `zoom_in`, `zoom_out` and `zoom_reset` step the page's zoom the way Chrome's ⌘= / ⌘- / ⌘0 do, without moving the keyboard.
+ * `address` moves the keyboard from the page, while it still holds it, to this shell, whose address field took the page's ⌘L.
+ */
+export type BrowserCommand = "back" | "forward" | "reload" | "stop" | "focus" | "address" | "zoom_in" | "zoom_out" | "zoom_reset";
 
 /** What the page itself says, which only the host can read. */
 export type BrowserPageState = {
@@ -125,7 +128,7 @@ export type BrowserHostEvent =
   | { kind: "open-file"; workspace: string; id: string; root: string; path: string }
   /** The operator clicked or tabbed into the page. */
   | { kind: "focus"; workspace: string; id: string }
-  /** The operator pressed the page's address key (⌘L) in it: the host gave this shell the keyboard, and the page's address field takes it. */
+  /** The operator pressed the page's address key (⌘L) in it: the page's address field takes it and asks for the keyboard with `address`; a shell with no such field leaves the page the keyboard. */
   | { kind: "address"; workspace: string; id: string }
   | { kind: "cycle-input"; cycleId: number; workspace: string; id: string; type: "keyDown" | "keyUp"; key: string; code: string; control: boolean; alt: boolean; meta: boolean; shift: boolean }
   | { kind: "cycle-cancel"; cycleId: number; workspace: string; id: string };

@@ -98,7 +98,7 @@ The keyboard area has a strong tab accent and a content boundary outside the nat
 While a page holds the keyboard, the keys every browser answers in its page do the same there: ⌘R reloads it, ⌘[ and ⌘] go back and forward, and ⌘L takes its address field with the address selected.
 On Windows and Linux they are Chrome's keys there: Ctrl+R or F5, Alt+← and Alt+→, and Ctrl+L or Alt+D (`pressedPageKey` in `desktop/src/main/pageKeys.ts`).
 The host answers them in the page's `before-input-event`, before the page or the app menu sees the key, by what the toolbar's button does (`BrowserViews.act`), so a failed or routed page's reload asks its core again as the button's does.
-⌘L hands the keyboard to the shell that placed the page, this window's or another computer's screen, and names the page in an `address` event, whose address field then takes it as a press would.
+⌘L names the page in an `address` event to the shell that placed it, this window's or another computer's screen, whose address field takes it as a press would and then asks for the keyboard with the `address` command; the host moves the keyboard only from the page that still holds it, and a shell with no field for the page, or one older than the event, leaves the page the keyboard.
 Only a first press counts, and only with exactly those modifiers, so a held key reloads once and ⇧⌘R stays the PR list's.
 A chord the operator bound to a command stays that command's, and a key pressed while the shell holds the keyboard is the shell's, so a terminal keeps Ctrl+R and Ctrl+L on Windows and Linux.
 An outside HTML file's page, which has no address field, keeps ⌘L; a popup has none of them, and in a plain browser tab Chrome answers its own keys.

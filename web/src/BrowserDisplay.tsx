@@ -335,17 +335,17 @@ function DeviceButton({ device, drawn, onChoose }: { device: BrowserDevice; draw
 }
 
 /**
+ * Each drawn page's address field, by the page's host key, which ⌘L pressed in
+ * the page focuses before it asks the host for the keyboard
+ * (docs/browser-displays/page-behavior.md, Page keys).
+ */
+const addressFields = new Map<string, () => void>();
+
+/**
  * The page's address, shown without a web scheme until it is edited so a
  * narrow area still shows the host; focusing it shows the whole address
  * selected. Return loads what was typed, Escape puts the page's address back.
  */
-/**
- * Each drawn page's address field, by the page's host key, which ⌘L pressed in
- * the page focuses: the host has handed this shell the keyboard and says which
- * page's field takes it (docs/browser-displays/page-behavior.md, Page keys).
- */
-const addressFields = new Map<string, () => void>();
-
 function AddressField({ address, onSubmit, autoFocus = false, trailing = null, pageKey }: { address: string; onSubmit: (url: string) => void; autoFocus?: boolean; trailing?: ReactNode; pageKey?: string }) {
   const { t } = useInterfaceTranslation();
   const [draft, setDraft] = useState<string | null>(null);
@@ -516,7 +516,12 @@ export function BrowserHost({ actions }: { actions: Actions }) {
         const workspace = parseWorkspaceKey(event.workspace);
         if (workspace) latest.current.openPageFile(workspace, event.id, event.root, event.path);
       } else if (event.kind === "address") {
-        addressFields.get(hostKey(event.workspace, event.id))?.();
+        // With no field drawn for the page, the page keeps the keyboard.
+        const take = addressFields.get(hostKey(event.workspace, event.id));
+        if (take) {
+          take();
+          bridge.command(event.workspace, event.id, "address");
+        }
       } else if (event.kind === "focus") {
         const rest = useShellStore.getState().rest;
         const ui = useUiStore.getState();
