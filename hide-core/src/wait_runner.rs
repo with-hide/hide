@@ -176,6 +176,10 @@ mod tests {
     /// Each run's answer comes back with its owner and token: the node's
     /// end as the wait reads it, and a node that cannot be asked as not run.
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a bounded poll for the workers' answers"
+    )]
     fn each_run_answers_its_end_or_not_run() {
         let mut workers = RunWorkers::new(Arc::new(Node));
         workers.start(vec![

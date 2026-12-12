@@ -389,7 +389,6 @@ fn a_restart_runs_every_wait_again_at_once_and_drops_what_it_forgot() {
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     ready(&mut runtime);
-    let start = crate::runtime::unix_milliseconds();
     wait(
         &mut runtime,
         "recipient",
