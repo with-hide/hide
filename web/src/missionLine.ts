@@ -17,7 +17,7 @@
 import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
 import { PR_LOOK } from "./prMark";
-import type { ChangeRequestRef, MemoryAsk, MemoryUnread, MissionDelivery, MissionExternal, MissionMergeStep, MissionNode, MissionNodeBrief, MissionNodePreset, MissionOutside, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrState } from "./snapshot";
+import type { ChangeRequestRef, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionDelivery, MissionExternal, MissionMergeStep, MissionNode, MissionNodeBrief, MissionNodePreset, MissionOutside, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrState } from "./snapshot";
 import type { NodeLook } from "./missions";
 import { pullHost, pullLabel } from "./codeHost";
 
@@ -53,6 +53,8 @@ export type LineNode = Pick<MissionNodeBrief, "kind" | "preset" | "status" | "pr
   unread?: boolean;
   /** Which value a memory wait's machine cannot give, beside `unread`; absent otherwise. */
   wait_unread?: MemoryUnread | null;
+  /** A wait on a command's last run, while it has one; absent otherwise. */
+  wait_last_run?: RunSeen | null;
   /** Whom a raised reason waits on and the pull request it is about, with its reference; absent where the frame carries none. */
   attention?: { to: "operator" | "conductor"; pr?: number | null; reference?: ChangeRequestRef | null } | null;
 };
@@ -152,7 +154,9 @@ export type WaitAim =
   | { kind: "branch"; branch: string; to: string | null }
   | { kind: "mission"; mission: string }
   | { kind: "node"; mission: string; node: string }
-  | { kind: "memory"; ask: MemoryAsk };
+  | { kind: "memory"; ask: MemoryAsk }
+  /** A command line, whole, with its last run and how long ago it ended (mission-151). */
+  | { kind: "run"; ask: RunAsk; last: { seen: RunSeen; agoMs: number } | null };
 
 /** Where a waiting node's wait stands, its head's icon and its border: waiting (dotted), read again after a read that failed (`확인 못 함`), met (solid) or failed. */
 export type WaitState = "waiting" | "unread" | "met" | "failed";
@@ -188,8 +192,10 @@ const HOUR_MS = 60 * 60 * 1000;
  */
 export function waitCard(node: LineNode, look: NodeLook, now: number): WaitCard | null {
   if (node.kind !== "wait" || look === "dropped" || look === "cancelled") return null;
-  const aim = waitAim(node);
-  if (!aim) return null;
+  const found = waitAim(node);
+  if (!found) return null;
+  const seen = node.wait_last_run ?? null;
+  const aim: WaitAim = found.kind === "run" && seen ? { ...found, last: { seen, agoMs: Math.max(0, now - seen.at_unix_ms) } } : found;
   const outcome = node.wait_outcome ?? null;
   const state: WaitState = outcome ? "failed" : node.status === "done" ? "met" : node.unread ? "unread" : "waiting";
   const open = state === "waiting" || state === "unread";
@@ -217,6 +223,7 @@ function waitAim(node: LineNode): WaitAim | null {
   if ("branch" in target) return { kind: "branch", branch: target.branch, to: node.outside?.base ?? null };
   if ("mission" in target) return { kind: "mission", mission: target.mission };
   if ("memory" in target) return { kind: "memory", ask: target.memory };
+  if ("run" in target) return { kind: "run", ask: target.run, last: null };
   if ("node" in target) return { kind: "node", mission: target.node.mission, node: target.node.node };
   return null;
 }
@@ -236,7 +243,42 @@ export function waitConditionWords(aim: WaitAim, t: TFunction<"translation">): s
       return t("mission.wait.if.node", { mission: aim.mission, node: aim.node });
     case "memory":
       return aim.ask === true ? t("mission.wait.if.memory") : t("mission.wait.if.memorySize", { size: aim.ask });
+    case "run":
+      return `${t("mission.wait.if.run")} · ${t("mission.wait.run.every", { span: runSpanWords(aim.ask.every_secs, t) })}`;
   }
+}
+
+/** A run's span in its largest whole unit, as the operator wrote it: `30초`, `1분`, `1시간`. */
+export function runSpanWords(secs: number, t: TFunction<"translation">): string {
+  if (secs > 0 && secs % 3600 === 0) return t("mission.wait.span.h", { count: secs / 3600 });
+  if (secs > 0 && secs % 60 === 0) return t("mission.wait.span.m", { count: secs / 60 });
+  return t("mission.wait.span.s", { count: secs });
+}
+
+/** How a run ended in words: `종료 코드 1`, `시간 초과(5분)`, `실행 못 함`. */
+export function runResultWords(seen: RunSeen, ask: RunAsk, t: TFunction<"translation">): string {
+  switch (seen.ended) {
+    case "exited":
+      return seen.code == null ? t("mission.wait.run.signal") : t("mission.wait.run.exit", { code: String(seen.code) });
+    case "timed_out":
+      return t("mission.wait.run.timedOut", { timeout: runSpanWords(ask.timeout_secs, t) });
+    case "not_run":
+      return t("mission.wait.run.notRun");
+  }
+}
+
+/** How long ago a run ended: `방금`, `2분 전`, `3시간 전`, `2일 전`. */
+function runAgoWords(ms: number, t: TFunction<"translation">): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return t("mission.wait.run.ago.now");
+  if (minutes < 60) return t("mission.wait.run.ago.minutes", { count: minutes });
+  if (minutes < 24 * 60) return t("mission.wait.run.ago.hours", { count: Math.floor(minutes / 60) });
+  return t("mission.wait.run.ago.days", { count: Math.floor(minutes / (24 * 60)) });
+}
+
+/** A run wait's last run in words, `마지막 실행 2분 전 · 종료 코드 1`, or `아직 실행 전` before its first. */
+export function lastRunWords(ask: RunAsk, last: { seen: RunSeen; agoMs: number } | null, t: TFunction<"translation">): string {
+  return last ? t("mission.wait.run.last", { ago: runAgoWords(last.agoMs, t), result: runResultWords(last.seen, ask, t) }) : t("mission.wait.run.notYet");
 }
 
 /** What a read could not say, in words: the value a memory wait's machine cannot give, or `확인 못 함 · 다시 읽는 중`. */
@@ -270,14 +312,16 @@ export function waitFootWords(card: WaitCard, t: TFunction<"translation">): stri
       return [
         card.progress ? t("mission.wait.progress", { done: String(card.progress.done), total: String(card.progress.total) }) : null,
         card.state === "unread" ? waitUnreadWords(card.unreadValue, t) : null,
+        card.aim.kind === "run" ? lastRunWords(card.aim.ask, card.aim.last, t) : null,
         card.left != null ? t("mission.wait.left", { hours: String(card.left) }) : null,
       ].filter((word): word is string => word != null);
   }
 }
 
-/** The whole card in words: the condition, then its foot. */
+/** The whole card in words: the condition, a run's command whole, then its foot. */
 export function waitCardWords(card: WaitCard, t: TFunction<"translation">): string {
-  return [waitConditionWords(card.aim, t), ...waitFootWords(card, t)].join(" · ");
+  const command = card.aim.kind === "run" ? [card.aim.ask.command] : [];
+  return [waitConditionWords(card.aim, t), ...command, ...waitFootWords(card, t)].join(" · ");
 }
 
 /** A branch the result lands in, bold when it is not the destination; bold needs a destination to differ from, so with none read it is drawn plainly. */

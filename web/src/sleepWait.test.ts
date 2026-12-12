@@ -25,5 +25,10 @@ it("names a wait on free memory, and says when its machine's memory cannot be re
   expect(sleepWaitWords({ target: { memory: "1.5GB" }, until_unix_ms: now + 3 * 24 * hour, unread: "available" }, now, initializeInterfaceI18n("en").t)).toBe("waiting for free memory · 1.5GB available · can't read available memory");
   expect(sleepWaitWords({ target: { memory: "4GB" }, until_unix_ms: now + 3 * 24 * hour }, now, initializeInterfaceI18n("ja").t)).toBe("メモリの余裕 · 4GB 以上待ち");
   // A target a later core adds draws no line rather than failing the row.
+  // A run wait names its command and how its last run ended (mission-151).
+  const run = { command: "test -f /tmp/done", every_secs: 60, timeout_secs: 300 };
+  expect(sleepWaitWords({ target: { run }, until_unix_ms: now + 3 * 24 * hour }, now, t())).toBe("명령 기다림 · test -f /tmp/done · 아직 실행 전");
+  expect(sleepWaitWords({ target: { run }, until_unix_ms: now + 2 * hour, last_run: { at_unix_ms: now - 2 * 60_000, ended: "exited", code: 1 } }, now, t())).toBe("명령 기다림 · test -f /tmp/done · 마지막 실행 2분 전 · 종료 코드 1 · 2시간 남음");
+  expect(sleepWaitWords({ target: { run }, until_unix_ms: now + 3 * 24 * hour, last_run: { at_unix_ms: now - 2 * 60_000, ended: "timed_out" } }, now, initializeInterfaceI18n("en").t)).toBe("waiting on a command · test -f /tmp/done · last run 2m ago · timed out (5m)");
   expect(sleepWaitWords({ target: { later: 1 } as unknown as SleepWait["target"], until_unix_ms: now + hour }, now, t())).toBeNull();
 });

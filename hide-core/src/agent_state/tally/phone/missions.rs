@@ -368,9 +368,10 @@ pub struct PhoneNode {
     /// D-15, B22): every target, the pull request and branch too; absent on
     /// any other step and from a core before it. An older bundle ignores it
     /// and draws the step from `external_pr`/`external_branch`, a step of
-    /// another target as a wait with no line. A wait on free memory is not
-    /// here but in `wait_memory`: the bundle before it reads any other shape
-    /// as a node target and would fail on it.
+    /// another target as a wait with no line. A wait on free memory or on a
+    /// command line is not here but in `wait_memory` or `wait_run`: the
+    /// bundle before them reads any other shape as a node target and would
+    /// fail on it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_target: Option<crate::waits::WaitTarget>,
     /// What a waiting step on free memory of the mission's machine asks
@@ -383,6 +384,15 @@ pub struct PhoneNode {
     /// with it); absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_unread: Option<crate::waits::MemoryValue>,
+    /// What a waiting step on a command line runs (`WaitTarget::Run`,
+    /// mission-151): the command whole, `every` and `timeout`; absent
+    /// otherwise and from a core before it. An older bundle ignores it and
+    /// draws the step as a wait with no line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_run: Option<crate::waits::RunAsk>,
+    /// Such a step's last run (`NodeView::wait_last_run`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_last_run: Option<crate::waits::RunSeen>,
     /// When its wait passes its deadline (`NodeView::wait_until_unix_ms`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_until_unix_ms: Option<u64>,
@@ -742,6 +752,8 @@ struct NodeIn {
     wait_target: Option<crate::waits::WaitTarget>,
     #[serde(default)]
     wait_unread: Option<crate::waits::MemoryValue>,
+    #[serde(default)]
+    wait_last_run: Option<crate::waits::RunSeen>,
     #[serde(default)]
     wait_until_unix_ms: Option<u64>,
     #[serde(default)]
@@ -1372,9 +1384,17 @@ fn phone_mission(
                     _ => None,
                 },
                 wait_unread: source.wait_unread,
-                wait_target: source
-                    .wait_target
-                    .filter(|target| !matches!(target, crate::waits::WaitTarget::Memory(_))),
+                wait_run: match &source.wait_target {
+                    Some(crate::waits::WaitTarget::Run(ask)) => Some(ask.clone()),
+                    _ => None,
+                },
+                wait_last_run: source.wait_last_run,
+                wait_target: source.wait_target.filter(|target| {
+                    !matches!(
+                        target,
+                        crate::waits::WaitTarget::Memory(_) | crate::waits::WaitTarget::Run(_)
+                    )
+                }),
                 wait_until_unix_ms: source.wait_until_unix_ms,
                 wait_progress: source
                     .wait_progress
@@ -1713,6 +1733,31 @@ mod tests {
         let pr = &sent["items"][0]["nodes"][1];
         assert_eq!(pr["wait_target"], json!({"pr": 13}));
         assert!(pr.get("wait_memory").is_none(), "{pr}");
+    }
+
+    /// A wait on a command line travels as `wait_run`, its command whole,
+    /// with its last run, beside no `wait_target`, which a bundle before it
+    /// would fail on.
+    #[test]
+    fn a_wait_on_a_command_reaches_the_phone_as_its_own_field() {
+        let run = json!({"command": "test -f done", "every_secs": 60, "timeout_secs": 300});
+        let rest = rest(
+            vec![mission(
+                "m1",
+                10,
+                "running",
+                vec![node(
+                    "run",
+                    json!({"kind": "wait", "wait_target": {"run": run}, "wait_last_run": {"at_unix_ms": 5, "ended": "exited", "code": 1}}),
+                )],
+            )],
+            json!({}),
+        );
+        let sent = serde_json::to_value(projected(&rest)).unwrap();
+        let step = &sent["items"][0]["nodes"][0];
+        assert_eq!(step["wait_run"], run, "{step}");
+        assert_eq!(step["wait_last_run"], json!({"at_unix_ms": 5, "ended": "exited", "code": 1}));
+        assert!(step.get("wait_target").is_none(), "{step}");
     }
 
     #[test]

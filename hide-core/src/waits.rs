@@ -13,8 +13,10 @@
 use serde::{Deserialize, Serialize};
 
 mod memory;
+pub mod run;
 
 pub use memory::{GB_BYTES, GB_FORM, Gb, MemoryAsk, MemoryValue};
+pub use run::{RUN_FORM, RunAsk, RunResult, RunSeen};
 
 use crate::missions::{MissionBook, MissionStatus, NodeStatus};
 use crate::model::{CiEnd, PullRequestBadge, PullRequestSnapshot};
@@ -51,6 +53,10 @@ pub enum WaitTarget {
     /// "4GB"}`), judged by the machine's last fresh reading
     /// (`PressureReading::judge`).
     Memory(MemoryAsk),
+    /// A command line run on the waiter's machine, in its folder, every so
+    /// often, until a run exits with code 0 (`{"run": "<command>"}`,
+    /// mission-151).
+    Run(RunAsk),
 }
 
 impl WaitTarget {
@@ -85,6 +91,7 @@ impl WaitTarget {
             Self::Mission(id) => id.clone(),
             Self::Node { mission, node } => format!("{mission} node {node}"),
             Self::Memory(ask) => ask.words(),
+            Self::Run(ask) => ask.words(),
         }
     }
 }
@@ -108,6 +115,15 @@ pub struct WaitInput {
     /// Free memory on the machine: `true`, or a size available, `"4GB"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<MemoryAsk>,
+    /// A command line, run until it exits with code 0, with how often
+    /// (`every`) and how long each run may take (`timeout`), both only
+    /// beside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<String>,
     #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
     pub for_span: Option<String>,
 }
@@ -119,6 +135,10 @@ pub enum InputRefusal {
     Target,
     /// The deadline is not `30m`, `2h` or `3d` between an hour and 30 days.
     Deadline,
+    /// A command that is not one line of at most 4 KiB, an `every` or a
+    /// `timeout` out of its bounds, or either without a command
+    /// (`RUN_FORM`).
+    Run,
 }
 
 impl WaitInput {
@@ -129,6 +149,7 @@ impl WaitInput {
             self.branch.is_some(),
             self.mission.is_some(),
             self.memory.is_some(),
+            self.run.is_some(),
         ]
         .iter()
         .filter(|named| **named)
@@ -138,6 +159,14 @@ impl WaitInput {
             || (self.node.is_some() && self.mission.is_none())
         {
             return Err(InputRefusal::Target);
+        }
+        if (self.every.is_some() || self.timeout.is_some()) && self.run.is_none() {
+            return Err(InputRefusal::Run);
+        }
+        if let Some(command) = &self.run {
+            return RunAsk::read(command, self.every.as_deref(), self.timeout.as_deref())
+                .map(WaitTarget::Run)
+                .ok_or(InputRefusal::Run);
         }
         if let Some(ask) = self.memory {
             return Ok(WaitTarget::Memory(ask));
@@ -202,7 +231,7 @@ pub fn deadline(now_unix_ms: u64, minutes: u32) -> u64 {
 }
 
 /// How a wait ended (D-03, D-04, D-05, D-07). The met ones are `merged`,
-/// `ci_passed`, `mission_done`, `node_done` and `memory_free`; every other is a failure,
+/// `ci_passed`, `mission_done`, `node_done`, `memory_free` and `run_succeeded`; every other is a failure,
 /// which a mission node raises to its Conductor and an agent is woken with.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
@@ -221,6 +250,8 @@ pub enum WaitOutcome {
     NodeDropped,
     /// Its machine's memory read free while it was the oldest waiter there.
     MemoryFree,
+    /// A run of its command exited with code 0.
+    RunSucceeded,
     Expired,
 }
 
@@ -232,7 +263,12 @@ impl WaitOutcome {
     pub fn met(&self) -> bool {
         matches!(
             self,
-            Self::Merged | Self::CiPassed | Self::MissionDone | Self::NodeDone | Self::MemoryFree
+            Self::Merged
+                | Self::CiPassed
+                | Self::MissionDone
+                | Self::NodeDone
+                | Self::MemoryFree
+                | Self::RunSucceeded
         )
     }
 
@@ -249,6 +285,7 @@ impl WaitOutcome {
             Self::NodeDone => "node_done",
             Self::NodeDropped => "node_dropped",
             Self::MemoryFree => "memory_free",
+            Self::RunSucceeded => "run_succeeded",
             Self::Expired => "expired",
         }
     }
@@ -267,7 +304,8 @@ impl WaitOutcome {
             | Self::CiPassed
             | Self::MissionDone
             | Self::NodeDone
-            | Self::MemoryFree => return None,
+            | Self::MemoryFree
+            | Self::RunSucceeded => return None,
         })
     }
 
@@ -291,6 +329,7 @@ impl WaitOutcome {
                 }) => format!("memory is free on this machine, {size} available"),
                 _ => "memory is free on this machine".to_owned(),
             },
+            Self::RunSucceeded => format!("{what} exited 0"),
             Self::Expired => format!("the wait for {what} passed its deadline"),
         }
     }
@@ -377,9 +416,11 @@ pub(crate) fn judge_book(book: &MissionBook, target: &WaitTarget) -> Option<Wait
                 },
             }
         }
-        WaitTarget::Pr(_) | WaitTarget::Ci(_) | WaitTarget::Branch(_) | WaitTarget::Memory(_) => {
-            None
-        }
+        WaitTarget::Pr(_)
+        | WaitTarget::Ci(_)
+        | WaitTarget::Branch(_)
+        | WaitTarget::Memory(_)
+        | WaitTarget::Run(_) => None,
     }
 }
 
@@ -459,6 +500,10 @@ pub struct AgentWait {
     /// node target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    /// The folder a run target runs in on `device`: the checkout of the pane
+    /// the agent asked from. None for any other target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     pub target: WaitTarget,
     pub created_at_unix_ms: u64,
     pub until_unix_ms: u64,
@@ -501,6 +546,9 @@ pub struct WaitLine {
     /// which; the reason is in the diagnostic log.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unread: Option<MemoryValue>,
+    /// A run target's last run, while it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_run: Option<RunSeen>,
 }
 
 /// Every agent's wait, open and ended-unseen.
@@ -676,6 +724,30 @@ mod tests {
             );
         }
         assert!(serde_json::from_value::<WaitInput>(json!({"issue": 3})).is_err());
+        let run = input(json!({"run": "test -f x", "every": "30s", "timeout": "1m", "for": "2h"}));
+        assert_eq!(
+            run.target(),
+            Ok(WaitTarget::Run(RunAsk {
+                command: "test -f x".into(),
+                every_secs: 30,
+                timeout_secs: 60,
+            }))
+        );
+        assert_eq!(run.minutes(), Ok(120));
+        for refused in [
+            json!({"run": ""}),
+            json!({"run": "a\nb"}),
+            json!({"run": "x", "every": "5s"}),
+            json!({"run": "x", "timeout": "2h"}),
+            json!({"pr": 1, "every": "1m"}),
+            json!({"memory": true, "timeout": "1m"}),
+        ] {
+            assert_eq!(input(refused.clone()).target(), Err(InputRefusal::Run), "{refused}");
+        }
+        assert_eq!(
+            input(json!({"run": "x", "pr": 1})).target(),
+            Err(InputRefusal::Target)
+        );
         assert_eq!(input(json!({"pr": 1})).minutes(), Ok(DEFAULT_WAIT_MINUTES));
         assert_eq!(input(json!({"pr": 1, "for": "3d"})).minutes(), Ok(3 * 1440));
         assert_eq!(input(json!({"pr": 1, "for": "60m"})).minutes(), Ok(60));
@@ -710,6 +782,18 @@ mod tests {
         let read: WaitTarget = serde_json::from_str(memory).unwrap();
         assert_eq!(serde_json::to_string(&read).unwrap(), memory);
         assert!(serde_json::from_str::<WaitTarget>(r#"{"memory":false}"#).is_err());
+        let run = WaitTarget::Run(RunAsk::read("make test", None, None).unwrap());
+        let text = serde_json::to_string(&run).unwrap();
+        assert_eq!(
+            text,
+            r#"{"run":{"command":"make test","every_secs":60,"timeout_secs":300}}"#
+        );
+        assert_eq!(serde_json::from_str::<WaitTarget>(&text).unwrap(), run);
+        assert_eq!(
+            WaitOutcome::RunSucceeded.sentence(&run),
+            "command `make test` exited 0"
+        );
+        assert!(WaitOutcome::RunSucceeded.met() && WaitOutcome::RunSucceeded.attention().is_none());
     }
 
     #[test]
@@ -730,6 +814,7 @@ mod tests {
                 actor: actor.clone(),
                 device: "here".into(),
                 project: None,
+                folder: None,
                 target: WaitTarget::Mission("mission-1".into()),
                 created_at_unix_ms: 0,
                 until_unix_ms: 1,

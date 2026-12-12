@@ -627,6 +627,18 @@ fn check_node_kind(node: &NodeInput) -> Result<(), String> {
         ));
     }
     let wait = node.kind() == NodeKind::Wait;
+    // A run wait that is not one line, or spans out of bounds, is refused
+    // with the form it takes (mission-151).
+    if node
+        .wait
+        .as_ref()
+        .is_some_and(|wait| wait.target() == Err(crate::waits::InputRefusal::Run))
+    {
+        return Err(crate::coordination::refusal(
+            "mission_wait_run_invalid",
+            &node.key,
+        ));
+    }
     let named = node.wait.as_ref().is_some_and(|wait| wait.target().is_ok());
     let bare = node.worker.is_none()
         && node.delivery.is_none()

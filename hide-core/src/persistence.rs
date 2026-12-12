@@ -1977,6 +1977,7 @@ mod tests {
                 },
                 device: "here".into(),
                 project: None,
+                folder: None,
                 target,
                 created_at_unix_ms: 1,
                 until_unix_ms: 2,

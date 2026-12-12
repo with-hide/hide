@@ -121,6 +121,16 @@ fn run_coordinator(
             ))
         }
     };
+    // A wait's command runs on its machine (mission-151), asked of that
+    // machine's node on workers, as its memory pressure is.
+    let mut run_workers = match &context.target {
+        SessionSyncTarget::Local { .. } => context
+            .node()
+            .map(|node| crate::wait_runner::RunWorkers::new(Arc::clone(node))),
+        SessionSyncTarget::Remote { target_id, .. } => Some(crate::wait_runner::RunWorkers::new(
+            crate::runtime::InboundLink::for_device(target_id, context.runtime.clone()),
+        )),
+    };
     // A listening port is its machine's: the local coordinator looks at this
     // machine's, and a node that dials this core is asked for its own.
     let mut ports_reader = context
@@ -273,9 +283,15 @@ fn run_coordinator(
                 .map(|duration| duration.as_millis().min(u64::MAX as u128) as u64)
                 .unwrap_or(0);
             if let Some(runtime) = context.runtime.upgrade() {
+                let mut runs = Vec::new();
                 let changed = match runtime.lock() {
                     Ok(mut guard) => {
                         let changed = guard.tick_async_operations(now_unix_ms);
+                        // The runs due on this machine start on its workers
+                        // once the lock is let go (mission-151).
+                        if run_workers.is_some() {
+                            runs = guard.take_wait_runs(context.read_target(), now_unix_ms);
+                        }
                         // Each machine decides its own agents' sleep: this
                         // core's, or a node's that dials it.
                         changed
@@ -302,6 +318,9 @@ fn run_coordinator(
                     Err(_) => false,
                 };
                 drop(runtime);
+                if let Some(workers) = run_workers.as_mut() {
+                    workers.start(runs);
+                }
                 if changed {
                     context.notifier.notify();
                 }
@@ -358,6 +377,12 @@ fn run_coordinator(
             && let Some(reader) = device_agents_reader.as_mut()
             && let Some(Some(diagnosis)) = reader.read_if_due()
             && !publish_device_agents(&context, diagnosis)
+        {
+            return;
+        }
+        // A wait's run answers with no window attached too.
+        if let Some(workers) = run_workers.as_mut()
+            && !publish_wait_runs(&context, workers.finished())
         {
             return;
         }
@@ -1771,6 +1796,38 @@ fn publish_ports(
     };
     drop(runtime);
     if changed {
+        context.notifier.notify();
+    }
+    true
+}
+
+/// Hands each finished run's answer in to be judged under the lock; false
+/// when the runtime is gone.
+fn publish_wait_runs(
+    context: &SessionSyncContext,
+    finished: Vec<(
+        crate::runtime::wait_runs::RunOwner,
+        u64,
+        crate::waits::RunResult,
+    )>,
+) -> bool {
+    if finished.is_empty() {
+        return true;
+    }
+    let Some(runtime) = context.runtime.upgrade() else {
+        return false;
+    };
+    let Ok(mut guard) = runtime.lock() else {
+        return false;
+    };
+    let now = crate::runtime::unix_milliseconds();
+    let mut moved = false;
+    for (owner, token, result) in finished {
+        moved |= guard.ingest_wait_run(&owner, token, result, now);
+    }
+    drop(guard);
+    drop(runtime);
+    if moved {
         context.notifier.notify();
     }
     true

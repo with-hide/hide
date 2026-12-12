@@ -3370,6 +3370,12 @@ impl MissionCommand {
                     && wait.mission.as_deref().is_none_or(valid_key)
                     && wait.node.as_deref().is_none_or(valid_key)
                     && wait.for_span.as_deref().is_none_or(|span| span.len() <= 16)
+                    && wait.every.as_deref().is_none_or(|span| span.len() <= 16)
+                    && wait.timeout.as_deref().is_none_or(|span| span.len() <= 16)
+                    && wait
+                        .run
+                        .as_deref()
+                        .is_none_or(|line| line.len() <= crate::waits::run::RUN_LINE_MAX_BYTES)
             }
             Self::WaitCancel { id } => valid_key(id),
         }
@@ -4528,7 +4534,7 @@ pub fn next_action(code: &str) -> &'static str {
             "Only a node not yet started can be held; a node at work that waits on something says so in its line"
         }
         "mission_wait_invalid" => {
-            "A waiting node (kind wait) names one target in \"wait\": {\"pr\": <n>}, {\"pr\": <n>, \"ci\": true}, {\"branch\": \"<name>\"}, {\"mission\": \"<id>\"}, {\"mission\": \"<id>\", \"node\": \"<key>\"}, {\"memory\": true} or {\"memory\": \"4GB\"}, with an optional \"for\" deadline, and no worker, delivery, criteria, checks, gate or hold; Hide marks it done when the wait is met, and you can only drop it or replan it"
+            "A waiting node (kind wait) names one target in \"wait\": {\"pr\": <n>}, {\"pr\": <n>, \"ci\": true}, {\"branch\": \"<name>\"}, {\"mission\": \"<id>\"}, {\"mission\": \"<id>\", \"node\": \"<key>\"}, {\"memory\": true}, {\"memory\": \"4GB\"} or {\"run\": \"<command>\"} with optional \"every\" and \"timeout\", with an optional \"for\" deadline, and no worker, delivery, criteria, checks, gate or hold; Hide marks it done when the wait is met, and you can only drop it or replan it"
         }
         "mission_wait_deadline_invalid" => {
             "Give the wait's \"for\" as minutes, hours or days between 1h and 30d, such as 2h or 3d; left out, it waits 7 days"
@@ -4545,11 +4551,23 @@ pub fn next_action(code: &str) -> &'static str {
         "mission_wait_memory_above_total" => {
             "The machine has less memory than the size the wait asks to be available, so it could never be met; ask for a smaller size above 0 with at most two decimals, such as {\"memory\": \"4GB\"} or {\"memory\": \"1.5GB\"}, or for {\"memory\": true}"
         }
+        "mission_wait_run_invalid" => {
+            "A run wait is {\"run\": \"<command>\"}: one line of at most 4 KiB, not blank, with an optional \"every\" from 10s to 1h (default 1m) and \"timeout\" from 1s to 1h (default 5m), such as {\"run\": \"test -f done\", \"every\": \"30s\", \"timeout\": \"5m\"}; \"every\" and \"timeout\" go only beside \"run\""
+        }
+        "mission_wait_run_folder_unknown" => {
+            "A run wait runs its command in the mission's checkout on the mission's machine, and Hide does not read that folder there now (it is not a Git worktree or folder Hide lists, or Hide has not read it yet after starting); open the checkout in Hide and plan again, or drop the node"
+        }
         "mission_wait_unknown" => {
             "The mission or node is not on this machine, or the node's mission is already closed: run hide mission list, and wait on a closed mission itself; a mission on another machine cannot be waited on"
         }
         "wait_target_invalid" => {
-            "Name one target: hide wait pr <n> [--ci], hide wait branch <name>, hide wait mission <id> [--node <key>], or hide wait memory [<size>] with a size such as 4GB or 1.5GB"
+            "Name one target: hide wait pr <n> [--ci], hide wait branch <name>, hide wait mission <id> [--node <key>], hide wait memory [<size>] with a size such as 4GB or 1.5GB, or hide wait run \"<command>\" [--every <d>] [--timeout <d>]"
+        }
+        "wait_run_invalid" => {
+            "Give one line of at most 4 KiB, not blank, in quotes: hide wait run \"test -f done\" [--every 30s] [--timeout 5m], with --every from 10s to 1h (default 1m) and --timeout from 1s to 1h (default 5m)"
+        }
+        "wait_run_folder_unknown" => {
+            "A run wait runs its command in this pane's checkout, and Hide does not read that folder on this machine now (it is not a Git worktree or folder Hide lists, or Hide has not read it yet after starting); ask from a pane in a checkout Hide shows, or go on with the step"
         }
         "wait_memory_unread" => {
             "Hide has not read this machine's memory yet (its first reading comes within about 15 seconds after Hide or the device starts, so ask again then) or cannot read what the memory wait needs (its pressure level needs PSI, /proc/pressure/memory, on Linux; an older Hide there answers no available memory, so wait without a size there); otherwise go on with the step"

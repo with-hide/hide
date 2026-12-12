@@ -682,7 +682,6 @@ impl RemoteHost {
                 background_gate: Gate::new(MAX_BACKGROUND_RUNNING),
                 pane_gate: Gate::new(MAX_PANE_RUNNING),
                 run_gate: Gate::new(MAX_RUN_RUNNING),
-        run_gate: Gate::new(MAX_RUN_RUNNING),
                 next_id: AtomicU64::new(1),
                 roots: Mutex::new(HashMap::new()),
                 terminals: std::sync::OnceLock::new(),

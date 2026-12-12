@@ -13,7 +13,8 @@
 //! of it (`judge_book_waits`, D-11) and a pull request, CI or branch target
 //! by the code host reads `runtime/mission_outside.rs` makes for waiting
 //! nodes too. A free memory target is judged by its machine's last pressure
-//! reading, the one agent sleep reads (`release_memory_waits`, mission-151).
+//! reading, the one agent sleep reads (`release_memory_waits`, mission-151),
+//! and a command line target by its runs (`runtime/wait_runs.rs`).
 //! The core's tick (`tick_waits`) passes deadlines, ends the waits of agents
 //! that ended (D-22) and looks again at every followed project.
 
@@ -76,7 +77,12 @@ pub(super) fn settle_wait_deadlines(book: &mut crate::missions::MissionBook, now
 /// when it already did (a mission closed before the wait was made). A
 /// memory target whose machine cannot give a value it names says which
 /// (`unread`), and its words with it.
-fn wait_json(wait: &AgentWait, unread: Option<crate::waits::MemoryValue>) -> Value {
+fn wait_json(
+    wait: &AgentWait,
+    unread: Option<crate::waits::MemoryValue>,
+    last_run: Option<crate::waits::RunSeen>,
+    now: u64,
+) -> Value {
     let mut answer = json!({
         "id": wait.id,
         "target": wait.target,
@@ -86,6 +92,26 @@ fn wait_json(wait: &AgentWait, unread: Option<crate::waits::MemoryValue>) -> Val
     if let Some(fields) = answer.as_object_mut() {
         if let Some(ended) = &wait.ended {
             fields.insert("ended".into(), json!(ended.outcome.key()));
+        } else if let WaitTarget::Run(ask) = &wait.target {
+            // The command whole, with how its last run ended.
+            let last = match last_run {
+                Some(seen) => format!(
+                    "last run {} · {}",
+                    ago_words(now.saturating_sub(seen.at_unix_ms)),
+                    seen.result.words(ask)
+                ),
+                None => "not run yet".to_owned(),
+            };
+            fields.insert("last_run".into(), json!(last_run));
+            fields.insert(
+                "words".into(),
+                json!(format!(
+                    "{} every {}, timeout {} ({last})",
+                    wait.target.words(),
+                    ask.every(),
+                    ask.timeout()
+                )),
+            );
         } else if let Some(value) = unread {
             fields.insert("unread".into(), json!(value.key()));
             fields.insert(
@@ -99,6 +125,19 @@ fn wait_json(wait: &AgentWait, unread: Option<crate::waits::MemoryValue>) -> Val
         }
     }
     answer
+}
+
+/// `ms` ago in its largest whole unit, as a line reads it: `just now`,
+/// `40s ago`, `2m ago`, `3h ago`, `2d ago`.
+pub(crate) fn ago_words(ms: u64) -> String {
+    let secs = ms / 1000;
+    match secs {
+        0..=4 => "just now".to_owned(),
+        5..=59 => format!("{secs}s ago"),
+        60..=3599 => format!("{}m ago", secs / 60),
+        3600..=86_399 => format!("{}h ago", secs / 3600),
+        _ => format!("{}d ago", secs / 86_400),
+    }
 }
 
 impl Runtime {
@@ -123,8 +162,10 @@ impl Runtime {
             }
         } else {
             // A book that could not be read holds no waiting node: the
-            // agents' waits on free memory still go, and nothing is saved.
+            // agents' waits on free memory and on a run still go, and
+            // nothing is saved.
             self.release_memory_waits(now);
+            self.sync_wait_runs(now);
         }
         changed |= self.look_at_followed(now);
         self.mark_waiting_agents();
@@ -273,6 +314,9 @@ impl Runtime {
         // A waiting node met by free memory can meet a wait on that node in
         // the rounds below.
         let mut book_moved = self.release_memory_waits(now);
+        // A waiting node on a run starts, and every open run wait keeps its
+        // state, on every save too, so a new one runs at once.
+        book_moved |= self.sync_wait_runs(now);
         let rounds = self
             .missions
             .book
@@ -848,6 +892,7 @@ impl Runtime {
         device: &str,
         actor: &Actor,
         project: Option<&str>,
+        checkout: &str,
         command: crate::missions::MissionCommand,
         now: u64,
     ) -> Result<(Value, bool), String> {
@@ -873,7 +918,14 @@ impl Runtime {
                     .waits
                     .open()
                     .filter(|wait| wait.agent_id == agent)
-                    .map(|wait| wait_json(wait, self.memory_unread(wait)))
+                    .map(|wait| {
+                        wait_json(
+                            wait,
+                            self.memory_unread(wait),
+                            self.agent_last_run(&wait.id),
+                            now,
+                        )
+                    })
                     .collect();
                 Ok((json!({"waits": waits}), false))
             }
@@ -904,7 +956,7 @@ impl Runtime {
                 Ok((json!({"cancelled": id}), true))
             }
             MissionCommand::Wait { wait } => {
-                self.start_agent_wait(device, &agent, actor, project, &wait, now)
+                self.start_agent_wait(device, &agent, actor, project, checkout, &wait, now)
             }
             _ => Err("mission_text_invalid".into()),
         }
@@ -916,17 +968,24 @@ impl Runtime {
         agent: &str,
         actor: &Actor,
         project: Option<&str>,
+        checkout: &str,
         input: &WaitInput,
         now: u64,
     ) -> Result<(Value, bool), String> {
         let target = input.target().map_err(|refusal| match refusal {
             InputRefusal::Target => "wait_target_invalid",
             InputRefusal::Deadline => "wait_deadline_invalid",
+            InputRefusal::Run => "wait_run_invalid",
         })?;
         let minutes = input.minutes().map_err(|_| "wait_deadline_invalid")?;
         // Asked again, the same wait answers (engineering #11).
         if let Some(open) = self.snapshot.ui_state.waits.same(agent, &target) {
-            let mut answer = wait_json(open, self.memory_unread(open));
+            let mut answer = wait_json(
+                open,
+                self.memory_unread(open),
+                self.agent_last_run(&open.id),
+                now,
+            );
             answer["existing"] = json!(true);
             return Ok((answer, false));
         }
@@ -949,6 +1008,12 @@ impl Runtime {
             .map(|mission| mission.id.clone());
         if let Some(code) = self.wait_refusal(&target, own.as_deref(), device, project, &[]) {
             return Err(self.memory_refusal(code, device, None));
+        }
+        // A run runs in the pane's checkout, which Hide has to read on the
+        // agent's machine.
+        let run = matches!(target, WaitTarget::Run(_));
+        if run && let Some(code) = self.run_folder_refusal(device, Some(checkout)) {
+            return Err(code.into());
         }
         let held = self
             .snapshot
@@ -981,13 +1046,14 @@ impl Runtime {
                 .code_host()
                 .then(|| project.map(str::to_owned))
                 .flatten(),
+            folder: run.then(|| checkout.to_owned()),
             target: target.clone(),
             created_at_unix_ms: now,
             until_unix_ms: crate::waits::deadline(now, minutes),
             branch_ahead: None,
             ended: None,
         };
-        let answer = wait_json(&wait, None);
+        let answer = wait_json(&wait, None, None, now);
         store.waits.push(wait);
         crate::diagnostic!(json!({
             "component": "waits", "kind": "wait.started", "wait": id, "agent_id": agent,
@@ -1011,6 +1077,12 @@ impl Runtime {
             if self.release_memory_waits(now) && self.missions.unreadable.is_none() {
                 self.save_missions();
             }
+        } else if run {
+            // Its first run is due at once: the coordinator of its machine
+            // starts it on its next quarter second.
+            if self.sync_wait_runs(now) && self.missions.unreadable.is_none() {
+                self.save_missions();
+            }
         } else if let Some(project) = project {
             self.follow_outside_stored(device, project);
         }
@@ -1022,7 +1094,14 @@ impl Runtime {
             .waits
             .iter()
             .find(|wait| wait.id == id)
-            .map_or(answer, |wait| wait_json(wait, self.memory_unread(wait)));
+            .map_or(answer, |wait| {
+                wait_json(
+                    wait,
+                    self.memory_unread(wait),
+                    self.agent_last_run(&wait.id),
+                    now,
+                )
+            });
         Ok((answer, true))
     }
 
@@ -1049,6 +1128,7 @@ impl Runtime {
                 .as_deref()
                 .and_then(|project| self.wait_reference(&wait.device, project, &wait.target)),
             unread: self.memory_unread(wait),
+            last_run: self.agent_last_run(&wait.id),
         })
     }
 

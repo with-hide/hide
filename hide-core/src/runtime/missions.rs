@@ -339,6 +339,10 @@ pub struct NodeView {
     /// now (`unread` is set with it); absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_unread: Option<crate::waits::MemoryValue>,
+    /// A wait on a command line's last run, while it has one (memory only,
+    /// so none after a restart until its first run); absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_last_run: Option<crate::waits::RunSeen>,
     /// Where an outside node's work goes, the end of its branch line (PRD
     /// mission-destination D-14, D-52); shown only, its done stays the merge or
     /// landing it waits on (D-07). Absent for a node that is not outside.
@@ -1007,6 +1011,10 @@ pub(crate) struct MissionRuntime {
     /// restart starts every machine's clock again and the first release
     /// after it comes at least a minute after the core started.
     pub(super) memory_released_floor: Option<u64>,
+    /// The runs of every open wait on a command line, one state each:
+    /// which is due, which is in flight, and its last result
+    /// (`runtime/wait_runs.rs`, mission-151). Memory only.
+    pub(crate) wait_runs: super::wait_runs::WaitRuns,
     /// The agents whose wait's sleep mark the sleep pass dropped for a
     /// reason that lasts (an agent that cannot sleep, another session in
     /// its pane), which the wait clock does not mark again until the agent
@@ -1136,6 +1144,9 @@ struct ViewsMadeFrom {
     /// cannot read now, which a new reading moves without the book
     /// (`memory_unread_of_missions`, mission-151).
     memory_unread: Vec<Vec<Option<crate::waits::MemoryValue>>>,
+    /// The count of changes of the waiting nodes' last runs, which an
+    /// answer moves without the book (`wait_runs::WaitRuns`, mission-151).
+    wait_runs_revision: u64,
     /// The start whose run holds the start line, which counts under its
     /// mission's cap as admission counts it (`coordination::running`); the
     /// line announces when it moves (`executor::StartLine`).
@@ -3742,7 +3753,14 @@ impl Runtime {
             command @ (MissionCommand::Wait { .. }
             | MissionCommand::WaitList
             | MissionCommand::WaitCancel { .. }) => {
-                self.wait_command(device, &actor, project.as_deref(), command, now)
+                self.wait_command(
+                    device,
+                    &actor,
+                    project.as_deref(),
+                    &context.checkout_path,
+                    command,
+                    now,
+                )
             }
         }
     }
@@ -3787,6 +3805,21 @@ impl Runtime {
                 Some(_) => "mission_wait_unsupported",
             };
             return Err(self.memory_refusal(code, &next.device_id, Some(&node.key)));
+        }
+        // A run runs in the mission's checkout on its machine, which Hide
+        // has to read there (mission-151).
+        if let Some(node) = next.nodes().find(|node| {
+            matches!(node.plan.wait_target, Some(crate::waits::WaitTarget::Run(_)))
+                && current.node(&node.key).and_then(|before| before.plan.wait_target.as_ref())
+                    != node.plan.wait_target.as_ref()
+        }) && self
+            .run_folder_refusal(&next.device_id, Some(&next.checkout_path))
+            .is_some()
+        {
+            return Err(crate::coordination::refusal(
+                "mission_wait_run_folder_unknown",
+                &node.key,
+            ));
         }
         let judged = |mission: &Mission| {
             mission
@@ -5912,11 +5945,18 @@ impl Runtime {
                             }),
                             crate::waits::WaitTarget::Mission(_)
                             | crate::waits::WaitTarget::Node { .. }
-                            | crate::waits::WaitTarget::Memory(_) => None,
+                            | crate::waits::WaitTarget::Memory(_)
+                            | crate::waits::WaitTarget::Run(_) => None,
                         }),
                     unread: self.missions.outside.unread(&mission.id, &node.key)
                         || wait_unread.is_some(),
                     wait_unread,
+                    wait_last_run: match &node.plan.wait_target {
+                        Some(crate::waits::WaitTarget::Run(_)) => {
+                            self.node_last_run(&mission.id, &node.key)
+                        }
+                        _ => None,
+                    },
                     reopened: node.reopened,
                     started_at_unix_ms: node.started_at_unix_ms,
                     finished_at_unix_ms: node.finished_at_unix_ms,
@@ -6301,6 +6341,7 @@ impl Runtime {
             .collect();
         let running = crate::coordination::running();
         let memory_unread = self.memory_unread_of_missions();
+        let wait_runs_revision = self.missions.wait_runs.nodes_revision;
         let before = &self.missions.views;
         let same_ledger = match (&before.ledger, &ledger) {
             (Some(weak), Some(ledger)) => std::ptr::eq(weak.as_ptr(), Arc::as_ptr(ledger)),
@@ -6321,6 +6362,7 @@ impl Runtime {
             && before.present == present
             && before.unreadable == unreadable
             && before.memory_unread == memory_unread
+            && before.wait_runs_revision == wait_runs_revision
             && before.rows_and_holds == rows_and_holds
             && before.views_generation == views_generation
             && now < before.until
@@ -6426,6 +6468,7 @@ impl Runtime {
             defaults,
             tools,
             memory_unread,
+            wait_runs_revision,
             made: true,
             announced: false,
         };

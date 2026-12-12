@@ -567,6 +567,24 @@ function ApprovalCommand({ command }: { command: string }) {
   );
 }
 
+/**
+ * The command lines the asked line would have Hide run in its folder, each
+ * whole and never folded (operator decision D3, mission-151): what the
+ * operator approves with the line.
+ */
+function ApprovalRuns({ runs }: { runs: readonly string[] | undefined }) {
+  const { t } = useInterfaceTranslation();
+  if (!runs?.length) return null;
+  return (
+    <div className="flex min-w-0 flex-col gap-xxs" data-desk-approval-runs={runs.length}>
+      <span className="text-micro text-muted-foreground">{t("desk.approval.runs")}</span>
+      {runs.map((run) => (
+        <pre key={run} className="w-full min-w-0 whitespace-pre-wrap break-all rounded-sm bg-secondary px-sm py-xs font-mono text-caption text-foreground" data-desk-approval-run="true">{run}</pre>
+      ))}
+    </div>
+  );
+}
+
 /** The answered line's words: what was pressed, by the kind of the agent's option it was. */
 function answeredWord(item: DeskApproval): MessageKey {
   switch (item.state) {
@@ -634,6 +652,7 @@ export function DeskApprovalCard({ item, onAnswer, defaultRefusal, hideOnly = fa
           <span className="min-w-0 truncate font-medium text-foreground">{t("desk.approval.title")}</span>
         </p>
         <ApprovalCommand command={item.command} />
+        <ApprovalRuns runs={item.runs} />
         <p className="break-keep text-caption text-subtle-foreground" data-desk-approval-desktop="true">{t("desk.approval.onDesktop")}</p>
       </section>
     );
@@ -653,6 +672,7 @@ export function DeskApprovalCard({ item, onAnswer, defaultRefusal, hideOnly = fa
           <span className="min-w-0 truncate font-mono text-subtle-foreground" title={item.folder}>{item.folder}</span>
         </p>
       ) : null}
+      <ApprovalRuns runs={item.runs} />
       {item.reason ? <p className="min-w-0 whitespace-normal break-keep text-caption text-subtle-foreground">{item.reason}</p> : null}
       {hideOnly ? (
         <p className="flex min-w-0 items-start gap-xs text-caption text-warning" data-desk-approval-hide-only="true">

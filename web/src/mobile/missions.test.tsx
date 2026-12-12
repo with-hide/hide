@@ -321,6 +321,8 @@ it("draws a waiting step's failed CI checks and a read that could not say, as th
     node("read", "working", { kind: "wait", delivery: null, agent_runtime: null, worker_agent: null, wait_target: { pr: 13 }, unread: true }),
     // A wait on free memory arrives as its own field, never in `wait_target` (mission-151).
     node("mem", "working", { kind: "wait", delivery: null, agent_runtime: null, worker_agent: null, wait_memory: "4GB", unread: true, wait_unread: "available" }),
+    // So does a wait on a command, with its last run.
+    node("run", "working", { kind: "wait", delivery: null, agent_runtime: null, worker_agent: null, wait_run: { command: "test -f /tmp/done", every_secs: 60, timeout_secs: 300 }, wait_last_run: { at_unix_ms: Date.now() - 120_000, ended: "exited", code: 1 } }),
   ] });
   const { container, click, unmount } = await connect([page]);
   try {
@@ -333,6 +335,10 @@ it("draws a waiting step's failed CI checks and a read that could not say, as th
     expect([read.querySelector("[data-node-wait-state]")?.getAttribute("data-node-wait-state"), read.querySelector("[data-wait-unread]")?.textContent]).toEqual(["unread", "couldn't check · reading again"]);
     const memory = container.querySelector('[data-mission-node="mem"]')!;
     expect([memory.querySelector("[data-wait-condition]")?.textContent, memory.querySelector("[data-wait-unread]")?.textContent]).toEqual(["if memory is free · 4GB available", "can't read available memory"]);
+    const run = container.querySelector('[data-mission-node="run"]')!;
+    expect([run.querySelector("[data-wait-condition]")?.textContent, run.querySelector("[data-wait-run-command]")?.textContent]).toEqual(["if the command exits 0 · every 1m", "test -f /tmp/done"]);
+    // The map's clock moves by the minute, so the run reads one or two minutes ago.
+    expect(run.querySelector("[data-wait-last-run]")?.textContent).toMatch(/^last run [12]m ago · exit 1$/);
   } finally {
     await unmount();
   }

@@ -16,10 +16,10 @@
 // accessible name says these words; the line itself is for the eye.
 
 import type { ReactNode } from "react";
-import { ChevronRightIcon, CircleCheckIcon, CircleHelpIcon, CircleXIcon, ClockIcon, FileTextIcon, GitBranchIcon, GitPullRequestDraftIcon, GitPullRequestIcon, HourglassIcon, ListChecksIcon, MemoryStickIcon, RocketIcon, SearchIcon, ShieldCheckIcon, UserRoundIcon, WaypointsIcon, WorkflowIcon, type LucideIcon } from "lucide-react";
+import { ChevronRightIcon, CircleCheckIcon, CircleHelpIcon, CircleXIcon, ClockIcon, FileTextIcon, GitBranchIcon, GitPullRequestDraftIcon, GitPullRequestIcon, HourglassIcon, ListChecksIcon, MemoryStickIcon, RocketIcon, SearchIcon, ShieldCheckIcon, SquareTerminalIcon, UserRoundIcon, WaypointsIcon, WorkflowIcon, type LucideIcon } from "lucide-react";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
-import { linePrLabel, lineToLabel, lineToWords, resultLineWords, waitConditionWords, waitFailureWords, waitTurnWords, waitUnreadWords, type BranchLine, type LineMark, type ResultLine, type ResultTone, type WaitCard, type WaitState } from "../missionLine";
+import { lastRunWords, linePrLabel, lineToLabel, lineToWords, resultLineWords, waitConditionWords, waitFailureWords, waitTurnWords, waitUnreadWords, type BranchLine, type LineMark, type ResultLine, type ResultTone, type WaitCard, type WaitState } from "../missionLine";
 import { PR_LOOK } from "../prMark";
 import { ProgressCells } from "./mission-tone";
 import type { MissionNodePreset, PrState } from "../snapshot";
@@ -205,6 +205,8 @@ function aimLook(card: WaitCard): { icon: LucideIcon; tone: string } {
       return { icon: WorkflowIcon, tone: "text-muted-foreground" };
     case "memory":
       return { icon: MemoryStickIcon, tone: "text-muted-foreground" };
+    case "run":
+      return { icon: SquareTerminalIcon, tone: "text-muted-foreground" };
   }
 }
 
@@ -223,13 +225,19 @@ export function WaitCardLines({ card }: { card: WaitCard }) {
   const { icon: Icon, tone } = aimLook(card);
   const condition = waitConditionWords(card.aim, t);
   const progress = open ? card.progress : null;
-  const foot = progress || (open && card.left != null) || card.state !== "waiting";
+  // A run wait's foot always says how its last run ended (mission-151).
+  const run = card.aim.kind === "run" ? card.aim : null;
+  const foot = progress || (open && card.left != null) || card.state !== "waiting" || run != null;
   return (
     <>
       <span aria-hidden="true" className="flex min-w-0 items-center gap-xs text-caption" data-node-line="wait" data-wait-kind={card.aim.kind}>
         <Icon className={cn("size-(--size-icon-sm) shrink-0", card.state === "met" ? "text-muted-foreground" : tone)} data-line-icon={card.aim.kind} data-line-mark={card.aim.kind === "pr" || card.aim.kind === "ci" ? card.aim.mark : undefined} />
         <span className={cn("min-w-0 truncate", open ? "text-foreground" : "text-muted-foreground")} title={condition} data-wait-condition="true">{condition}</span>
       </span>
+      {run ? (
+        // The command whole, wrapped and never cut: the operator reads what Hide runs.
+        <span aria-hidden="true" className={cn("min-w-0 whitespace-pre-wrap break-all font-mono text-caption", open ? "text-foreground" : "text-muted-foreground")} data-wait-run-command="true">{run.ask.command}</span>
+      ) : null}
       {foot ? (
         <span aria-hidden="true" className="flex min-w-0 items-center gap-xs border-t border-border pt-xs text-caption text-muted-foreground" data-node-foot="true" data-wait-foot={card.state}>
           {progress ? (
@@ -239,6 +247,7 @@ export function WaitCardLines({ card }: { card: WaitCard }) {
             </>
           ) : null}
           {card.state === "unread" ? <span className="min-w-0 truncate text-mission-hold" data-wait-unread={card.unreadValue ?? "true"}>{waitUnreadWords(card.unreadValue, t)}</span> : null}
+          {run && open ? <span className="min-w-0 truncate" data-wait-last-run={run.last?.seen.ended ?? "none"}>{lastRunWords(run.ask, run.last, t)}</span> : null}
           {card.state === "met" ? <span className="text-mission-done" data-wait-met="true">{t("mission.wait.met")}</span> : null}
           {card.failure ? <span className="min-w-0 truncate text-mission-failed" data-wait-failed={card.failure.reason}>{waitFailureWords(card.failure, t)}</span> : null}
           {open && card.left != null ? (

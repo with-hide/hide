@@ -66,7 +66,7 @@ export function phoneLineNode(node: PhoneMissionNode, nodes: readonly Pick<Phone
       : node.kind === "wait" && node.pr != null ? { pr: node.pr } : null;
   const outside = node.external_base != null || node.external_state != null || node.external_reference != null ? { base: node.external_base, state: node.external_state, reference: node.external_reference } : null;
   const base = node.base_pr == null ? null : nodes.find((one) => one.pr === node.base_pr);
-  const wait_target = node.wait_memory != null ? { memory: node.wait_memory } : node.wait_target;
+  const wait_target = node.wait_memory != null ? { memory: node.wait_memory } : node.wait_run != null ? { run: node.wait_run } : node.wait_target;
   return { ...node, wait_target, external, outside, pr_base: node.pr_base ?? null, pr_more: node.pr_more ?? 0, base_state: base?.pr_state ?? null };
 }
 

@@ -403,7 +403,7 @@ fn merge_words(node: &Value) -> Option<&'static str> {
 
 /// What the node waits on, as the core decided it (`waiting_on`); a
 /// value this build cannot read is refused rather than drawn as nothing.
-fn waits_on(node: &Value) -> Result<Option<String>, String> {
+fn waits_on(node: &Value, now: u64) -> Result<Option<String>, String> {
     let waiting: Option<WaitingOn> = serde_json::from_value(node["waiting_on"].clone())
         .map_err(|error| format!("node {} waiting_on: {error}", text(node, "key")))?;
     let Some(waiting) = waiting else {
@@ -447,6 +447,33 @@ fn waits_on(node: &Value) -> Result<Option<String>, String> {
             )
             .map_or("its target", |value| value.words());
             format!("waits on {} · cannot read {what}", target.words())
+        }
+        // A command whole, how often it runs and how its last run ended
+        // (mission-151).
+        WaitingOn::Target {
+            target: hide_core::waits::WaitTarget::Run(ask),
+        } => {
+            let last = serde_json::from_value::<Option<hide_core::waits::RunSeen>>(
+                node["wait_last_run"].clone(),
+            )
+            .ok()
+            .flatten()
+            .map_or_else(
+                || "not run yet".to_owned(),
+                |seen| {
+                    format!(
+                        "last run {} · {}",
+                        minutes_ago(now, seen.at_unix_ms),
+                        seen.result.words(&ask)
+                    )
+                },
+            );
+            format!(
+                "waits on {} · every {}, timeout {} · {last}",
+                ask.words(),
+                ask.every(),
+                ask.timeout()
+            )
         }
         WaitingOn::Target { target } => format!("waits on {}", target.words()),
         WaitingOn::Conductor => "waits on the Conductor".to_owned(),
@@ -547,7 +574,7 @@ fn draw_mission(mission: &Value, now: u64) -> Result<String, String> {
         fields.extend(stop_words(node, now));
         fields.extend(pr_words(node));
         fields.extend(merge_words(node).map(str::to_owned));
-        fields.extend(waits_on(node)?);
+        fields.extend(waits_on(node, now)?);
         let mark = if warning_count(node) > 0 { WARN } else { " " };
         let _ = writeln!(out, "{mark} {}", fields.join(" · "));
     }
@@ -728,7 +755,7 @@ fn draw_node(result: &Value, now: u64) -> Result<String, String> {
     }
     // Its attention has a line of its own.
     if node["waiting_on"]["kind"] != "attention" {
-        state.extend(waits_on(node)?);
+        state.extend(waits_on(node, now)?);
     }
     let _ = writeln!(out, "state {}", state.join(" · "));
     // A change's pull request takes this branch as its base, unless it is
@@ -1110,6 +1137,10 @@ mod tests {
                 json!({"kind": "target", "target": {"pr": 12}}),
                 "waits on #12",
             ),
+            (
+                json!({"kind": "target", "target": {"run": {"command": "test -f a && make check", "every_secs": 30, "timeout_secs": 300}}}),
+                "waits on command `test -f a && make check` · every 30s, timeout 5m · not run yet",
+            ),
             (json!({"kind": "conductor"}), "waits on the Conductor"),
         ] {
             let mut value = mission();
@@ -1117,6 +1148,15 @@ mod tests {
             let text = draw(&value, NOW).unwrap();
             assert!(text.contains(&format!(" · CI pass · {words}\n")), "{text}");
         }
+        // A run wait says how its last run ended, a timeout with its span.
+        let mut value = mission();
+        value["mission"]["nodes"][1]["waiting_on"] = json!({"kind": "target", "target": {"run": {"command": "pnpm test", "every_secs": 60, "timeout_secs": 300}}});
+        value["mission"]["nodes"][1]["wait_last_run"] = json!({"at_unix_ms": NOW - 2 * MINUTE, "ended": "timed_out"});
+        let text = draw(&value, NOW).unwrap();
+        assert!(
+            text.contains("waits on command `pnpm test` · every 1m, timeout 5m · last run 2m ago · timed out (5m)\n"),
+            "{text}"
+        );
         // A node that could start on a line of another says where it stacks.
         let mut value = mission();
         value["mission"]["nodes"][1]["waiting_on"] = json!({"kind": "start"});

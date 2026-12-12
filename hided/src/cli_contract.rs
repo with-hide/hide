@@ -33,8 +33,9 @@ fn hidden(spec: &Spec) -> bool {
     matches!(spec.words, ["device", verb] if BETWEEN_HIDES.contains(verb))
 }
 
-/// What `hide wait pr|branch|mission|memory` can refuse (PRD core-wait
-/// B10, B12, B14, B15, B19; `wait_memory_unread`, mission-151).
+/// What `hide wait pr|branch|mission|memory|run` can refuse (PRD core-wait
+/// B10, B12, B14, B15, B19; `wait_memory_unread` and `wait_run_invalid`,
+/// mission-151).
 const WAIT_REFUSALS: &[&str] = &[
     "wait_target_invalid",
     "wait_deadline_invalid",
@@ -46,6 +47,8 @@ const WAIT_REFUSALS: &[&str] = &[
     "wait_project_unknown",
     "wait_memory_unread",
     "wait_memory_above_total",
+    "wait_run_invalid",
+    "wait_run_folder_unknown",
     "wait_agent_unregistered",
 ];
 
@@ -130,6 +133,10 @@ pub enum Input {
     /// A size in GB of 2^30 bytes: above 0 with at most two decimals, then
     /// `GB` (`4GB`, `1.5GB`), as a wait on free memory names it.
     Size,
+    /// A run wait's `--every` or `--timeout`: whole seconds, minutes or
+    /// hours within its bounds, `30s`, `5m` or `1h`
+    /// (`hide_core::waits::RUN_FORM`).
+    RunSpan,
     /// An issue's number above 0, bare or as `#7`.
     Issue,
     /// A decimal integer from 0 to 2^32 - 1.
@@ -180,6 +187,7 @@ impl Input {
             Point => "point",
             Number => "number",
             Size => "size",
+            RunSpan => "run_span",
             Issue => "issue",
             Unsigned32 => "unsigned32",
             Any => "any",
@@ -464,7 +472,7 @@ const fn spec(
 
 use Input::{
     Address, Any, Approval, Body, Card, ChangeRequest, Commit, Deadline, Either, Filled, Issue,
-    Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Ratio, Ref, Session, Size, Span,
+    Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Ratio, Ref, RunSpan, Session, Size, Span,
     Text, Thread, Unsigned, Unsigned32, Word, Words,
 };
 
@@ -3122,6 +3130,25 @@ pub const COMMANDS: &[Spec] = &[
         refusals: WAIT_REFUSALS,
     },
     Spec {
+        words: &["wait", "run"],
+        arguments: &[Arg {
+            name: "command",
+            value: Text,
+            required: true,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[
+            optional("--every", RunSpan),
+            optional("--timeout", RunSpan),
+            optional("--for", Deadline),
+        ],
+        rest: None,
+        answers: &["wait"],
+        refusals: WAIT_REFUSALS,
+    },
+    Spec {
         words: &["wait", "list"],
         arguments: &[],
         repeats: None,
@@ -4573,6 +4600,7 @@ mod tests {
             Point => ("10,-20.5", "10"),
             Number => ("-1.5", "x"),
             Size => ("1.5GB", "4"),
+            RunSpan => ("30s", "2h"),
             Issue => ("#7", "!7"),
             Unsigned32 => ("4294967295", "4294967296"),
             Any => return ("line one\nline two".to_owned(), None),

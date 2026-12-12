@@ -3901,6 +3901,7 @@ impl Runtime {
                     chosen: None,
                     answer: None,
                     refusal: None,
+                    runs: card.runs,
                 });
                 self.desk_mark_item(thread, id);
                 if let Some(held) = self.desk.seats.get_mut(seat) {
@@ -5795,6 +5796,7 @@ mod tests {
                 chosen: None,
                 answer: None,
                 refusal: None,
+                runs: Vec::new(),
             }
         );
 

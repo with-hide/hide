@@ -93,6 +93,8 @@ pub fn split_refusal(refusal: &str) -> (&str, Option<&str>) {
             | "mission_wait_unknown"
             | "mission_wait_memory_unread"
             | "mission_wait_memory_above_total"
+            | "mission_wait_run_invalid"
+            | "mission_wait_run_folder_unknown"
             | "wait_memory_above_total"
             | "mission_gate_too_many"
             | "mission_gate_invalid"

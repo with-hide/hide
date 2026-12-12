@@ -1423,6 +1423,11 @@ pub enum DeskItem {
         /// changes; none where Hide cannot name one.
         folder: Option<String>,
         reason: Option<String>,
+        /// The command lines the line would have Hide run in `folder`, each
+        /// whole (a `hide wait run`, a plan's run waits; operator decision
+        /// D3, mission-151); empty otherwise and on a card kept from before.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        runs: Vec<String>,
         /// The agent's own options, as it names them, in its order (D-92):
         /// what goes back to the agent is the one the operator pressed. None
         /// on a card kept from before they were sent.

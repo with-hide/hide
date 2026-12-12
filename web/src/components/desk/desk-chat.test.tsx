@@ -260,3 +260,30 @@ it("draws a room post's addresses as links, but not one its cut end runs into", 
   await act(async () => root.render(<p><FoundWords text={text} term={null} /></p>));
   expect(Array.from(container.querySelectorAll("a"), (link) => link.textContent)).toEqual([whole, "https://www.reddit.com/r/rust/comm"]);
 });
+
+it("shows on an approval each command line the asked line would have Hide run, whole, under its folder (D3, mission-151)", async () => {
+  const long = `pnpm --dir web test -- ${"src/very/long/path/test-file.test.ts ".repeat(8)}&& test -f done`;
+  const items: DeskItem[] = [
+    { kind: "approval", id: 4, card: "command", command: "hide mission plan --file plan.json", folder: "/repo", reason: null, state: "waiting", options: [], chosen: null, refusal: null, runs: [long, "test -f /tmp/x"] },
+  ] as DeskItem[];
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+  const noop = () => undefined;
+  await act(async () => root.render(
+    <TooltipProvider>
+      <DeskChat items={items} jobs={{}} agents={[]} outsideReaches={false} onOpen={noop} onAnswer={noop} onCancel={noop} onRequeue={noop} onRetry={noop} onMission={noop} onApproval={noop} onAsk={async () => true} onNoticeAction={noop} onCopy={async () => true} onMention={noop} onHanded={noop} />
+    </TooltipProvider>,
+  ));
+  const runs = [...container.querySelectorAll("[data-desk-approval-run]")];
+  expect(runs.map((run) => run.textContent)).toEqual([long, "test -f /tmp/x"]);
+  // Whole: never folded or cut.
+  expect(runs.every((run) => !run.className.includes("line-clamp") && !run.className.includes("truncate"))).toBe(true);
+  expect(container.querySelector("[data-desk-approval-runs]")?.textContent).toContain("Commands Hide runs in this folder until one exits 0");
+});

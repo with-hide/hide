@@ -161,6 +161,25 @@ it("puts in a waiting card's foot only what it has: progress, the hours under a 
   expect(waitCardWords(waitCard(waiting({ wait_target: { ci: 1232 }, wait_until_unix_ms: NOW + 5 * HOUR - 60_000 }), "external", NOW)!, words)).toBe(`#${1232} CI 통과하면 · 5시간 남음`);
 });
 
+it("says a run wait's condition, its command whole and how its last run ended, in every language (mission-151)", () => {
+  const run = { command: "pnpm --dir web test && test -f done", every_secs: 30, timeout_secs: 300 };
+  const card = (extra: Partial<LineNode> = {}) => waitCard(waiting({ wait_target: { run }, ...extra }), "external", NOW)!;
+  const ago = (minutes: number) => NOW - minutes * 60_000;
+  expect(waitConditionWords(card().aim, t())).toBe("명령이 0으로 끝나면 · 30초마다");
+  expect(waitFootWords(card(), t())).toEqual(["아직 실행 전"]);
+  expect(waitFootWords(card({ wait_last_run: { at_unix_ms: ago(2), ended: "exited", code: 1 } }), t())).toEqual(["마지막 실행 2분 전 · 종료 코드 1"]);
+  expect(waitFootWords(card({ wait_last_run: { at_unix_ms: ago(0), ended: "timed_out" } }), t())).toEqual(["마지막 실행 방금 · 시간 초과(5분)"]);
+  expect(waitFootWords(card({ wait_last_run: { at_unix_ms: ago(180), ended: "not_run" } }), t())).toEqual(["마지막 실행 3시간 전 · 실행 못 함"]);
+  // Met, the card says so and no last run.
+  expect(waitFootWords(card({ status: "done", wait_last_run: { at_unix_ms: ago(1), ended: "exited", code: 0 } }), t())).toEqual(["끝남"]);
+  // The card's name holds the command whole.
+  expect(waitCardWords(card({ wait_last_run: { at_unix_ms: ago(2), ended: "exited", code: 1 } }), t())).toBe("명령이 0으로 끝나면 · 30초마다 · pnpm --dir web test && test -f done · 마지막 실행 2분 전 · 종료 코드 1");
+  const last = { wait_last_run: { at_unix_ms: ago(2), ended: "exited" as const, code: 1 } };
+  expect(waitCardWords(card(last), initializeInterfaceI18n("en").t)).toBe("if the command exits 0 · every 30s · pnpm --dir web test && test -f done · last run 2m ago · exit 1");
+  expect(waitCardWords(card(last), initializeInterfaceI18n("zh-CN").t)).toBe("命令以 0 结束时 · 每 30 秒 · pnpm --dir web test && test -f done · 上次运行 2 分钟前 · 退出码 1");
+  expect(waitCardWords(card(last), initializeInterfaceI18n("ja").t)).toBe("コマンドが 0 で終わったら · 30秒ごと · pnpm --dir web test && test -f done · 前回の実行 2分前 · 終了コード 1");
+});
+
 it("gives a waiting card the state its head icon and border draw: waiting, unread, met or failed", () => {
   const state = (extra: Partial<LineNode>) => waitCard(waiting({ wait_target: { pr: 2528 }, ...extra }), "external", NOW)?.state;
   expect([state({}), state({ unread: true }), state({ status: "done" }), state({ wait_outcome: "closed_unmerged" }), state({ unread: true, wait_outcome: "expired" })]).toEqual(["waiting", "unread", "met", "failed", "failed"]);

@@ -167,6 +167,35 @@ mod tests {
         }
     }
 
+    /// A run's `PATH` is the one a pane's program gets on this machine: the
+    /// account's login environment (macOS and Linux: what the login shell
+    /// exports; Windows: what a new sign-in gets), the read Hide keeps for
+    /// the agents it starts, so `pnpm test` finds what it finds in a pane.
+    #[test]
+    fn a_run_gets_the_path_a_pane_gets() {
+        let folder = folder();
+        let line = if cfg!(windows) {
+            "[IO.File]::WriteAllText((Join-Path (Get-Location) 'path'), $env:Path)"
+        } else {
+            "printf %s \"$PATH\" > path"
+        };
+        assert_eq!(run_in(folder.path(), line, 30_000).unwrap(), RunEnd::Exited { code: Some(0) });
+        let seen = std::fs::read_to_string(folder.path().join("path")).unwrap();
+        let expected = hide_platform::programs::account_environment()
+            .and_then(|environment| {
+                environment
+                    .iter()
+                    .find(|(name, _)| name.to_string_lossy().eq_ignore_ascii_case("PATH"))
+                    .map(|(_, value)| value.to_string_lossy().into_owned())
+            })
+            .or_else(|| {
+                hide_platform::programs::account_path_now()
+                    .map(|path| path.to_string_lossy().into_owned())
+            })
+            .expect("the account's search");
+        assert_eq!(seen, expected);
+    }
+
     #[test]
     fn the_log_keeps_the_last_bytes_of_an_output() {
         let long = format!("{}é{}", "a".repeat(2000), "b".repeat(LOGGED_OUTPUT_BYTES - 1));

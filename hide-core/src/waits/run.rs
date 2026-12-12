@@ -1,0 +1,212 @@
+//! A wait on a command line (mission-151): `{"run": "<command>", "every":
+//! "1m", "timeout": "5m"}` runs the command on the waiter's machine, in its
+//! folder, every `every` after the previous run ended, and is met by a run
+//! that exits with code 0. The run itself is the node's
+//! (`hide_node_link::protocol::Call::RunLine`); when and how often is the
+//! core's (`runtime/wait_runs.rs`).
+
+use serde::{Deserialize, Serialize};
+
+pub use hide_node_link::run::RUN_LINE_MAX_BYTES;
+
+/// `every` when none is named: a minute.
+pub const DEFAULT_EVERY_SECS: u32 = 60;
+/// The shortest `every`: the wait clock's own ten seconds.
+pub const MIN_EVERY_SECS: u32 = 10;
+/// The longest `every`: an hour.
+pub const MAX_EVERY_SECS: u32 = 60 * 60;
+/// `timeout` when none is named: five minutes.
+pub const DEFAULT_TIMEOUT_SECS: u32 = 5 * 60;
+/// The shortest `timeout`: a second.
+pub const MIN_TIMEOUT_SECS: u32 = 1;
+/// The longest `timeout`: an hour.
+pub const MAX_TIMEOUT_SECS: u32 = 60 * 60;
+
+/// The form a run wait takes, which a refusal names.
+pub const RUN_FORM: &str = "one line of at most 4 KiB, with \"every\" from 10s to 1h (default 1m) and \"timeout\" from 1s to 1h (default 5m), such as 30s, 5m or 1h";
+
+/// What a run wait runs: the command exactly as written, how long after a
+/// run ends the next starts, and how long one run may take before it is
+/// ended with everything it started.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunAsk {
+    pub command: String,
+    pub every_secs: u32,
+    pub timeout_secs: u32,
+}
+
+impl RunAsk {
+    /// The ask a plan entry or `hide wait run` writes: the command, and
+    /// `every` and `timeout` as `30s`, `5m` or `1h`, each within its bounds;
+    /// none for anything else.
+    pub fn read(command: &str, every: Option<&str>, timeout: Option<&str>) -> Option<Self> {
+        if !hide_node_link::run::valid_line(command) {
+            return None;
+        }
+        let bounded = |span: Option<&str>, default: u32, min: u32, max: u32| match span {
+            None => Some(default),
+            Some(span) => span_seconds(span).filter(|secs| (min..=max).contains(secs)),
+        };
+        Some(Self {
+            command: command.to_owned(),
+            every_secs: bounded(every, DEFAULT_EVERY_SECS, MIN_EVERY_SECS, MAX_EVERY_SECS)?,
+            timeout_secs: bounded(
+                timeout,
+                DEFAULT_TIMEOUT_SECS,
+                MIN_TIMEOUT_SECS,
+                MAX_TIMEOUT_SECS,
+            )?,
+        })
+    }
+
+    /// The ask in words, the command whole: `` command `make test` ``.
+    pub fn words(&self) -> String {
+        format!("command `{}`", self.command)
+    }
+
+    /// `every` as it is written back, `1m`.
+    pub fn every(&self) -> String {
+        span_words(self.every_secs)
+    }
+
+    /// `timeout` as it is written back, `5m`.
+    pub fn timeout(&self) -> String {
+        span_words(self.timeout_secs)
+    }
+}
+
+/// `30s`, `5m`, `2h` or `3d` in seconds; anything else is none. The same
+/// shape a wait's `for` takes (`waits::span_minutes`), with seconds too.
+pub fn span_seconds(span: &str) -> Option<u32> {
+    let (digits, unit) = span.split_at(span.len().checked_sub(1)?);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let count: u32 = digits.parse().ok()?;
+    count.checked_mul(match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 60 * 60,
+        "d" => 24 * 60 * 60,
+        _ => return None,
+    })
+}
+
+/// `secs` written back in its largest whole unit: `1h`, `5m` or `90s`.
+pub fn span_words(secs: u32) -> String {
+    match secs {
+        secs if secs > 0 && secs.is_multiple_of(3600) => format!("{}h", secs / 3600),
+        secs if secs > 0 && secs.is_multiple_of(60) => format!("{}m", secs / 60),
+        secs => format!("{secs}s"),
+    }
+}
+
+/// How a wait's last run ended, as its screens show it
+/// (`contracts/snapshot-wire-enums.json`: `wait_run_ended`).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "ended", rename_all = "snake_case")]
+pub enum RunResult {
+    /// The command exited, with its code; none when a signal ended it.
+    Exited { code: Option<i32> },
+    /// Its timeout passed and the run was ended with what it started.
+    TimedOut,
+    /// It could not run: the shell did not start, the folder is gone or its
+    /// machine could not be reached. Why is in the diagnostic log.
+    NotRun,
+}
+
+impl RunResult {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Exited { .. } => "exited",
+            Self::TimedOut => "timed_out",
+            Self::NotRun => "not_run",
+        }
+    }
+
+    /// Whether it meets the wait: an exit with code 0.
+    pub fn met(self) -> bool {
+        self == Self::Exited { code: Some(0) }
+    }
+
+    /// The result in words, after `last run`: `exit 1`, `timed out (5m)`,
+    /// `could not run`.
+    pub fn words(self, ask: &RunAsk) -> String {
+        match self {
+            Self::Exited { code: Some(code) } => format!("exit {code}"),
+            Self::Exited { code: None } => "ended by a signal".to_owned(),
+            Self::TimedOut => format!("timed out ({})", ask.timeout()),
+            Self::NotRun => "could not run".to_owned(),
+        }
+    }
+}
+
+/// A wait's last run, which the screens show where its target is named:
+/// when it ended and how. Memory only (`runtime/wait_runs.rs`).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RunSeen {
+    pub at_unix_ms: u64,
+    #[serde(flatten)]
+    pub result: RunResult,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_ask_reads_its_command_and_spans_within_their_bounds() {
+        let ask = RunAsk::read("test -f x", None, None).unwrap();
+        assert_eq!(
+            (ask.every_secs, ask.timeout_secs, ask.every(), ask.timeout()),
+            (60, 300, "1m".to_owned(), "5m".to_owned())
+        );
+        assert_eq!(ask.words(), "command `test -f x`");
+        let ask = RunAsk::read("  make  test ", Some("10s"), Some("1h")).unwrap();
+        assert_eq!(ask.command, "  make  test ", "kept exactly as written");
+        assert_eq!((ask.every_secs, ask.timeout_secs), (10, 3600));
+        assert_eq!(RunAsk::read("x", Some("90s"), Some("1s")).unwrap().every(), "90s");
+        for (command, every, timeout) in [
+            ("", None, None),
+            ("a\nb", None, None),
+            ("x", Some("9s"), None),
+            ("x", Some("61m"), None),
+            ("x", None, Some("0s")),
+            ("x", None, Some("2h")),
+            ("x", Some("1w"), None),
+            ("x", Some("m"), None),
+            ("x", Some("-1m"), None),
+            ("x", Some("1.5m"), None),
+        ] {
+            assert_eq!(RunAsk::read(command, every, timeout), None, "{command:?} {every:?} {timeout:?}");
+        }
+        assert_eq!(RunAsk::read(&"x".repeat(RUN_LINE_MAX_BYTES + 1), None, None), None);
+    }
+
+    #[test]
+    fn a_result_meets_the_wait_only_by_exit_zero_and_says_how_it_ended() {
+        let ask = RunAsk::read("x", None, Some("5m")).unwrap();
+        assert!(RunResult::Exited { code: Some(0) }.met());
+        for unmet in [
+            RunResult::Exited { code: Some(1) },
+            RunResult::Exited { code: None },
+            RunResult::TimedOut,
+            RunResult::NotRun,
+        ] {
+            assert!(!unmet.met(), "{unmet:?}");
+        }
+        assert_eq!(RunResult::Exited { code: Some(1) }.words(&ask), "exit 1");
+        assert_eq!(RunResult::TimedOut.words(&ask), "timed out (5m)");
+        assert_eq!(RunResult::NotRun.words(&ask), "could not run");
+        let seen = RunSeen {
+            at_unix_ms: 5,
+            result: RunResult::Exited { code: Some(2) },
+        };
+        assert_eq!(
+            serde_json::to_value(seen).unwrap(),
+            json!({"at_unix_ms": 5, "ended": "exited", "code": 2})
+        );
+    }
+}

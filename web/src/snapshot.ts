@@ -445,6 +445,8 @@ export type SleepWait = {
   reference?: MissionWaitReference | null;
   /** The value a wait on free memory's machine cannot give now; absent while it reads. */
   unread?: MemoryUnread;
+  /** A wait on a command's last run, while it has one (mission-151). */
+  last_run?: RunSeen;
 };
 
 /** Why Hide put an agent to sleep (`contracts/snapshot-wire-enums.json`: `sleep_cause`): its machine was short of memory. */
@@ -1685,7 +1687,11 @@ export type MemoryAsk = true | string;
 /** The value a memory wait's machine cannot give now (`wait_memory_unread` in snapshot-wire-enums.json). */
 export type MemoryUnread = "level" | "available";
 /** What a waiting node waits on (`WaitTarget`, PRD core-wait D-02); `memory` is free memory on its machine (mission-151). */
-export type MissionWaitTarget = { pr: number } | { ci: number } | { branch: string } | { mission: string } | { node: { mission: string; node: string } } | { memory: MemoryAsk };
+/** What a wait on a command line runs (`RunAsk`, mission-151): the command exactly as written, how long after a run ends the next starts, and how long one run may take. */
+export type RunAsk = { command: string; every_secs: number; timeout_secs: number };
+/** How a run wait's last run ended (`wait_run_ended` in snapshot-wire-enums.json), and when (`RunSeen`). */
+export type RunSeen = { at_unix_ms: number } & ({ ended: "exited"; code: number | null } | { ended: "timed_out" } | { ended: "not_run" });
+export type MissionWaitTarget = { pr: number } | { ci: number } | { branch: string } | { mission: string } | { node: { mission: string; node: string } } | { memory: MemoryAsk } | { run: RunAsk };
 /** How a waiting node's wait failed (`wait_outcome`, D-17); met and open carry none. */
 export type MissionWaitOutcome = "closed_unmerged" | "ci_failed" | "mission_cancelled" | "node_dropped" | "expired";
 /** The change request a pull request or CI target names, as its code host writes it (`#12`, `!12`) and its page. */
@@ -1856,6 +1862,8 @@ export type MissionNode = {
   wait_target?: MissionWaitTarget;
   /** The value a wait on free memory's machine cannot give now, beside `unread`; absent otherwise and from a core before it. */
   wait_unread?: MemoryUnread;
+  /** A wait on a command line's last run, while it has one; absent otherwise and from a core before it. */
+  wait_last_run?: RunSeen;
   wait_until_unix_ms?: number;
   /** The progress of the mission it waits on, `끝 2/7` (D-16). */
   wait_progress?: { done: number; total: number };
@@ -3624,7 +3632,7 @@ export type DeskItem =
    * pressed (null on a card kept from before it was sent), and `refusal` the
    * line the operator sent with 거절.
    */
-  | { kind: "approval"; id: number; card: DeskCardKind; command: string; folder: string | null; reason: string | null; options: DeskOption[]; state: DeskApprovalState; chosen: DeskOptionKind | null; /** The agent's own name for the option pressed; absent where `chosen` is null and from an older core. */ answer?: string; refusal: string | null }
+  | { kind: "approval"; id: number; card: DeskCardKind; command: string; folder: string | null; reason: string | null; options: DeskOption[]; state: DeskApprovalState; chosen: DeskOptionKind | null; /** The agent's own name for the option pressed; absent where `chosen` is null and from an older core. */ answer?: string; refusal: string | null; /** The command lines the line would have Hide run in `folder`, each whole (a `hide wait run`, a plan's run waits, mission-151); absent when none and from an older core. */ runs?: string[] }
   /** `detail` is the install's last line, the sign-in command for `login_needed`, or the agent's own reason for `turn_failed` when it gave one. */
   | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null; detail: string | null }
   /** A letter Desk sent a running session (B16): handed work when `letter_kind` is `request`; no state, no place. `line` is its first line and `body` the whole letter (cut at 4 KiB; absent on one kept before it was); `read` once its runtime took it in; `mark` is the recipient row's now, for its chip. */

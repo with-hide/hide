@@ -173,6 +173,7 @@ mod usage_limit;
 mod view_areas;
 mod view_callers;
 mod view_feedback;
+pub(crate) mod wait_runs;
 mod view_sessions;
 mod waits;
 mod worker_resume;
