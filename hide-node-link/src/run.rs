@@ -40,12 +40,15 @@ pub enum StopAnswer {
     /// Neither going nor waiting here: it ended, or it has not come yet, and
     /// then it will not start.
     Absent,
+    /// Not here, and the node keeps as many names of runs still to come as
+    /// it holds: nothing is settled, and the stop is asked again later.
+    Full,
 }
 
 impl StopAnswer {
     /// Whether the run is neither going nor able to start on that node.
     pub fn settled(self) -> bool {
-        !matches!(self, Self::Going)
+        matches!(self, Self::Stopped | Self::Absent)
     }
 }
 
@@ -103,16 +106,17 @@ mod tests {
             run: "wait-1#7".into(),
         };
         assert!(stop.answered_by_device() && stop.is_control() && !stop.is_run());
+        let answers = [
+            StopAnswer::Going,
+            StopAnswer::Stopped,
+            StopAnswer::Absent,
+            StopAnswer::Full,
+        ];
         assert_eq!(
-            serde_json::to_value([StopAnswer::Going, StopAnswer::Stopped, StopAnswer::Absent])
-                .unwrap(),
-            json!(["going", "stopped", "absent"])
+            serde_json::to_value(answers).unwrap(),
+            json!(["going", "stopped", "absent", "full"])
         );
-        assert!(
-            !StopAnswer::Going.settled()
-                && StopAnswer::Stopped.settled()
-                && StopAnswer::Absent.settled()
-        );
+        assert_eq!(answers.map(StopAnswer::settled), [false, true, true, false]);
     }
 
     #[test]

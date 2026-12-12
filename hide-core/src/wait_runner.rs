@@ -56,21 +56,18 @@ const STOP_THREAD_LIMIT: usize = 16 * ASKING_LIMIT;
 
 /// The places under [`THREAD_LIMIT`] and [`STOP_THREAD_LIMIT`] the process's
 /// threads hold.
-static RUN_THREADS: LazyLock<Threads> = LazyLock::new(|| Threads {
-    held: Arc::default(),
-    limit: THREAD_LIMIT,
-});
-static STOP_THREADS: LazyLock<Threads> = LazyLock::new(|| Threads {
-    held: Arc::default(),
-    limit: STOP_THREAD_LIMIT,
-});
+static RUN_THREADS: LazyLock<Threads> = LazyLock::new(|| Threads::new(THREAD_LIMIT));
+static STOP_THREADS: LazyLock<Threads> = LazyLock::new(|| Threads::new(STOP_THREAD_LIMIT));
 
 /// A count of threads and its limit, shared by every coordinator (a test's
-/// own, in a test).
+/// own, in a test), and the owner of the threads a coordinator that ended
+/// left waiting on a node that did not answer: every coordinator's pass
+/// joins the ones that ended since.
 #[derive(Clone)]
 struct Threads {
     held: Arc<AtomicUsize>,
     limit: usize,
+    left: Arc<std::sync::Mutex<Vec<JoinHandle<()>>>>,
 }
 
 /// One place under the limit, given back when its thread ends.
@@ -83,6 +80,36 @@ impl Drop for Place {
 }
 
 impl Threads {
+    fn new(limit: usize) -> Self {
+        Self {
+            held: Arc::default(),
+            limit,
+            left: Arc::default(),
+        }
+    }
+
+    /// Takes on a thread its coordinator ended before it did.
+    fn keep(&self, thread: JoinHandle<()>) {
+        self.left
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push(thread);
+    }
+
+    /// Joins the threads taken on that have ended.
+    fn reap(&self) {
+        let mut left = self.left.lock().unwrap_or_else(|error| error.into_inner());
+        let mut kept = Vec::with_capacity(left.len());
+        for thread in left.drain(..) {
+            if thread.is_finished() {
+                let _ = thread.join();
+            } else {
+                kept.push(thread);
+            }
+        }
+        *left = kept;
+    }
+
     fn take(&self) -> Option<Place> {
         if self.held.fetch_add(1, Ordering::AcqRel) >= self.limit {
             self.held.fetch_sub(1, Ordering::AcqRel);
@@ -198,6 +225,8 @@ impl Ended {
 /// The runs one machine's coordinator has in flight, and its asks to stop.
 pub(crate) struct RunWorkers {
     node: Arc<dyn NodeLink>,
+    /// How long an ending coordinator waits for its asks and runs.
+    stop_wait: Duration,
     run_threads: Threads,
     stop_threads: Threads,
     running: Vec<Running>,
@@ -206,12 +235,18 @@ pub(crate) struct RunWorkers {
 
 impl RunWorkers {
     pub(crate) fn new(node: Arc<dyn NodeLink>) -> Self {
-        Self::counted(node, RUN_THREADS.clone(), STOP_THREADS.clone())
+        Self::counted(node, RUN_THREADS.clone(), STOP_THREADS.clone(), STOP_WAIT)
     }
 
-    fn counted(node: Arc<dyn NodeLink>, run_threads: Threads, stop_threads: Threads) -> Self {
+    fn counted(
+        node: Arc<dyn NodeLink>,
+        run_threads: Threads,
+        stop_threads: Threads,
+        stop_wait: Duration,
+    ) -> Self {
         Self {
             node,
+            stop_wait,
             run_threads,
             stop_threads,
             running: Vec::new(),
@@ -262,8 +297,11 @@ impl RunWorkers {
         }
     }
 
-    /// The answers that came since the last call.
+    /// The answers that came since the last call. It also joins the
+    /// threads an ended coordinator left that have ended since.
     pub(crate) fn finished(&mut self) -> Ended {
+        self.run_threads.reap();
+        self.stop_threads.reap();
         let mut ended = Ended::default();
         self.running.retain_mut(|running| {
             match running.worker.answered(None, RunAnswer::Unknown) {
@@ -290,7 +328,9 @@ impl RunWorkers {
 
 impl Drop for RunWorkers {
     /// The coordinator ended: every run it has going is asked to stop, and
-    /// the asks and the runs' answers are waited for, [`STOP_WAIT`] in all.
+    /// the asks and the runs' answers are waited for, [`STOP_WAIT`] in all;
+    /// a thread still waiting then is handed to the threads' owner, which
+    /// joins it once its call ended.
     fn drop(&mut self) {
         let going: Vec<(u64, String)> = self
             .running
@@ -298,23 +338,33 @@ impl Drop for RunWorkers {
             .map(|running| (running.token, running.run.clone()))
             .collect();
         self.stop(going);
-        let until = Instant::now() + STOP_WAIT;
+        let until = Instant::now() + self.stop_wait;
         let left = || Some(until.saturating_duration_since(Instant::now()));
         for asking in &mut self.asking {
-            asking.worker.answered(left(), None);
+            if asking.worker.answered(left(), None).is_none()
+                && let Some(thread) = asking.worker.thread.take()
+            {
+                self.stop_threads.keep(thread);
+            }
         }
         for running in &mut self.running {
             if running
                 .worker
                 .answered(left(), RunAnswer::Unknown)
                 .is_none()
+                && let Some(thread) = running.worker.thread.take()
             {
+                // Its node answers nothing: the thread ends with its call,
+                // and the threads' owner joins it then.
                 crate::diagnostic!(serde_json::json!({
                     "component": "waits", "kind": "wait.run_worker_left",
                     "run": running.run,
                 }));
+                self.run_threads.keep(thread);
             }
         }
+        self.run_threads.reap();
+        self.stop_threads.reap();
     }
 }
 
@@ -428,10 +478,7 @@ mod tests {
     }
 
     fn threads(limit: usize) -> Threads {
-        Threads {
-            held: Arc::default(),
-            limit,
-        }
+        Threads::new(limit)
     }
 
     /// A node whose runs go until it is asked to stop them, as a node's
@@ -579,9 +626,14 @@ mod tests {
             Arc::clone(&node) as Arc<dyn NodeLink>,
             runs.clone(),
             stops.clone(),
+            STOP_WAIT,
         );
-        let mut second =
-            RunWorkers::counted(Arc::clone(&node) as Arc<dyn NodeLink>, runs.clone(), stops);
+        let mut second = RunWorkers::counted(
+            Arc::clone(&node) as Arc<dyn NodeLink>,
+            runs.clone(),
+            stops,
+            STOP_WAIT,
+        );
         first.start(vec![job(1, "hold")]);
         second.start(vec![job(2, "hold"), job(3, "hold")]);
         let until = Instant::now() + Duration::from_secs(10);
@@ -614,18 +666,15 @@ mod tests {
         }
     }
 
-    /// A coordinator that ends waits for its asks and its runs' answers
-    /// [`STOP_WAIT`] in all, never for a run's own timeout, and a stop the
-    /// node did not answer comes back unanswered for the core to ask again;
-    /// the worker left waiting on that node keeps its place under the limit.
+    /// A stop the node did not answer comes back unanswered, for the core
+    /// to ask again.
     #[test]
     #[allow(
         clippy::disallowed_methods,
         reason = "a bounded poll for the stop's answer"
     )]
-    fn an_ending_coordinator_waits_a_bounded_time_and_an_unanswered_stop_says_so() {
-        let runs = threads(4);
-        let mut workers = RunWorkers::counted(Arc::new(Deaf), runs.clone(), threads(4));
+    fn an_unanswered_stop_says_so() {
+        let mut workers = RunWorkers::counted(Arc::new(Deaf), threads(4), threads(4), STOP_WAIT);
         workers.stop(vec![(9, "wait-9#9".to_owned())]);
         let until = Instant::now() + Duration::from_secs(30);
         let stops = loop {
@@ -636,20 +685,83 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20)); // wait-ok: the stop's answer, within its 10 s wait
         };
         assert_eq!(stops, [(9, None)]);
+    }
+
+    /// A node whose run calls wait until the test lets them go, and which
+    /// answers each stop that the run is absent.
+    #[derive(Default)]
+    struct Gate {
+        open: Mutex<bool>,
+        waiting: Mutex<usize>,
+        moved: Condvar,
+    }
+
+    impl NodeLink for Gate {
+        fn call(&self, call: Call, timeout: Duration) -> Result<LinkAnswer, LinkError> {
+            if let Call::RunStop { .. } = call {
+                return Ok(serde_json::to_value(StopAnswer::Absent).unwrap().into());
+            }
+            *self.waiting.lock().unwrap() += 1;
+            self.moved.notify_all();
+            let open = self.open.lock().unwrap();
+            let _ = self
+                .moved
+                .wait_timeout_while(open, timeout, |open| !*open)
+                .unwrap();
+            *self.waiting.lock().unwrap() -= 1;
+            Err(LinkError::Unknown("the gate let it go".into()))
+        }
+    }
+
+    /// A coordinator that ends waits its bounded time, never a run's own
+    /// timeout; a worker its node leaves waiting then is handed to the
+    /// threads' owner, which joins it once its call ended, at the next pass
+    /// of any coordinator sharing it.
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a bounded poll for the threads' places"
+    )]
+    fn an_ending_coordinator_hands_a_waiting_worker_to_an_owner_that_joins_it() {
+        let gate = Arc::new(Gate::default());
+        let runs = threads(4);
+        let wait = Duration::from_millis(200);
+        let mut workers = RunWorkers::counted(
+            Arc::clone(&gate) as Arc<dyn NodeLink>,
+            runs.clone(),
+            threads(4),
+            wait,
+        );
         let mut long = job(1, "hold");
         long.timeout_ms = 3_600_000;
         workers.start(vec![long]);
+        let until = Instant::now() + Duration::from_secs(10);
+        while *gate.waiting.lock().unwrap() == 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5)); // wait-ok: the run's call reached the node
+        }
         let started = Instant::now();
         drop(workers);
         assert!(
-            started.elapsed() < STOP_WAIT + Duration::from_secs(5),
+            started.elapsed() < Duration::from_secs(5),
             "{:?}",
             started.elapsed()
         );
-        assert_eq!(
-            runs.held.load(Ordering::Acquire),
-            1,
-            "its place is held until its call ends"
+        assert_eq!(runs.left.lock().unwrap().len(), 1, "handed to the owner");
+        assert_eq!(runs.held.load(Ordering::Acquire), 1);
+        *gate.open.lock().unwrap() = true;
+        gate.moved.notify_all();
+        let mut next = RunWorkers::counted(
+            Arc::clone(&gate) as Arc<dyn NodeLink>,
+            runs.clone(),
+            threads(4),
+            wait,
         );
+        let until = Instant::now() + Duration::from_secs(10);
+        while !runs.left.lock().unwrap().is_empty() && Instant::now() < until {
+            next.finished();
+            std::thread::sleep(Duration::from_millis(5)); // wait-ok: the let-go worker's end, at once
+        }
+        assert!(runs.left.lock().unwrap().is_empty(), "joined");
+        assert_eq!(runs.held.load(Ordering::Acquire), 0, "its place given back");
     }
 }

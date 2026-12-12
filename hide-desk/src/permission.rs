@@ -335,19 +335,10 @@ fn read_plan_file(path: &str, folder: &str) -> Result<String, RunsUnread> {
             .map_err(|_| RunsUnread::Plan)?
             .join(path)
     };
-    // Only a regular file is read: a FIFO with no writer would hold the
-    // open, and a device or socket the read, with the card unshown. Its
-    // opened handle is checked again, for a path that changed between.
-    let regular = |metadata: std::io::Result<std::fs::Metadata>| {
-        metadata.is_ok_and(|metadata| metadata.is_file())
-    };
-    if !regular(std::fs::metadata(&path)) {
-        return Err(RunsUnread::Plan);
-    }
-    let file = std::fs::File::open(&path).map_err(|_| RunsUnread::Plan)?;
-    if !regular(file.metadata()) {
-        return Err(RunsUnread::Plan);
-    }
+    // Only a regular file is read, opened so that nothing at the name can
+    // hold the card back: a FIFO with no writer, a device or a link swapped
+    // in is refused at the open itself, never waited on.
+    let file = hide_platform::fs::open_regular(&path).map_err(|_| RunsUnread::Plan)?;
     let mut text = String::new();
     use std::io::Read;
     file.take(PLAN_FILE_MAX_BYTES + 1)
