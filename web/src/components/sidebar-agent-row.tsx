@@ -2,7 +2,7 @@ import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { botStarter } from "../bots";
 import { memo, useRef, type KeyboardEvent } from "react";
 import { AgentRowMark } from "../AgentRowMark";
-import { conductorBotFace } from "../deskBots";
+import { opensBotFace } from "../deskBots";
 import { agentClosing, treeCloseProgress } from "../close";
 import { useInterfaceTranslation } from "../i18n/client";
 import { useShellStore } from "../store";
@@ -163,7 +163,7 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
 }) {
   const { t } = useInterfaceTranslation();
   const main = useRef<HTMLButtonElement>(null);
-  const conductor = useShellStore((s) => conductorBotFace(agent, s.desk));
+  const conductor = useShellStore((s) => opensBotFace(agent, s.desk));
   // `Rename…` names the row's session in its title's place (docs/ui-behavior/sidebar.md).
   const session = sessionOfAgent(agent);
   const rename = useSessionRename(session, main);

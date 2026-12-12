@@ -5,7 +5,7 @@
 
 A mission started from a Hide Bot thread asks and ends in that thread (with-hide/hide#3802, the approved drawing of 2026-12-09 ① ②); the thread's head keeps the mission chip [hide-bot.md](hide-bot.md) describes.
 The thread's bot hands the mission off and never answers it, and its instructions (`hide-desk/src/instructions.md`) have it tell the operator that the mission's questions and its end come to this thread's card, never that the Conductor asks them elsewhere.
-The mission has no row of its own on the operator's lists while Hide Bot is on: the thread's row stands for it and wears its chip, the Conductor's own prompts call as the thread's 내 차례 line, and the thread stays in 작업 중 until the mission closes and is a line to read then (operator decision 2026-12-11, mission-147, [bots-and-notices.md](hide-bot/bots-and-notices.md#the-sidebars-bots-and-내-차례)).
+The mission has no row of its own on the operator's lists while Hide Bot is on: the thread's row stands for it and wears its chip, the Conductor's own prompts call as the thread's 내 차례 line, its row in the thread's tab opens this thread and is read with it, and the thread stays in 작업 중 until the mission closes and is a line to read then (operator decision 2026-12-11, mission-147, [bots-and-notices.md](hide-bot/bots-and-notices.md#the-sidebars-bots-and-내-차례)).
 
 ## The thread keeps its missions
 

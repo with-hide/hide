@@ -2299,22 +2299,22 @@ pub(crate) fn page_sessions(
         HideCall::Plan | HideCall::View { .. } | HideCall::Mission { .. } => None,
     });
     let place = |record: &crate::coordination::AgentRecord| {
-        let bot_thread = record.actor.desk_thread_number();
+        let desk_thread = record.actor.desk_thread_number();
         ThreadSession {
-            pane_id: if bot_thread.is_some() || record.ended {
+            pane_id: if desk_thread.is_some() || record.ended {
                 String::new()
             } else {
                 record.pane_on(node)
             },
             machine: record.machine.clone(),
-            name: (record.ended && bot_thread.is_none()).then(|| {
+            name: (record.ended && desk_thread.is_none()).then(|| {
                 record
                     .name
                     .as_deref()
                     .unwrap_or(&record.actor.name)
                     .to_owned()
             }),
-            bot_thread,
+            desk_thread,
         }
     };
     // A receipt gives the registration the letter went to. A successor

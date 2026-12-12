@@ -652,8 +652,8 @@ mod tests {
     #[test]
     fn a_thread_s_mission_session_is_off_the_list_but_found_and_a_kept_session_is_not() {
         let mut rest = with_tasks(json!({"navigator": {"agents": [
-            agent("conductor", "seen", 5, json!({"unlisted": true, "bot_mission": 1, "demand": "question"})),
-            agent("kept", "seen", 5, json!({"unlisted": true, "bot_thread": 1})),
+            agent("conductor", "seen", 5, json!({"unlisted": true, "bot_owner": {"thread": 1, "hold": "mission"}, "demand": "question"})),
+            agent("kept", "seen", 5, json!({"unlisted": true, "bot_owner": {"thread": 1, "hold": "kept"}})),
         ]}}));
         rest["navigator"]["devices"][0]["agent_scope"]["tasks"]["cards"] = json!([]);
         let projection = project(&rest, "local");
@@ -685,7 +685,7 @@ mod tests {
                     &format!("quiet-{at}"),
                     "seen",
                     5,
-                    json!({"unlisted": true, "bot_mission": 1, "identity_label": big.clone()}),
+                    json!({"unlisted": true, "bot_owner": {"thread": 1, "hold": "mission"}, "identity_label": big.clone()}),
                 )
             })
             .collect();
@@ -693,7 +693,7 @@ mod tests {
             "asking",
             "seen",
             5,
-            json!({"unlisted": true, "bot_mission": 1, "demand": "approval"}),
+            json!({"unlisted": true, "bot_owner": {"thread": 1, "hold": "mission"}, "demand": "approval"}),
         ));
         let mut rest = with_tasks(json!({"navigator": {"agents": agents}}));
         rest["navigator"]["devices"][0]["agent_scope"]["tasks"]["cards"] = json!([]);

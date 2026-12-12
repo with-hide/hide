@@ -823,10 +823,7 @@ fn bot_tab_rows<'a>(
     agents
         .iter()
         .copied()
-        .filter(|row| {
-            (row.bot_thread.is_some() || row.bot_mission.is_some())
-                && panes.contains(row.pane_id.as_str())
-        })
+        .filter(|row| row.bot_owner.is_some() && panes.contains(row.pane_id.as_str()))
         .collect()
 }
 

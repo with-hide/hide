@@ -119,7 +119,7 @@ fn row(owner: Owner, doing: Doing) -> SidebarAgentSnapshot {
             });
         }
         Owner::Connection => agent.tool = Some(tool()),
-        Owner::Bot => agent.bot_thread = Some(7),
+        Owner::Bot => agent.bot_owner = Some(crate::model::BotOwner::kept(7)),
     }
     agent
 }

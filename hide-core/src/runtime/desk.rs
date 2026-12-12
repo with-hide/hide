@@ -5087,7 +5087,7 @@ mod tests {
         };
         let list_for_bot_parent = |runtime: &mut Runtime, child| {
             let mut row = crate::sidebar::project_agent(child).unwrap();
-            row.bot_thread = Some(1);
+            row.bot_owner = Some(crate::model::BotOwner::kept(1));
             runtime.snapshot.navigator.agents = vec![row];
             runtime.desk_note_session_asks();
             runtime.desk_fold(1).map(|fold| fold.text)

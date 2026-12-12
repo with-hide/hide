@@ -150,8 +150,8 @@ export type RowTurn = {
   left: { background: number; children: number; subagents: number };
 };
 
-/** The thread a mission's Conductor was handed off by (`SidebarAgentSnapshot::bot_conductor`): its bot, absent for the default bot's, and its number. */
-export type BotConductor = { bot?: string; thread: number };
+/** A Hide Bot thread a row names (`BotThreadRef`): its bot, absent for the default bot's, and its number. */
+export type BotThreadRef = { bot?: string; thread: number };
 
 export type AgentRow = {
   /** Absent on older cores; the shell offers no conversation toggle then. */
@@ -164,13 +164,12 @@ export type AgentRow = {
   tool?: ToolWork;
   /** The operator's lists leave this row out (`agent_state::listed_for_operator`); the core's scopes already did, and the phone reads it. */
   unlisted?: boolean;
-  /** The Hide Bot thread that handed this mission's Conductor off, from the core's record of the handoff: the row wears that bot's face and opens the thread. */
-  bot_conductor?: BotConductor;
   /**
-   * The Hide Bot thread whose mission this session works in, its Conductor or a session under it (mission-147): the thread's row
-   * stands for it on every list, so the core leaves it `unlisted`; absent for every other row.
+   * What a press on the row opens instead of its own session (`SidebarAgentSnapshot::opens`, mission-150): the Hide Bot thread that
+   * handed it off as a mission's Conductor, whose bot's face the row wears in its logo's place. The core decides it from the thread
+   * that owns the row; a screen follows it and judges nothing of its own. Absent for every row a press opens itself.
    */
-  bot_mission?: number;
+  opens?: BotThreadRef;
   resolved?: { at_unix_ms: number; source: "operator" | "automatic" } | null;
   /** Resolved within the last 24 hours, so Sessions still lists it. */
   resolved_recent?: boolean;

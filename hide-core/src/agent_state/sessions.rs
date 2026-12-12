@@ -91,8 +91,7 @@ pub(crate) fn revisit_of(
 /// Needs You until it is answered, so it is never one.
 fn read_open_ask(agent: &SidebarAgentSnapshot) -> bool {
     agent.lineage_parent_pane_id.is_none()
-        && agent.bot_thread.is_none()
-        && agent.bot_mission.is_none()
+        && agent.bot_owner.is_none()
         && super::axes::demand_of(agent) != super::axes::AgentDemand::None
         && agent.group != "needs_you"
         && !agent.blocked

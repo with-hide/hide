@@ -1420,7 +1420,8 @@ impl Runtime {
         live_pane_ids: Option<&HashSet<String>>,
     ) -> bool {
         let look = self.reading_local_look();
-        let looked_at = look.iter().map(String::as_str).collect::<Vec<_>>();
+        let looked = looked_with_threads(&look, agents, &self.reading_threads());
+        let looked_at = looked.iter().map(String::as_str).collect::<Vec<_>>();
         let mut records = std::mem::take(&mut self.snapshot.ui_state.pane_read_records);
         let mut changes = Vec::new();
         if let Some(live_pane_ids) = live_pane_ids {
@@ -1635,13 +1636,14 @@ impl Runtime {
                 .get(&remote.target_id)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
+            let looked = looked_with_threads(looked_at, &session.agents, &look.threads);
             let before = session.agents.clone();
             changes.extend(crate::agent_state::apply_read_state(
                 &mut session.agents,
                 Default::default(),
                 &mut records,
                 self.read_connection(Some(&remote.target_id)),
-                &looked_at.iter().map(String::as_str).collect::<Vec<_>>(),
+                &looked.iter().map(String::as_str).collect::<Vec<_>>(),
             ));
             if before != session.agents {
                 self.project_published_remote_rows(&remote.target_id, session);
@@ -1799,11 +1801,16 @@ impl Runtime {
         );
         self.lay_unseen_views(&mut session.agents);
         self.lay_human_turns(&mut session.agents);
+        // A device's row a Hide Bot thread of this core owns is read through
+        // that thread's look (`looked_with_threads`), so its owner is laid
+        // before the read axis, as at every later pass.
+        self.lay_bot_work(&mut session.agents);
         crate::agent_state::apply_lineage(
             &mut session.agents,
             &session.workspaces,
             &self.snapshot.ui_state.expanded_agent_pane_ids,
         );
+        let looked = looked_with_threads(&look, &session.agents, &self.reading_threads());
         let mut records = std::mem::take(&mut self.snapshot.ui_state.pane_read_records);
         let mut changes = crate::agent_state::prune_read_records(
             &mut records,
@@ -1821,7 +1828,7 @@ impl Runtime {
             Default::default(),
             &mut records,
             connection,
-            &look.iter().map(String::as_str).collect::<Vec<_>>(),
+            &looked.iter().map(String::as_str).collect::<Vec<_>>(),
         ));
         self.read_look.devices.insert(target_id.to_owned(), look);
         self.snapshot.ui_state.pane_read_records = records;
@@ -2300,7 +2307,12 @@ impl Runtime {
         let mut beside = None;
         for agent in &self.snapshot.navigator.agents {
             // A bot thread's own sessions are placed below, from its work.
-            if agent.bot_thread.is_some() && agent.lineage_depth == 0 {
+            if agent
+                .bot_owner
+                .as_ref()
+                .is_some_and(crate::model::BotOwner::thread_answers)
+                && agent.lineage_depth == 0
+            {
                 continue;
             }
             if !agent.delegated
@@ -4863,6 +4875,20 @@ pub(super) fn remote_checkout<'a>(
 /// machine (S6 B14-B16, B21). A device pane has no local hook tokens; the
 /// projection reports it as uninstrumented for in-process counts, while its
 /// engine-declared children are still known.
+/// `look` with the rows of `agents` the operator reads through a Hide Bot
+/// thread they look at (`agent_state::looked_through_threads`): the panes
+/// one read of the axis takes as looked at.
+fn looked_with_threads(
+    look: &[String],
+    agents: &[SidebarAgentSnapshot],
+    threads: &BTreeSet<u64>,
+) -> Vec<String> {
+    look.iter()
+        .cloned()
+        .chain(crate::agent_state::looked_through_threads(agents, threads).map(str::to_owned))
+        .collect()
+}
+
 fn sync_remote_pane_relations(session: &mut RemoteSessionSnapshot) -> bool {
     let agents = &session.agents;
     let mut changed = false;

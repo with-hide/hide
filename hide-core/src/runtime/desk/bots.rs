@@ -385,7 +385,7 @@ impl Runtime {
                 continue;
             }
             let Some(line) = session
-                .bot_thread
+                .desk_thread
                 .and_then(|thread| self.desk.threads.line(thread))
             else {
                 continue;
