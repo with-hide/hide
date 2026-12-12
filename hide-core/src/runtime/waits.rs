@@ -596,7 +596,8 @@ impl Runtime {
     }
 
     /// Whether any wait on free memory is open: an agent's, or a waiting
-    /// node of an open mission.
+    /// node of an open mission still judged (a finished or expired one is
+    /// no longer).
     pub(super) fn has_memory_waits(&self) -> bool {
         self.snapshot
             .ui_state
@@ -605,9 +606,10 @@ impl Runtime {
             .any(|wait| matches!(wait.target, WaitTarget::Memory(_)))
             || self.missions.book.missions.iter().any(|mission| {
                 mission.status.open()
-                    && mission
-                        .nodes()
-                        .any(|node| matches!(node.plan.wait_target, Some(WaitTarget::Memory(_))))
+                    && mission.nodes().any(|node| {
+                        matches!(node.plan.wait_target, Some(WaitTarget::Memory(_)))
+                            && super::mission_outside::judged(node)
+                    })
             })
     }
 

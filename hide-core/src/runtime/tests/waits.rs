@@ -1375,4 +1375,7 @@ fn the_minute_between_memory_releases_holds_across_a_restart() {
     memory(&mut runtime, Ok(MemoryPressure::Normal), restarted + 60_000);
     tick(&mut runtime, restarted + 60_000);
     assert_eq!(node_view(&runtime, "wait").status, NodeStatus::Done);
+    // A finished memory node in its still open mission is no wait: the
+    // release pass ends at its guard (review round 2, R5).
+    assert!(!runtime.has_memory_waits());
 }
