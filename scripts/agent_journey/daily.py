@@ -341,10 +341,31 @@ def stores_size(home):
     return sum(size(home / name) for name in STORES)
 
 
+def build_lock_usable(path):
+    """Whether this account can hold the machine's shared cargo lock now and
+    make it again when someone removes it: `lockf` creates a lock that is not
+    there, so a lock in a folder the account cannot create files in, such as
+    another account's home, stops every run from the day it is removed
+    (2026-12-12, lockf's exit 73). Opens it as `lockf` does, from the
+    checkout it runs in, creating it."""
+    path = CHECKOUT / path
+    if not os.access(path.parent, os.W_OK | os.X_OK):
+        return False
+    try:
+        os.close(os.open(path, os.O_RDONLY | os.O_CREAT, 0o666))
+    except OSError:
+        return False
+    return True
+
+
 def build(settings, stream, env):
     """The journey's binaries, built while holding the shared cargo lock,
     under an owner of the build's own limits; the lock goes with the build's
     tree (`lockf` holds it for its child)."""
+    # Before any build: a lock the account cannot hold is the machine's
+    # setup to change, never the code's build failure.
+    if not build_lock_usable(settings["cargo_lock"]):
+        raise Stage("build lock unavailable")
     within_caps(stream)
     script = " && ".join("bash scripts/verify-cargo.sh " + " ".join(argv) for argv, _ in BUILDS)
     argv = ["/usr/bin/lockf", "-k", "-t", str(LOCK_WAIT_SECONDS), settings["cargo_lock"], "/bin/bash", "-c", script]
@@ -643,6 +664,10 @@ def setup(args):
         # journey's 15 s command cap (on the mini, 2026-11-28).
         print("refused: the journey's checkout must be a full clone, not a partial one", file=sys.stderr)
         return 2
+    if not build_lock_usable(args.cargo_lock):
+        print("refused: the shared cargo lock must be in a folder this account can create it in, such as /tmp, "
+              "never another account's home: a run makes it again when someone removes it", file=sys.stderr)
+        return 2
     (Path.home() / account.MARKER).write_text("The daily real-login journey's account (scripts/agent_journey/account.py).\n")
     for folder in ("logs", "bin", "clis", "cargo-home"):
         (root / folder).mkdir(parents=True, exist_ok=True)
@@ -689,7 +714,9 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("run", help="one run now (the LaunchAgent's command)")
     made = commands.add_parser("setup", help="once, as the journey account")
-    made.add_argument("--cargo-lock", type=Path, required=True, help="the machine's shared cargo lock file")
+    made.add_argument("--cargo-lock", type=Path, required=True,
+                      help="the machine's shared cargo lock file, in a folder every account that builds there can "
+                           "create files in, such as /tmp")
     made.add_argument("--toolchain-bin", type=Path, required=True, help="the folder of the machine's rustup cargo")
     made.add_argument("--rustup-home", type=Path, required=True, help="the machine's RUSTUP_HOME, read only")
     asked = commands.add_parser("request", help="ask the account's session to run now")
