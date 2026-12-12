@@ -147,7 +147,7 @@ test("a worker's run wait sleeps it until its command exits 0, and a run waiting
     const panel = page.locator('[data-mission-panel="ready"]');
     await expect(panel.locator("[data-panel-run-command]")).toHaveText(nodeCommand, { timeout: 20_000 }); // wait-ok: the node's panel drawn after the card's press
     await panel.screenshot({ path: test.info().outputPath("wait-run-node-panel.png") });
-    await page.keyboard.press("Escape");
+    await panel.locator("[data-panel-close]").click();
     await expect(page.locator("[data-mission-panel]")).toHaveCount(0);
     await withControl(live, (control) => chooseCoreLanguage(control, "ko"));
     await expect(card.locator("[data-wait-last-run]")).toContainText("종료 코드 1", { timeout: 20_000 }); // wait-ok: the card drawn again in the core's new language
