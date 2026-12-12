@@ -7,7 +7,7 @@ import { closePane, focusTab, newTab, sendKeys, tabPanes, tabsOf, withControl } 
 import { spawnChild } from "./fixture-agents";
 import { waitForTerminal } from "./group-start-helper";
 import { startHided, type Daemon } from "./hided-fixture";
-import { countSent, enterWorkspace, screenshot, showTool } from "./wire";
+import { countSent, enterWorkspace, hideExplorer, screenshot, showExplorer, showTool } from "./wire";
 import { chord } from "./chords";
 import { quietFor } from "./wait";
 
@@ -303,14 +303,14 @@ test("a press on a tab closes a floating tool, and a tab dragged onto the standi
     await tab(page, group.second).click();
     await expect(screen).toHaveAttribute("data-lane-mode", "closed");
     await tab(page, group.first).click();
-    // A file opened from the Explorer settles beside the panes when the Explorer closes.
+    // The file tree stands the desk beside the panes, and a file opened from it keeps it standing when the tree goes
+    // (mission-152).
     fs.writeFileSync(path.join(group.stack.folder, "notes.md"), "# notes\n");
-    await showTool(page, "explorer");
+    await showExplorer(page);
     await page.locator('[data-explorer-row$="/notes.md"]').click();
     await expect(screen).toHaveAttribute("data-lane-view", "documents");
-    await expect(screen).toHaveAttribute("data-lane-mode", "overlay");
-    await page.locator('[data-lane="explorer"] [data-explorer-tree]').focus();
-    await page.keyboard.press("Escape");
+    await expect(screen).toHaveAttribute("data-lane-mode", "docked");
+    await hideExplorer(page);
     await expect(screen).toHaveAttribute("data-lane-mode", "docked");
     const desk = await box(page.locator('[data-lane-frame="docked"]'));
     const beforeDeskDrop = await shape(page);

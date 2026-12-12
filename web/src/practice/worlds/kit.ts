@@ -541,7 +541,7 @@ export function deskSnapshot(desks: readonly PracticeDesk[], front: string, nowM
     status: { async_operations: desks.flatMap((desk) => desk.model.operations) },
     pane_layouts: desks.flatMap((desk) => desk.model.tabs.map((tab) => ({ workspace_id: desk.place.project, tab_id: tab.id, focused_pane_id: tab.focused, zoomed: tab.zoomed, root: tab.root }))),
     workspace_view: {
-      device_id: "local", path: main.path, open: false, tray: { tab_id: "t1", shown: false, count: 0 }, tool: null, document_width: null, explorer_width: null, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
+      device_id: "local", path: main.path, open: false, tray: { tab_id: "t1", shown: false, count: 0 }, tool: null, document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
       layout: { root: { area: { id: "v1", active: null, displays: [] } }, active_area: "v1", display_count: 0, limits: { areas: 4, depth: 3, displays: 32 } },
       agent_layout: agentLayout,
     },

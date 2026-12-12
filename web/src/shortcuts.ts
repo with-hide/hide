@@ -35,7 +35,7 @@
 // lists the whole table on both systems.
 
 import type { HostKind } from "./host";
-import { TOOLS, type Tool } from "./laneTools";
+import { RAIL_ITEMS, type RailItem } from "./laneTools";
 
 export type Chord = {
   code: string;
@@ -179,18 +179,19 @@ export type AreaCommandId = (typeof AREA_COMMANDS)[number];
 /**
  * One command per rail icon (PRD lane-last-tool-chords; PRD sidebar-task-lens
  * D-19, D-29): the lane opens on that tool, or closes when it already shows
- * it, as pressing the icon does. The checkout's tools take a letter of their
- * name (⇧⌘E Explorer, ⇧⌘G Changes), Alt+Shift with the same letter elsewhere
+ * it, as pressing the icon does; the folder's opens or takes away the file
+ * tree in the viewing column's list column (mission-152). The checkout's take
+ * a letter of their name (⇧⌘E Explorer, ⇧⌘G Changes), Alt+Shift with the same letter elsewhere
  * (PRD lane-two-columns D-08); the Project and Memory tools have no chord
  * until one is bound, because ⇧⌘L opens Memory without closing it
  * (`open_project_memory`) and ⇧⌘R the sidebar's PR list (`open_sidebar_prs`, B25).
  */
-export type LaneToolCommandId = `toggle_lane_${Tool}`;
-export const LANE_TOOL_COMMANDS: readonly LaneToolCommandId[] = TOOLS.map((tool): LaneToolCommandId => `toggle_lane_${tool}`);
+export type LaneToolCommandId = `toggle_lane_${RailItem}`;
+export const LANE_TOOL_COMMANDS: readonly LaneToolCommandId[] = RAIL_ITEMS.map((tool): LaneToolCommandId => `toggle_lane_${tool}`);
 const LANE_TOOL_TITLES: Record<LaneToolCommandId, string> = {
   toggle_lane_project: "Toggle Project tool",
   toggle_lane_memory: "Toggle Hide AI tool",
-  toggle_lane_explorer: "Toggle Explorer tool",
+  toggle_lane_explorer: "Show or hide files",
   toggle_lane_changes: "Toggle Changes tool",
 };
 const LANE_TOOL_CHORDS: Record<LaneToolCommandId, { browser: Chord | null; electron: Chord | null; moved: boolean }> = {

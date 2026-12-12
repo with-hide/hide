@@ -723,11 +723,7 @@ fn revealing_a_file_switches_the_checkout_and_settles_the_whole_screen_at_once()
         snapshot.navigator.focused_checkout_id.as_deref(),
         Some(second_id.as_str())
     );
-    assert!(snapshot.ui_state.right_panel_visible);
-    assert_eq!(
-        snapshot.ui_state.right_panel_section,
-        RightPanelSection::Explorer
-    );
+    assert!(snapshot.ui_state.explorer_shown);
     assert_eq!(
         snapshot.ui_state.selected_path.as_deref(),
         Some(target.to_string_lossy().as_ref())
@@ -822,11 +818,7 @@ fn revealing_a_folder_expands_it_and_opens_no_editor_tab() {
     assert!(runtime.dispatch_json(&reveal_event("workspace:1", &second_id, &target, true)));
 
     let snapshot = runtime.snapshot();
-    assert!(snapshot.ui_state.right_panel_visible);
-    assert_eq!(
-        snapshot.ui_state.right_panel_section,
-        RightPanelSection::Explorer
-    );
+    assert!(snapshot.ui_state.explorer_shown);
     assert!(
         snapshot
             .ui_state
@@ -964,8 +956,7 @@ fn selecting_a_change_opens_one_diff_tab_and_keeps_its_reader_alive() {
 #[test]
 fn explorer_visibility_keeps_one_checkout_scoped_changes_reader_alive() {
     let (mut runtime, root, _checkout_id, _second, _second_id) = reveal_runtime();
-    runtime.snapshot.ui_state.right_panel_visible = true;
-    runtime.snapshot.ui_state.right_panel_section = RightPanelSection::Explorer;
+    runtime.snapshot.ui_state.explorer_shown = true;
 
     let request = runtime
         .changes_request()
@@ -973,7 +964,7 @@ fn explorer_visibility_keeps_one_checkout_scoped_changes_reader_alive() {
     assert_eq!(request.root_path, root);
     assert!(request.selected_path.is_none());
 
-    runtime.snapshot.ui_state.right_panel_visible = false;
+    runtime.snapshot.ui_state.explorer_shown = false;
     assert!(
         runtime.changes_request().is_none(),
         "a hidden Explorer adds no background Git work"

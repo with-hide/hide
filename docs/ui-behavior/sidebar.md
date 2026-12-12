@@ -234,5 +234,5 @@ Search continues to index the complete project tree; choosing a folded result br
 
 ### Tools and Overview
 
-The rail's tools are the Project tool, Memory, the Explorer and Changes (History), with the desk's button alone above them (PRD lane-two-columns B2, B3; lane-desk-pair-view B14); the device's task list is the sidebar's, described in [The sidebar's 태스크 list](overview.md#tasks-card-tabs-and-the-pr-list).
+The rail's tools are the Project tool, Memory and Changes (History), with the file tree's folder among them, which opens the tree in the viewing column's list column (mission-152), and the desk's button alone above them (PRD lane-two-columns B2, B3; lane-desk-pair-view B14); the device's task list is the sidebar's, described in [The sidebar's 태스크 list](overview.md#tasks-card-tabs-and-the-pr-list).
 The top row's Overview button opens [Overview](overview.md#overview), `Work · Projects · Backlog · History · Usage`, with device and optional project scope for the four device views and global core-machine scope for Usage.

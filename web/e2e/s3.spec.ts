@@ -14,7 +14,7 @@ import { toPage } from "../../desktop/src/main/wirePath";
 import { openProject, withControl } from "./daemon-actions";
 import { startFixture, type AgentFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
-import { countSent, enterWorkspace, screenshot, showDocuments, showExplorer, showProjectRow } from "./wire";
+import { countSent, enterWorkspace, hideExplorer, screenshot, showDocuments, showExplorer, showProjectRow } from "./wire";
 import { chord, mod } from "./chords";
 import { draftId, seedDraft, storedDrafts } from "./drafts";
 import { dumpOnFailure } from "./failure-dump";
@@ -151,7 +151,7 @@ async function openCheckout(
     await row.click();
     await expect(row).toHaveAttribute("aria-current", "true");
     await showExplorer(page);
-    await expect(page.locator('[data-lane="explorer"] [data-explorer]')).toBeVisible();
+    await expect(page.locator('[data-lane="tree"] [data-explorer]')).toBeVisible();
     await expect(page.locator(`[data-explorer-row="${repo}/src"]`)).toBeVisible();
 
     // Expand src and open the file into the preview tab.
@@ -817,6 +817,8 @@ test("a conflicted background tab is not closed away with its draft", async ({ p
     await page.locator(`[data-explorer-row="${repo}/README.md"]`).click();
     await page.locator('[data-editor-body] .cm-content').click();
     await page.keyboard.type("edit");
+    // The tree goes, so the tab strip has the desk's width and the background tab its close button (mission-152).
+    await hideExplorer(page);
 
     // Closing the conflicted tab from the strip must not discard its draft:
     // the close-save is refused, so the tab stays with the conflict showing.
@@ -1284,9 +1286,9 @@ test("⌘P opens a file by name and ⌘K switches checkout", { tag: "@platform" 
     await expect(page.locator("[data-workspace-screen]")).toHaveAttribute("data-lane-mode", "closed");
 
     // ⌘P: hided indexes the checkout, ranks the typed name and opens it in the
-    // preview tab (B12). The open brings the lane back on the documents
-    // alone, and the Explorer opened beside them shows the row revealed (PRD
-    // lane-two-columns B7, B15; operator decision 2026-10-23).
+    // preview tab (B12). The open brings the lane back on the viewing column,
+    // its tree with it, which shows the row revealed (PRD lane-two-columns
+    // B7, B15; mission-152).
     await page.keyboard.press(chord("open_file"));
     const input = page.locator('[data-palette="Open file"] [data-palette-input]');
     await expect(input).toBeVisible();
@@ -1297,9 +1299,7 @@ test("⌘P opens a file by name and ⌘K switches checkout", { tag: "@platform" 
     await row.click();
     await expect(page.locator("[data-palette-input]")).toHaveCount(0);
     await expect(page.locator('[data-tab-kind="file"]').filter({ hasText: "main.ts" })).toHaveCount(1);
-    await expect(page.locator('[data-lane="explorer"] [data-explorer]')).toHaveCount(0);
-    await page.keyboard.press(chord("toggle_lane_explorer"));
-    await expect(page.locator('[data-lane="explorer"] [data-explorer]')).toBeVisible();
+    await expect(page.locator('[data-lane="tree"] [data-explorer]')).toBeVisible();
     await expect(page.locator(`[data-explorer-row="${repo}/src/main.ts"]`)).toHaveAttribute("data-selected", "true", { timeout: 10_000 });
     expect(sent.get("file_index") ?? 0).toBeGreaterThanOrEqual(1);
 

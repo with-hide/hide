@@ -44,8 +44,8 @@ const en = {
   "practice.agents.switch.text": "Hold the first key and press the second to go one further back; let go to land there.",
   "practice.agents.changes.quest": "See changed files",
   "practice.agents.changes.kick": "What the lead changed",
-  "practice.agents.changes.title": "The Explorer marks the changed files",
-  "practice.agents.changes.text": "New and changed files are marked, so the result shows at a glance.",
+  "practice.agents.changes.title": "The file list marks the changed files",
+  "practice.agents.changes.text": "The folder opens the file list at the viewer's left. New and changed files are marked, so the result shows at a glance.",
 };
 
 const ko = {
@@ -91,8 +91,8 @@ const ko = {
   "practice.agents.switch.text": "첫 키를 누른 채 두 번째 키를 한 번 더 누르면 한 칸 더 뒤로, 손을 떼면 그곳으로 가요.",
   "practice.agents.changes.quest": "바뀐 파일 보기",
   "practice.agents.changes.kick": "리더가 바꾼 것",
-  "practice.agents.changes.title": "탐색기가 바뀐 파일을 표시해요",
-  "practice.agents.changes.text": "새 파일과 바뀐 파일에 표시가 붙어서 결과가 한눈에 보여요.",
+  "practice.agents.changes.title": "파일 목록이 바뀐 파일을 표시해요",
+  "practice.agents.changes.text": "폴더를 누르면 뷰어 왼쪽에 파일 목록이 열려요. 새 파일과 바뀐 파일에 표시가 붙어서 결과가 한눈에 보여요.",
 } satisfies Catalog<typeof en>;
 
 const zhCN = {
@@ -138,8 +138,8 @@ const zhCN = {
   "practice.agents.switch.text": "按住第一个键再按第二个键，再往前退一个；松手就到那里。",
   "practice.agents.changes.quest": "查看改动的文件",
   "practice.agents.changes.kick": "主智能体改了什么",
-  "practice.agents.changes.title": "资源管理器会标出改动的文件",
-  "practice.agents.changes.text": "新文件和改动的文件都有标记，结果一目了然。",
+  "practice.agents.changes.title": "文件列表会标出改动的文件",
+  "practice.agents.changes.text": "点文件夹会在查看器左侧打开文件列表。新文件和改动的文件都有标记，结果一目了然。",
 } satisfies Catalog<typeof en>;
 
 const ja = {
@@ -185,8 +185,8 @@ const ja = {
   "practice.agents.switch.text": "最初のキーを押したまま二つ目のキーをもう一度押すと一つ前へ。離すとそこへ着きます。",
   "practice.agents.changes.quest": "変えたファイルを見る",
   "practice.agents.changes.kick": "リードが変えたもの",
-  "practice.agents.changes.title": "エクスプローラーが変えたファイルに印を付けます",
-  "practice.agents.changes.text": "新しいファイルと変わったファイルに印が付き、結果が一目で分かります。",
+  "practice.agents.changes.title": "ファイル一覧が変えたファイルに印を付けます",
+  "practice.agents.changes.text": "フォルダを押すとビューアの左にファイル一覧が開きます。新しいファイルと変わったファイルに印が付き、結果が一目で分かります。",
 } satisfies Catalog<typeof en>;
 
 export default { en, ko, "zh-CN": zhCN, ja } satisfies Catalogs<typeof en>;

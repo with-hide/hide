@@ -449,7 +449,7 @@ export function installKeyboard(actions: Actions): () => void {
       case "toggle_lane_explorer":
         // In Desk's room ⇧⌘E is the session panel's `파일`: the Explorer column of Desk's desk (PRD desk-2-ui B35).
         if (useUiStore.getState().screen?.kind === "desk") return actions.deskToggleExplorer();
-        return actions.toggleTool("explorer");
+        return actions.toggleExplorer();
       case "toggle_lane_changes":
         return actions.toggleTool("changes");
       case "open_project_memory":

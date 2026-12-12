@@ -44,14 +44,14 @@ async function laneWithDocument(page: Page, label: string, use: (lane: LaneUp) =
     await enterWorkspace(page, "fixture");
     for (const pane of fixture.panes) await expect.poll(() => paneText(page, pane), { timeout: 15_000 }).toContain("row-160");
 
-    // The Explorer floats over the agents and the file opened from it floats
-    // beside it; the press on the pane closes the Explorer, and the desk
-    // stands beside the panes (PRD lane-desk-pair-view D-50).
+    // The file tree stands the desk beside the panes in its list column, and
+    // the file opened from it lands on that standing desk; a press on the pane
+    // leaves it standing (PRD lane-desk-pair-view D-50; mission-152).
     await showExplorer(page);
     const workspace = page.locator("[data-workspace-screen]");
-    await expect(workspace).toHaveAttribute("data-lane-mode", "overlay");
+    await expect(workspace).toHaveAttribute("data-lane-mode", "docked");
     await page.locator(`[data-explorer-row$="/notes.txt"]`).dblclick();
-    await expect(page.locator("[data-view-area]")).toBeVisible();
+    await expect(page.locator("[data-view-area-id]")).toBeVisible();
     await page.locator(`[data-pane-view="${focused}"] [data-terminal-host]`).click({ position: { x: 40, y: 60 } });
     await expect(page.locator(`[data-pane-view="${focused}"]`)).toHaveAttribute("data-focused", "true");
     await expect(workspace).toHaveAttribute("data-lane-mode", "docked");
@@ -112,23 +112,24 @@ test("the find bar steps through matches with Enter and Shift+Enter and counts f
   });
 });
 
-test("closing the last view leaves the Explorer alone in the lane", async ({ page }) => {
+test("closing the last view leaves the file tree beside the desk's empty place", async ({ page }) => {
   await laneWithDocument(page, "pane-last-view", async ({ workspace }) => {
-    // Closing the last view keeps the lane with the Explorer alone in
-    // its column, so the next file brings the View areas back beside it (PRD
-    // lane-two-columns B12).
+    // Closing the last view keeps the lane with the tree in the viewing
+    // column's list column beside the desk's empty place, so the next file
+    // opens there and moves nothing (PRD lane-two-columns B12; mission-152).
     await showExplorer(page);
     await expect(workspace).toHaveAttribute("data-lane-view", "documents");
     const viewTab = page.locator('[data-view-tab-bar] [role="tab"][data-display]').first();
     await viewTab.hover();
     await viewTab.getByRole("button", { name: /Close view/ }).click();
-    await expect(page.locator("[data-view-area]")).toHaveCount(0);
-    await expect(page.locator('[data-lane="explorer"] [data-explorer]')).toBeVisible();
-    await expect(workspace).toHaveAttribute("data-lane-view", "none");
-    await expect(workspace).toHaveAttribute("data-lane-mode", "overlay");
+    await expect(page.locator("[data-view-area-id]")).toHaveCount(0);
+    await expect(page.locator('[data-lane="tree"] [data-explorer]')).toBeVisible();
+    await expect(page.locator('[data-area-empty="pick"]')).toBeVisible();
+    await expect(workspace).toHaveAttribute("data-lane-view", "documents");
+    await expect(workspace).toHaveAttribute("data-lane-mode", "docked");
     await screenshot(page, "view-region-gone");
     await page.locator(`[data-explorer-row$="/notes.txt"]`).dblclick();
-    await expect(page.locator("[data-view-area]")).toBeVisible();
+    await expect(page.locator("[data-view-area-id]")).toBeVisible();
     await expect(page.locator("[data-agent-area]")).toBeVisible();
   });
 });
