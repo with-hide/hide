@@ -1171,13 +1171,13 @@ export function eventWords(event: MissionEvent, t: TFunction<"translation">, pul
     case "asked":
       return { what: t("mission.event.asked"), line: [line, ...(event.options ?? [])].filter(Boolean).join(" / ") || null };
     case "answered":
+      // A thread Conductor's clear answers nothing: it took the question back (PRD bot-thread-conductor D-09).
+      if (event.withdrawn) return { what: t("mission.event.withdrawn"), line: null };
       return { what: t(event.source === "banner" ? "mission.event.answered.banner" : "mission.event.answered.conversation"), line };
     case "answer_undelivered":
       return { what: t("mission.event.undelivered"), line };
     case "answer_unconfirmed":
       return { what: t("mission.event.unconfirmed"), line };
-    case "withdrawn":
-      return { what: t("mission.event.withdrawn"), line: null };
     case "reported":
       return { what: t("mission.event.reported"), line: null };
     case "cancelled":

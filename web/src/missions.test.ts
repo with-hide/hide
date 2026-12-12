@@ -665,6 +665,9 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
     for (const action of contract.mission_hide_action) expect(english).toHaveProperty(`mission.hide.${action}`);
     for (const why of contract.mission_fix_reason) expect(english).toHaveProperty(`mission.fix.${why}`);
     for (const kind of contract.mission_event_kind as MissionEvent["kind"][]) expect(eventWords({ at_unix_ms: 1, kind, node: "n" }, t).what).not.toBe("");
+    // A thread Conductor's clear is kept as `answered` an older build reads, marked withdrawn: the map says so, never answered (PRD bot-thread-conductor D-09).
+    expect(eventWords({ at_unix_ms: 1, kind: "answered", node: "n", withdrawn: true, line: "main" }, t)).toEqual({ what: "Withdrawn", line: null });
+    expect(eventWords({ at_unix_ms: 1, kind: "answered", node: "n", source: "conversation" }, t).what).not.toBe("Withdrawn");
     expect(attentionWords(node("n", { attention: raised("conductor", "pr_closed", 12) }), t)).toEqual({ who: "Conductor's turn", why: "PR #12 closed without a merge" });
     expect(attentionWords(node("n"), t)).toBeNull();
   });

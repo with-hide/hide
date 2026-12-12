@@ -58,10 +58,6 @@ pub enum EventKind {
     AnswerUndelivered,
     /// An answer from the banner typed without the engine confirming it arrived.
     AnswerUnconfirmed,
-    /// A Hide Bot thread Conductor took its question back with no answer
-    /// from the operator's screen (PRD bot-thread-conductor D-09, B20): no
-    /// decision rests on it.
-    Withdrawn,
     Reported,
     Cancelled,
     /// The Conductor went past a finish line; `criterion` is its key and
@@ -133,6 +129,13 @@ pub struct MissionEvent {
     /// which happens once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// On an `answered` event: no one answered, a Hide Bot thread Conductor
+    /// took its question back (PRD bot-thread-conductor D-09, B20), and no
+    /// decision rests on it; the map says withdrawn (거둠). An older build,
+    /// which has no word for it, reads the event as the answer it was before
+    /// this kind of Conductor, and keeps the rest of the history.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub withdrawn: bool,
 }
 
 impl MissionEvent {
@@ -154,6 +157,7 @@ impl MissionEvent {
             reason: None,
             action: None,
             id: None,
+            withdrawn: false,
         }
     }
 

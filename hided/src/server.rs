@@ -2222,8 +2222,10 @@ fn admit_command(
     command: &ScopedRequest,
 ) -> Result<(), (String, &'static str)> {
     let need = command.access_need();
-    // A seat's thread is the parent of the sessions it starts, so a spawn
-    // under a parent is the one need Desk's mode adds to the whole Hide's.
+    // A seat's thread is the parent of the sessions it starts and conducts
+    // the missions it makes, so a spawn under a parent, its bot's project's
+    // Memory reads and `Conduct` are what Desk's mode adds to the whole
+    // Hide's (`access::admit_seat`).
     let admitted = if cap.is_desk() {
         hide_core::access::admit_seat(need)
     } else {
@@ -7374,6 +7376,7 @@ mod tests {
                 scope: None,
                 cap: None,
                 github: None,
+                intent: None,
             }));
         assert_eq!(admit_command(&desk, &create), Ok(()));
         assert_eq!(

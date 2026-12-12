@@ -15546,11 +15546,23 @@ fn a_gate_that_asks_or_passed_stays_through_a_replan() {
         Some("fix".to_owned()),
     );
 
-    // Taken away while it asks: refused, and its question stays.
+    // Taken away while it asks, or moved before the start of a node already
+    // at work (which the plan's own rule refuses too): refused as the
+    // operator's, and its question stays.
     assert_eq!(
         refused(
             &mut runtime,
             two_gates(Value::Null, json!("the guide's first page"))
+        ),
+        gate_refusal
+    );
+    assert_eq!(
+        refused(
+            &mut runtime,
+            two_gates(
+                json!({"look": "the parser on a v1 file", "when": "start"}),
+                json!("the guide's first page")
+            )
         ),
         gate_refusal
     );
@@ -15697,6 +15709,18 @@ fn a_replan_neither_swaps_nor_drops_a_gate_that_asks_or_passed() {
     assert_eq!(
         refusal(&mut runtime, vec![gated("deploy", "deploy", "Deploy")]),
         operator_only("release")
+    );
+    // The same gate named on other work (another preset) is no reword: the
+    // operator would look at something else.
+    let look = node_view(&runtime, "deploy").gate.unwrap().look;
+    let mut same_gate = gated("deploy", "research", "Deploy");
+    same_gate["gate"] = json!({"look": look, "when": "start"});
+    assert_eq!(
+        refusal(
+            &mut runtime,
+            vec![same_gate, gated("release", "deploy", "Release")]
+        ),
+        operator_only("deploy")
     );
     assert_eq!(asked(&runtime).as_deref(), Some("deploy"));
     command(

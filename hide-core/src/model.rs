@@ -12075,7 +12075,6 @@ mod wire_enum_tests {
                 EventKind::Answered,
                 EventKind::AnswerUndelivered,
                 EventKind::AnswerUnconfirmed,
-                EventKind::Withdrawn,
                 EventKind::Reported,
                 EventKind::Cancelled,
                 EventKind::Skipped,
@@ -12100,7 +12099,6 @@ mod wire_enum_tests {
                     | EventKind::Answered
                     | EventKind::AnswerUndelivered
                     | EventKind::AnswerUnconfirmed
-                    | EventKind::Withdrawn
                     | EventKind::Reported
                     | EventKind::Cancelled
                     | EventKind::Skipped

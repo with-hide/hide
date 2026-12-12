@@ -3403,6 +3403,7 @@ impl Runtime {
                 };
                 // The process's identity, which acts from its bind (D-06).
                 held.grant = Some(grant);
+                held.session = Some((adapter, session_id.clone()));
                 held.rss_bytes = None;
                 // A new session whose first message is a command is not told
                 // the guide yet; it is kept to load again once it is, as is
@@ -3940,6 +3941,7 @@ impl Runtime {
                     return false;
                 };
                 held.untold = None;
+                held.session = None;
                 held.grant = None;
                 held.rss_bytes = None;
                 // Its work ended with it.
@@ -4436,6 +4438,29 @@ impl Runtime {
     /// grant: what a seat that went to another thread acts as.
     pub(in crate::runtime) fn test_desk_seat_thread(&mut self, thread: u64) {
         self.desk.test_seat_mut().thread = Some(thread);
+    }
+
+    /// Thread `thread`'s line keeps `session`, none before a turn in its
+    /// session ended done.
+    pub(in crate::runtime) fn test_thread_session(&mut self, thread: u64, session: Option<&str>) {
+        self.desk
+            .threads
+            .line_mut(thread)
+            .expect("a thread")
+            .session = session.map(str::to_owned);
+    }
+
+    /// Seat 0's process runs `session` of `agent` in `profile`, as its open
+    /// reported, before any turn in it ended done.
+    pub(in crate::runtime) fn test_desk_seat_session(
+        &mut self,
+        agent: AdapterId,
+        session: &str,
+        profile: Option<&str>,
+    ) {
+        let seat = self.desk.test_seat_mut();
+        seat.session = Some((agent, session.to_owned()));
+        seat.profile = profile.map(str::to_owned);
     }
 
     /// Seat 0's process ended: its grant acts as no thread any more.

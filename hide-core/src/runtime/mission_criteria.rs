@@ -762,10 +762,16 @@ impl Runtime {
                     // The check is the folder it ran in, on the machine the
                     // worker works on: its head later is what the line is
                     // held against (D-16).
-                    let folder = self
-                        .pane_checkout(&actor.device_id, &actor.pane_id)
-                        .map(|checkout| checkout.path.clone())
-                        .ok_or("mission_checkout_unknown")?;
+                    // A Hide Bot thread Conductor has no pane: its own check
+                    // runs in the folder its mission works in (PRD
+                    // bot-thread-conductor D-20).
+                    let folder = match actor.desk_thread_number() {
+                        Some(_) => mission.checkout_path.clone(),
+                        None => self
+                            .pane_checkout(&actor.device_id, &actor.pane_id)
+                            .map(|checkout| checkout.path.clone())
+                            .ok_or("mission_checkout_unknown")?,
+                    };
                     let moved =
                         next.set_check_folder(&mission.device_id, &actor.device_id, &folder);
                     let mut effect = next.criteria[at]

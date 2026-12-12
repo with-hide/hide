@@ -288,6 +288,8 @@ pub(crate) struct StoredMission {
     handover: Option<Handover>,
     #[serde(default)]
     given_title: Option<String>,
+    #[serde(default)]
+    create_intent: Option<String>,
 }
 
 /// A node written as the file holds it, borrowed from its plan and its run.
@@ -458,6 +460,8 @@ struct MissionOut<'a> {
     handover: Option<&'a Handover>,
     #[serde(skip_serializing_if = "Option::is_none")]
     given_title: Option<&'a String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    create_intent: Option<&'a String>,
 }
 
 impl<'a> NodeOut<'a> {
@@ -631,6 +635,7 @@ impl<'a> MissionOut<'a> {
             reopened_on,
             handover,
             given_title,
+            create_intent,
         } = mission;
         let Blueprint {
             title,
@@ -693,6 +698,7 @@ impl<'a> MissionOut<'a> {
             reopened_on: reopened_on.as_ref(),
             handover: handover.as_ref(),
             given_title: given_title.as_ref(),
+            create_intent: create_intent.as_ref(),
         }
     }
 }
@@ -807,6 +813,7 @@ impl From<StoredMission> for Mission {
             attention_seq: stored.attention_seq,
             reopened_on: stored.reopened_on,
             handover: stored.handover,
+            create_intent: stored.create_intent,
             given_title: stored.given_title,
             blueprint: Blueprint {
                 title: stored.title,

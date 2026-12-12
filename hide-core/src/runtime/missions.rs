@@ -2942,7 +2942,9 @@ impl Runtime {
             _ => None,
         };
         let every_project = tool.is_some();
-        // A bot reaches only Show and List, which name no pane.
+        // A connection reaches only Show and List, and a Hide Bot seat the
+        // commands of its thread's own mission (`access::mission_need`);
+        // neither names a pane.
         let (context, actor, pane) = match tool {
             Some((actor, _)) => (expected.clone(), actor.clone(), actor.pane_id),
             None => {
@@ -2967,6 +2969,16 @@ impl Runtime {
             }
         };
         actor.require_native_identity()?;
+        // A seat's thread commands only the mission it conducts, never a
+        // node of another mission whose worker or checker its registration
+        // was bound as (PRD bot-thread-conductor B23); a pane agent keeps its
+        // worker's and checker's commands.
+        if matches!(Caller::parse(caller), Caller::Desk { .. })
+            && let MissionCommand::Node { mission, .. } | MissionCommand::Record { mission, .. } =
+                &command
+        {
+            self.conducted_mission(&actor, mission.as_deref(), false)?;
+        }
         let now = super::memory::now_ms();
         // The caller's project: the Git repository the worktree catalog
         // holds the checkout in, else a plain folder its machine read
@@ -2979,8 +2991,24 @@ impl Runtime {
                 scope,
                 cap,
                 github,
+                intent,
             } => {
                 self.refuse_thread_session(&actor)?;
+                // The same create sent again (its answer lost on the way)
+                // answers the mission it made while the book holds it, open
+                // or closed since, and changes nothing (engineering #11).
+                if let Some(made) = intent.as_deref().and_then(|intent| {
+                    self.missions.book.missions.iter().find(|mission| {
+                        mission.conductor.actor.same_identity(&actor)
+                            && mission.create_intent.as_deref() == Some(intent)
+                    })
+                }) {
+                    let id = made.id.clone();
+                    return Ok((
+                        json!({"mission": self.mission_view_of(&id), "settings": self.settings_view(device)}),
+                        false,
+                    ));
+                }
                 // One Conductor conducts one open mission, one waiting for
                 // its merges too: the refusal names it (PRD
                 // bot-thread-conductor D-21, B3).
@@ -3083,6 +3111,7 @@ impl Runtime {
                     reopened_on: None,
                     handover: None,
                     given_title: None,
+                    create_intent: intent,
                 };
                 crate::diagnostic!(json!({
                     "component": "missions", "kind": "mission.created",
@@ -3108,8 +3137,22 @@ impl Runtime {
                 // A plan opens nothing in the lane: the map opens only from
                 // the operator's press, and the shell shows a first plan on
                 // the Conductor pane's own chip (PRD mission-pane-chip D-02).
+                // A gate that asks or that passed is the operator's first
+                // (D-19): the plan's own refusal of a change to it (a start
+                // gate on a started node, any change on a done one) answers
+                // as theirs, with the way to give the work up.
                 let mut next =
-                    crate::missions::apply_plan(&current, &plan, now, self.interface_language())?;
+                    crate::missions::apply_plan(&current, &plan, now, self.interface_language())
+                        .map_err(|code| match crate::coordination::split_refusal(&code) {
+                            ("mission_gate_node_started" | "mission_gate_node_done", Some(key))
+                                if current
+                                    .node(key)
+                                    .is_some_and(|node| self.gate_held(&current, node)) =>
+                            {
+                                crate::coordination::refusal("mission_gate_operator_only", key)
+                            }
+                            _ => code,
+                        })?;
                 self.keep_operator_gates(&current, &next)?;
                 // A replan does not make a node an agent on another machine
                 // works or checks one only the project's machine runs.
@@ -4370,23 +4413,39 @@ impl Runtime {
     }
 
     /// Refuses a mission's create or take from a session a Hide Bot thread
-    /// started under itself (PRD bot-thread-conductor D-11, B24): the
-    /// thread conducts the missions it starts directly, so the one look at
-    /// the session's parent says whether the session is the thread's.
+    /// holds (PRD bot-thread-conductor D-11, B24): one the thread started
+    /// under itself, what those delegated, and a start of either still owed
+    /// its registration, as the core already reads the threads' work from the
+    /// ledger (`coordination::started::bot_work`). The thread conducts the
+    /// missions it starts directly.
     fn refuse_thread_session(&self, actor: &Actor) -> Result<(), String> {
         let ledger = self.delivery_state()?;
-        let parent = ledger
+        let own = ledger
             .agents
             .iter()
             .rev()
             .find(|record| !record.ended && record.actor.same_identity(actor))
-            .and_then(|record| record.parent.as_deref())
-            .and_then(|parent| ledger.agents.iter().find(|record| record.id == parent));
-        match parent {
-            Some(parent) if parent.actor.desk_thread_number().is_some() => Err(
-                crate::coordination::refusal("mission_thread_session", &parent.actor.pane_id),
-            ),
-            _ => Ok(()),
+            .map(|record| record.id.as_str());
+        let node = self.node.as_str();
+        let held = self.hide_started.bot_work.iter().find(|work| {
+            match (work.agent_id.as_deref(), own) {
+                (Some(work), Some(own)) => work == own,
+                // A start before its registration is the thread's by its pane.
+                _ => {
+                    work.pane(node) == actor.pane_id
+                        && work
+                            .session
+                            .as_ref()
+                            .is_none_or(|session| actor.session.as_ref() == Some(session))
+                }
+            }
+        });
+        match held {
+            Some(work) => Err(crate::coordination::refusal(
+                "mission_thread_session",
+                &Actor::desk_thread(work.thread, node).pane_id,
+            )),
+            None => Ok(()),
         }
     }
 

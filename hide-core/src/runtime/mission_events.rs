@@ -412,13 +412,12 @@ impl Runtime {
             // pane; a Hide Bot thread's box is no answer, whoever wrote in it,
             // so its clear only takes the question back (PRD
             // bot-thread-conductor D-09, B20).
-            let mut event = if thread {
-                MissionEvent::new(now, EventKind::Withdrawn)
+            let mut event = MissionEvent::new(now, EventKind::Answered);
+            if thread {
+                event.withdrawn = true;
             } else {
-                let mut event = MissionEvent::new(now, EventKind::Answered);
                 event.source = Some(AnswerSource::Conversation);
-                event
-            };
+            }
             event.node.clone_from(&asked);
             events.push(event);
         }

@@ -1736,7 +1736,7 @@ export type MissionAnswer = { key: number; text: string; option: number | null; 
 export type MissionAnswerFailure = "conductor_gone" | "device_disconnected" | "send_failed" | "session_unreadable";
 
 /** What a mission event records (`mission_event_kind`, B31). */
-export type MissionEventKind = "planned" | "replanned" | "node" | "retried" | "pr_opened" | "pr_merged" | "landed" | "asked" | "answered" | "answer_undelivered" | "answer_unconfirmed" | "withdrawn" | "reported" | "cancelled" | "skipped" | "reopened" | "strength" | "hide" | "hide_closed" | "raised" | "raised_to_operator" | "resolved";
+export type MissionEventKind = "planned" | "replanned" | "node" | "retried" | "pr_opened" | "pr_merged" | "landed" | "asked" | "answered" | "answer_undelivered" | "answer_unconfirmed" | "reported" | "cancelled" | "skipped" | "reopened" | "strength" | "hide" | "hide_closed" | "raised" | "raised_to_operator" | "resolved";
 
 /** One event of a mission (`MissionEvent`, D-15): only the fields its kind carries are present. */
 export type MissionEvent = {
@@ -1749,6 +1749,8 @@ export type MissionEvent = {
   count?: number;
   pr?: number;
   source?: "banner" | "conversation";
+  /** On `answered`: no one answered, a Hide Bot thread Conductor took its question back (거둠). */
+  withdrawn?: boolean;
   /** A skipped line's key, or for `reopened` the node that found the defect. */
   criterion?: string;
   /** For `strength`, the verification strength the plan changed to. */

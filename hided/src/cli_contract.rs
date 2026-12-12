@@ -2426,6 +2426,7 @@ pub const COMMANDS: &[Spec] = &[
             optional("--scope", OneOf(&["pr", "merge"])),
             optional("--cap", Unsigned),
             optional("--github", Text),
+            optional("--intent", Key),
         ],
         rest: None,
         answers: &["mission_created"],

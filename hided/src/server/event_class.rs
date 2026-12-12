@@ -338,10 +338,13 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("memory_open", Screen),
     ("memory_search", Screen),
     ("migrate_main_branch", Screen),
-    ("mission_answer", Screen),
-    ("mission_attention", Screen),
+    // What only the operator answers (a decision, a gate, 끝으로, a warning
+    // only they release) comes from a window a person looks at, never from a
+    // tool with this machine's token (PRD bot-thread-conductor D-09, B22).
+    ("mission_answer", Window),
+    ("mission_attention", Window),
     ("mission_brief_read", Screen),
-    ("mission_end", Screen),
+    ("mission_end", Window),
     ("mission_handover", Screen),
     ("mission_material", Screen),
     ("mission_put_away", Screen),
@@ -624,6 +627,23 @@ mod tests {
     fn the_table_is_sorted_and_names_each_kind_once() {
         for pair in CLASSES.windows(2) {
             assert!(pair[0].0 < pair[1].0, "{} then {}", pair[0].0, pair[1].0);
+        }
+    }
+
+    /// PRD bot-thread-conductor D-09, B22: the operator's answer to a
+    /// decision or a gate, their `끝으로` and a warning only they release
+    /// come from a window, here or another machine's view of this one, never
+    /// from a tool that draws no screen.
+    #[test]
+    fn only_a_window_answers_for_the_operator() {
+        for kind in ["mission_answer", "mission_attention", "mission_end"] {
+            assert_eq!(
+                admit(kind, Client::Window { desktop: false }),
+                Ok(()),
+                "{kind}"
+            );
+            assert_eq!(admit(kind, Client::Remote), Ok(()), "{kind}");
+            assert_eq!(admit(kind, Client::Tool), Err(Refused::NotHere), "{kind}");
         }
     }
 

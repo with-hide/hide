@@ -1930,6 +1930,7 @@ mod tests {
             scope: None,
             cap: None,
             github: None,
+            intent: None,
         };
         let take = MissionCommand::Take {
             mission: "mission-1".into(),

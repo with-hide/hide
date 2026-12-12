@@ -2161,6 +2161,10 @@ pub struct Mission {
     /// instead of the plan's until a plan gives the mission another title
     /// than the one before (`apply_plan`).
     pub given_title: Option<String>,
+    /// The key its `hide mission create --intent` named: the same create sent
+    /// again by its Conductor answers this mission rather than refusing or
+    /// making another (engineering #11). None for a create that named none.
+    pub create_intent: Option<String>,
 }
 
 /// How long the operator's handover waits for the session it started.
@@ -3039,6 +3043,10 @@ pub enum MissionCommand {
         cap: Option<u8>,
         #[serde(default)]
         github: Option<String>,
+        /// The retry key: the same create sent again answers the mission it
+        /// made (`Mission::create_intent`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        intent: Option<String>,
     },
     Plan {
         #[serde(default)]
@@ -3238,9 +3246,15 @@ impl MissionCommand {
     pub fn valid(&self) -> bool {
         let id_ok = |id: &Option<String>| id.as_deref().is_none_or(valid_key);
         match self {
-            Self::Create { title, github, .. } => {
+            Self::Create {
+                title,
+                github,
+                intent,
+                ..
+            } => {
                 valid_text(title, TITLE_LIMIT)
                     && github.as_deref().is_none_or(|g| valid_text(g, TITLE_LIMIT))
+                    && intent.as_deref().is_none_or(valid_key)
             }
             Self::Plan { mission, .. } | Self::Start { mission } | Self::Reopen { mission } => {
                 id_ok(mission)
@@ -4430,7 +4444,7 @@ pub fn next_action(code: &str) -> &'static str {
             "Another session conducts this mission; ask the operator before taking it over"
         }
         "mission_not_conductor" => {
-            "Only the mission's Conductor can change it, but a node's worker sets its own node's --pr, --branch and --line; take it over with hide mission take <id> once it has none"
+            "Only the mission's Conductor can change it, but a node's worker in a pane sets its own node's --pr, --branch and --line; an agent in a pane takes it over with hide mission take <id> once it has none, and a Hide Bot thread conducts only the mission it made"
         }
         "mission_already_conducting" => {
             "You conduct one open mission at a time, and the refusal names the one you conduct now: finish it first (one waiting for its merges ends once the operator merges what hide mission show lists, so tell them what to merge), or close or cancel it with hide mission close, then create the next"
@@ -4513,7 +4527,7 @@ pub fn next_action(code: &str) -> &'static str {
             "Give a preset only to a general node (\"kind\": \"general\", \"preset\": \"research\", \"verify\" or \"deploy\"); an old kind name (\"research\", \"verify\") stands for its own preset"
         }
         "mission_gate_before_start" => {
-            "The node's start gate waits on the operator: start its worker once they pass it on the map, or relay their go with hide mission gate <node> --pass --said <their words>; after a fix they asked for, make it and record its line, and the gate asks again; a dropped node's gate cannot ask, so plan its work again as a new node with a new key, whose start gate asks, or, on the operator's word only, give the dropped node \"gate\": null"
+            "The node's start gate waits on the operator: start its worker once they pass it on the map, or, from a Conductor's pane, relay their go with hide mission gate <node> --pass --said <their words> (a Hide Bot thread asks them to answer on the card instead); after a fix they asked for, make it and record its line, and the gate asks again; a dropped node's gate cannot ask, so plan its work again as a new node with a new key, whose start gate asks, or, on the operator's word only, give the dropped node \"gate\": null"
         }
         "mission_gate_node_started" => {
             "A start gate asks before the node's worker is bound, and this node already started: give it an end gate, or none with \"gate\": null"
@@ -5243,6 +5257,7 @@ pub(crate) mod tests {
             reopened_on: None,
             handover: None,
             given_title: None,
+            create_intent: None,
         }
     }
 

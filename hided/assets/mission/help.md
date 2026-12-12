@@ -8,7 +8,7 @@ The examples in this guide are in Korean, as Hide's Korean screens word them; wh
 ## Commands
 
 ```
-hide mission create --title <title> [--scope pr|merge] [--cap <n>] [--github <account>]
+hide mission create --title <title> [--scope pr|merge] [--cap <n>] [--github <account>] [--intent <key>]
 hide mission plan [--mission <id>] (--file <plan.json> | --inline <plan>) [--json]
 hide mission node <key> [--status <status>] [--agent-id <id>] [--pr <n>] [--base-pr <n>] [--branch <name>]
                         [--attempts <n>] [--line <text>] [--change <text>] [--review <text>]
@@ -69,7 +69,7 @@ With `--json` it prints the record itself instead, `{"mission":…}`, or for one
   On gitlab.com `glab api --hostname gitlab.com projects/<group%2Fproject>` answers it: `permissions.project_access.access_level` (or `group_access`) at least 30 (Developer) for `pr`, and for `merge` at least the level the destination's protected branch allows to merge (`glab api --hostname gitlab.com projects/<group%2Fproject>/protected_branches/<destination>`, `merge_access_levels`; 40 is Maintainer).
   If the account lacks a permission, ask the operator now and do no work on the host.
 - If the goal, the finish line or your permissions are unclear, ask before you plan.
-- Create the mission with `hide mission create --title <short title>` (add `--scope` or `--cap` only when the operator said so).
+- Create the mission with `hide mission create --title <short title> --intent <a key of your own>` (add `--scope` or `--cap` only when the operator said so): the same create sent again with that key, its answer lost, answers the mission it made.
 - The mission records its destination, the branch its results go to: the branch your checkout is on when you create it, or the repository's default branch when that checkout is detached. `hide mission show` prints it (`destination · <branch>`).
   After `hide mission create`, when `destination` is not the branch `git branch --show-current` prints in your checkout (Hide copies the branch it last read, which a switch just before may not have reached), name that branch in the plan.
   Every change starts from the destination's newest commit, a pull request takes it as its base, a `direct` change is merged into it, and Hide reads whether a change is in from it. "main" in this guide means the repository's default branch and nothing else.
@@ -408,6 +408,7 @@ Every worker's brief, code or general, says in its first line what the node is, 
   If `gh` (or `glab`) stops being signed in, the account changes, or the host refuses a permission, stop all work on the host and ask.
 - When you need the operator, ask in conversation and put the question on the map: `hide mission decide --line <what to decide>`; clear it with `--clear` once answered in conversation.
   A Hide Bot thread's `--clear` takes its question back with no answer (the map says withdrawn), so no skip can rest on it (`--decision` is refused `mission_criteria_protected`): only the operator's answer on a screen decides a thread's question.
+  A thread commands only the mission it conducts: a node of another mission is refused `mission_not_conductor` even where that mission bound its registration, and its own check of a node no worker had runs in the mission's folder.
   When one question covers several nodes (the same failed `ci` line on seven nodes), name each with `--node`, the one it stopped first: the card lists them, and while it is open the operator's one card for them is that question.
   When the answer is one of a few choices, give each with `--option` (at most 5, one line each) saying what follows from it, what it gains and what it costs, mark the one you would take with `--recommend <its number, from 1>`, say in one line why it matters with `--why`, and name the node it stopped with `--node`; the node stays `working` and the map shows the decision on it.
   Name each option by its outcome, so it reads alone without the question: the operator's answer is kept and read later as `question → answer` (in the map's history and in a Hide Bot thread's record, which its bot reads), so an option says what will happen: not `Go ahead` but `Follow the pointer live`.

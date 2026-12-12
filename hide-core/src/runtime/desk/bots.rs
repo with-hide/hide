@@ -619,10 +619,13 @@ impl Runtime {
     }
 
     /// What the Conductor record of a mission Hide Bot thread `thread` makes
-    /// keeps of the session it runs (PRD bot-thread-conductor D-20): its
-    /// line's agent session, which a take of the mission resumes, and the
-    /// profile the thread runs in, as this machine lists it; a profile it no
-    /// longer lists, or whose account its node has not keyed, is not known
+    /// keeps of the session it runs (PRD bot-thread-conductor D-20), which a
+    /// take of the mission resumes: the session and profile of the process
+    /// its seat runs for it now, as the open reported them, since its line
+    /// takes a new session only once a turn in it ended done and takes a
+    /// profile switch while the old process still runs; with no process
+    /// open, the line's. A profile this machine no longer lists, or whose
+    /// account its node has not keyed, is not known
     /// (`Conductor::profile_unknown`), so a resume asks the machine rather
     /// than assume the built-in default.
     pub(in crate::runtime) fn desk_thread_run(
@@ -637,22 +640,30 @@ impl Runtime {
         let Some(line) = self.desk.threads.line(thread) else {
             return (None, None, true);
         };
-        let session = line
-            .agent
-            .zip(line.session.as_ref())
-            .and_then(|(agent, id)| {
-                Some(crate::links::ledger::SessionIdentity {
-                    device_id: node.to_owned(),
-                    agent: hide_session::Agent::from_kind(agent.as_str())?
-                        .as_str()
-                        .to_owned(),
-                    session_id: id.clone(),
-                })
-            });
-        let Some(id) = super::profiles::kept(line.profile.clone()) else {
+        let running = self
+            .desk
+            .seats
+            .of(thread)
+            .and_then(|at| self.desk.seats.get(at))
+            .filter(|seat| seat.host.open)
+            .and_then(|seat| Some((seat.session.clone()?, seat.profile.clone())));
+        let (agent, session_id, profile) = match running {
+            Some(((agent, id), profile)) => (Some(agent), Some(id), profile),
+            None => (line.agent, line.session.clone(), line.profile.clone()),
+        };
+        let session = agent.zip(session_id).and_then(|(agent, id)| {
+            Some(crate::links::ledger::SessionIdentity {
+                device_id: node.to_owned(),
+                agent: hide_session::Agent::from_kind(agent.as_str())?
+                    .as_str()
+                    .to_owned(),
+                session_id: id,
+            })
+        });
+        let Some(id) = super::profiles::kept(profile) else {
             return (session, None, false);
         };
-        let listed = line.agent.and_then(|agent| {
+        let listed = agent.and_then(|agent| {
             self.machine_profiles(node)?
                 .profiles
                 .iter()

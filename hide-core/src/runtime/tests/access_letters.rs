@@ -681,6 +681,7 @@ fn a_bot_reads_panes_and_missions_types_and_conducts_nothing() {
             scope: None,
             cap: None,
             github: None,
+            intent: None,
         },
     );
     assert_eq!(created.err().as_deref(), Some("access_needs_agent"));
