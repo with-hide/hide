@@ -186,14 +186,15 @@ pub(super) struct WorkspaceViewStore {
 /// viewing column and numbers that call, and so does a file a terminal link
 /// names, applied to its own checkout's Workspace when it settles
 /// (`settle_reveal_path`); the tool column is left as it is (D-06). A folder
-/// a link names shows in the Explorer, so it opens the tool column on it and
-/// leaves the viewing column. The Explorer's own reveal is a `workspace_view`
+/// a link names shows in the file tree, so it opens the tree in the viewing
+/// column's list column (`show_explorer`) and calls that column; the tool
+/// column is left as it is. The tree's own reveal is a `workspace_view`
 /// `reveal`, not an intent. Choosing an agent or a tab moves no lane state
 /// the core keeps (B15); nothing else opens the lane on its own.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum AreaIntent {
     Documents,
-    /// A folder a link names: the Explorer tool, where it is shown.
+    /// A folder a link names: the file tree in the viewing column, where it is shown.
     Explorer,
 }
 

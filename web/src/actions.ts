@@ -963,9 +963,9 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
    * which would open a pinned tab (B3).
    */
   const revealAncestors = (path: string) => {
-    // The Explorer tool is the Workspace's to show or hide (B10); opening a
+    // The file tree is the Workspace's to show or hide (B10); opening a
     // file only unfolds its folders, so the row is highlighted whenever the
-    // tool is open.
+    // tree is open.
     const state = rest()?.ui_state;
     const context = explorerContext(rest());
     const root = context.checkout?.path;
