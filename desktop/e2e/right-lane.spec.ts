@@ -11,7 +11,7 @@ import { performance } from "node:perf_hooks";
 import { openProject, sendKeys, withControl } from "../../web/e2e/daemon-actions";
 import { connectControl, type HidedControl } from "../../web/e2e/hided-control.mjs";
 import { chord } from "../../web/e2e/chords";
-import { countSent, enterWorkspace, keyboardFocus, projectOpener, rest, sendEvent, showExplorer, showProjectRow } from "../../web/e2e/wire";
+import { countSent, enterWorkspace, keyboardFocus, projectOpener, rest, sendEvent, showExplorer, showProjectRow, showTool } from "../../web/e2e/wire";
 import { deviceHome, proveDeviceHome, resetDeviceHome, stageBuild, writeSshConfig } from "./device-home";
 import { isolate, launchShell, nodeOf, startStack, test } from "./fixture";
 import { startSshPaneFixture, type SshPaneFixture } from "./ssh-pane-fixture";
@@ -380,16 +380,21 @@ test("lane dividers retain every rapid arrow step before a snapshot arrives", as
     const page = await app.firstWindow();
     await enterWorkspace(page, "fixture");
     await bodyWidth(app, page, 1600);
-    await showExplorer(page);
-    await page.locator('[data-explorer-row$="/notes.md"]').click();
+    // A file opened while Changes floats floats its desk with it over the agents, so the lane has both dividers and
+    // Agent Views keeps its width through a trade (D-50).
+    await showTool(page, "changes");
+    await page.keyboard.press(chord("open_file", "electron"));
+    await page.locator('[data-palette="Open file"] [data-palette-input]').fill("notes");
+    await page.locator('[data-palette-row$="/notes.md"]').click({ timeout: 20_000 });
+    await expect(page.locator("[data-editor-body] .cm-content")).toBeVisible();
     await expect(page.locator("[data-workspace-screen]")).toHaveAttribute("data-lane-mode", "overlay");
     const lane = page.locator('[data-lane-divider="lane"]');
     const column = page.locator('[data-lane-divider="column"]');
-    const explorer = () => page.locator('[data-lane-column="tool"]').evaluate((element) => element.clientWidth);
+    const tool = () => page.locator('[data-lane-column="tool"]').evaluate((element) => element.clientWidth);
     // Both dividers name the document's width: the lane's at its edge, the column's as its position.
     await expect(lane).toHaveAttribute("aria-valuenow", "520");
     await expect(column).toHaveAttribute("aria-valuenow", "520");
-    await expect.poll(explorer).toBe(240);
+    await expect.poll(tool).toBe(400);
     const burst = async (divider: typeof lane, key: "ArrowLeft" | "ArrowRight") => {
       await divider.focus();
       // Deliver both keys in one browser turn, so the regression does not
@@ -401,25 +406,25 @@ test("lane dividers retain every rapid arrow step before a snapshot arrives", as
       }, key);
     };
     // The lane's divider widens the document; the column divider trades the
-    // document's width with the Explorer's and leaves the lane and Agent
-    // Views as they are (B6, B10; lane-two-columns B17).
+    // document's width with the tool's and leaves the lane and Agent Views as
+    // they are (B6, B10; lane-two-columns B17).
     await burst(lane, "ArrowLeft");
     await expect(lane).toHaveAttribute("aria-valuenow", "584");
     const agents = await page.locator("[data-agent-area]").evaluate((element) => element.clientWidth);
     await burst(column, "ArrowLeft");
     await expect(column).toHaveAttribute("aria-valuenow", "520");
     await expect(lane).toHaveAttribute("aria-valuenow", "520");
-    await expect.poll(explorer).toBe(304);
+    await expect.poll(tool).toBe(464);
     await expect(page.locator("[data-agent-area]")).toHaveJSProperty("clientWidth", agents);
     await burst(column, "ArrowRight");
     await expect(column).toHaveAttribute("aria-valuenow", "584");
-    await expect.poll(explorer).toBe(240);
+    await expect.poll(tool).toBe(400);
     await burst(lane, "ArrowRight");
     await expect(lane).toHaveAttribute("aria-valuenow", "520");
     await page.reload();
     await expect(lane).toHaveAttribute("aria-valuenow", "520");
     await expect(column).toHaveAttribute("aria-valuenow", "520");
-    await expect.poll(explorer).toBe(240);
+    await expect.poll(tool).toBe(400);
     await nativeCapture(app, page, "lane-rapid-keys-restored");
   } finally {
     await app?.close().catch(() => undefined);
@@ -583,7 +588,7 @@ test("a Workspace switch cancels its lane drag without changing another Workspac
       await showExplorer(page);
       await page.locator('[data-explorer-row$="/notes.md"]').click();
       await expect(page.locator("[data-editor-body] .cm-content")).toBeVisible();
-      await expect(page.locator("[data-workspace-screen]")).toHaveAttribute("data-lane-mode", "overlay");
+      await expect(page.locator("[data-workspace-screen]")).toHaveAttribute("data-lane-mode", "docked");
     };
     await (await showProjectRow(page, opener("beta"))).click({ position: { x: 12, y: 8 } });
     await expect(row("beta")).toHaveAttribute("aria-current", "true");
