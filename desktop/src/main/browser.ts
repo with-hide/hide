@@ -2074,13 +2074,14 @@ export class BrowserViews {
    * A page key pressed in `page` (`pressedPageKey`: ⌘R, ⌘L, ⌘[ and ⌘] on macOS) does
    * what the page's toolbar does, before the page or the menu sees it; ⌘L
    * hands the keyboard to the shell that placed the page, whose address
-   * field takes it. A chord the operator bound to a command stays the
-   * command's. Answered only here, in the page, so a terminal keeps Ctrl+R
-   * and Ctrl+L on Windows and Linux.
+   * field takes it, and an outside file's page, which has no address field,
+   * keeps it. A chord the operator bound to a command stays the command's.
+   * Answered only here, in the page, so a terminal keeps Ctrl+R and Ctrl+L
+   * on Windows and Linux.
    */
   private answerPageKey(event: { preventDefault(): void }, input: Input, page: Page): boolean {
     const key = pressedPageKey(input, this.system);
-    if (!key || matchHost({ code: input.code, metaKey: input.meta, altKey: input.alt, shiftKey: input.shift, ctrlKey: input.control }, this.registry, "electron")) return false;
+    if (!key || (key === "address" && page.grant) || matchHost({ code: input.code, metaKey: input.meta, altKey: input.alt, shiftKey: input.shift, ctrlKey: input.control }, this.registry, "electron")) return false;
     event.preventDefault();
     if (key !== "address") {
       this.act(page, key);

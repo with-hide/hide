@@ -327,13 +327,13 @@ function candidate() {
     contents.emit("before-input-event", event, { type, key, code: key === "Control" ? "ControlLeft" : key, control, alt, meta: false, shift: false, isComposing: false });
     return event.preventDefault;
   };
-  const page = (id: string) => {
+  const page = (id: string, grant?: string) => {
     let focused = true;
     const pageFocus = vi.fn();
     const history = { back: false, forward: false };
     const navigation = { canGoBack: () => history.back, canGoForward: () => history.forward, goBack: vi.fn(), goForward: vi.fn() };
     const contents = Object.assign(new EventEmitter(), { isFocused: () => focused, isDestroyed: () => false, setWindowOpenHandler: vi.fn(), focus: pageFocus, reload: vi.fn(), navigationHistory: navigation });
-    const value = { key: id, source: Reflect.get(subject, "local"), workspace: "fixture", id, visible: true, view: { webContents: contents, setVisible: vi.fn() }, state: {}, report: null, route: null, applied: 1, partition: "fixture", shownAt: 0, settled: new Set() };
+    const value = { key: id, source: Reflect.get(subject, "local"), workspace: "fixture", id, visible: true, view: { webContents: contents, setVisible: vi.fn() }, state: {}, report: null, route: null, applied: 1, partition: "fixture", shownAt: 0, settled: new Set(), ...(grant ? { grant } : {}) };
     const watch = Reflect.get(subject, "watch") as (page: unknown) => void;
     watch.call(subject, value);
     (Reflect.get(subject, "pages") as Map<string, unknown>).set(id, value);
@@ -393,6 +393,15 @@ describe("page keys (docs/browser-displays/page-behavior.md, Page keys)", () => 
     expect(page("shown").key(...PAGE_KEYS.address)).toHaveBeenCalledOnce();
     expect(shellFocus).toHaveBeenCalledOnce();
     expect(forwarded()).toEqual([{ kind: "address", workspace: "fixture", id: "shown" }]);
+  });
+  it("leaves the address key to an outside file's page, which has no address field, and reloads it", () => {
+    const { page, shellFocus, forwarded } = candidate();
+    const outside = page("outside", "grant-1");
+    expect(outside.key(...PAGE_KEYS.address)).not.toHaveBeenCalled();
+    expect(shellFocus).not.toHaveBeenCalled();
+    expect(forwarded()).toEqual([]);
+    outside.key(...PAGE_KEYS.reload);
+    expect(outside.reload).toHaveBeenCalledOnce();
   });
   it("leaves a chord the operator bound to a command to that command", () => {
     const { page, registry, shellFocus, forwarded } = candidate();

@@ -101,7 +101,7 @@ The host answers them in the page's `before-input-event`, before the page or the
 ⌘L hands the keyboard to the shell that placed the page, this window's or another computer's screen, and names the page in an `address` event, whose address field then takes it as a press would.
 Only a first press counts, and only with exactly those modifiers, so a held key reloads once and ⇧⌘R stays the PR list's.
 A chord the operator bound to a command stays that command's, and a key pressed while the shell holds the keyboard is the shell's, so a terminal keeps Ctrl+R and Ctrl+L on Windows and Linux.
-A popup has none, and in a plain browser tab Chrome answers its own keys.
+An outside HTML file's page, which has no address field, keeps ⌘L; a popup has none of them, and in a plain browser tab Chrome answers its own keys.
 
 ## Popups
 
