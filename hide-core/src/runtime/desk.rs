@@ -4465,10 +4465,12 @@ impl Runtime {
         seat.profile = profile.map(str::to_owned);
     }
 
-    /// Seat 0's process reports Claude's session `session` open under the
-    /// grant it was bound with, a new one when its resume `failed`.
+    /// Seat 0's process answers the open it was ordered with Claude's
+    /// session `session`, under the grant it was bound with, a new one when
+    /// its resume `failed`.
     pub(in crate::runtime) fn test_desk_seat_opened(&mut self, session: &str, failed: bool) {
-        let tag = self.desk.test_seat_mut().opening.unwrap_or_default();
+        let seat = self.desk.test_seat_mut();
+        let tag = *seat.opening.get_or_insert(1);
         self.test_seat_report(SeatReport::Opened {
             tag,
             adapter: AdapterId::CLAUDE,
