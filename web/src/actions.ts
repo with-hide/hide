@@ -651,7 +651,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
    * did once. The core keeps the lane per Workspace, so another Workspace is
    * never touched.
    */
-  const setWorkspaceView = (patch: { open?: boolean; documents?: boolean; tool?: Tool | null; document_width?: number; explorer_width?: number; panel_width?: number; width_request_id?: string; reveal?: string; pair_ratio?: number }) => {
+  const setWorkspaceView = (patch: { open?: boolean; documents?: boolean; explorer?: boolean; tool?: Tool | null; document_width?: number; panel_width?: number; width_request_id?: string; reveal?: string; pair_ratio?: number }) => {
     if (!workspaceViewOf(rest())) return diagnostic("workspace_view: no Workspace in front");
     return dispatch({ schema_version: 2, kind: "workspace_view", payload: patch });
   };
@@ -858,6 +858,20 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   const toggleTool = (tool: Tool) => (toolUp(tool) ? closeTool() : showTool(tool));
 
   /**
+   * The file tree in the viewing column's list column (operator decision 2026-12-12, mission-152): the list column
+   * head's folder, the rail's folder, the folded rail's folder and ⇧⌘E, one state. It goes while it is drawn, and
+   * otherwise comes with the front tab's desk beside it, an empty desk at the desk's width, the tool column left as it
+   * is; in focus mode it stands the desk beside the pane.
+   */
+  const toggleExplorer = () => {
+    const view = workspaceViewOf(rest());
+    if (!view) return diagnostic("workspace_view: no Workspace in front");
+    if (laneUp() && ui().drawnLane.view === "documents" && ui().drawnLane.explorer) return setWorkspaceView({ explorer: false });
+    ui().setStackFront("view");
+    setWorkspaceView({ explorer: true });
+  };
+
+  /**
    * Brings the desk in front of the viewing column (B6, B11): the lane comes
    * up, a stacked lane draws them, and the keyboard goes
    * into the active area, so typing and ⌘W act on the document the operator
@@ -917,7 +931,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   const showPairDesk = (shown: boolean) => {
     const view = workspaceViewOf(rest());
     if (!view) return diagnostic("workspace_view: no Workspace in front");
-    if (shown && (drawnPair(view)?.shown ?? 0) === 0) return diagnostic("pair_view_desk: no tab the strip shows to stand beside the pane");
+    if (shown && !view.explorer && (drawnPair(view)?.shown ?? 0) === 0) return diagnostic("pair_view_desk: no tab the strip shows to stand beside the pane");
     dispatch({ schema_version: 2, kind: "pair_view_desk", payload: { shown } });
     if (shown && view.layout) followFocus({ workspace: { device_id: view.device_id, path: view.path }, layout: view.layout }, { areaId: view.layout.active_area });
   };
@@ -925,7 +939,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   /**
    * ⌘E and the path's menu (B15): the lane closes while it shows, and
    * otherwise comes back in the shape it had, the documents when it had no
-   * column and there are some, else the Explorer. Documents coming back take
+   * column and there are some, else the file tree beside the empty desk. Documents coming back take
    * the keyboard into their active area.
    */
   const toggleLane = () => {
@@ -949,9 +963,9 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
    * which would open a pinned tab (B3).
    */
   const revealAncestors = (path: string) => {
-    // The Explorer tool is the Workspace's to show or hide (B10); opening a
+    // The file tree is the Workspace's to show or hide (B10); opening a
     // file only unfolds its folders, so the row is highlighted whenever the
-    // tool is open.
+    // tree is open.
     const state = rest()?.ui_state;
     const context = explorerContext(rest());
     const root = context.checkout?.path;
@@ -1330,7 +1344,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
             if (content) content.focus({ preventScroll: true });
             else ui().setViewFocusRequest({ workspace, areaId: area.id, revision });
           }
-        } else if (current.open && current.tool === "explorer") {
+        } else if (current.open && current.explorer) {
           screen?.querySelector<HTMLElement>("[data-explorer-tree]")?.focus({ preventScroll: true });
         } else {
           const pane = useShellStore.getState().focusedPaneId;
@@ -4536,6 +4550,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     toggleTool,
+    toggleExplorer,
     closeTool,
     closeDocuments,
     toggleDocuments,

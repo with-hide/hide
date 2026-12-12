@@ -66,13 +66,16 @@ pub const MAX_WORKSPACES: usize = 256;
 pub const MAX_WIDTH: u32 = 8192;
 
 /// The tool the lane's tool column shows (PRD lane-two-columns D-03, D-07,
-/// D-14): the Project's status and its Memory, then the checkout's Explorer
-/// (the file tree) and History, in the rail's order. Memory is a tool of its
-/// own, no longer a tab of the Project tool (operator decision 2026-10-23,
-/// replacing D-20). The documents are no tool: they are the viewing column's
-/// (`WorkspaceView::documents`). Missions are no tool either: they are the
-/// page's mission screen (PRD mission-screen D-02), so a lane saved on the
-/// retired `mission` tool reads as no tool column.
+/// D-14): the Project's status and its Memory, then the checkout's History,
+/// in the rail's order. Memory is a tool of its own, no longer a tab of the
+/// Project tool (operator decision 2026-10-23, replacing D-20). The documents
+/// are no tool: they are the viewing column's (`WorkspaceView::documents`).
+/// Neither is the file tree: it is the viewing column's list column
+/// (`WorkspaceView::explorer`, operator decision 2026-12-12, mission-152), so
+/// a lane saved on the tool `explorer` reads as that column's tree.
+/// Missions are no tool either: they are the page's mission screen (PRD
+/// mission-screen D-02), so a lane saved on the retired `mission` tool reads
+/// as no tool column.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tool {
@@ -80,8 +83,6 @@ pub enum Tool {
     Project,
     /// The Project's Memory.
     Memory,
-    /// The file tree.
-    Explorer,
     /// History, the checkout's changes.
     Changes,
 }
@@ -91,7 +92,6 @@ impl Tool {
         match value {
             "project" => Some(Self::Project),
             "memory" => Some(Self::Memory),
-            "explorer" => Some(Self::Explorer),
             "changes" => Some(Self::Changes),
             _ => None,
         }
@@ -124,13 +124,18 @@ pub struct WorkspaceView {
     /// The tool column's tool, or `None` while there is no tool column. It
     /// stays as it is when the operator moves between Agent tabs (D-14).
     pub tool: Option<Tool>,
+    /// Whether the viewing column's list column shows the checkout's file
+    /// tree (operator decision 2026-12-12, mission-152): the column is drawn
+    /// while the lane is open, with the front tab's desk beside the tree or
+    /// its empty place, whatever tool the tool column shows. The tree takes
+    /// the list column's width (`desk.lane.list_width`). Like `tool`, it
+    /// stays as it is between Agent tabs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub explorer: bool,
     /// The desk's width, in CSS pixels, once the operator resized it; until
     /// then the shell's default. Every tab's desk is drawn at it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub document_width: Option<u32>,
-    /// The tool column's width while it shows the Explorer, the same way.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub explorer_width: Option<u32>,
     /// The tool column's width for the Project and Changes, the same way.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub panel_width: Option<u32>,
@@ -287,9 +292,9 @@ struct StoredTrays {
     #[serde(default)]
     tool: Option<String>,
     #[serde(default)]
-    document_width: Option<u32>,
+    explorer: bool,
     #[serde(default)]
-    explorer_width: Option<u32>,
+    document_width: Option<u32>,
     #[serde(default)]
     panel_width: Option<u32>,
     #[serde(default)]
@@ -316,15 +321,27 @@ struct StoredTrays {
     feedback: crate::view_feedback::Feedback,
 }
 
+/// A stored tool as this build reads it: the tool column's tool, and whether
+/// it was the Explorer, which is the viewing column's tree now (mission-152);
+/// a tool this build no longer has reads as none. The Explorer's own column
+/// width is not read: the tree takes the list column's.
+fn stored_tool(tool: Option<&str>) -> (Option<Tool>, bool) {
+    match tool {
+        Some("explorer") => (None, true),
+        tool => (tool.and_then(Tool::parse), false),
+    }
+}
+
 impl StoredTrays {
     fn into_view(self) -> WorkspaceView {
+        let (tool, explorer) = stored_tool(self.tool.as_deref());
         WorkspaceView {
             device_id: self.device_id,
             path: self.path,
             open: self.open,
-            tool: self.tool.as_deref().and_then(Tool::parse),
+            tool,
+            explorer: explorer || self.explorer,
             document_width: self.document_width,
-            explorer_width: self.explorer_width,
             panel_width: self.panel_width,
             last_used_unix_ms: self.last_used_unix_ms,
             used_unix_ms: self.used_unix_ms.unwrap_or(self.made_unix_ms),
@@ -358,8 +375,6 @@ struct StoredLane {
     #[serde(default)]
     document_width: Option<u32>,
     #[serde(default)]
-    explorer_width: Option<u32>,
-    #[serde(default)]
     panel_width: Option<u32>,
     #[serde(default)]
     last_used_unix_ms: u64,
@@ -381,11 +396,12 @@ struct StoredLane {
 
 impl StoredLane {
     fn into_view(self) -> WorkspaceView {
+        let (tool, explorer) = stored_tool(self.tool.as_deref());
         let mut view = WorkspaceView {
             open: self.open,
-            tool: self.tool.as_deref().and_then(Tool::parse),
+            tool,
+            explorer,
             document_width: self.document_width,
-            explorer_width: self.explorer_width,
             panel_width: self.panel_width,
             last_used_unix_ms: self.last_used_unix_ms,
             used_unix_ms: self.made_unix_ms,
@@ -479,8 +495,8 @@ impl WorkspaceView {
             path: path.to_owned(),
             open: false,
             tool: None,
+            explorer: false,
             document_width: None,
-            explorer_width: None,
             panel_width: None,
             last_used_unix_ms: 0,
             used_unix_ms: 0,
@@ -776,12 +792,33 @@ impl WorkspaceView {
         match side {
             crate::model::LaneCallSide::View => self.tool = None,
             crate::model::LaneCallSide::Tool => {
+                self.explorer = false;
                 if let Some(tray) = tab.and_then(|tab| self.tray_mut(tab)) {
                     tray.shown = false;
                 }
             }
         }
         true
+    }
+
+    /// Shows the file tree in the viewing column's list column with `tab`'s
+    /// desk beside it (mission-152), a closed lane opening on the viewing
+    /// column alone (`open_on`); the tool column, if any, stays. Whether the
+    /// lane was closed.
+    pub fn show_explorer(&mut self, tab: &str) -> bool {
+        let opened = self.open_on(crate::model::LaneCallSide::View, Some(tab));
+        self.explorer = true;
+        self.tray_entry(tab).shown = true;
+        opened
+    }
+
+    /// Folds the viewing column (the rail's desk button, B14): its desk and
+    /// the tree in its list column go together, the tool column staying.
+    pub fn fold_view(&mut self, tab: &str) {
+        self.explorer = false;
+        if let Some(tray) = self.tray_mut(tab) {
+            tray.shown = false;
+        }
     }
 
     /// Shows a tool in the tool column (B14), a closed lane opening on it
@@ -814,17 +851,20 @@ impl WorkspaceView {
     }
 
     /// Whether anything is drawn while the lane is open with `tab` in front:
-    /// its desk (with a tab to show) or a tool.
+    /// its desk (with a tab to show), the tree, or a tool.
     pub fn has_column(&self, tab: Option<&str>) -> bool {
         tab.and_then(|tab| self.tray(tab))
             .is_some_and(|tray| tray.shown && tray.layout.display_count() > 0)
+            || self.explorer
             || self.tool.is_some()
     }
 
-    /// Whether the tool column shows the Explorer: the readers that gate on
-    /// the tree (the device Explorer watch) read only then.
+    /// Whether the open lane shows the file tree: the readers that gate on
+    /// the tree (the device Explorer watch, the Git marks) read only then,
+    /// through the snapshot's `shows_explorer`, which focus mode's desk
+    /// counts too.
     pub fn shows_explorer(&self) -> bool {
-        self.open && self.tool == Some(Tool::Explorer)
+        self.open && self.explorer
     }
 }
 
@@ -1193,7 +1233,6 @@ fn settle(
     let mut repairs = Vec::new();
     for view in &mut workspaces {
         view.document_width = view.document_width.map(clamp_width);
-        view.explorer_width = view.explorer_width.map(clamp_width);
         view.panel_width = view.panel_width.map(clamp_width);
         let mut notes = Vec::new();
         if view.trays.len() > MAX_TRAYS {
@@ -1524,8 +1563,8 @@ mod tests {
         let entry = views.entry("local", "/repo");
         entry.show_tray("w1:t1");
         entry.show_tool(Tool::Changes, Some("w1:t1"));
+        entry.show_explorer("w1:t1");
         entry.document_width = Some(720);
-        entry.explorer_width = Some(300);
         entry.panel_width = Some(420);
         entry.align_ids(&Place::Tray("w1:t1".into()));
         let layout = &mut entry.tray_mut("w1:t1").unwrap().layout;
@@ -1581,9 +1620,10 @@ mod tests {
         assert_eq!(settled(loaded.clone()), settled(unbound(views)));
         let view = &loaded.workspaces[0];
         assert_eq!(lane(view), (true, true, Some(Tool::Changes)));
+        assert!(view.explorer, "the tree stands beside the tool column");
         assert_eq!(
-            (view.document_width, view.explorer_width, view.panel_width),
-            (Some(720), Some(300), Some(420))
+            (view.document_width, view.panel_width),
+            (Some(720), Some(420))
         );
         let layout = &view.tray("w1:t1").unwrap().layout;
         let Node::Split(root_split) = &layout.root else {
@@ -1618,10 +1658,8 @@ mod tests {
     fn a_new_workspace_starts_with_the_lane_closed() {
         let view = WorkspaceView::new("local", "/repo");
         assert_eq!(lane(&view), (false, false, None));
-        assert_eq!(
-            (view.document_width, view.explorer_width, view.panel_width),
-            (None, None, None)
-        );
+        assert_eq!((view.document_width, view.panel_width), (None, None));
+        assert!(!view.explorer);
         assert!(view.trays.is_empty());
         assert!(!view.has_column(Some("w1:t1")));
         assert!(!view.shows_explorer());
@@ -1641,10 +1679,15 @@ mod tests {
         operators(&mut view.tray_mut("t1").unwrap().layout, "/repo/a.md");
         assert!(view.has_column(Some("t1")) && view.draws_tray("t1"));
         assert!(!view.has_column(Some("t2")), "another tab's tray is empty");
-        view.show_tool(Tool::Explorer, Some("t1"));
+        view.show_explorer("t1");
         assert!(view.shows_explorer());
-        view.close_tool();
-        assert_eq!(lane(&view), (true, true, None));
+        view.fold_view("t1");
+        assert_eq!(lane(&view), (true, false, None));
+        assert!(
+            !view.shows_explorer() && !view.has_column(Some("t1")),
+            "folding the viewing column takes the tree with it"
+        );
+        view.show_tray("t1");
         view.show_tool(Tool::Project, Some("t1"));
         view.open = false;
         assert_eq!(lane(&view), (false, true, Some(Tool::Project)));
@@ -2072,8 +2115,8 @@ mod tests {
         for view in &loaded.workspaces {
             assert_eq!(lane(view), (false, false, None), "{}", view.path);
             assert_eq!(
-                (view.document_width, view.explorer_width, view.panel_width),
-                (None, None, None),
+                (view.document_width, view.panel_width, view.explorer),
+                (None, None, false),
                 "{}",
                 view.path
             );
@@ -2141,14 +2184,21 @@ mod tests {
             (true, false, None)
         );
         let explorer = loaded.get("local", "/explorer").unwrap();
-        assert_eq!(lane(explorer), (true, false, Some(Tool::Explorer)));
-        assert_eq!(explorer.explorer_width, Some(250));
+        assert_eq!(lane(explorer), (true, false, None));
+        assert!(
+            explorer.explorer && explorer.has_column(None),
+            "the Explorer tool reads as the viewing column's tree (mission-152)"
+        );
 
         save(&path, &loaded).unwrap();
         let written = fs::read_to_string(&path).unwrap();
         assert!(
             !written.contains("\"prs\""),
             "the PRs scope is not written again"
+        );
+        assert!(
+            !written.contains("explorer_width"),
+            "the Explorer column's width is not written again"
         );
         assert!(written.contains("\"tool\": \"memory\""));
         assert_eq!(load(&path, 2).1, current());
@@ -2185,6 +2235,49 @@ mod tests {
 
         save(&path, &loaded).unwrap();
         assert!(!fs::read_to_string(&path).unwrap().contains("\"mission\""));
+    }
+
+    /// Mission-152: a lane a build before it saved on the Explorer tool
+    /// loads with the tree in the viewing column's list column, open as it
+    /// was and with no tool column, its own column width dropped; the next
+    /// save writes the tree, and no `explorer` tool or width.
+    #[test]
+    fn a_lane_saved_on_the_explorer_tool_loads_with_the_tree_in_the_viewing_column() {
+        let folder = scratch("explorer-tool-lane");
+        let path = folder.path().join("workspace-views.json");
+        fs::write(
+            &path,
+            serde_json::json!({
+                "schema_version": 6,
+                "workspaces": [
+                    {"device_id": "local", "path": "/tree", "open": true, "tool": "explorer",
+                     "explorer_width": 280, "panel_width": 400},
+                    {"device_id": "local", "path": "/closed", "open": false, "tool": "explorer"},
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let (loaded, outcome) = load(&path, 1);
+        assert_eq!(outcome, current(), "no schema moves");
+        let tree = loaded.get("local", "/tree").unwrap();
+        assert_eq!((tree.open, tree.tool, tree.explorer), (true, None, true));
+        assert!(tree.shows_explorer() && tree.has_column(None));
+        assert_eq!(tree.panel_width, Some(400));
+        let closed = loaded.get("local", "/closed").unwrap();
+        assert_eq!(
+            (closed.open, closed.explorer),
+            (false, true),
+            "a closed lane keeps the tree for ⌘E"
+        );
+        assert!(!closed.shows_explorer());
+
+        save(&path, &loaded).unwrap();
+        let written = fs::read_to_string(&path).unwrap();
+        assert!(written.contains("\"explorer\": true"));
+        assert!(!written.contains("\"tool\": \"explorer\"") && !written.contains("explorer_width"));
+        let (again, _) = load(&path, 2);
+        assert_eq!(settled(again), settled(loaded));
     }
 
     /// PRD lane-two-columns D-10: every shape schema 2 stored loads its View

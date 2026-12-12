@@ -16,7 +16,7 @@ import { corePaneFocus, focusPane, focusTab, newTab, openProject, runInPaneKeepi
 import type { AgentFixture } from "../../web/e2e/engine-fixture";
 import { fixtureExecutable } from "../../web/e2e/platform-fixture";
 import { testBrowserArgs } from "../../web/e2e/browser-launch.cjs";
-import { chooseExpand, countSent, enterWorkspace, enterWorkspaceWithLane, showDocuments, showExplorer, showProjectRow } from "../../web/e2e/wire";
+import { chooseExpand, countSent, enterWorkspace, enterWorkspaceWithLane, hideExplorer, showDocuments, showExplorer, showProjectRow } from "../../web/e2e/wire";
 import { agentPane } from "../../web/e2e/agent-pane";
 import { fitWindow, focusPage, hostLog, launchShell, NEEDS_FOCUS, nodeOf, relaunch, screenshot, shellPage, startStack, test, type Isolated, type Stack } from "./fixture";
 import { dumpOnFailure } from "../../web/e2e/failure-dump";
@@ -1351,6 +1351,8 @@ test("directional terminal menu commands leave a native page holding its next in
 /** The documents expanded over the body with the tool column closed, so their areas have the width to sit side by side (PRD right-lane B8; lane-two-columns B14, B20). */
 async function widenFiles(page: Page): Promise<void> {
   await showDocuments(page);
+  // The file tree takes the desk's list column; the areas get the whole desk (mission-152).
+  await hideExplorer(page);
   const tool = page.locator('[data-lane-column="tool"]');
   if ((await tool.count()) > 0) await tool.locator("[data-lane-tool-close]").click();
   await expect(tool).toHaveCount(0);

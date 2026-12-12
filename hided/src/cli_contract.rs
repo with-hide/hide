@@ -33,8 +33,8 @@ fn hidden(spec: &Spec) -> bool {
     matches!(spec.words, ["device", verb] if BETWEEN_HIDES.contains(verb))
 }
 
-/// What `hide wait pr|branch|mission` can refuse (PRD core-wait B10, B12,
-/// B14, B15, B19).
+/// What `hide wait pr|branch|mission|memory` can refuse (PRD core-wait
+/// B10, B12, B14, B15, B19; `wait_memory_unread`, mission-151).
 const WAIT_REFUSALS: &[&str] = &[
     "wait_target_invalid",
     "wait_deadline_invalid",
@@ -44,6 +44,8 @@ const WAIT_REFUSALS: &[&str] = &[
     "wait_self",
     "wait_mission_unknown",
     "wait_project_unknown",
+    "wait_memory_unread",
+    "wait_memory_above_total",
     "wait_agent_unregistered",
 ];
 
@@ -125,6 +127,9 @@ pub enum Input {
     /// A finite number, which may be negative or written with an exponent
     /// (`-1.5`, `1e3`).
     Number,
+    /// A size in GB of 2^30 bytes: above 0 with at most two decimals, then
+    /// `GB` (`4GB`, `1.5GB`), as a wait on free memory names it.
+    Size,
     /// An issue's number above 0, bare or as `#7`.
     Issue,
     /// A decimal integer from 0 to 2^32 - 1.
@@ -174,6 +179,7 @@ impl Input {
             Ref => "ref",
             Point => "point",
             Number => "number",
+            Size => "size",
             Issue => "issue",
             Unsigned32 => "unsigned32",
             Any => "any",
@@ -458,8 +464,8 @@ const fn spec(
 
 use Input::{
     Address, Any, Approval, Body, Card, ChangeRequest, Commit, Deadline, Either, Filled, Issue,
-    Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Ratio, Ref, Session, Span, Text,
-    Thread, Unsigned, Unsigned32, Word, Words,
+    Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Ratio, Ref, Session, Size, Span,
+    Text, Thread, Unsigned, Unsigned32, Word, Words,
 };
 
 const ID: &[Arg] = &[Arg {
@@ -3106,6 +3112,21 @@ pub const COMMANDS: &[Spec] = &[
         refusals: WAIT_REFUSALS,
     },
     Spec {
+        words: &["wait", "memory"],
+        arguments: &[Arg {
+            name: "size",
+            value: Size,
+            required: false,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[optional("--for", Deadline)],
+        rest: None,
+        answers: &["wait"],
+        refusals: WAIT_REFUSALS,
+    },
+    Spec {
         words: &["wait", "list"],
         arguments: &[],
         repeats: None,
@@ -3718,6 +3739,7 @@ pub const VERBS: &[(&str, &str)] = &[
         "look-ssh",
         "between two Hides: read what the other machine has",
     ),
+    ("memory", "wait for free memory on the machine"),
     ("mission", "wait for a mission or one of its nodes"),
     ("move", "move a View to another area"),
     ("network", "show a page's network requests"),
@@ -4191,6 +4213,7 @@ fn body() -> Value {
             "ref": "an element of a browser page as a snapshot names it: @N, or @<tag>:N in a cross-origin frame",
             "point": "a point of a browser page as <x>,<y>, two decimal numbers",
             "number": "a finite number, which may be negative or written with an exponent, such as -1.5 or 1e3",
+            "size": "a size in GB of 2^30 bytes, above 0 with at most two decimals, then GB, such as 4GB or 1.5GB",
             "issue": "an issue's number above 0, bare or as #7",
             "unsigned32": "a decimal integer from 0 to 4294967295",
             "any": "any one word, empty or with line breaks and other control characters; one that starts with -- goes after the command's --",
@@ -4370,7 +4393,9 @@ fn core_answers() -> Value {
     // hook keeps (`contracts/delivery-envelope.json`, `plan_context`).
     map.insert("plan".into(), shape(&["session", "plan"]));
     // An agent's wait (PRD core-wait D-21): its id, target, the target in
-    // words and its deadline; `existing` when the same wait was open.
+    // words and its deadline; `existing` when the same wait was open,
+    // `ended` when it ended at once, and `unread` for free memory on a
+    // machine whose memory cannot be read now.
     map.insert(
         "wait".into(),
         shape(&["id", "target", "words", "until_unix_ms"]),
@@ -4552,6 +4577,7 @@ mod tests {
             Ref => ("@1", "1"),
             Point => ("10,-20.5", "10"),
             Number => ("-1.5", "x"),
+            Size => ("1.5GB", "4"),
             Issue => ("#7", "!7"),
             Unsigned32 => ("4294967295", "4294967296"),
             Any => return ("line one\nline two".to_owned(), None),
@@ -4818,6 +4844,7 @@ mod tests {
             "thread" => "#12".to_owned(),
             "ref" => "@1".to_owned(),
             "number" => "-1.5".to_owned(),
+            "size" => "1.5GB".to_owned(),
             "word" => "--a-word".to_owned(),
             "either" => exported_sample(&value["of"][0]),
             other => panic!("no sample for {other}"),

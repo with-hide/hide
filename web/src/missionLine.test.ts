@@ -118,6 +118,9 @@ it("says what a waiting node waits for in one sentence, whatever it waits on and
   expect(said({ wait_target: { branch: "release/1.3" } })).toBe("기본 브랜치에 release/1.3 들어오면");
   expect(said(mission91)).toBe("mission-91 끝나면");
   expect(said(gitlabWrite)).toBe("mission-91 · gitlab-write 끝나면");
+  expect(said({ wait_target: { memory: true } })).toBe("메모리 여유 생기면");
+  expect(said({ wait_target: { memory: "4GB" } })).toBe("메모리 여유 · 4GB 이상 쓸 수 있으면");
+  expect(waitConditionWords(waitCard(waiting({ wait_target: { memory: "1.5GB" } }), "external", NOW)!.aim, initializeInterfaceI18n("en").t)).toBe("if memory is free · 1.5GB available");
   // A waiting node from a core before waits names only the pull request or branch it watched.
   expect(said({ external: { pr: 9 } })).toBe("#9 머지되면");
   // The sentence stays once it is met or failed; the foot says how it ended.
@@ -126,6 +129,8 @@ it("says what a waiting node waits for in one sentence, whatever it waits on and
   // No card for another kind of node, nor for a waiting one whose target the frame does not carry.
   expect(waitCard(node({ pr: 7 }), "external", NOW)).toBeNull();
   expect(waitCard(waiting({}), "external", NOW)).toBeNull();
+  // A target a later core adds names nothing here rather than failing the map.
+  expect(waitCard(waiting({ wait_target: { later: 1 } as unknown as LineNode["wait_target"] }), "external", NOW)).toBeNull();
 });
 
 it("puts in a waiting card's foot only what it has: progress, the hours under a day, met, how it failed and whose turn, a read that could not say", () => {
@@ -149,6 +154,9 @@ it("puts in a waiting card's foot only what it has: progress, the hours under a 
   expect(foot({ ...gitlabWrite, wait_outcome: "node_dropped", ...turn("operator") })).toEqual(["노드가 계획에서 빠짐", "내 차례"]);
   expect(foot({ wait_target: { pr: 2528 }, wait_until_unix_ms: NOW - HOUR, wait_outcome: "expired", ...turn("conductor") })).toEqual(["기한 지남", "Conductor 차례"]);
   expect(foot({ wait_target: { ci: 1232 }, unread: true })).toEqual(["확인 못 함 · 다시 읽는 중"]);
+  // Free memory on a machine whose memory cannot be read says so the same way.
+  expect(foot({ wait_target: { memory: true }, unread: true, wait_unread: "level" })).toEqual(["메모리 압박을 읽을 수 없음"]);
+  expect(foot({ wait_target: { memory: "4GB" }, unread: true, wait_unread: "available" })).toEqual(["쓸 수 있는 메모리를 읽을 수 없음"]);
   // The card's name reads the sentence, then its foot.
   expect(waitCardWords(waitCard(waiting({ wait_target: { ci: 1232 }, wait_until_unix_ms: NOW + 5 * HOUR - 60_000 }), "external", NOW)!, words)).toBe(`#${1232} CI 통과하면 · 5시간 남음`);
 });

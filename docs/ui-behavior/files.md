@@ -1,6 +1,6 @@
 # Explorer, editor preview and file documents
 
-- Code: `web/src/explorer.ts`, `web/src/ExplorerTree.tsx`, `hide-core/src/changes.rs`, `hide-core/src/runtime/editor.rs`, `hide-core/src/runtime/html_views.rs`, `web/src/Editor.tsx`, `web/src/components/DocumentFormSwitch.tsx`, `web/src/viewers/FileViewer.tsx`, `web/src/editor/markdownLive.ts`
+- Code: `web/src/explorer.ts`, `web/src/ExplorerTree.tsx`, `web/src/explorerOpened.ts`, `hide-core/src/changes.rs`, `hide-core/src/runtime/editor.rs`, `hide-core/src/runtime/html_views.rs`, `web/src/Editor.tsx`, `web/src/components/DocumentFormSwitch.tsx`, `web/src/viewers/FileViewer.tsx`, `web/src/editor/markdownLive.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Explorer file management
@@ -11,6 +11,11 @@ The Projects tab draws no size for it and starts no measurement, and the Project
 A pane in a folder inside another registered project sits under that project, not under the home folder, in the sidebar, the tabs and `hide session`; a pane in a folder no project holds sits under the home folder once it is registered.
 
 Web owner: `web/src/ExplorerTree.tsx`, `web/src/explorer.ts`. Core owner: `hide-core/src/changes.rs`.
+
+The tree has one place on every screen: the list column at the viewer's left (operator decision 2026-12-12, mission-152, Hide Bot thread 105).
+On a Workspace it is the viewing column's list column, which the list column head's folder, the rail's folder and ⇧⌘E turn on and off together ([The right lane](workspace.md#the-right-lane)); in a Hide Bot thread it is the left's column, which the thread's `파일` opens ([A Hide Bot thread's list](hide-bot-thread-list.md)).
+Both draw the same parts: the list column (`DeskListColumn`), its head (`ListHead`) and this tree.
+A file the viewer beside the tree already shows as a file tab, or as its page for an HTML file, reads `열림` (`Open`) at its row's right end, its hint saying a press goes to that tab; a press, single or double, opens it as any row does, which brings forward the tab of it used last rather than opening another ([Views](views.md), B3), on a Workspace's desk and on Hide Bot's alike; a file is marked by its machine, its checkout and its path (`openedFiles` in `web/src/explorerOpened.ts`), never by a View id, which repeats on another desk.
 
 A row reads as it does in VS Code: one indent per level with a hairline under each ancestor's chevron, a chevron on a folder that turns down while it is open, the item's mark, then its name.
 The mark is the one the Material Icon Theme draws for that name (`web/src/fileIcons.ts`): a whole file name such as `package.json` first, then its longest extension, then a plain file; a folder has its own mark, open or closed, and a plain folder one otherwise.
@@ -26,13 +31,13 @@ A folder row has New File and New Folder in place of the opens.
 Each item shows the chord that does the same, as the operator has it bound, at its end.
 The item set the menu offers is a presentation decision a test can check directly (`explorerMenuItems` in `web/src/explorer.ts`), not something the platform decides implicitly.
 
-The root row, the checkout's name above the tree, stands for the checkout's root.
+The root row, the line above the tree, stands for the checkout's root; the list column's head above it already names the project, so the line reads the checkout's branch and its folder (`main · /Users/me/projects/hide`), the folder alone for a checkout with no branch, cut from the start so the folder's own name stays at 165 points, with the whole path in its hint (mission-152).
 A right-click on it, or on the blank room under the last row, opens the root's menu: New File, New Folder, a separator, the reveal, a separator, Paste (only while the clipboard holds an item), a separator, Copy Path and Copy Relative Path.
 It never offers Cut, Copy, Duplicate, Rename or Move to Trash.
 The room under the last row is one row tall and always there, so the root's menu can be reached however long the tree is.
-While the pointer or the keyboard is on the root row it shows three icon buttons beside Refresh, VS Code's pattern: New File and New Folder, which begin a name in the root as the menu items do, and Collapse All, which folds every open folder and is disabled while none is open.
-The buttons keep their place in the row whether they show or not, so the name never moves when they appear, and they show all the time where there is no hover.
-Refresh and the Git mark stay where they were.
+While the pointer or the keyboard is on the root row it shows four icon buttons, VS Code's pattern: New File and New Folder, which begin a name in the root as the menu items do, Collapse All, which folds every open folder and is disabled while none is open, and Refresh.
+Hidden, they take no width, so the line's text is never cut to a letter or two in the list column; they show all the time where there is no hover.
+The Git mark stays on the line at all times.
 
 Copy Path puts the item's whole path on the clipboard, in the checkout device's own spelling, and Copy Relative Path the path below the checkout root (`.` for the root itself).
 ⌥⌘C and ⌥⇧⌘C (Windows and Linux: Alt+Shift+C and Alt+Shift+H) do the same on the selected row, or on the root when none is selected, while the tree holds the keyboard.
@@ -115,7 +120,8 @@ Git status decorates each row with one status mark: Modified, Added, Untracked, 
 A folder with any changed descendant renders a dot mark; the mark describes derived folder state and never relabels the folder as a modified file.
 Deleted descendants still mark an existing ancestor folder but never create a file row that no longer exists.
 Clean and unavailable decoration both reserve the slot.
-The checkout's Git status is a mark in the Explorer's root row, beside the refresh button, so its answer never moves a row the operator is aiming at.
+The checkout's Git status is a mark in the Explorer's root row, so its answer never moves a row the operator is aiming at.
+The core reads Git for the checkout in front only, so a tree of another checkout, as Hide Bot's desk shows, draws no Git marks and no spinner, since no answer is coming for it.
 While the first answer is on its way the mark is a small spinner.
 When a read failed for a reason the operator can repair, such as a `git` that cannot run or a repository Git cannot read, or when the decorations are kept from an earlier read after the latest one failed, it is a warning `!` badge whose tooltip gives the reason.
 A folder that is not a repository has nothing to repair, so it draws no mark and the diagnostic log records it (`changes.unavailable`).
@@ -123,7 +129,7 @@ The decoration is not a control and cannot intercept file open, disclosure, inli
 
 Git state comes from the root-scoped History projection.
 Rename keeps both previous and current relative paths, conflict remains an independent status, and folder state is derived from the complete changed set rather than only loaded outline children.
-Explorer visibility reuses the History reader's bounded refresh outside the runtime mutex.
+The tree's visibility (`ui_state.explorer_shown`, which the core sets from the front Workspace's lane, `WorkspaceViewSnapshot::shows_explorer`) reuses the History reader's bounded refresh outside the runtime mutex, whatever the tool column shows; a connected device's tree is watched while it shows (`device_target_from_rest` in `hided/src/watch.rs`).
 Switching Workspaces replaces the decoration root, and no per-row, hover, selection, or scroll path starts Git.
 
 ## Editor preview tab

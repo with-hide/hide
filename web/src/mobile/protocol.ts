@@ -18,7 +18,7 @@ import type { DeskAskWords } from "../ownAsks";
 import type { AskLine } from "../components/open-asks";
 import type { Notice as ListNotice } from "../notices";
 import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskThreadAsk, DeskThreadRow, ThreadChoice } from "../snapshot";
-import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
+import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MemoryAsk, MemoryUnread, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
   device_id: string;
@@ -224,6 +224,10 @@ export type PhoneMissionNode = MissionNodeBrief & {
   external_state?: PrState;
   /** What a waiting step waits on, when it is due, the progress of a mission it waits on and how it failed (PRD core-wait B22); absent from a Mac before waits. Its pull request is named by `external_reference`. */
   wait_target?: MissionWaitTarget;
+  /** What a waiting step on free memory of the mission's machine asks (mission-151), `true` or its size, `"4GB"`, which `wait_target` leaves out so a bundle before it, which would fail on that shape, draws a wait with no line; absent otherwise and from a Mac before it. */
+  wait_memory?: MemoryAsk;
+  /** The value such a step's machine cannot give now, beside `unread`; absent otherwise. */
+  wait_unread?: MemoryUnread;
   wait_until_unix_ms?: number;
   wait_progress?: { done: number; total: number };
   wait_outcome?: MissionWaitOutcome;

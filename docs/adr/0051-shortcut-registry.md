@@ -78,7 +78,7 @@ The table below is written in macOS chords; Windows and Linux press each one thr
 | Save file | ⌘S | ⌘S | ⌘S |
 | Toggle left sidebar, Find in pane, Keep open | ⌘B, ⌘F, ⌘⇧K | same chords | same chords |
 | Toggle right lane | - | ⌘E | ⌘E |
-| Toggle Explorer tool | - | ⌘⇧E | ⌘⇧E |
+| Show or hide files (the tree in the viewing column's list column) | - | ⌘⇧E | ⌘⇧E |
 | Split right / down | ⌘D / ⌘⇧D | ⌘D / ⌘⇧D | ⌘D / ⌘⇧D |
 | Zoom pane (Expand while the keyboard is in the right lane) | ⌘⌥↩ | ⇧⌘↩ | ⇧⌘↩ |
 | Close pane | ⌘⇧W | ⌥⇧W (moved: Chrome reserves ⌘⇧W) | ⌘⇧W |

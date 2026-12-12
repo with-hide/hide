@@ -1,4 +1,4 @@
-import { ArrowUpRightIcon, EllipsisIcon, FolderIcon, MoonIcon } from "lucide-react";
+import { ArrowUpRightIcon, EllipsisIcon, FolderIcon, ListIcon, MoonIcon } from "lucide-react";
 import { useMemo, useRef, type ComponentProps, type ReactNode } from "react";
 import type { Actions } from "../../actions";
 import type { DeskJob, DeskPullRequest } from "../../desk";
@@ -161,17 +161,36 @@ function SessionHeadTools({ paneId, title, pane, sleeping, explorerOpen, termina
 }
 
 /**
- * `파일` as an icon, drawn pressed while its Explorer column shows on Desk's desk: a session's, and a Hide Bot thread's
- * replies tab's (Doop 12-04 ⑨, 3), one part so the two read alike. A menu's trigger passes its own props through.
+ * `파일` as an icon, drawn pressed while its file tree shows: a session's, and a Hide Bot thread's replies tab's (Doop
+ * 12-04 ⑨, 3), one part so the two read alike. A menu's trigger passes its own props through. `back`, in a list
+ * column's head (`ListHead`, mission-152): the tree stands in that same column, so while it shows the button is the list
+ * icon that turns the column back to its list, named so. `disabled` draws it dimmed and pressing nothing, its hint still
+ * reachable (`aria-disabled`): a thread that touched no project has no tree to show.
  */
-export function FilesButton({ open, menu = false, labelled = false, className, ...props }: ComponentProps<typeof Button> & { open: boolean; menu?: boolean; /** `📁 파일` in words, where a row of 개요 offers it beside other words (operator 2026-12-04). */ labelled?: boolean }) {
+export function FilesButton({ open, menu = false, labelled = false, back = false, disabled = false, className, onClick, ...props }: ComponentProps<typeof Button> & { open: boolean; menu?: boolean; /** `📁 파일` in words, where a row of 개요 offers it beside other words (operator 2026-12-04). */ labelled?: boolean; back?: boolean }) {
   const { t } = useInterfaceTranslation();
   // A menu's trigger says it is open by `aria-expanded`, which the menu sets; `aria-pressed` is a toggle's.
   const pressed = menu ? undefined : open;
   if (labelled) {
-    return <Button variant="outline" size="sm" aria-pressed={pressed} className={cn("h-(--size-control-compact) gap-xxs px-xs text-caption font-normal text-subtle-foreground", open && "bg-secondary text-foreground", className)} {...props}><FolderIcon />{t("desk.room.files")}</Button>;
+    return <Button variant="outline" size="sm" aria-pressed={pressed} className={cn("h-(--size-control-compact) gap-xxs px-xs text-caption font-normal text-subtle-foreground", open && "bg-secondary text-foreground", className)} disabled={disabled} onClick={onClick} {...props}><FolderIcon />{t("desk.room.files")}</Button>;
   }
-  return <Button variant="ghost" size="icon-sm" aria-label={t("desk.room.files")} aria-pressed={pressed} className={cn("text-muted-foreground", open && "bg-secondary text-foreground", className)} {...props}><FolderIcon /></Button>;
+  if (back) {
+    return (
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={open ? t("panes.lane.toList") : t("desk.room.files")}
+        aria-disabled={disabled || undefined}
+        className={cn("shrink-0 text-muted-foreground aria-disabled:opacity-(--opacity-disabled) aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground", className)}
+        data-list-files={disabled ? "off" : open ? "tree" : "list"}
+        onClick={disabled ? (event) => event.preventDefault() : onClick}
+        {...props}
+      >
+        {open ? <ListIcon /> : <FolderIcon />}
+      </Button>
+    );
+  }
+  return <Button variant="ghost" size="icon-sm" aria-label={t("desk.room.files")} aria-pressed={pressed} className={cn("text-muted-foreground", open && "bg-secondary text-foreground", className)} disabled={disabled} onClick={onClick} {...props}><FolderIcon /></Button>;
 }
 
 /**

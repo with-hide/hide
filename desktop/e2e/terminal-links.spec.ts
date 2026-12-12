@@ -86,14 +86,14 @@ async function metaClick(page: Page, point: { x: number; y: number }): Promise<v
 }
 
 /**
- * Shows the files tool, floating over Agent Views, which resizes no terminal;
- * the first link pressed is a press outside it, which closes it, and what the
- * link opens stands beside the panes (PRD lane-desk-pair-view D-50). The
- * probe reads each link's place again after that.
+ * Shows the file tree, which stands the desk beside the panes in its list
+ * column, so what a link opens lands on that standing desk and moves no pane
+ * again (PRD lane-desk-pair-view D-50; mission-152). The probe reads each
+ * link's place after that.
  */
 async function showFiles(page: Page): Promise<void> {
   await showExplorer(page);
-  await expect(page.locator("[data-workspace-screen]")).toHaveAttribute("data-lane-mode", "overlay");
+  await expect(page.locator("[data-workspace-screen]")).toHaveAttribute("data-lane-mode", "docked");
 }
 
 function paneCols(page: Page, paneId: string): Promise<number> {
@@ -185,14 +185,14 @@ test("links: a pane's URLs and paths open in the Workspace on a click and in mac
   );
 
   // A URL opens as a browser display in the Workspace, and the program hears
-  // no click. The press closes the floating Explorer and the page's desk
-  // stands beside the panes (PRD lane-two-columns B5, B7; D-50).
+  // no click. The page's desk stands beside the panes, the file tree in its
+  // list column staying (PRD lane-two-columns B5, B7; D-50; mission-152).
   const clicksBefore = sent.get("terminal_mouse.press") ?? 0;
   let point = await pointOf(page, paneId, `${origin}/a.html`, { offset: 4 });
   await hoverLink(page, paneId, point);
   await page.mouse.click(point.x, point.y);
   await expect(viewTab(page, "Page A")).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator('[data-lane="explorer"]')).toHaveCount(0);
+  await expect(page.locator('[data-lane="tree"]')).toBeVisible();
   // The page's tab is on the desk, which stands (D-50).
   await expect(page.locator("[data-workspace-screen]")).toHaveAttribute("data-lane-mode", "docked");
   expect(sent.get("terminal_mouse.press") ?? 0).toBe(clicksBefore);

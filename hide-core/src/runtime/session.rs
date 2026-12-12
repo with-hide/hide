@@ -6386,8 +6386,8 @@ impl Runtime {
         {
             self.focus_checkout(&payload.workspace_id, &payload.checkout_id);
         }
-        self.snapshot.ui_state.right_panel_visible = true;
-        self.snapshot.ui_state.right_panel_section = RightPanelSection::Explorer;
+        // The tree comes forward; with a lane, its publish says so again.
+        self.snapshot.ui_state.explorer_shown = true;
         for expanded in reveal_expansion_paths(&checkout_path, &payload.path, payload.is_directory)
         {
             if !self.snapshot.ui_state.expanded_paths.contains(&expanded) {
@@ -6411,7 +6411,8 @@ impl Runtime {
         // has settled there, not of whichever was in front when it was asked,
         // and not when its file was refused as it landed (PRD right-lane
         // D-13). A file opens as a document; a folder shows only in the
-        // Explorer, so it opens the tool column on it (lane-two-columns B8).
+        // tree, so it opens the viewing column on it (lane-two-columns B8,
+        // mission-152).
         if self.separate_view_areas()
             && self.snapshot.status.last_error == error_before
             && let Some(key) = self.workspace_key(&payload.workspace_id, &payload.checkout_id)

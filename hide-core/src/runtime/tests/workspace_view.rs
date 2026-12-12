@@ -79,6 +79,16 @@ fn lane(runtime: &Runtime) -> (bool, bool, Option<Tool>) {
     (view.open, view.tray.shown, view.tool)
 }
 
+/// Whether the viewing column's list column shows the tree (mission-152).
+fn tree(runtime: &Runtime) -> bool {
+    runtime
+        .snapshot
+        .workspace_view
+        .as_ref()
+        .expect("a front Workspace")
+        .explorer
+}
+
 const CLOSED: (bool, bool, Option<Tool>) = (false, false, None);
 /// The documents alone, in a lane an open called.
 const DOCUMENTS: (bool, bool, Option<Tool>) = (true, true, None);
@@ -611,8 +621,9 @@ fn each_lane_field_ends_at_its_sent_value_and_a_repeat_converges() {
     let mut runtime = with_views(runtime, &state);
     with_tabs(&mut runtime, &directory);
     open(&mut runtime, &checkout_id, &directory.join("notes.md"));
-    layout(&mut runtime, serde_json::json!({"tool": "explorer"}));
-    assert_eq!(lane(&runtime), (true, true, Some(Tool::Explorer)));
+    layout(&mut runtime, serde_json::json!({"explorer": true}));
+    assert_eq!(lane(&runtime), DOCUMENTS);
+    assert!(tree(&runtime));
     // The pin is gone (PRD lane-desk-pair-view D-08): a page that still
     // sends it is refused as any unknown field is.
     assert!(runtime.dispatch_json(&explorer_event(
@@ -670,26 +681,33 @@ fn each_lane_field_ends_at_its_sent_value_and_a_repeat_converges() {
         "the reopen brings both columns back"
     );
     assert_eq!(active_label(&runtime).as_deref(), Some("notes.md"));
+    assert!(
+        tree(&runtime),
+        "the reopen brings the tree back with its column"
+    );
     layout(&mut runtime, serde_json::json!({"documents": false}));
     assert_eq!(lane(&runtime), (true, false, Some(Tool::Project)));
+    assert!(!tree(&runtime), "folding the viewing column takes its tree");
 
-    layout(
-        &mut runtime,
-        serde_json::json!({"document_width": 700, "explorer_width": 300}),
-    );
-    layout(&mut runtime, serde_json::json!({"explorer_width": 99_999}));
+    layout(&mut runtime, serde_json::json!({"document_width": 700}));
+    layout(&mut runtime, serde_json::json!({"document_width": 99_999}));
     // Every column keeps a width of its own, so a wide document leaves the
     // others as they were.
     layout(&mut runtime, serde_json::json!({"panel_width": 440}));
     let view = runtime.snapshot.workspace_view.as_ref().unwrap();
     assert_eq!(
-        (view.document_width, view.explorer_width, view.panel_width),
-        (
-            Some(700),
-            Some(crate::workspace_views::MAX_WIDTH),
-            Some(440)
-        )
+        (view.document_width, view.panel_width),
+        (Some(crate::workspace_views::MAX_WIDTH), Some(440))
     );
+    layout(&mut runtime, serde_json::json!({"document_width": 700}));
+    // The Explorer's own column width is gone with its column (mission-152).
+    runtime.dispatch_json(&explorer_event(
+        "workspace_view",
+        serde_json::json!({"explorer_width": 300}),
+    ));
+    assert!(runtime.snapshot.status.last_error.is_some());
+    runtime.snapshot.status.last_error = None;
+    let view = runtime.snapshot.workspace_view.as_ref().unwrap();
     let (saved, _) = crate::workspace_views::load(&state, 0);
     let saved = saved.get(&view.device_id, &view.path).unwrap();
     let tray = saved.trays.iter().find(|tray| tray.tab == view.tray.tab_id);
@@ -712,6 +730,7 @@ fn each_lane_field_ends_at_its_sent_value_and_a_repeat_converges() {
         "last_tool",
         "\"tree\"",
         "lane_width",
+        "explorer_width",
     ] {
         assert!(!written.contains(retired), "{retired} is not written");
     }
@@ -719,8 +738,8 @@ fn each_lane_field_ends_at_its_sent_value_and_a_repeat_converges() {
 
 /// PRD lane-two-columns B15: a closed lane comes back in the shape it had,
 /// however it was closed; a lane that never had a column opens on the
-/// documents when the Workspace has some and on the Explorer when it has
-/// none; the shape survives a restart.
+/// documents when the Workspace has some and on the tree beside its empty
+/// desk when it has none; the shape survives a restart.
 #[test]
 fn a_closed_lane_comes_back_in_the_shape_it_had_across_a_restart() {
     let (runtime, checkout_id, directory) = strip_checkout("lane-last-tool");
@@ -732,11 +751,13 @@ fn a_closed_lane_comes_back_in_the_shape_it_had_across_a_restart() {
     layout(&mut runtime, serde_json::json!({"open": true}));
     assert_eq!(
         lane(&runtime),
-        (true, false, Some(Tool::Explorer)),
-        "with no document the Explorer is what there is to show"
+        DOCUMENTS,
+        "with no document the tree is what there is to show"
     );
-    layout(&mut runtime, serde_json::json!({"tool": null}));
-    assert_eq!(lane(&runtime), (true, false, None));
+    assert!(tree(&runtime));
+    layout(&mut runtime, serde_json::json!({"explorer": false}));
+    assert_eq!(lane(&runtime), DOCUMENTS);
+    assert!(!tree(&runtime));
     open(&mut runtime, &checkout_id, &directory.join("notes.md"));
     layout(&mut runtime, serde_json::json!({"documents": false}));
     layout(&mut runtime, serde_json::json!({"open": true}));
@@ -785,46 +806,49 @@ fn a_closed_lane_comes_back_in_the_shape_it_had_across_a_restart() {
     );
 }
 
-/// PRD lane-two-columns B5, B12: the Explorer opens with no view and opens
-/// nothing (no document, no New tab page); a file picked there opens beside
-/// it; closing the last view closes the viewing column and leaves the
-/// Explorer; without a tool column the lane closes with the last view.
+/// PRD lane-two-columns B5, B12; mission-152: the tree opens the viewing
+/// column with no view and opens nothing (no document, no New tab page),
+/// its desk's empty place beside it at the desk's width; a file picked there
+/// opens beside it; closing the last view leaves the tree in its column;
+/// without the tree the lane closes with the last view.
 #[test]
-fn the_explorer_opens_with_no_view_and_the_last_view_closes_the_viewing_column() {
+fn the_tree_opens_with_no_view_and_the_last_view_leaves_it_standing() {
     let (runtime, checkout_id, directory) = strip_checkout("views-empty");
     let mut runtime = with_new_views(runtime, "views-empty");
-    layout(&mut runtime, serde_json::json!({"tool": "explorer"}));
+    layout(&mut runtime, serde_json::json!({"explorer": true}));
     let view = runtime.snapshot.workspace_view.as_ref().unwrap();
-    assert_eq!(view.tool, Some(Tool::Explorer));
+    assert_eq!(
+        (view.open, view.tray.shown, view.tool, view.explorer),
+        (true, true, None, true)
+    );
     assert_eq!(view.layout.display_count, 0, "no New tab page is opened");
     assert!(!runtime.new_tab_visible());
     assert!(
-        runtime.snapshot.ui_state.right_panel_visible
-            && runtime.snapshot.ui_state.right_panel_section == RightPanelSection::Explorer,
-        "the Explorer is read while its column shows"
+        runtime.snapshot.ui_state.explorer_shown,
+        "the tree is read while it shows"
     );
 
     open(&mut runtime, &checkout_id, &directory.join("notes.md"));
-    assert_eq!(lane(&runtime), (true, true, Some(Tool::Explorer)));
+    assert_eq!(lane(&runtime), DOCUMENTS);
     close_only_display(&mut runtime);
     let view = runtime.snapshot.workspace_view.as_ref().unwrap();
     assert_eq!(
         (
             view.open,
-            view.tray.shown,
             view.tool,
+            view.explorer,
             view.layout.display_count
         ),
-        (true, false, Some(Tool::Explorer), 0),
-        "the Explorer stays"
+        (true, None, true, 0),
+        "the tree stays"
     );
-    assert!(runtime.snapshot.ui_state.right_panel_visible);
+    assert!(runtime.snapshot.ui_state.explorer_shown);
 
-    layout(&mut runtime, serde_json::json!({"tool": null}));
+    layout(&mut runtime, serde_json::json!({"explorer": false}));
     open(&mut runtime, &checkout_id, &directory.join("notes.md"));
     assert_eq!(lane(&runtime), DOCUMENTS);
     assert!(
-        !runtime.snapshot.ui_state.right_panel_visible,
+        !runtime.snapshot.ui_state.explorer_shown,
         "a document alone reads no tree"
     );
     close_only_display(&mut runtime);
@@ -834,7 +858,7 @@ fn the_explorer_opens_with_no_view_and_the_last_view_closes_the_viewing_column()
         (false, None, 0),
         "no column is left, so the lane closes"
     );
-    assert!(!runtime.snapshot.ui_state.right_panel_visible);
+    assert!(!runtime.snapshot.ui_state.explorer_shown);
 }
 
 /// PRD lane-two-columns B6, B7: a file, diff or page opened leaves the tool
@@ -879,15 +903,15 @@ fn an_open_leaves_the_tool_column_as_it_is() {
     assert_eq!(lane(&runtime), (true, true, Some(Tool::Project)));
 }
 
-/// PRD right-lane B16, D-13; lane-two-columns B6, B8: a reveal shows the
-/// Explorer in the tool column, opens nothing and leaves the viewing column;
-/// a terminal link's file shows the documents and leaves the tool column; a
-/// linked folder shows the Explorer. Each is a lane call.
+/// PRD right-lane B16, D-13; lane-two-columns B6, B8; mission-152: a reveal
+/// shows the tree in the viewing column, opens nothing and leaves the tool
+/// column; a terminal link's file shows the documents and leaves the tool
+/// column; a linked folder shows the tree. Each is a lane call.
 #[test]
 fn a_reveal_or_a_linked_folder_shows_the_explorer_and_a_linked_file_the_documents() {
     let (runtime, _checkout_id, directory) = strip_checkout("tool-opens");
     let mut runtime = with_new_views(runtime, "tool-opens");
-    assert!(!runtime.snapshot.ui_state.right_panel_visible);
+    assert!(!runtime.snapshot.ui_state.explorer_shown);
 
     layout(&mut runtime, serde_json::json!({"tool": "changes"}));
     assert_eq!(lane(&runtime), (true, false, Some(Tool::Changes)));
@@ -896,7 +920,12 @@ fn a_reveal_or_a_linked_folder_shows_the_explorer_and_a_linked_file_the_document
         &mut runtime,
         serde_json::json!({"reveal": directory.join("notes.md").to_string_lossy()}),
     );
-    assert_eq!(lane(&runtime), (true, false, Some(Tool::Explorer)));
+    assert_eq!(
+        lane(&runtime),
+        (true, true, Some(Tool::Changes)),
+        "the tool column stays"
+    );
+    assert!(tree(&runtime) && runtime.snapshot.ui_state.explorer_shown);
     assert_eq!(called(&runtime), before + 1);
     assert_eq!(
         runtime
@@ -910,7 +939,10 @@ fn a_reveal_or_a_linked_folder_shows_the_explorer_and_a_linked_file_the_document
         "a reveal opens nothing"
     );
 
-    layout(&mut runtime, serde_json::json!({"tool": "project"}));
+    layout(
+        &mut runtime,
+        serde_json::json!({"tool": "project", "explorer": false}),
+    );
     let checkout_id = runtime
         .snapshot
         .navigator
@@ -945,17 +977,19 @@ fn a_reveal_or_a_linked_folder_shows_the_explorer_and_a_linked_file_the_document
     assert_eq!(runtime.snapshot.status.last_error, None);
     assert_eq!(
         lane(&runtime),
-        (true, false, Some(Tool::Explorer)),
-        "a linked folder opens a closed lane on the Explorer alone"
+        DOCUMENTS,
+        "a linked folder opens a closed lane on the viewing column alone"
     );
+    assert!(tree(&runtime), "with the tree in it");
     assert_eq!(called(&runtime), before + 4);
 }
 
-/// PRD right-lane D-01, A5; lane-two-columns B5: the lane is the
-/// Workspace's, and the one global panel every existing reader gates on
-/// follows its tool column: the Explorer is read only while its column
-/// shows, the documents alone and a closed lane read nothing; a value no
-/// column has, the retired `files` included, is refused.
+/// PRD right-lane D-01, A5; lane-two-columns B5; mission-152: the lane is
+/// the Workspace's, and the one global panel the tool column's readers gate
+/// on follows its tool column, while the tree's readers read whether the
+/// tree shows, beside any tool; the documents alone and a closed lane read
+/// nothing; a value no column has, the retired `files` and the tool column's
+/// former `explorer` included, is refused.
 #[test]
 fn the_lane_drives_the_panel_the_readers_gate_on() {
     let (runtime, checkout_id, directory) = strip_checkout("tools");
@@ -972,19 +1006,35 @@ fn the_lane_drives_the_panel_the_readers_gate_on() {
     assert_eq!(panel(&runtime), (true, RightPanelSection::Memory));
     layout(&mut runtime, serde_json::json!({"tool": "memory"}));
     assert_eq!(panel(&runtime), (true, RightPanelSection::Memory));
-    layout(&mut runtime, serde_json::json!({"tool": "explorer"}));
-    assert_eq!(panel(&runtime), (true, RightPanelSection::Explorer));
+    let shown = |runtime: &Runtime| runtime.snapshot.ui_state.explorer_shown;
+    assert!(!shown(&runtime));
+    layout(
+        &mut runtime,
+        serde_json::json!({"tool": "changes", "explorer": true}),
+    );
+    assert_eq!(
+        panel(&runtime),
+        (true, RightPanelSection::Changes),
+        "Changes stands beside the tree"
+    );
+    assert!(shown(&runtime), "and the tree is read too");
 
-    layout(&mut runtime, serde_json::json!({"tool": null}));
+    layout(
+        &mut runtime,
+        serde_json::json!({"tool": null, "explorer": false}),
+    );
     open(&mut runtime, &checkout_id, &directory.join("notes.md"));
-    assert!(!panel(&runtime).0, "a document alone reads no tree");
-    layout(&mut runtime, serde_json::json!({"tool": "explorer"}));
-    assert_eq!(panel(&runtime), (true, RightPanelSection::Explorer));
+    assert!(
+        !panel(&runtime).0 && !shown(&runtime),
+        "a document alone reads no tree"
+    );
+    layout(&mut runtime, serde_json::json!({"explorer": true}));
+    assert!(shown(&runtime));
 
     layout(&mut runtime, serde_json::json!({"open": false}));
-    assert!(!panel(&runtime).0);
+    assert!(!panel(&runtime).0 && !shown(&runtime));
 
-    for refused in ["terminal", "files", "work"] {
+    for refused in ["terminal", "files", "work", "explorer"] {
         runtime.dispatch_json(&explorer_event(
             "workspace_view",
             serde_json::json!({"tool": refused}),
@@ -998,7 +1048,8 @@ fn the_lane_drives_the_panel_the_readers_gate_on() {
                 .map(|error| error.kind.as_str()),
             Some("workspace_view.unknown_tool")
         );
-        assert_eq!(lane(&runtime), (false, true, Some(Tool::Explorer)));
+        assert_eq!(lane(&runtime), (false, true, None));
+        assert!(tree(&runtime));
     }
 }
 
@@ -1165,7 +1216,7 @@ fn returning_to_a_workspace_without_agent_tabs_keeps_its_active_view_tab() {
 }
 
 /// PRD right-lane B16, AGENTS.md one event per action: revealing a file
-/// opens the files tool with its tree and unfolds its folders in the same
+/// shows the tree in the viewing column and unfolds its folders in the same
 /// `workspace_view`, and a path outside the Workspace is refused without
 /// showing anything.
 #[test]
@@ -1201,7 +1252,8 @@ fn a_reveal_shows_the_explorer_and_unfolds_the_folders_in_one_event() {
         &mut runtime,
         serde_json::json!({"reveal": format!("{root}/src/deep/a.rs")}),
     );
-    assert_eq!(lane(&runtime), (true, false, Some(Tool::Explorer)));
+    assert_eq!(lane(&runtime), DOCUMENTS);
+    assert!(tree(&runtime));
     let expanded = &runtime.snapshot.ui_state.expanded_paths;
     assert!(expanded.contains(&format!("{root}/src")));
     assert!(expanded.contains(&format!("{root}/src/deep")));
@@ -1415,7 +1467,7 @@ fn removing_a_device_forgets_its_workspace_views() {
             host_consent: None,
         });
     let store = runtime.workspace_views.as_mut().unwrap();
-    store.views.entry("studio", "/srv/app").tool = Some(Tool::Explorer);
+    store.views.entry("studio", "/srv/app").explorer = true;
     store
         .views
         .entry(crate::node::TEST_NODE, &directory.to_string_lossy());
@@ -1480,7 +1532,7 @@ fn workspace_lane_calls_forget_evicted_workspaces() {
 #[test]
 fn closing_the_last_view_closes_the_viewing_column_and_the_lane_without_a_tool() {
     for browser in [true, false] {
-        for tool in [Some(Tool::Explorer), None] {
+        for tool in [Some(Tool::Changes), None] {
             let (runtime, checkout_id, directory) = strip_checkout("last-view-lane");
             let (_views, state) = views_path("last-view-lane");
             let mut runtime = with_views(runtime, &state);
@@ -1495,7 +1547,7 @@ fn closing_the_last_view_closes_the_viewing_column_and_the_lane_without_a_tool()
             }
             layout(
                 &mut runtime,
-                serde_json::json!({"tool": tool.map(|_| "explorer")}),
+                serde_json::json!({"tool": tool.map(|_| "changes")}),
             );
             assert_eq!(lane(&runtime), (true, true, tool));
             close_only_display(&mut runtime);

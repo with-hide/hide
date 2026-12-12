@@ -186,14 +186,15 @@ pub(super) struct WorkspaceViewStore {
 /// viewing column and numbers that call, and so does a file a terminal link
 /// names, applied to its own checkout's Workspace when it settles
 /// (`settle_reveal_path`); the tool column is left as it is (D-06). A folder
-/// a link names shows in the Explorer, so it opens the tool column on it and
-/// leaves the viewing column. The Explorer's own reveal is a `workspace_view`
+/// a link names shows in the file tree, so it opens the tree in the viewing
+/// column's list column (`show_explorer`) and calls that column; the tool
+/// column is left as it is. The tree's own reveal is a `workspace_view`
 /// `reveal`, not an intent. Choosing an agent or a tab moves no lane state
 /// the core keeps (B15); nothing else opens the lane on its own.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum AreaIntent {
     Documents,
-    /// A folder a link names: the Explorer tool, where it is shown.
+    /// A folder a link names: the file tree in the viewing column, where it is shown.
     Explorer,
 }
 
@@ -216,27 +217,30 @@ impl AreaIntent {
 #[serde(deny_unknown_fields)]
 pub(super) struct WorkspaceViewPayload {
     /// `true` opens a closed lane in the shape it had, or on the tray of the
-    /// tab in front when it has tabs and else on the Explorer when it had no
-    /// column (B15); `false` closes the whole lane, keeping both columns'
+    /// tab in front when it has tabs and else on the file tree when it had
+    /// no column (B15); `false` closes the whole lane, keeping both columns'
     /// shape for the next open (PRD lane-desk-pair-view B30).
     #[serde(default)]
     pub(super) open: Option<bool>,
     /// `true` shows the tray of the Agent tab in front (B14); `false` folds
-    /// it.
+    /// the viewing column, its tree with it.
     #[serde(default)]
     pub(super) documents: Option<bool>,
-    /// `project`, `memory`, `explorer` or `changes` shows that tool in the tool
-    /// column, a call the page shows even when the tool was already there;
-    /// `null` closes the tool column alone (B14). The viewing column is
-    /// left as it is.
+    /// `true` shows the file tree in the viewing column's list column with
+    /// the front tab's desk beside it, a call the page shows even when the
+    /// tree was already there; `false` takes the tree away, the desk staying
+    /// while it has a tab (mission-152). The tool column is left as it is.
+    #[serde(default)]
+    pub(super) explorer: Option<bool>,
+    /// `project`, `memory` or `changes` shows that tool in the tool column, a
+    /// call the page shows even when the tool was already there; `null`
+    /// closes the tool column alone (B14). The viewing column is left as it
+    /// is.
     #[serde(default, deserialize_with = "present")]
     pub(super) tool: Option<Option<String>>,
     /// The tray's width, in CSS pixels.
     #[serde(default)]
     pub(super) document_width: Option<u32>,
-    /// The tool column's width with the Explorer, in CSS pixels.
-    #[serde(default)]
-    pub(super) explorer_width: Option<u32>,
     /// The tool column's width with the Project or Changes, in CSS pixels.
     #[serde(default)]
     pub(super) panel_width: Option<u32>,
@@ -247,9 +251,9 @@ pub(super) struct WorkspaceViewPayload {
     /// body in thousandths, one value for the window's mode.
     #[serde(default)]
     pub(super) pair_ratio: Option<u16>,
-    /// A file of the front Workspace to reveal: the tool column shows the
-    /// Explorer with the file's folders unfolded, in the same event, and
-    /// nothing is opened (B8); the viewing column stays.
+    /// A file of the front Workspace to reveal: the viewing column shows the
+    /// tree with the file's folders unfolded, in the same event, and nothing
+    /// is opened (B8); the tool column stays.
     #[serde(default)]
     pub(super) reveal: Option<String>,
 }
@@ -872,7 +876,7 @@ impl Runtime {
 
     /// Applies an area intent to one Workspace, in front or about to be:
     /// a View the operator opened shows the tray of the tab in front, a
-    /// folder the Explorer.
+    /// folder the tree in the viewing column.
     pub(super) fn apply_area_intent_to(&mut self, key: &WorkspaceKey, intent: AreaIntent) {
         // Desk's desk has no lane: the window shows it.
         if self.is_desk_key(key) {
@@ -889,10 +893,11 @@ impl Runtime {
                     return;
                 };
                 let entry = store.views.entry(&key.0, &key.1);
-                let before = (entry.open, entry.tool);
-                entry.show_tool(Tool::Explorer, Some(&tab));
-                let changed = before != (entry.open, entry.tool);
-                store.call_lane(key, LaneCallSide::Tool);
+                let before = entry.clone();
+                entry.show_explorer(&tab);
+                let changed = *entry != before;
+                store.call_lane(key, LaneCallSide::View);
+                self.unfold_pair_desk(key, &tab);
                 if changed {
                     self.persist_workspace_views();
                 }
@@ -929,9 +934,7 @@ impl Runtime {
                 None => {
                     self.set_error(
                         "workspace_view.unknown_tool",
-                        format!(
-                            "{value} is not a lane tool; expected project, memory, explorer or changes"
-                        ),
+                        format!("{value} is not a lane tool; expected project, memory or changes"),
                         false,
                     );
                     return true;
@@ -970,41 +973,40 @@ impl Runtime {
         }
         match payload.documents {
             Some(true) => entry.show_tray(&tab),
-            Some(false) => {
-                if let Some(tray) = entry.tray_mut(&tab) {
-                    tray.shown = false;
-                }
-            }
+            Some(false) => entry.fold_view(&tab),
             None => {}
         }
-        // A reveal is the Explorer's: the tool column shows it.
+        match payload.explorer {
+            Some(true) => {
+                entry.show_explorer(&tab);
+            }
+            Some(false) => entry.explorer = false,
+            None => {}
+        }
+        // A reveal is the tree's: the viewing column shows it.
         if payload.reveal.is_some() {
-            entry.show_tool(Tool::Explorer, Some(&tab));
+            entry.show_explorer(&tab);
         }
         match payload.open {
             Some(false) => entry.open = false,
             Some(true) => {
                 entry.open = true;
                 // A lane that had no column comes back on the tray when it
-                // has tabs, else on the Explorer (B15).
+                // has tabs, else on the tree beside its empty desk (B15).
                 if !entry.has_column(Some(&tab)) {
-                    if entry
+                    if !entry
                         .tray(&tab)
                         .is_some_and(|tray| tray.layout.display_count() > 0)
                     {
-                        entry.tray_entry(&tab).shown = true;
-                    } else {
-                        entry.tool = Some(Tool::Explorer);
+                        entry.explorer = true;
                     }
+                    entry.tray_entry(&tab).shown = true;
                 }
             }
             None => {}
         }
         if let Some(width) = payload.document_width {
             entry.document_width = Some(workspace_views::clamp_width(width));
-        }
-        if let Some(width) = payload.explorer_width {
-            entry.explorer_width = Some(workspace_views::clamp_width(width));
         }
         if let Some(width) = payload.panel_width {
             entry.panel_width = Some(workspace_views::clamp_width(width));
@@ -1018,12 +1020,13 @@ impl Runtime {
         }
         // Every open is a call, so a page shows a lane it had hidden even
         // when the lane already held that column.
+        let tree_called = payload.explorer == Some(true) || payload.reveal.is_some();
         let called = matches!(tool, Some(Some(_)))
             || payload.documents == Some(true)
             || payload.open == Some(true)
-            || payload.reveal.is_some();
+            || tree_called;
         if called {
-            let side = if matches!(tool, Some(Some(_))) || payload.reveal.is_some() {
+            let side = if matches!(tool, Some(Some(_))) && !tree_called {
                 LaneCallSide::Tool
             } else {
                 LaneCallSide::View
@@ -1031,7 +1034,6 @@ impl Runtime {
             store.call_lane(&key, side);
         }
         let width_request_changed = if payload.document_width.is_some()
-            || payload.explorer_width.is_some()
             || payload.panel_width.is_some()
             || payload.pair_ratio.is_some()
         {
@@ -1045,7 +1047,9 @@ impl Runtime {
         let revealed = payload
             .reveal
             .is_some_and(|path| self.unfold_to(&key, &path));
-        if !entry_changed && !called && !revealed && !width_request_changed {
+        // The tree called in focus mode stands the desk ⌘E folded beside the pane.
+        let unfolded = tree_called && self.unfold_pair_desk(&key, &tab);
+        if !entry_changed && !called && !revealed && !width_request_changed && !unfolded {
             return false;
         }
         if entry_changed {
@@ -1512,8 +1516,8 @@ impl Runtime {
                 git: self.checkout_header_snapshot(key),
                 open: view.open,
                 tool: view.tool,
+                explorer: view.explorer,
                 document_width: view.document_width,
-                explorer_width: view.explorer_width,
                 panel_width: view.panel_width,
                 width_request_id: store
                     .width_request
@@ -1553,13 +1557,13 @@ impl Runtime {
                     .then(|| self.agent_layout_snapshot(key, view.selected_agent_layout())),
             }
         });
-        // The one global panel every existing reader gates on (the Changes
-        // reader, the device Explorer watch, Memory) follows the front
-        // Workspace's tool column, so those readers keep one owner (A5) and
-        // read nothing while the lane is closed or has no tool column.
+        // The one global panel the tool column's readers gate on (the Changes
+        // reader, Memory) follows the front Workspace's tool column, so those
+        // readers keep one owner (A5) and read nothing while the lane is
+        // closed or has no tool column. The tree is no tool: its readers read
+        // the published view's `shows_explorer`.
         if let Some(view) = view {
             let (visible, section) = match view.tool.filter(|_| view.open) {
-                Some(Tool::Explorer) => (true, RightPanelSection::Explorer),
                 Some(Tool::Changes) => (true, RightPanelSection::Changes),
                 // The Project tool and Memory project as `Memory`, which no
                 // reader gates on; `Overview` would start the disk and Git
@@ -1570,6 +1574,8 @@ impl Runtime {
             self.snapshot.ui_state.right_panel_visible = visible;
             self.snapshot.ui_state.right_panel_section = section;
         }
+        self.snapshot.ui_state.explorer_shown =
+            published.as_ref().is_some_and(|view| view.shows_explorer());
         self.snapshot.workspace_view = published;
         // A pair drawn without the mode moving onto it (after a restart)
         // is recorded too, alone or beside its desk, so it folds on leaving.

@@ -79,6 +79,12 @@ export type DeskRoomWindow = {
    */
   kept: readonly KeptLeft[];
   /**
+   * The project each thread's `파일` last opened the tree of, by thread (null for the room's own), the newest last
+   * (operator decision 2026-12-12, mission-152): in a thread that touched several projects the next `파일` opens it at
+   * once, rather than asking again. Kept with the lefts, so leaving the room forgets them with those.
+   */
+  picks: readonly KeptPick[];
+  /**
    * The bot settings standing at the right, where 개요 or a thread stands (drawing ⑪, operator decision 2026-12-04): a
    * new bot's, or one bot's, its name field taking the keyboard for `이름 바꾸기`. Null otherwise: any other open at
    * the right, `‹ 개요`, Escape and leaving the room close it.
@@ -115,10 +121,13 @@ export type KeptLeft = { thread: number | null; left: DeskLeft };
 /** The lefts a window keeps; past it the one left longest ago comes back folded. */
 const KEPT_DESKS = 32;
 
+/** A thread's remembered project: the thread (null for the room's own) and the project's catalog id. */
+export type KeptPick = { thread: number | null; project: string };
+
 /** The default bot's id, Hide (`hide_core::desk::bots::DEFAULT_BOT`). */
 export const DEFAULT_BOT = "hide";
 
-export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, left: null, answer: null, reply: null, seek: null, kept: [], settings: null, week: false, now: false, automation: null, editing: null };
+export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, left: null, answer: null, reply: null, seek: null, kept: [], picks: [], settings: null, week: false, now: false, automation: null, editing: null };
 
 /**
  * The thread whose desk the room shows (operator decision 2026-12-04): the thread at the right; null for the room's
@@ -407,9 +416,37 @@ export function toggleProjectFiles(room: DeskRoomWindow, project: string, tabs: 
   if (room.settings !== null || room.automation !== null) return room;
   const left = room.left ?? LEFT_OPENED;
   const open = left.tree !== null && "project" in left.tree && left.tree.project === project;
-  if (!open) return { ...room, left: { ...left, tree: { project } } };
+  if (!open) {
+    // The thread remembers the project it opened (mission-152), the newest last.
+    const picks = [...room.picks.filter((one) => one.thread !== room.thread), { thread: room.thread, project }].slice(-KEPT_DESKS);
+    return { ...room, left: { ...left, tree: { project } }, picks };
+  }
   const closed = { ...left, tree: null };
   return leftHolds(closed, tabs) ? { ...room, left: closed } : hideDesk(room);
+}
+
+/**
+ * What a thread's `파일` does when pressed (operator decision 2026-12-12, mission-152), one rule for every way in: the
+ * list column head's folder, its folded rail's, the head row's `파일` and ⇧⌘E. `folders` are the projects the thread
+ * touched that the catalog lists, by id. None: nothing to show (`none`, the button dimmed). A project's tree standing
+ * in the column: that project, which the press closes. One project, or the one this thread remembers (`picks`) while
+ * it is still listed: that project, which the press opens. Several and none remembered: `pick`, the menu to choose.
+ */
+export type ThreadFilesPress = { kind: "none" } | { kind: "toggle"; project: string } | { kind: "pick" };
+
+export function threadFilesPress(room: Pick<DeskRoomWindow, "thread" | "left" | "picks">, folders: readonly string[]): ThreadFilesPress {
+  if (folders.length === 0) return { kind: "none" };
+  const tree = room.left?.tree ?? null;
+  if (tree !== null && "project" in tree) return { kind: "toggle", project: tree.project };
+  const remembered = threadPick(room, folders);
+  if (folders.length === 1) return { kind: "toggle", project: folders[0]! };
+  return remembered === null ? { kind: "pick" } : { kind: "toggle", project: remembered };
+}
+
+/** The project this thread remembers opening, while `folders` still lists it; null for none. */
+export function threadPick(room: Pick<DeskRoomWindow, "thread" | "picks">, folders: readonly string[]): string | null {
+  const pick = room.picks.find((one) => one.thread === room.thread)?.project ?? null;
+  return pick !== null && folders.includes(pick) ? pick : null;
 }
 
 /** `left` with its session and its tree following the pane a gone session runs in now; the same value when none moved. */
@@ -486,7 +523,7 @@ export function closeSide(room: DeskRoomWindow): DeskRoomWindow {
  * yet is let go with the room, and a session's terminal goes back to its tab.
  */
 export function leaveRoom(room: DeskRoomWindow): DeskRoomWindow {
-  return room.left !== null || room.answer !== null || room.reply !== null || room.seek !== null || room.kept.length > 0 || room.settings !== null || room.week || room.now || room.automation !== null || room.editing !== null ? { ...room, left: null, answer: null, reply: null, seek: null, kept: [], settings: null, week: false, now: false, automation: null, editing: null } : room;
+  return room.left !== null || room.answer !== null || room.reply !== null || room.seek !== null || room.kept.length > 0 || room.picks.length > 0 || room.settings !== null || room.week || room.now || room.automation !== null || room.editing !== null ? { ...room, left: null, answer: null, reply: null, seek: null, kept: [], picks: [], settings: null, week: false, now: false, automation: null, editing: null } : room;
 }
 
 /**

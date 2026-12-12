@@ -5,7 +5,7 @@ import { fixtureExecutable } from "./platform-fixture";
 import { startFixture } from "./engine-fixture";
 import { runInPaneKeepingFocus } from "./daemon-actions";
 import { startHided, type Daemon } from "./hided-fixture";
-import { enterWorkspace, screenshot, showDocuments, showExplorer } from "./wire";
+import { enterWorkspace, screenshot, showDocuments, showTool } from "./wire";
 
 // Folded documents stay mounted in the viewing column, out of sight (PRD
 // lane-two-columns B3). Nothing drawn in them shows through: a selected view
@@ -26,7 +26,7 @@ test("folded documents kept behind the tool column show nothing through them", a
     daemon = await startHided(engine, "lane-hidden-tool");
     await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
-    await showExplorer(page);
+    await showTool(page, "changes");
     const hide = path.resolve("..", "target", "debug", fixtureExecutable("hide"));
     const ran = await runInPaneKeepingFocus(engine, daemon, engine.panes[0], "cli-1", { env: { HIDE_STATE_DIR: daemon.stateDir }, argv: [hide, "file", "open", "a.md"] });
     expect(ran.status, ran.stderr).toBe(0);

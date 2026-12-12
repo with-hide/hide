@@ -31,21 +31,22 @@ import { sceneParams, type SceneParams } from "./SidebarScene";
 
 const STATES = ["closed", "overlay", "explorer-overlay", "explorer-only", "expanded", "project", "project-partial", "project-empty", "memory", "changes", "narrow", "outside", "focus-outside", "seven-panes", "pane-list", "focus-pane-list"] as const;
 type LaneState = (typeof STATES)[number];
-/** `documents`: the checkout has views and the viewing column shows them; `tool`: the tool column. */
-type Lane = { tool: Tool | null; documents: boolean; expanded: boolean };
+/** `documents`: the checkout has views and the viewing column shows them; `tool`: the tool column; `explorer`: the file tree in the viewing column's list column (mission-152). */
+type Lane = { tool: Tool | null; documents: boolean; expanded: boolean; explorer?: boolean };
 
 const LANES: Record<LaneState, Lane> = {
   closed: { tool: null, documents: true, expanded: false },
   overlay: { tool: null, documents: true, expanded: false },
-  "explorer-overlay": { tool: "explorer", documents: true, expanded: false },
-  "explorer-only": { tool: "explorer", documents: false, expanded: false },
-  expanded: { tool: "explorer", documents: true, expanded: true },
+  "explorer-overlay": { tool: null, documents: true, expanded: false, explorer: true },
+  // An empty desk beside the tree: where a file opens (decision ㄱ).
+  "explorer-only": { tool: null, documents: false, expanded: false, explorer: true },
+  expanded: { tool: "changes", documents: true, expanded: true, explorer: true },
   project: { tool: "project", documents: true, expanded: false },
   "project-partial": { tool: "project", documents: true, expanded: false },
   "project-empty": { tool: "project", documents: true, expanded: false },
   memory: { tool: "memory", documents: true, expanded: false },
   changes: { tool: "changes", documents: true, expanded: false },
-  narrow: { tool: "explorer", documents: true, expanded: false },
+  narrow: { tool: "changes", documents: true, expanded: false, explorer: true },
   outside: { tool: null, documents: true, expanded: false },
   "focus-outside": { tool: null, documents: true, expanded: false },
   // docs/UI_BEHAVIOR.md, The pane floor: the desk floats over a tab whose seven panes keep the floor.
@@ -66,7 +67,7 @@ View를 열어도 왼쪽 터미널의 폭과 pane 배치는 그대로다. 핀을
 
 ## 2. 찾기
 
-파일은 레일의 탐색기 도구를 눌러 찾는다. 탐색기는 문서 옆 도구 칸에 남고, 문서는 제 폭을 지킨다.
+파일은 목록 열 머리의 폴더를 눌러 찾는다. 파일 목록은 문서 왼쪽 목록 열에 서고, 문서는 제 폭을 지킨다.
 
 \`\`\`
 pnpm --dir web install
@@ -151,7 +152,7 @@ export function RightLaneScene({ theme, scale, content, state }: SceneParams & {
     scene.rest.navigator!.focused_checkout_id = checkout.id;
     scene.rest.ui_state = { ...scene.rest.ui_state!, expanded_paths: Object.keys(listings), selected_path: lane.documents ? tabs[0]!.path : null };
     scene.rest.workspace_view = {
-      device_id: "local", path: root, open, tray: { tab_id: listed ? checkout.tabs[0]!.id! : "t1", shown: lane.documents, count: 0, ...(focus && pane ? { pair: { tab_id: listed ? checkout.tabs[0]!.id! : "t1", pane_id: listed ? "a1" : pane, alone: false, shown: displays.length, folded: listed ? ["d3"] : [] } } : {}) }, ...(focus ? { pair_mode: { on: true, ratio: null } } : {}), tool: lane.tool, document_width: null, explorer_width: null, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
+      device_id: "local", path: root, open, tray: { tab_id: listed ? checkout.tabs[0]!.id! : "t1", shown: lane.documents || lane.explorer === true, count: 0, ...(focus && pane ? { pair: { tab_id: listed ? checkout.tabs[0]!.id! : "t1", pane_id: listed ? "a1" : pane, alone: false, shown: displays.length, folded: listed ? ["d3"] : [] } } : {}) }, ...(focus ? { pair_mode: { on: true, ratio: null } } : {}), tool: lane.tool, document_width: null, explorer: lane.explorer === true, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view",
       layout: { root: { area: { id: "a1", active: displays[0]?.id ?? null, displays } }, active_area: "a1", limits: { areas: 4, depth: 3, displays: 32 }, display_count: displays.length },
       ...(listed ? { feedback: { comments: [], groups: [], opened: [
         { pane_id: "a1", view_id: "d2", kind: "file", label: "화면안.png", path: `${root}/docs/화면안.png`, comments: 0, unseen: true, opened_unix_ms: Date.now() - 60_000 },

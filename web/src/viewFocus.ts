@@ -103,9 +103,10 @@ function ownerOf(target: Element | null): KeyboardOwner | null {
   const workspace = target?.closest<HTMLElement>("[data-workspace-screen]")?.dataset.workspaceScreen;
   if (!target || !workspace) return { kind: "none" };
   // The viewing column holds the View areas inside the lane, so an area is
-  // asked first, a card tab's body included; the tool column (its header,
-  // the Explorer, another tool) is the tool's (PRD lane-two-columns B13,
-  // B16; PRD lane-desk-pair-view D-13).
+  // asked first, a card tab's body included; the tool column (its header, its
+  // tool) and the file tree in the viewing column's list column (`data-lane`,
+  // mission-152) are the tool's (PRD lane-two-columns B13, B16; PRD
+  // lane-desk-pair-view D-13).
   const areaId = target.closest<HTMLElement>("[data-view-area-id]")?.dataset.viewAreaId;
   if (areaId && target.closest('input, textarea, [data-browser-toolbar], [data-document-header], [data-view-feedback-row]')) return { kind: "tool", workspace };
   const lane = target.closest<HTMLElement>("[data-lane]")?.dataset.lane;

@@ -1786,7 +1786,12 @@ fn publish_memory_pressure(
     let Ok(mut guard) = runtime.lock() else {
         return false;
     };
-    guard.ingest_memory_pressure(context.read_target(), reading);
+    let moved = guard.ingest_memory_pressure(context.read_target(), reading);
+    drop(guard);
+    drop(runtime);
+    if moved {
+        context.notifier.notify();
+    }
     true
 }
 

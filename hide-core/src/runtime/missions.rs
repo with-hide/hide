@@ -340,6 +340,10 @@ pub struct NodeView {
     /// · build 외 1`; absent for any other outcome.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub wait_checks: Vec<String>,
+    /// The value a wait on free memory names that its machine cannot give
+    /// now (`unread` is set with it); absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_unread: Option<crate::waits::MemoryValue>,
     /// Where an outside node's work goes, the end of its branch line (PRD
     /// mission-destination D-14, D-52); shown only, its done stays the merge or
     /// landing it waits on (D-07). Absent for a node that is not outside.
@@ -997,6 +1001,17 @@ pub(crate) struct MissionRuntime {
     /// request by number there before then (PRD core-wait D-13). Memory
     /// only, one entry per host.
     pub(super) hosts_resting: std::collections::BTreeMap<String, u64>,
+    /// When a wait on free memory was last met on each machine, by device id
+    /// (this machine's under its node id), which lets the next go a minute
+    /// later at the earliest (operator decision D1, mission-151). Memory
+    /// only, one entry per machine.
+    pub(super) memory_released: HashMap<String, u64>,
+    /// When this core started letting waits on free memory go (its first
+    /// release pass, right after it starts), which stands for every
+    /// machine's last release until it has one of its own: memory only, so a
+    /// restart starts every machine's clock again and the first release
+    /// after it comes at least a minute after the core started.
+    pub(super) memory_released_floor: Option<u64>,
     /// The agents whose wait's sleep mark the sleep pass dropped for a
     /// reason that lasts (an agent that cannot sleep, another session in
     /// its pane), which the wait clock does not mark again until the agent
@@ -1122,6 +1137,10 @@ struct ViewsMadeFrom {
     /// for, whose keeping a disconnect or a level moves without the book
     /// (B16).
     tools: Vec<Option<crate::model::ConnectionStarter>>,
+    /// Per mission in book order: what its waiting nodes on free memory
+    /// cannot read now, which a new reading moves without the book
+    /// (`memory_unread_of_missions`, mission-151).
+    memory_unread: Vec<Vec<Option<crate::waits::MemoryValue>>>,
     /// The start whose run holds the start line, which counts under its
     /// mission's cap as admission counts it (`coordination::running`); the
     /// line announces when it moves (`executor::StartLine`).
@@ -3790,7 +3809,8 @@ impl Runtime {
     /// Refuses a plan whose waiting nodes name what cannot be waited on
     /// (PRD core-wait B10, B12, B19): a mission or node this machine does
     /// not hold, the mission itself or one that waits on it, a pull request
-    /// or CI its code host cannot read by number, or more open waits than
+    /// or CI its code host cannot read by number, free memory on a machine
+    /// whose memory cannot be read (mission-151), or more open waits than
     /// the machine holds. A wait the plan keeps as it was is not asked again.
     fn check_planned_waits(&self, current: &Mission, next: &Mission) -> Result<(), String> {
         let extra: Vec<(String, String)> = next
@@ -3821,9 +3841,11 @@ impl Runtime {
                 None => continue,
                 Some("wait_mission_unknown") => "mission_wait_unknown",
                 Some("wait_self") => "mission_wait_self",
+                Some("wait_memory_unread") => "mission_wait_memory_unread",
+                Some("wait_memory_above_total") => "mission_wait_memory_above_total",
                 Some(_) => "mission_wait_unsupported",
             };
-            return Err(crate::coordination::refusal(code, &node.key));
+            return Err(self.memory_refusal(code, &next.device_id, Some(&node.key)));
         }
         let judged = |mission: &Mission| {
             mission
@@ -5896,6 +5918,16 @@ impl Runtime {
                 let criteria_met =
                     count(|state| matches!(state, CriterionState::Pass | CriterionState::Skipped));
                 let criteria_skipped = count(|state| state == CriterionState::Skipped);
+                // A wait on free memory whose machine cannot give a value it
+                // names waits on, and says which (mission-151).
+                let wait_unread = match &node.plan.wait_target {
+                    Some(crate::waits::WaitTarget::Memory(ask))
+                        if super::mission_outside::judged(node) =>
+                    {
+                        self.memory_unread_on(&mission.device_id, *ask)
+                    }
+                    _ => None,
+                };
                 let mut view = NodeView {
                     key: node.key.clone(),
                     title: node.title().to_owned(),
@@ -6002,9 +6034,12 @@ impl Runtime {
                                 reference: None,
                             }),
                             crate::waits::WaitTarget::Mission(_)
-                            | crate::waits::WaitTarget::Node { .. } => None,
+                            | crate::waits::WaitTarget::Node { .. }
+                            | crate::waits::WaitTarget::Memory(_) => None,
                         }),
-                    unread: self.missions.outside.unread(&mission.id, &node.key),
+                    unread: self.missions.outside.unread(&mission.id, &node.key)
+                        || wait_unread.is_some(),
+                    wait_unread,
                     reopened: node.reopened,
                     started_at_unix_ms: node.started_at_unix_ms,
                     finished_at_unix_ms: node.finished_at_unix_ms,
@@ -6389,6 +6424,7 @@ impl Runtime {
             .map(|mission| self.mission_tool(mission))
             .collect();
         let running = crate::coordination::running();
+        let memory_unread = self.memory_unread_of_missions();
         let before = &self.missions.views;
         let same_ledger = match (&before.ledger, &ledger) {
             (Some(weak), Some(ledger)) => std::ptr::eq(weak.as_ptr(), Arc::as_ptr(ledger)),
@@ -6408,6 +6444,7 @@ impl Runtime {
             && same_ledger
             && before.present == present
             && before.unreadable == unreadable
+            && before.memory_unread == memory_unread
             && before.rows_and_holds == rows_and_holds
             && before.views_generation == views_generation
             && now < before.until
@@ -6512,6 +6549,7 @@ impl Runtime {
             views_generation,
             defaults,
             tools,
+            memory_unread,
             made: true,
             announced: false,
         };

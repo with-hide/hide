@@ -17,7 +17,7 @@
 import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
 import { PR_LOOK } from "./prMark";
-import type { ChangeRequestRef, MissionDelivery, MissionExternal, MissionMergeStep, MissionNode, MissionNodeBrief, MissionNodePreset, MissionOutside, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrState } from "./snapshot";
+import type { ChangeRequestRef, MemoryAsk, MemoryUnread, MissionDelivery, MissionExternal, MissionMergeStep, MissionNode, MissionNodeBrief, MissionNodePreset, MissionOutside, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrState } from "./snapshot";
 import type { NodeLook } from "./missions";
 import { pullHost, pullLabel } from "./codeHost";
 
@@ -51,6 +51,8 @@ export type LineNode = Pick<MissionNodeBrief, "kind" | "preset" | "status" | "pr
   wait_checks?: readonly string[] | null;
   /** A waiting node Hide could not read this time (`확인 못 함`); absent where the frame carries none. */
   unread?: boolean;
+  /** Which value a memory wait's machine cannot give, beside `unread`; absent otherwise. */
+  wait_unread?: MemoryUnread | null;
   /** Whom a raised reason waits on and the pull request it is about, with its reference; absent where the frame carries none. */
   attention?: { to: "operator" | "conductor"; pr?: number | null; reference?: ChangeRequestRef | null } | null;
 };
@@ -149,7 +151,8 @@ export type WaitAim =
   | { kind: "pr" | "ci"; pr: string; mark: LineMark }
   | { kind: "branch"; branch: string; to: string | null }
   | { kind: "mission"; mission: string }
-  | { kind: "node"; mission: string; node: string };
+  | { kind: "node"; mission: string; node: string }
+  | { kind: "memory"; ask: MemoryAsk };
 
 /** Where a waiting node's wait stands, its head's icon and its border: waiting (dotted), read again after a read that failed (`확인 못 함`), met (solid) or failed. */
 export type WaitState = "waiting" | "unread" | "met" | "failed";
@@ -168,6 +171,8 @@ export type WaitCard = {
   left: number | null;
   failure: { reason: MissionWaitOutcome; checks: readonly string[] } | null;
   turn: "operator" | "conductor" | null;
+  /** While unread, the value a memory wait's machine cannot give; null for a read that could not say anything. */
+  unreadValue: MemoryUnread | null;
 };
 
 /** The day a waiting node's deadline shows from (D-15): under it the foot says the hours left. */
@@ -197,10 +202,11 @@ export function waitCard(node: LineNode, look: NodeLook, now: number): WaitCard 
     left,
     failure: outcome ? { reason: outcome, checks: node.wait_checks ?? [] } : null,
     turn: outcome ? (node.attention?.to ?? null) : null,
+    unreadValue: state === "unread" ? (node.wait_unread ?? null) : null,
   };
 }
 
-/** What it waits on; a waiting node from a core before waits names only its pull request or branch (`external`). */
+/** What it waits on; a waiting node from a core before waits names only its pull request or branch (`external`), and a target this build does not know names nothing. */
 function waitAim(node: LineNode): WaitAim | null {
   const target = node.wait_target ?? node.external ?? null;
   if (!target) return null;
@@ -210,10 +216,12 @@ function waitAim(node: LineNode): WaitAim | null {
   if ("ci" in target) return { kind: "ci", pr: pr(target.ci), mark };
   if ("branch" in target) return { kind: "branch", branch: target.branch, to: node.outside?.base ?? null };
   if ("mission" in target) return { kind: "mission", mission: target.mission };
-  return { kind: "node", mission: target.node.mission, node: target.node.node };
+  if ("memory" in target) return { kind: "memory", ask: target.memory };
+  if ("node" in target) return { kind: "node", mission: target.node.mission, node: target.node.node };
+  return null;
 }
 
-/** The condition in one sentence: `PR 머지되면`, `PR CI 통과하면`, `main에 release/1.3 들어오면`, `mission-91 끝나면`, `mission-91 · gitlab-write 끝나면`. */
+/** The condition in one sentence: `PR 머지되면`, `PR CI 통과하면`, `main에 release/1.3 들어오면`, `mission-91 끝나면`, `mission-91 · gitlab-write 끝나면`, `메모리 여유 생기면`. */
 export function waitConditionWords(aim: WaitAim, t: TFunction<"translation">): string {
   switch (aim.kind) {
     case "pr":
@@ -226,7 +234,14 @@ export function waitConditionWords(aim: WaitAim, t: TFunction<"translation">): s
       return t("mission.wait.if.mission", { mission: aim.mission });
     case "node":
       return t("mission.wait.if.node", { mission: aim.mission, node: aim.node });
+    case "memory":
+      return aim.ask === true ? t("mission.wait.if.memory") : t("mission.wait.if.memorySize", { size: aim.ask });
   }
+}
+
+/** What a read could not say, in words: the value a memory wait's machine cannot give, or `확인 못 함 · 다시 읽는 중`. */
+export function waitUnreadWords(value: MemoryUnread | null | undefined, t: TFunction<"translation">): string {
+  return value ? t(`mission.wait.unreadValue.${value}`) : t("mission.wait.unread");
 }
 
 /** How a wait failed in words: `머지 없이 닫힘`, `CI 실패 · build 외 1`, `기다리던 미션이 취소됨`, `노드가 계획에서 빠짐`, `기한 지남`. */
@@ -254,7 +269,7 @@ export function waitFootWords(card: WaitCard, t: TFunction<"translation">): stri
     case "waiting":
       return [
         card.progress ? t("mission.wait.progress", { done: String(card.progress.done), total: String(card.progress.total) }) : null,
-        card.state === "unread" ? t("mission.wait.unread") : null,
+        card.state === "unread" ? waitUnreadWords(card.unreadValue, t) : null,
         card.left != null ? t("mission.wait.left", { hours: String(card.left) }) : null,
       ].filter((word): word is string => word != null);
   }

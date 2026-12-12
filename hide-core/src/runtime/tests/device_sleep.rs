@@ -462,10 +462,7 @@ fn a_devices_agent_sleeps_by_that_devices_pressure_read_by_its_own_node() {
 
     const MINUTE: u64 = 60 * 1000;
     let reading = |level, read_at_unix_ms| PressureReading {
-        answer: Ok(PressureAnswer {
-            level,
-            source: PressureSource::System,
-        }),
+        answer: Ok(PressureAnswer::level(level, PressureSource::System)),
         read_at_unix_ms,
     };
     let device = dialed_device();
