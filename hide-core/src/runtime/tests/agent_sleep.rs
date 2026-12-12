@@ -2218,10 +2218,10 @@ fn a_wake_confirmed_in_a_new_pane_starts_its_idle_clock() {
         runtime.ingest_memory_pressure(
             None,
             crate::memory_pressure::PressureReading {
-                answer: Ok(PressureAnswer {
-                    level: MemoryPressure::Warning,
-                    source: PressureSource::System,
-                }),
+                answer: Ok(PressureAnswer::level(
+                    MemoryPressure::Warning,
+                    PressureSource::System,
+                )),
                 read_at_unix_ms: at,
             },
         );

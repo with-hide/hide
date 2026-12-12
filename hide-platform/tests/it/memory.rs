@@ -3,7 +3,8 @@
 //! (`hide-holder/tests/it/memory.rs`). `memory::pressure` reads the live
 //! level on every CI lane; a system without the signal is an error, which
 //! the module's own tests drive with the text and levels it rejects.
-//! `memory::total` reads the machine's memory on every CI lane.
+//! `memory::total` reads the machine's memory on every CI lane, and
+//! `memory::available` reads beside it.
 
 #[test]
 fn freed_memory_can_be_given_back() {
@@ -35,4 +36,19 @@ fn the_machines_memory_reads_as_its_size() {
     println!("memory: {total} bytes");
     assert!(total >= 1024 * 1024 * 1024, "{total} bytes");
     assert_eq!(hide_platform::memory::total().unwrap(), total);
+}
+
+/// Available memory reads on macOS, Linux and Windows as more than nothing
+/// and no more than the machine has; what it counts is the module's
+/// (`memory::available`).
+#[test]
+fn available_memory_reads_within_the_machines_memory() {
+    let total = hide_platform::memory::total().unwrap();
+    let available =
+        hide_platform::memory::available().expect("this system reports its available memory");
+    println!("available: {available} bytes of {total}");
+    assert!(
+        available > 0 && available <= total,
+        "{available} of {total}"
+    );
 }

@@ -4528,7 +4528,7 @@ pub fn next_action(code: &str) -> &'static str {
             "Only a node not yet started can be held; a node at work that waits on something says so in its line"
         }
         "mission_wait_invalid" => {
-            "A waiting node (kind wait) names one target in \"wait\": {\"pr\": <n>}, {\"pr\": <n>, \"ci\": true}, {\"branch\": \"<name>\"}, {\"mission\": \"<id>\"} or {\"mission\": \"<id>\", \"node\": \"<key>\"}, with an optional \"for\" deadline, and no worker, delivery, criteria, checks, gate or hold; Hide marks it done when the wait is met, and you can only drop it or replan it"
+            "A waiting node (kind wait) names one target in \"wait\": {\"pr\": <n>}, {\"pr\": <n>, \"ci\": true}, {\"branch\": \"<name>\"}, {\"mission\": \"<id>\"}, {\"mission\": \"<id>\", \"node\": \"<key>\"}, {\"memory\": true} or {\"memory\": \"4GB\"}, with an optional \"for\" deadline, and no worker, delivery, criteria, checks, gate or hold; Hide marks it done when the wait is met, and you can only drop it or replan it"
         }
         "mission_wait_deadline_invalid" => {
             "Give the wait's \"for\" as minutes, hours or days between 1h and 30d, such as 2h or 3d; left out, it waits 7 days"
@@ -4539,11 +4539,23 @@ pub fn next_action(code: &str) -> &'static str {
         "mission_wait_self" => {
             "A wait cannot name its own mission, or a mission that waits on it; wait on a node of another mission, or order the work with depends_on"
         }
+        "mission_wait_memory_unread" => {
+            "Hide has not read this machine's memory yet (its first reading comes within about 15 seconds after Hide or the device starts, so plan again then) or cannot read what the memory wait needs (its pressure level needs PSI, /proc/pressure/memory, on Linux; an older Hide there answers no available memory, so wait on {\"memory\": true} there); otherwise drop the node or order the work with depends_on"
+        }
+        "mission_wait_memory_above_total" => {
+            "The machine has less memory than the size the wait asks to be available, so it could never be met; ask for a smaller size above 0 with at most two decimals, such as {\"memory\": \"4GB\"} or {\"memory\": \"1.5GB\"}, or for {\"memory\": true}"
+        }
         "mission_wait_unknown" => {
             "The mission or node is not on this machine, or the node's mission is already closed: run hide mission list, and wait on a closed mission itself; a mission on another machine cannot be waited on"
         }
         "wait_target_invalid" => {
-            "Name one target: hide wait pr <n> [--ci], hide wait branch <name>, or hide wait mission <id> [--node <key>]"
+            "Name one target: hide wait pr <n> [--ci], hide wait branch <name>, hide wait mission <id> [--node <key>], or hide wait memory [<size>] with a size such as 4GB or 1.5GB"
+        }
+        "wait_memory_unread" => {
+            "Hide has not read this machine's memory yet (its first reading comes within about 15 seconds after Hide or the device starts, so ask again then) or cannot read what the memory wait needs (its pressure level needs PSI, /proc/pressure/memory, on Linux; an older Hide there answers no available memory, so wait without a size there); otherwise go on with the step"
+        }
+        "wait_memory_above_total" => {
+            "This machine has less memory than the size you asked to be available, so the wait could never be met; ask for a smaller size above 0 with at most two decimals, such as hide wait memory 4GB or 1.5GB, or for hide wait memory alone"
         }
         "wait_deadline_invalid" => {
             "Give --for as minutes, hours or days between 1h and 30d, such as 2h or 3d; left out, the wait lasts 7 days"
@@ -7950,5 +7962,23 @@ pub(crate) mod tests {
         let saved = serde_json::to_value(&unknown).unwrap();
         assert_eq!(saved["profile_unknown"], true);
         assert_eq!(serde_json::from_value::<Conductor>(saved).unwrap(), unknown);
+    }
+
+    /// A refused memory wait says what to write instead (mission-151): the
+    /// size form, `4GB` or `1.5GB`, or the plain wait.
+    #[test]
+    fn a_refused_memory_size_names_the_form_it_takes() {
+        for code in [
+            "wait_target_invalid",
+            "wait_memory_above_total",
+            "mission_wait_memory_above_total",
+            "mission_wait_invalid",
+        ] {
+            let next = next_action(code);
+            assert!(
+                next.contains("4GB") && next.contains("memory"),
+                "{code}: {next}"
+            );
+        }
     }
 }
