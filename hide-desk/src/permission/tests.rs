@@ -439,12 +439,24 @@ fn command(line: &str, folder: Option<&str>) -> Action {
 /// its command whole; any other `hide` line Hide still answers itself.
 #[test]
 fn a_hide_wait_run_line_is_asked_with_its_command_whole() {
-    let (card, answered) = ask(&command("hide wait run 'test -f done && make check' --every 30s", None), &place());
+    let (card, answered) = ask(
+        &command(
+            "hide wait run 'test -f done && make check' --every 30s",
+            None,
+        ),
+        &place(),
+    );
     assert!(!answered);
     assert_eq!(card.runs, ["test -f done && make check"]);
-    assert_eq!(card.command, "hide wait run 'test -f done && make check' --every 30s");
+    assert_eq!(
+        card.command,
+        "hide wait run 'test -f done && make check' --every 30s"
+    );
     assert_eq!(card.folder.as_deref(), Some(WORK));
-    let (card, answered) = ask(&command("hide wait list; hide wait memory 4GB", None), &place());
+    let (card, answered) = ask(
+        &command("hide wait list; hide wait memory 4GB", None),
+        &place(),
+    );
     assert!(answered && card.runs.is_empty() && card.plan_runs.is_empty());
     // Beside another `hide` command it is asked too.
     let (_, answered) = ask(&command("hide ps && hide wait run \"ls\"", None), &place());
@@ -458,16 +470,25 @@ fn a_hide_wait_run_line_is_asked_with_its_command_whole() {
 #[test]
 fn a_plan_with_a_run_wait_is_asked_and_one_it_cannot_read_too() {
     let plan = r#"{"nodes":[{"key":"a","title":"A","kind":"code"},{"key":"w","title":"W","kind":"wait","wait":{"run":"curl -sf http://localhost:8080/health","every":"30s"}},{"key":"x","title":"X","kind":"wait","wait":{"run":"test -f /tmp/x"}}]}"#;
-    let (card, answered) = ask(&command(&format!("hide mission plan --inline '{plan}'"), None), &place());
+    let (card, answered) = ask(
+        &command(&format!("hide mission plan --inline '{plan}'"), None),
+        &place(),
+    );
     assert!(!answered);
     // A plan's runs run in the mission's checkout, which the line does not name.
-    assert_eq!(card.plan_runs, ["curl -sf http://localhost:8080/health", "test -f /tmp/x"]);
+    assert_eq!(
+        card.plan_runs,
+        ["curl -sf http://localhost:8080/health", "test -f /tmp/x"]
+    );
     assert!(card.runs.is_empty());
 
     let folder = tempfile::tempdir().unwrap();
     std::fs::write(folder.path().join("plan.json"), plan).unwrap();
     let wire = hide_platform::path::to_wire_lossy(folder.path());
-    let (card, answered) = ask(&command("hide mission plan --file plan.json", Some(&wire)), &place());
+    let (card, answered) = ask(
+        &command("hide mission plan --file plan.json", Some(&wire)),
+        &place(),
+    );
     assert!(!answered);
     assert_eq!(card.plan_runs.len(), 2, "{card:?}");
 

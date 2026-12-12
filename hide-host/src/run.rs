@@ -37,18 +37,24 @@ pub fn run(
         ));
     }
     let started = Instant::now();
-    let log = |end: &str, code: Option<i32>, outputs: Option<(&str, &str)>, error: Option<String>| {
-        hide_platform::diagnostic!(serde_json::json!({
-            "component": "host", "kind": "run.ended", "subject": subject,
-            "end": end, "code": code,
-            "elapsed_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-            "stdout_tail": outputs.map(|(out, _)| tail(out)),
-            "stderr_tail": outputs.map(|(_, err)| tail(err)),
-            "error": error,
-        }));
-    };
+    let log =
+        |end: &str, code: Option<i32>, outputs: Option<(&str, &str)>, error: Option<String>| {
+            hide_platform::diagnostic!(serde_json::json!({
+                "component": "host", "kind": "run.ended", "subject": subject,
+                "end": end, "code": code,
+                "elapsed_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                "stdout_tail": outputs.map(|(out, _)| tail(out)),
+                "stderr_tail": outputs.map(|(_, err)| tail(err)),
+                "error": error,
+            }));
+        };
     if !folder.is_dir() {
-        log("start_failed", None, None, Some("the folder is not a directory".into()));
+        log(
+            "start_failed",
+            None,
+            None,
+            Some("the folder is not a directory".into()),
+        );
         return Ok(RunEnd::StartFailed);
     }
     let mut command = match hide_platform::programs::line_command(line) {
@@ -124,34 +130,77 @@ mod tests {
         let folder = folder();
         std::fs::write(folder.path().join("there"), "").unwrap();
         let (present, absent, three) = if cfg!(windows) {
-            ("if (Test-Path there) { exit 0 } else { exit 1 }", "if (Test-Path gone) { exit 0 } else { exit 1 }", "exit 3")
+            (
+                "if (Test-Path there) { exit 0 } else { exit 1 }",
+                "if (Test-Path gone) { exit 0 } else { exit 1 }",
+                "exit 3",
+            )
         } else {
             ("test -f there", "test -f gone", "exit 3")
         };
-        assert_eq!(run_in(folder.path(), present, 10_000).unwrap(), RunEnd::Exited { code: Some(0) });
-        assert_eq!(run_in(folder.path(), absent, 10_000).unwrap(), RunEnd::Exited { code: Some(1) });
-        assert_eq!(run_in(folder.path(), three, 10_000).unwrap(), RunEnd::Exited { code: Some(3) });
+        assert_eq!(
+            run_in(folder.path(), present, 10_000).unwrap(),
+            RunEnd::Exited { code: Some(0) }
+        );
+        assert_eq!(
+            run_in(folder.path(), absent, 10_000).unwrap(),
+            RunEnd::Exited { code: Some(1) }
+        );
+        assert_eq!(
+            run_in(folder.path(), three, 10_000).unwrap(),
+            RunEnd::Exited { code: Some(3) }
+        );
     }
 
     /// A run past its timeout is ended with what it started: a child the
-    /// line started in the background no longer runs after the answer.
+    /// line started in the background no longer runs once the answer is
+    /// back. The child writes its pid first; the line sleeps until then.
     #[test]
     fn a_run_past_its_timeout_ends_with_its_tree() {
         let folder = folder();
-        let marker = folder.path().join("late");
+        let pid_file = folder.path().join("child.pid");
         let line = if cfg!(windows) {
             format!(
-                "Start-Process -NoNewWindow powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 3; New-Item \"{}\"'; Start-Sleep 30",
-                marker.display()
+                "$child = Start-Process -NoNewWindow -PassThru powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 60'; Set-Content -NoNewline -Path '{}' -Value $child.Id; Start-Sleep 60",
+                pid_file.display()
             )
         } else {
-            format!("(sleep 3; touch '{}') & sleep 30", marker.display())
+            format!("sleep 60 & echo $! > '{}'; sleep 60", pid_file.display())
         };
         let started = Instant::now();
-        assert_eq!(run_in(folder.path(), &line, 1_000).unwrap(), RunEnd::TimedOut);
-        assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
-        std::thread::sleep(Duration::from_secs(4));
-        assert!(!marker.exists(), "the run's background child outlived it");
+        assert_eq!(
+            run_in(folder.path(), &line, 5_000).unwrap(),
+            RunEnd::TimedOut
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "{:?}",
+            started.elapsed()
+        );
+        let child: u32 = std::fs::read_to_string(&pid_file)
+            .expect("the line wrote its child's pid before its timeout")
+            .trim()
+            .parse()
+            .unwrap();
+        wait_for_end(child);
+    }
+
+    /// Waits until `pid` has ended; the tree's end is a state the system
+    /// reaches after the kill (a Windows job ends its processes after
+    /// `TerminateJobObject` returns).
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a bounded poll for a process's state"
+    )]
+    fn wait_for_end(pid: u32) {
+        let started = Instant::now();
+        while hide_platform::process::is_alive(pid) {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "the run's background child {pid} outlived it"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// A folder that is gone is a start failure; a line or timeout a run
@@ -159,11 +208,23 @@ mod tests {
     #[test]
     fn a_gone_folder_fails_to_start_and_a_bad_ask_is_refused() {
         let gone = folder().path().join("gone");
-        assert_eq!(run_in(&gone, "exit 0", 10_000).unwrap(), RunEnd::StartFailed);
+        assert_eq!(
+            run_in(&gone, "exit 0", 10_000).unwrap(),
+            RunEnd::StartFailed
+        );
         let folder = folder();
-        for (line, timeout_ms) in [("", 10_000), ("a\nb", 10_000), ("exit 0", 999), ("exit 0", 3_600_001)] {
+        for (line, timeout_ms) in [
+            ("", 10_000),
+            ("a\nb", 10_000),
+            ("exit 0", 999),
+            ("exit 0", 3_600_001),
+        ] {
             let refused = run_in(folder.path(), line, timeout_ms).unwrap_err();
-            assert_eq!(refused.code, ErrorCode::InvalidRequest, "{line:?} {timeout_ms}");
+            assert_eq!(
+                refused.code,
+                ErrorCode::InvalidRequest,
+                "{line:?} {timeout_ms}"
+            );
         }
     }
 
@@ -179,7 +240,10 @@ mod tests {
         } else {
             "printf %s \"$PATH\" > path"
         };
-        assert_eq!(run_in(folder.path(), line, 30_000).unwrap(), RunEnd::Exited { code: Some(0) });
+        assert_eq!(
+            run_in(folder.path(), line, 30_000).unwrap(),
+            RunEnd::Exited { code: Some(0) }
+        );
         let seen = std::fs::read_to_string(folder.path().join("path")).unwrap();
         let expected = hide_platform::programs::account_environment()
             .and_then(|environment| {
@@ -198,7 +262,11 @@ mod tests {
 
     #[test]
     fn the_log_keeps_the_last_bytes_of_an_output() {
-        let long = format!("{}é{}", "a".repeat(2000), "b".repeat(LOGGED_OUTPUT_BYTES - 1));
+        let long = format!(
+            "{}é{}",
+            "a".repeat(2000),
+            "b".repeat(LOGGED_OUTPUT_BYTES - 1)
+        );
         let kept = tail(&long);
         assert!(kept.len() <= LOGGED_OUTPUT_BYTES && kept.ends_with('b'));
         assert_eq!(tail("short"), "short");

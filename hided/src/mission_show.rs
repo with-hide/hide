@@ -472,7 +472,11 @@ fn waits_on(node: &Value, now: u64, whole: bool) -> Result<Option<String>, Strin
             // detail whole (operator decision d1).
             format!(
                 "waits on {} · every {}, timeout {} · {last}",
-                if whole { ask.whole_words() } else { ask.words() },
+                if whole {
+                    ask.whole_words()
+                } else {
+                    ask.words()
+                },
                 ask.every(),
                 ask.timeout()
             )
@@ -1153,7 +1157,8 @@ mod tests {
         // A run wait says how its last run ended, a timeout with its span.
         let mut value = mission();
         value["mission"]["nodes"][1]["waiting_on"] = json!({"kind": "target", "target": {"run": {"command": "pnpm test", "every_secs": 60, "timeout_secs": 300}}});
-        value["mission"]["nodes"][1]["wait_last_run"] = json!({"at_unix_ms": NOW - 2 * MINUTE, "ended": "timed_out"});
+        value["mission"]["nodes"][1]["wait_last_run"] =
+            json!({"at_unix_ms": NOW - 2 * MINUTE, "ended": "timed_out"});
         let text = draw(&value, NOW).unwrap();
         assert!(
             text.contains("waits on command `pnpm test` · every 1m, timeout 5m · last run 2m ago · timed out (5m)\n"),

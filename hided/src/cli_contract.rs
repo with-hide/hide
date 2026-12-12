@@ -472,8 +472,8 @@ const fn spec(
 
 use Input::{
     Address, Any, Approval, Body, Card, ChangeRequest, Commit, Deadline, Either, Filled, Issue,
-    Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Ratio, Ref, RunSpan, Session, Size, Span,
-    Text, Thread, Unsigned, Unsigned32, Word, Words,
+    Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Ratio, Ref, RunSpan, Session,
+    Size, Span, Text, Thread, Unsigned, Unsigned32, Word, Words,
 };
 
 const ID: &[Arg] = &[Arg {

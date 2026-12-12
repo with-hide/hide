@@ -734,9 +734,13 @@ fn read_line(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
 /// background, pane, run]`.
 fn read_requests(
     input: &mut impl BufRead,
-    [sender, control_sender, background_sender, pane_sender, run_sender]: [&mpsc::SyncSender<
-        Request,
-    >; 5],
+    [
+        sender,
+        control_sender,
+        background_sender,
+        pane_sender,
+        run_sender,
+    ]: [&mpsc::SyncSender<Request>; 5],
     output: &Mutex<impl Write>,
     running: &Mutex<HashMap<u64, bool>>,
     terminals: Option<&dyn Terminals>,

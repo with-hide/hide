@@ -65,7 +65,11 @@ impl RunWorkers {
                 }));
                 let (sender, answer) = channel();
                 let _ = sender.send(RunResult::NotRun);
-                self.running.push(Running { owner, token, answer });
+                self.running.push(Running {
+                    owner,
+                    token,
+                    answer,
+                });
                 continue;
             }
             self.running.push(Running {
@@ -81,17 +85,18 @@ impl RunWorkers {
     /// not run.
     pub(crate) fn finished(&mut self) -> Vec<(RunOwner, u64, RunResult)> {
         let mut done = Vec::new();
-        self.running.retain(|running| match running.answer.try_recv() {
-            Ok(result) => {
-                done.push((running.owner.clone(), running.token, result));
-                false
-            }
-            Err(TryRecvError::Disconnected) => {
-                done.push((running.owner.clone(), running.token, RunResult::NotRun));
-                false
-            }
-            Err(TryRecvError::Empty) => true,
-        });
+        self.running
+            .retain(|running| match running.answer.try_recv() {
+                Ok(result) => {
+                    done.push((running.owner.clone(), running.token, result));
+                    false
+                }
+                Err(TryRecvError::Disconnected) => {
+                    done.push((running.owner.clone(), running.token, RunResult::NotRun));
+                    false
+                }
+                Err(TryRecvError::Empty) => true,
+            });
         done
     }
 }
@@ -133,15 +138,23 @@ mod tests {
 
     impl NodeLink for Node {
         fn call(&self, call: Call, timeout: Duration) -> Result<LinkAnswer, LinkError> {
-            let Call::RunLine { line, timeout_ms, .. } = call else {
+            let Call::RunLine {
+                line, timeout_ms, ..
+            } = call
+            else {
                 panic!("only runs are asked: {call:?}");
             };
-            assert!(timeout > Duration::from_millis(timeout_ms), "the caller waits past the run's own timeout");
+            assert!(
+                timeout > Duration::from_millis(timeout_ms),
+                "the caller waits past the run's own timeout"
+            );
             let end = match line.as_str() {
                 "slow" => RunEnd::TimedOut,
                 "gone" => RunEnd::StartFailed,
                 line => match line.strip_prefix("exit ") {
-                    Some(code) => RunEnd::Exited { code: code.parse().ok() },
+                    Some(code) => RunEnd::Exited {
+                        code: code.parse().ok(),
+                    },
                     None => return Err(LinkError::NotConnected("the device is away".into())),
                 },
             };
@@ -165,7 +178,13 @@ mod tests {
     #[test]
     fn each_run_answers_its_end_or_not_run() {
         let mut workers = RunWorkers::new(Arc::new(Node));
-        workers.start(vec![job(1, "exit 0"), job(2, "exit 3"), job(3, "slow"), job(4, "gone"), job(5, "away")]);
+        workers.start(vec![
+            job(1, "exit 0"),
+            job(2, "exit 3"),
+            job(3, "slow"),
+            job(4, "gone"),
+            job(5, "away"),
+        ]);
         let mut answers = Vec::new();
         let until = std::time::Instant::now() + Duration::from_secs(10);
         while answers.len() < 5 && std::time::Instant::now() < until {
@@ -174,7 +193,10 @@ mod tests {
         }
         answers.sort_by_key(|(_, token, _)| *token);
         assert_eq!(
-            answers.iter().map(|(_, token, result)| (*token, *result)).collect::<Vec<_>>(),
+            answers
+                .iter()
+                .map(|(_, token, result)| (*token, *result))
+                .collect::<Vec<_>>(),
             vec![
                 (1, RunResult::Exited { code: Some(0) }),
                 (2, RunResult::Exited { code: Some(3) }),

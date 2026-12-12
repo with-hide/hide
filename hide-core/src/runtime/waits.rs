@@ -140,6 +140,14 @@ pub(crate) fn ago_words(ms: u64) -> String {
     }
 }
 
+/// The checkout of the pane that asks for a wait: its project, which a
+/// code host's target needs, and its folder, where a run wait runs.
+#[derive(Clone, Copy)]
+struct PaneCheckout<'a> {
+    project: Option<&'a str>,
+    checkout: &'a str,
+}
+
 impl Runtime {
     /// The core's wait clock (D-11, D-12): every `TICK_EVERY_MS` it passes
     /// deadlines, ends the waits of agents that ended, judges the book's
@@ -955,9 +963,14 @@ impl Runtime {
                 self.wait_rows_moved();
                 Ok((json!({"cancelled": id}), true))
             }
-            MissionCommand::Wait { wait } => {
-                self.start_agent_wait(device, &agent, actor, project, checkout, &wait, now)
-            }
+            MissionCommand::Wait { wait } => self.start_agent_wait(
+                device,
+                &agent,
+                actor,
+                PaneCheckout { project, checkout },
+                &wait,
+                now,
+            ),
             _ => Err("mission_text_invalid".into()),
         }
     }
@@ -967,11 +980,11 @@ impl Runtime {
         device: &str,
         agent: &str,
         actor: &Actor,
-        project: Option<&str>,
-        checkout: &str,
+        pane: PaneCheckout<'_>,
         input: &WaitInput,
         now: u64,
     ) -> Result<(Value, bool), String> {
+        let PaneCheckout { project, checkout } = pane;
         let target = input.target().map_err(|refusal| match refusal {
             InputRefusal::Target => "wait_target_invalid",
             InputRefusal::Deadline => "wait_deadline_invalid",

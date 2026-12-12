@@ -367,7 +367,9 @@ fn shell_for_line(line: &str) -> std::io::Result<Command> {
 fn shell_for_line(line: &str) -> std::io::Result<Command> {
     let system = host::variable("SystemRoot")
         .map(PathBuf::from)
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "SystemRoot is not set"))?;
+        .ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::NotFound, "SystemRoot is not set")
+        })?;
     let mut command = Command::new(
         system
             .join("System32")

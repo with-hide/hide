@@ -11300,6 +11300,8 @@
                 "wait_project_unknown",
                 "wait_memory_unread",
                 "wait_memory_above_total",
+                "wait_run_invalid",
+                "wait_run_folder_unknown",
                 "wait_agent_unregistered"
             ],
             "repeats_at_most": null,
@@ -11339,6 +11341,8 @@
                 "wait_project_unknown",
                 "wait_memory_unread",
                 "wait_memory_above_total",
+                "wait_run_invalid",
+                "wait_run_folder_unknown",
                 "wait_agent_unregistered"
             ],
             "repeats_at_most": null,
@@ -11386,6 +11390,8 @@
                 "wait_project_unknown",
                 "wait_memory_unread",
                 "wait_memory_above_total",
+                "wait_run_invalid",
+                "wait_run_folder_unknown",
                 "wait_agent_unregistered"
             ],
             "repeats_at_most": null,
@@ -11426,6 +11432,65 @@
                 "wait_project_unknown",
                 "wait_memory_unread",
                 "wait_memory_above_total",
+                "wait_run_invalid",
+                "wait_run_folder_unknown",
+                "wait_agent_unregistered"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "wait"
+            ],
+            "arguments": [
+                {
+                    "name": "command",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "wait run",
+            "options": [
+                {
+                    "name": "--every",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "run_span"
+                    }
+                },
+                {
+                    "name": "--timeout",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "run_span"
+                    }
+                },
+                {
+                    "name": "--for",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "deadline"
+                    }
+                }
+            ],
+            "refusals": [
+                "wait_target_invalid",
+                "wait_deadline_invalid",
+                "wait_agent_full",
+                "wait_full",
+                "wait_unsupported",
+                "wait_self",
+                "wait_mission_unknown",
+                "wait_project_unknown",
+                "wait_memory_unread",
+                "wait_memory_above_total",
+                "wait_run_invalid",
+                "wait_run_folder_unknown",
                 "wait_agent_unregistered"
             ],
             "repeats_at_most": null,
@@ -13552,7 +13617,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:aeb9266a1092295f76be35ce1dca89472a98b9807f58c0687291da1b02d5feeb",
+    "digest": "sha256:0d346d6d82a574c9f248e8faf5b2e1a7e685173847c34f69a973d917b5208321",
     "envelopes": {
         "access": {
             "answer": "value",

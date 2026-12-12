@@ -3752,16 +3752,14 @@ impl Runtime {
             }
             command @ (MissionCommand::Wait { .. }
             | MissionCommand::WaitList
-            | MissionCommand::WaitCancel { .. }) => {
-                self.wait_command(
-                    device,
-                    &actor,
-                    project.as_deref(),
-                    &context.checkout_path,
-                    command,
-                    now,
-                )
-            }
+            | MissionCommand::WaitCancel { .. }) => self.wait_command(
+                device,
+                &actor,
+                project.as_deref(),
+                &context.checkout_path,
+                command,
+                now,
+            ),
         }
     }
 
@@ -3809,9 +3807,13 @@ impl Runtime {
         // A run runs in the mission's checkout on its machine, which Hide
         // has to read there (mission-151).
         if let Some(node) = next.nodes().find(|node| {
-            matches!(node.plan.wait_target, Some(crate::waits::WaitTarget::Run(_)))
-                && current.node(&node.key).and_then(|before| before.plan.wait_target.as_ref())
-                    != node.plan.wait_target.as_ref()
+            matches!(
+                node.plan.wait_target,
+                Some(crate::waits::WaitTarget::Run(_))
+            ) && current
+                .node(&node.key)
+                .and_then(|before| before.plan.wait_target.as_ref())
+                != node.plan.wait_target.as_ref()
         }) && self
             .run_folder_refusal(&next.device_id, Some(&next.checkout_path))
             .is_some()

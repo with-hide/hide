@@ -1756,7 +1756,10 @@ mod tests {
         let sent = serde_json::to_value(projected(&rest)).unwrap();
         let step = &sent["items"][0]["nodes"][0];
         assert_eq!(step["wait_run"], run, "{step}");
-        assert_eq!(step["wait_last_run"], json!({"at_unix_ms": 5, "ended": "exited", "code": 1}));
+        assert_eq!(
+            step["wait_last_run"],
+            json!({"at_unix_ms": 5, "ended": "exited", "code": 1})
+        );
         assert!(step.get("wait_target").is_none(), "{step}");
     }
 

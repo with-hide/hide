@@ -183,7 +183,8 @@ impl Runtime {
             let Some(mission) = self.missions.book.get_mut(&id) else {
                 continue;
             };
-            let (events, changed) = super::mission_outside::settle_wait_node(mission, at, None, now);
+            let (events, changed) =
+                super::mission_outside::settle_wait_node(mission, at, None, now);
             if changed {
                 // Staged only: this runs inside the book's save.
                 self.stage_mission_events(&id, events);
@@ -198,7 +199,9 @@ impl Runtime {
         for open in open {
             let state = runs.states.get(&open.owner);
             if state.is_some_and(|state| {
-                state.ask == open.ask && state.machine == open.machine && state.folder == open.folder
+                state.ask == open.ask
+                    && state.machine == open.machine
+                    && state.folder == open.folder
             }) {
                 continue;
             }
@@ -370,7 +373,9 @@ impl Runtime {
 
     /// The last run of agent wait `id`, while it has one.
     pub(super) fn agent_last_run(&self, id: &str) -> Option<RunSeen> {
-        self.missions.wait_runs.last(&RunOwner::Agent(id.to_owned()))
+        self.missions
+            .wait_runs
+            .last(&RunOwner::Agent(id.to_owned()))
     }
 
     /// The last run of waiting node `node` of mission `mission`.
@@ -384,7 +389,11 @@ impl Runtime {
     /// Why a run wait in `folder` on `device` cannot be made: a folder Hide
     /// does not read on that machine as a checkout (a Git worktree or a
     /// plain folder it read), so its runs would have nowhere to run.
-    pub(super) fn run_folder_refusal(&self, device: &str, folder: Option<&str>) -> Option<&'static str> {
+    pub(super) fn run_folder_refusal(
+        &self,
+        device: &str,
+        folder: Option<&str>,
+    ) -> Option<&'static str> {
         use super::projects::CheckoutKind;
         match folder.and_then(|folder| self.checkout_kind(device, folder)) {
             Some(CheckoutKind::Git | CheckoutKind::Folder) => None,

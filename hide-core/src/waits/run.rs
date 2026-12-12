@@ -220,7 +220,10 @@ mod tests {
         let ask = RunAsk::read("  make  test ", Some("10s"), Some("1h")).unwrap();
         assert_eq!(ask.command, "  make  test ", "kept exactly as written");
         assert_eq!((ask.every_secs, ask.timeout_secs), (10, 3600));
-        assert_eq!(RunAsk::read("x", Some("90s"), Some("1s")).unwrap().every(), "90s");
+        assert_eq!(
+            RunAsk::read("x", Some("90s"), Some("1s")).unwrap().every(),
+            "90s"
+        );
         for (command, every, timeout) in [
             ("", None, None),
             ("a\nb", None, None),
@@ -233,9 +236,16 @@ mod tests {
             ("x", Some("-1m"), None),
             ("x", Some("1.5m"), None),
         ] {
-            assert_eq!(RunAsk::read(command, every, timeout), None, "{command:?} {every:?} {timeout:?}");
+            assert_eq!(
+                RunAsk::read(command, every, timeout),
+                None,
+                "{command:?} {every:?} {timeout:?}"
+            );
         }
-        assert_eq!(RunAsk::read(&"x".repeat(RUN_LINE_MAX_BYTES + 1), None, None), None);
+        assert_eq!(
+            RunAsk::read(&"x".repeat(RUN_LINE_MAX_BYTES + 1), None, None),
+            None
+        );
     }
 
     #[test]

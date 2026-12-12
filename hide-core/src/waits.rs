@@ -742,7 +742,11 @@ mod tests {
             json!({"pr": 1, "every": "1m"}),
             json!({"memory": true, "timeout": "1m"}),
         ] {
-            assert_eq!(input(refused.clone()).target(), Err(InputRefusal::Run), "{refused}");
+            assert_eq!(
+                input(refused.clone()).target(),
+                Err(InputRefusal::Run),
+                "{refused}"
+            );
         }
         assert_eq!(
             input(json!({"run": "x", "pr": 1})).target(),

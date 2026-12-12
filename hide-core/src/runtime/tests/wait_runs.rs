@@ -78,7 +78,10 @@ fn outcome_of(runtime: &Runtime, id: &str) -> Option<WaitOutcome> {
 
 fn listed_words(runtime: &mut Runtime, pane: &str) -> String {
     let (listed, _) = command(runtime, pane, json!({"op": "wait_list"})).unwrap();
-    listed["waits"][0]["words"].as_str().unwrap_or_default().to_owned()
+    listed["waits"][0]["words"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// Contract 4, 6: an agent's run wait runs at once in its pane's checkout,
@@ -91,7 +94,6 @@ fn a_run_wait_is_met_by_exit_zero_alone_and_shows_its_last_run() {
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     ready(&mut runtime);
-    let start = crate::runtime::unix_milliseconds();
     let (made, changed) = wait(
         &mut runtime,
         "recipient",
@@ -112,11 +114,17 @@ fn a_run_wait_is_met_by_exit_zero_alone_and_shows_its_last_run() {
     );
 
     // Due at once, in the pane's checkout, with its timeout; one at a time.
+    let start = crate::runtime::unix_milliseconds();
     let jobs = take(&mut runtime, start);
     assert_eq!(jobs.len(), 1, "{jobs:?}");
     let job = jobs[0].clone();
     assert_eq!(
-        (job.line.as_str(), job.folder.as_str(), job.timeout_ms, job.subject.as_str()),
+        (
+            job.line.as_str(),
+            job.folder.as_str(),
+            job.timeout_ms,
+            job.subject.as_str()
+        ),
         ("test -f done && echo ok", PROJECT, 300_000, "wait-1")
     );
     assert!(take(&mut runtime, start + MINUTE_MS).is_empty());
@@ -131,16 +139,37 @@ fn a_run_wait_is_met_by_exit_zero_alone_and_shows_its_last_run() {
         assert!(runtime.ingest_wait_run(&job.owner, job.token, result, at));
         assert_eq!(outcome_of(&runtime, "wait-1"), None);
         let said = listed_words(&mut runtime, "recipient");
-        assert!(said.ends_with(&format!("(last run just now · {words})")), "{said}");
+        assert!(
+            said.ends_with(&format!("(last run just now · {words})")),
+            "{said}"
+        );
         let agent = runtime.snapshot.ui_state.waits.waits[0].agent_id.clone();
-        assert_eq!(runtime.wait_line_of(&agent).unwrap().last_run.unwrap().result, result);
+        assert_eq!(
+            runtime
+                .wait_line_of(&agent)
+                .unwrap()
+                .last_run
+                .unwrap()
+                .result,
+            result
+        );
         // The next run is due `every` after this one ended, not before.
         assert!(take(&mut runtime, at + 29_000).is_empty());
         at += 30_000;
-        job = take(&mut runtime, at).pop().expect("a run 30s after the last ended");
+        job = take(&mut runtime, at)
+            .pop()
+            .expect("a run 30s after the last ended");
     }
-    assert!(runtime.ingest_wait_run(&job.owner, job.token, RunResult::Exited { code: Some(0) }, at));
-    assert_eq!(outcome_of(&runtime, "wait-1"), Some(WaitOutcome::RunSucceeded));
+    assert!(runtime.ingest_wait_run(
+        &job.owner,
+        job.token,
+        RunResult::Exited { code: Some(0) },
+        at
+    ));
+    assert_eq!(
+        outcome_of(&runtime, "wait-1"),
+        Some(WaitOutcome::RunSucceeded)
+    );
     let ledger = runtime.delivery_ledger.as_ref().ok().cloned();
     let cells = runtime.wait_cells(ledger.as_deref());
     assert_eq!(cells.len(), 1);
@@ -154,7 +183,12 @@ fn a_run_wait_is_met_by_exit_zero_alone_and_shows_its_last_run() {
     );
     // Ended, it runs no more, and a late answer of its run is dropped.
     assert!(take(&mut runtime, at + 10 * MINUTE_MS).is_empty());
-    assert!(!runtime.ingest_wait_run(&job.owner, job.token, RunResult::Exited { code: Some(0) }, at));
+    assert!(!runtime.ingest_wait_run(
+        &job.owner,
+        job.token,
+        RunResult::Exited { code: Some(0) },
+        at
+    ));
 }
 
 /// Contract 3, 6: a mission's run wait node runs on the mission's machine in
@@ -166,7 +200,12 @@ fn a_run_wait_node_turns_done_on_exit_zero_and_wakes_its_conductor() {
     let mut runtime = fixture.runtime.lock().unwrap();
     ready(&mut runtime);
     let start = crate::runtime::unix_milliseconds();
-    command(&mut runtime, "sender", json!({"op": "create", "title": "Ship"})).unwrap();
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Ship"}),
+    )
+    .unwrap();
     command(
         &mut runtime,
         "sender",
@@ -183,14 +222,20 @@ fn a_run_wait_node_turns_done_on_exit_zero_and_wakes_its_conductor() {
     assert_eq!(node_view(&runtime, "ready").status, NodeStatus::Planned);
     assert!(take(&mut runtime, start).is_empty());
     let mission = runtime.missions.book.get_mut("mission-1").unwrap();
-    let at = mission.nodes.iter().position(|node| node.key == "build").unwrap();
+    let at = mission
+        .nodes
+        .iter()
+        .position(|node| node.key == "build")
+        .unwrap();
     mission.nodes[at].status = NodeStatus::Done;
     mission.nodes[at].finished_at_unix_ms = Some(start);
     runtime.save_missions();
     assert_eq!(node_view(&runtime, "ready").status, NodeStatus::Working);
     // Due from the save that started it.
     let start = crate::runtime::unix_milliseconds();
-    let job = take(&mut runtime, start).pop().expect("its first run, at once");
+    let job = take(&mut runtime, start)
+        .pop()
+        .expect("its first run, at once");
     assert_eq!(
         (job.folder.as_str(), job.subject.as_str()),
         (PROJECT, "mission-1/ready")
@@ -202,16 +247,34 @@ fn a_run_wait_node_turns_done_on_exit_zero_and_wakes_its_conductor() {
             node: "ready".into()
         }
     );
-    assert!(runtime.ingest_wait_run(&job.owner, job.token, RunResult::Exited { code: Some(2) }, start));
+    assert!(runtime.ingest_wait_run(
+        &job.owner,
+        job.token,
+        RunResult::Exited { code: Some(2) },
+        start
+    ));
     let view = node_view(&runtime, "ready");
     assert_eq!(view.status, NodeStatus::Working);
-    assert_eq!(view.wait_last_run.unwrap().result, RunResult::Exited { code: Some(2) });
+    assert_eq!(
+        view.wait_last_run.unwrap().result,
+        RunResult::Exited { code: Some(2) }
+    );
 
-    let job = take(&mut runtime, start + MINUTE_MS).pop().expect("a minute later");
-    assert!(runtime.ingest_wait_run(&job.owner, job.token, RunResult::Exited { code: Some(0) }, start + MINUTE_MS));
+    let job = take(&mut runtime, start + MINUTE_MS)
+        .pop()
+        .expect("a minute later");
+    assert!(runtime.ingest_wait_run(
+        &job.owner,
+        job.token,
+        RunResult::Exited { code: Some(0) },
+        start + MINUTE_MS
+    ));
     assert_eq!(node_view(&runtime, "ready").status, NodeStatus::Done);
     let wakes = &runtime.missions.book.get("mission-1").unwrap().wakes;
-    assert_eq!(wakes.last().map(|wake| wake.event), Some(WakeEvent::OutsideDone));
+    assert_eq!(
+        wakes.last().map(|wake| wake.event),
+        Some(WakeEvent::OutsideDone)
+    );
     assert!(take(&mut runtime, start + 10 * MINUTE_MS).is_empty());
 }
 
@@ -226,22 +289,39 @@ fn a_machine_runs_at_most_four_waits_at_once_oldest_due_first() {
     let start = crate::runtime::unix_milliseconds();
     for index in 0..6 {
         let pane = if index < 4 { "sender" } else { "recipient" };
-        wait(&mut runtime, pane, json!({"run": format!("test -f {index}")})).unwrap();
+        wait(
+            &mut runtime,
+            pane,
+            json!({"run": format!("test -f {index}")}),
+        )
+        .unwrap();
     }
     // Each was due at once; their due times are when each was made.
     let first = take(&mut runtime, start + MINUTE_MS);
     assert_eq!(first.len(), hide_node_link::run::RUN_LANE);
     assert_eq!(hide_node_link::run::RUN_LANE, 4);
-    assert!(take(&mut runtime, start + MINUTE_MS).is_empty(), "the machine is full");
+    assert!(
+        take(&mut runtime, start + MINUTE_MS).is_empty(),
+        "the machine is full"
+    );
     let done = &first[0];
-    assert!(runtime.ingest_wait_run(&done.owner, done.token, RunResult::Exited { code: Some(1) }, start + MINUTE_MS));
+    assert!(runtime.ingest_wait_run(
+        &done.owner,
+        done.token,
+        RunResult::Exited { code: Some(1) },
+        start + MINUTE_MS
+    ));
     let next = take(&mut runtime, start + MINUTE_MS);
     assert_eq!(next.len(), 1);
     // The run that waited is one not in flight before, never the one that
     // just ended (its next run is a minute away).
     assert!(first.iter().all(|job| job.owner != next[0].owner));
     // A device's runs are counted on their own machine.
-    assert!(runtime.take_wait_runs(Some("device-x"), start + MINUTE_MS).is_empty());
+    assert!(
+        runtime
+            .take_wait_runs(Some("device-x"), start + MINUTE_MS)
+            .is_empty()
+    );
 }
 
 /// Contract 2, 3: a command that is not one line of at most 4 KiB, a span
@@ -253,7 +333,12 @@ fn a_run_wait_that_could_never_run_is_refused_at_both_entry_points() {
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     ready(&mut runtime);
-    command(&mut runtime, "sender", json!({"op": "create", "title": "Ship"})).unwrap();
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Ship"}),
+    )
+    .unwrap();
     let plan = |wait: Value| {
         json!({"op": "plan", "plan": {"nodes": [
             {"key": "w", "title": "W", "kind": "wait", "wait": wait},
@@ -272,14 +357,20 @@ fn a_run_wait_that_could_never_run_is_refused_at_both_entry_points() {
         let refused = wait(&mut runtime, "recipient", bad.clone()).unwrap_err();
         assert!(refused.contains("wait_run_invalid"), "{bad}: {refused}");
         let refused = command(&mut runtime, "sender", plan(bad.clone())).unwrap_err();
-        assert!(refused.contains("mission_wait_run_invalid"), "{bad}: {refused}");
+        assert!(
+            refused.contains("mission_wait_run_invalid"),
+            "{bad}: {refused}"
+        );
     }
     // A checkout Hide has not read on this machine.
     runtime.catalog_paths = Default::default();
     let refused = wait(&mut runtime, "recipient", json!({"run": "true"})).unwrap_err();
     assert!(refused.contains("wait_run_folder_unknown"), "{refused}");
     let refused = command(&mut runtime, "sender", plan(json!({"run": "true"}))).unwrap_err();
-    assert!(refused.contains("mission_wait_run_folder_unknown"), "{refused}");
+    assert!(
+        refused.contains("mission_wait_run_folder_unknown"),
+        "{refused}"
+    );
     assert!(runtime.snapshot.ui_state.waits.waits.is_empty());
     assert!(take(&mut runtime, crate::runtime::unix_milliseconds()).is_empty());
     // Read, the same wait is taken.
@@ -299,8 +390,18 @@ fn a_restart_runs_every_wait_again_at_once_and_drops_what_it_forgot() {
     let mut runtime = fixture.runtime.lock().unwrap();
     ready(&mut runtime);
     let start = crate::runtime::unix_milliseconds();
-    wait(&mut runtime, "recipient", json!({"run": "test -f a", "timeout": "10s"})).unwrap();
-    command(&mut runtime, "sender", json!({"op": "create", "title": "Ship"})).unwrap();
+    wait(
+        &mut runtime,
+        "recipient",
+        json!({"run": "test -f a", "timeout": "10s"}),
+    )
+    .unwrap();
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Ship"}),
+    )
+    .unwrap();
     command(
         &mut runtime,
         "sender",
@@ -317,7 +418,12 @@ fn a_restart_runs_every_wait_again_at_once_and_drops_what_it_forgot() {
     // The restart: the store and the book stay, the runs' state is gone.
     runtime.missions.wait_runs = Default::default();
     for job in &before {
-        assert!(!runtime.ingest_wait_run(&job.owner, job.token, RunResult::Exited { code: Some(0) }, start));
+        assert!(!runtime.ingest_wait_run(
+            &job.owner,
+            job.token,
+            RunResult::Exited { code: Some(0) },
+            start
+        ));
     }
     assert_eq!(outcome_of(&runtime, "wait-1"), None);
     tick(&mut runtime, start + 1);
@@ -330,7 +436,12 @@ fn a_restart_runs_every_wait_again_at_once_and_drops_what_it_forgot() {
     tick(&mut runtime, late);
     let agent = runtime.snapshot.ui_state.waits.waits[0].agent_id.clone();
     assert_eq!(
-        runtime.wait_line_of(&agent).unwrap().last_run.unwrap().result,
+        runtime
+            .wait_line_of(&agent)
+            .unwrap()
+            .last_run
+            .unwrap()
+            .result,
         RunResult::NotRun
     );
     assert_eq!(outcome_of(&runtime, "wait-1"), None);
@@ -342,12 +453,22 @@ fn a_cancelled_run_wait_drops_its_runs_answer() {
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     ready(&mut runtime);
-    let start = crate::runtime::unix_milliseconds();
     wait(&mut runtime, "recipient", json!({"run": "true"})).unwrap();
+    let start = crate::runtime::unix_milliseconds();
     let job = take(&mut runtime, start).pop().unwrap();
-    command(&mut runtime, "recipient", json!({"op": "wait_cancel", "id": "wait-1"})).unwrap();
+    command(
+        &mut runtime,
+        "recipient",
+        json!({"op": "wait_cancel", "id": "wait-1"}),
+    )
+    .unwrap();
     tick(&mut runtime, start + 1);
-    assert!(!runtime.ingest_wait_run(&job.owner, job.token, RunResult::Exited { code: Some(0) }, start + 1));
+    assert!(!runtime.ingest_wait_run(
+        &job.owner,
+        job.token,
+        RunResult::Exited { code: Some(0) },
+        start + 1
+    ));
     assert!(runtime.snapshot.ui_state.waits.waits.is_empty());
     assert!(take(&mut runtime, start + 10 * MINUTE_MS).is_empty());
 }

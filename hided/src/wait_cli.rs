@@ -231,10 +231,29 @@ mod tests {
 
     #[test]
     fn a_run_reads_its_command_whole_with_its_spans() {
-        let run = input(&["run", "test -f done && echo ok", "--every", "30s", "--timeout", "1m", "--for", "2h"]);
+        let run = input(&[
+            "run",
+            "test -f done && echo ok",
+            "--every",
+            "30s",
+            "--timeout",
+            "1m",
+            "--for",
+            "2h",
+        ]);
         assert_eq!(
-            (run.run.as_deref(), run.every.as_deref(), run.timeout.as_deref(), run.for_span.as_deref()),
-            (Some("test -f done && echo ok"), Some("30s"), Some("1m"), Some("2h"))
+            (
+                run.run.as_deref(),
+                run.every.as_deref(),
+                run.timeout.as_deref(),
+                run.for_span.as_deref()
+            ),
+            (
+                Some("test -f done && echo ok"),
+                Some("30s"),
+                Some("1m"),
+                Some("2h")
+            )
         );
         assert_eq!(input(&["run", "make test"]).every, None);
         for refused in [
@@ -249,8 +268,16 @@ mod tests {
             let error = parsed(refused).unwrap_err();
             assert!(!error.is_empty(), "{refused:?}");
         }
-        assert!(parsed(&["run", "test", "-f", "x"]).unwrap_err().contains("in quotes"));
-        assert!(parsed(&["run", "x", "--every", "5s"]).unwrap_err().contains("10s to 1h"));
+        assert!(
+            parsed(&["run", "test", "-f", "x"])
+                .unwrap_err()
+                .contains("in quotes")
+        );
+        assert!(
+            parsed(&["run", "x", "--every", "5s"])
+                .unwrap_err()
+                .contains("10s to 1h")
+        );
     }
 
     #[test]
