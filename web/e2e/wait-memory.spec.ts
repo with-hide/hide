@@ -18,7 +18,7 @@ import { claudeProjects, writeFixtureTranscript } from "./pane-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { enterWorkspace, screenshot } from "./wire";
 
-test.describe.configure({ timeout: 420_000 });
+test.describe.configure({ timeout: 420_000 }); // wait-ok: the minute sleep pass, the 15 s pressure read and the D1 minute, each waited for below
 
 type Hide = (args: string[]) => Promise<HideAnswer>;
 type Answer = { ok: boolean; value?: Record<string, unknown>; error?: { code?: string; message?: string } };
@@ -82,7 +82,7 @@ test("a worker's memory wait sleeps it at warning and its notice wakes it at nor
 
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
-    await expect(page.locator(`[data-pane-view="${lead}"]`)).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator(`[data-pane-view="${lead}"]`)).toBeVisible({ timeout: 20_000 }); // wait-ok: the fixture daemon's first snapshot drawing the lead pane
 
     const made = await ok(worker, ["wait", "memory", "--for", "2h"]);
     expect(made.value?.target).toEqual({ memory: true });
@@ -90,16 +90,16 @@ test("a worker's memory wait sleeps it at warning and its notice wakes it at nor
     expect(made.value?.ended, "at warning the wait does not end at once").toBeUndefined();
 
     // At rest and off the operator's screen, the waiting worker sleeps within the minute pass.
-    await expect.poll(lifecycle, { message: `the waiting worker sleeps; ${records()}`, timeout: 150_000, intervals: [2_000] }).toBe("asleep");
+    await expect.poll(lifecycle, { message: `the waiting worker sleeps; ${records()}`, timeout: 150_000, intervals: [2_000] }).toBe("asleep"); // wait-ok: the minute sleep pass that sleeps a marked agent at rest
     // The worker is the lead's child, folded under its row until shown.
     await page.locator("nav[data-sidebar]").getByRole("button", { name: /^Show the children of / }).first().click();
     // The sleeping row says what it waits on in its hover card, beside its moon.
     const row = page.locator(`nav[data-sidebar] [data-pane="${workerPane}"]`);
-    await expect(row.locator('[data-agent-status="sleeping"]')).toBeVisible({ timeout: 20_000 });
+    await expect(row.locator('[data-agent-status="sleeping"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the sleeping row's moon once the snapshot carries the sleep
     const hover = async (words: string, shot: string) => {
       await page.mouse.move(800, 500);
       await row.locator("[data-agent-open]").hover();
-      await expect(page.getByRole("tooltip")).toContainText(words, { timeout: 20_000 });
+      await expect(page.getByRole("tooltip")).toContainText(words, { timeout: 20_000 }); // wait-ok: the row's hover card after the pointer rests on it
       await screenshot(page, shot);
     };
     await hover("waiting for free memory", "wait-memory-worker-asleep");
@@ -110,39 +110,39 @@ test("a worker's memory wait sleeps it at warning and its notice wakes it at nor
 
     // Normal pressure ends the wait as met, and its notice wakes the worker into its own conversation.
     fs.writeFileSync(pressure, "normal\n");
-    await expect.poll(() => diagnostics(live, '"wait.ended"').filter((record) => record.outcome === "memory_free").length, { message: records(), timeout: 60_000 }).toBe(1);
-    await expect.poll(lifecycle, { message: `the notice wakes the worker; ${records()}`, timeout: 90_000, intervals: [2_000] }).not.toBe("asleep");
+    await expect.poll(() => diagnostics(live, '"wait.ended"').filter((record) => record.outcome === "memory_free").length, { message: records(), timeout: 60_000 }).toBe(1); // wait-ok: the next 15 s pressure read and the 10 s wait tick that ends the wait
+    await expect.poll(lifecycle, { message: `the notice wakes the worker; ${records()}`, timeout: 90_000, intervals: [2_000] }).not.toBe("asleep"); // wait-ok: the notice's wake resuming the worker in its pane
     await withControl(live, (control) => control.until((rest) => (agentIn(rest, workerPane)?.session_id === session ? true : undefined), "the woken worker's own conversation", 30_000));
     expect(JSON.stringify((await ok(worker, ["wait", "list"])).value)).toBe(JSON.stringify({ waits: [] }));
 
     // The Conductor's waiting node on free memory waits at warning.
     fs.writeFileSync(pressure, "warning\n");
-    await expect.poll(async () => (await conductor(["mission", "create", "--title", "메모리 기다려 빌드"])).out, { timeout: 20_000 }).toContain('"ok":true');
+    await expect.poll(async () => (await conductor(["mission", "create", "--title", "메모리 기다려 빌드"])).out, { timeout: 20_000 }).toContain('"ok":true'); // wait-ok: the core's first read of this machine's projects
     await ok(conductor, ["mission", "plan", "--inline", JSON.stringify({ scope: "pr", nodes: [
       { key: "room", title: "메모리 여유", kind: "wait", wait: { memory: true } },
       { key: "build", title: "전체 빌드", kind: "general", criteria: ["빌드가 통과한다"], depends_on: ["room"] },
     ] })]);
     await ok(conductor, ["mission", "start"]);
     const shown = async () => (await conductor(["mission", "show"])).out;
-    await expect.poll(shown, { timeout: 30_000 }).toMatch(/room · working.*waits on free memory/);
+    await expect.poll(shown, { timeout: 30_000 }).toMatch(/room · working.*waits on free memory/); // wait-ok: the waiting node starting at the plan's save
     const paneChip = page.locator("[data-pane-mission-chip]");
     await paneChip.click();
     const card = page.locator('[data-card="mission"] [data-mission-node="room"]');
-    await expect(card).toContainText("if memory is free", { timeout: 20_000 });
+    await expect(card).toContainText("if memory is free", { timeout: 20_000 }); // wait-ok: the mission card drawn after the chip's press
     await card.screenshot({ path: test.info().outputPath("wait-memory-node-waiting.png") });
     await screenshot(page, "wait-memory-node-waiting");
 
     // Normal again: the node is met, at least a minute after the worker's wait went, and its Conductor is told.
     fs.writeFileSync(pressure, "normal\n");
-    await expect.poll(shown, { timeout: 120_000, intervals: [2_000] }).toMatch(/room · done/);
+    await expect.poll(shown, { timeout: 120_000, intervals: [2_000] }).toMatch(/room · done/); // wait-ok: the 15 s pressure read and the D1 minute since the worker's release
     const settled = diagnostics(live, '"mission.wait_settled"').filter((record) => record.node === "room" && record.outcome === "memory_free");
     expect(settled.length, records()).toBe(1);
     // D1: the second release on this machine came a minute or more after the first.
     const releases = diagnostics(live, '"wait.memory_released"').map((record) => Number(record.at_unix_ms));
     expect(releases.length, records()).toBe(2);
     expect(releases[1]! - releases[0]!).toBeGreaterThanOrEqual(60_000);
-    await expect.poll(async () => (await conductor(["inbox"])).out, { timeout: 60_000 }).toContain("The wait for free memory is met");
-    await expect(card).toHaveAttribute("data-node-status", "done", { timeout: 20_000 });
+    await expect.poll(async () => (await conductor(["inbox"])).out, { timeout: 60_000 }).toContain("The wait for free memory is met"); // wait-ok: the Conductor's status cell for the met node
+    await expect(card).toHaveAttribute("data-node-status", "done", { timeout: 20_000 }); // wait-ok: the card's done after the snapshot carries it
     await card.screenshot({ path: test.info().outputPath("wait-memory-node-done.png") });
   } finally {
     daemon?.stop();
