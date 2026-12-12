@@ -451,6 +451,7 @@ impl Runtime {
             "component": "waits", "kind": "wait.ended", "wait": id, "outcome": key,
         }));
         self.missions.outside.forget_agent(id);
+        self.forget_wait_run(&super::wait_runs::RunOwner::Agent(id.to_owned()));
         for dropped in self.snapshot.ui_state.waits.bound_ended() {
             crate::diagnostic!(json!({
                 "component": "waits", "kind": "wait.notice_dropped_full",
@@ -927,12 +928,20 @@ impl Runtime {
                     .open()
                     .filter(|wait| wait.agent_id == agent)
                     .map(|wait| {
-                        wait_json(
+                        let mut listed = wait_json(
                             wait,
                             self.memory_unread(wait),
                             self.agent_last_run(&wait.id),
                             now,
-                        )
+                        );
+                        // A list names a run's command on one short line
+                        // (operator decision d1); the answer that made the
+                        // wait had it whole.
+                        if let WaitTarget::Run(ask) = &wait.target {
+                            listed["target"]["run"]["command"] = json!(ask.short());
+                            listed["command_cut"] = json!(ask.short() != ask.command);
+                        }
+                        listed
                     })
                     .collect();
                 Ok((json!({"waits": waits}), false))
@@ -954,6 +963,8 @@ impl Runtime {
                     .waits
                     .retain(|wait| wait.id != id);
                 self.missions.outside.forget_agent(&id);
+                // No run of it starts again, and one going is stopped.
+                self.forget_wait_run(&super::wait_runs::RunOwner::Agent(id.clone()));
                 self.unmark_wait_sleep(&agent, &id);
                 crate::diagnostic!(json!({
                     "component": "waits", "kind": "wait.cancelled", "wait": id,
@@ -1142,6 +1153,10 @@ impl Runtime {
                 .and_then(|project| self.wait_reference(&wait.device, project, &wait.target)),
             unread: self.memory_unread(wait),
             last_run: self.agent_last_run(&wait.id),
+            run_short: match &wait.target {
+                WaitTarget::Run(ask) => Some(ask.short()),
+                _ => None,
+            },
         })
     }
 

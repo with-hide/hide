@@ -549,6 +549,10 @@ pub struct WaitLine {
     /// A run target's last run, while it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_run: Option<RunSeen>,
+    /// A run target's command on one short line ([`RunAsk::short`]), the
+    /// one cut every list shows (operator decision d1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_short: Option<String>,
 }
 
 /// Every agent's wait, open and ended-unseen.

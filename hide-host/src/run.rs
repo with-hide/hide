@@ -1,12 +1,15 @@
 //! One run of a command line a wait names (`Call::RunLine`, mission-151):
 //! the line runs once in its folder through the account's shell
 //! (`hide_platform::programs::line_command`), with no input, and the run's
-//! whole tree is ended at its timeout, when the node closes, and when this
-//! process ends without returning (`run_to_end_tied`). The answer is how it
-//! ended; what it wrote stays here, its last bytes in the diagnostic log.
+//! whole tree is ended at its timeout, when its wait lets go of it
+//! (`Call::RunStop`), when the node closes, and when this process ends
+//! without returning (`run_to_end_tied`). The answer is how it ended; what
+//! it wrote stays here, its kept output's last bytes in the diagnostic log.
 
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hide_node_link::run::{RUN_TIMEOUT_MAX, RUN_TIMEOUT_MIN, RunEnd, valid_line};
@@ -14,20 +17,105 @@ use hide_platform::process::RunFailure;
 
 use crate::error::{ErrorCode, HostError, HostResult};
 
-/// The most of each of a run's outputs the log keeps: its last bytes, where
-/// a failing command says why. The run itself reads at most
-/// `hide_platform::process::RUN_OUTPUT_CAP` of each.
+/// The most of each of a run's outputs the log keeps: the last bytes of
+/// what the run kept, which is the first
+/// `hide_platform::process::RUN_OUTPUT_CAP` bytes of each output; a longer
+/// output's end is not kept, and the log says it was cut.
 const LOGGED_OUTPUT_BYTES: usize = 1024;
 
-/// Runs `line` once in `folder`, ended after `timeout_ms` or when `stop` is
-/// raised. A line or timeout a run does not take is refused unrun; a shell
-/// that cannot start (the folder gone included) is `StartFailed`.
+/// The runs a node has going, each by the name its core gave it
+/// (`Call::RunLine`'s `run`), with the flag that ends it. Closed with the
+/// node: every run going is ended and no other starts.
+#[derive(Debug, Default)]
+pub struct Runs {
+    going: Mutex<Going>,
+}
+
+#[derive(Debug, Default)]
+struct Going {
+    closed: bool,
+    stops: HashMap<String, Arc<AtomicBool>>,
+}
+
+impl Runs {
+    fn going(&self) -> std::sync::MutexGuard<'_, Going> {
+        self.going.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Ends run `run` (`Call::RunStop`); whether it was going.
+    pub fn stop(&self, run: &str) -> bool {
+        let going = self.going();
+        let found = going.stops.get(run);
+        if let Some(stop) = found {
+            stop.store(true, Ordering::Release);
+        }
+        found.is_some()
+    }
+
+    /// Ends every run going and refuses any other, as the node closes.
+    pub fn close(&self) {
+        let mut going = self.going();
+        going.closed = true;
+        for stop in going.stops.values() {
+            stop.store(true, Ordering::Release);
+        }
+    }
+
+    /// Holds a place for run `run`: its stop flag, given back when the run
+    /// ends. Refused once the node closed, or for a name already going.
+    fn hold<'a>(&'a self, run: &str) -> HostResult<Held<'a>> {
+        let mut going = self.going();
+        if going.closed {
+            return Err(HostError::new(
+                ErrorCode::Cancelled,
+                "The node closed before the run started",
+            ));
+        }
+        if going.stops.contains_key(run) {
+            return Err(HostError::new(
+                ErrorCode::InvalidRequest,
+                format!("A run named {run} is already going"),
+            ));
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        going.stops.insert(run.to_owned(), Arc::clone(&stop));
+        Ok(Held {
+            runs: self,
+            run: run.to_owned(),
+            stop,
+        })
+    }
+
+    #[cfg(test)]
+    fn count(&self) -> usize {
+        self.going().stops.len()
+    }
+}
+
+/// A run's place among [`Runs`], given back on every way out.
+struct Held<'a> {
+    runs: &'a Runs,
+    run: String,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.runs.going().stops.remove(&self.run);
+    }
+}
+
+/// Runs `line` once in `folder` as run `run` of `runs`, ended after
+/// `timeout_ms` or when [`Runs::stop`] or [`Runs::close`] reaches it. A line
+/// or timeout a run does not take is refused unrun; a shell that cannot
+/// start (the folder gone included) is `StartFailed`.
 pub fn run(
     line: &str,
     folder: &Path,
     timeout_ms: u64,
     subject: &str,
-    stop: &AtomicBool,
+    run: &str,
+    runs: &Runs,
 ) -> HostResult<RunEnd> {
     let timeout = Duration::from_millis(timeout_ms);
     if !valid_line(line) || !(RUN_TIMEOUT_MIN..=RUN_TIMEOUT_MAX).contains(&timeout) {
@@ -36,6 +124,7 @@ pub fn run(
             "A run takes one line of at most 4 KiB and a timeout from 1s to 1h",
         ));
     }
+    let held = runs.hold(run)?;
     let started = Instant::now();
     let log =
         |end: &str, code: Option<i32>, outputs: Option<(&str, &str)>, error: Option<String>| {
@@ -45,6 +134,8 @@ pub fn run(
                 "elapsed_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                 "stdout_tail": outputs.map(|(out, _)| tail(out)),
                 "stderr_tail": outputs.map(|(_, err)| tail(err)),
+                "stdout_cut": outputs.is_some_and(|(out, _)| cut(out)),
+                "stderr_cut": outputs.is_some_and(|(_, err)| cut(err)),
                 "error": error,
             }));
         };
@@ -65,7 +156,7 @@ pub fn run(
         }
     };
     command.current_dir(folder);
-    match hide_platform::process::run_to_end_tied(&mut command, timeout, stop) {
+    match hide_platform::process::run_to_end_tied(&mut command, timeout, &held.stop) {
         Ok(finished) => {
             log(
                 "exited",
@@ -89,7 +180,7 @@ pub fn run(
             log("stopped", None, None, None);
             Err(HostError::new(
                 ErrorCode::Cancelled,
-                "The node closed before the run ended",
+                "The run was stopped before it ended: its wait let go of it, or the node closed",
             ))
         }
         Err(RunFailure::Wait(error)) => {
@@ -103,6 +194,11 @@ pub fn run(
 }
 
 /// The last [`LOGGED_OUTPUT_BYTES`] of `text`, cut at a character's start.
+/// Whether an output reached what a run keeps, so its end was not kept.
+fn cut(text: &str) -> bool {
+    text.len() >= hide_platform::process::RUN_OUTPUT_CAP
+}
+
 fn tail(text: &str) -> &str {
     let mut from = text.len().saturating_sub(LOGGED_OUTPUT_BYTES);
     while !text.is_char_boundary(from) {
@@ -120,7 +216,42 @@ mod tests {
     }
 
     fn run_in(folder: &Path, line: &str, timeout_ms: u64) -> HostResult<RunEnd> {
-        run(line, folder, timeout_ms, "test", &AtomicBool::new(false))
+        run(line, folder, timeout_ms, "test", "test#1", &Runs::default())
+    }
+
+    /// A line that starts a child in the background, writes the child's
+    /// pid to `pid_file` and sleeps a minute.
+    fn tree_line(pid_file: &Path) -> String {
+        if cfg!(windows) {
+            format!(
+                "$child = Start-Process -NoNewWindow -PassThru powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 60'; Set-Content -NoNewline -Path '{}' -Value $child.Id; Start-Sleep 60",
+                pid_file.display()
+            )
+        } else {
+            format!("sleep 60 & echo $! > '{}'; sleep 60", pid_file.display())
+        }
+    }
+
+    /// The pid `tree_line` wrote, once it is there.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a bounded poll for a file the run writes"
+    )]
+    fn child_of(pid_file: &Path) -> u32 {
+        let started = Instant::now();
+        loop {
+            if let Some(pid) = std::fs::read_to_string(pid_file)
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+            {
+                return pid;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "the line never wrote its child's pid"
+            );
+            std::thread::sleep(Duration::from_millis(20)); // wait-ok: the pid file the line writes, at most 20 s
+        }
     }
 
     /// A line's exit code is the answer, read in its folder: `0` for a file
@@ -154,22 +285,14 @@ mod tests {
 
     /// A run past its timeout is ended with what it started: a child the
     /// line started in the background no longer runs once the answer is
-    /// back. The child writes its pid first; the line sleeps until then.
+    /// back.
     #[test]
     fn a_run_past_its_timeout_ends_with_its_tree() {
         let folder = folder();
         let pid_file = folder.path().join("child.pid");
-        let line = if cfg!(windows) {
-            format!(
-                "$child = Start-Process -NoNewWindow -PassThru powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 60'; Set-Content -NoNewline -Path '{}' -Value $child.Id; Start-Sleep 60",
-                pid_file.display()
-            )
-        } else {
-            format!("sleep 60 & echo $! > '{}'; sleep 60", pid_file.display())
-        };
         let started = Instant::now();
         assert_eq!(
-            run_in(folder.path(), &line, 5_000).unwrap(),
+            run_in(folder.path(), &tree_line(&pid_file), 5_000).unwrap(),
             RunEnd::TimedOut
         );
         assert!(
@@ -177,12 +300,43 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
-        let child: u32 = std::fs::read_to_string(&pid_file)
-            .expect("the line wrote its child's pid before its timeout")
-            .trim()
-            .parse()
-            .unwrap();
+        wait_for_end(child_of(&pid_file));
+    }
+
+    /// A run its wait let go of (`Call::RunStop`) ends at once with its
+    /// tree and answers cancelled; its name is free again after, and a
+    /// closed node starts no run.
+    #[test]
+    fn a_stopped_run_ends_with_its_tree_at_once() {
+        let folder = folder();
+        let pid_file = folder.path().join("child.pid");
+        let runs = Arc::new(Runs::default());
+        let going = {
+            let (runs, folder, line) = (
+                Arc::clone(&runs),
+                folder.path().to_owned(),
+                tree_line(&pid_file),
+            );
+            std::thread::spawn(move || run(&line, &folder, 600_000, "test", "wait-1#3", &runs))
+        };
+        let child = child_of(&pid_file);
+        let twice = run("exit 0", folder.path(), 10_000, "test", "wait-1#3", &runs).unwrap_err();
+        assert_eq!(twice.code, ErrorCode::InvalidRequest, "one run per name");
+        assert!(!runs.stop("wait-1#9"), "no run of that name");
+        let started = Instant::now();
+        assert!(runs.stop("wait-1#3"));
+        let stopped = going.join().unwrap().unwrap_err();
+        assert_eq!(stopped.code, ErrorCode::Cancelled);
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "{:?}",
+            started.elapsed()
+        );
         wait_for_end(child);
+        assert_eq!(runs.count(), 0, "the place is given back");
+        runs.close();
+        let refused = run("exit 0", folder.path(), 10_000, "test", "wait-1#4", &runs).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Cancelled);
     }
 
     /// Waits until `pid` has ended; the tree's end is a state the system
@@ -199,7 +353,7 @@ mod tests {
                 started.elapsed() < Duration::from_secs(10),
                 "the run's background child {pid} outlived it"
             );
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(Duration::from_millis(20)); // wait-ok: the run's background child ended, at most 10 s
         }
     }
 

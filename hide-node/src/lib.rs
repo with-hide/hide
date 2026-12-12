@@ -37,6 +37,10 @@ pub const MAX_IN_FLIGHT: usize = 64;
 pub struct Local {
     env: Env,
     in_flight: Arc<AtomicUsize>,
+    /// Runs of a command line a wait names (`Call::is_run`) going at once,
+    /// on a lane of their own of `hide_node_link::run::RUN_LANE`, as on a
+    /// device's helper.
+    runs_in_flight: Arc<AtomicUsize>,
     pending: Arc<Mutex<PendingCalls>>,
 }
 
@@ -70,6 +74,7 @@ impl Local {
         Self {
             env: Env::standalone(home),
             in_flight: Arc::default(),
+            runs_in_flight: Arc::default(),
             pending: Arc::default(),
         }
     }
@@ -132,6 +137,7 @@ impl Local {
         Self {
             env,
             in_flight: Arc::default(),
+            runs_in_flight: Arc::default(),
             pending: Arc::default(),
         }
     }
@@ -180,17 +186,22 @@ impl NodeLink for Local {
         }
         hide_node_link::link::check_reader_call(self, &call)?;
         let op = op_name(&call);
-        if self.in_flight.fetch_add(1, Ordering::AcqRel) >= MAX_IN_FLIGHT {
-            self.in_flight.fetch_sub(1, Ordering::AcqRel);
+        let (lane, cap) = if call.is_run() {
+            (&self.runs_in_flight, hide_node_link::run::RUN_LANE)
+        } else {
+            (&self.in_flight, MAX_IN_FLIGHT)
+        };
+        if lane.fetch_add(1, Ordering::AcqRel) >= cap {
+            lane.fetch_sub(1, Ordering::AcqRel);
             crate::diagnostic!(serde_json::json!({
                 "component": "node",
                 "kind": "node.busy",
                 "op": op,
-                "in_flight": MAX_IN_FLIGHT,
+                "in_flight": cap,
             }));
             return Err(LinkError::Busy);
         }
-        let admitted = Admitted(Arc::clone(&self.in_flight));
+        let admitted = Admitted(Arc::clone(lane));
         let env = self.env.clone();
         let (answered, answer) = mpsc::sync_channel(1);
         let answered = Arc::new(answered);
@@ -303,6 +314,7 @@ impl NodeLink for Local {
         self.env.stop.store(true, Ordering::Release);
         self.env.panes.close();
         self.env.label_locks.close();
+        self.env.runs.close();
         for answered in answers.into_iter().filter_map(|sender| sender.upgrade()) {
             let _ = answered.try_send(Err(LinkError::Unknown(reason.to_owned())));
         }

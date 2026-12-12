@@ -504,8 +504,9 @@ use crate::error::HostError;
 /// report an OpenCode session the core no longer reads, so it is refused at
 /// Hello and upgraded with its core.
 /// 113: a node runs a command line a wait names once (`RunLine`, mission-151)
-/// on a lane of its own (`Call::is_run`); a helper on 112 does not know the
-/// call, so it is refused at Hello and upgraded with its core.
+/// on a lane of its own (`Call::is_run`), and ends one its wait let go of
+/// (`RunStop`); a helper on 112 does not know the calls, so it is refused at
+/// Hello and upgraded with its core.
 pub const PROTOCOL_VERSION: u32 = 113;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
@@ -1317,12 +1318,20 @@ pub enum Call {
     /// (`run::RUN_TIMEOUT_MIN` to `run::RUN_TIMEOUT_MAX`). Answers
     /// `run::RunEnd`; what it wrote stays in the node's diagnostic log.
     /// `subject` names what waits on it (`wait-3`, `mission-1/check`) for
-    /// the node's log only.
+    /// the node's log only; `run` names this run among the node's runs, for
+    /// a `RunStop`, and a run whose name the node already runs is refused.
     RunLine {
         line: String,
         folder: String,
         timeout_ms: u64,
         subject: String,
+        run: String,
+    },
+    /// Ends run `run` (`RunLine`) with everything it started, as its timeout
+    /// would: its wait was cancelled, ended or replanned. Answers whether
+    /// the node had that run; the run's own call then answers `Cancelled`.
+    RunStop {
+        run: String,
     },
     /// Bytes free to an unprivileged writer on the volume holding `path`;
     /// `None` when the volume cannot say.
@@ -1547,7 +1556,8 @@ impl Call {
     }
 
     /// Whether this request is link control rather than machine work: a
-    /// greeting, or a pane's proof answer or stream. Each is short on the
+    /// greeting, a pane's proof answer or stream, or the stop of a run
+    /// (`RunStop`), which must not wait behind runs. Each is short on the
     /// node, so both ends run them in a lane of their own, and four slow
     /// machine calls (a port scan, a disk walk) never hold a pane's reply or
     /// a stream write behind them.
@@ -1558,6 +1568,7 @@ impl Call {
                 | Self::PaneProofAnswer { .. }
                 | Self::StreamWrite { .. }
                 | Self::StreamClose { .. }
+                | Self::RunStop { .. }
         )
     }
 
@@ -1663,6 +1674,7 @@ impl Call {
             | Self::ListeningPorts
             | Self::MemoryPressure
             | Self::RunLine { .. }
+            | Self::RunStop { .. }
             | Self::VolumeFree { .. }
             | Self::LabelTranscript { .. }
             | Self::SessionWorkTurn { .. }

@@ -276,27 +276,6 @@ function runAgoWords(ms: number, t: TFunction<"translation">): string {
   return t("mission.wait.run.ago.days", { count: Math.floor(minutes / (24 * 60)) });
 }
 
-/** The most columns of a command a row shows before `…`, as the core's lists cut it (`SHORT_COMMAND_COLUMNS`). */
-export const SHORT_COMMAND_COLUMNS = 48;
-
-/** Whether a character takes two columns: Hangul, the CJK scripts and full-width forms, as the core counts them (`waits::run::columns`). */
-function wide(char: string): boolean {
-  const code = char.codePointAt(0) ?? 0;
-  return (code >= 0x1100 && code <= 0x115f) || (code >= 0x2e80 && code <= 0xa4cf) || (code >= 0xac00 && code <= 0xd7a3) || (code >= 0xf900 && code <= 0xfaff) || (code >= 0xfe30 && code <= 0xfe4f) || (code >= 0xff00 && code <= 0xff60) || (code >= 0xffe0 && code <= 0xffe6) || (code >= 0x20000 && code <= 0x3fffd);
-}
-
-/** A command on one short line (operator decision d1): its start up to `SHORT_COMMAND_COLUMNS` columns of display width, then `…`; the node's panel and the approval card show it whole. */
-export function shortCommand(command: string): string {
-  let columns = 0;
-  let cut = "";
-  for (const char of command) {
-    columns += wide(char) ? 2 : 1;
-    if (columns > SHORT_COMMAND_COLUMNS) return `${cut}…`;
-    cut += char;
-  }
-  return command;
-}
-
 /** A run wait's last run in words, `마지막 실행 2분 전 · 종료 코드 1`, or `아직 실행 전` before its first. */
 export function lastRunWords(ask: RunAsk, last: { seen: RunSeen; agoMs: number } | null, t: TFunction<"translation">): string {
   return last ? t("mission.wait.run.last", { ago: runAgoWords(last.agoMs, t), result: runResultWords(last.seen, ask, t) }) : t("mission.wait.run.notYet");

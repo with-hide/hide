@@ -56,7 +56,11 @@ fn wait(runtime: &mut Runtime, pane: &str, wait: Value) -> Result<(Value, bool),
 }
 
 fn take(runtime: &mut Runtime, at: u64) -> Vec<RunJob> {
-    runtime.take_wait_runs(None, at)
+    runtime.take_wait_runs(None, at).start
+}
+
+fn now() -> u64 {
+    crate::runtime::unix_milliseconds()
 }
 
 fn tick(runtime: &mut Runtime, at: u64) {
@@ -82,6 +86,27 @@ fn listed_words(runtime: &mut Runtime, pane: &str) -> String {
         .as_str()
         .unwrap_or_default()
         .to_owned()
+}
+
+/// The answer that makes a run wait has its command whole; the list names it
+/// on one short line, in its words and its target (operator decision d1).
+#[test]
+fn a_listed_run_wait_names_its_command_on_one_short_line() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    ready(&mut runtime);
+    let long = format!("test -f missing # {}", "long-command ".repeat(18));
+    let (made, _) = wait(&mut runtime, "recipient", json!({"run": long})).unwrap();
+    assert_eq!(made["target"]["run"]["command"], json!(long));
+    let (listed, _) = command(&mut runtime, "recipient", json!({"op": "wait_list"})).unwrap();
+    let short = crate::waits::RunAsk::read(&long, None, None)
+        .unwrap()
+        .short();
+    assert!(short.ends_with('…') && short.len() < long.len(), "{short}");
+    assert_eq!(listed["waits"][0]["target"]["run"]["command"], json!(short));
+    assert_eq!(listed["waits"][0]["command_cut"], json!(true));
+    let words = listed["waits"][0]["words"].as_str().unwrap();
+    assert!(words.contains(&short) && !words.contains(&long), "{words}");
 }
 
 /// Contract 4, 6: an agent's run wait runs at once in its pane's checkout,
@@ -320,6 +345,7 @@ fn a_machine_runs_at_most_four_waits_at_once_oldest_due_first() {
     assert!(
         runtime
             .take_wait_runs(Some("device-x"), start + MINUTE_MS)
+            .start
             .is_empty()
     );
 }
@@ -352,6 +378,10 @@ fn a_run_wait_that_could_never_run_is_refused_at_both_entry_points() {
         json!({"run": "x", "every": "2h"}),
         json!({"run": "x", "timeout": "0s"}),
         json!({"run": "x", "timeout": "61m"}),
+        // A span ending in a character of more than one byte is refused,
+        // not a panic under the lock.
+        json!({"run": "x", "every": "5分"}),
+        json!({"run": "x", "timeout": "1é"}),
         json!({"pr": 1, "every": "1m"}),
     ] {
         let refused = wait(&mut runtime, "recipient", bad.clone()).unwrap_err();
@@ -446,28 +476,113 @@ fn a_restart_runs_every_wait_again_at_once_and_drops_what_it_forgot() {
     assert_eq!(outcome_of(&runtime, "wait-1"), None);
 }
 
-/// A cancelled wait runs no more, and its run's answer is dropped.
+/// A cancelled wait starts no run: not its first one, taken before the wait
+/// clock's next pass, nor one queued for a slot. A run it has going is asked
+/// to stop on its node, once, and holds its machine's slot until its answer
+/// says it ended; that answer is dropped.
 #[test]
-fn a_cancelled_run_wait_drops_its_runs_answer() {
+fn a_cancelled_run_wait_starts_no_run_and_stops_the_one_going() {
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     ready(&mut runtime);
-    wait(&mut runtime, "recipient", json!({"run": "true"})).unwrap();
-    let start = crate::runtime::unix_milliseconds();
-    let job = take(&mut runtime, start).pop().unwrap();
+    let cancel = |runtime: &mut Runtime, pane: &str, id: &str| {
+        command(runtime, pane, json!({"op": "wait_cancel", "id": id})).unwrap();
+    };
+    wait(&mut runtime, "recipient", json!({"run": "test -f first"})).unwrap();
+    cancel(&mut runtime, "recipient", "wait-1");
+    let work = runtime.take_wait_runs(None, now() + MINUTE_MS);
+    assert!(work.start.is_empty() && work.stop.is_empty(), "{work:?}");
+
+    for index in 0..4 {
+        wait(
+            &mut runtime,
+            "sender",
+            json!({"run": format!("test -f {index}")}),
+        )
+        .unwrap();
+    }
+    let going = take(&mut runtime, now());
+    assert_eq!(going.len(), 4);
+    wait(&mut runtime, "recipient", json!({"run": "test -f queued"})).unwrap();
+    assert!(take(&mut runtime, now()).is_empty(), "the machine is full");
+    cancel(&mut runtime, "recipient", "wait-6");
+
+    let stopped = &going[0];
+    let RunOwner::Agent(id) = &stopped.owner else {
+        panic!("{stopped:?}");
+    };
+    cancel(&mut runtime, "sender", id);
+    let work = runtime.take_wait_runs(None, now());
+    assert_eq!(work.stop, [stopped.run.clone()]);
+    assert!(
+        work.start.is_empty(),
+        "the stopped run still holds its slot"
+    );
+    assert!(
+        runtime.take_wait_runs(None, now()).stop.is_empty(),
+        "asked once"
+    );
+    // Its answer frees the slot and is dropped; the queued wait was
+    // cancelled, so a new one takes the slot.
+    assert!(!runtime.ingest_wait_run(&stopped.owner, stopped.token, RunResult::NotRun, now()));
+    wait(&mut runtime, "recipient", json!({"run": "test -f next"})).unwrap();
+    let next = take(&mut runtime, now());
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].line, "test -f next");
+}
+
+/// A waiting node replanned to another command stops the run of the old
+/// one, which holds its slot until it ended, and runs the new one.
+#[test]
+fn a_run_node_replanned_stops_its_old_command() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    ready(&mut runtime);
     command(
         &mut runtime,
-        "recipient",
-        json!({"op": "wait_cancel", "id": "wait-1"}),
+        "sender",
+        json!({"op": "create", "title": "Ship"}),
     )
     .unwrap();
-    tick(&mut runtime, start + 1);
-    assert!(!runtime.ingest_wait_run(
-        &job.owner,
-        job.token,
-        RunResult::Exited { code: Some(0) },
-        start + 1
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "plan", "plan": {"nodes": [
+            {"key": "ready", "title": "Ready", "kind": "wait", "wait": {"run": "test -f a"}},
+        ]}}),
+    )
+    .unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    let old = take(&mut runtime, now()).pop().expect("its first run");
+    assert_eq!(old.line, "test -f a");
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    let at = mission
+        .nodes
+        .iter()
+        .position(|node| node.key == "ready")
+        .unwrap();
+    mission.nodes[at].plan.wait_target = Some(crate::waits::WaitTarget::Run(
+        crate::waits::RunAsk::read("test -f b", None, None).unwrap(),
     ));
-    assert!(runtime.snapshot.ui_state.waits.waits.is_empty());
-    assert!(take(&mut runtime, start + 10 * MINUTE_MS).is_empty());
+    runtime.save_missions();
+    let work = runtime.take_wait_runs(None, now());
+    assert_eq!(work.stop, [old.run.clone()]);
+    assert_eq!(
+        work.start
+            .iter()
+            .map(|job| job.line.as_str())
+            .collect::<Vec<_>>(),
+        ["test -f b"]
+    );
+    assert!(!runtime.ingest_wait_run(
+        &old.owner,
+        old.token,
+        RunResult::Exited { code: Some(0) },
+        now()
+    ));
+    assert_ne!(
+        node_view(&runtime, "ready").status,
+        NodeStatus::Done,
+        "the old command's answer meets nothing"
+    );
 }

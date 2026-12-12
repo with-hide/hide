@@ -123,18 +123,13 @@ impl RunAsk {
 /// `30s`, `5m`, `2h` or `3d` in seconds; anything else is none. The same
 /// shape a wait's `for` takes (`waits::span_minutes`), with seconds too.
 pub fn span_seconds(span: &str) -> Option<u32> {
-    let (digits, unit) = span.split_at(span.len().checked_sub(1)?);
+    let (digits, unit) = [('s', 1), ('m', 60), ('h', 60 * 60), ('d', 24 * 60 * 60)]
+        .into_iter()
+        .find_map(|(suffix, unit)| Some((span.strip_suffix(suffix)?, unit)))?;
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    let count: u32 = digits.parse().ok()?;
-    count.checked_mul(match unit {
-        "s" => 1,
-        "m" => 60,
-        "h" => 60 * 60,
-        "d" => 24 * 60 * 60,
-        _ => return None,
-    })
+    digits.parse::<u32>().ok()?.checked_mul(unit)
 }
 
 /// `secs` written back in its largest whole unit: `1h`, `5m` or `90s`.
@@ -235,6 +230,10 @@ mod tests {
             ("x", Some("m"), None),
             ("x", Some("-1m"), None),
             ("x", Some("1.5m"), None),
+            // A span that ends in a character of more than one byte.
+            ("x", Some("5分"), None),
+            ("x", None, Some("1é")),
+            ("x", Some("é"), None),
         ] {
             assert_eq!(
                 RunAsk::read(command, every, timeout),

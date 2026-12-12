@@ -447,6 +447,8 @@ export type SleepWait = {
   unread?: MemoryUnread;
   /** A wait on a command's last run, while it has one (mission-151). */
   last_run?: RunSeen;
+  /** A wait on a command's command on one short line, as the core cuts it for every list (operator decision d1). */
+  run_short?: string;
 };
 
 /** Why Hide put an agent to sleep (`contracts/snapshot-wire-enums.json`: `sleep_cause`): its machine was short of memory. */

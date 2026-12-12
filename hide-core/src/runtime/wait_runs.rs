@@ -11,11 +11,15 @@
 //! The bounds: one run in flight per wait, at most
 //! [`hide_node_link::run::RUN_LANE`] per machine (a due run past it waits
 //! for a slot, the one due longest first), at most `MACHINE_WAIT_LIMIT` run
-//! waits in all. The states are memory only: a restart starts every wait's
-//! first run at once and forgets its last result, and an answer for a run
-//! whose wait ended, or that a restart forgot, is dropped.
+//! waits in all. A run its wait lets go of (cancelled, ended, replanned,
+//! dropped) is asked to stop on its node (`Call::RunStop`) and keeps its
+//! machine's slot until its answer says it ended, or its timeout and
+//! [`RUN_ANSWER_GRACE_MS`] passed; a due run is checked against its wait
+//! before it starts. The states are memory only: a restart starts every
+//! wait's first run at once and forgets its last result, and an answer for
+//! a run whose wait ended, or that a restart forgot, is dropped.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
 
@@ -54,6 +58,36 @@ pub(crate) struct RunJob {
     pub(crate) folder: String,
     pub(crate) timeout_ms: u64,
     pub(crate) subject: String,
+    /// The run's name on its node (`Call::RunLine`'s `run`), which a stop
+    /// names.
+    pub(crate) run: String,
+}
+
+/// What a coordinator does for its machine now: the runs it starts, and the
+/// runs (by name) whose waits let go of them, which it asks the node to stop.
+#[derive(Debug, Default, Eq, PartialEq)]
+pub(crate) struct RunWork {
+    pub(crate) start: Vec<RunJob>,
+    pub(crate) stop: Vec<String>,
+}
+
+/// A run in flight: its token, when it started and its name on the node.
+#[derive(Clone, Debug)]
+struct InFlight {
+    token: u64,
+    started: u64,
+    run: String,
+}
+
+/// A run whose wait let go of it while it ran: it holds its machine's slot
+/// until its answer comes (the node ended it) or `by` passes.
+#[derive(Clone, Debug)]
+struct Stopping {
+    machine: String,
+    run: String,
+    by: u64,
+    /// Whether its coordinator asked the node to stop it.
+    asked: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -64,8 +98,8 @@ struct RunState {
     /// When the next run is due: at once for a new wait, `every` after the
     /// last run ended otherwise.
     next_at: u64,
-    /// The run in flight, by its token, and when it started.
-    in_flight: Option<(u64, u64)>,
+    /// The run in flight.
+    in_flight: Option<InFlight>,
     last: Option<RunSeen>,
 }
 
@@ -73,6 +107,8 @@ struct RunState {
 #[derive(Debug, Default)]
 pub(crate) struct WaitRuns {
     states: BTreeMap<RunOwner, RunState>,
+    /// The runs let go of while they ran, by token.
+    stopping: BTreeMap<u64, Stopping>,
     next_token: u64,
     /// Counts each change of a waiting node's last result, which the
     /// missions' views are made from.
@@ -85,11 +121,45 @@ impl WaitRuns {
         self.states.get(owner)?.last
     }
 
+    /// The runs going on `machine`: in flight, and let go of but not yet
+    /// ended.
     fn in_flight_on(&self, machine: &str) -> usize {
         self.states
             .values()
             .filter(|state| state.machine == machine && state.in_flight.is_some())
             .count()
+            + self
+                .stopping
+                .values()
+                .filter(|stopping| stopping.machine == machine)
+                .count()
+    }
+
+    /// Lets go of `owner`'s wait's state: a run it has in flight is to be
+    /// stopped, and keeps its slot until it ended.
+    fn let_go(&mut self, owner: &RunOwner) {
+        let Some(state) = self.states.remove(owner) else {
+            return;
+        };
+        let Some(flight) = state.in_flight else {
+            return;
+        };
+        crate::diagnostic!(json!({
+            "component": "waits", "kind": "wait.run_let_go",
+            "subject": owner.subject(), "run": flight.run,
+        }));
+        self.stopping.insert(
+            flight.token,
+            Stopping {
+                machine: state.machine,
+                run: flight.run,
+                by: flight
+                    .started
+                    .saturating_add(u64::from(state.ask.timeout_secs) * 1000)
+                    .saturating_add(RUN_ANSWER_GRACE_MS),
+                asked: false,
+            },
+        );
     }
 }
 
@@ -128,7 +198,8 @@ impl Runtime {
     /// says nothing of the moment the nodes after it start. Changes the book
     /// in place and saves nothing; whether the book moved.
     pub(super) fn sync_wait_runs(&mut self, now: u64) -> bool {
-        if self.missions.wait_runs.states.is_empty() && !self.has_run_waits() {
+        let runs = &self.missions.wait_runs;
+        if runs.states.is_empty() && runs.stopping.is_empty() && !self.has_run_waits() {
             return false;
         }
         let mut open = Vec::new();
@@ -192,10 +263,17 @@ impl Runtime {
             }
         }
         let runs = &mut self.missions.wait_runs;
-        let before = runs.states.len();
-        runs.states
-            .retain(|owner, _| open.iter().any(|open| open.owner == *owner));
-        let mut node_moved = runs.states.len() != before;
+        let still: BTreeSet<&RunOwner> = open.iter().map(|open| &open.owner).collect();
+        let gone: Vec<RunOwner> = runs
+            .states
+            .keys()
+            .filter(|owner| !still.contains(owner))
+            .cloned()
+            .collect();
+        let mut node_moved = !gone.is_empty();
+        for owner in &gone {
+            runs.let_go(owner);
+        }
         for open in open {
             let state = runs.states.get(&open.owner);
             if state.is_some_and(|state| {
@@ -206,8 +284,9 @@ impl Runtime {
                 continue;
             }
             // A new wait, or a node replanned to another command: its first
-            // run is due now.
+            // run is due now, and a run of the old command is stopped.
             node_moved |= matches!(open.owner, RunOwner::Node { .. });
+            runs.let_go(&open.owner);
             runs.states.insert(
                 open.owner,
                 RunState {
@@ -223,15 +302,26 @@ impl Runtime {
         if node_moved {
             runs.nodes_revision = runs.nodes_revision.wrapping_add(1);
         }
+        runs.stopping.retain(|token, stopping| {
+            let held = stopping.by > now;
+            if !held {
+                crate::diagnostic!(json!({
+                    "component": "waits", "kind": "wait.run_stop_unanswered",
+                    "run": stopping.run, "token": token,
+                }));
+            }
+            held
+        });
         let lost: Vec<(RunOwner, u64)> = runs
             .states
             .iter()
             .filter_map(|(owner, state)| {
-                let (token, started) = state.in_flight?;
-                let by = started
+                let flight = state.in_flight.as_ref()?;
+                let by = flight
+                    .started
                     .saturating_add(u64::from(state.ask.timeout_secs) * 1000)
                     .saturating_add(RUN_ANSWER_GRACE_MS);
-                (by <= now).then(|| (owner.clone(), token))
+                (by <= now).then(|| (owner.clone(), flight.token))
             })
             .collect();
         for (owner, token) in lost {
@@ -244,53 +334,115 @@ impl Runtime {
         book_moved
     }
 
-    /// The runs due on machine `device` (`None` for this core's own) that
-    /// its coordinator starts now, marked in flight: oldest due first, as
-    /// many as the machine has free slots of
-    /// [`hide_node_link::run::RUN_LANE`]; a due run past them waits for the
-    /// next free one.
-    pub(crate) fn take_wait_runs(&mut self, device: Option<&str>, now: u64) -> Vec<RunJob> {
-        let runs = &mut self.missions.wait_runs;
-        if runs.states.is_empty() {
-            return Vec::new();
+    /// What machine `device`'s coordinator (`None` for this core's own)
+    /// does now. It asks the node to stop each run let go of there, once;
+    /// and it starts the runs due there, marked in flight, oldest due first,
+    /// as many as the machine has free slots of
+    /// [`hide_node_link::run::RUN_LANE`] (a run being stopped holds one); a
+    /// due run past them waits for the next free one. A due run whose wait
+    /// is no longer open as it was (cancelled, ended, replanned, between two
+    /// passes of the wait clock) is let go of, not started.
+    pub(crate) fn take_wait_runs(&mut self, device: Option<&str>, now: u64) -> RunWork {
+        let runs = &self.missions.wait_runs;
+        if runs.states.is_empty() && runs.stopping.is_empty() {
+            return RunWork::default();
         }
-        let machine = device.unwrap_or(self.node.as_str());
-        let free = hide_node_link::run::RUN_LANE.saturating_sub(runs.in_flight_on(machine));
-        let mut due: Vec<(u64, RunOwner)> = runs
+        let machine = device.unwrap_or(self.node.as_str()).to_owned();
+        let due: Vec<(u64, RunOwner)> = runs
             .states
             .iter()
-            .filter(|(_, state)| {
-                state.machine == machine && state.in_flight.is_none() && state.next_at <= now
+            .filter(|(owner, state)| {
+                state.machine == machine
+                    && state.in_flight.is_none()
+                    && state.next_at <= now
+                    && self.run_wait_open(owner, &state.ask)
             })
             .map(|(owner, state)| (state.next_at, owner.clone()))
             .collect();
-        if due.is_empty() {
-            return Vec::new();
+        let closed: Vec<RunOwner> = runs
+            .states
+            .iter()
+            .filter(|(owner, state)| {
+                state.machine == machine
+                    && state.in_flight.is_none()
+                    && state.next_at <= now
+                    && !self.run_wait_open(owner, &state.ask)
+            })
+            .map(|(owner, _)| owner.clone())
+            .collect();
+        let runs = &mut self.missions.wait_runs;
+        for owner in &closed {
+            runs.let_go(owner);
         }
+        let mut work = RunWork::default();
+        for stopping in runs.stopping.values_mut() {
+            if stopping.machine == machine && !stopping.asked {
+                stopping.asked = true;
+                work.stop.push(stopping.run.clone());
+            }
+        }
+        let free = hide_node_link::run::RUN_LANE.saturating_sub(runs.in_flight_on(&machine));
+        let mut due = due;
         due.sort();
-        let mut jobs = Vec::new();
         for (due_at, owner) in due.into_iter().take(free) {
             runs.next_token += 1;
             let token = runs.next_token;
             let Some(state) = runs.states.get_mut(&owner) else {
                 continue;
             };
-            state.in_flight = Some((token, now));
+            let subject = owner.subject();
+            let run = format!("{subject}#{token}");
+            state.in_flight = Some(InFlight {
+                token,
+                started: now,
+                run: run.clone(),
+            });
             crate::diagnostic!(json!({
                 "component": "waits", "kind": "wait.run_started",
-                "subject": owner.subject(), "machine": machine,
+                "subject": subject, "machine": machine,
                 "waited_ms": now.saturating_sub(due_at),
             }));
-            jobs.push(RunJob {
-                subject: owner.subject(),
+            work.start.push(RunJob {
+                subject,
                 owner,
                 token,
                 line: state.ask.command.clone(),
                 folder: state.folder.clone(),
                 timeout_ms: u64::from(state.ask.timeout_secs) * 1000,
+                run,
             });
         }
-        jobs
+        work
+    }
+
+    /// Whether `owner`'s wait is still open on `ask`: an agent's open wait
+    /// on it, or a waiting node of an open mission still judged on it.
+    fn run_wait_open(&self, owner: &RunOwner, ask: &RunAsk) -> bool {
+        let on = |target: Option<&WaitTarget>| matches!(target, Some(WaitTarget::Run(held)) if held == ask);
+        match owner {
+            RunOwner::Agent(id) => self
+                .snapshot
+                .ui_state
+                .waits
+                .open()
+                .any(|wait| wait.id == *id && on(Some(&wait.target))),
+            RunOwner::Node { mission, node } => {
+                self.missions.book.get(mission).is_some_and(|mission| {
+                    mission.status.open()
+                        && mission.nodes().any(|held| {
+                            held.key == *node
+                                && on(held.plan.wait_target.as_ref())
+                                && super::mission_outside::judged(held)
+                        })
+                })
+            }
+        }
+    }
+
+    /// Lets go of `owner`'s run wait at once, as it is cancelled or ended:
+    /// no run of it starts again, and one in flight is stopped.
+    pub(super) fn forget_wait_run(&mut self, owner: &RunOwner) {
+        self.missions.wait_runs.let_go(owner);
     }
 
     /// Judges the answer of run `token` of `owner`'s wait: an exit with code
@@ -311,8 +463,16 @@ impl Runtime {
             .wait_runs
             .states
             .get_mut(owner)
-            .filter(|state| state.in_flight.map(|(held, _)| held) == Some(token))
+            .filter(|state| state.in_flight.as_ref().map(|flight| flight.token) == Some(token))
         else {
+            // A run let go of has ended: its slot is free.
+            if let Some(stopping) = self.missions.wait_runs.stopping.remove(&token) {
+                crate::diagnostic!(json!({
+                    "component": "waits", "kind": "wait.run_stopped",
+                    "subject": owner.subject(), "run": stopping.run,
+                }));
+                return false;
+            }
             crate::diagnostic!(json!({
                 "component": "waits", "kind": "wait.run_answer_dropped",
                 "subject": owner.subject(),

@@ -273,6 +273,7 @@ fn serve_in(
         install,
         stop: Arc::default(),
         ai: Arc::default(),
+        runs: Arc::default(),
         ..env
     };
     // A start's prompt file left by a line that never ran, from before this
@@ -353,6 +354,7 @@ fn serve_in(
             // helper alive after it, and the pane service ends its listener
             // and streams so the scope can close.
             env.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            env.runs.close();
             // A resident node's ownership of its panes is the node's, not
             // this link's.
             if !resident_panes {
@@ -1073,6 +1075,9 @@ pub struct Env {
     /// The label generator locks this node's core took, released when the
     /// last copy of the environment is dropped: with the link it served.
     pub label_locks: Arc<crate::label_lock::LabelLocks>,
+    /// The runs of command lines this node's core's waits have going
+    /// (`Call::RunLine`), each ended by `Call::RunStop` or with the node.
+    pub runs: Arc<crate::run::Runs>,
     /// What this node last measured of each repository's worktrees, which a
     /// read of the same repository reuses for a worktree whose inputs did
     /// not move.
@@ -1248,6 +1253,7 @@ impl Env {
             stop: Arc::default(),
             ai: process_ai(),
             label_locks: Arc::default(),
+            runs: Arc::default(),
             worktrees: Arc::default(),
             panes: Default::default(),
             program: std::env::current_exe().ok(),
@@ -1265,6 +1271,7 @@ impl Env {
             stop: Arc::default(),
             ai: Arc::default(),
             label_locks: Arc::default(),
+            runs: Arc::default(),
             worktrees: Arc::default(),
             state: None,
             panes: Default::default(),
@@ -1926,13 +1933,16 @@ pub fn handle_with_progress(
             folder,
             timeout_ms,
             subject,
+            run,
         } => to_value(crate::run::run(
             &line,
             &absolute(&folder)?,
             timeout_ms,
             &subject,
-            &env.stop,
+            &run,
+            &env.runs,
         )?),
+        Call::RunStop { run } => to_value(env.runs.stop(&run)),
         Call::VolumeFree { path } => to_value(crate::disk::volume_free_bytes(&absolute(&path)?)),
         Call::HookDiagnosis => {
             let home = env.home("HOME is not set, so the agent hooks have no account to read")?;

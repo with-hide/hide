@@ -111,9 +111,11 @@ test("a worker's run wait sleeps it until its command exits 0, and a run waiting
       await expect(page.getByRole("tooltip")).toContainText(words, { timeout: 20_000 }); // wait-ok: the row's hover card after the pointer rests on it
       await screenshot(page, shot);
     };
-    await hover(`waiting on a command · ${command} · last run`, "wait-run-worker-asleep");
+    // The row names the command on one short line, its start of 48 columns and `…` (operator decision d1).
+    const shown = command.length > 48 ? `${command.slice(0, 48)}…` : command;
+    await hover(`waiting on a command · ${shown} · last run`, "wait-run-worker-asleep");
     await withControl(live, (control) => chooseCoreLanguage(control, "ko"));
-    await hover(`명령 기다림 · ${command} · 마지막 실행`, "wait-run-worker-asleep-ko");
+    await hover(`명령 기다림 · ${shown} · 마지막 실행`, "wait-run-worker-asleep-ko");
     await withControl(live, (control) => chooseCoreLanguage(control, "en"));
     await page.mouse.move(800, 500);
 

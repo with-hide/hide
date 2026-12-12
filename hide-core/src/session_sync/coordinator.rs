@@ -283,12 +283,13 @@ fn run_coordinator(
                 .map(|duration| duration.as_millis().min(u64::MAX as u128) as u64)
                 .unwrap_or(0);
             if let Some(runtime) = context.runtime.upgrade() {
-                let mut runs = Vec::new();
+                let mut runs = crate::runtime::wait_runs::RunWork::default();
                 let changed = match runtime.lock() {
                     Ok(mut guard) => {
                         let changed = guard.tick_async_operations(now_unix_ms);
-                        // The runs due on this machine start on its workers
-                        // once the lock is let go (mission-151).
+                        // The runs due on this machine start on its workers,
+                        // and the runs let go of are stopped, once the lock
+                        // is let go (mission-151).
                         if run_workers.is_some() {
                             runs = guard.take_wait_runs(context.read_target(), now_unix_ms);
                         }
@@ -319,7 +320,8 @@ fn run_coordinator(
                 };
                 drop(runtime);
                 if let Some(workers) = run_workers.as_mut() {
-                    workers.start(runs);
+                    workers.stop(runs.stop);
+                    workers.start(runs.start);
                 }
                 if changed {
                     context.notifier.notify();

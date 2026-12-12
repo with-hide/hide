@@ -64,17 +64,23 @@ mod tests {
             folder: "/repo".into(),
             timeout_ms: 300_000,
             subject: "wait-1".into(),
+            run: "wait-1#7".into(),
         };
         let text = serde_json::to_value(&call).unwrap();
         assert_eq!(
             text,
-            json!({"op": "run_line", "line": "test -f x", "folder": "/repo", "timeout_ms": 300_000, "subject": "wait-1"})
+            json!({"op": "run_line", "line": "test -f x", "folder": "/repo", "timeout_ms": 300_000, "subject": "wait-1", "run": "wait-1#7"})
         );
         assert_eq!(serde_json::from_value::<Call>(text).unwrap(), call);
         assert!(call.answered_by_device() && call.is_run());
         assert!(!call.is_background() && !call.is_pane() && !call.is_control());
         assert!(!call.runs_until_stopped());
         assert!(!Call::MemoryPressure.is_run());
+        // Its stop is control: it never waits behind the runs it ends.
+        let stop = Call::RunStop {
+            run: "wait-1#7".into(),
+        };
+        assert!(stop.answered_by_device() && stop.is_control() && !stop.is_run());
     }
 
     #[test]

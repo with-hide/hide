@@ -511,4 +511,24 @@ fn a_plan_with_a_run_wait_is_asked_and_one_it_cannot_read_too() {
         let (card, answered) = ask(&command(line, Some(&wire)), &place());
         assert!(!answered && card.plan_runs.is_empty(), "{line}");
     }
+
+    // A plan "file" that is not a regular file is asked at once, never
+    // opened: a FIFO with no writer would hold the card back for ever.
+    #[cfg(unix)]
+    {
+        let made = std::process::Command::new("mkfifo")
+            .arg(folder.path().join("plan.fifo"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let (answer, answered_in) = std::sync::mpsc::channel();
+        let line = command("hide mission plan --file plan.fifo", Some(&wire));
+        std::thread::spawn(move || {
+            let _ = answered_in.send(ask(&line, &place()));
+        });
+        let (card, answered) = answer
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the card is not held by the FIFO");
+        assert!(!answered && card.plan_runs.is_empty());
+    }
 }
