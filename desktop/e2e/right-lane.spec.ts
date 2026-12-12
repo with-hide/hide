@@ -385,7 +385,7 @@ test("lane dividers retain every rapid arrow step before a snapshot arrives", as
     await showTool(page, "changes");
     await page.keyboard.press(chord("open_file", "electron"));
     await page.locator('[data-palette="Open file"] [data-palette-input]').fill("notes");
-    await page.locator('[data-palette-row$="/notes.md"]').click({ timeout: 20_000 });
+    await page.locator('[data-palette-row$="/notes.md"]').click();
     await expect(page.locator("[data-editor-body] .cm-content")).toBeVisible();
     await expect(page.locator("[data-workspace-screen]")).toHaveAttribute("data-lane-mode", "overlay");
     const lane = page.locator('[data-lane-divider="lane"]');
