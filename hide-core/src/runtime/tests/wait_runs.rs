@@ -459,6 +459,14 @@ fn a_restart_runs_every_wait_again_at_once_and_drops_what_it_forgot() {
     let after = take(&mut runtime, start + 1);
     assert_eq!(after.len(), 2, "both run again at once: {after:?}");
     assert!(node_view(&runtime, "w").wait_last_run.is_none());
+    // No name of the earlier core's runs comes back, so a stop of one never
+    // reaches a run of this core.
+    for job in &after {
+        assert!(
+            before.iter().all(|earlier| earlier.run != job.run),
+            "{job:?}"
+        );
+    }
 
     // No answer past the agent's 10s timeout and the grace: not run.
     let late = start + 1 + 10_000 + RUN_ANSWER_GRACE_MS;
@@ -474,6 +482,31 @@ fn a_restart_runs_every_wait_again_at_once_and_drops_what_it_forgot() {
         RunResult::NotRun
     );
     assert_eq!(outcome_of(&runtime, "wait-1"), None);
+    // Time alone frees nothing: the unanswered run may still wait in the
+    // node's queue, so it is stopped, and its wait's next run waits until the
+    // node answers that stop, asked again while it does not.
+    let lost = after
+        .iter()
+        .find(|job| matches!(job.owner, RunOwner::Agent(_)))
+        .unwrap();
+    let work = runtime.take_wait_runs(None, late);
+    assert_eq!(work.stop, [(lost.token, lost.run.clone())]);
+    let next = late + 2 * MINUTE_MS;
+    let work = runtime.take_wait_runs(None, next);
+    assert!(
+        work.start.iter().all(|job| job.owner != lost.owner),
+        "{work:?}"
+    );
+    assert_eq!(work.stop, [(lost.token, lost.run.clone())], "asked again");
+    runtime.ingest_wait_run_stop(lost.token, false);
+    assert!(
+        take(&mut runtime, next + 1).is_empty(),
+        "an unanswered stop frees nothing"
+    );
+    runtime.ingest_wait_run_stop(lost.token, true);
+    let again = take(&mut runtime, next + 2);
+    assert_eq!(again.len(), 1, "{again:?}");
+    assert_eq!(again[0].owner, lost.owner);
 }
 
 /// A cancelled wait starts no run: not its first one, taken before the wait
@@ -513,7 +546,7 @@ fn a_cancelled_run_wait_starts_no_run_and_stops_the_one_going() {
     };
     cancel(&mut runtime, "sender", id);
     let work = runtime.take_wait_runs(None, now());
-    assert_eq!(work.stop, [stopped.run.clone()]);
+    assert_eq!(work.stop, [(stopped.token, stopped.run.clone())]);
     assert!(
         work.start.is_empty(),
         "the stopped run still holds its slot"
@@ -532,7 +565,8 @@ fn a_cancelled_run_wait_starts_no_run_and_stops_the_one_going() {
 }
 
 /// A waiting node replanned to another command stops the run of the old
-/// one, which holds its slot until it ended, and runs the new one.
+/// one, and runs the new one only once the node said the old one is not
+/// going: the two never overlap.
 #[test]
 fn a_run_node_replanned_stops_its_old_command() {
     let fixture = conducting();
@@ -561,12 +595,18 @@ fn a_run_node_replanned_stops_its_old_command() {
         .iter()
         .position(|node| node.key == "ready")
         .unwrap();
-    mission.nodes[at].plan.wait_target = Some(crate::waits::WaitTarget::Run(
+    mission.blueprint.nodes[at].wait_target = Some(crate::waits::WaitTarget::Run(
         crate::waits::RunAsk::read("test -f b", None, None).unwrap(),
     ));
     runtime.save_missions();
     let work = runtime.take_wait_runs(None, now());
-    assert_eq!(work.stop, [old.run.clone()]);
+    assert_eq!(work.stop, [(old.token, old.run.clone())]);
+    assert!(
+        work.start.is_empty(),
+        "the old and the new command never overlap"
+    );
+    runtime.ingest_wait_run_stop(old.token, true);
+    let work = runtime.take_wait_runs(None, now());
     assert_eq!(
         work.start
             .iter()

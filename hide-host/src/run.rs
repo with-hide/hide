@@ -6,7 +6,7 @@
 //! without returning (`run_to_end_tied`). The answer is how it ended; what
 //! it wrote stays here, its kept output's last bytes in the diagnostic log.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -24,17 +24,26 @@ use crate::error::{ErrorCode, HostError, HostResult};
 const LOGGED_OUTPUT_BYTES: usize = 1024;
 
 /// The runs a node has going, each by the name its core gave it
-/// (`Call::RunLine`'s `run`), with the flag that ends it. Closed with the
-/// node: every run going is ended and no other starts.
+/// (`Call::RunLine`'s `run`), with the flag that ends it, and the names it
+/// was asked to stop before their run came: a run whose stop came first,
+/// still waiting in the run lane's queue or on the link, never starts.
+/// Closed with the node: every run going is ended and no other starts.
 #[derive(Debug, Default)]
 pub struct Runs {
     going: Mutex<Going>,
 }
 
+/// The names stopped before their run came that a node keeps, oldest let go
+/// of first (engineering rule 15), each for [`STOPPED_KEPT_FOR`]: longer than
+/// a run waits in the lane's queue behind four runs of the longest timeout.
+const STOPPED_KEPT: usize = 256;
+const STOPPED_KEPT_FOR: Duration = Duration::from_secs(5 * 60 * 60);
+
 #[derive(Debug, Default)]
 struct Going {
     closed: bool,
     stops: HashMap<String, Arc<AtomicBool>>,
+    stopped: VecDeque<(String, Instant)>,
 }
 
 impl Runs {
@@ -42,14 +51,21 @@ impl Runs {
         self.going.lock().unwrap_or_else(|error| error.into_inner())
     }
 
-    /// Ends run `run` (`Call::RunStop`); whether it was going.
+    /// Ends run `run` (`Call::RunStop`), or, when it has not come yet,
+    /// keeps its name so that it never starts; whether it was going.
     pub fn stop(&self, run: &str) -> bool {
-        let going = self.going();
-        let found = going.stops.get(run);
-        if let Some(stop) = found {
+        let mut going = self.going();
+        if let Some(stop) = going.stops.get(run) {
             stop.store(true, Ordering::Release);
+            return true;
         }
-        found.is_some()
+        if !going.stopped.iter().any(|(name, _)| name == run) {
+            if going.stopped.len() >= STOPPED_KEPT {
+                going.stopped.pop_front();
+            }
+            going.stopped.push_back((run.to_owned(), Instant::now()));
+        }
+        false
     }
 
     /// Ends every run going and refuses any other, as the node closes.
@@ -69,6 +85,16 @@ impl Runs {
             return Err(HostError::new(
                 ErrorCode::Cancelled,
                 "The node closed before the run started",
+            ));
+        }
+        going
+            .stopped
+            .retain(|(_, at)| at.elapsed() < STOPPED_KEPT_FOR);
+        if let Some(at) = going.stopped.iter().position(|(name, _)| name == run) {
+            going.stopped.remove(at);
+            return Err(HostError::new(
+                ErrorCode::Cancelled,
+                "The run was stopped before it started",
             ));
         }
         if going.stops.contains_key(run) {
@@ -304,8 +330,8 @@ mod tests {
     }
 
     /// A run its wait let go of (`Call::RunStop`) ends at once with its
-    /// tree and answers cancelled; its name is free again after, and a
-    /// closed node starts no run.
+    /// tree and answers cancelled; a run whose stop came first never starts;
+    /// a name runs once at a time; and a closed node starts no run.
     #[test]
     fn a_stopped_run_ends_with_its_tree_at_once() {
         let folder = folder();
@@ -322,7 +348,11 @@ mod tests {
         let child = child_of(&pid_file);
         let twice = run("exit 0", folder.path(), 10_000, "test", "wait-1#3", &runs).unwrap_err();
         assert_eq!(twice.code, ErrorCode::InvalidRequest, "one run per name");
+        // A stop that comes before its run, still queued or on the link:
+        // the run never starts.
         assert!(!runs.stop("wait-1#9"), "no run of that name");
+        let late = run("exit 0", folder.path(), 10_000, "test", "wait-1#9", &runs).unwrap_err();
+        assert_eq!(late.code, ErrorCode::Cancelled, "stopped before it started");
         let started = Instant::now();
         assert!(runs.stop("wait-1#3"));
         let stopped = going.join().unwrap().unwrap_err();

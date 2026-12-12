@@ -12,12 +12,18 @@
 //! [`hide_node_link::run::RUN_LANE`] per machine (a due run past it waits
 //! for a slot, the one due longest first), at most `MACHINE_WAIT_LIMIT` run
 //! waits in all. A run its wait lets go of (cancelled, ended, replanned,
-//! dropped) is asked to stop on its node (`Call::RunStop`) and keeps its
-//! machine's slot until its answer says it ended, or its timeout and
-//! [`RUN_ANSWER_GRACE_MS`] passed; a due run is checked against its wait
-//! before it starts. The states are memory only: a restart starts every
-//! wait's first run at once and forgets its last result, and an answer for
-//! a run whose wait ended, or that a restart forgot, is dropped.
+//! dropped), and a run with no answer past its timeout and
+//! [`RUN_ANSWER_GRACE_MS`], is asked to stop on its node (`Call::RunStop`,
+//! asked again every [`STOP_RETRY_MS`] until the node answers) and keeps its
+//! machine's slot, and its wait's next run, until its answer says it ended
+//! or the node said it is not going and will not start: time alone never
+//! frees a slot, since a run can still wait in the node's queue. A due run
+//! is checked against its wait before it starts. Each run's name on its
+//! node carries the moment this core first started one, so no name of an
+//! earlier core's run comes back. The states are memory only: a restart
+//! starts every wait's first run at once and forgets its last result, and
+//! an answer for a run whose wait ended, or that a restart forgot, is
+//! dropped.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,6 +37,10 @@ use crate::waits::{RunAsk, RunResult, RunSeen, WaitOutcome, WaitTarget};
 /// seconds, so a run with no answer by then lost it (a device link that
 /// closed, a coordinator that ended), and its wait goes on.
 pub(crate) const RUN_ANSWER_GRACE_MS: u64 = 60_000;
+
+/// How long a run being stopped waits before its stop is asked again, when
+/// the node did not answer the last ask (a link down, a node busy).
+pub(crate) const STOP_RETRY_MS: u64 = 30_000;
 
 /// What waits on a run: an agent's wait by id, or a waiting node.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -64,11 +74,12 @@ pub(crate) struct RunJob {
 }
 
 /// What a coordinator does for its machine now: the runs it starts, and the
-/// runs (by name) whose waits let go of them, which it asks the node to stop.
+/// runs (by token and name) to stop, which it asks the node to stop and
+/// whose answers it hands back (`Runtime::ingest_wait_run_stop`).
 #[derive(Debug, Default, Eq, PartialEq)]
 pub(crate) struct RunWork {
     pub(crate) start: Vec<RunJob>,
-    pub(crate) stop: Vec<String>,
+    pub(crate) stop: Vec<(u64, String)>,
 }
 
 /// A run in flight: its token, when it started and its name on the node.
@@ -79,15 +90,16 @@ struct InFlight {
     run: String,
 }
 
-/// A run whose wait let go of it while it ran: it holds its machine's slot
-/// until its answer comes (the node ended it) or `by` passes.
+/// A run to stop: its wait let go of it, or it went unanswered. It holds its
+/// machine's slot, and its owner's next run, until its answer comes or the
+/// node answers its stop.
 #[derive(Clone, Debug)]
 struct Stopping {
+    owner: RunOwner,
     machine: String,
     run: String,
-    by: u64,
-    /// Whether its coordinator asked the node to stop it.
-    asked: bool,
+    /// When its coordinator last asked the node to stop it.
+    asked_at: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -107,9 +119,11 @@ struct RunState {
 #[derive(Debug, Default)]
 pub(crate) struct WaitRuns {
     states: BTreeMap<RunOwner, RunState>,
-    /// The runs let go of while they ran, by token.
+    /// The runs to stop, by token.
     stopping: BTreeMap<u64, Stopping>,
     next_token: u64,
+    /// When this core first started a run, in every run's name.
+    epoch: u64,
     /// Counts each change of a waiting node's last result, which the
     /// missions' views are made from.
     pub(super) nodes_revision: u64,
@@ -141,9 +155,13 @@ impl WaitRuns {
         let Some(state) = self.states.remove(owner) else {
             return;
         };
-        let Some(flight) = state.in_flight else {
-            return;
-        };
+        if let Some(flight) = state.in_flight {
+            self.stop(owner, state.machine, flight);
+        }
+    }
+
+    /// Puts run `flight` of `owner` on `machine` among the runs to stop.
+    fn stop(&mut self, owner: &RunOwner, machine: String, flight: InFlight) {
         crate::diagnostic!(json!({
             "component": "waits", "kind": "wait.run_let_go",
             "subject": owner.subject(), "run": flight.run,
@@ -151,15 +169,19 @@ impl WaitRuns {
         self.stopping.insert(
             flight.token,
             Stopping {
-                machine: state.machine,
+                owner: owner.clone(),
+                machine,
                 run: flight.run,
-                by: flight
-                    .started
-                    .saturating_add(u64::from(state.ask.timeout_secs) * 1000)
-                    .saturating_add(RUN_ANSWER_GRACE_MS),
-                asked: false,
+                asked_at: None,
             },
         );
+    }
+
+    /// Whether a run of `owner` is still to stop: its next waits for it.
+    fn stopping_of(&self, owner: &RunOwner) -> bool {
+        self.stopping
+            .values()
+            .any(|stopping| stopping.owner == *owner)
     }
 }
 
@@ -191,9 +213,10 @@ impl Runtime {
 
     /// Keeps one state per open run wait (under the lock, on the wait clock
     /// and on every save of the book): a new wait's first run is due at
-    /// once, a wait that ended lets go of its state (its run's answer is
-    /// then dropped), and a run with no answer past its timeout and
-    /// [`RUN_ANSWER_GRACE_MS`] is taken as not run. A waiting node on a run
+    /// once, a wait that ended lets go of its state (its run going is
+    /// stopped and its answer dropped), and a run with no answer past its
+    /// timeout and [`RUN_ANSWER_GRACE_MS`] shows as not run and is stopped,
+    /// its wait's next run waiting for that. A waiting node on a run
     /// starts waiting once its own dependencies are met, since a run now
     /// says nothing of the moment the nodes after it start. Changes the book
     /// in place and saves nothing; whether the book moved.
@@ -302,34 +325,48 @@ impl Runtime {
         if node_moved {
             runs.nodes_revision = runs.nodes_revision.wrapping_add(1);
         }
-        runs.stopping.retain(|token, stopping| {
-            let held = stopping.by > now;
-            if !held {
-                crate::diagnostic!(json!({
-                    "component": "waits", "kind": "wait.run_stop_unanswered",
-                    "run": stopping.run, "token": token,
-                }));
-            }
-            held
-        });
-        let lost: Vec<(RunOwner, u64)> = runs
+        // A run with no answer past its timeout and the grace shows as not
+        // run, and is stopped: its wait's next run waits until the node
+        // says it is not going, since it may still wait in the node's queue.
+        let lost: Vec<RunOwner> = runs
             .states
             .iter()
-            .filter_map(|(owner, state)| {
-                let flight = state.in_flight.as_ref()?;
-                let by = flight
-                    .started
-                    .saturating_add(u64::from(state.ask.timeout_secs) * 1000)
-                    .saturating_add(RUN_ANSWER_GRACE_MS);
-                (by <= now).then(|| (owner.clone(), flight.token))
+            .filter(|(_, state)| {
+                state.in_flight.as_ref().is_some_and(|flight| {
+                    flight
+                        .started
+                        .saturating_add(u64::from(state.ask.timeout_secs) * 1000)
+                        .saturating_add(RUN_ANSWER_GRACE_MS)
+                        <= now
+                })
             })
+            .map(|(owner, _)| owner.clone())
             .collect();
-        for (owner, token) in lost {
+        for owner in lost {
             crate::diagnostic!(json!({
                 "component": "waits", "kind": "wait.run_unanswered",
                 "subject": owner.subject(),
             }));
-            book_moved |= self.ingest_wait_run(&owner, token, RunResult::NotRun, now);
+            let runs = &mut self.missions.wait_runs;
+            let Some(state) = runs.states.get_mut(&owner) else {
+                continue;
+            };
+            let Some(flight) = state.in_flight.take() else {
+                continue;
+            };
+            state.last = Some(RunSeen {
+                at_unix_ms: now,
+                result: RunResult::NotRun,
+            });
+            state.next_at = now.saturating_add(u64::from(state.ask.every_secs) * 1000);
+            let machine = state.machine.clone();
+            runs.stop(&owner, machine, flight);
+            match owner {
+                RunOwner::Agent(_) => self.wait_rows_moved(),
+                RunOwner::Node { .. } => {
+                    runs.nodes_revision = runs.nodes_revision.wrapping_add(1);
+                }
+            }
         }
         book_moved
     }
@@ -355,6 +392,7 @@ impl Runtime {
                 state.machine == machine
                     && state.in_flight.is_none()
                     && state.next_at <= now
+                    && !runs.stopping_of(owner)
                     && self.run_wait_open(owner, &state.ask)
             })
             .map(|(owner, state)| (state.next_at, owner.clone()))
@@ -375,11 +413,18 @@ impl Runtime {
             runs.let_go(owner);
         }
         let mut work = RunWork::default();
-        for stopping in runs.stopping.values_mut() {
-            if stopping.machine == machine && !stopping.asked {
-                stopping.asked = true;
-                work.stop.push(stopping.run.clone());
+        for (token, stopping) in &mut runs.stopping {
+            if stopping.machine == machine
+                && stopping
+                    .asked_at
+                    .is_none_or(|at| now.saturating_sub(at) >= STOP_RETRY_MS)
+            {
+                stopping.asked_at = Some(now);
+                work.stop.push((*token, stopping.run.clone()));
             }
+        }
+        if runs.epoch == 0 {
+            runs.epoch = now;
         }
         let free = hide_node_link::run::RUN_LANE.saturating_sub(runs.in_flight_on(&machine));
         let mut due = due;
@@ -391,7 +436,7 @@ impl Runtime {
                 continue;
             };
             let subject = owner.subject();
-            let run = format!("{subject}#{token}");
+            let run = format!("{subject}#{}.{token}", runs.epoch);
             state.in_flight = Some(InFlight {
                 token,
                 started: now,
@@ -528,6 +573,27 @@ impl Runtime {
                 }
                 true
             }
+        }
+    }
+
+    /// Takes the node's answer to the stop of run `token`: answered, the run
+    /// is not going and will not start there, so its slot and its wait's
+    /// next run are free; unanswered, the stop is asked again after
+    /// [`STOP_RETRY_MS`].
+    pub(crate) fn ingest_wait_run_stop(&mut self, token: u64, answered: bool) {
+        let runs = &mut self.missions.wait_runs;
+        if !answered {
+            crate::diagnostic!(json!({
+                "component": "waits", "kind": "wait.run_stop_unanswered",
+                "token": token,
+            }));
+            return;
+        }
+        if let Some(stopping) = runs.stopping.remove(&token) {
+            crate::diagnostic!(json!({
+                "component": "waits", "kind": "wait.run_stopped",
+                "subject": stopping.owner.subject(), "run": stopping.run,
+            }));
         }
     }
 

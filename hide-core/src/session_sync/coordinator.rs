@@ -1803,17 +1803,10 @@ fn publish_ports(
     true
 }
 
-/// Hands each finished run's answer in to be judged under the lock; false
-/// when the runtime is gone.
-fn publish_wait_runs(
-    context: &SessionSyncContext,
-    finished: Vec<(
-        crate::runtime::wait_runs::RunOwner,
-        u64,
-        crate::waits::RunResult,
-    )>,
-) -> bool {
-    if finished.is_empty() {
+/// Hands each finished run's answer, and each stop's, in to be judged under
+/// the lock; false when the runtime is gone.
+fn publish_wait_runs(context: &SessionSyncContext, ended: crate::wait_runner::Ended) -> bool {
+    if ended.is_empty() {
         return true;
     }
     let Some(runtime) = context.runtime.upgrade() else {
@@ -1822,9 +1815,12 @@ fn publish_wait_runs(
     let Ok(mut guard) = runtime.lock() else {
         return false;
     };
+    for (token, answered) in ended.stops {
+        guard.ingest_wait_run_stop(token, answered);
+    }
     let now = crate::runtime::unix_milliseconds();
     let mut moved = false;
-    for (owner, token, result) in finished {
+    for (owner, token, result) in ended.runs {
         moved |= guard.ingest_wait_run(&owner, token, result, now);
     }
     drop(guard);

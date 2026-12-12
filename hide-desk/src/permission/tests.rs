@@ -521,7 +521,7 @@ fn a_plan_with_a_run_wait_is_asked_and_one_it_cannot_read_too() {
             .status()
             .unwrap();
         assert!(made.success());
-        let (answer, answered_in) = std::sync::mpsc::channel();
+        let (answered_in, answer) = std::sync::mpsc::channel();
         let line = command("hide mission plan --file plan.fifo", Some(&wire));
         std::thread::spawn(move || {
             let _ = answered_in.send(ask(&line, &place()));

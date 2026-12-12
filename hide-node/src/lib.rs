@@ -389,6 +389,65 @@ mod tests {
         assert!(node.call(Call::Hello, Duration::from_secs(5)).is_ok());
     }
 
+    /// Runs of a wait's command line go on a lane of their own of
+    /// `RUN_LANE` (4): a fifth is refused as busy, nothing started, while the
+    /// general cap is untouched; a run's place is held until its process
+    /// ended; and the node's close ends every run going.
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a bounded poll for the runs' places"
+    )]
+    fn runs_take_a_lane_of_four_held_until_they_ended_and_end_with_the_node() {
+        let folder = tempfile::tempdir().unwrap();
+        let node = Local::new(None);
+        let line = if cfg!(windows) {
+            "Start-Sleep 60"
+        } else {
+            "sleep 60"
+        };
+        let call = |name: &str| Call::RunLine {
+            line: line.to_owned(),
+            folder: folder.path().to_string_lossy().into_owned(),
+            timeout_ms: 120_000,
+            subject: "test".to_owned(),
+            run: name.to_owned(),
+        };
+        let lane = hide_node_link::run::RUN_LANE;
+        let going: Vec<_> = (0..lane)
+            .map(|index| {
+                let (node, call) = (node.clone(), call(&format!("run#{index}")));
+                std::thread::spawn(move || node.call(call, Duration::from_secs(150)))
+            })
+            .collect();
+        let until = Instant::now() + Duration::from_secs(20);
+        while node.runs_in_flight.load(Ordering::Acquire) < lane {
+            assert!(Instant::now() < until, "the runs never took their places");
+            std::thread::sleep(Duration::from_millis(20)); // wait-ok: the four runs' places, at most 20 s
+        }
+        assert!(matches!(
+            node.call(call("run#4"), Duration::from_secs(5)),
+            Err(LinkError::Busy)
+        ));
+        assert_eq!(
+            node.in_flight.load(Ordering::Acquire),
+            0,
+            "the general lane is untouched"
+        );
+        node.close("the test ended");
+        for run in going {
+            assert!(
+                run.join().unwrap().is_err(),
+                "a run going ends with the node"
+            );
+        }
+        let until = Instant::now() + Duration::from_secs(20);
+        while node.runs_in_flight.load(Ordering::Acquire) > 0 {
+            assert!(Instant::now() < until, "a run's place outlived its process");
+            std::thread::sleep(Duration::from_millis(20)); // wait-ok: the runs' processes ended, at most 20 s
+        }
+    }
+
     /// A daemon started with a private home must never answer from the
     /// operator's: the node reports and uses the home it was given.
     #[test]
