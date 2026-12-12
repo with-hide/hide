@@ -18,7 +18,7 @@
       "installer": "grok"
     },
     "pi": {
-      "version": "1.0.4",
+      "version": "1.9.1",
       "installer": "npm",
       "package": "@earendil-works/pi-coding-agent"
     },

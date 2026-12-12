@@ -38,7 +38,7 @@ from .journey import STEPS, Journey, token
 from .own_runtime import OwnRuntime
 from .routes import allow_hook_records, allow_hook_route, operator_routing
 from .local import (ROUTES, TRUST, agy_home, allow_one_shot_references, claude_config, claude_session_folders,
-                    disable_hide_ai, operator_trust, route, update_check, wrapper)
+                    disable_hide_ai, operator_trust, pi_started, route, update_check, wrapper)
 from .account import WriteBack, dedicated as journey_account, write_back
 from .report import save, table_lines
 
@@ -313,6 +313,8 @@ def prepare_local(runtime, report, table, rows, measured, operator, root, fake, 
             claude_config(runtime.home, root)
         elif kind == "agy":
             agy_home(runtime.home, operator)
+        elif kind == "pi":
+            pi_started(runtime.home / entry["config"])
         private = runtime.home / entry["config"] if entry["config"] else None
         if private is not None and entry["copies"] and not fake:
             # Made before the CLI's first run: any run, `--version` included,
