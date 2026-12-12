@@ -3,6 +3,7 @@
 // used last rather than opening another (S7 B3). A file is matched by its machine, its checkout and its path, never by
 // a tab's View id, which is a desk's own and repeats on another desk (`d2` on two desks).
 
+import { filePageOf } from "./address";
 import { layoutDisplays } from "./threadList";
 import type { ViewDisplaySnapshot, ViewLayoutSnapshot } from "./snapshot";
 
@@ -13,7 +14,8 @@ export type OpenedDesk = { device_id: string; path: string; layout?: ViewLayoutS
 export type TreePlace = { device: string; root: string };
 
 /**
- * The paths of `place`'s files the desk shows as file tabs. A diff, a page or a card is no file tab; a file of another
+ * The paths of `place`'s files the desk shows as tabs: a file tab, and an HTML file the View shows as its page (the
+ * normal open of an HTML file, `view_layout::file_of_page`). A diff, a web page or a card is no file; a file of another
  * machine or checkout is left out, so the same path under another checkout, or on another machine, is never read as
  * open here.
  */
@@ -21,10 +23,11 @@ export function openedFiles(desk: OpenedDesk | null, place: TreePlace | null): R
   const opened = new Set<string>();
   if (!desk?.layout || !place) return opened;
   for (const display of layoutDisplays<ViewDisplaySnapshot>(desk.layout.root)) {
-    if (display.kind !== "file" || display.path === "") continue;
+    const path = display.kind === "file" ? display.path : display.kind === "browser" && display.url ? filePageOf(display.url) : null;
+    if (!path) continue;
     const device = display.origin?.device_id ?? desk.device_id;
     const root = display.origin?.path ?? desk.path;
-    if (device === place.device && root === place.root) opened.add(display.path);
+    if (device === place.device && root === place.root) opened.add(path);
   }
   return opened;
 }

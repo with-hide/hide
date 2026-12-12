@@ -29,6 +29,16 @@ describe("openedFiles", () => {
     expect([...openedFiles(desk, { device: "mac", root: "/repo" })]).toEqual(["/repo/b.md"]);
   });
 
+  it("marks an HTML file the View shows as its page as open, but no web page and no page of another checkout", () => {
+    const page = (id: string, url: string, more: Partial<ViewDisplaySnapshot> = {}) => tab(id, "", { kind: "browser", url, label: url, ...more });
+    const desk = { device_id: "mac", path: "/repo", layout: layout([page("d1", "file:///repo/site/index.html"), page("d2", "https://example.com/a.html"), tab("d3", "/repo/notes.html")]) };
+    expect([...openedFiles(desk, { device: "mac", root: "/repo" })]).toEqual(["/repo/site/index.html", "/repo/notes.html"]);
+    expect(openedFiles(desk, { device: "studio", root: "/repo" }).size).toBe(0);
+    const bot = { device_id: "mac", path: "/desk", layout: layout([page("d1", "file:///repo/index.html", { origin: { device_id: "studio", path: "/repo" } })]) };
+    expect([...openedFiles(bot, { device: "studio", root: "/repo" })]).toEqual(["/repo/index.html"]);
+    expect(openedFiles(bot, { device: "mac", root: "/repo" }).size).toBe(0);
+  });
+
   it("has nothing open with no desk, no layout or no tree", () => {
     expect(openedFiles(null, { device: "mac", root: "/repo" }).size).toBe(0);
     expect(openedFiles({ device_id: "mac", path: "/repo" }, { device: "mac", root: "/repo" }).size).toBe(0);
