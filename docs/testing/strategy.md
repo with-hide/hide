@@ -95,6 +95,8 @@ Keep one representative journey per user-visible flow; when a long spec carries 
 - Prefer subject IDs, request identity and generation or revision numbers over wall-clock comparisons and the last diagnostic string.
 - A value the page computes from its own clock (a countdown, an age, a duration) is read with that clock held: `page.clock.setFixedTime` in a web e2e, `vi.useFakeTimers({ toFake: ["Date"] })` with `vi.setSystemTime` in a unit test.
   The test and the page each read a real clock, and a minute or an hour turning between the two reads draws a different answer: `weekly-usage.spec.ts` drew `5d 3h` for `5d 4h` (with-hide/hide-private#315), `MissionMap.test.tsx` drew `held 26m` for `held 25m` (#354), and the phone's `sleep.test.tsx`, which loads the whole app between taking its time and drawing it, drew `Thinking·5s` for `Thinking·4s` on a Windows runner.
+- A record the core judges by its age is seeded relative to the real clock, never at a fixed date: the daemon reads its own clock, which a desktop or web e2e cannot hold.
+  `memory-reconcile-fixture.ts` seeded its Memory cards on 2026-10-13, and on 2026-12-12, 60 days later, the daemon archived the lesson and preference cards the Memory tab test reads (main's push run 48911490433).
 - A test's time limit does not pay for loading the runtime it runs on.
   Every web unit test file runs in a new Node process, and on a Windows runner the first ones read the Node binary from the slow system disk a few kilobytes at a time while their first test's limit ran.
   `web/e2e/unit-node-binary.ts` reads the binary once, in vitest's own process before any worker starts, which moves that cold read out of the tests.

@@ -38,7 +38,7 @@ console.error("unsupported fixture gh command: " + args.join(" ")); process.exit
       const pull = pulls.find((pull) => pull.number === number);
       if (!pull) throw new Error(`no fixture PR ${number}`);
       pull.state = state;
-      if (state === "MERGED") pull.mergedAt = "2026-10-13T00:10:00Z";
+      if (state === "MERGED") pull.mergedAt = new Date().toISOString();
       write();
     },
   };
