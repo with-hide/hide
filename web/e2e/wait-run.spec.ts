@@ -143,7 +143,9 @@ test("a worker's run wait sleeps it until its command exits 0, and a run waiting
     await expect(card.locator("[data-wait-last-run]")).toContainText("exit 1", { timeout: 20_000 }); // wait-ok: the card's last run once the snapshot carries it
     await expect(card).not.toContainText(nodeCommand);
     await card.screenshot({ path: test.info().outputPath("wait-run-node-waiting.png") });
-    await card.click();
+    // The card is a button pressed by the keyboard: its last run's line redraws it every ten seconds here and the fitted map
+    // moves it, so a mouse press and release can land a frame apart and make no click; Enter on the focused card is one event.
+    await card.press("Enter");
     const panel = page.locator('[data-mission-panel="ready"]');
     await expect(panel.locator("[data-panel-run-command]")).toHaveText(nodeCommand, { timeout: 20_000 }); // wait-ok: the node's panel drawn after the card's press
     await panel.screenshot({ path: test.info().outputPath("wait-run-node-panel.png") });
