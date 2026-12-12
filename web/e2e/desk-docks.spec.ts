@@ -178,6 +178,8 @@ test("a tool floats over the panes; a file opened while it floats floats with it
 
 test("a press outside the floating desk and tool lands on what was pressed before the desk takes its place (D-50) @platform", async ({ page }) => {
   test.setTimeout(120_000);
+  // Wide enough that the left pane's zoom button stays outside the floating desk and tool (400 + 520).
+  await page.setViewportSize({ width: 2400, height: 900 });
   const stack = await startStack(page, "desk-docks-press");
   try {
     const [left] = stack.fixture.panes;

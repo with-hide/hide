@@ -17,7 +17,7 @@ import { toPage } from "../../desktop/src/main/wirePath";
 import { startFixture, type AgentFixture } from "./engine-fixture";
 import { openProject, withControl } from "./daemon-actions";
 import { startHided, type Daemon } from "./hided-fixture";
-import { bindChordlessCommand, countSent, enterWorkspace, screenshot, showDocuments, showExplorer, showProjectRow, showTool } from "./wire";
+import { bindChordlessCommand, countSent, enterWorkspace, hideExplorer, screenshot, showDocuments, showExplorer, showProjectRow, showTool } from "./wire";
 import { chord } from "./chords";
 import { composeKorean } from "./ime";
 import { onDisk, quietFor, unchangedForFrames } from "./wait";
@@ -78,9 +78,13 @@ async function open(page: Page, daemon: Daemon): Promise<void> {
   await page.goto(`${daemon.origin}/#token=${daemon.token}`);
 }
 
-/** Drags the lane's edge divider to `x`, where a minimum stops it, and waits for the release to land (PRD lane-two-columns B17). */
+/**
+ * Drags the lane's edge divider to `x`, where a minimum stops it, and waits for the release to land (PRD
+ * lane-two-columns B17); the tree stands the desk beside the agents, which keep their minimum, and a tool floats it
+ * over them (D-50; mission-152).
+ */
 async function dragLaneTo(page: Page, x: (body: Box) => number): Promise<void> {
-  await expect(page.locator("[data-workspace-screen]")).toHaveAttribute("data-lane-mode", "overlay");
+  await expect(page.locator("[data-workspace-screen]")).toHaveAttribute("data-lane-mode", /^(docked|overlay)$/);
   const divider = page.locator('[data-lane-divider="lane"]');
   const box = await boxOf(divider);
   const body = await boxOf(page.locator("[data-lane-row]"));
@@ -252,7 +256,9 @@ test("a click previews in the last used area, a pin keeps a view, and a shown fi
     await row("d.txt").dblclick();
     await expect.poll(() => shape(page)).toBe("@(b.txt c.txt >d.txt)");
 
-    // A second area: the split view goes right and that area is now the one in use.
+    // A second area: the split view goes right and that area is now the one in use; the desk is widened first, so two
+    // areas stand beside the tree in its list column (mission-152).
+    await widenLane(page);
     await tabMenu(page, page, "c.txt", "split_right");
     await expect.poll(() => shape(page)).toBe("(b.txt >d.txt) | @(>c.txt)");
 
@@ -318,6 +324,7 @@ test("Open to the side shows one document twice: edits and Korean input reach bo
     const row = (name: string) => explorerRow(page, stack, name);
     await row("shared.txt").click();
     await expect.poll(() => shape(page)).toBe("@(>shared.txt*)");
+    await widenLane(page); // two areas beside the tree in its list column (mission-152)
 
     // Open to the side makes a second, pinned view in a new area on the right (B4).
     await row("shared.txt").click({ button: "right" });
@@ -687,6 +694,8 @@ test("a drag or a tab menu begun on one Workspace ends when another client moves
     // Each Workspace numbers its own views, so both hold a1 with d2 and d3.
     await keepOpenInTurn(page, ["a.txt", "c.txt"], (name) => explorerRow(page, stack, name));
     await expect.poll(() => shape(page)).toBe("@(a.txt >c.txt)");
+    // The drag below is about the View areas, so the tree leaves them the desk's width.
+    await hideExplorer(page);
     await choose(page, "beta");
     // A Workspace chosen for the first time starts with its lane closed.
     await expect(page.locator("[data-workspace-screen]")).toHaveAttribute("data-lane-mode", "closed");
@@ -1064,9 +1073,10 @@ test("a window too narrow to halve two side by side areas again refuses the spli
   try {
     // Room is a reason too (B9, D-06).
     await pinNineAndSplit(page, stack);
-    // Too narrow for both columns, the lane stacks
-    // them and the documents come to the front at what the agents spare
-    // (PRD lane-two-columns B19): room for two areas, not for four.
+    // The tree goes, and in a narrow window the documents take what the
+    // agents spare (PRD lane-two-columns B19; D-50): room for two areas, not
+    // for four.
+    await hideExplorer(page);
     await page.setViewportSize({ width: 1400, height: 1080 });
     await showDocuments(page);
     await expect.poll(async () => (await boxOf(area(page, 0))).width).toBeLessThan(450);

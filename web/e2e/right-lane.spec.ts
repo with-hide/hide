@@ -265,13 +265,14 @@ test("the file tree stands in the viewing column's list column, the head's folde
     const frame = () => page.locator("[data-lane-frame]").boundingBox().then((box) => Math.round(box!.width));
     const width = await frame();
     await expect(railTool(page, "explorer")).toHaveAttribute("aria-pressed", "false");
-    // The session's list stands at the desk's left under its head, whose folder is the tree's (`파일 · <project>`).
+    // A shell's pane made no list, so the rail's folder is the way in; the tree's head then carries the list icon, the
+    // same state (`파일 · <project>` while it lists).
     const headFolder = page.locator("[data-pane-list-files]");
-    await expect(headFolder).toHaveAttribute("data-list-files", "list");
+    await expect(headFolder).toHaveCount(0);
 
-    // The head's folder turns the same column into the tree, and the rail's folder is pressed with it; the viewing
-    // column keeps its width, and no Explorer column stands at the right (B4).
-    await headFolder.click();
+    // The rail's folder turns the viewing column's list column into the tree, and the head's button is pressed with it;
+    // the viewing column keeps its width, and no Explorer column stands at the right (B4).
+    await railTool(page, "explorer").click();
     await expect(page.locator('[data-lane="tree"] [data-explorer]')).toBeVisible();
     await expect(page.locator('[data-pane-list-head="tree"]')).toHaveText("fixture");
     await expect(headFolder).toHaveAttribute("data-list-files", "tree");

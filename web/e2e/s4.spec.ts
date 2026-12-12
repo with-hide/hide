@@ -44,11 +44,11 @@ test("History opens a scoped patch, then updates after editing the original file
     const sent = countSent(page, lastSent);
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await (await showProjectRow(page, projectOpener(page.locator("[data-project]", { hasText: "history-repo" })))).click({ position: { x: 12, y: 8 } });
-    // The tool column holds one tool; Changes swaps the Explorer out (PRD
-    // lane-two-columns B14).
+    // Changes stands in the tool column beside the file tree, which stays in
+    // the viewing column's list column (PRD lane-two-columns B14; mission-152).
     await showExplorer(page);
     await showTool(page, "changes");
-    await expect(page.locator("[data-explorer]")).toHaveCount(0);
+    await expect(page.locator('[data-lane="tree"] [data-explorer]')).toBeVisible();
     await expect(page.locator('[data-history-group-section="working"]')).toBeVisible();
     await expect(page.locator('[data-history-group-section="committed"]')).toBeVisible();
     const row = page.locator('[data-history-group="working"][data-history-path="한글 notes.txt"]');
