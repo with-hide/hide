@@ -169,7 +169,7 @@ export function WorkspaceScreen({ actions }: { actions: Actions }) {
   }, [closed]);
   // A lane opened or closed moves no element the page observes, so the
   // native pages in it are placed again in the same frame (PRD right-lane B21).
-  useLayoutEffect(() => noteShellLayer(), [frame.mode, drawnView, drawnTool]);
+  useLayoutEffect(() => noteShellLayer(), [frame.mode, drawnView, drawnTool, drawnExplorer]);
   // Agent Views under an expanded lane keeps its size and takes no keyboard,
   // so its keyboard target is retired before a chord can act on a pane out
   // of sight.
