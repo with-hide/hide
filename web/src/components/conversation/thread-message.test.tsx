@@ -53,10 +53,13 @@ it("draws the phone's message with the face beside the name on the head row, no 
   const head = shown.querySelector("[data-desk-message-head]")!;
   expect(head.parentElement).toBe(shown);
   expect(head.querySelector('[data-message-face="head"] [data-face]')).not.toBeNull();
-  // The desktop's face at its own size (no box shrinks it) and the name a step up, centred on the row.
-  expect(head.querySelector('[data-message-face="head"]')!.className).not.toMatch(/size-|scale-/);
+  // The desktop's face a step larger (operator 2026-12-11: every face drawn at --size-control takes --size-control-lg there,
+  // nothing scales it) and the name in the phone's own size, centred on the row.
+  const face = head.querySelector('[data-message-face="head"]')!.className;
+  expect(face).toContain("[--size-control:var(--size-control-lg)]");
+  expect(face).not.toMatch(/scale-/);
   expect(head.className).toContain("items-center");
-  expect(head.querySelector("b")!.className).toContain("text-title");
+  expect(head.querySelector("b")!.className).toContain("text-mobile-message-name");
   // The words stand at the message's own inset, beside nothing.
   expect(shown.querySelector("[data-words]")!.parentElement).toBe(shown);
 });

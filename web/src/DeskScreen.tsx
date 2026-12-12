@@ -384,7 +384,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   }, [roomQuote]);
 
   const empty = listed.every((row) => rowBot(row) !== botId) && !more;
-  const stick = useConversationFoot(scroller, `desk:threads:${botId}`, empty || desk === null);
+  const stick = useConversationFoot(scroller, `desk:threads:${botId}`, desk !== null);
   // A find over the room's posts (`DeskFindBar`): a hit on a post older than the listed ones reads back to it, and is
   // lit and brought to the middle once listed; the list stops following its foot.
   const roomFind = useShellStore((s) => s.sessionThreadFind);
@@ -1235,7 +1235,7 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
   // An approval card says only Hide answers it while an outside connection can read this bot's threads (PRD external-connections B13).
   const outside = useShellStore((s) => outsideReaches(s.access, rowBot(row)));
   const scroller = useRef<HTMLDivElement>(null);
-  const stick = useConversationFoot(scroller, `desk:thread:${thread}`, page === null);
+  const stick = useConversationFoot(scroller, `desk:thread:${thread}`, true);
   const threadJobs = useMemo(() => open.sessions.flatMap((one) => (one.card ? [one.card] : [])), [open.sessions]);
   useReadShownCards(scroller, threadJobs, actions.deskJobRead);
   // Opened from 내 차례 to answer it (operator 2026-12-03): the reply box takes the keyboard once it stands, a waiting

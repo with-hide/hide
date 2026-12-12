@@ -632,6 +632,32 @@ it("keeps the post in the room, the AI title in the head, and Hide AI's turn lin
   }
 });
 
+// Operator report 2026-12-11: a thread's state moves on its row without its revision, so the phone reads no new page; the
+// working line at the conversation's foot follows the row the frames carry, as the desktop's follows its live row.
+it("says the working line at a thread's foot as its row starts and ends a turn, with no page read again", async () => {
+  const { q, serve, click, calls, answer, unmount } = await connect();
+  try {
+    const resting = row(12, { state: "done", mark: "done", rev: 5, line: { kind: "text", text: "Signed." } });
+    await serve({ ...BOTS, rows: [resting], asks: [] });
+    await click('[data-phone-tab="agents"]');
+    await click('[data-phone-bot="deploy"] button');
+    await click('[data-desk-thread-open="12"]');
+    await answer({ ok: true, value: { ...page(), row: resting, items: [{ kind: "reply", id: 41, agent: "claude", text: "Signed.", at_ms: NOW - 20_000, state: "done", sessions: [], missions: [] }] } satisfies PhoneThreadPage });
+    const working = () => q('[data-desk-item="working"] [data-working-line]');
+    expect(working()).toBeNull();
+    const reads = calls().length;
+    await serve({ ...BOTS, rows: [{ ...resting, state: "thinking", mark: "going" }], asks: [] });
+    expect(working()?.getAttribute("data-working-line")).toBe("thinking");
+    await serve({ ...BOTS, rows: [{ ...resting, state: "thinking", mark: "going", working_line: "Comparing the signing keys" }], asks: [] });
+    expect(working()?.textContent).toBe("Comparing the signing keys");
+    await serve({ ...BOTS, rows: [resting], asks: [] });
+    expect(working()).toBeNull();
+    expect(calls()).toHaveLength(reads);
+  } finally {
+    await unmount();
+  }
+});
+
 it("draws a thread's question as one line of 내 차례 that opens the thread at its card, and answers it by a choice", async () => {
   const { q, serve, click, calls, answer, unmount } = await connect();
   try {

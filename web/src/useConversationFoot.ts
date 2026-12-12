@@ -8,14 +8,21 @@ import { CONVERSATION_NAVIGATE, keepScroll, keptScroll, placeAt, scrollPlace } f
 /** A conversation this close to its end follows what arrives. */
 const STICK_PX = 48;
 
-/** Keeps the end or a remembered item through layout changes; only the reader's scrolling releases it. */
-export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, scrollKey: string, drawn: unknown): RefObject<boolean> {
+/**
+ * Keeps the end or a remembered item through layout changes; only the reader's scrolling releases it. It lives while the
+ * conversation `scrollKey` names stands in `scroller` and `drawn` says that box is in the page (a screen that draws
+ * nothing until its data comes, or that another page covers, says so): lines read again, replaced or added while it
+ * stays are followed by their size and never taken for leaving it and coming back, which would hold the place the
+ * reader scrolled through and pull a flick's coast, which no touch or wheel event marks, back to it.
+ */
+export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, scrollKey: string, drawn: boolean): RefObject<boolean> {
   const stick = useRef(true);
   // A conversation replaced while its room stays open never comes back to its old place.
   const followed = useRef<string | null>(null);
   useLayoutEffect(() => {
+    if (!drawn) return;
     const box = scroller.current;
-    if (!box) return;
+    if (!box) throw new Error(`conversation ${scrollKey} is said to be drawn but has no scroll box`);
     if (followed.current !== null && followed.current !== scrollKey) keepScroll(followed.current, null);
     followed.current = scrollKey;
     let anchor = keptScroll(scrollKey);
@@ -24,8 +31,13 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
     let pressed = false;
     let pointer: { x: number; y: number } | null = null;
     let touchY: number | null = null;
+    // The end is moved to only while it is out of sight: a box at its end, or past it in iOS's elastic bounce, which
+    // reports a scrollTop beyond the end while the finger pulls and as it springs back, is left to the reader and the platform.
     const pin = () => {
-      if (stick.current) { anchor = null; box.scrollTop = box.scrollHeight; }
+      if (stick.current) {
+        anchor = null;
+        if (box.scrollHeight - box.scrollTop - box.clientHeight > 0) box.scrollTop = box.scrollHeight;
+      }
       else if (anchor) placeAt(box, anchor);
       last = box.scrollTop;
     };

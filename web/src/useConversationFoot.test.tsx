@@ -5,15 +5,17 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { forgetScrolls, keepScroll, scrollToItem } from "./conversationScroll";
 import { useConversationFoot } from "./useConversationFoot";
 
-// jsdom has no layout or ResizeObserver. Model the browser boundary, including clamping after a height change;
+// jsdom has no layout or ResizeObserver. Model the browser boundary, including clamping after a height change (a read
+// past the end comes back at the end, as layout clamps it) unless `elastic` models iOS's bounce past the end;
 // MutationObserver and the production hook are real. Expectations come from docs/ui-behavior/desk.md.
-let height: number, client: number, top: number;
+let height: number, client: number, top: number, elastic: boolean;
 let root: Root, host: HTMLDivElement, box: HTMLDivElement;
 let resize: (target: Element) => void;
 let held: { current: boolean };
-function Conversation({ queue = false }: { queue?: boolean }) {
+function Conversation({ queue = false, lines = ["one"], drawn = true }: { queue?: boolean; lines?: string[]; drawn?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
-  held = useConversationFoot(ref, "test:conversation", true);
+  held = useConversationFoot(ref, "test:conversation", drawn);
+  if (!drawn) return null;
   return <div ref={(node) => {
     ref.current = node;
     if (!node) return;
@@ -21,13 +23,13 @@ function Conversation({ queue = false }: { queue?: boolean }) {
     Object.defineProperties(node, {
       scrollHeight: { configurable: true, get: () => height },
       clientHeight: { configurable: true, get: () => client },
-      scrollTop: { configurable: true, get: () => top, set: (value: number) => { top = Math.max(0, Math.min(value, height - client)); } },
+      scrollTop: { configurable: true, get: () => (elastic ? top : (top = Math.max(0, Math.min(top, height - client)))), set: (value: number) => { top = Math.max(0, Math.min(value, height - client)); } },
     });
-  }} tabIndex={0}><ol data-testid="messages"><li data-scroll-anchor="one">답변</li></ol>{queue && <ol data-testid="queue"><li>다음 요청</li></ol>}</div>;
+  }} tabIndex={0}><ol data-testid="messages">{lines.map((line) => <li key={line} data-scroll-anchor={line}>답변</li>)}</ol>{queue && <ol data-testid="queue"><li>다음 요청</li></ol>}</div>;
 }
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  height = 1000; client = 200; top = 0;
+  height = 1000; client = 200; top = 0; elastic = false;
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   const observers = new Set<{ callback: () => void; targets: Set<Element> }>();
   vi.stubGlobal("ResizeObserver", class {
@@ -40,7 +42,7 @@ beforeEach(() => {
   resize = (target) => { for (const observer of observers) if (observer.targets.has(target)) observer.callback(); };
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); forgetScrolls(); });
-const draw = (queue = false) => act(async () => root.render(<Conversation queue={queue} />));
+const draw = (queue = false, lines?: string[]) => act(async () => root.render(<Conversation queue={queue} lines={lines} />));
 const scroll = () => box.dispatchEvent(new Event("scroll"));
 
 it("follows a newly inserted waiting list and its later growth without a resize of the original list", async () => {
@@ -49,6 +51,15 @@ it("follows a newly inserted waiting list and its later growth without a resize 
   height += 53; resize(box.lastElementChild!); expect(top).toBe(933);
   height += 52; resize(box.lastElementChild!); expect(top).toBe(985);
   height -= 185; await draw(false); expect(top).toBe(800);
+});
+
+// Desk's room draws nothing until its data comes, and a phone thread's box goes while its Views cover it.
+it("starts on a box drawn after the conversation, and on the box drawn again after it went", async () => {
+  await act(async () => root.render(<Conversation drawn={false} />));
+  await draw(); expect(top).toBe(800);
+  await act(async () => root.render(<Conversation drawn={false} />));
+  top = 0; await draw(); expect(top).toBe(800);
+  height += 100; resize(box.firstElementChild!); expect(top).toBe(900);
 });
 
 it("keeps following after an automatic shrink and restoration without operator input", async () => {
@@ -73,6 +84,37 @@ it.each(["wheel", "key", "drag", "touch"])("lets the operator leave with %s and 
   expect(top).toBe(500);
   box.scrollTop = height; scroll(); height += 100; resize(box.firstElementChild!);
   expect(top).toBe(1000);
+});
+
+// Operator report 2026-12-11: the phone read a thread's page again as its row moved, mid-flick, and the conversation took
+// that for leaving and coming back; the place it kept then pulled each step of the finger's coast, which no touch marks, back.
+it("follows a touch's coast through lines drawn again while the conversation stays open", async () => {
+  await draw();
+  box.getBoundingClientRect = () => ({ top: 0, bottom: 200 } as DOMRect);
+  box.dispatchEvent(new TouchEvent("touchstart", { touches: [{ clientY: 100 } as Touch], bubbles: true }));
+  box.dispatchEvent(new TouchEvent("touchmove", { touches: [{ clientY: 200 } as Touch], bubbles: true }));
+  box.scrollTop = 600; scroll();
+  box.dispatchEvent(new TouchEvent("touchend", { touches: [], bubbles: true }));
+  const place = () => { for (const item of box.querySelectorAll<HTMLElement>("li")) item.getBoundingClientRect = () => ({ top: 300 - top, bottom: 400 - top } as DOMRect); };
+  place();
+  await draw(false, ["one", "two"]); place();
+  for (const coast of [560, 520, 490]) { box.scrollTop = coast; scroll(); expect(top).toBe(coast); }
+  height += 100; resize(box.firstElementChild!); expect(top).toBe(490);
+});
+
+// iOS reports a scrollTop past the end while a finger pulls a box at its end and while it springs back (measured in the
+// simulator, operator report 2026-12-11); writing the end back on each of those scroll events cut the bounce short.
+it("leaves an elastic pull past the end to the platform while following the end", async () => {
+  await draw(); expect(top).toBe(800);
+  elastic = true;
+  box.dispatchEvent(new TouchEvent("touchstart", { touches: [{ clientY: 300 } as Touch], bubbles: true }));
+  for (const past of [817, 834, 851]) {
+    box.dispatchEvent(new TouchEvent("touchmove", { touches: [{ clientY: 300 - (past - 800) } as Touch], bubbles: true }));
+    top = past; scroll(); expect(top).toBe(past);
+  }
+  box.dispatchEvent(new TouchEvent("touchend", { touches: [], bubbles: true }));
+  for (const back of [830, 805, 800]) { top = back; scroll(); expect(top).toBe(back); }
+  height += 100; resize(box.firstElementChild!); expect(top).toBe(900);
 });
 
 it("holds a remembered item through automatic movement until the operator scrolls", async () => {

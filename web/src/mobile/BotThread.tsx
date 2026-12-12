@@ -39,7 +39,7 @@ import { useThreadTray } from "../components/desk/thread-tray";
 import { PageHead } from "./layout";
 import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone, PhoneChip } from "./parts";
-import { noticeText, type PhoneBot, type PhoneThreadMade } from "./protocol";
+import { noticeText, type PhoneBot, type PhoneThreadMade, type PhoneThreadRow } from "./protocol";
 import { answerSentFor, closeThread, openAutomation, openMission, openThread, usePhone } from "./store";
 import { answerView, NO_ANSWER_SOURCE, usePressedAnswer } from "../missionAnswer";
 import { answerLineSent } from "../threadMission";
@@ -75,8 +75,6 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
     if (connected && !looks && through !== null && row?.unread) seeThread(thread, through);
   }, [connected, looks, thread, through, row?.unread]);
   const scroller = useRef<HTMLDivElement>(null);
-  // The desktop's foot: the thread opens at its newest line, follows a reply while read there, and keeps the place left.
-  useConversationFoot(scroller, `phone:${room ?? ""}:thread:${thread}`, page?.page ?? null);
   const title = row?.title ?? page?.page?.row.title ?? "";
   const box = useBotBar({ thread, agent: row?.agent ?? null, selection: page?.page?.selection ?? null, choice: page?.page?.choice });
   const face = <BotFace bot={bot} size="line" />;
@@ -84,6 +82,9 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   // opened by its address outside the latest rows), else the room's older rows.
   const made = row?.made;
   const looksUp = usePhone((s) => s.threadLooks?.thread === thread);
+  // The desktop's foot: the thread opens at its newest line, follows a reply while read there, and keeps the place left; its
+  // box goes while the thread's 볼 것 covers it, and the foot starts again on the box drawn when it comes back.
+  useConversationFoot(scroller, `phone:${room ?? ""}:thread:${thread}`, !looksUp);
   // While its 볼 것 is up, a View its sessions opened, closed or looked at moves the row, and a connection that came back
   // may have missed it: the list is read again then, and only then, as `뷰 N` asked for the first read.
   const viewsKey = `${connected}|${(made?.outputs ?? []).map((output) => `${output.id}:${Number(output.seen)}`).join(" ")}`;
@@ -148,7 +149,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
         ) : (
           <div data-phone-bot-page="ok">
             {page.stale ? <ReadFailed text={t("mobile.bots.stale")} tag="stale" thread={thread} /> : null}
-            <ThreadChat bot={bot} thread={thread} page={page.page} items={items} desk={desk!} olderMore={page.olderMore ?? page.page.more} olderReading={page.olderReading} olderFailed={page.olderFailed} goTo={trayLines.goTo} onGoEnd={trayLines.onGoEnd} />
+            <ThreadChat bot={bot} thread={thread} row={row ?? page.page.row} page={page.page} items={items} desk={desk!} olderMore={page.olderMore ?? page.page.more} olderReading={page.olderReading} olderFailed={page.olderFailed} goTo={trayLines.goTo} onGoEnd={trayLines.onGoEnd} />
           </div>
         )}
       </div>
@@ -279,7 +280,7 @@ const PHONE_REPLY_CHIPS: ReplyChipSource = {
 const NO_WORDS_YET: DeskLiveAnswer = { text: "", lines: [], cut: 0, mentions: [], missions: [] };
 
 /** The thread's conversation, the desktop's `DeskChat` over the page the phone holds, its waiting replies under it. */
-function ThreadChat({ bot, thread, page, items, desk, olderMore, olderReading, olderFailed, goTo, onGoEnd }: { bot: PhoneBot; thread: number; page: NonNullable<NonNullable<ReturnType<typeof usePhone.getState>["botPage"]>["page"]>; items: ReturnType<typeof pageItems>; desk: ReturnType<typeof deskPageOf>; olderMore: boolean; olderReading: boolean; olderFailed: boolean; goTo: { item: number; press: number } | null; onGoEnd: () => void }) {
+function ThreadChat({ bot, thread, row, page, items, desk, olderMore, olderReading, olderFailed, goTo, onGoEnd }: { bot: PhoneBot; thread: number; row: PhoneThreadRow; page: NonNullable<NonNullable<ReturnType<typeof usePhone.getState>["botPage"]>["page"]>; items: ReturnType<typeof pageItems>; desk: ReturnType<typeof deskPageOf>; olderMore: boolean; olderReading: boolean; olderFailed: boolean; goTo: { item: number; press: number } | null; onGoEnd: () => void }) {
   const { t } = useInterfaceTranslation();
   const connected = usePhone((s) => s.connected);
   const rows = usePhone((s) => s.bots?.rows);
@@ -296,10 +297,12 @@ function ThreadChat({ bot, thread, page, items, desk, olderMore, olderReading, o
   usePressedAnswer(pressedSource, pressedAnswer, answerView(pressedSource, pressedMission?.device_label ?? null, pressedAnswer), settleMissionAnswer);
   const automations = usePhone((s) => s.automations);
   const writer = useMemo(() => ({ face: { default: bot.default, name: bot.name, look: bot.look, photo: null }, name: bot.name, agent: page.row.agent }), [bot, page.row.agent]);
-  // The desktop thread's working line at the foot, from the row the phone holds: `생각 중` while its agent works, Hide AI's
-  // line for the turn once it came (PRD bot-thread-analysis B6, B22). The phone is sent no running turn's words, so the
-  // turn it stands under is the desktop's before its first word (`NO_WORDS_YET`).
-  const working = useMemo(() => threadTurnLine(null, page.row, page.row.state === "asking", null), [page.row]);
+  // The desktop thread's working line at the foot, from the thread's row as the computer's frames carry it, as the desktop
+  // draws it from its live row: `생각 중` while its agent works, Hide AI's line for the turn once it came (PRD
+  // bot-thread-analysis B6, B22). The page's own row is as old as its last read, and a row's state moves without its
+  // revision, so it would keep the state the reply was read in. The phone is sent no running turn's words, so the turn it
+  // stands under is the desktop's before its first word (`NO_WORDS_YET`).
+  const working = useMemo(() => threadTurnLine(null, row, row.state === "asking", null), [row]);
   // What the phone can open of what the words name: another thread of a bot it lists, a mission or an automation it holds.
   const onMention = (mention: DeskMention) => {
     if (mention.kind !== "thread") return;
