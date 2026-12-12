@@ -337,16 +337,21 @@ fn a_threads_gate_and_clear_are_never_the_operators_answer() {
     by_thread(&mut runtime, json!({"op": "decide", "line": null})).unwrap();
     let mission = runtime.missions.book.get("mission-1").unwrap();
     assert!(mission.question.is_none() && mission.decided.is_empty());
-    // Kept as the `answered` an older build reads, marked withdrawn: no one
-    // answered.
+    // Kept as an `answered` event with no source: no one answered. Review
+    // round 2, S7: every field of it is one an older build has, so a build
+    // that writes the history again keeps the mark.
     let last = runtime.missions.events["mission-1"]
         .events
         .last()
         .cloned()
         .unwrap();
     assert_eq!(
-        (last.kind, last.withdrawn, last.source),
-        (crate::mission_events::EventKind::Answered, true, None)
+        (last.kind, last.source),
+        (crate::mission_events::EventKind::Answered, None)
+    );
+    assert_eq!(
+        serde_json::to_value(&last).unwrap(),
+        json!({"at_unix_ms": last.at_unix_ms, "kind": "answered", "node": "fix"})
     );
     let refused = by_thread(
         &mut runtime,
@@ -403,10 +408,9 @@ fn a_pane_conductors_clear_keeps_the_decision_a_skip_rests_on() {
         .cloned()
         .unwrap();
     assert_eq!(
-        (last.kind, last.withdrawn, last.source),
+        (last.kind, last.source),
         (
             crate::mission_events::EventKind::Answered,
-            false,
             Some(crate::mission_events::AnswerSource::Conversation)
         )
     );
@@ -490,6 +494,41 @@ fn a_mission_made_in_the_first_turn_records_the_session_its_seat_runs() {
     );
 }
 
+/// Review round 2, S4 (D-20): a create the seat's process sent before its
+/// session opened (it acts from its bind) records the line's session, and
+/// the session the seat opens replaces it once it does; so does the new
+/// session of a later seat whose resume failed.
+#[test]
+fn a_thread_conductors_record_follows_the_session_its_seat_opens() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    thread_seat(&mut runtime);
+    by_thread(
+        &mut runtime,
+        json!({"op": "create", "title": "Fix the bug"}),
+    )
+    .unwrap();
+    let session = |runtime: &Runtime| {
+        runtime.missions.book.get("mission-1").unwrap().conductor.session.as_ref().map(
+            |session| (session.agent.clone(), session.session_id.clone()),
+        )
+    };
+    assert_eq!(
+        session(&runtime),
+        Some(("claude".to_owned(), "thread-session".to_owned()))
+    );
+    runtime.test_desk_seat_opened("opened-session", false);
+    assert_eq!(
+        session(&runtime),
+        Some(("claude".to_owned(), "opened-session".to_owned()))
+    );
+    runtime.test_desk_seat_opened("fresh-session", true);
+    assert_eq!(
+        session(&runtime),
+        Some(("claude".to_owned(), "fresh-session".to_owned()))
+    );
+}
+
 /// Review round 1, S2 (B23): a seat's thread commands only the mission it
 /// conducts, even where another mission bound its registration as a node's
 /// worker: that node's fields and lines stay that mission's Conductor's and
@@ -523,6 +562,18 @@ fn a_seat_commands_no_node_of_another_mission_it_was_bound_to() {
             ["mission_not_conductor", "mission_none"].contains(&code(&refused)),
             "{command}: {refused}"
         );
+    }
+    // Review round 2, S2: with a mission of its own that is done, a command
+    // naming none means that one and is refused as closed; it never falls
+    // through to the open mission its registration works in.
+    by_thread(&mut runtime, json!({"op": "create", "title": "Its own"})).unwrap();
+    runtime.missions.book.get_mut("mission-2").unwrap().status = MissionStatus::Done;
+    for command in [
+        json!({"op": "node", "node": "fix", "patch": {"line": "mine"}}),
+        json!({"op": "record", "node": "fix", "line": "c1", "pass": true, "evidence": "it ran"}),
+    ] {
+        let refused = by_thread(&mut runtime, command.clone()).unwrap_err();
+        assert_eq!(code(&refused), "mission_closed", "{command}: {refused}");
     }
     let fix = node_view(&runtime, "fix");
     assert_eq!(fix.line, None);

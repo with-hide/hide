@@ -410,12 +410,11 @@ impl Runtime {
         } else if line.is_none() && mission.decision.is_some() {
             // A pane Conductor's clear says the operator answered it in its
             // pane; a Hide Bot thread's box is no answer, whoever wrote in it,
-            // so its clear only takes the question back (PRD
+            // so its clear only takes the question back, an `answered` event
+            // with no source (`MissionEvent::source`, PRD
             // bot-thread-conductor D-09, B20).
             let mut event = MissionEvent::new(now, EventKind::Answered);
-            if thread {
-                event.withdrawn = true;
-            } else {
+            if !thread {
                 event.source = Some(AnswerSource::Conversation);
             }
             event.node.clone_from(&asked);

@@ -3451,6 +3451,8 @@ impl Runtime {
                         self.push_notice(thread, DeskNotice::ResumeFailed, Some(adapter), None);
                     }
                     self.desk.threads.changed(thread);
+                    // The mission it conducts names this session.
+                    self.follow_thread_conductor(thread);
                 }
                 self.learn_choices(adapter, &choices);
                 self.save_desk();
@@ -4461,6 +4463,20 @@ impl Runtime {
         let seat = self.desk.test_seat_mut();
         seat.session = Some((agent, session.to_owned()));
         seat.profile = profile.map(str::to_owned);
+    }
+
+    /// Seat 0's process reports Claude's session `session` open under the
+    /// grant it was bound with, a new one when its resume `failed`.
+    pub(in crate::runtime) fn test_desk_seat_opened(&mut self, session: &str, failed: bool) {
+        let tag = self.desk.test_seat_mut().opening.unwrap_or_default();
+        self.test_seat_report(SeatReport::Opened {
+            tag,
+            adapter: AdapterId::CLAUDE,
+            session_id: session.to_owned(),
+            resume_failed: failed,
+            choices: Choices::default(),
+            grant: TEST_DESK_GRANT,
+        });
     }
 
     /// Seat 0's process ended: its grant acts as no thread any more.

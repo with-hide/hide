@@ -2924,7 +2924,7 @@ impl Runtime {
         device: &str,
         caller: &str,
         expected: &Context,
-        command: MissionCommand,
+        mut command: MissionCommand,
         visiting: Option<Result<Visiting, String>>,
     ) -> Result<(Value, bool), String> {
         if !command.valid() {
@@ -2972,12 +2972,15 @@ impl Runtime {
         // A seat's thread commands only the mission it conducts, never a
         // node of another mission whose worker or checker its registration
         // was bound as (PRD bot-thread-conductor B23); a pane agent keeps its
-        // worker's and checker's commands.
+        // worker's and checker's commands. The command then names that
+        // mission, so the write lands where the check looked: a done one is
+        // refused as closed rather than falling through to an open mission
+        // the thread only works in.
         if matches!(Caller::parse(caller), Caller::Desk { .. })
             && let MissionCommand::Node { mission, .. } | MissionCommand::Record { mission, .. } =
-                &command
+                &mut command
         {
-            self.conducted_mission(&actor, mission.as_deref(), false)?;
+            *mission = Some(self.conducted_mission(&actor, mission.as_deref(), false)?);
         }
         let now = super::memory::now_ms();
         // The caller's project: the Git repository the worktree catalog
@@ -4425,6 +4428,44 @@ impl Runtime {
             .rev()
             .find(|record| !record.ended && record.actor.same_identity(actor))
             .map(|record| record.id.clone())
+    }
+
+    /// The open mission Hide Bot thread `thread` conducts names the session
+    /// and profile the thread runs now, read again when its seat's session
+    /// opens (PRD bot-thread-conductor D-20): a create its process sent
+    /// before that (it acts from its bind) recorded the line's, and a seat
+    /// whose resume failed runs a new session.
+    pub(in crate::runtime) fn follow_thread_conductor(&mut self, thread: u64) {
+        let actor = Actor::desk_thread(thread, self.node.as_str());
+        let Some(id) = self
+            .missions
+            .book
+            .conducted_open(&actor)
+            .map(|mission| mission.id.clone())
+        else {
+            return;
+        };
+        let (session, profile, profile_unknown) = self.desk_thread_run(thread);
+        let Some(mission) = self.missions.book.get_mut(&id) else {
+            return;
+        };
+        let conductor = &mut mission.conductor;
+        if session.is_none()
+            || (conductor.session == session
+                && conductor.profile == profile
+                && conductor.profile_unknown == profile_unknown)
+        {
+            return;
+        }
+        conductor.session = session;
+        conductor.profile = profile;
+        conductor.profile_unknown = profile_unknown;
+        mission.updated_at_unix_ms = crate::delivery::worker::now();
+        crate::diagnostic!(json!({
+            "component": "missions", "kind": "mission.conductor_session_followed",
+            "mission": id, "thread": thread,
+        }));
+        self.save_missions();
     }
 
     fn conductor_of(&self, device: &str, pane: &str, actor: Actor) -> Conductor {

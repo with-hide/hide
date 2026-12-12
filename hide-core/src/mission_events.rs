@@ -107,6 +107,13 @@ pub struct MissionEvent {
     pub count: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr: Option<u32>,
+    /// Where an `answered` event's answer came from. Every answer names it,
+    /// from the first build that kept events, so an `answered` event with
+    /// none is a withdrawal: no one answered, a Hide Bot thread Conductor
+    /// took its question back (PRD bot-thread-conductor D-09, B20) and no
+    /// decision rests on it; the map says 거둠. The mark lives in a field
+    /// every build has, so an older build that writes the history again
+    /// keeps it (it shows the event as an answer meanwhile).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<AnswerSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -129,13 +136,6 @@ pub struct MissionEvent {
     /// which happens once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    /// On an `answered` event: no one answered, a Hide Bot thread Conductor
-    /// took its question back (PRD bot-thread-conductor D-09, B20), and no
-    /// decision rests on it; the map says withdrawn (거둠). An older build,
-    /// which has no word for it, reads the event as the answer it was before
-    /// this kind of Conductor, and keeps the rest of the history.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub withdrawn: bool,
 }
 
 impl MissionEvent {
@@ -157,7 +157,6 @@ impl MissionEvent {
             reason: None,
             action: None,
             id: None,
-            withdrawn: false,
         }
     }
 
