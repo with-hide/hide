@@ -509,9 +509,15 @@ fn a_thread_conductors_record_follows_the_session_its_seat_opens() {
     )
     .unwrap();
     let session = |runtime: &Runtime| {
-        runtime.missions.book.get("mission-1").unwrap().conductor.session.as_ref().map(
-            |session| (session.agent.clone(), session.session_id.clone()),
-        )
+        runtime
+            .missions
+            .book
+            .get("mission-1")
+            .unwrap()
+            .conductor
+            .session
+            .as_ref()
+            .map(|session| (session.agent.clone(), session.session_id.clone()))
     };
     assert_eq!(
         session(&runtime),
