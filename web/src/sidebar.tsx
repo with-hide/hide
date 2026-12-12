@@ -133,15 +133,13 @@ export function Sidebar({ actions }: { actions: Actions }) {
   const frontId = useShellStore((s) => frontDeviceId(s.rest));
   const direct = directWords(devices, frontId, t);
   const storedWidth = useShellStore((s) => s.rest?.ui_state?.sidebar_width ?? null);
+  const dragWidth = useUiStore((s) => s.sidebarDragWidth);
   const columns = useSidebarColumns();
-  // A drag draws the nav alone at the width under the pointer, over the
-  // center, so nothing beside it (a terminal above all) reflows per move; the
-  // box beside the center takes the width once the core carries it.
-  const [preview, setPreview] = useState<number | null>(null);
-  const drag = useRef<{ start: number; landed: number } | null>(null);
   const navRef = useRef<HTMLElement>(null);
+  // The width a drag drew stands until the core carries the width it landed, so the sidebar never draws the old one between.
+  const dragging = useRef(false);
   useEffect(() => {
-    if (drag.current === null) setPreview(null);
+    if (!dragging.current) useUiStore.setState({ sidebarDragWidth: null });
   }, [storedWidth]);
   const focusRequest = useUiStore((s) => s.sidebarFocus);
   useEffect(() => {
@@ -154,7 +152,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
   if (!visible) return null;
   const land = (current: number, landed: number) => {
     const send = sidebarWidthToSend(storedWidth ?? current, landed);
-    if (send === null) setPreview(null);
+    if (send === null) useUiStore.setState({ sidebarDragWidth: null });
     else actions.setSidebarWidth(send);
   };
   // The width the operator sets is the content column's: the nav less the rail column while one shows.
@@ -175,12 +173,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
     <div className="relative h-full w-(--sidebar-total) shrink-0" style={columns} data-sidebar-box="true">
       <nav
         ref={navRef}
-        className={cn("absolute inset-y-0 left-0 flex w-(--sidebar-total) border-r border-input bg-sidebar text-foreground", preview !== null && "z-30")}
-        style={
-          preview === null
-            ? undefined
-            : ({ "--sidebar-width": `${preview}px`, "--sidebar-total": "calc(var(--sidebar-width) + var(--sidebar-rail))" } as CSSProperties)
-        }
+        className="absolute inset-y-0 left-0 flex w-(--sidebar-total) border-r border-input bg-sidebar text-foreground"
         data-sidebar="projects"
         data-sidebar-rail={rail ? "device" : "none"}
       >
@@ -188,7 +181,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
         {rail ? <DeviceRail actions={actions} /> : null}
         <div className="sidebar-header-container flex min-h-0 min-w-0 flex-1 flex-col">
           <SidebarHeader
-            compact={(preview ?? storedWidth ?? tokenPx("--size-sidebar-ideal")) < tokenPx("--size-sidebar-ideal")}
+            compact={(dragWidth ?? storedWidth ?? tokenPx("--size-sidebar-ideal")) < tokenPx("--size-sidebar-ideal")}
             overview={{ selected: overviewSelected, chord: overviewChord || null, onOpen: () => actions.openOverviewEntry() }}
             missions={{ selected: missionsSelected, chord: missionsChord || null, off: missionsSelected ? null : direct?.missions, onOpen: () => actions.openMissions() }}
             automations={{ selected: automationsSelected, count: automationsCount, off: automationsSelected ? null : direct?.automations, onOpen: () => actions.openAutomations() }}
@@ -225,31 +218,28 @@ export function Sidebar({ actions }: { actions: Actions }) {
             )}
           </div>
         </div>
-        {/* The edge (PRD sidebar-typography B10-B12) follows the pointer between `--size-sidebar-min` and
-            `--size-sidebar-max` and lands once on release; a double-click returns it to `--size-sidebar-ideal`. Widths
-            are measured on the content column, so the start is what the operator sees. */}
+        {/* The edge (PRD sidebar-typography B10-B12): the sidebar takes the pointer's width between `--size-sidebar-min`
+            and `--size-sidebar-max` as it moves, the center beside it following live, and the core stores it once, on
+            release; a double-click returns it to `--size-sidebar-ideal`. Widths are measured on the content column, so the
+            start is what the operator sees. */}
         <ColumnEdge
           label={t("sidebar.resize")}
           data-sidebar-edge="true"
           onBegin={() => {
             const start = navWidth();
-            drag.current = { start, landed: start };
-            setPreview(start);
-          }}
-          onMove={(travel) => {
-            const current = drag.current;
-            if (!current) return;
-            current.landed = draggedSidebarWidth(current.start, travel, { min: tokenPx("--size-sidebar-min"), max: tokenPx("--size-sidebar-max") });
-            setPreview(current.landed);
-          }}
-          onLand={() => {
-            const current = drag.current;
-            drag.current = null;
-            if (current) land(current.start, current.landed);
-          }}
-          onCancel={() => {
-            drag.current = null;
-            setPreview(null);
+            const at = (travel: number) => draggedSidebarWidth(start, travel, { min: tokenPx("--size-sidebar-min"), max: tokenPx("--size-sidebar-max") });
+            dragging.current = true;
+            return {
+              move: (travel) => useUiStore.setState({ sidebarDragWidth: at(travel) }),
+              land: (travel) => {
+                dragging.current = false;
+                land(start, at(travel));
+              },
+              cancel: () => {
+                dragging.current = false;
+                useUiStore.setState({ sidebarDragWidth: null });
+              },
+            };
           }}
           onReset={() => land(navWidth(), tokenPx("--size-sidebar-ideal"))}
         />
@@ -260,21 +250,24 @@ export function Sidebar({ actions }: { actions: Actions }) {
 
 /**
  * The sidebar's column widths as CSS variables, set once on the shell so the
- * window's top row and the sidebar under it share one edge: the stored width
- * is the content column's, and the rail is an extra fixed column to its left
+ * window's top row and the sidebar under it share one edge, a drag's width
+ * before the stored one (`sidebarDragWidth`): the width is the content
+ * column's, and the rail is an extra fixed column to its left
  * only while it shows (PRD home-device-rail D-09).
  */
 export function useSidebarColumns(): CSSProperties {
   const storedWidth = useShellStore((s) => s.rest?.ui_state?.sidebar_width ?? null);
+  const dragWidth = useUiStore((s) => s.sidebarDragWidth);
+  const width = dragWidth ?? storedWidth;
   const rail = useShellStore((s) => railShown(s.rest));
   return useMemo(
     () =>
       ({
-        "--sidebar-width": storedWidth === null ? "var(--size-sidebar-ideal)" : `${storedWidth}px`,
+        "--sidebar-width": width === null ? "var(--size-sidebar-ideal)" : `${width}px`,
         "--sidebar-rail": rail ? "var(--size-rail)" : "var(--spacing-none)",
         "--sidebar-total": "calc(var(--sidebar-width) + var(--sidebar-rail))",
       }) as CSSProperties,
-    [storedWidth, rail],
+    [width, rail],
   );
 }
 

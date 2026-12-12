@@ -478,3 +478,15 @@ export function forkLabel(t: TFunction<"translation">, agent: Pick<AgentRow, "fo
 
 /** A row in a drawn agent tree: the row, its device, and how deep it sits under the root drawn above it. */
 export type TreeRow = { agent: AgentRow; device: string | null; depth: number; descendants: number };
+
+/**
+ * `items` most urgent first by the core's sibling rank (`RowState::tree_rank`: asking or raised, waiting, working,
+ * asleep, the rest), their own order among equals and an item with no rank last: a parent's children
+ * (`childrenOf`) and the sessions one line of a list stands for (`urgentSessions`).
+ */
+export function byTreeRank<T>(items: readonly T[], rank: (item: T) => number | null): T[] {
+  return items
+    .map((item, index) => ({ item, index, rank: rank(item) ?? Number.POSITIVE_INFINITY }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map(({ item }) => item);
+}

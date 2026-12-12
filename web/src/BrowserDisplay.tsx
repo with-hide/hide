@@ -191,7 +191,9 @@ function HostedPage({ display, workspace, actions, external = false }: { display
               </Button>
             </AreaEmpty>
           ) : still ? (
-            <img src={still} alt="" aria-hidden="true" draggable={false} className="absolute inset-0 size-full select-none object-fill" data-browser-still={display.id} />
+            // The still keeps the page's proportions from its top-left corner while the slot it froze in changes size
+            // under a drag (a column's edge moving the area live), as a page laid out anew would, rather than stretching.
+            <img src={still} alt="" aria-hidden="true" draggable={false} className="absolute inset-0 size-full select-none object-cover object-left-top" data-browser-still={display.id} />
           ) : null}
           {view && areaId && !external && commented ? (
             <PageNoteLayer

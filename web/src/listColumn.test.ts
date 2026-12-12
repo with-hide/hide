@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { draggedListColumn, listColumnToSend, resetListColumn, storedListColumn } from "./listColumn";
 
-// `--size-tree-min`, `--size-sidebar-max`, `--size-rail`: the rail snaps once the pointer is under 114.
+// A floor of 180, a ceiling of 440 and a 48-wide rail as bounds: the rail snaps once the pointer is under 114.
 const bounds = { min: 180, max: 440, rail: 48 };
 const open = (width: number) => ({ width, folded: false });
 const folded = (width: number) => ({ width, folded: true });

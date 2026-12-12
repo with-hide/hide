@@ -49,7 +49,7 @@ export function paneList(input: PaneListInput): PaneList | null {
   const views = input.views.filter((view) => view.pane_id === pane);
   // Its direct children, in the order its children chip's tree lists them (`childrenOf`), are the sessions it started.
   const children = row ? childrenOf(row, input.rows) : [];
-  const lines = new Map(children.map((child): [string, ListSession] => [child.pane_id, { pane: child.pane_id, name: child.identity_label, mark: child.mark, read: false, words: input.words(child.mark), ended: false, agent: child.agent_kind }]));
+  const lines = new Map(children.map((child): [string, ListSession] => [child.pane_id, { pane: child.pane_id, name: child.identity_label, mark: child.mark, read: false, words: input.words(child.mark), ended: false, agent: child.agent_kind, rank: child.state.tree_rank }]));
   const missions = row && input.mission ? [input.mission] : [];
   const pulls = row ? rowPulls(row) : [];
   if (views.length + missions.length + children.length + pulls.length === 0) return null;
