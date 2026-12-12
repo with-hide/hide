@@ -25,10 +25,14 @@ impl Gb {
     /// The size `text` writes, `<number>GB`, or none.
     pub fn parse(text: &str) -> Option<Self> {
         let number = text.strip_suffix("GB")?;
-        let (whole, part) = number.split_once('.').unwrap_or((number, ""));
         let digits =
             |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-        if !digits(whole) || !(part.is_empty() || (part.len() <= 2 && digits(part))) {
+        let (whole, part) = match number.split_once('.') {
+            None => (number, ""),
+            Some((whole, part)) if part.len() <= 2 && digits(part) => (whole, part),
+            Some(_) => return None,
+        };
+        if !digits(whole) {
             return None;
         }
         let whole: u32 = whole.parse().ok().filter(|whole| *whole <= MAX_GB)?;

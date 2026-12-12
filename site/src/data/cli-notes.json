@@ -351,8 +351,8 @@
     "example": "hide wait mission mission-91 --node gitlab-write"
   },
   "wait memory": {
-    "line": "Waits until your machine has free memory, its memory pressure below warning, before a heavy build or test run; several waiters on one machine go one a minute, oldest first.",
-    "example": "hide wait memory --for 2h"
+    "line": "Waits until your machine's memory pressure is normal, and with a size until that much memory is also available, before a heavy build or test run; several waiters on one machine go one a minute, oldest first.",
+    "example": "hide wait memory 4GB --for 2h"
   },
   "wait list": {
     "line": "Shows your open waits with their targets and deadlines.",

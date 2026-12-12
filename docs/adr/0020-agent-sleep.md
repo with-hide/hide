@@ -73,8 +73,17 @@ Each machine's session-sync coordinator, this core's and each device's whichever
 A failed read (a system without the signal, a node too old to know the call, a link that did not answer within ten seconds) and an answer older than a minute sleep nothing that minute; no read touches an idle clock, which only a state change or a look moves, so a machine too pressed to answer leaves every agent's idle time as it was (Paseo #8464, `agents/runs/memory-sleep-research/report.md` in the operator's checkout).
 A failed read is logged once as `agent_sleep.pressure_unread` until it fails differently, and each pressure sleep whose end started as `agent_sleep.pressure` with the machine, the level, where the node read it (`source`: `system`, or `test_file` for the seam below), the pane and its idle minutes; nothing reaches the screen but the sleeping row.
 The record keeps why (`SleepRecord::cause`, `DormantRecord::cause`: `memory_pressure`), and the row's sleep and the sleeping-session row carry it (`contracts/snapshot-wire-enums.json`: `sleep_cause`), so the moon's hover says memory was low ([UI_BEHAVIOR.md](../UI_BEHAVIOR.md)).
-A wait on free memory (`hide wait memory`, a waiting node's `{"memory": true}`, mission-151) reads the same last answer of its machine and nothing more: a fresh normal one meets it (`PressureReading::free`, as fresh as `pressing`), and its machine's waiters go one a minute, oldest first ([0030, Waits](0030-conductor-missions.md)).
-`HIDE_TEST_MEMORY_PRESSURE_FILE` (`hided::env`, test-only) names a file holding a level that this machine's node answers in place of the system's, read at each answer, so an isolated candidate is pressed without pressing the machine.
+A wait on free memory (`hide wait memory [<size>]`, a waiting node's `{"memory": true}` or `{"memory": "4GB"}`, mission-151) reads the same last answer of its machine: a fresh one of level normal meets it, and with a size the memory available must reach it too (`PressureReading::judge`, as fresh as `pressing`); its machine's waiters go one a minute, oldest first ([0030, Waits](0030-conductor-missions.md)).
+The answer carries, beside the level, the memory available and the machine's memory in bytes (`available_bytes`, `total_bytes`, optional, so an older node answers neither and an older core ignores them), read with no child process (`hide_platform::memory::available`, `total`); a size the system cannot give is left out and logged once (`memory.size_unread`), never guessed.
+Available is the memory the system can give a new program now without swapping or compressing, in GB of 2^30 bytes:
+
+| System | Available memory |
+| --- | --- |
+| macOS | `host_statistics64` free pages (speculative ones already inside) plus file-backed and purgeable pages; compressed and wired memory count as used |
+| Linux | `/proc/meminfo` `MemAvailable`, an error without it (kernels before 3.14); the host's figure inside a container, never the cgroup's |
+| Windows | `GlobalMemoryStatusEx` available physical memory |
+
+`HIDE_TEST_MEMORY_PRESSURE_FILE` (`hided::env`, test-only) names a file holding a level, and optionally `available_gb=<n>` and `total_gb=<n>`, that this machine's node answers in place of the system's, read at each answer, so an isolated candidate is pressed without pressing the machine.
 
 #### Conductors kept awake
 
