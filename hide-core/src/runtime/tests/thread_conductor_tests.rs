@@ -495,15 +495,17 @@ fn a_mission_made_in_the_first_turn_records_the_session_its_seat_runs() {
     );
 }
 
-/// Review round 2, S4 (D-20): a create the seat's process sent before its
-/// session opened (it acts from its bind) records no session, never the
+/// Review rounds 2 and 3, S4 (D-20): a create the seat's process sent before
+/// its session opened (it acts from its bind) records no session, never the
 /// line's, which may not resume; the session the seat opens fills it once it
-/// does, and the new session of a later seat whose resume failed replaces it.
+/// does, the new session of a later seat whose resume failed replaces it,
+/// and so does one opened in the old profile after a switch, which the turn
+/// under way runs in. Another thread's open moves nothing.
 #[test]
 fn a_thread_conductors_record_follows_the_session_its_seat_opens() {
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
-    thread_seat(&mut runtime);
+    let thread = thread_seat(&mut runtime);
     runtime.test_desk_seat_bound();
     by_thread(
         &mut runtime,
@@ -531,6 +533,30 @@ fn a_thread_conductors_record_follows_the_session_its_seat_opens() {
     assert_eq!(
         session(&runtime),
         Some(("claude".to_owned(), "fresh-session".to_owned()))
+    );
+
+    // Switched to another profile while the seat opened: the turn runs in
+    // the old profile's session, which the record names.
+    runtime.test_thread_profile(thread, Some("p-work"));
+    runtime.test_desk_seat_opened("old-profile-session", false);
+    assert_eq!(
+        session(&runtime),
+        Some(("claude".to_owned(), "old-profile-session".to_owned()))
+    );
+    let conductor = &runtime.missions.book.get("mission-1").unwrap().conductor;
+    assert_eq!(
+        (conductor.profile.as_ref(), conductor.profile_unknown),
+        (None, false)
+    );
+
+    // The seat taken by another thread opens its session: this mission keeps
+    // the one its own thread runs.
+    let other = runtime.test_bot_thread(None, "other-session", &[], 2, 0);
+    runtime.test_desk_seat_thread(other);
+    runtime.test_desk_seat_opened("other-line-session", false);
+    assert_eq!(
+        session(&runtime),
+        Some(("claude".to_owned(), "old-profile-session".to_owned()))
     );
 }
 

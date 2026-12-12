@@ -3451,7 +3451,13 @@ impl Runtime {
                         self.push_notice(thread, DeskNotice::ResumeFailed, Some(adapter), None);
                     }
                     self.desk.threads.changed(thread);
-                    // The mission it conducts names this session.
+                }
+                // The mission the thread in this seat conducts names the
+                // session this seat opened, in whichever profile: a turn
+                // under way after a switch runs in it, and the thread's next
+                // open, in its own profile, is followed again. Only this
+                // seat's own thread is moved.
+                if let Some(thread) = thread {
                     self.follow_thread_conductor(thread);
                 }
                 self.learn_choices(adapter, &choices);
@@ -4450,6 +4456,16 @@ impl Runtime {
             .line_mut(thread)
             .expect("a thread")
             .session = session.map(str::to_owned);
+    }
+
+    /// Thread `thread` was switched to `profile` from its box, as the line
+    /// keeps it while its seat's process still runs the old one.
+    pub(in crate::runtime) fn test_thread_profile(&mut self, thread: u64, profile: Option<&str>) {
+        self.desk
+            .threads
+            .line_mut(thread)
+            .expect("a thread")
+            .profile = profile.map(str::to_owned);
     }
 
     /// Seat 0's process runs `session` of `agent` in `profile`, as its open
