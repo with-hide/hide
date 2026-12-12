@@ -431,13 +431,13 @@ function mermaidSource(node: SyntaxNode, doc: Text): string | null {
   return source.trim() === "" ? null : source;
 }
 
-/** A Markdown image's address, alt text and title, or null when it has no address. */
 /** Whether `node` stands in a Markdown link's words (`[![picture](a.png)](page)`). */
 function insideLink(node: SyntaxNode): boolean {
   for (let up = node.parent; up; up = up.parent) if (up.name === "Link") return true;
   return false;
 }
 
+/** A Markdown image's address, alt text and title, or null when it has no address. */
 function imageParts(node: SyntaxNode, doc: Text): { src: string; alt: string; title?: string } | null {
   const marks: SyntaxNode[] = [];
   let url: SyntaxNode | null = null;
