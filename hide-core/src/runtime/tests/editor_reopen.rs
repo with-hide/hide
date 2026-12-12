@@ -964,7 +964,7 @@ fn explorer_visibility_keeps_one_checkout_scoped_changes_reader_alive() {
     assert_eq!(request.root_path, root);
     assert!(request.selected_path.is_none());
 
-    runtime.snapshot.ui_state.right_panel_visible = false;
+    runtime.snapshot.ui_state.explorer_shown = false;
     assert!(
         runtime.changes_request().is_none(),
         "a hidden Explorer adds no background Git work"

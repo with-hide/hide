@@ -421,7 +421,13 @@ impl WorkspaceViewSnapshot {
     /// rule the readers that gate on the tree read (the device Explorer
     /// watch, the Explorer's Git marks), whatever the tool column shows.
     pub fn shows_explorer(&self) -> bool {
-        self.explorer && (self.open || self.tray.pair.as_ref().is_some_and(|pair| !pair.alone))
+        // In focus mode the lane is the desk beside the pane, whatever the
+        // lane's own `open`; a pane drawn alone draws no tree.
+        self.explorer
+            && match &self.tray.pair {
+                Some(pair) => !pair.alone,
+                None => self.open,
+            }
     }
 }
 
