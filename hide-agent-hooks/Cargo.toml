@@ -25,7 +25,7 @@ hide-project = { path = "../hide-project" }
 hide-session = { path = "../hide-session" }
 hide-shell = { path = "../hide-shell" }
 # Gitignore-style matching of the guardrails' protected paths.
-ignore = "=0.4.33"
+ignore = "=0.4.35"
 serde = { version = "=1.0.229", features = ["derive"] }
 # Keep key order and borrow exact source spans while editing owned entries.
 serde_json = { version = "=1.0.157", features = ["preserve_order", "raw_value"] }
@@ -36,7 +36,7 @@ toml_edit = "=0.25.17"
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [target.'cfg(unix)'.dependencies]
-libc = "=0.2.190"
+libc = "=0.2.191"
 
 [dev-dependencies]
 rusqlite = { version = "=0.32.1", features = ["bundled"] }
