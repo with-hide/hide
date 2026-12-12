@@ -382,6 +382,13 @@ pub fn work_dir(desk: &Path) -> PathBuf {
 /// is not given, or when its profile's own program does not fit its place
 /// ([`AdapterId::program_slot`]): never started without the program, which
 /// would run in an account or a wrapper the operator did not pick.
+/// Set on a seat's process beside its capability: its `hide` commands know
+/// they run under a Hide Bot seat, whose reference ends with that seat and
+/// has no pane to fall back to (`hided`'s `workspace_cli`). Desk sets it
+/// itself; an account's `HIDE_` variables never reach the process
+/// (`host::from_account`).
+pub const SEAT_VARIABLE: &str = "HIDE_DESK_SEAT";
+
 pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, OpenError> {
     let program = paths.profile.and_then(|profile| profile.program);
     let mut search = OsString::from(paths.hide_dir.as_os_str());
@@ -392,6 +399,7 @@ pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, OpenError
     let mut env: Vec<(OsString, OsString)> = vec![("PATH".into(), search.clone())];
     if let Some(capability) = paths.capability {
         env.push(("HIDE_CAP_REF".into(), capability.into()));
+        env.push((SEAT_VARIABLE.into(), "1".into()));
     }
     let own_cli = || {
         paths
@@ -656,7 +664,11 @@ mod tests {
             assert_eq!(launched.program, Path::new(cli), "{adapter:?}");
             assert_eq!(launched.args, args, "{adapter:?}");
             let names: Vec<&OsString> = launched.env.iter().map(|(name, _)| name).collect();
-            assert_eq!(names, ["CODEX_HOME", "PATH", "HIDE_CAP_REF"], "{adapter:?}");
+            assert_eq!(
+                names,
+                ["CODEX_HOME", "PATH", "HIDE_CAP_REF", SEAT_VARIABLE],
+                "{adapter:?}"
+            );
         }
         let codex = launch(
             AdapterId::CODEX,

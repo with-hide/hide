@@ -2991,24 +2991,8 @@ impl Runtime {
                 scope,
                 cap,
                 github,
-                intent,
             } => {
                 self.refuse_thread_session(&actor)?;
-                // The same create sent again (its answer lost on the way)
-                // answers the mission it made while the book holds it, open
-                // or closed since, and changes nothing (engineering #11).
-                if let Some(made) = intent.as_deref().and_then(|intent| {
-                    self.missions.book.missions.iter().find(|mission| {
-                        mission.conductor.actor.same_identity(&actor)
-                            && mission.create_intent.as_deref() == Some(intent)
-                    })
-                }) {
-                    let id = made.id.clone();
-                    return Ok((
-                        json!({"mission": self.mission_view_of(&id), "settings": self.settings_view(device)}),
-                        false,
-                    ));
-                }
                 // One Conductor conducts one open mission, one waiting for
                 // its merges too: the refusal names it (PRD
                 // bot-thread-conductor D-21, B3).
@@ -3111,7 +3095,6 @@ impl Runtime {
                     reopened_on: None,
                     handover: None,
                     given_title: None,
-                    create_intent: intent,
                 };
                 crate::diagnostic!(json!({
                     "component": "missions", "kind": "mission.created",
@@ -4413,37 +4396,20 @@ impl Runtime {
     }
 
     /// Refuses a mission's create or take from a session a Hide Bot thread
-    /// holds (PRD bot-thread-conductor D-11, B24): one the thread started
-    /// under itself, what those delegated, and a start of either still owed
-    /// its registration, as the core already reads the threads' work from the
-    /// ledger (`coordination::started::bot_work`). The thread conducts the
-    /// missions it starts directly.
+    /// keeps (PRD bot-thread-conductor D-11, B24): its row's owner, as the
+    /// core lays it once for every reader (`Runtime::lay_bot_work`,
+    /// with-hide/hide#3930), says the thread answers it, which covers a
+    /// session the thread started, what that delegated and a start still owed
+    /// its registration. The thread conducts the missions it starts directly.
     fn refuse_thread_session(&self, actor: &Actor) -> Result<(), String> {
-        let ledger = self.delivery_state()?;
-        let own = ledger
-            .agents
-            .iter()
-            .rev()
-            .find(|record| !record.ended && record.actor.same_identity(actor))
-            .map(|record| record.id.as_str());
-        let node = self.node.as_str();
-        let held = self.hide_started.bot_work.iter().find(|work| {
-            match (work.agent_id.as_deref(), own) {
-                (Some(work), Some(own)) => work == own,
-                // A start before its registration is the thread's by its pane.
-                _ => {
-                    work.pane(node) == actor.pane_id
-                        && work
-                            .session
-                            .as_ref()
-                            .is_none_or(|session| actor.session.as_ref() == Some(session))
-                }
-            }
-        });
-        match held {
-            Some(work) => Err(crate::coordination::refusal(
+        let kept = self
+            .agent_row(&actor.pane_id)
+            .and_then(|row| row.bot_owner.as_ref())
+            .filter(|owner| owner.thread_answers());
+        match kept {
+            Some(owner) => Err(crate::coordination::refusal(
                 "mission_thread_session",
-                &Actor::desk_thread(work.thread, node).pane_id,
+                &Actor::desk_thread(owner.thread, self.node.as_str()).pane_id,
             )),
             None => Ok(()),
         }

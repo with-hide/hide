@@ -8,7 +8,7 @@ The examples in this guide are in Korean, as Hide's Korean screens word them; wh
 ## Commands
 
 ```
-hide mission create --title <title> [--scope pr|merge] [--cap <n>] [--github <account>] [--intent <key>]
+hide mission create --title <title> [--scope pr|merge] [--cap <n>] [--github <account>]
 hide mission plan [--mission <id>] (--file <plan.json> | --inline <plan>) [--json]
 hide mission node <key> [--status <status>] [--agent-id <id>] [--pr <n>] [--base-pr <n>] [--branch <name>]
                         [--attempts <n>] [--line <text>] [--change <text>] [--review <text>]
@@ -69,7 +69,7 @@ With `--json` it prints the record itself instead, `{"mission":…}`, or for one
   On gitlab.com `glab api --hostname gitlab.com projects/<group%2Fproject>` answers it: `permissions.project_access.access_level` (or `group_access`) at least 30 (Developer) for `pr`, and for `merge` at least the level the destination's protected branch allows to merge (`glab api --hostname gitlab.com projects/<group%2Fproject>/protected_branches/<destination>`, `merge_access_levels`; 40 is Maintainer).
   If the account lacks a permission, ask the operator now and do no work on the host.
 - If the goal, the finish line or your permissions are unclear, ask before you plan.
-- Create the mission with `hide mission create --title <short title> --intent <a key of your own>` (add `--scope` or `--cap` only when the operator said so): the same create sent again with that key, its answer lost, answers the mission it made.
+- Create the mission with `hide mission create --title <short title>` (add `--scope` or `--cap` only when the operator said so).
 - The mission records its destination, the branch its results go to: the branch your checkout is on when you create it, or the repository's default branch when that checkout is detached. `hide mission show` prints it (`destination · <branch>`).
   After `hide mission create`, when `destination` is not the branch `git branch --show-current` prints in your checkout (Hide copies the branch it last read, which a switch just before may not have reached), name that branch in the plan.
   Every change starts from the destination's newest commit, a pull request takes it as its base, a `direct` change is merged into it, and Hide reads whether a change is in from it. "main" in this guide means the repository's default branch and nothing else.

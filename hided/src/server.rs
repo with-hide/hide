@@ -7376,7 +7376,6 @@ mod tests {
                 scope: None,
                 cap: None,
                 github: None,
-                intent: None,
             }));
         assert_eq!(admit_command(&desk, &create), Ok(()));
         assert_eq!(

@@ -39,6 +39,27 @@ fn thread_seat(runtime: &mut Runtime) -> u64 {
     thread
 }
 
+/// The fixture's pane rows, each with the Hide Bot owner the core lays on it
+/// (`Runtime::lay_bot_work`).
+fn rows_owned(runtime: &mut Runtime, rows: &[(&str, Option<crate::model::BotOwner>)]) {
+    runtime.snapshot.navigator.agents = rows
+        .iter()
+        .map(|(pane, owner)| {
+            let mut row = crate::sidebar::project_agents(
+                serde_json::from_value(json!({"agents": [{
+                    "pane_id": pane, "agent": "codex", "agent_status": "idle",
+                    "state_change_seq": 1,
+                }]}))
+                .unwrap(),
+            )
+            .agents
+            .remove(0);
+            row.bot_owner = owner.clone();
+            row
+        })
+        .collect();
+}
+
 /// A `hide mission` command from the seat's process, as hided hands it on.
 fn by_thread(runtime: &mut Runtime, command: Value) -> Result<(Value, bool), String> {
     let node = crate::node::TEST_NODE;
@@ -399,6 +420,13 @@ fn a_session_a_thread_started_neither_makes_nor_takes_a_mission() {
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     let thread = thread_seat(&mut runtime);
+    rows_owned(
+        &mut runtime,
+        &[
+            ("sender", None),
+            ("recipient", Some(crate::model::BotOwner::kept(thread))),
+        ],
+    );
     let named = format!("hide:thread:{thread}");
     assert_eq!(
         command(
@@ -462,31 +490,6 @@ fn a_mission_made_in_the_first_turn_records_the_session_its_seat_runs() {
     );
 }
 
-/// Review round 1, S6 (engineering #11): the same create sent again with its
-/// intent, its answer lost on the way, answers the mission it made and
-/// changes nothing; another create while that mission is open is still
-/// refused.
-#[test]
-fn the_same_create_sent_again_answers_the_mission_it_made() {
-    let fixture = conducting();
-    let mut runtime = fixture.runtime.lock().unwrap();
-    thread_seat(&mut runtime);
-    let create = json!({"op": "create", "title": "Fix the bug", "intent": "fix-the-bug"});
-    by_thread(&mut runtime, create.clone()).unwrap();
-    let (again, changed) = by_thread(&mut runtime, create).unwrap();
-    assert_eq!(
-        (again["mission"]["id"].as_str(), changed),
-        (Some("mission-1"), false)
-    );
-    assert_eq!(runtime.missions.book.missions.len(), 1);
-    let refused = by_thread(
-        &mut runtime,
-        json!({"op": "create", "title": "Fix the bug", "intent": "another"}),
-    )
-    .unwrap_err();
-    assert_eq!(code(&refused), "mission_already_conducting");
-}
-
 /// Review round 1, S2 (B23): a seat's thread commands only the mission it
 /// conducts, even where another mission bound its registration as a node's
 /// worker: that node's fields and lines stay that mission's Conductor's and
@@ -529,22 +532,22 @@ fn a_seat_commands_no_node_of_another_mission_it_was_bound_to() {
     );
 }
 
-/// Review round 1, S5 (D-11, B24): a session below one the thread started,
-/// which the core counts as the thread's work, makes no mission either.
+/// Review round 1, S5 (D-11, B24): the refusal reads the row's owner the
+/// core lays once: a session below one the thread started, kept by the
+/// thread, makes no mission, and one whose row the thread does not answer
+/// (a mission's session the thread only stands for) is not refused here.
 #[test]
-fn a_session_below_the_threads_own_makes_no_mission() {
+fn a_session_the_thread_keeps_by_its_row_makes_no_mission() {
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     let thread = thread_seat(&mut runtime);
-    let mut ledger = (*runtime.delivery_state().unwrap()).clone();
-    ledger
-        .agents
-        .iter_mut()
-        .find(|agent| agent.id == "agent-3")
-        .unwrap()
-        .parent = Some("agent-2".into());
-    runtime.hide_started = crate::coordination::started::hide_started(&ledger);
-    runtime.delivery_ledger = Ok(Arc::new(ledger));
+    rows_owned(
+        &mut runtime,
+        &[
+            ("reviewer", Some(crate::model::BotOwner::kept(thread))),
+            ("sender", Some(crate::model::BotOwner::mission(thread))),
+        ],
+    );
     assert_eq!(
         command(
             &mut runtime,
@@ -554,6 +557,12 @@ fn a_session_below_the_threads_own_makes_no_mission() {
         .unwrap_err(),
         crate::coordination::refusal("mission_thread_session", &format!("hide:thread:{thread}"))
     );
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Fix the bug"}),
+    )
+    .unwrap();
 }
 
 /// Review round 1, S8: a thread Conductor's own check of a node no worker

@@ -232,7 +232,9 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("create_workspace", Screen),
     ("create_worktree", Screen),
     ("deliver_letters_now", Screen),
-    ("desk_approval", Screen),
+    // An approval card is the operator's alone (PRD external-connections
+    // D-28): a window answers it, never a tool.
+    ("desk_approval", Window),
     ("desk_ask_fold", Screen),
     ("desk_commands_check", Screen),
     ("desk_front", Screen),
@@ -345,7 +347,9 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("mission_attention", Window),
     ("mission_brief_read", Screen),
     ("mission_end", Window),
-    ("mission_handover", Screen),
+    // Who conducts next is the operator's choice (PRD mission-node-simple
+    // B15): a window makes the handover, never a tool.
+    ("mission_handover", Window),
     ("mission_material", Screen),
     ("mission_put_away", Screen),
     ("mission_rename", Screen),
@@ -631,12 +635,19 @@ mod tests {
     }
 
     /// PRD bot-thread-conductor D-09, B22: the operator's answer to a
-    /// decision or a gate, their `끝으로` and a warning only they release
-    /// come from a window, here or another machine's view of this one, never
-    /// from a tool that draws no screen.
+    /// decision or a gate, their `끝으로` and a warning only they release,
+    /// like their handover of a Conductor and an approval card, come from a
+    /// window, here or another machine's view of this one, never from a tool
+    /// that draws no screen.
     #[test]
     fn only_a_window_answers_for_the_operator() {
-        for kind in ["mission_answer", "mission_attention", "mission_end"] {
+        for kind in [
+            "mission_answer",
+            "mission_attention",
+            "mission_end",
+            "mission_handover",
+            "desk_approval",
+        ] {
             assert_eq!(
                 admit(kind, Client::Window { desktop: false }),
                 Ok(()),

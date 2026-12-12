@@ -2161,10 +2161,6 @@ pub struct Mission {
     /// instead of the plan's until a plan gives the mission another title
     /// than the one before (`apply_plan`).
     pub given_title: Option<String>,
-    /// The key its `hide mission create --intent` named: the same create sent
-    /// again by its Conductor answers this mission rather than refusing or
-    /// making another (engineering #11). None for a create that named none.
-    pub create_intent: Option<String>,
 }
 
 /// How long the operator's handover waits for the session it started.
@@ -3043,10 +3039,6 @@ pub enum MissionCommand {
         cap: Option<u8>,
         #[serde(default)]
         github: Option<String>,
-        /// The retry key: the same create sent again answers the mission it
-        /// made (`Mission::create_intent`).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        intent: Option<String>,
     },
     Plan {
         #[serde(default)]
@@ -3246,15 +3238,9 @@ impl MissionCommand {
     pub fn valid(&self) -> bool {
         let id_ok = |id: &Option<String>| id.as_deref().is_none_or(valid_key);
         match self {
-            Self::Create {
-                title,
-                github,
-                intent,
-                ..
-            } => {
+            Self::Create { title, github, .. } => {
                 valid_text(title, TITLE_LIMIT)
                     && github.as_deref().is_none_or(|g| valid_text(g, TITLE_LIMIT))
-                    && intent.as_deref().is_none_or(valid_key)
             }
             Self::Plan { mission, .. } | Self::Start { mission } | Self::Reopen { mission } => {
                 id_ok(mission)
@@ -5257,7 +5243,6 @@ pub(crate) mod tests {
             reopened_on: None,
             handover: None,
             given_title: None,
-            create_intent: None,
         }
     }
 
