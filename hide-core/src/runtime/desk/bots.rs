@@ -623,9 +623,12 @@ impl Runtime {
     /// take of the mission resumes: the session and profile of the process
     /// its seat runs for it now, as the open reported them, since its line
     /// takes a new session only once a turn in it ended done and takes a
-    /// profile switch while the old process still runs; with no process
-    /// open, the line's. A profile this machine no longer lists, or whose
-    /// account its node has not keyed, is not known
+    /// profile switch while the old process still runs. Before that open
+    /// (a process acts from its bind) there is no session: the line's may
+    /// not resume, so none is kept until the open names it
+    /// (`follow_thread_conductor`), and the profile is the line's. A
+    /// profile this machine no longer lists, or whose account its node has
+    /// not keyed, is not known
     /// (`Conductor::profile_unknown`), so a resume asks the machine rather
     /// than assume the built-in default.
     pub(in crate::runtime) fn desk_thread_run(
@@ -649,7 +652,7 @@ impl Runtime {
             .and_then(|seat| Some((seat.session.clone()?, seat.profile.clone())));
         let (agent, session_id, profile) = match running {
             Some(((agent, id), profile)) => (Some(agent), Some(id), profile),
-            None => (line.agent, line.session.clone(), line.profile.clone()),
+            None => (line.agent, None, line.profile.clone()),
         };
         let session = agent.zip(session_id).and_then(|(agent, id)| {
             Some(crate::links::ledger::SessionIdentity {

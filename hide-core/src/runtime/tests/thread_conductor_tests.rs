@@ -9,15 +9,16 @@ use super::*;
 use crate::runtime::desk::test_desk_caller;
 
 /// Thread 1 of the default bot, whose agent session is `thread-session`,
-/// sits in seat 0 with its process open; the bot's default project is the
-/// fixture's, this machine's projects are read, and the ledger, as the core
-/// installs it, holds the thread's registration (`agent-9`, which hided makes
-/// before a thread's create) beside the fixture's panes, whose `recipient`
-/// and `reviewer` the thread started.
+/// sits in seat 0 with its process open on that session; the bot's default
+/// project is the fixture's, this machine's projects are read, and the
+/// ledger, as the core installs it, holds the thread's registration
+/// (`agent-9`, which hided makes before a thread's create) beside the
+/// fixture's panes, whose `recipient` and `reviewer` the thread started.
 fn thread_seat(runtime: &mut Runtime) -> u64 {
     runtime.snapshot.git_worktrees_loading = false;
     let thread = runtime.test_bot_thread(None, "thread-session", &[], 1, 0);
     runtime.open_test_desk();
+    runtime.test_desk_seat_session(crate::desk::AdapterId::CLAUDE, "thread-session", None);
     runtime.test_bot_project(Some(("workspace", PROJECT)));
     with_worker_and_reviewer(runtime);
     let mut ledger = (*runtime.delivery_state().unwrap()).clone();
@@ -495,14 +496,15 @@ fn a_mission_made_in_the_first_turn_records_the_session_its_seat_runs() {
 }
 
 /// Review round 2, S4 (D-20): a create the seat's process sent before its
-/// session opened (it acts from its bind) records the line's session, and
-/// the session the seat opens replaces it once it does; so does the new
-/// session of a later seat whose resume failed.
+/// session opened (it acts from its bind) records no session, never the
+/// line's, which may not resume; the session the seat opens fills it once it
+/// does, and the new session of a later seat whose resume failed replaces it.
 #[test]
 fn a_thread_conductors_record_follows_the_session_its_seat_opens() {
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     thread_seat(&mut runtime);
+    runtime.test_desk_seat_bound();
     by_thread(
         &mut runtime,
         json!({"op": "create", "title": "Fix the bug"}),
@@ -519,10 +521,7 @@ fn a_thread_conductors_record_follows_the_session_its_seat_opens() {
             .as_ref()
             .map(|session| (session.agent.clone(), session.session_id.clone()))
     };
-    assert_eq!(
-        session(&runtime),
-        Some(("claude".to_owned(), "thread-session".to_owned()))
-    );
+    assert_eq!(session(&runtime), None);
     runtime.test_desk_seat_opened("opened-session", false);
     assert_eq!(
         session(&runtime),

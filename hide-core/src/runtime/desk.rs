@@ -4481,6 +4481,12 @@ impl Runtime {
         });
     }
 
+    /// Seat 0's process is bound and its session not open yet: what its
+    /// session-start hooks run in.
+    pub(in crate::runtime) fn test_desk_seat_bound(&mut self) {
+        self.desk.test_seat_mut().session = None;
+    }
+
     /// Seat 0's process ended: its grant acts as no thread any more.
     pub(in crate::runtime) fn test_desk_release(&mut self) {
         let seat = self.desk.test_seat_mut();
