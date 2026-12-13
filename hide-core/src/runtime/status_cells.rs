@@ -290,14 +290,13 @@ impl Runtime {
                 },
             },
         );
+        self.desk_mission_inputs_changed();
         Ok(())
     }
 
     /// Takes back every posted cell about `subject`: its cause is gone.
     pub(crate) fn retract_status(&mut self, subject: &str) {
-        self.status_cells
-            .posted
-            .retain(|(_, about), _| about != subject);
+        self.retain_posted(|about, _| about != subject);
     }
 
     /// How many new cells have room (`POSTED_LIMIT`) without dropping one.
@@ -308,9 +307,16 @@ impl Runtime {
     /// Takes back the standing cell about `subject`, leaving news a later
     /// fact about it posted (a letter's undelivered end after its hold).
     pub(in crate::runtime) fn retract_standing_status(&mut self, subject: &str) {
-        self.status_cells
-            .posted
-            .retain(|(_, about), posted| about != subject || posted.cell.news);
+        self.retain_posted(|about, posted| about != subject || posted.cell.news);
+    }
+
+    fn retain_posted(&mut self, keep: impl Fn(&str, &Posted) -> bool) {
+        let posted = &mut self.status_cells.posted;
+        let before = posted.len();
+        posted.retain(|(_, about), cell| keep(about, cell));
+        if posted.len() != before {
+            self.desk_mission_inputs_changed();
+        }
     }
 
     /// Every cell standing now, one per recipient and subject, the newest

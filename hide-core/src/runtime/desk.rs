@@ -792,6 +792,7 @@ impl Runtime {
                 "error": error.to_string(),
             })),
         }
+        self.desk_mission_inputs_changed();
         self.compose_desk_sections();
     }
 
@@ -2963,10 +2964,9 @@ impl Runtime {
         let enabled = self.desk.stored.settings.enabled;
         if enabled != before.enabled {
             self.compose_agent_commands();
-            // A thread's sessions are its work only while Hide Bot runs:
-            // off, their questions are the operator's (PRD Hide Bot 2 D-35),
-            // and a mission it handed off is the operator's own row again
-            // (mission-147).
+            self.desk_mission_inputs_changed();
+            // A thread's sessions are its work only while Hide Bot runs.
+            // Off, their questions are the operator's (PRD Hide Bot 2 D-35).
             if self.desk_lays_bot_rows() {
                 self.refresh_agent_lineage();
             }
@@ -4640,7 +4640,6 @@ impl Runtime {
 
     /// The next input handed to `thread`, if any.
     pub(in crate::runtime) fn test_thread_input(&mut self, thread: u64) -> Option<String> {
-        self.desk_note_mission_inputs();
         self.desk_fold(thread).map(|fold| fold.text)
     }
 

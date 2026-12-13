@@ -58,6 +58,8 @@ pub(super) struct Parent {
     asks: BTreeMap<u64, Vec<SessionAsk>>,
     /// What each thread's turns already read; memory only.
     told: BTreeMap<u64, Told>,
+    /// The book or a posted cell moved since the last coordinator pass.
+    mission_inputs_dirty: bool,
     /// What the missions each thread conducts owed it at the last pass
     /// (`desk_note_mission_inputs`), so a pass that moved nothing moves no
     /// thread; memory only.
@@ -426,16 +428,26 @@ impl Runtime {
         true
     }
 
+    /// Fold changes together until the coordinator next runs, including
+    /// while no desktop or phone is reading snapshots.
+    pub(in crate::runtime) fn desk_mission_inputs_changed(&mut self) {
+        self.desk.parent.mission_inputs_dirty = true;
+    }
+
+    pub(crate) fn tick_desk_mission_inputs(&mut self) -> bool {
+        std::mem::take(&mut self.desk.parent.mission_inputs_dirty)
+            && self.desk_note_mission_inputs()
+    }
+
     /// Reads again what the missions each thread conducts owe it (PRD
     /// bot-thread-conductor D-03, D-18): a new cell, an update of one or the
     /// operator's answer moves that thread, which a resting one then wakes
     /// for and a working one reads with its next turn, as a letter moves it.
-    /// Run after the mission views, at every publish.
-    pub(in crate::runtime) fn desk_note_mission_inputs(&mut self) {
+    fn desk_note_mission_inputs(&mut self) -> bool {
         let owed = self.desk_mission_inputs();
         let moved = moved_threads(&self.desk.parent.mission_owed, &owed);
         if moved.is_empty() {
-            return;
+            return false;
         }
         // The book and the conversation have separate writers. Repair
         // a missing record before dispatch, including after a restart.
@@ -464,6 +476,7 @@ impl Runtime {
             self.desk_note_mission_answer(answer);
         }
         self.desk_parent_moved(&moved);
+        true
     }
 
     /// Ends, off the lock, the live registration of each Hide Bot thread
@@ -1197,7 +1210,9 @@ impl Runtime {
             .line(number)
             .map(|line| line.ends.unread.clone())
             .unwrap_or_default();
-        let missions = if parent.mission_owed.contains_key(&number) {
+        // A letter or the operator can start the turn before the next
+        // coordinator pass. Include a just-stored answer on that turn too.
+        let missions = if parent.mission_inputs_dirty || parent.mission_owed.contains_key(&number) {
             self.desk_mission_inputs()
                 .remove(&number)
                 .unwrap_or_default()
@@ -2202,7 +2217,8 @@ pub(super) mod tests {
         cell(&mut bot, 2, 81237, None);
         cell(&mut bot, 3, 81238, None);
         let before = bot.items().len();
-        bot.runtime.desk_note_mission_inputs();
+        bot.runtime.save_missions();
+        assert!(bot.runtime.tick_desk_mission_inputs());
         let (tag, text) = bot.sends().pop().expect("the node woke its thread");
         assert!(
             text.contains("81238") && !text.contains("81237") && !text.contains("81236"),
@@ -2276,6 +2292,32 @@ pub(super) mod tests {
             bot.items()
                 .iter()
                 .any(|item| matches!(item, DeskItem::MissionAnswer { .. }))
+        );
+    }
+
+    #[test]
+    fn thread_conductor_takes_the_answer_even_if_a_letter_starts_the_turn_before_the_tick() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        conducting(&mut bot);
+        answer(&mut bot);
+        bot.letter("report", "ready for directions");
+        let (tag, text) = bot.sends().pop().expect("the report woke the thread");
+        assert!(
+            text.contains("ready for directions") && text.contains("Turn left"),
+            "{text}"
+        );
+        bot.runtime.tick_desk_mission_inputs();
+        ended(&mut bot.runtime, 0, tag);
+        assert!(bot.sends().is_empty(), "both were read by the same turn");
+        assert!(
+            bot.runtime
+                .missions
+                .book
+                .get("mission-1")
+                .unwrap()
+                .answer
+                .is_none()
         );
     }
 
@@ -2448,7 +2490,7 @@ pub(super) mod tests {
                     .is_ok()
             );
         }
-        bot.runtime.desk_note_mission_inputs();
+        assert!(bot.runtime.tick_desk_mission_inputs());
         let (tag, text) = bot
             .sends()
             .pop()

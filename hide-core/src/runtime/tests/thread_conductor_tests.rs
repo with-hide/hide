@@ -881,7 +881,13 @@ fn a_merge_wait_transition_marks_the_thread_once_even_if_a_report_follows() {
         let now = crate::runtime::unix_milliseconds();
         mission.wakes.clear();
         if by == "hide" {
+            runtime.tick_desk_mission_inputs();
             assert!(runtime.hide_close("mission-1", now));
+            runtime.save_missions();
+            // No client pulls a snapshot. The local coordinator alone
+            // has to wake the closed seat, just once.
+            assert!(runtime.tick_desk_mission_inputs());
+            assert!(!runtime.tick_desk_mission_inputs());
             let text = runtime
                 .test_thread_input(thread)
                 .expect("Hide's close wakes the thread");

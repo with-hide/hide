@@ -2484,6 +2484,7 @@ impl Runtime {
         }
         self.missions.store = Some(store);
         self.missions.book_edit = self.missions.book_edit.wrapping_add(1);
+        self.desk_mission_inputs_changed();
         self.missions.finished = super::agent_sleep::missions::finished_nodes(&self.missions.book);
         self.mark_waiting_agents();
         self.follow_successors();
@@ -2739,6 +2740,7 @@ impl Runtime {
 
     pub(crate) fn save_missions(&mut self) {
         self.missions.book_edit = self.missions.book_edit.wrapping_add(1);
+        self.desk_mission_inputs_changed();
         // A reopened mission is held open until a node moves (B18); the
         // move is seen here, where every change is saved, so a node that
         // went back to work and finished again has moved even though it

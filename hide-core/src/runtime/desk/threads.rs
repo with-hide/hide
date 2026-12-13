@@ -2370,7 +2370,6 @@ impl Runtime {
             self.desk.threads.mission_calls = calls;
             self.compose_desk_threads();
         }
-        self.desk_note_mission_inputs();
     }
 
     /// The question thread `line` holds for the operator, read or not, and
