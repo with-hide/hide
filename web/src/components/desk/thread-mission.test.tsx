@@ -249,3 +249,23 @@ it("keeps a pane's takeover and safety net off the thread's card", async () => {
   const { host } = await mount(gone);
   expect(host.querySelector("[data-thread-mission-ask]")).toBeNull();
 });
+
+it("shows just the remaining pulls in landing order on a merge wait, each opening its own card", async () => {
+  const node = (key: string, prs: number[], remaining?: number[]) => ({
+    key, title: key, kind: "change", depends_on: [], status: "done", pr: prs.at(-1), pr_state: "mergeable",
+    prs: prs.map((number) => ({ number, state: number === 10 ? "merged" : "mergeable", url: null })),
+    merge: remaining && { state: "due", prs: remaining },
+  }) as unknown as Mission["nodes"][number];
+  const { host, actions } = await mount(mission({
+    status: "merge_wait", landing_order: ["b", "a", "c"], asks: [],
+    nodes: [node("a", [10, 11]), node("b", [12, 13, 14], [12, 14]), node("c", [15], []), node("d", [16])],
+  }));
+  const open = vi.spyOn(actions, "openPrCard").mockImplementation(() => {});
+  const end = host.querySelector("[data-thread-mission-end='merge_wait']")!;
+  expect(end).not.toBeNull();
+  expect(host.querySelector("[data-thread-mission-ask]")).toBeNull();
+  const pulls = [...end.querySelectorAll<HTMLButtonElement>("[data-thread-mission-pull]")];
+  expect(pulls.map((pull) => pull.textContent)).toEqual(["#12", "#14", "#11"]);
+  await act(async () => pulls[1]!.click());
+  expect(open).toHaveBeenCalledWith("w", 14);
+});

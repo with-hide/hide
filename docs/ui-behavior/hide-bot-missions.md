@@ -48,7 +48,10 @@ Check: `web/src/threadMission.test.ts`, `web/src/components/desk/thread-mission.
 
 ## The mission's end
 
-Rule: every finished or cancelled mission the thread's line records (the row's `missions`, at most 64, not the head's chips, which keep the open and the newest eight) leaves a card at the thread's conversation foot, oldest first, whatever mission holds the place over the box, read from the mission's record so it stands the same after a restart: the mission's mark (`KindIcon`), `미션 완료 · 13/13` or `미션 취소 · 8/13`, `머지를 기다리는 PR이 n개 있어요` while its pull requests wait to merge (else its title), `보고서 보기`, which opens the mission's map, and `PR 목록`, a menu of its pull requests, each opening its card, both at the thread's left as the head's chips open them, the room staying (operator, thread #94, 2026-12-11).
+Rule: a mission closed waiting to merge (`merge_wait`) leaves an end card with the mission mark, a link to its map and each remaining pull request in landing order.
+A press on a pull request opens its card.
+This list alone asks nothing of the operator.
+Every finished or cancelled mission the thread's line records (the row's `missions`, at most 64, not the head's chips, which keep the open and the newest eight) leaves a card at the thread's conversation foot, oldest first, whatever mission holds the place over the box, read from the mission's record so it stands the same after a restart: the mission's mark (`KindIcon`), `미션 완료 · 13/13` or `미션 취소 · 8/13`, `머지를 기다리는 PR이 n개 있어요` while its pull requests wait to merge (else its title), `보고서 보기`, which opens the mission's map, and `PR 목록`, a menu of its pull requests, each opening its card, both at the thread's left as the head's chips open them, the room staying (operator, thread #94, 2026-12-11).
 
 Why: the thread said nothing when the mission finished, and a card drawn only for the mission in the place lost an earlier mission's end.
 
