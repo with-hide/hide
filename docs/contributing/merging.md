@@ -24,6 +24,12 @@ If it changes, recheck the dependent work against the new version before landing
 Keep a real merge prerequisite, including one in another mission, when the later change needs the integrated result.
 Do independent preparation during that wait without opening extra nodes solely to keep workers busy.
 
+Name one person or session for each pull request to [watch CI](pull-requests.md#waiting-for-ci) and start diagnosis on the first failure.
+In the existing mission record, keep the times of the start, pull request, first failure and response if any, human request and decision if any, readiness and merge.
+Record which commit the evidence covers and what is still pending.
+For example, a screen can be ready for a decision while its repeat run is still pending.
+The decision can clear the human step only.
+
 ## Starting work beside open pull requests
 
 Where work starts is decided twice: before it has code, and after its first push, from the conflicts git computes.
