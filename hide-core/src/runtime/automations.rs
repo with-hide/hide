@@ -546,13 +546,14 @@ impl Runtime {
         }
     }
 
-    /// Marks the projects no list shows: this machine's automation folders,
-    /// registered only so their runs can start there (D-08, B30). The
-    /// sidebar, the phone and the project picker read the one flag.
+    /// The sidebar, phone and project picker omit automation folders
+    /// and the engine rows of workers in Desk's private folders. The
+    /// workers themselves still belong to their thread by parentage.
     pub(super) fn mark_unlisted(&self, workspaces: &mut [crate::model::WorkspaceSnapshot]) {
         for workspace in workspaces {
             workspace.unlisted = workspace.device_id == self.node.as_str()
-                && self.automations.unlisted.contains(&workspace.path);
+                && (self.automations.unlisted.contains(&workspace.path)
+                    || (!workspace.registered && self.desk_folder_holds(&workspace.path)));
         }
     }
 

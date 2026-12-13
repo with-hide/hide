@@ -13,6 +13,7 @@ import { NodeIssueLinks } from "./components/mission-issues";
 import { MissionTitleField, useMissionRenaming } from "./components/mission-title-field";
 import { MissionNodeMark } from "./components/mission-node-mark";
 import { MissionPrMark } from "./components/mission-pr";
+import { nodeDestination, nodeRepoName, repoName } from "./missionRepos";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
@@ -23,7 +24,7 @@ import { requireInterfaceLanguage } from "./i18n/locale";
 import { cn } from "./lib/utils";
 import { useNodeTimes } from "./components/mission-node-card";
 import { CheckerRow, markWord, MissionDevice, RunText, useMissionDeviceName, useNodeRun, useNodeSpans, useWorkerRow } from "./missionParts";
-import { attentionWords, cardLine, checkerState, criteriaTally, criterionName, criterionNote, dependencyNodes, eventWords, gateWaitedLong, hideWords, landingLeft, lineOutrun, mainCommit, missionOpen, type MissionPulls, nodeLook, nodePace, nodeQuestion, nodeResumable, nodeSteps, openAttention, missionPull, missionPullCard, nodeRepo, ownCriteria, pullRefs, shortCommit } from "./missions";
+import { attentionWords, cardLine, checkerState, criteriaTally, criterionName, criterionNote, dependencyNodes, eventWords, gateWaitedLong, hideWords, landingLeft, lineOutrun, mainCommit, missionOpen, type MissionPulls, nodeLook, nodePace, nodeQuestion, nodeResumable, nodeSteps, openAttention, missionPull, missionPullCard, pullKey, nodeRepo, ownCriteria, pullRefs, shortCommit } from "./missions";
 import { AttentionChoices } from "./components/mission-attention";
 import { PILL_TONE, ProgressCells } from "./components/mission-tone";
 import { PlanChecklist, PlannedSteps } from "./components/plan-checklist";
@@ -78,7 +79,7 @@ export function MissionNodePanel({ mission, node, events, end, onSelect, onClose
  * the worker's agent mark, model and effort, how long it took, its attempt,
  * how often a defect reopened it, `↻ 재계획` with the replan's reason on
  * hover, the worker's sleep or end, the issues it works on as links, and its
- * branch.
+ * branch, after its repository's name in a mission that works in several.
  */
 function Head({ mission, node, end, onClose, actions }: { mission: Mission; node: MissionNode; end: number; onClose: () => void; actions: Actions }) {
   const { t } = useInterfaceTranslation();
@@ -99,6 +100,7 @@ function Head({ mission, node, end, onClose, actions }: { mission: Mission; node
   // The worker's life beside its model (B4): asleep or ended, as `hide agent show` says it.
   const life = node.agent_runtime === "asleep" || node.agent_runtime === "ended" ? t(node.agent_runtime === "asleep" ? "mission.worker.asleep" : "mission.worker.ended") : null;
   const branch = node.branch ?? (node.external && "branch" in node.external ? node.external.branch : null);
+  const repo = nodeRepoName(mission, node);
   // A general node's preset by its icon and name, a waiting node by its hourglass, as its card draws them (PRD node-presets D-08, D-13); a change, the usual kind, says nothing.
   const kind = node.kind === "change" ? null : nodeKindWord(node);
   const KindIcon = node.kind === "wait" ? HourglassIcon : presetIcon(node.preset);
@@ -122,12 +124,16 @@ function Head({ mission, node, end, onClose, actions }: { mission: Mission; node
     ...(node.issues?.length ? [<NodeIssueLinks key="issues" issues={node.issues} onOpen={(url, modifier) => actions.openClickedLink(url, modifier)} />] : []),
     ...(branch
       ? [
-          <span key="branch" className="flex min-w-0 items-center gap-xxs font-mono" title={branch}>
+          <span key="branch" className="flex min-w-0 items-center gap-xxs font-mono" title={repo ? `${repo} · ${branch}` : branch}>
+            {/* The repository it works in, before its branch, once the mission works in several (PRD mission-multi-repo D-18). */}
+            {repo ? <span className="min-w-0 max-w-(--size-mission-repo-name) shrink-0 truncate font-sans font-semibold text-foreground" data-panel-repo={repo}>{repo}</span> : null}
             <GitBranchIcon aria-hidden="true" className="size-(--size-pr-icon) shrink-0" />
             <span className="min-w-0 truncate" data-panel-branch={branch}>{branch}</span>
           </span>,
         ]
-      : []),
+      : repo
+        ? [<span key="repo" className="min-w-0 max-w-(--size-mission-repo-name) shrink-0 truncate font-semibold text-foreground" title={repo} data-panel-repo={repo}>{repo}</span>]
+        : []),
   ];
   return (
     <MapPanelHead
@@ -187,13 +193,13 @@ function WorkerWays({ mission, node, actions }: { mission: Mission; node: Missio
   const rest = useShellStore((s) => s.rest);
   const session = useMemo(() => (row ? sessionOfAgent(row) : null), [row, rest]);
   if (node.kind === "wait") return null;
-  const card = node.pr != null ? `${t("mission.prCard")} · ${pullLabel({ number: node.pr, reference: node.pr_reference })}` : null;
+  const card = node.pr != null ? `${t("mission.prCard")} · ${[nodeRepoName(mission, node), pullLabel({ number: node.pr, reference: node.pr_reference })].filter(Boolean).join(" ")}` : null;
   return (
     <>
       {node.pr != null && card ? (
         <Hint label={card}>
           <Button size="sm" variant="secondary" className="shrink-0 px-xs" aria-label={card} disabled={!node.pr_url} onClick={() => { const pull = missionPullCard(mission, node, { number: node.pr!, repo: nodeRepo(node), url: node.pr_url, reference: node.pr_reference ?? null }); if (pull && "url" in pull) actions.openSessionPullRequest(pull.url, "here"); }} data-node-pr-card={node.pr}>
-            <MissionPrMark number={node.pr} reference={node.pr_reference} state={node.pr_state} stale={mission.github_stale} />
+            <MissionPrMark number={node.pr} reference={node.pr_reference} state={node.pr_state} repo={nodeRepoName(mission, node)} stale={mission.github_stale} />
           </Button>
         </Hint>
       ) : null}
@@ -460,8 +466,11 @@ function Made({ mission, node, events, actions }: { mission: Mission; node: Miss
     rows.push([
       t("mission.field.pr"),
       <span key="pr" className="flex min-w-0 flex-wrap items-center gap-xs" data-panel-prs={prs.map((pr) => pr.number).join(" ")}>
-        {prs.map((pr) => <MissionPrMark key={pr.number} number={pr.number} reference={pr.reference} state={pr.state} stale={mission.github_stale} />)}
-        {node.base_pr != null ? <span className="text-caption text-muted-foreground" data-panel-base={node.base_pr}>{t("mission.panel.base", { label: pullLabel({ number: node.base_pr, reference: node.base_reference ?? missionPull(node.base_pr, pullRefs(mission.nodes), nodeRepo(node)).reference }) })}</span> : null}
+        {prs.map((pr) => {
+          const repo = "repo" in pr && pr.repo ? pr.repo : nodeRepo(node);
+          return <MissionPrMark key={pullKey(repo, pr.number)} number={pr.number} reference={pr.reference} state={pr.state} repo={repoName(mission, repo)} stale={mission.github_stale} />;
+        })}
+        {node.base_pr != null ? <span className="text-caption text-muted-foreground" data-panel-base={node.base_pr}>{t("mission.panel.base", { label: [nodeRepoName(mission, node), pullLabel({ number: node.base_pr, reference: node.base_reference ?? missionPull(node.base_pr, pullRefs(mission.nodes), nodeRepo(node)).reference })].filter(Boolean).join(" ") })}</span> : null}
       </span>,
     ]);
   }
@@ -469,8 +478,11 @@ function Made({ mission, node, events, actions }: { mission: Mission; node: Miss
   const commit = mainCommit(node);
   // What a finished change still waits on before main, as the core decides it (B27): the card leaves it to the panel (D-07).
   const left = landingLeft(node);
-  if (commit) rows.push(["main", <span key="commit" className="font-mono text-caption" title={commit} data-panel-commit={commit}>{t("mission.result.main", { commit: shortCommit(commit) })}</span>]);
-  else if (left) rows.push(["main", <span key="left" className="font-semibold text-mission-hold" data-panel-landing={left}>{t(left === "merge" ? "mission.landing.merge" : "mission.landing.join")}</span>]);
+  // The branch its repository's results go to names the row; while none is known the row says where it goes and names no branch (PRD mission-multi-repo B-5; PRD mission-destination B60).
+  const into = nodeDestination(mission, node);
+  const label = into ?? t("mission.popover.into");
+  if (commit) rows.push([label, <span key="commit" className="font-mono text-caption" title={commit} data-panel-commit={commit}>{into ? t("mission.result.main", { branch: into, commit: shortCommit(commit) }) : t("mission.result.commit", { commit: shortCommit(commit) })}</span>]);
+  else if (left) rows.push([label, <span key="left" className="font-semibold text-mission-hold" data-panel-landing={left}>{t(left === "merge" ? "mission.landing.merge" : "mission.landing.join")}</span>]);
   // A done general node's verdict as its card's result line reads it, whatever its preset or plan (PRD node-presets D-08); its line is the conclusion above.
   const result = node.kind === "general" ? resultLine(lineNode(node)) : null;
   if (result && result.shows === "verdict") {
@@ -655,7 +667,7 @@ function Links({ mission, node, onSelect }: { mission: Mission; node: MissionNod
         return (
           <button key={other.key} type="button" onClick={() => onSelect(other.key)} title={other.title} aria-label={`${t(which === "before" ? "mission.panel.waitsOn" : "mission.panel.waitedBy")} · ${other.title}`} className="flex min-w-0 max-w-full items-center gap-xxs rounded-xs border border-border px-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring" data-panel-link={other.key}>
             <span className="min-w-0 truncate">{other.title}</span>
-            {pr != null ? <MissionPrMark number={pr} reference={missionPull(pr, pullRefs([other]), nodeRepo(other)).reference} state={other.pr_state} stale={mission.github_stale} /> : null}
+            {pr != null ? <MissionPrMark number={pr} reference={missionPull(pr, pullRefs([other]), nodeRepo(other)).reference} state={other.pr_state} repo={nodeRepoName(mission, other)} stale={mission.github_stale} /> : null}
           </button>
         );
       })}

@@ -15,8 +15,12 @@ use crate::runtime::desk::test_desk_caller;
 /// (`agent-9`, which hided makes before a thread's create) beside the
 /// fixture's panes, whose `recipient` and `reviewer` the thread started.
 fn thread_seat(runtime: &mut Runtime) -> u64 {
+    thread_seat_for(runtime, None)
+}
+
+fn thread_seat_for(runtime: &mut Runtime, bot: Option<&str>) -> u64 {
     runtime.snapshot.git_worktrees_loading = false;
-    let thread = runtime.test_bot_thread(None, "thread-session", &[], 1, 0);
+    let thread = runtime.test_bot_thread(bot, "thread-session", &[], 1, 0);
     runtime.open_test_desk();
     runtime.test_desk_seat_session(crate::desk::AdapterId::CLAUDE, "thread-session", None);
     runtime.test_bot_project(Some(("workspace", PROJECT)));
@@ -174,24 +178,220 @@ fn a_thread_makes_its_mission_in_its_project_and_conducts_it_as_itself() {
     );
 }
 
-/// D-20, B2: a thread whose words and bot name no registered project makes
-/// no mission, and the answer says what the operator chooses.
 #[test]
-fn a_thread_with_no_project_makes_no_mission_and_is_told_what_to_choose() {
+fn an_unavailable_project_is_not_an_invitation_to_use_the_bot_folder() {
+    for choice in ["temporary", "another device", "missing default"] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        runtime.test_dirs.push(scratch_dir("selected-mission"));
+        runtime.test_make_bot("b3", "Reports");
+        let thread = thread_seat(&mut runtime);
+        if choice == "missing default" {
+            runtime.test_bot_project(Some(("gone", "/gone")));
+        } else {
+            runtime.test_bot_project(None);
+            let row = &mut runtime.snapshot.navigator.workspaces[0];
+            if choice == "temporary" {
+                row.registered = false;
+            } else {
+                row.device_id = "another-machine".into();
+            }
+            let path = row.path.clone();
+            let conversation = runtime.test_conversation_of(thread);
+            let id = conversation.next_id();
+            conversation.push(crate::model::DeskItem::User {
+                id,
+                text: "Investigate".into(),
+                at_ms: 2,
+                mentions: vec![crate::model::DeskMention {
+                    kind: crate::model::DeskMentionKind::Project,
+                    id: path,
+                    name: "selected".into(),
+                }],
+                attachments: Vec::new(),
+                author: Default::default(),
+                intent: None,
+            });
+        }
+        assert_eq!(
+            by_thread(&mut runtime, json!({"op":"create","title":"Report"})).unwrap_err(),
+            "mission_thread_project_unknown",
+            "{choice}"
+        );
+        assert!(runtime.missions.book.missions.is_empty());
+    }
+}
+
+/// The same repository check applies to a pane and a thread, including
+/// absolute paths into another bot's private folder.
+#[test]
+fn only_git_repositories_outside_desk_can_be_named_by_a_mission_node() {
+    use crate::runtime::tests::mission_repos::repository;
+
+    let dir = scratch_dir("mission-repositories");
+    let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
+    let state = tempfile::tempdir_in(&root).unwrap();
+    let other = repository(&state.path().join("desk/bots/b3/nested"));
+    let external = repository(&root.join("outside"));
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
+    runtime.own_node = Arc::new(hide_node::Local::new(Some(root)));
+    runtime.test_dirs.push(state);
+    runtime.test_make_bot("b3", "Reports");
+    let plan = |path: &str| {
+        json!({"op":"plan","plan":{
+            "repos":{"selected":{"path":path}},
+            "nodes":[{"key":"fix","title":"Fix","kind":"change","delivery":"direct",
+                      "repos":["selected"],"criteria":["Fixed"]}]
+        }})
+    };
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op":"create","title":"Pane"}),
+    )
+    .unwrap();
+    let error = command(&mut runtime, "sender", plan(&other)).unwrap_err();
+    assert_eq!(code(&error), "mission_repo_unknown");
+    assert!(error.contains("inside Hide Bot"));
     thread_seat(&mut runtime);
     runtime.test_bot_project(None);
+    by_thread(&mut runtime, json!({"op":"create","title":"Thread"})).unwrap();
+    let error = by_thread(&mut runtime, plan(&other)).unwrap_err();
+    assert_eq!(code(&error), "mission_repo_unknown");
+    assert!(error.contains("inside Hide Bot"));
+    by_thread(&mut runtime, plan(&external)).unwrap();
+    by_thread(&mut runtime, json!({"op":"start"})).unwrap();
+    let actor = &runtime
+        .missions
+        .book
+        .get("mission-2")
+        .unwrap()
+        .conductor
+        .actor;
+    let refused = runtime
+        .mission_spawn_admission_in(actor, None, "mission-2:fix", true, Some(&other))
+        .unwrap_err();
+    assert_eq!(code(&refused), "mission_repo_unknown");
+    let mut worker = spawn(None, "mission-2:fix", Some("Fix it."));
+    if let crate::delivery::Command::Agents {
+        command: crate::coordination::Command::Spawn { repo, .. },
+    } = &mut worker
+    {
+        *repo = None;
+    }
+    let node = crate::node::TEST_NODE;
+    let prepared = runtime
+        .prepare_delivery(
+            node,
+            &test_desk_caller(),
+            &crate::desk::desk_context(node),
+            None,
+            worker,
+        )
+        .unwrap();
     assert_eq!(
+        prepared.spawn_place(),
+        Some((external.as_str(), Some("cause")))
+    );
+}
+
+/// A projectless thread works in its own seat folder with no project
+/// registration. The first worker can use it even before any pane exists.
+#[test]
+fn a_projectless_thread_starts_a_plain_folder_mission_in_its_bot_folder() {
+    for (bot, relative) in [(None, "work"), (Some("b3"), "bots/b3")] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        runtime.test_dirs.push(scratch_dir("bot-mission"));
+        runtime.test_make_bot("b3", "Reports");
+        thread_seat_for(&mut runtime, bot);
+        runtime.test_bot_project(None);
+        let path = runtime.test_dirs[0].path().join("desk").join(relative);
+        let expected = hide_platform::path::to_wire(&path).unwrap();
+        let create = json!({"op":"create", "title":"Report"});
+        runtime.snapshot.git_worktrees_loading = true;
+        assert_eq!(
+            by_thread(&mut runtime, create.clone()).unwrap_err(),
+            "mission_projects_loading"
+        );
+        runtime.snapshot.git_worktrees_loading = false;
+        by_thread(&mut runtime, create).unwrap();
+        let mission = runtime.missions.book.get("mission-1").unwrap();
+        assert!(mission.plain_folder);
+        assert_eq!(mission.bot_folder.as_deref(), Some(bot.unwrap_or("hide")));
+        assert_eq!(mission.project, expected);
+        assert_eq!(mission.checkout_path, expected);
+        assert_eq!(mission.blueprint.destination, None);
+        assert!(!runtime.catalog_workspaces().any(|row| row.path == expected));
+        let refused = by_thread(
+            &mut runtime,
+            json!({"op":"plan","plan":{"nodes":[{
+                "key":"fix","title":"Fix","kind":"change","delivery":"direct","criteria":["Fixed"]
+            }]}}),
+        )
+        .unwrap_err();
+        assert_eq!(code(&refused), "mission_needs_git");
         by_thread(
             &mut runtime,
-            json!({"op": "create", "title": "Fix the bug"})
+            json!({"op":"plan","plan":{"nodes":[{
+                "key":"notes","title":"Notes","kind":"general","criteria":["Report saved"]
+            }]}}),
         )
-        .unwrap_err(),
-        "mission_thread_project_unknown"
-    );
-    assert!(runtime.missions.book.missions.is_empty());
-    assert!(crate::missions::next_action("mission_thread_project_unknown").contains(" with @ "));
+        .unwrap();
+        by_thread(&mut runtime, json!({"op":"start"})).unwrap();
+        let mut command = spawn(None, "mission-1:notes", Some("Write the report."));
+        if let crate::delivery::Command::Agents {
+            command: crate::coordination::Command::Spawn { repo, branch, .. },
+        } = &mut command
+        {
+            *repo = None;
+            *branch = None;
+        }
+        let node = crate::node::TEST_NODE;
+        let prepared = runtime
+            .prepare_delivery(
+                node,
+                &test_desk_caller(),
+                &crate::desk::desk_context(node),
+                None,
+                command,
+            )
+            .unwrap();
+        assert_eq!(prepared.spawn_place(), Some((expected.as_str(), None)));
+        // An older build wrote the record back without its owner. The
+        // original seat can still start work, and no other seat can.
+        runtime
+            .missions
+            .book
+            .get_mut("mission-1")
+            .unwrap()
+            .bot_folder = None;
+        let mission = runtime.missions.book.get("mission-1").unwrap();
+        assert!(runtime.desk_mission_uses_bot_folder(mission));
+        assert!(
+            runtime
+                .desk_worker_folder(&mission.conductor.actor, None, Some(&expected))
+                .unwrap()
+                .is_some()
+        );
+        if let Some(bot) = bot {
+            runtime.test_bot_leaving(bot);
+            let actor = &runtime
+                .missions
+                .book
+                .get("mission-1")
+                .unwrap()
+                .conductor
+                .actor;
+            assert_eq!(
+                runtime
+                    .desk_worker_folder(actor, None, Some(&expected))
+                    .unwrap_err(),
+                "spawn_bot_folder_unavailable"
+            );
+        }
+    }
 }
 
 /// D-21, B3: a thread conducts one open mission, one waiting for its merges

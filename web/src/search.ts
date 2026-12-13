@@ -470,7 +470,7 @@ export function missionEntries(rest: SnapshotRest | null): SearchEntry[] {
     return {
       id: `mission:${mission.id}`,
       title: mission.title,
-      subtitle: `${done}/${total} · ${mission.project}`,
+      subtitle: `${done}/${total} · ${mission.bot_folder_name ?? mission.project}`,
       kind: "mission",
       group: MISSIONS_GROUP,
       missionId: mission.id,

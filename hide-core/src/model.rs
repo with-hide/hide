@@ -3160,10 +3160,9 @@ pub struct WorkspaceSnapshot {
     /// (D-07), so an unregistered workspace is never pinned.
     #[serde(default)]
     pub pinned: bool,
-    /// The core keeps this project off every list (the sidebar, the phone,
-    /// the project picker): an automation's own folder, registered only so
-    /// its runs can start there (PRD automations D-08, B30). Absent while
-    /// false.
+    /// The sidebar, phone and project picker omit internal workspaces
+    /// for automation runs and workers in a bot's own folder. Absent
+    /// while false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unlisted: bool,
     pub checkouts: Vec<CheckoutSnapshot>,

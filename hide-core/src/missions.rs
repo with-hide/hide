@@ -2163,6 +2163,9 @@ pub struct Mission {
     /// general nodes only (`mission_needs_git`). A build before it drops the
     /// field and takes the mission as a Git project's.
     pub plain_folder: bool,
+    /// The owner of an unregistered seat folder. Keep it through a
+    /// restart or a deleted thread, even with no worker in the catalog.
+    pub bot_folder: Option<String>,
     pub device_id: String,
     pub conductor: Conductor,
     pub status: MissionStatus,
@@ -4972,7 +4975,7 @@ pub fn next_action(code: &str) -> &'static str {
             "You conduct one open mission at a time, and the refusal names the one you conduct now: finish it first (one waiting for its merges ends once the operator merges what hide mission show lists, so tell them what to merge), or close or cancel it with hide mission close, then create the next"
         }
         "mission_thread_project_unknown" => {
-            "This thread names no project for the mission: ask the operator in your reply which registered project it works in; they name it with @ in their next message, or give this bot a default project in its settings, and you create the mission again"
+            "Check that the selected project is registered and available on the machine running the bot. Ask the operator to name a project there with @ or clear the selection and any missing default project, then retry when the bot folder is available"
         }
         "mission_thread_session" => {
             "A Hide Bot thread conducts the missions it starts itself, so a session it started neither makes nor takes one: report what you found to the thread the refusal names with hide letter send <it> --kind report, and it makes the mission"
@@ -5272,10 +5275,10 @@ pub fn next_action(code: &str) -> &'static str {
             "Run the command from a pane in a checkout of a registered project"
         }
         "mission_needs_git" => {
-            "The node works in a plain folder, not a Git repository (the detail names the node; with none, the destination of a mission made in one): a code node (change) works on a branch and a waiting node (wait) on a pull request, its CI or a branch needs one too (a wait on another mission or its node does not), and so does a destination branch. Name the Git repository it works in with \"repos\": [\"<key>\"] on the node, a folder of that name below the mission's folder or one the plan's top \"repos\" table gives a path (see hide mission help); or plan the work as general nodes (kind general, with a preset or none), which run in the folder itself"
+            "In a plain folder, including a bot's own folder, plan general nodes without a destination. You can wait on another mission or its node. For code or a wait on a pull request, CI or a branch, give the node a Git repository with \"repos\": [\"<key>\"]. Use a folder below the mission home or give the key a path in the plan's top \"repos\" table (see hide mission help)"
         }
         "mission_repo_unknown" => {
-            "The plan names a repository its machine did not read as one (the detail names its key, its path and why): give the key a path to a Git repository on the mission's machine in the plan's top \"repos\" table, {\"<key>\": {\"path\": \"../fe-a\"}}, relative to the mission's folder or absolute; for a submodule, name the repository that holds it"
+            "Check the key, path and reason in the detail. A repository inside a Hide Bot folder cannot be a mission repository. Move it outside Desk and register it as a project. Give the key a relative or absolute Git repository path on the mission's machine in the plan's top \"repos\" table, {\"<key>\": {\"path\": \"../fe-a\"}}. For a submodule, name the repository that holds it"
         }
         "mission_repo_key_invalid" => {
             "A repository key is one folder name every system keeps: lower-case letters, digits, '.', '_' and '-', starting with a letter or digit, ending in neither '.' nor '-', no Windows device name (con, nul, com1...), and no two keys alike in another case, none the mission's own folder's (the detail names it). Write a key that is, with the folder as its path: \"repos\": {\"web\": {\"path\": \"Web App\"}}"
@@ -5782,6 +5785,7 @@ pub(crate) mod tests {
             workspace_id: "ws-1".into(),
             checkout_path: "/repo".into(),
             plain_folder: false,
+            bot_folder: None,
             device_id: "node-a".into(),
             conductor: Conductor {
                 actor: actor("w1:p1"),

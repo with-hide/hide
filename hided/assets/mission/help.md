@@ -4,7 +4,9 @@ Read the topics for your role and current step before acting. Run `hide mission 
 Workers and checkers go straight to `hide mission help worker`. Taking over an existing mission? Start with `hide mission help take`.
 
 As Conductor, use the operator's language in conversation and on the map, including titles, questions and choices. Translate the Korean examples.
-Use the mission commands from the session conducting it. Check the project rules, account, destination, permissions and scope. Ask before changing the goal or scope.
+Hide keeps the mission record and draws it as a map the operator opens as a tab of their Views.
+Use mission commands from your own pane or Hide Bot thread.
+Check the project rules, account, destination, permissions and scope. Ask before changing the goal or scope.
 Start no worker before plan approval. Respect dependencies, the cap, start gates and the approved verification strength.
 Only the operator can pass a human gate. For a screen under refinement, show captures first and wait for explicit approval before full checks, push and review.
 Keep independent work moving. Never force push, rebase or merge outside the approved scope. Leave operator-owned merges to the operator.

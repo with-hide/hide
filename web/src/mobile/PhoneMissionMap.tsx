@@ -12,11 +12,11 @@ import { TooltipProvider } from "../components/ui/tooltip";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { MissionGraph } from "../MissionGraph";
 import { MissionMapCanvas } from "../MissionMapCanvas";
-import { branchLine, resultLine, waitCard } from "../missionLine";
+import { resultLine, waitCard } from "../missionLine";
 import { checkerState, checkerWords, failedVerdict, gateWaitedLong, holdReason } from "../missions";
 import type { MissionMapFlow } from "../snapshot";
 import { openDetail } from "./connection";
-import { phoneLineNode, stepState, workerOf } from "./missionModel";
+import { stepState, usePhoneBranchLine, workerOf } from "./missionModel";
 import type { PhoneChecker, PhoneMission, PhoneMissionNode } from "./protocol";
 import { agentOf, usePhone } from "./store";
 
@@ -71,10 +71,9 @@ function PhoneNode({ mission, node }: { mission: PhoneMission; node: PhoneMissio
   const minute = useMinuteClock();
   const long = gateWaitedLong(gate, minute);
   const agent = usePhone((s) => node.agent && agentOf(s.groups, node.agent, s.folded) ? node.agent : null);
-  const line = useMemo(() => phoneLineNode(node, mission.nodes), [node, mission.nodes]);
-  const branch = useMemo(() => branchLine(line, mission.destination ?? null), [line, mission.destination]);
+  const { line, branch, repo } = usePhoneBranchLine(mission, node);
   // A waiting step says what it waits for and how that stands, as the desktop's card does (option A, operator decision on with-hide/hide pull request 2848; PRD core-wait B22); a step a Mac before waits sent with nothing it watches has none.
-  const waits = useMemo(() => waitCard(line, look, minute), [line, look, minute]);
+  const waits = useMemo(() => waitCard(line, look, minute, repo), [line, look, minute, repo]);
   const result = branch || waits || line.kind === "wait" ? null : resultLine(line);
   const waitLine = useWaitWords(node.wait);
   // The time as the desktop's card counts it (`nodeTook`); a stopped step's time since it stopped stays on the Mac (operator decision 2026-11-13).

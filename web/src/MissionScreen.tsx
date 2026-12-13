@@ -137,6 +137,7 @@ export function MissionScreen({ actions }: { actions: Actions }) {
         count={shown?.length ?? null}
         connected={connected}
         projects={projects}
+        hasBotFolder={entries?.some(({ mission }) => !!mission.bot_folder_name) ?? false}
         projectId={projectId}
         selectedProject={selected?.mission.workspace_id ?? null}
       />
@@ -148,7 +149,7 @@ export function MissionScreen({ actions }: { actions: Actions }) {
       ) : detail && selected ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col missions-split:flex-row" data-mission-split="true">
           <List groups={groups} selected={selected.mission.id} connected={connected} actions={actions} />
-          <Detail mission={selected.mission} project={projectLabel(selected.mission.workspace_id)} actions={actions} />
+          <Detail mission={selected.mission} project={selected.mission.bot_folder_name ?? projectLabel(selected.mission.workspace_id)} actions={actions} />
         </div>
       ) : (
         <Table groups={groups} empty={entries?.length === 0} filtered={projectId !== null} connected={connected} projectLabel={projectLabel} actions={actions} />
@@ -161,11 +162,12 @@ export function MissionScreen({ actions }: { actions: Actions }) {
  * The head (B3, B9): `미션 · <device> · N개`, the device's `연결 안 됨` while it does not
  * answer, and the project chips, `모든 프로젝트` first.
  */
-function Head({ device, count, connected, projects, projectId, selectedProject }: {
+function Head({ device, count, connected, projects, hasBotFolder, projectId, selectedProject }: {
   device: string;
   count: number | null;
   connected: boolean;
   projects: readonly MissionProject[];
+  hasBotFolder: boolean;
   projectId: string | null;
   /** The project of the mission the detail shows, if any. */
   selectedProject: string | null;
@@ -180,7 +182,7 @@ function Head({ device, count, connected, projects, projectId, selectedProject }
           {count !== null ? <span className="shrink-0 text-body tabular-nums text-muted-foreground" data-mission-screen-count={count}>· {t("missionScreen.count", { count })}</span> : null}
         </h1>
         {connected ? null : <Badge variant="outline" className="text-muted-foreground" data-mission-screen-offline="true">{t("missionScreen.offline")}</Badge>}
-        {projects.length > 1 ? (
+        {projects.length > (hasBotFolder ? 0 : 1) ? (
           <ToggleGroup
             type="single"
             variant="pill"
@@ -306,7 +308,7 @@ function TableGroup({ group, entries, connected, projectLabel, actions }: { grou
   return (
     <section className="flex min-w-0 flex-col border-t border-border/60 px-lg pt-md pb-sm first-of-type:border-t-0" aria-label={`${name(group)} ${entries.length}`} data-mission-group={group} data-mission-group-count={entries.length}>
       <GroupHead group={group} count={entries.length} className="px-xs pb-xs" />
-      {rows.map((entry) => <TableRow key={entry.mission.id} entry={entry} connected={connected} project={projectLabel(entry.mission.workspace_id)} actions={actions} />)}
+      {rows.map((entry) => <TableRow key={entry.mission.id} entry={entry} connected={connected} project={entry.mission.bot_folder_name ?? projectLabel(entry.mission.workspace_id)} actions={actions} />)}
     </section>
   );
 }

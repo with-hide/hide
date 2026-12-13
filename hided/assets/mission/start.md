@@ -4,11 +4,15 @@
   Hide refuses a worker before that (`mission_not_started`).
 - A Hide Bot thread is itself the Conductor of a mission it creates.
   Follow this same guide and the mission's settings, including its merge scope, even if a brief says otherwise.
+  At creation Hide uses the registered project named with `@` in the latest message, then the bot's default project.
+  If a chosen project is missing or registered only on another machine, ask the operator to name one on the bot's machine or clear the selection and any missing default.
+  With neither, it uses the bot's own working folder on the machine running the bot, without adding a project.
   Start sessions with `--parent here`.
   Mission updates, child letters and the operator's answers arrive with the next turn.
 - Start each worker with `hide agent spawn --parent here --intent <mission-id>:<node-key> --brief-file <path> …`, a `change` node in its own worktree (`--branch` a new branch, `--path` beside the repository), a `general` node in its repository's checkout: in a Git repository, `--branch` the branch that checkout has out, which opens that checkout rather than a new worktree.
   A node's worker works in its node's repository: `--repo` may be left out, and its worktree starts from that repository's destination; a `--repo` naming another repository is refused with both folders named (`mission_other_repository`). `hide mission show <node>` names the repository and its destination.
-  In a plain-folder home, leave out `--repo` and `--branch` for a node that works in the folder: the worker starts in the folder itself, where you are.
+  In a plain-folder home, leave out `--repo` and `--branch` for a node that works in the folder.
+  The worker starts in the same folder even if the thread later names another project.
   The brief is the worker's first prompt: Hide submits it once the agent takes input and keeps it as a delivered letter under the node's intent, so the worker starts on it without anyone typing and a wake later finds it.
   Hide keeps the brief with the node when you bind the worker, and the node's panel shows it folded under Instructions for as long as the node is on the map, so write it as the one place the worker's instructions live.
   A node's worker without a brief is refused (`mission_brief_missing`); a brief holds at most 16 KiB, so a longer one goes in a file the brief names, and on a node with a reviewer or a verifier Hide's end line counts in the 16 KiB too (`mission_brief_too_long` names the bytes over).

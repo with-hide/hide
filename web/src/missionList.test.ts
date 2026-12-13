@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deviceMissions, groupMissions, listedMissions, missionEntry, missionPillKey, missionProjects, rowLine, rowLineText } from "./missionList";
+import { deviceMissions, groupMissions, listedMissions, missionEntry, missionPillKey, missionProjectLabel, missionProjects, rowLine, rowLineText } from "./missionList";
 import type { Notices } from "./notices";
 import { workerEscalation } from "./missions";
 import { missionHome } from "./devices";
@@ -32,6 +32,14 @@ const group = (m: Mission, rows: (node: MissionNode) => AgentRow | null = noRows
 const turns = (m: Mission, rows: (node: MissionNode) => AgentRow | null = noRows) => entryOf(m, true, rows).turn.length;
 
 describe("the missions a device lists (D-06, B3)", () => {
+  it("keeps the bot name on a mission without offering its folder as a project", () => {
+    const report = mission("report", { workspace_id: "folder", project: "/desk/bots/b3", bot_folder_name: "Reports" });
+    const catalog = [{ id: "folder", label: "b3" }];
+    expect(missionProjects([report, mission("other")], catalog)).toEqual([{ id: "w", label: "repo" }]);
+    expect(missionProjectLabel(report, catalog)).toBe("Reports");
+    expect(missionProjectLabel(report, [])).toBe("Reports");
+  });
+
   it("takes every project's missions of the device and none of another device's", () => {
     const missions = [mission("a"), mission("b", { workspace_id: "w2", project: "/other" }), mission("c", { device_id: "mini" })];
     expect(deviceMissions(missions, "mac", own).map((m) => m.id)).toEqual(["a", "b"]);

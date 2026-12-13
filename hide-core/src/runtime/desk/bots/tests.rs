@@ -885,7 +885,7 @@ fn a_thread_s_session_starts_in_the_project_its_words_name_else_its_bot_s() {
     let place = |runtime: &mut Runtime, thread: u64, branch: Option<&str>| {
         let asked =
             runtime.desk_bot_place(&crate::delivery::Actor::desk_thread(thread, node), None);
-        runtime.spawn_place(&crate::desk::desk_context(node), None, asked, branch)
+        runtime.spawn_place(&crate::desk::desk_context(node), None, None, asked, branch)
     };
 
     post(&mut runtime, Some("b1"), "deploy").unwrap();
@@ -1585,6 +1585,10 @@ fn a_bot_s_folder_is_never_a_project() {
         .unwrap()
         .join(desk.strip_prefix(root.path()).unwrap());
     assert!(runtime.desk_folder_holds(&wire(&canonical.join("bots"))));
+    post(&mut runtime, Some("b1"), "Report").unwrap();
+    let actor = crate::delivery::Actor::desk_thread(1, crate::node::TEST_NODE);
+    let folder = runtime.desk_work_folder(&actor).unwrap();
+    assert_eq!(folder.path().unwrap(), canonical.join("bots").join("b1"));
     let added = runtime.dispatch_json(
         &serde_json::to_vec(&json!({
             "schema_version": crate::model::SCHEMA_VERSION,

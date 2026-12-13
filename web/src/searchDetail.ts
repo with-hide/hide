@@ -117,7 +117,7 @@ export function detailOf(rest: SnapshotRest | null, entry: SearchEntry, now: num
     case "mission": {
       const mission = rest?.missions?.items.find((one) => one.id === entry.missionId);
       const counts = mission ? missionCounts(mission) : null;
-      return { ...base, kind: t("kind.mission"), title: entry.title, tags: counts ? [`${counts.done}/${counts.total}`] : [], facts: present([[t("common.project"), mission?.project]]), action: t("common.open") };
+      return { ...base, kind: t("kind.mission"), title: entry.title, tags: counts ? [`${counts.done}/${counts.total}`] : [], facts: present([mission?.bot_folder_name ? [t("automationScreen.detail.bot"), mission.bot_folder_name] : [t("common.project"), mission?.project]]), action: t("common.open") };
     }
     case "checkout": {
       // A Recent row of a device that is not connected: the names the record kept and nothing else, and ↵ does nothing, so no action is offered.
