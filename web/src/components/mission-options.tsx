@@ -15,17 +15,21 @@ import { Hint, Tooltip, TooltipContent, TooltipTrigger, useHintOpen } from "./ui
 /**
  * The branch the mission's results go to, cut with `…` when long and whole on
  * hover (B30). On the phone (`touch`), which has no hover and no popover
- * (D-38), the tag names itself to a screen reader instead of hinting.
+ * (D-38), the tag names itself to a screen reader instead of hinting. A
+ * mission that works in several repositories draws one tag per repository,
+ * each led by its repository's name (`repo`, PRD mission-multi-repo D-18).
  */
-export function MissionDestinationTag({ branch, touch = false, className }: { branch: string; touch?: boolean; className?: string }) {
+export function MissionDestinationTag({ branch, repo = null, touch = false, className }: { branch: string; repo?: string | null; touch?: boolean; className?: string }) {
   const { t } = useInterfaceTranslation();
-  const label = t("mission.head.destination", { branch });
+  const label = [repo, t("mission.head.destination", { branch })].filter(Boolean).join(" · ");
   const tag = (
     <span
       className={cn("flex min-w-0 max-w-(--size-flow-title) shrink items-center gap-xxs rounded-xs border border-mission-land/40 px-xs font-mono text-caption text-mission-land", className)}
       data-mission-destination={branch}
+      data-mission-destination-repo={repo ?? undefined}
       {...(touch ? { role: "note", "aria-label": label } : {})}
     >
+      {repo ? <span className="min-w-0 max-w-(--size-mission-repo-name) shrink-0 truncate font-semibold">{repo}</span> : null}
       <span aria-hidden="true" className="shrink-0">→</span>
       <span className="min-w-0 truncate">{branch}</span>
     </span>

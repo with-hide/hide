@@ -105,6 +105,8 @@ export type LineMark = PrState | "pull" | "branch" | "plan_pr" | "plan_direct";
 export type LineTo = { kind: "branch"; name: string; elsewhere: boolean } | { kind: "stack"; pr: number; reference: ChangeRequestRef | null; state: PrState | null };
 
 export type BranchLine = {
+  /** The name of the repository the line is in, drawn first, while the mission names repositories (PRD mission-multi-repo D-18); null otherwise. */
+  repo: string | null;
   mark: LineMark;
   /** `#n` as its host writes it (`reference`, the one the node carries), and `+N` for the others the node holds. */
   pr: { number: number; reference?: ChangeRequestRef | null; more: number } | null;
@@ -122,14 +124,16 @@ export type BranchLine = {
 
 /**
  * A code node's branch line, or null for a node that changes no code.
- * `destination` is the mission's destination branch as the core sends it,
- * null when it could not be read.
+ * `destination` is the destination branch of the node's repository as the
+ * core sends it (`repoDestination`), null when it could not be read; `repo`
+ * the repository's name the line leads with, null while the mission names
+ * none (`nodeRepoName`).
  */
-export function branchLine(node: LineNode, destination: string | null): BranchLine | null {
-  return changesCode(node) ? ownLine(node, destination) : null;
+export function branchLine(node: LineNode, destination: string | null, repo: string | null = null): BranchLine | null {
+  return changesCode(node) ? { repo, ...ownLine(node, destination) } : null;
 }
 
-function ownLine(node: LineNode, destination: string | null): BranchLine {
+function ownLine(node: LineNode, destination: string | null): Omit<BranchLine, "repo"> {
   const byPr = node.delivery !== "direct" || node.pr != null;
   const person = node.merge?.by === "operator" ? node.merge.state : null;
   const to = node.base_pr != null ? { kind: "stack" as const, pr: node.base_pr, reference: node.base_reference ?? null, state: node.base_state ?? null } : branchTo(byPr ? (node.pr_base ?? destination) : destination, destination);
@@ -376,7 +380,7 @@ export function linePrLabel(pr: NonNullable<BranchLine["pr"]>): string {
  */
 export function branchLineWords(line: BranchLine, t: TFunction<"translation">): string {
   const head = line.plan ? [t(line.plan === "pr" ? "mission.foot.planPr" : "mission.foot.planDirect")] : [line.pr ? linePrLabel(line.pr) : null, line.branch ? line.branch.name : null];
-  const path = [...head, line.to ? `→ ${lineToWords(line.to, t)}` : null].filter(Boolean).join(" ");
+  const path = [line.repo, ...head, line.to ? `→ ${lineToWords(line.to, t)}` : null].filter(Boolean).join(" ");
   const state = line.mark in PR_LOOK ? t(PR_LOOK[line.mark as PrState].word) : null;
   const person = line.person ? [t("mission.merge.mine"), line.person === "due" ? t("mission.merge.turn") : line.person === "merged" ? t("mission.merge.merged") : null] : [];
   return [path, line.direct ? t("mission.foot.planDirect") : null, state, ...person].filter(Boolean).join(" · ");

@@ -4,11 +4,12 @@ import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { planNowLine } from "../plans";
 import type { TFunction } from "i18next";
-import { attentionReasonText, cardLine, escalationWhy, holdReason, missionOpen, missionPulls, missionResultCounts, pullRefs, skipWords, stageWord, summaryGroups, type HoldReason, type MissionPulls } from "../missions";
+import { attentionReasonText, cardLine, escalationWhy, holdReason, missionOpen, missionPulls, missionResultCounts, nodeRepo, pullKey, pullRefs, skipWords, stageWord, summaryGroups, type HoldReason, type MissionPulls } from "../missions";
 import { useWorkerEscalation } from "../missionWorkers";
 import type { Mission, MissionAttentionTo, MissionNode, MissionSkip } from "../snapshot";
 import { formatElapsed, useElapsed } from "./elapsed";
 import { MissionPrMark } from "./mission-pr";
+import { repoName } from "../missionRepos";
 import { Button } from "./ui/button";
 
 // The map's right column while no node is picked (PRD mission-tool D-13,
@@ -174,7 +175,10 @@ function NodeName({ node, onSelect }: { node: MissionNode; onSelect: (key: strin
 function Pulls({ mission, nodes }: { mission: Mission; nodes: ReturnType<typeof missionPulls> }) {
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs">
-      {nodes.map(({ node, pr }) => <MissionPrMark key={pr.number} number={pr.number} reference={pr.reference} state={pr.state} stale={mission.github_stale} title={node.title} data-mission-summary-pr={pr.number} />)}
+      {nodes.map(({ node, pr }) => {
+        const repo = pr.repo ?? nodeRepo(node);
+        return <MissionPrMark key={pullKey(repo, pr.number)} number={pr.number} reference={pr.reference} state={pr.state} repo={repoName(mission, repo)} stale={mission.github_stale} title={node.title} data-mission-summary-pr={pr.number} />;
+      })}
     </span>
   );
 }

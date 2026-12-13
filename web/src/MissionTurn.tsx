@@ -5,6 +5,7 @@ import { AttentionChoices } from "./components/mission-attention";
 import { useElapsed } from "./components/elapsed";
 import { HumanTurnDone, HumanTurnLine } from "./components/human-turn";
 import { MissionPrMark } from "./components/mission-pr";
+import { repoName } from "./missionRepos";
 import { HeldRowMenu, NetHandBack } from "./components/safety-net-choices";
 import { StatusMark } from "./components/status-mark";
 import { Button } from "./components/ui/button";
@@ -78,7 +79,7 @@ export function MissionTurnItem({ item, mission, device, actions, onSelect }: { 
       return (
         <Row data-mission-turn-item="worker_blocked">
           <StatusMark mark="turn" />
-          <NodeChip node={item.node} onSelect={onSelect} />
+          <NodeChip mission={mission} node={item.node} onSelect={onSelect} />
           <span className="min-w-0 flex-1 truncate text-body" title={item.line ?? undefined} data-mission-turn-cause={item.cause}>
             {t("mission.turn.workerBlocked")}: {item.line ?? t(`mission.turn.cause.${item.cause}`)}
           </span>
@@ -86,7 +87,7 @@ export function MissionTurnItem({ item, mission, device, actions, onSelect }: { 
         </Row>
       );
     case "human_turn":
-      return <HumanTurnItem node={item.node} actions={actions} onSelect={onSelect} />;
+      return <HumanTurnItem mission={mission} node={item.node} actions={actions} onSelect={onSelect} />;
     case "takeover":
     case "safety_net":
       // A new card from the core is a new card: a press on the one before leaves nothing off on it.
@@ -97,7 +98,7 @@ export function MissionTurnItem({ item, mission, device, actions, onSelect }: { 
       return (
         <Row data-mission-turn-item="attention" data-mission-turn-reason={item.attention.reason}>
           <StatusMark mark="turn" />
-          <NodeChip node={item.node} onSelect={onSelect} />
+          <NodeChip mission={mission} node={item.node} onSelect={onSelect} />
           <span className="min-w-0 shrink truncate text-body" title={what} data-mission-turn-what="true">{what}</span>
           <AttentionChoices key={`${item.node.key}-${item.attention.since_unix_ms}`} mission={mission} node={item.node} attention={item.attention} actions={actions} className="ml-auto" />
         </Row>
@@ -111,7 +112,7 @@ export function MissionTurnItem({ item, mission, device, actions, onSelect }: { 
             {item.nodes.map((node, index) => (
               <span key={node.key} className="flex min-w-0 items-center gap-xxs">
                 {index > 0 ? <span aria-hidden="true" className="text-muted-foreground">→</span> : null}
-                <NodeChip node={node} onSelect={onSelect} merging={!item.git} />
+                <NodeChip mission={mission} node={node} onSelect={onSelect} merging={!item.git} />
               </span>
             ))}
           </span>
@@ -177,7 +178,7 @@ function HeldRow({ mission, held, disabled, onChoose, onSelect }: { mission: Mis
   const reason = attentionReasonText(held.reason, held.pr, t, 0, pullRefs([...mission.nodes, { attention: held }]));
   return (
     <li className="flex min-w-0 items-center gap-sm text-body" data-mission-held-node={held.key} data-mission-turn-reason={held.reason}>
-      {node ? <NodeChip node={node} onSelect={onSelect} /> : <span className="min-w-0 shrink truncate text-caption">{held.title}</span>}
+      {node ? <NodeChip mission={mission} node={node} onSelect={onSelect} /> : <span className="min-w-0 shrink truncate text-caption">{held.title}</span>}
       <span className="min-w-0 flex-1 truncate" title={reason}>{reason}</span>
       {age ? <span className="shrink-0 text-caption text-muted-foreground">{t("mission.net.age", { age })}</span> : null}
       <HeldRowMenu held={held} choices={heldRowChoices(held)} disabled={disabled} onChoose={onChoose} />
@@ -192,14 +193,14 @@ function HeldRow({ mission, held, disabled, onChoose, onSelect }: { mission: Mis
  * Needs You and the pane's head too. The declaration is the one its worker
  * row leads with, the same row whose escalation made this item.
  */
-function HumanTurnItem({ node, actions, onSelect }: { node: MissionNode; actions: Actions; onSelect: (key: string) => void }) {
+function HumanTurnItem({ mission, node, actions, onSelect }: { mission: Mission; node: MissionNode; actions: Actions; onSelect: (key: string) => void }) {
   const { t } = useInterfaceTranslation();
   const turn = useWorkerHumanTurn(node);
   if (!turn) return null;
   return (
     <Row data-mission-turn-item="human_turn">
       <StatusMark mark="turn" human label={t("agents.human.mark")} />
-      <NodeChip node={node} onSelect={onSelect} />
+      <NodeChip mission={mission} node={node} onSelect={onSelect} />
       <HumanTurnLine turn={turn} copy={actions.copyText} className="flex-1 text-body" />
       <HumanTurnDone turn={turn} actions={actions} className="shrink-0" />
       {node.pane_id ? <Button size="sm" variant="ghost" onClick={() => actions.openAgent(node.pane_id!)} data-mission-turn-terminal="true">{t("mission.toTerminal")}</Button> : null}
@@ -212,13 +213,13 @@ function Row({ children, ...data }: { children: ReactNode } & Record<`data-${str
 }
 
 /** A node named in 내 차례, which picks it on the map (B25): its title, with its pull request's mark when it has one (PRD mission-tool B18). */
-function NodeChip({ node, onSelect, merging = false }: { node: MissionNode; onSelect: (key: string) => void; merging?: boolean }) {
+function NodeChip({ mission, node, onSelect, merging = false }: { mission: Mission; node: MissionNode; onSelect: (key: string) => void; merging?: boolean }) {
   const number = node.pr ?? (node.external && "pr" in node.external ? node.external.pr : null);
-  const pull = merging ? mergePull(node) : { number, state: node.pr_state, reference: number == null ? null : missionPull(number, pullRefs([node]), nodeRepo(node)).reference, more: 0 };
+  const pull = merging ? mergePull(node) : { number, repo: nodeRepo(node), state: node.pr_state, reference: number == null ? null : missionPull(number, pullRefs([node]), nodeRepo(node)).reference, more: 0 };
   return (
     <button type="button" onClick={() => onSelect(node.key)} title={node.title} className="flex min-w-0 max-w-(--size-flow-title) shrink items-center gap-xxs rounded-xs bg-muted px-xs text-caption outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring" data-mission-turn-node={node.key}>
       <span className="min-w-0 truncate">{node.title}</span>
-      {pull.number != null ? <MissionPrMark number={pull.number} reference={pull.reference} state={pull.state} /> : null}
+      {pull.number != null ? <MissionPrMark number={pull.number} reference={pull.reference} state={pull.state} repo={repoName(mission, pull.repo)} /> : null}
       {pull.more > 0 ? <span>+{pull.more}</span> : null}
     </button>
   );

@@ -32,7 +32,8 @@ import { MissionNodePanel } from "./MissionNodePanel";
 import { MissionTurn } from "./MissionTurn";
 import { markWord, MissionNumber, useMissionDeviceName, useNodeRun } from "./missionParts";
 import { branchLine, lineNode, resultLine, waitCard } from "./missionLine";
-import { landsInDestination, missionOptions } from "./missionOptions";
+import { missionOptions } from "./missionOptions";
+import { headDestinations, nodeRepoName, repoDestination, sameRepoNodes } from "./missionRepos";
 import { DEFAULT_CONDUCTOR } from "./conductorSettings";
 import { STATE_PILL } from "./missionList";
 import { planCount } from "./plans";
@@ -64,6 +65,7 @@ import {
   reportLine,
   stackWaiting,
   warningWords,
+  nodeRepo,
   type NodeLook,
 } from "./missions";
 import { machineName } from "./screenMachine";
@@ -269,7 +271,7 @@ function Head({ mission, actions }: { mission: Mission; actions: Actions }) {
         </>
       ) : null}
       {/* Where the results go and what the mission applies (PRD mission-destination D-18, D-50): a tag only while a node lands in the destination, the options in grey. */}
-      {mission.destination && landsInDestination(mission.nodes) ? <MissionDestinationTag branch={mission.destination} /> : null}
+      {headDestinations(mission).map((to) => <MissionDestinationTag key={to.repo ?? ""} branch={to.branch} repo={to.repo} />)}
       {/* The external tool whose agent conducts it (PRD hide-external-control B30, D-15), wherever the map is drawn: the mission screen, a detail panel, the Desk. */}
       <ToolMark tool={mission.tool} className="max-w-2/5" />
       {/* The head stays one line (B24): the options take what room is left and truncate, moving to a line of their own only when less than their least width is left. */}
@@ -365,7 +367,8 @@ function NodeCard({ mission, node, end, selected, dimmed, onSelect, onRename, ac
   // How the node's work goes is one bar of cells under its title, from the worker's plan once it exists, else the Conductor's steps; its count is in the card's name, never a second number on the card.
   const work = nodeSteps(node);
   // Where its result goes (D-52), or for a node that changes no code what it found (D-54).
-  const branch = useMemo(() => branchLine(lineNode(node, mission.nodes), mission.destination ?? null), [node, mission.nodes, mission.destination]);
+  // Its line names its repository's branch and, once the mission works in several repositories, the repository (PRD mission-multi-repo D-18).
+  const branch = useMemo(() => branchLine(lineNode(node, sameRepoNodes(mission.nodes, node)), repoDestination(mission, nodeRepo(node)), nodeRepoName(mission, node)), [node, mission]);
   // A waiting node says what it waits for and how that stands instead (option A, operator decision on with-hide/hide pull request 2848; PRD core-wait D-15-D-17).
   const waits = useMemo(() => waitCard(lineNode(node), look, minute), [node, look, minute]);
   const result = branch || waits ? null : resultLine(lineNode(node));

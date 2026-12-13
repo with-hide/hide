@@ -10,10 +10,11 @@ import type { TFunction } from "i18next";
 import { useMemo } from "react";
 import { missionEntry, type MissionEntry } from "../missionList";
 import {
-  attentionReasonText, cardGate, escalationWhy, holdReason, missionCounts, missionOpen, nodeLook, nodePace, openAttention, pullRefs, workerAsleep, type MissionPulls,
+  attentionReasonText, cardGate, escalationWhy, holdReason, missionCounts, missionOpen, nodeLook, nodePace, nodeRepo, openAttention, pullRefs, workerAsleep, type MissionPulls,
   type NodeLook, type NodePace, type WorkerEscalation,
 } from "../missions";
-import type { LineNode } from "../missionLine";
+import { branchLine, type BranchLine, type LineNode } from "../missionLine";
+import { nodeRepoName, repoDestination, sameRepoNodes } from "../missionRepos";
 import type { MissionHeldNode } from "../snapshot";
 import type { Notices } from "../notices";
 import type { AgentKey, PhoneMission, PhoneMissionNode, PhonePr } from "./protocol";
@@ -68,6 +69,19 @@ export function phoneLineNode(node: PhoneMissionNode, nodes: readonly Pick<Phone
   const base = node.base_pr == null ? null : nodes.find((one) => one.pr === node.base_pr);
   const wait_target = node.wait_memory != null ? { memory: node.wait_memory } : node.wait_run != null ? { run: node.wait_run } : node.wait_target;
   return { ...node, wait_target, external, outside, pr_base: node.pr_base ?? null, pr_more: node.pr_more ?? 0, base_state: base?.pr_state ?? null };
+}
+
+/**
+ * A step's line as its card and its list row read it: the step put in the desktop node's shape (`phoneLineNode`), the pull
+ * request it is stacked on found among the steps of its own repository, and its branch line to its repository's destination,
+ * led by the repository's name once the mission works in several (PRD mission-multi-repo D-18). A Mac that sends no
+ * repository's destination but its home's names none for another repository, so that line stops before `→` (B60).
+ */
+export function usePhoneBranchLine(mission: PhoneMission, node: PhoneMissionNode): { line: LineNode; branch: BranchLine | null } {
+  return useMemo(() => {
+    const line = phoneLineNode(node, sameRepoNodes(mission.nodes, node));
+    return { line, branch: branchLine(line, repoDestination(mission, nodeRepo(node)), nodeRepoName(mission, node)) };
+  }, [mission, node]);
 }
 
 /** The references a phone mission's steps carry, by number, and a held cell's, so a reason names a gitlab.com merge request `!12`. */
