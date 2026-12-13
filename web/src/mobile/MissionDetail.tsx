@@ -23,10 +23,11 @@ import { MissionSteps } from "./MissionSteps";
 import { Composer, PageHead } from "./layout";
 import { OfflineText } from "./OfflineText";
 import { phoneSteps, progress } from "./missionModel";
-import { AgentStatusMark } from "./parts";
+import { BotFace } from "./BotFace";
+import { AgentStatusMark, useThreadBot } from "./parts";
 import type { MissionHeldNode, MissionSafetyNet, MissionSkip } from "../snapshot";
-import { noticeText, type AgentKey, type PhoneDecisionView, type PhoneMission } from "./protocol";
-import { agentOf, answerSentFor, closeMission, missionOf, setMissionDraft, setMissionFold, usePhone } from "./store";
+import { noticeText, rowOpens, type PhoneDecisionView, type PhoneMission } from "./protocol";
+import { agentOf, answerSentFor, closeMission, missionOf, openThread, setMissionDraft, setMissionFold, usePhone } from "./store";
 
 export function MissionDetail() {
   const mission = usePhone((s) => missionOf(s.missions, s.missionOpen));
@@ -43,7 +44,11 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
   const { done, total } = progress(mission);
   const stateWord = open ? (mission.conductor.present ? t("mobile.mission.conductor") : t("mission.noConductor")) : t(STATE_PILL[mission.status]);
   const conductorRow = usePhone((s) => agentOf(s.groups, mission.conductor.agent, s.folded));
-  const conductor = conductorRow ? mission.conductor.agent : null;
+  // A Mac before thread Conductors gave the destination to its agent row.
+  const thread = mission.conductor.thread ?? (conductorRow ? rowOpens(conductorRow) : null);
+  const bot = useThreadBot(thread);
+  const agent = conductorRow ? mission.conductor.agent : null;
+  const onConductor = thread && bot ? () => openThread(bot.id, thread.thread) : agent ? () => openDetail(agent) : null;
   const asking = open && mission.decision !== null;
   // A finished mission whose steps stayed on the Mac has no progress to count.
   const stepsOmitted = mission.nodes_omitted ?? 0;
@@ -57,10 +62,11 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
           // One line (Doop 14): the branch gives way first and is cut with `…`, then the Conductor's words; the count never shrinks.
           <span className="flex min-w-0 flex-1 items-center gap-x-xs overflow-hidden whitespace-nowrap">
             <span className="flex min-w-0 shrink items-center gap-xs" data-phone-mission-conductor={mission.conductor.present ? "present" : "none"}>
-              {open && mission.conductor.present && conductorRow ? <AgentStatusMark agent={conductorRow} /> : null}
-              {conductor ? (
-                <Button variant="text" size="inline" className="-my-sm min-h-(--size-touch-target) gap-0 text-body" data-phone-mission-chat="true" onClick={() => openDetail(conductor)}>
-                  {stateWord} {t("mobile.mission.chat")}
+              {bot ? <BotFace bot={bot} size="mark" /> : open && mission.conductor.present && conductorRow ? <AgentStatusMark agent={conductorRow} /> : null}
+              {onConductor ? (
+                <Button variant="text" size="inline" className="-my-sm min-h-(--size-touch-target) min-w-0 gap-xs text-body" data-phone-mission-chat="true" onClick={onConductor}>
+                  <span className="min-w-0 truncate">{stateWord}</span>
+                  <span className="shrink-0">{thread && bot ? ` #${thread.thread}` : ` ${t("mobile.mission.chat")}`}</span>
                   <ChevronRightIcon aria-hidden="true" className="size-(--size-icon)" />
                 </Button>
               ) : <span className="min-w-0 truncate">{stateWord}</span>}
@@ -88,7 +94,7 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
       ) : null}
       <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain px-lg pb-lg", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {asking ? <DecisionCard mission={mission} connected={connected} /> : null}
-        {open && mission.safety_net ? <SafetyNet key={safetyNetKey(mission.safety_net)} mission={mission} net={mission.safety_net} conductor={conductor} /> : null}
+        {open && mission.safety_net ? <SafetyNet key={safetyNetKey(mission.safety_net)} mission={mission} net={mission.safety_net} onConductor={onConductor} /> : null}
         <NetRefusal mission={mission} />
         {/* Where the operator will look, over a plan that waits for approval, as the desktop's map lists it (PRD mission-human-gate B1, B13). */}
         <GatePlanList nodes={mission.status === "planning" ? gatesAhead(mission) : []} className="pt-lg" />
@@ -114,7 +120,7 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
  * told under the card. The phone starts no Conductor: 지휘 다시 열기 is the
  * Mac's.
  */
-function SafetyNet({ mission, net, conductor }: { mission: PhoneMission; net: MissionSafetyNet; conductor: AgentKey | null }) {
+function SafetyNet({ mission, net, onConductor }: { mission: PhoneMission; net: MissionSafetyNet; onConductor: (() => void) | null }) {
   const { t } = useInterfaceTranslation();
   const age = useElapsed(mission.stale ? null : net.since_unix_ms);
   const error = usePhone((s) => (s.missionNetError?.mission === mission.id ? s.missionNetError.notice : null));
@@ -137,8 +143,8 @@ function SafetyNet({ mission, net, conductor }: { mission: PhoneMission; net: Mi
       </ul>
       {way === "hand_back" ? (
         <NetHandBack size="phone" disabled={off} onPress={() => settle("hand_back", net.since_unix_ms)} className="self-start" />
-      ) : way === "terminal" && conductor ? (
-        <Button variant="secondary" className="min-h-(--size-touch-target) self-start" data-phone-safety-net-chat="true" onClick={() => openDetail(conductor)}>
+      ) : way === "terminal" && onConductor ? (
+        <Button variant="secondary" className="min-h-(--size-touch-target) self-start" data-phone-safety-net-chat="true" onClick={onConductor}>
           {t("mobile.mission.chat")}
         </Button>
       ) : null}
@@ -266,9 +272,9 @@ function DecisionCard({ mission, connected }: { mission: PhoneMission; connected
           <span className="min-w-0 break-keep"><span className="font-semibold">{view.sent.text}</span> <span className="text-mission-failed">· {t(view.sent.word)}</span></span>
         </p>
       ) : view.sent ? (
-        <p className="flex min-w-0 items-start gap-xs text-body" data-phone-answer-sent={view.sent.state}>
+        <p className="flex min-w-0 items-start gap-xs text-body" data-phone-answer-sent={view.sent.state ?? "answered"}>
           <CheckIcon aria-hidden="true" className="mt-xxs size-(--size-icon) shrink-0 text-mission-done" />
-          <span className="min-w-0 break-keep"><span className="font-semibold text-mission-done">{view.sent.text}</span> <span className="text-muted-foreground">· {t(view.sent.word)}</span></span>
+          <span className="min-w-0 break-keep"><span className="font-semibold text-mission-done">{view.sent.text}</span> {view.sent.word ? <span className="text-muted-foreground">· {t(view.sent.word)}</span> : null}</span>
         </p>
       ) : (
         <div className="flex min-w-0 flex-col gap-sm">

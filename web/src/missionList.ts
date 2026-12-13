@@ -59,8 +59,8 @@ export function listedMissions<M extends MissionBrief>(groups: readonly { group:
 /**
  * One mission as the list draws it: its group, what waits on the operator
  * (`turn`, a decision they answered left out), and the item its row leads with
- * (`lead`): the first of `turn`, else a decision answered and on its way to the
- * Conductor, which the row says in grey as `보냄 · 전달 대기` (B3). The phone's
+ * (`lead`): the first of `turn`, else an answered decision, in grey with
+ * a delivery hint only for answers that have a delivery state (B3). The phone's
  * trimmed mission is one too (`MissionBrief`).
  */
 export type MissionEntry<M extends MissionBrief = Mission> = { mission: M; group: MissionGroup; turn: TurnItem<M["nodes"][number]>[]; lead: TurnItem<M["nodes"][number]> | null };
@@ -70,7 +70,7 @@ export type MissionEntry<M extends MissionBrief = Mission> = { mission: M; group
  * that still asks too, so the group's count is the sidebar row's number (B1); one the operator put away does not, and
  * its row leads with no ask; else a plan or a running mission is 진행 중, a merge wait with nothing for the operator is
  * 머지 기다림, and a finished or cancelled one is 끝남. A decision the operator answered is no longer theirs, so it puts
- * no mission there and its row says it is on its way. The phone's Missions list passes its computer's list as its `notices` frame
+ * no mission there and its row says it was answered. The phone's Missions list passes its computer's list as its `notices` frame
  * carries it (mission-135 phone).
  */
 export function missionEntry<M extends MissionBrief>(mission: M, escalationOf: (node: M["nodes"][number]) => WorkerEscalation | null, notices: Pick<Notices, "items">): MissionEntry<M> {
@@ -155,13 +155,14 @@ export const STATE_PILL: Record<MissionStatus, MessageKey> = {
 
 /**
  * The row's one line (B6): what waits on the operator, else a decision they
- * answered on its way to the Conductor (`답 보냄 · 전달 대기`), else the node
+ * answered (`답함` or `답 보냄 · 전달 대기`), else the node
  * at work, else the plan being made. The desktop's mission screen and the
  * phone's list word and draw the same decision, so a mission never reads one
  * way on one screen and another on the other.
  */
 export type RowLine<N extends MissionNodeBrief = MissionNodeBrief> =
   | { kind: "decision"; text: string }
+  | { kind: "answered" }
   | { kind: "sent" }
   | { kind: "takeover"; left: number }
   | { kind: "safety_net"; net: MissionSafetyNet }
@@ -177,7 +178,8 @@ export function rowLine<M extends MissionBrief>(mission: M, turn: TurnItem<M["no
   if (turn) {
     switch (turn.kind) {
       case "decision":
-        return turn.answered ? { kind: "sent" } : { kind: "decision", text: mission.decision ?? "" };
+        if (!turn.answered) return { kind: "decision", text: mission.decision ?? "" };
+        return mission.answer?.state ? { kind: "sent" } : { kind: "answered" };
       case "takeover": {
         // With raises held, the line names them; else what is left for the one who takes it.
         if (turn.net) return { kind: "safety_net", net: turn.net };
@@ -213,6 +215,8 @@ export function rowLineText<N extends MissionNodeBrief>(line: RowLine<N>, t: TFu
   switch (line.kind) {
     case "decision":
       return line.text;
+    case "answered":
+      return t("missionScreen.answered");
     case "sent":
       return t("missionScreen.sent");
     // The row has no pill, so the line says no Conductor holds it, then what is left for the one who takes it.
@@ -232,7 +236,12 @@ export function rowLineText<N extends MissionNodeBrief>(line: RowLine<N>, t: TFu
       return `${look ? `${line.node.title} · ${look}` : line.node.title} · ${attentionReasonText(line.attention.reason, line.attention.pr, t, line.attention.unmet_nodes, pullRefs([line.node], line.named), line.attention.repo ?? "")}`;
     }
     case "landing":
-      return `${t(line.join ? "mission.turn.join" : "mission.turn.mergeDue")} · ${line.nodes.map((node) => { const pr = line.join ? { number: node.pr, reference: node.pr_reference ?? null, more: 0 } : mergePull(node); return pr.number != null ? `${pullLabel({ number: pr.number, reference: pr.reference })}${pr.more > 0 ? ` +${pr.more}` : ""}` : node.title; }).join(" → ")}`;
+      return `${t(line.join ? "mission.turn.join" : "mission.turn.mergeDue")} · ${line.nodes.map((node) => {
+        const pr = line.join ? { number: node.pr, reference: node.pr_reference, more: 0 } : mergePull(node);
+        if (pr.number == null) return node.title;
+        const label = pullLabel({ number: pr.number, reference: pr.reference }, node.pr_reference?.repository.host);
+        return pr.more > 0 ? `${label} +${pr.more}` : label;
+      }).join(" → ")}`;
     case "planning":
       return t("mission.planning");
     case "now":

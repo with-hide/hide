@@ -991,10 +991,14 @@ it("draws the operator's answer to a mission as the desktop's one line, where it
     expect(line.textContent).toContain("실시간으로 따라오게");
     expect(line.getAttribute("data-mission-answer-state")).toBe("unconfirmed");
     expect(line.querySelector("[data-mission-answer-resend]")).not.toBeNull();
+    await serve({ type: "missions", items: [{ ...mission, conductor: { ...mission.conductor, thread: { bot: "deploy", thread: 12 } }, answer: { key: 2, text: answered.answer, option: 1 } }], failed: false });
+    expect(q("[data-desk-item='mission_answer'] [data-mission-answer-sent]")).toBeNull();
     const text = q("[data-desk-chat]")!.textContent ?? "";
     expect(text.indexOf("실시간으로 따라오게")).toBeLessThan(text.indexOf("답을 받았어요"));
     await click("[data-desk-item='mission_answer'] [data-mission-answer-open]");
     expect(store.usePhone.getState()).toMatchObject({ tab: "missions", missionOpen: "mission-148" });
+    expect(q("[data-phone-answer-sent]")?.textContent?.trim()).toBe(answered.answer);
+    expect(q("[data-phone-resend], [data-phone-now]")).toBeNull();
   } finally {
     await unmount();
   }
@@ -1634,4 +1638,49 @@ it("opens the thread an address names on a reload, and the room for an address w
   } finally {
     await second.unmount();
   }
+});
+
+it.each(["thread", "opens", "bot_conductor"] as const)("opens the mission from My turn, then its conducting thread via %s", async (field) => {
+  const { q, serve, click, store, unmount } = await connect();
+  try {
+    const to = { bot: "deploy", thread: 12 };
+    const agent = { device_id: "local", pane_id: "w1:p2" };
+    if (field !== "thread") {
+      const row: PhoneAgent = { ...agent, root_pane_id: agent.pane_id, group: "seen", mark: "waiting", wait: null, descendants_working: 0, agent_kind: "claude", title: "conductor", place: null, device_label: null, changed_at_unix_ms: NOW, line: null, status_code: "idle", demand: "none", emphasized: false, holds_notification: false, [field]: to };
+      await serve({ type: "agents", groups: [], devices: [], interface_language: "en", color_theme: null, folded: [row] });
+    }
+    const conductor = { ...MADE_MISSION.conductor, ...(field === "thread" ? { thread: to } : { agent }) };
+    await serve({ type: "missions", items: [{ ...MADE_MISSION, conductor }], failed: false });
+    const ask: PhoneBotAsk = { ...ASK, ask: { kind: "mission", mission: "m7", title: "Ship 1.3.1", line: "Merge now?" } };
+    await serve({ ...BOTS, asks: [ask] } as ServerFrame);
+    await click("[data-phone-bot-ask] button");
+    expect(q('[data-phone-mission-page="m7"]')).not.toBeNull();
+    expect(q("[data-phone-mission-chat]")?.textContent).toContain("#12");
+    await click("[data-phone-mission-chat]");
+    expect(store.usePhone.getState()).toMatchObject({ tab: "agents", botOpen: "deploy", threadOpen: 12 });
+  } finally { await unmount(); }
+});
+
+it.each(["#", "!"])("shows the thread's remaining %s requests in host notation and opens the mission from the end card", async (prefix) => {
+  const { q, serve, click, answer, store, unmount } = await connect();
+  try {
+    const pr_reference = prefix === "!" ? {
+      repository: { host: "gitlab", authority: "gitlab.com", path: "acme/app" },
+      number: 42, key: "gitlab.com/acme/app#42", label: "!42", url: "https://gitlab.com/acme/app/-/merge_requests/42", checks_url: "", files_url: "",
+    } : null;
+    const mission: PhoneMission = {
+      ...MADE_MISSION, status: "merge_wait", landing_order: ["screen"],
+      conductor: { ...MADE_MISSION.conductor, thread: { bot: "deploy", thread: 12 } },
+      nodes: [{ key: "screen", title: "Layout", kind: "change", status: "done", depends_on: [], blocked: null, delivery: "pr", base_pr: null, stage: null, worker_agent: null, agent: null, escalation: null, attention: null, pr: 42, pr_reference, pr_state: "mergeable", landing: { state: "left", action: "merge" }, merge: { by: "operator", state: "due", prs: [41, 42] } }],
+    };
+    await serve({ type: "missions", items: [mission], failed: false });
+    await serve({ ...BOTS, rows: [row(12, { made: { missions: [mission.id] } })] } as ServerFrame);
+    await click("[data-phone-bot-ask] button");
+    await answer({ ok: true, value: page() });
+    const end = q('[data-thread-mission-end="merge_wait"]');
+    expect(end?.textContent).toContain(`${prefix}41`);
+    expect(end?.textContent).toContain(`${prefix}42`);
+    await click("[data-thread-mission-end] button");
+    expect(store.usePhone.getState().missionOpen).toBe(mission.id);
+  } finally { await unmount(); }
 });

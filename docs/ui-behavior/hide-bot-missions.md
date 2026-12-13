@@ -1,6 +1,6 @@
 # A Hide Bot thread's missions
 
-- Code: `web/src/threadMission.ts`, `web/src/deskRoom.ts`, `web/src/components/desk/thread-mission.tsx`, `web/src/components/conversation/mission-answer-line.tsx`, `web/src/MissionTurn.tsx`, `web/src/DeskScreen.tsx`, `web/src/ownAsks.ts`, `web/src/mobile/OwnRows.tsx`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/mission_events.rs`, `hide-core/src/runtime/desk/made.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/runtime/missions.rs`, `hide-core/src/runtime/mission_views.rs`, `hide-core/src/runtime/desk/views.rs`, `hide-core/src/agent_state/notices.rs`, `hide-core/src/agent_state/notice_table.rs`, `hide-desk/src/instructions.md`, `hided/src/thread_cli.rs`, `hide-core/src/agent_state/tally/phone/bot_thread.rs`
+- Code: `web/src/threadMission.ts`, `web/src/deskRoom.ts`, `web/src/components/desk/thread-mission.tsx`, `web/src/components/mission-answer-input.tsx`, `web/src/components/conversation/mission-answer-line.tsx`, `web/src/components/conversation/mission-merge-card.tsx`, `web/src/mobile/BotThread.tsx`, `web/src/MissionTurn.tsx`, `web/src/DeskScreen.tsx`, `web/src/ownAsks.ts`, `web/src/mobile/OwnRows.tsx`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/mission_events.rs`, `hide-core/src/runtime/desk/made.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/runtime/missions.rs`, `hide-core/src/runtime/mission_views.rs`, `hide-core/src/runtime/desk/views.rs`, `hide-core/src/agent_state/notices.rs`, `hide-core/src/agent_state/notice_table.rs`, `hide-desk/src/instructions.md`, `hided/src/thread_cli.rs`, `hide-core/src/agent_state/tally/phone/bot_thread.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 A mission started from a Hide Bot thread asks and ends in that thread (with-hide/hide#3802, the approved drawing of 2026-12-09 ① ②); the thread's head keeps the mission chip [hide-bot.md](hide-bot.md) describes.
@@ -22,13 +22,19 @@ Check: `a_thread_keeps_the_mission_its_session_led_after_another_session_takes_i
 
 ## What the mission asks, over the thread's box
 
+Rule: the card above the box belongs only to the mission whose Conductor names this thread (`conductor.thread.thread`).
 The core names the missions the thread conducts that ask now in `asking_missions`, earliest question first.
 The first of these holds the card over the box and is named on the thread's 내 차례 line.
-With none asking, the place belongs to the newest open mission the thread conducts (`threadMissions`).
-The card reads `미션이 묻는 것 · M140 · <how long ago>`.
-The mission number opens its map at the thread's left, as the head's chip does.
+Otherwise the thread takes its newest open mission from the snapshot, even if absent from the capped history (`threadMissions`).
+A mission handed off or taken over stays in history without taking that place.
+A decision card above the box opens its map from the heading `M140 · <question>`.
+Other asks keep the heading `미션이 묻는 것 · M140 · <how long ago>` and open the map from the mission number.
+The map opens at the thread's left, as the head's mission chip does.
 A worker named by `터미널로 이동` opens at the thread's left too, with the thread still in view (operator, thread #94, 2026-12-11).
-Its decision is its question, the reason under it, the files and pages it shows (`decision_views`) as the mission screen's own `볼 자료` list (`DecisionViews`), each choice a row with the recommended one marked `추천` in the accent, the rows wrapping long words; a press sends that choice as the operator's own answer through the mission's one answer path (`answerView`, `mission_answer`), never through the bot, and `직접 답하기` opens a field whose Enter sends written words the same way.
+Its decision is its question, the reason under it, the files and pages it shows (`decision_views`) as the mission screen's own `볼 자료` list (`DecisionViews`), each choice a row with the recommended one marked `추천` in the accent, the rows wrapping long words; a press sends that choice as the operator's own answer through the mission's one answer path (`answerView`, `mission_answer`), never through the bot.
+The card always shows the map banner's `MissionAnswerInput`, including when there are no choices.
+Enter sends a written answer, which asks for a fix at a gate.
+A refusal or a disconnected device is shown on the question where the operator pressed.
 Everything else it asks (a gate, a merge, a held raise, held letters, a person's step) is the mission map's 내 차례 row (`MissionTurnItem`) inside the same card, and a mission no Conductor holds with no raise held, which the map says on its Conductor row, is `Conductor 없음` with `이어받기` there.
 A press belongs to the mission it was made on: another mission taking the place never shows it as its own answer.
 Words written in the thread's box always go to its bot (operator decision 2026-12-09).
@@ -47,14 +53,15 @@ The thread holds up to 32 pending answers across all its missions, making room b
 When every place holds an unsettled answer, a new ordinary answer leaves the question open and shows the operator where they pressed to try again after the next turn.
 A gate still takes the answer and records the line even without room for another notice.
 The desktop, phone and `hide thread read` (`operator answered <mission>`, then the question and answer) read that same conversation item.
-The answer line shows `M148 물음: <question> → 나: <answer>` (`MissionAnswerLine`).
+The desktop and phone draw the question, the answer and a map link together (`MissionAnswerLine`).
 A press opens the mission map at the thread's left and picks the question's node when it names one, or opens the mission page on the phone.
 A thread answer carries no delivery state or resend controls.
 For pane missions and a phone reading an older computer, the line still shows delivery while the mission holds the answer under that key.
 It shows `보냄 · 차례 기다림`, `Conductor가 읽는 중` or `전달 확인 안 됨` with `다시 보내기` and `지금 보내기` where available.
 A phone resend (`answer_mission` with `resend` or `now`) shows as sending until the core replies (`usePressedAnswer`).
-A press there that does not reach the core, refused by the computer's hided (a Mac before `now` refuses it) or sent while offline, says so on that line in the mission page's words (`missionAnswerError`).
-A press shows as sending at once: until the conversation holds the core's item for it, the answer stands as the conversation's newest line with the same part (`pendingAnswer`).
+If a resend or Send now press fails to reach the core, the pressed line keeps the answer and shows the failure there.
+The desktop uses the banner's `useMissionAnswer` and the phone its mission page's `missionAnswerError`, including when an older computer refuses Send now.
+A press shows the answer at once: until the conversation holds the core's item for it, the answer stands as the conversation's newest line with the same part (`pendingAnswer`).
 An answer an older build kept on the thread's line (`mission_answers`) is read past, not folded into the conversation, since it cannot be placed in time order; the mission map's history keeps every answer.
 
 Why: the operator had to leave the thread for the Conductor or the mission screen to answer, and a reply in the box went through the bot; and what the question showed to look at was not on the card, or moved the screen to another session.
@@ -64,7 +71,12 @@ Check: `web/src/threadMission.test.ts`, `web/src/components/desk/thread-mission.
 
 ## The mission's end
 
-Rule: every finished or cancelled mission the thread's line records (the row's `missions`, at most 64, not the head's chips, which keep the open and the newest eight) leaves a card at the thread's conversation foot, oldest first, whatever mission holds the place over the box, read from the mission's record so it stands the same after a restart: the mission's mark (`KindIcon`), `미션 완료 · 13/13` or `미션 취소 · 8/13`, `머지를 기다리는 PR이 n개 있어요` while its pull requests wait to merge (else its title), `보고서 보기`, which opens the mission's map, and `PR 목록`, a menu of its pull requests, each opening its card, both at the thread's left as the head's chips open them, the room staying (operator, thread #94, 2026-12-11).
+Rule: a mission closed waiting to merge (`merge_wait`) leaves an end card with the mission mark, a link to its map and each remaining pull request in landing order.
+On the desktop a press on a pull request opens its card.
+The phone shows the same end card for the conducting thread, with the numbers the computer supplies and a link to the mission page.
+When only the current request has a reference, its host also determines how the other numbers on that step are written, such as `!41` and `!42` on GitLab.
+This list alone asks nothing of the operator.
+Every finished or cancelled mission the thread's line records (the row's `missions`, at most 64, not the head's chips, which keep the open and the newest eight) leaves a card at the thread's conversation foot, oldest first, whatever mission holds the place over the box, read from the mission's record so it stands the same after a restart: the mission's mark (`KindIcon`), `미션 완료 · 13/13` or `미션 취소 · 8/13`, `머지를 기다리는 PR이 n개 있어요` while its pull requests wait to merge (else its title), `보고서 보기`, which opens the mission's map, and `PR 목록`, a menu of its pull requests, each opening its card, both at the thread's left as the head's chips open them, the room staying (operator, thread #94, 2026-12-11).
 
 Why: the thread said nothing when the mission finished, and a card drawn only for the mission in the place lost an earlier mission's end.
 

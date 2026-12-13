@@ -65,8 +65,8 @@ export function pullHost(pull: Pull): HostLook {
 }
 
 /** How its host writes the pull request's number (`#12`, `!12`). */
-export function pullLabel(pull: Pull): string {
-  return pull.reference?.label || pullHost(pull).numberLabel(pull.number);
+export function pullLabel(pull: Pull, fallbackHost?: string): string {
+  return pull.reference?.label || hostLook(pull.reference?.repository.host ?? fallbackHost).numberLabel(pull.number);
 }
 
 /** What its host calls it, with its number: `PR #12`, `MR !12`. */
