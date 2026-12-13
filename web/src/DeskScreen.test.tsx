@@ -545,7 +545,7 @@ describe("Hide Bot's room", () => {
 
   // Drawing ⑪ ①②: the room's filter shows in the head as a chip whose ✕ lifts it; 개요's `프로젝트` lists where the
   // room's threads worked, a row's press filtering the room and its 📁 listing that project in the room desk's Explorer;
-  // ⚙ stands the bot's settings at the right, and ‹ 개요 brings 개요 back.
+  // the head's ⚙ stands the bot's settings at the right, and ‹ 개요 brings 개요 back.
   it("filters the room from 개요's projects, shows the filter as a head chip, opens a project's files on the room's desk, and stands the settings at the right", async () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(withBots());
@@ -569,9 +569,9 @@ describe("Hide Bot's room", () => {
     expect(sent("desk_lane").at(-1)).toEqual({ bot_filter: { bot: "hide", filter: null } });
     await press("[data-desk-glance-project-files='w-repo']");
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: null, left: { session: null, tree: { project: "w-repo" } } });
-    // `⚙` stands in 개요's head (mission-134 decision 7), none in the room's.
-    expect(document.body.querySelector("[data-desk-head-settings]")).toBeNull();
-    await press("[data-desk-glance-settings]");
+    // `⚙` stands in the room's head, none in 개요's (operator 2026-12-13).
+    expect(document.body.querySelector("[data-desk-glance] [data-desk-head-settings]")).toBeNull();
+    await press("[data-desk-chat-head] [data-desk-head-settings]");
     expect(useUiStore.getState().deskRoom.settings).toEqual({ id: "hide" });
     expect(document.body.querySelector("[data-bot-settings='edit']")).not.toBeNull();
     await press("[data-desk-glance-back]");
@@ -657,6 +657,28 @@ describe("Hide Bot's room", () => {
     await press("[data-bot-settings-save]");
     await settle();
     expect([useUiStore.getState().deskRoom.settings, unfolds()]).toEqual([null, 2]);
+  });
+
+  // Operator 2026-12-13: `⚙` stands in the room's head whatever the right shows, 개요 folded or a thread open, pressed
+  // while the settings stand there, and pressed again closes them.
+  it("keeps ⚙ in the room's head with 개요 folded and with a thread open, pressed while the settings stand, and a second press closes them", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(withBots({ bot_sides: { hide: { glance_folded: true } } }));
+    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: ROOM_ROWS } }));
+    const gear = () => document.body.querySelector<HTMLElement>("[data-desk-chat-head] [data-desk-head-settings]");
+    expect(document.body.querySelector("[data-desk-glance]"), "개요 is folded").toBeNull();
+    expect(gear()?.getAttribute("aria-pressed")).toBe("false");
+    await press("[data-desk-thread-open='1']");
+    expect(useUiStore.getState().deskRoom.thread).toBe(1);
+    expect(gear()?.getAttribute("aria-pressed")).toBe("false");
+    await press("[data-desk-chat-head] [data-desk-head-settings]");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: null, settings: { id: "hide" } });
+    expect(document.body.querySelector("[data-bot-settings='edit']")).not.toBeNull();
+    expect(gear()?.getAttribute("aria-pressed")).toBe("true");
+    await press("[data-desk-chat-head] [data-desk-head-settings]");
+    expect(useUiStore.getState().deskRoom.settings).toBeNull();
+    expect(document.body.querySelector("[data-bot-settings='edit']")).toBeNull();
+    expect(gear()?.getAttribute("aria-pressed")).toBe("false");
   });
 
   // Mission-132 (operator 2026-12-05): the sidebar's `+` makes a bot in a window over the screen in front, the room's

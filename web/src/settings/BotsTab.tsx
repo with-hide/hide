@@ -1,7 +1,7 @@
 // Settings › 봇 (PRD external-connections B30, B43, D-41): the settings Hide's
 // bots share, moved out of Labs: the Hide Bot switch, on from the start
 // (D-42), then the agent and place a new bot starts with and both caps. One
-// line on top says each bot's own settings are its overview's ⚙. The page is
+// line on top says each bot's own settings are the ⚙ at its room's top. The page is
 // Hide Bot's own component, drawn here so its room and its settings stay one
 // module.
 
