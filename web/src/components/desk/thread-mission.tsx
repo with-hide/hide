@@ -4,6 +4,7 @@ import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { answerView, reasonKey, useMissionAnswer, type AnswerView } from "../../missionAnswer";
 import { missionNumber, missionPullCard, missionPulls, nodeRepo, pullKey, turnItems, type TurnItem } from "../../missions";
+import { repoName } from "../../missionRepos";
 import { useWorkerEscalation } from "../../missionWorkers";
 import { MissionTurnItem } from "../../MissionTurn";
 import { PR_LOOK } from "../../prMark";
@@ -238,7 +239,7 @@ export function ThreadMissionEnd({ mission, ended, onReport, onPull }: { mission
             <DropdownMenuContent align="start" className="w-(--size-pr-popover)" aria-label={t("mission.prs")}>
               {pulls.map(({ node, pr }) => (
                 <DropdownMenuItem key={pullKey(pr.repo ?? nodeRepo(node), pr.number)} onSelect={() => onPull(node, pr)} title={node.title} data-thread-mission-pull={pr.number}>
-                  <MissionPrMark number={pr.number} reference={pr.reference} state={pr.state} stale={mission.github_stale} />
+                  <MissionPrMark number={pr.number} reference={pr.reference} state={pr.state} repo={repoName(mission, pr.repo ?? nodeRepo(node))} stale={mission.github_stale} />
                   <span className="min-w-0 flex-1 truncate">{node.title}</span>
                   {pr.state ? <span className={cn("shrink-0 text-caption", PR_LOOK[pr.state].tone)}>{t(PR_LOOK[pr.state].word)}</span> : null}
                 </DropdownMenuItem>

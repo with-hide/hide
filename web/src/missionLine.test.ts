@@ -13,7 +13,7 @@ function node(extra: Partial<LineNode> = {}): LineNode {
 const t = () => initializeInterfaceI18n("ko").t;
 
 it("draws a change by pull request as its PR list mark, number, branch and destination, a grey branch before the pull request (B55)", () => {
-  expect(branchLine(node(), "main")).toEqual({ mark: "branch", pr: null, branch: { name: "feat/refund-db" }, plan: null, direct: false, to: { kind: "branch", name: "main", elsewhere: false }, person: null });
+  expect(branchLine(node(), "main")).toEqual({ repo: null, mark: "branch", pr: null, branch: { name: "feat/refund-db" }, plan: null, direct: false, to: { kind: "branch", name: "main", elsewhere: false }, person: null });
   // Each state is the one the PR list draws; several pull requests show the newest and +N; one GitHub has not answered yet is a plain PR mark.
   for (const state of ["pending", "failed", "mergeable", "draft", "merged", "closed"] as const) {
     expect(branchLine(node({ pr: 3105, pr_state: state }), "main")?.mark).toBe(state);
@@ -33,14 +33,14 @@ it("ends in another base, or in the pull request it is stacked on with that pull
 });
 
 it("says the plan before a node starts: a faint mark and `PR` or `PR 없이` to the destination, the operator's merge already on it (D-55, B55, B58)", () => {
-  expect(branchLine(node({ status: "planned", branch: null, merge: { by: "operator", state: "ahead" } }), "main")).toEqual({ mark: "plan_pr", pr: null, branch: null, plan: "pr", direct: false, to: { kind: "branch", name: "main", elsewhere: false }, person: "ahead" });
+  expect(branchLine(node({ status: "planned", branch: null, merge: { by: "operator", state: "ahead" } }), "main")).toEqual({ repo: null, mark: "plan_pr", pr: null, branch: null, plan: "pr", direct: false, to: { kind: "branch", name: "main", elsewhere: false }, person: "ahead" });
   expect(branchLine(node({ status: "planned", delivery: "direct", branch: null }), "main")).toMatchObject({ mark: "plan_direct", plan: "direct", direct: false });
   // A node replanned after it opened a pull request keeps the pull request it has.
   expect(branchLine(node({ status: "planned", pr: 7, pr_state: "pending" }), "main")).toMatchObject({ mark: "pending", plan: null });
 });
 
 it("draws a direct change as its branch ending in `PR 없이`, the merge mark once it is in the destination (B55)", () => {
-  expect(branchLine(node({ delivery: "direct" }), "main")).toEqual({ mark: "branch", pr: null, branch: { name: "feat/refund-db" }, plan: null, direct: true, to: { kind: "branch", name: "main", elsewhere: false }, person: null });
+  expect(branchLine(node({ delivery: "direct" }), "main")).toEqual({ repo: null, mark: "branch", pr: null, branch: { name: "feat/refund-db" }, plan: null, direct: true, to: { kind: "branch", name: "main", elsewhere: false }, person: null });
   expect(branchLine(node({ delivery: "direct", status: "done", landing: { state: "landed", proof: { by: "in_main", commit: "abc" } } }), "main")?.mark).toBe("merged");
   expect(branchLine(node({ delivery: "direct", status: "done", landing: { state: "left", action: "join" } }), "main")?.mark).toBe("branch");
 });

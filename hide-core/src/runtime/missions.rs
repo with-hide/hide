@@ -62,6 +62,9 @@ pub struct MissionView {
     /// Hide AI's missions (B37).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool: Option<crate::model::ConnectionStarter>,
+    /// The bot's name in place of a project for its own folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_folder_name: Option<String>,
     pub workspace_id: String,
     pub project: String,
     pub checkout_path: String,
@@ -1029,6 +1032,9 @@ pub struct MissionAdmission {
     /// destination.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub node_worker: bool,
+    /// Only an own-folder start needs the seat's folder check off the lock.
+    #[serde(skip)]
+    pub(crate) bot_folder: Option<crate::desk::bots::WorkFolder>,
     /// The id the code host gives the node's repository, for a node's
     /// worker on another machine: the spawn starts it only in a folder whose
     /// repository Hide read there with this id, and asks that read first for
@@ -3362,16 +3368,20 @@ impl Runtime {
                 // the project its spawns go to, kept from now on (PRD
                 // bot-thread-conductor D-20, B2).
                 let thread = self.conductor_thread(&actor).is_some();
-                let (context, place) = if thread {
+                let (context, place, bot_folder) = if thread {
                     match self.desk_mission_context(&actor) {
-                        Some(context) => {
-                            let place = self.mission_project_of(device, &context.checkout_path);
-                            (context, place)
+                        Some((context, own_folder)) => {
+                            let place = if own_folder.is_some() {
+                                Some((context.checkout_path.clone(), true))
+                            } else {
+                                self.mission_project_of(device, &context.checkout_path)
+                            };
+                            (context, place, own_folder)
                         }
-                        None => (context, None),
+                        None => (context, None, None),
                     }
                 } else {
-                    (context, place)
+                    (context, place, None)
                 };
                 let (project, plain_folder) = match place {
                     Some(place) => place,
@@ -3387,8 +3397,11 @@ impl Runtime {
                 if !(1..=crate::missions::CAP_LIMIT).contains(&cap) {
                     return Err("mission_cap_out_of_range".into());
                 }
-                let destination =
-                    self.checkout_destination(device, &project, &context.checkout_path);
+                let destination = if plain_folder {
+                    None
+                } else {
+                    self.checkout_destination(device, &project, &context.checkout_path)
+                };
                 let id = self.missions.book.allocate();
                 let mission = Mission {
                     id: id.clone(),
@@ -3396,6 +3409,7 @@ impl Runtime {
                     workspace_id: context.workspace_id.clone(),
                     checkout_path: context.checkout_path.clone(),
                     plain_folder,
+                    bot_folder,
                     device_id: device.to_owned(),
                     conductor: self.conductor_of(device, &pane, actor),
                     status: MissionStatus::Planning,
@@ -3494,6 +3508,11 @@ impl Runtime {
                         _ => code,
                     }
                 })?;
+                // Judge the main worktree the machine resolved, including
+                // linked checkouts and keys relative to the mission home.
+                for repo in &next.blueprint.repos {
+                    self.check_mission_repository(&next.device_id, &repo.key, &repo.root)?;
+                }
                 self.keep_operator_gates(&current, &next)?;
                 // A replan does not make a node an agent on another machine
                 // works or checks one only the project's machine runs. A node
@@ -5438,6 +5457,18 @@ impl Runtime {
             .or_else(|| listed.base_branch.clone())
     }
 
+    /// Desk is private to the core running it. A node can name a Git
+    /// repository in its plan or when starting its worker with `--repo`.
+    fn check_mission_repository(&self, device: &str, key: &str, root: &str) -> Result<(), String> {
+        if device == self.node.as_str() && self.desk_folder_holds(root) {
+            return Err(crate::coordination::refusal(
+                "mission_repo_unknown",
+                &format!("{key} ({root}): inside Hide Bot's folder"),
+            ));
+        }
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(crate) fn mission_spawn_admission(
         &self,
@@ -5480,6 +5511,13 @@ impl Runtime {
             return Err(refused);
         }
         let worker_machine = machine.unwrap_or(actor.device_id.as_str());
+        if let (Some(node), Some(path)) = (node, place)
+            && !(mission.plain_folder
+                && worker_machine == mission.device_id
+                && path == mission.checkout_path)
+        {
+            self.check_mission_repository(worker_machine, &node.key, path)?;
+        }
         if worker_machine != mission.device_id {
             self.admit_elsewhere(
                 mission,
@@ -5540,6 +5578,7 @@ impl Runtime {
             destination: repository.and_then(|repository| repository.destination),
             project,
             node_worker: node.is_some(),
+            bot_folder: None,
             repository: node
                 .filter(|_| worker_machine != mission.device_id)
                 .and_then(|node| mission.node_repository(node))
@@ -7323,6 +7362,9 @@ impl Runtime {
                 .is_some()
                 .then(|| mission.blueprint.title.clone()),
             tool: self.mission_tool(mission),
+            bot_folder_name: self
+                .desk_mission_uses_bot_folder(mission)
+                .then(|| self.desk_folder_label(mission.bot_folder.as_deref())),
             workspace_id: mission.workspace_id.clone(),
             project: mission.project.clone(),
             checkout_path: mission.checkout_path.clone(),

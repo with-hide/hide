@@ -1695,7 +1695,7 @@ impl Runtime {
         }
         let Some(workspace) = self
             .catalog_workspaces()
-            .find(|workspace| workspace.id == workspace_id)
+            .find(|workspace| !workspace.unlisted && workspace.id == workspace_id)
         else {
             return;
         };

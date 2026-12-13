@@ -1883,12 +1883,20 @@ fn spawn(
         // The caller's exchange adds `HOOK_PASS_WAIT` to its wait for this.
         answer_by += hook_started.elapsed();
     }
-    // An automation's run works unattended, so its folder is read as its
+    // Automations and bot folder workers run unattended. Check the folder as its
     // machine has it now, not as the catalog read it up to a minute ago: a
     // pane asked for a folder that is gone opens in the home folder
     // instead, and the run would work there. It is asked before anything is
     // reserved, so one that is gone leaves nothing behind; a retry whose pane
     // exists is judged before its start is typed.
+    let bot_folder = mission
+        .as_ref()
+        .and_then(|mission| mission.bot_folder.as_ref());
+    if let Some(folder) = bot_folder
+        && earlier.as_ref().is_none_or(|record| record.pane.is_none())
+    {
+        folder.check()?;
+    }
     let unattended = task
         .as_ref()
         .is_some_and(|task| task.kind == super::TaskKind::Automation);
@@ -2444,7 +2452,9 @@ fn spawn(
             // starts no agent.
             let folder = reserved.path.as_deref().unwrap_or(repo);
             let check = || {
-                if unattended {
+                if let Some(bot) = bot_folder {
+                    bot.check()
+                } else if unattended {
                     folder_there(node.as_deref(), folder)
                 } else {
                     Ok(())

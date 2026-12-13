@@ -27,7 +27,7 @@ const MISSION_ENDED: ReadonlySet<DeskMission["status"]> = new Set(["done", "canc
 
 /** A mission belongs to the bot whose thread conducts it, independent of
  * the jobs window. Scene previews carry just the mission row's counts. */
-type GlanceSource = Mission | (DeskMission & { conductor: { thread?: BotThreadRef }; workspace_id: string; project: string });
+type GlanceSource = Mission | (DeskMission & { conductor: { thread?: BotThreadRef }; workspace_id: string; project: string; bot_folder_name?: string });
 type GlanceMission = { thread: number; mission: DeskMission; project: DeskJob["project"] };
 export type BotGlance = { missions: GlanceMission[]; files: DeskGlanceFile[]; names: ReadonlyMap<string, string> };
 
@@ -40,7 +40,10 @@ export function botGlance(glance: Pick<DeskGlance, "files">, cards: readonly Des
     const mission = "nodes" in record
       ? { id: record.id, title: record.title, status: record.status, ...missionCounts(record), turn: null, delay: record.delay }
       : record;
-    missions.push({ thread: owner.thread, mission, project: { workspace_id: record.workspace_id, label: record.project } });
+    const project = record.bot_folder_name
+      ? { workspace_id: null, label: record.bot_folder_name }
+      : { workspace_id: record.workspace_id, label: record.project };
+    missions.push({ thread: owner.thread, mission, project });
   }
   // The core keeps a file once per thread that opened it, for each thread's chips; the room lists it once.
   const files = oneRowPerShown(glance.files.filter((file) => startedBy(file) === bot));
