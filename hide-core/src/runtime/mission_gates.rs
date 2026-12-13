@@ -505,12 +505,18 @@ impl Runtime {
         }
         let cause = crate::missions::cause_key(AttentionReason::HumanGate, None, None);
         next.handled.retain(|handled| *handled != cause);
+        // A gate is already settled. Its card and status cell always go
+        // through, even when every slot holds an unacknowledged answer.
+        let notice = self
+            .conductor_thread(&mission.conductor.actor)
+            .filter(|_| answer != GateAnswer::Past)
+            .and_then(|thread| Some((thread, asked?, mission.decision.clone()?)));
+        let keep = notice
+            .as_ref()
+            .is_some_and(|(thread, _, _)| self.reserve_thread_answer(*thread));
         let target = self.missions.book.get_mut(id).ok_or("mission_unknown")?;
         if let Some(asked) = asked {
-            if target.conductor.actor.desk_thread_number().is_some()
-                && answer != GateAnswer::Past
-                && let Some(question) = target.decision.take()
-            {
+            if keep && let Some(question) = target.decision.take() {
                 target.turn_answers.push(crate::missions::TurnAnswer {
                     question,
                     node: Some(key.to_owned()),
@@ -582,6 +588,17 @@ impl Runtime {
             "answer": answer.as_str(),
         }));
         self.record_mission_events(id, events);
+        if let Some((_, asked, question)) = notice {
+            self.desk_note_mission_answer(super::mission_events::answer_to_draw(
+                id,
+                &question,
+                words,
+                option,
+                asked,
+                Some(key.to_owned()),
+                now,
+            ));
+        }
         Ok(true)
     }
 
@@ -602,7 +619,7 @@ impl Runtime {
         // operator's and an outside connection's alike, so only the
         // operator's own answer on a screen passes or reopens its gate (PRD
         // bot-thread-conductor D-09, B19).
-        if actor.desk_thread_number().is_some() {
+        if self.conductor_thread(actor).is_some() {
             return Err(crate::coordination::refusal(
                 "mission_gate_operator_only",
                 node,

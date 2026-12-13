@@ -753,6 +753,10 @@ mod tests {
         )
         .unwrap();
         ended(&mut bot.runtime, 0, tag);
+        assert!(
+            !bot.runtime.desk_conductor_rests(1),
+            "an open operator question holds off the safety net"
+        );
         let section = bot
             .runtime
             .snapshot

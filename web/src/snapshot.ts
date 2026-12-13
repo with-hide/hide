@@ -1745,7 +1745,7 @@ export type MissionAnswerState = "sending" | "waiting" | "unconfirmed";
 export type MissionAnswerHold = "working" | "typing" | "recent" | "approval" | "other" | "forced";
 export type MissionAnswer = { key: number; text: string; option: number | null; /** Absent for a Hide Bot thread Conductor's answer, which its next turn takes: nothing is typed, so there is no delivery to say (PRD bot-thread-conductor D-07). */ state?: MissionAnswerState; /** Absent from an older core and from the phone's relay. */ hold?: MissionAnswerHold };
 /** Why the last answer did not reach the Conductor, or why one still waits (`session_unreadable`) (`mission_answer_failure`, B28, B39). */
-export type MissionAnswerFailure = "conductor_gone" | "device_disconnected" | "send_failed" | "session_unreadable";
+export type MissionAnswerFailure = "conductor_gone" | "device_disconnected" | "answers_pending" | "send_failed" | "session_unreadable";
 
 /** What a mission event records (`mission_event_kind`, B31). */
 export type MissionEventKind = "planned" | "replanned" | "node" | "retried" | "pr_opened" | "pr_merged" | "landed" | "asked" | "answered" | "answer_undelivered" | "answer_unconfirmed" | "reported" | "cancelled" | "skipped" | "reopened" | "strength" | "hide" | "hide_closed" | "raised" | "raised_to_operator" | "resolved";

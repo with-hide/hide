@@ -9,8 +9,9 @@
 //! dispatches the `desk_*` events.
 //!
 //! Each request uses the agent permission for this machine, like a pane.
-//! Full selects allow-once, and Ask or Custom shows the agent's own
-//! options, except for a line made up of Hide commands alone,
+//! “Allow everything” selects allow-once. “Ask every time” and “Custom…”
+//! show the agent's own options, except for a line made up of Hide
+//! commands alone,
 //! which Hide allows once itself. A request that offers no allow-once
 //! option is a card under either. Hide picks no other option for the
 //! operator and keeps no allowance of its own. A restart or the process's
@@ -1108,7 +1109,7 @@ impl Runtime {
         let resting = self
             .desk_thread_ask(line, &facts)
             .and_then(|(_, reply)| reply);
-        let Some(reply) = resting.or(line.last_reply) else {
+        let Some(reply) = resting.or_else(|| line.newest_reply()) else {
             return false;
         };
         if !line.question_read(Some(reply)) {
@@ -1117,6 +1118,9 @@ impl Runtime {
         let Some(line) = self.desk.threads.line_mut(thread) else {
             return refused("thread_not_found");
         };
+        if resting.is_none() {
+            line.mark_for_reading(reply);
+        }
         line.seen = reply.saturating_sub(1);
         self.desk.threads.line_changed(thread);
         self.compose_desk_threads();
@@ -3067,6 +3071,14 @@ impl Runtime {
             agent,
             detail,
         });
+        // The failure notice itself calls for attention even when a
+        // mission wake failed before the agent wrote its first word.
+        if notice == DeskNotice::TurnFailed
+            && self.desk_mission_running(thread)
+            && let Some(line) = self.desk.threads.line_mut(thread)
+        {
+            line.mark_for_reading(id);
+        }
         self.desk.threads.changed(thread);
     }
 
@@ -4624,6 +4636,12 @@ impl Runtime {
             .expect("a thread")
             .line_since_ms = Some(1);
         self.compose_desk_threads();
+    }
+
+    /// The next input handed to `thread`, if any.
+    pub(in crate::runtime) fn test_thread_input(&mut self, thread: u64) -> Option<String> {
+        self.desk_note_mission_inputs();
+        self.desk_fold(thread).map(|fold| fold.text)
     }
 
     /// Whether `thread`'s row is published unread.

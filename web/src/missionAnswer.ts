@@ -63,7 +63,7 @@ export function answerView(mission: AnswerSource, device: string | null, pressed
   const gone = !mission.conductor.present;
   const offline = mission.stale;
   const unsupported = !mission.conductor.takes_answers;
-  const unreachable = gone || offline || unsupported;
+  const unreachable = gone || offline || unsupported || mission.answer_failed === "answers_pending";
   const reason: AnswerReason | null = offline && device
     ? { kind: "offline" }
     : !sent && mission.answer_failed

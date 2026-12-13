@@ -12245,6 +12245,7 @@ mod wire_enum_tests {
             let failures = [
                 AnswerFailure::ConductorGone,
                 AnswerFailure::DeviceDisconnected,
+                AnswerFailure::AnswersPending,
                 AnswerFailure::SendFailed,
                 AnswerFailure::SessionUnreadable,
             ];
@@ -12252,6 +12253,7 @@ mod wire_enum_tests {
                 match variant {
                     AnswerFailure::ConductorGone
                     | AnswerFailure::DeviceDisconnected
+                    | AnswerFailure::AnswersPending
                     | AnswerFailure::SendFailed
                     | AnswerFailure::SessionUnreadable => {}
                 }

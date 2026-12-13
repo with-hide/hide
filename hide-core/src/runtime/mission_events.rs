@@ -392,7 +392,7 @@ impl Runtime {
             _ => Vec::new(),
         };
         let mission = self.missions.book.get(id).ok_or("mission_unknown")?;
-        let thread = mission.conductor.actor.desk_thread_number().is_some();
+        let thread = self.conductor_thread(&mission.conductor.actor).is_some();
         let mut events = Vec::new();
         let key_before = mission.question.as_ref().map_or(0, |question| question.key);
         let asked = mission
@@ -442,7 +442,7 @@ impl Runtime {
         if cleared_after_answer {
             super::mission_criteria::note_decided(target, key_before, asked.as_deref());
         }
-        target.keep_turn_answer();
+        target.keep_turn_answer(self.node.as_str());
         target.decision.clone_from(&line);
         target.answer = None;
         target.answer_failed = None;
@@ -471,6 +471,51 @@ impl Runtime {
         self.missions.answers_held.remove(id);
         self.record_mission_events(id, events);
         Ok(true)
+    }
+
+    /// Both a displaced answer and the one still on a question count.
+    /// Gate decisions have already taken effect and only owe a notice.
+    fn thread_answer_load(&self, thread: u64) -> (usize, Option<(usize, usize)>) {
+        let mut count = 0;
+        let mut oldest = None;
+        for (index, mission) in self.missions.book.missions.iter().enumerate() {
+            if self.conductor_thread(&mission.conductor.actor) != Some(thread) {
+                continue;
+            }
+            count += mission.turn_answers.len() + usize::from(mission.answer.is_some());
+            for (at, notice) in mission.turn_answers.iter().enumerate() {
+                if notice.gate {
+                    let candidate = (notice.answer.at_unix_ms, index, at);
+                    oldest =
+                        Some(oldest.map_or(candidate, |known| std::cmp::min(known, candidate)));
+                }
+            }
+        }
+        (count, oldest.map(|(_, index, at)| (index, at)))
+    }
+
+    pub(super) fn thread_answers_full(&self, thread: u64) -> bool {
+        let (count, settled) = self.thread_answer_load(thread);
+        count >= crate::missions::THREAD_ANSWER_LIMIT && settled.is_none()
+    }
+
+    /// Called only after validating the press. If all slots are ordinary
+    /// answers, refuse another one. A gate still settles and posts its cell.
+    pub(super) fn reserve_thread_answer(&mut self, thread: u64) -> bool {
+        let (count, settled) = self.thread_answer_load(thread);
+        if count < crate::missions::THREAD_ANSWER_LIMIT {
+            return true;
+        }
+        let Some((index, at)) = settled else {
+            return false;
+        };
+        let mission = &mut self.missions.book.missions[index];
+        mission.turn_answers.remove(at);
+        crate::diagnostic!(
+            json!({"component":"missions","kind":"mission.gate_notice_evicted",
+            "mission":mission.id,"thread":thread,"cap":crate::missions::THREAD_ANSWER_LIMIT})
+        );
+        true
     }
 
     /// The operator's answer from the banner (B26-B28): the choice it
@@ -514,10 +559,6 @@ impl Runtime {
         let current = mission.question.as_ref().map_or(0, |question| question.key);
         if current != key {
             return Err("mission_decision_changed".into());
-        }
-        // Never evict an answer that no completed turn has taken.
-        if mission.turn_answers.len() >= crate::missions::DECIDED_LIMIT {
-            return Err("mission_answers_pending".into());
         }
         if let Some(node) = crate::missions::gate_asked(mission).map(|node| node.key.clone()) {
             if resend {
@@ -585,6 +626,11 @@ impl Runtime {
             .as_ref()
             .and_then(|question| question.node.clone());
         let question = mission.decision.clone().unwrap_or_default();
+        if let Some(thread) = self.conductor_thread(&mission.conductor.actor)
+            && !self.reserve_thread_answer(thread)
+        {
+            return Err("mission_answers_pending".into());
+        }
         let target = self.missions.book.get_mut(id).ok_or("mission_unknown")?;
         super::mission_criteria::note_decided(target, key, node.as_deref());
         target.answer = Some(Answer {
@@ -693,6 +739,7 @@ impl Runtime {
                 }));
                 let shown = match code.as_str() {
                     "mission_conductor_gone" => Some(AnswerFailure::ConductorGone),
+                    "mission_answers_pending" => Some(AnswerFailure::AnswersPending),
                     "mission_device_disconnected" => Some(AnswerFailure::DeviceDisconnected),
                     _ => None,
                 };
@@ -1112,8 +1159,8 @@ const ABSENT_GRACE_MS: u64 = 30_000;
 impl Mission {
     /// A new question or a close can precede the end of the turn, or
     /// even its start. Keep the old key until a successful turn takes it.
-    fn keep_turn_answer(&mut self) {
-        if self.conductor.actor.desk_thread_number().is_some()
+    fn keep_turn_answer(&mut self, device: &str) {
+        if self.conductor.actor.desk_thread_on(device).is_some()
             && let Some(answer) = self.answer.take()
         {
             self.turn_answers.push(crate::missions::TurnAnswer {
@@ -1141,12 +1188,12 @@ impl Mission {
 /// Ends a mission's decision with the mission (B29, D-30): clears the
 /// question, the answer and why one failed, and records an answer not yet
 /// typed as not delivered.
-pub(crate) fn end_decision(mission: &mut Mission, now: u64) -> Vec<MissionEvent> {
+pub(crate) fn end_decision(mission: &mut Mission, now: u64, device: &str) -> Vec<MissionEvent> {
     let asked = mission
         .question
         .as_ref()
         .and_then(|question| question.node.clone());
-    mission.keep_turn_answer();
+    mission.keep_turn_answer(device);
     let undelivered = mission
         .answer
         .take()

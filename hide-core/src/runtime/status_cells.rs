@@ -140,6 +140,9 @@ pub(crate) struct Addressed {
     pub(crate) cell: Cell,
 }
 
+/// Recipient key, originating mission if any, and the selected revision.
+type ThreadCells = BTreeMap<u64, Vec<(String, Option<String>, Cell)>>;
+
 /// A receiver the doorbell may ring once for the subjects it has never seen
 /// (`Runtime::status_rings_due`).
 #[derive(Clone, Debug)]
@@ -366,22 +369,30 @@ impl Runtime {
                 out.push(Addressed {
                     recipient,
                     actor,
-                    cell: Cell {
-                        subject: node_subject(&mission.id, &wake.node),
-                        line: cut(&super::missions::wake_words(
-                            mission,
-                            wake,
-                            self.mission_unit(mission),
-                        )),
-                        news: !wake.standing(),
-                        revision: wake.seq,
-                        episode: wake.opened_seq.unwrap_or(wake.seq),
-                        mid_turn: wake.mid_turn(),
-                    },
+                    cell: self.wake_cell(mission, wake),
                 });
             }
         }
         out
+    }
+
+    fn wake_cell(
+        &self,
+        mission: &crate::missions::Mission,
+        wake: &crate::missions::PendingWake,
+    ) -> Cell {
+        Cell {
+            subject: node_subject(&mission.id, &wake.node),
+            line: cut(&super::missions::wake_words(
+                mission,
+                wake,
+                self.mission_unit(mission),
+            )),
+            news: !wake.standing(),
+            revision: wake.seq,
+            episode: wake.opened_seq.unwrap_or(wake.seq),
+            mid_turn: wake.mid_turn(),
+        }
     }
 
     /// What `recipient` saw, read from the ledger the first time.
@@ -535,13 +546,22 @@ impl Runtime {
         mine
     }
 
-    /// Read the mission cells once per pass, keeping the worker's cells out
-    /// of its Conductor's input even when they name the same node.
-    pub(super) fn thread_cells(
-        &self,
-        ledger: Option<&Ledger>,
-    ) -> BTreeMap<u64, Vec<(String, String, Cell)>> {
-        let mut owners = BTreeMap::new();
+    /// One pass over the book and the bounded posted notices. Do not build
+    /// other sessions' cells on every publish. A worker's own wake cannot
+    /// replace the Conductor's revision even if they name the same node.
+    pub(super) fn thread_cells(&self, ledger: Option<&Ledger>) -> ThreadCells {
+        let mut grouped = BTreeMap::new();
+        let mut put = |number: u64, recipient: &str, mission: Option<&str>, cell: Cell| {
+            let cells = grouped
+                .entry((number, recipient.to_owned()))
+                .or_insert_with(BTreeMap::<String, (Option<String>, Cell)>::new);
+            if cells
+                .get(&cell.subject)
+                .is_none_or(|(_, old)| old.revision < cell.revision)
+            {
+                cells.insert(cell.subject.clone(), (mission.map(str::to_owned), cell));
+            }
+        };
         for mission in &self.missions.book.missions {
             if mission.status != MissionStatus::Cancelled
                 && !mission.wakes.is_empty()
@@ -550,33 +570,48 @@ impl Runtime {
             {
                 let recipient = conductor_recipient(mission, ledger);
                 for wake in mission.wakes.iter().filter(|wake| wake.to.is_none()) {
-                    owners.insert(
-                        (recipient.clone(), node_subject(&mission.id, &wake.node)),
-                        (number, &mission.id),
+                    put(
+                        number,
+                        &recipient,
+                        Some(&mission.id),
+                        self.wake_cell(mission, wake),
                     );
                 }
             }
         }
-        if owners.is_empty() {
-            return BTreeMap::new();
-        }
-        let mut by_recipient = BTreeMap::<String, Vec<Cell>>::new();
-        for addressed in self.status_cells(ledger) {
-            if owners.contains_key(&(addressed.recipient.clone(), addressed.cell.subject.clone())) {
-                by_recipient
-                    .entry(addressed.recipient)
-                    .or_default()
-                    .push(addressed.cell);
-            }
-        }
-        let mut out = BTreeMap::<u64, Vec<_>>::new();
-        for (recipient, cells) in by_recipient {
-            for cell in self.unseen_cells(&recipient, ledger, cells.into_iter(), Some(SHOWN_BYTES))
+        // A letter's hold or refusal belongs to its sender, even when it
+        // has no mission. An origin report belongs to its current Conductor.
+        for ((recipient, subject), posted) in &self.status_cells.posted {
+            let Some(number) = self
+                .conductor_thread(&posted.actor)
+                .filter(|n| self.desk_conducts(*n))
+            else {
+                continue;
+            };
+            let mission = subject.strip_prefix("mission-report:");
+            if let Some(id) = mission
+                && self.missions.book.get(id).is_none_or(|m| {
+                    m.status == MissionStatus::Cancelled
+                        || self.conductor_thread(&m.conductor.actor) != Some(number)
+                })
             {
-                let (number, mission) = owners[&(recipient.clone(), cell.subject.clone())];
+                continue;
+            }
+            put(number, recipient, mission, posted.cell.clone());
+        }
+        let mut out = ThreadCells::new();
+        for ((number, recipient), cells) in grouped {
+            let given = self.unseen_cells(
+                &recipient,
+                ledger,
+                cells.values().map(|(_, cell)| cell.clone()),
+                Some(SHOWN_BYTES),
+            );
+            for cell in given {
+                let mission = cells[&cell.subject].0.clone();
                 out.entry(number)
                     .or_default()
-                    .push((recipient.clone(), mission.clone(), cell));
+                    .push((recipient.clone(), mission, cell));
             }
         }
         out
