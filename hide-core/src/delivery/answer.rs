@@ -387,7 +387,7 @@ pub struct RegisterCheck {
 
 /// `hide inbox`: the caller's letters as one bundle, as a handover gives
 /// them (`docs/delivery.md`, One bundle per handover).
-#[derive(Serialize, JsonSchema)]
+#[derive(Default, Serialize, JsonSchema)]
 pub struct Inbox {
     /// The letters shown in full, grouped by sender.
     pub letters: Vec<Letter>,

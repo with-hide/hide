@@ -18,4 +18,6 @@ mod plan;
 
 pub use blueprint::{Blueprint, NodePlan};
 pub(crate) use paths::{shared_code_paths, waits_whole_on};
-pub(crate) use plan::{NodeRun, PlanContext, Planned, RunSummary, plan};
+pub(crate) use plan::{
+    NodeRun, PlanContext, Planned, RunSummary, node_repository, plan, planned_repos,
+};

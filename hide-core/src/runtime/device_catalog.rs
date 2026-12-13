@@ -823,6 +823,22 @@ impl Runtime {
             return self.request_device_worktrees(target, true);
         }
         entry.landed_at = Some(std::time::Instant::now());
+        // Only an accepted generation may retire an old host answer.
+        // Compare against the previous list before replacing its entries.
+        for (root, project) in &answers {
+            if project.is_some() || self.project_worktrees_on(target, root).is_some() {
+                self.observe_device_repository(
+                    target,
+                    root,
+                    project.as_ref().and_then(|row| row.repository.as_deref()),
+                    project.is_some(),
+                );
+            }
+        }
+        let entry = self
+            .device_worktrees
+            .get_mut(target)
+            .expect("the accepted device read");
         for (root, project) in answers {
             match project {
                 Some(project) => {

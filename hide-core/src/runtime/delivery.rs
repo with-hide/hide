@@ -1867,7 +1867,7 @@ impl Runtime {
     ) -> Result<String, String> {
         use super::CheckoutKind;
         if branch.is_some() {
-            return repo.ok_or_else(|| "invalid_spawn".to_owned());
+            return repo.ok_or_else(|| "spawn_repo_required".to_owned());
         }
         let device = machine.unwrap_or(caller.device_id.as_str());
         if device != caller.device_id {
@@ -1900,6 +1900,59 @@ impl Runtime {
         }
         CheckoutKind::admit_spawn(kind, &folder)?;
         Ok(folder)
+    }
+
+    /// Where the worker of the mission node `intent` names works when its
+    /// spawn names no `--repo` (PRD mission-multi-repo B-6, D-13): its node's
+    /// repository on the mission's machine; on another machine the one
+    /// project there of the same code-host repository, refused when there
+    /// are several to choose from (`mission_machine_no_repository`, with the
+    /// repository's key and their folders). None for any other spawn, a node
+    /// in a plain folder that names no repository, and a machine that holds
+    /// none, whose spawn the mission's admission refuses.
+    pub(super) fn node_worker_place(
+        &self,
+        actor: &crate::delivery::Actor,
+        machine: Option<&str>,
+        intent: &str,
+    ) -> Result<Option<String>, String> {
+        let Some(mission) = self.missions.book.conducted_open(actor) else {
+            return Ok(None);
+        };
+        let Some(repository) = mission
+            .intent_node(intent)
+            .and_then(|node| mission.node_repository(node))
+            .filter(|repository| repository.git)
+        else {
+            return Ok(None);
+        };
+        let device = machine.unwrap_or(actor.device_id.as_str());
+        if device == mission.device_id {
+            return Ok(Some(repository.root));
+        }
+        let Some(id) = self
+            .github_project_on(&mission.device_id, &repository.root)
+            .and_then(crate::model::GithubProjectSnapshot::repository_id)
+        else {
+            return Ok(None);
+        };
+        let clones: Vec<&str> = self
+            .github_projects_on(device)
+            .filter(|project| project.repository_id() == Some(id))
+            .map(|project| project.root_path.as_str())
+            .collect();
+        match clones.as_slice() {
+            [] => Ok(None),
+            [one] => Ok(Some((*one).to_owned())),
+            several => Err(crate::coordination::refusal(
+                "mission_machine_no_repository",
+                &format!(
+                    "{}: give --repo, one of {}",
+                    repository.key,
+                    several.join(", ")
+                ),
+            )),
+        }
     }
 
     pub(crate) fn prepare_delivery(
@@ -2241,11 +2294,16 @@ impl Runtime {
             let place = match admitted {
                 Some(folder) => folder,
                 None => {
-                    // A Hide Bot thread's spawn that names no project starts
-                    // where its operator's words or its bot point (B9).
-                    let asked = repo
-                        .take()
-                        .or_else(|| self.desk_bot_place(&actor, machine.as_deref()));
+                    // A node's worker that names no project starts in its
+                    // node's repository (PRD mission-multi-repo B-6), and a
+                    // Hide Bot thread's spawn where its operator's words or
+                    // its bot point (B9).
+                    let asked = match repo.take() {
+                        Some(repo) => Some(repo),
+                        None => self
+                            .node_worker_place(&actor, machine.as_deref(), intent)?
+                            .or_else(|| self.desk_bot_place(&actor, machine.as_deref())),
+                    };
                     self.spawn_place(&context, machine.as_deref(), asked, branch.as_deref())?
                 }
             };
@@ -2262,7 +2320,13 @@ impl Runtime {
                 None
             };
             *mission = self
-                .mission_spawn_admission(&actor, machine.as_deref(), intent, brief.is_some())?
+                .mission_spawn_admission_in(
+                    &actor,
+                    machine.as_deref(),
+                    intent,
+                    brief.is_some(),
+                    repo.as_deref(),
+                )?
                 .map(Box::new);
             // A mission's worker or checker is its Conductor's child, so it
             // folds under the Conductor; one with no parent would stand in

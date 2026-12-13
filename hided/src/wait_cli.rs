@@ -16,6 +16,8 @@ pub const HELP: &str = include_str!("../assets/wait/help.md");
 
 pub const USAGE: &str = "hide wait help\nhide wait pr <number> [--ci] [--for <2h|3d>]\nhide wait branch <name> [--for <2h|3d>]\nhide wait mission <id> [--node <key>] [--for <2h|3d>]\nhide wait memory [<size>] [--for <2h|3d>]\nhide wait run \"<command>\" [--every <1m>] [--timeout <5m>] [--for <2h|3d>]\nhide wait list\nhide wait cancel <wait-id>";
 
+// One per command line, read once: boxing it would buy nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WaitCli {
     Help,

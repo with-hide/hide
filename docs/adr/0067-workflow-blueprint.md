@@ -14,7 +14,8 @@ Phase 1 changes nothing the operator sees: missions plan, run, show and save as 
 
 ### The workflow module owns the blueprint and the plan rules
 
-`hide-core/src/workflow/` holds the blueprint (`Blueprint`: the title, scope, destination, cap, strength, GitHub account, check command and merge order a plan names, and its nodes as `NodePlan`s in plan order) and every rule a plan is judged by.
+`hide-core/src/workflow/` holds the blueprint (`Blueprint`: the title, scope, destination, cap, strength, GitHub account, check command and merge order a plan names, the table of repositories its nodes name besides the mission's home (`repos`, each `RepoPlan` a key with the main worktree its path named, and its own destination and check command; PRD mission-multi-repo), and its nodes as `NodePlan`s in plan order, each with the keys of the repositories it works in) and every rule a plan is judged by.
+The module judges the keys and their shape only (`PlanContext::repositories`, the home first and each already read on the mission's machine); reading a path as a repository is the mission's, off the runtime's lock before the plan is judged (`Runtime::plan_repository_asks`), as a wait target or a profile is.
 A node's plan is what the plan says of it: its key, title, kind and preset, its dependencies, delivery and worker, the words of its own finish lines, its reviews and verifications, its gate, its steps, its wait's target and deadline, its issues and paths, the change line and the operator's merge.
 What appears or is recorded during the run is not the blueprint's: a node's state, agent, pull requests, verdicts, evidence and checkers' answers, and the lines Hide adds (`ci` and defects) are the run's (D-19).
 
@@ -24,6 +25,13 @@ The graph checks are `dag.rs`'s; the code-path rules (`path_key`, `shared_code_p
 
 The module is given values only: it knows no runtime, no other mission and no device.
 The checks that need those stay with the mission: paths another open mission is changing (`check_paths_across`, `overlaps`), wait targets (`Runtime::check_planned_waits`), the size budget (`missions::fits`), the profiles a plan keeps (`Runtime::plan_profiles`) and a node on another machine (`mission_machine_node_refused`).
+
+### A mission works in its repositories
+
+A mission lives in its home, the folder it was made in (`Mission::project`, a Git repository or a plain folder), and each node works in one repository (PRD mission-multi-repo): the home, or one the plan names by a key, a folder below the home or a path in the plan's `repos` table, registered as a project or not.
+`Mission::repositories` is that table with the home first, and every read of a node's (its pull requests and CI, its destination and check command, its landing, waits, overlaps, cleanup and the close's pull of the operator's folders) goes to the repository it works in; a mission with one repository is the table with the home alone, with no path of its own.
+A node holds one repository in this build, its work in the record's node fields; the record spells another repository's work in `more` and names a pull request of another repository with `repo`, so a mission in its home alone writes the bytes it wrote before, and a mission whose plan names a repository besides its home is written in schema 6, which a build before it leaves on the shelf (`missions::schema_of`).
+A node of a plain-folder home that names none works in its worker's repository, which Hide writes into the plan copy when the worker is bound (`Runtime::bind_worker_repository`).
 
 ### A mission is its blueprint copy and its run
 

@@ -71,6 +71,21 @@ fn settles(outcome: &Outcome) -> bool {
 }
 
 impl Runtime {
+    /// The machine and the project there a node's worker's registration
+    /// runs in, when that is another machine than its mission's: the clone
+    /// its registered folder is in, as that machine lists it; none when its
+    /// folder is not one of them (review S12).
+    fn worker_clone(
+        &self,
+        ledger: Option<&crate::delivery::ledger::Ledger>,
+        node: crate::missions::Node<'_>,
+    ) -> Option<(String, String)> {
+        let id = node.agent_id.as_deref()?;
+        let record = ledger?.agents.iter().find(|record| record.id == id)?;
+        let root = self.device_root_of(&record.machine, record.project.as_deref()?)?;
+        Some((record.machine.clone(), root.to_owned()))
+    }
+
     /// The worktrees a pass retires now: every done node's merged branches
     /// that nothing more is known to need, none while the switch is off.
     /// A node with pull requests is judged only on GitHub's fresh answer
@@ -83,46 +98,72 @@ impl Runtime {
             return Vec::new();
         }
         let ledger = self.delivery_state().ok();
-        let held: HashSet<&str> = self
+        // A branch a node still at work holds, where it is held: its node's
+        // repository on the mission's machine, and the clone its worker
+        // runs in on another machine. Another repository's branch of the
+        // same name holds nothing there (review S12).
+        let mut held: HashSet<(String, String, &str)> = HashSet::new();
+        for mission in self
             .missions
             .book
             .missions
             .iter()
             .filter(|mission| mission.status.open())
-            .flat_map(|mission| &mission.nodes)
-            .filter(|node| !node.status.finished())
-            .filter_map(|node| node.branch.as_deref())
-            .collect();
+        {
+            for node in mission.nodes().filter(|node| !node.status.finished()) {
+                let Some(branch) = node.state.branch.as_deref() else {
+                    continue;
+                };
+                let root = mission
+                    .node_repository(node)
+                    .map_or_else(|| mission.project.clone(), |repository| repository.root);
+                held.insert((mission.device_id.clone(), root, branch));
+                if let Some((machine, clone)) = self.worker_clone(ledger.as_deref(), node) {
+                    held.insert((machine, clone, branch));
+                }
+            }
+        }
         let mut targets = BTreeSet::new();
         for mission in &self.missions.book.missions {
             if self.mission_stale(mission) {
                 continue;
             }
-            let github = self.mission_pulls(mission);
-            let open: HashSet<&str> = github
-                .map(|github| {
-                    github
-                        .pull_requests
-                        .iter()
-                        .filter(|pull| {
-                            !matches!(
-                                pull.badge,
-                                PullRequestBadge::Merged | PullRequestBadge::Closed
-                            )
-                        })
-                        .map(|pull| pull.head_branch.as_str())
-                        .collect()
-                })
-                .unwrap_or_default();
+            let reads = self.mission_pulls(mission);
             for node in mission.nodes() {
                 if node.status != NodeStatus::Done {
                     continue;
                 }
-                // The project on the mission's machine, and for a pull
+                // Each node's worktree is retired in the repository it
+                // works in (PRD mission-multi-repo D-12), as that
+                // repository's read says.
+                let Some(repository) = mission
+                    .node_repository(node)
+                    .filter(|repository| repository.git)
+                else {
+                    continue;
+                };
+                let github = reads.of(node);
+                let open: HashSet<&str> = github
+                    .map(|github| {
+                        github
+                            .pull_requests
+                            .iter()
+                            .filter(|pull| {
+                                !matches!(
+                                    pull.badge,
+                                    PullRequestBadge::Merged | PullRequestBadge::Closed
+                                )
+                            })
+                            .map(|pull| pull.head_branch.as_str())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                // The repository on the mission's machine, and for a pull
                 // request the one of the same GitHub repository where the
                 // node's worker ran when that is another machine that
-                // answers; a direct change runs on the project's machine.
-                let mut places = vec![(mission.device_id.clone(), mission.project.clone())];
+                // answers; a direct change runs on the mission's machine.
+                let root = repository.root;
+                let mut places = vec![(mission.device_id.clone(), root.clone())];
                 let branches: Vec<&str> = if node.prs.is_empty() {
                     // A direct change once Hide read its branch in the
                     // destination (PRD mission-destination D-48), which needs
@@ -175,12 +216,23 @@ impl Runtime {
                         .filter(|machine| {
                             *machine != mission.device_id && self.device_answers(machine)
                         });
-                    if let (Some(machine), Some(repository)) = (elsewhere, github.repository_id())
-                        && let Some(project) = self
+                    // The clone the worker ran in: its registration's project
+                    // there, else the one clone of the repository there; none
+                    // is guessed among several (review S12).
+                    if let (Some(machine), Some(repository)) = (elsewhere, github.repository_id()) {
+                        let clones: Vec<&str> = self
                             .github_projects_on(machine)
-                            .find(|project| project.repository_id() == Some(repository))
-                    {
-                        places.push((machine.to_owned(), project.root_path.clone()));
+                            .filter(|project| project.repository_id() == Some(repository))
+                            .map(|project| project.root_path.as_str())
+                            .collect();
+                        // The clone the worker's registration names there,
+                        // never another one in its place (review S12).
+                        if let Some((_, clone)) = self
+                            .worker_clone(ledger.as_deref(), node)
+                            .filter(|(_, clone)| clones.contains(&clone.as_str()))
+                        {
+                            places.push((machine.to_owned(), clone));
+                        }
                     }
                     pulls
                         .into_iter()
@@ -191,10 +243,13 @@ impl Runtime {
                         .collect()
                 };
                 for branch in branches {
-                    if open.contains(branch) || held.contains(branch) {
+                    if open.contains(branch) {
                         continue;
                     }
                     for (machine, root) in &places {
+                        if held.contains(&(machine.clone(), root.clone(), branch)) {
+                            continue;
+                        }
                         targets.insert(Target {
                             mission: mission.id.clone(),
                             node: node.key.clone(),

@@ -1833,7 +1833,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "On another machine than the project's, a mission runs only a pull-request change node's worker and its checkers; leave out --device, or name the project's machine, for this node's worker"
         }
         "mission_other_repository" => {
-            "A mission node's worker works in the mission's project only, and --repo names another repository (the detail names both); spawn again with --repo naming the mission's project folder or a worktree of it"
+            "A mission node's worker works in its node's repository only, and --repo names another repository (the detail names both); spawn again with --repo naming the node's repository folder or a worktree of it, or leave --repo out"
         }
         "mission_machine_unavailable" => {
             "That machine is not connected; reconnect it in Settings > Devices and run the same command again, or leave out --device to start the worker on the project's machine"
@@ -1842,7 +1842,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "Hide is still reading that machine's projects; run the same command again in a few seconds"
         }
         "mission_machine_no_repository" => {
-            "Hide knows no project of the mission's GitHub repository on that machine: register a checkout of it there as a project, or wait while GitHub is still being read for that project or for the mission's own (its pull requests show once it is), then run the same command again with --repo naming it; or leave out --device"
+            "Hide knows no project of the node's GitHub repository on that machine, or knows several and the detail names them: wait while GitHub is still being read for that machine's projects or the node's repository (its pull requests show once it is), then run the same command again with --repo naming that machine's checkout of it; or leave out --device"
         }
         // A spawn whose agent would start without Hide's hook on its
         // machine (`runtime::start_hook`): nothing was made or typed, and the

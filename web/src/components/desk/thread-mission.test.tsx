@@ -290,6 +290,25 @@ it("shows just the remaining pulls in landing order on a merge wait, each openin
   expect(open).toHaveBeenCalledWith("w", 14);
 });
 
+// PRD mission-multi-repo D-18: two repositories' #12 held on one merge wait are two buttons, each opening in its own
+// repository's project, by the pulls the core holds with their repositories.
+it("holds two repositories' #12 apart on a merge wait, each opening in its own repository's project", async () => {
+  const node = (key: string, repo: string) => ({
+    key, title: key, kind: "change", depends_on: [], status: "done", pr: 12, pr_state: "mergeable", repos: [{ key: repo }],
+    prs: [{ number: 12, repo, state: "mergeable", url: null }],
+    merge: { state: "due", prs: [12], pulls: [{ repo, number: 12 }] },
+  }) as unknown as Mission["nodes"][number];
+  const repos = [{ key: "repo", label: "repo", root: "/repo", git: true, workspace_id: "w", worked: true }, { key: "fe-a", label: "fe-a", root: "/repo/fe-a", git: true, workspace_id: "w-fe", worked: true }];
+  const { host, actions } = await mount(mission({ status: "merge_wait", landing_order: ["api", "login"], asks: [], repos, nodes: [node("api", "repo"), node("login", "fe-a")] }));
+  const open = vi.spyOn(actions, "openPrCard").mockImplementation(() => {});
+  const pulls = [...host.querySelectorAll<HTMLButtonElement>("[data-thread-mission-end='merge_wait'] [data-thread-mission-pull]")];
+  expect(pulls.map((pull) => pull.textContent)).toEqual(["#12", "#12"]);
+  await act(async () => pulls[1]!.click());
+  expect(open).toHaveBeenLastCalledWith("w-fe", 12);
+  await act(async () => pulls[0]!.click());
+  expect(open).toHaveBeenLastCalledWith("w", 12);
+});
+
 it.each([{ stale: true }, { answer_failed: "send_failed" as const }])("restores the card and tells a failed press there ($stale, $answer_failed)", async (failure) => {
   const { host } = await mount(asking);
   await act(async () => host.querySelector<HTMLButtonElement>("[data-thread-mission-option]")!.click());

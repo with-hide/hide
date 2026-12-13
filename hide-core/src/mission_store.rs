@@ -244,7 +244,7 @@ impl MissionStore {
                     // With no copy kept the converted book is not written
                     // over the old one: it is read as unreadable, which
                     // keeps the file as it is.
-                    if from != SCHEMA_VERSION
+                    if from < SCHEMA_VERSION
                         && let Err(reason) = self.keep_before_conversion(&bytes, from)
                     {
                         return Restored::Unreadable(reason);
