@@ -408,7 +408,8 @@ impl Runtime {
             .filter(|answer| answer.key == key_before)
         {
             if handed {
-                let mut event = MissionEvent::new(now, EventKind::Answered).line(Some(&answer.text));
+                let mut event =
+                    MissionEvent::new(now, EventKind::Answered).line(Some(&answer.text));
                 event.source = Some(AnswerSource::Banner);
                 event.node.clone_from(&asked);
                 events.push(event);
@@ -880,7 +881,10 @@ impl Runtime {
             return;
         };
         if self.conductor_thread(&mission.conductor.actor) != Some(thread)
-            || mission.answer.as_ref().is_none_or(|answer| answer.key != key)
+            || mission
+                .answer
+                .as_ref()
+                .is_none_or(|answer| answer.key != key)
         {
             return;
         }
@@ -1136,7 +1140,8 @@ pub(crate) fn end_decision(mission: &mut Mission, now: u64, handed: bool) -> Vec
         .filter(|answer| !answer.unconfirmed)
         .map(|answer| {
             let mut event = if handed {
-                let mut event = MissionEvent::new(now, EventKind::Answered).line(Some(&answer.text));
+                let mut event =
+                    MissionEvent::new(now, EventKind::Answered).line(Some(&answer.text));
                 event.source = Some(AnswerSource::Banner);
                 event
             } else {

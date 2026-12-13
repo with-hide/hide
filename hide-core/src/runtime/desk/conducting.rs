@@ -244,17 +244,16 @@ impl Runtime {
                 recipient, cell, ..
             } = input
             {
-                cells
-                    .entry(recipient.as_str())
-                    .or_default()
-                    .push(crate::runtime::status_cells::Cell {
+                cells.entry(recipient.as_str()).or_default().push(
+                    crate::runtime::status_cells::Cell {
                         subject: cell.subject.clone(),
                         line: String::new(),
                         news: cell.news,
                         revision: cell.revision,
                         episode: cell.episode,
                         mid_turn: false,
-                    });
+                    },
+                );
             }
         }
         for (recipient, given) in cells {

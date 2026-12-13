@@ -6290,14 +6290,14 @@ impl Runtime {
                 hold: (!thread_conducts
                     && !answer.unconfirmed
                     && !self.missions.answers_typing.contains(&mission.id))
-                    .then(|| {
-                        if self.missions.answers_forced.get(&mission.id) == Some(&answer.key) {
-                            Some(AnswerHold::Forced)
-                        } else {
-                            self.missions.answers_held.get(&mission.id).copied()
-                        }
-                    })
-                    .flatten(),
+                .then(|| {
+                    if self.missions.answers_forced.get(&mission.id) == Some(&answer.key) {
+                        Some(AnswerHold::Forced)
+                    } else {
+                        self.missions.answers_held.get(&mission.id).copied()
+                    }
+                })
+                .flatten(),
             }),
             // A reason holds only while its cause does: a Conductor that took
             // the mission over, or a device back, can be answered again (B39).

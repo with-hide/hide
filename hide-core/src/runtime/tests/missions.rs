@@ -4289,7 +4289,10 @@ fn a_banner_answer_waits_for_its_question_and_is_kept_once() {
     let view = runtime.snapshot.missions.items[0].answer.clone().unwrap();
     assert_eq!(
         (view.text.as_str(), view.state),
-        ("#1503", Some(crate::runtime::missions::AnswerState::Sending))
+        (
+            "#1503",
+            Some(crate::runtime::missions::AnswerState::Sending)
+        )
     );
     let due = runtime.mission_answers_due();
     assert_eq!(due.len(), 1);

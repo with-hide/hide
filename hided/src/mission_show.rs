@@ -1025,7 +1025,8 @@ mod tests {
     #[test]
     fn a_thread_conductor_is_named_by_its_thread() {
         let mut shown = mission();
-        shown["mission"]["conductor"] = json!({"present": true, "thread": {"bot": "b3", "thread": 109}});
+        shown["mission"]["conductor"] =
+            json!({"present": true, "thread": {"bot": "b3", "thread": 109}});
         let drawn = draw(&shown, NOW).unwrap();
         assert!(
             drawn.contains("\nConductor · Hide Bot thread #109\n"),

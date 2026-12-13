@@ -1672,7 +1672,8 @@ mod tests {
         by_thread["answer"] = json!({"key": 1, "text": "main", "option": 1});
         let mut by_pane = mission("m2", 11, "running", vec![node("a", json!({}))]);
         by_pane["answer"] = json!({"key": 1, "text": "main", "option": 1, "state": "unconfirmed"});
-        let wire = serde_json::to_value(projected(&rest(vec![by_thread, by_pane], json!({})))).unwrap();
+        let wire =
+            serde_json::to_value(projected(&rest(vec![by_thread, by_pane], json!({})))).unwrap();
         let of = |id: &str| {
             wire["items"]
                 .as_array()

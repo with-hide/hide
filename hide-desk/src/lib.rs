@@ -648,7 +648,11 @@ mod tests {
         ] {
             assert!(mission.contains(said), "{said}: {mission}");
         }
-        for gone in ["without `--parent`, and", "Conductor, with a short summary", "hand it off"] {
+        for gone in [
+            "without `--parent`, and",
+            "Conductor, with a short summary",
+            "hand it off",
+        ] {
             assert!(!INSTRUCTIONS.contains(gone), "{gone}");
         }
     }

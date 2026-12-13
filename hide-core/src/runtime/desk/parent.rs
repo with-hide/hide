@@ -1487,7 +1487,12 @@ impl Runtime {
     /// Whether a turn of thread `number` was handed the operator's answer
     /// `key` to mission `mission`: the Conductor read it, so a question it
     /// changes in that turn was answered, never left undelivered.
-    pub(in crate::runtime) fn desk_answer_handed(&self, number: u64, mission: &str, key: u64) -> bool {
+    pub(in crate::runtime) fn desk_answer_handed(
+        &self,
+        number: u64,
+        mission: &str,
+        key: u64,
+    ) -> bool {
         self.desk.parent.told.get(&number).is_some_and(|told| {
             told.missions.contains(&MissionInput::Answer {
                 mission: mission.to_owned(),
