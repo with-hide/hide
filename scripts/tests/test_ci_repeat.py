@@ -1,5 +1,6 @@
 """Which tests `scripts/ci-repeat.py` repeats for a pull request, and how many times."""
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -1143,13 +1144,19 @@ class Command(unittest.TestCase):
         self.assertEqual(result.stdout, "web\tweb/src/a.test.ts\ndesktop\tdesktop/src/main/env.test.ts\n")
 
     def test_every_line_the_jobs_read_ends_with_lf_even_on_a_windows_runner(self):
-        # Windows translates `\n` to `\r\n` on stdout, and the trailing `\r`
-        # reached nextest as unparsed input (run 43619979993).
+        # A text-mode subprocess would normalize CRLF before we could see
+        # the stray CR that Bash passes to nextest and Playwright.
         plan = json.dumps([{"package": "hided", "test": "it", "filter": "test(/^(seat)::/)", "tests": 1, "run_ignored": "ignored-only"}])
-        result, _ = self.run_script("plan-lines", "--plan", plan)
-        self.assertEqual((result.returncode, result.stderr), (0, ""))
-        self.assertEqual(result.stdout, "hided\x1fit\x1ftest(/^(seat)::/)\x1fignored-only\x1fhided-it.tar.zst\n")
-        self.assertNotIn("\r", result.stdout)
+        for args, expected in [
+            (["plan-lines", "--plan", plan], b"hided\x1fit\x1ftest(/^(seat)::/)\x1fignored-only\x1fhided-it.tar.zst\n"),
+            (["shard-share", "--shard", "1/1", "--parts", "1", "--repeat", "10"], b"1/1 10\n"),
+            (["spec-patterns", "web/e2e/s3.spec.ts"], b"web/e2e/s3\\.spec\\.ts$\n"),
+        ]:
+            with self.subTest(command=args[0]), io.TextIOWrapper(io.BytesIO(), newline="\r\n") as stdout:
+                with unittest.mock.patch.multiple(sys, stdout=stdout, argv=[str(SCRIPT), *args]):
+                    repeat.main()
+                stdout.flush()
+                self.assertEqual(stdout.buffer.getvalue(), expected)
 
     def test_the_rust_job_reads_an_empty_filterset_as_its_own_field(self):
         # A tab-separated line lost its empty filterset to `read`, which folds

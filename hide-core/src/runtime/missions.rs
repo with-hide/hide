@@ -2650,10 +2650,36 @@ fn settle_closed_refusals(book: &mut crate::missions::MissionBook) {
     }
 }
 
-/// Why a plain-folder mission's node reads no pull request yet: Hide records
-/// the repository its worker started in once the delivery ledger reads
-/// (`bind_worker_repository`), and a plan can name it now.
-const REPO_UNDECIDED: &str = "repo undecided: Hide records the repository the node's worker started in once the agent ledger reads; to decide it now, name it in the node's \"repos\" in the plan";
+/// Why automatic binding must wait. Stable tags in the low three bits of
+/// a repository notice revision (status_cells::repo_revision).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum WorkerRepoIssue {
+    Ledger = 1,
+    Registration = 2,
+    Device = 3,
+    Folder = 4,
+    Full = 5,
+}
+
+impl WorkerRepoIssue {
+    fn message(self) -> String {
+        let reason = match self {
+            Self::Ledger => "Hide cannot read the agent ledger yet",
+            Self::Registration => "Hide cannot find the worker's registration",
+            Self::Device => "the worker is on another device",
+            Self::Folder => "Hide cannot find a Git repository for the worker's folder",
+            Self::Full => {
+                return format!(
+                    "repo undecided: the mission has reached its limit of {} repositories including home. Remove an unused repository from the plan or use a separate mission",
+                    crate::mission_repos::MISSION_REPO_LIMIT
+                );
+            }
+        };
+        format!(
+            "repo undecided: {reason}. Name the repository in the node's \"repos\" in `hide mission plan`"
+        )
+    }
+}
 
 impl Runtime {
     pub(crate) fn install_mission_store(
@@ -4133,14 +4159,8 @@ impl Runtime {
                 // that it is unread.
                 if let Some(reason) = self.missions.outside.unread_reason(&id, &key) {
                     answer["unread_reason"] = json!(reason);
-                } else if mission.repo_undecided(node) {
-                    // A node of a plain-folder mission holding a pull
-                    // request whose worker's repository is not recorded yet,
-                    // because the ledger did not read: its pull requests and
-                    // lines stay as they are until it does (PRD
-                    // mission-multi-repo B-36); a worker at work in the folder
-                    // itself holds none and is not undecided (review S8).
-                    answer["unread_reason"] = json!(REPO_UNDECIDED);
+                } else if let Some((_, notice)) = self.worker_repository_notice(mission, node) {
+                    answer["unread_reason"] = json!(notice);
                 }
                 Ok((answer, false))
             }
@@ -6305,45 +6325,85 @@ impl Runtime {
         true
     }
 
-    /// Compares a new GitHub answer with the facts each mission's pull
-    /// request was last seen with, and records a wake for every change that
-    /// is its Conductor's to act on (D-39, B36): a merge, a review asking
-    /// for changes, an open one's CI ending on its head, each result once
-    /// per head, the first answer's included. A done mission reopens with a
-    /// review or a CI result, unless its Conductor conducts another open
-    /// mission then, and
-    /// its merge wakes no one; a cancelled one is not woken (D-51). A stale
-    /// read wakes nothing.
-    /// Returns the intents of the wakes it records; each is sent as soon as
-    /// the Conductor is there and stays recorded until it is.
-    /// Records the Git repository the worker of node `key` of mission `id`
-    /// works in as the node's repository, once (PRD mission-multi-repo
-    /// D-19): only for a node of a mission in a plain folder whose plan
-    /// names none, where the node's pull requests can only be its worker's
-    /// repository's. The repository is found from the worker's registration
-    /// on the mission's machine and the catalog; the table keeps one key per
-    /// root, and a root it does not hold gets a key Hide makes from its
-    /// folder's name (`mission_repos::auto_key`), so a retry or a reload
-    /// finds the same. What the node holds becomes that repository's. A
-    /// worker whose registration or repository cannot be read yet leaves
-    /// the node as it is, for the next read; one written stays, whoever
-    /// works the node next. Whether the book changed.
-    /// The Git repository a worker registration of `mission`'s machine
-    /// started in, by its main worktree; none while the ledger does not read,
-    /// and none for a worker in the plain folder itself, which the catalog
-    /// of Git projects does not hold.
-    fn worker_repository_root(&self, mission: &Mission, agent: &str) -> Option<String> {
-        let ledger = self.delivery_state().ok()?;
-        let path = ledger
+    fn repository_table_full(mission: &Mission) -> bool {
+        mission.blueprint.repos.len() + 1 >= crate::mission_repos::MISSION_REPO_LIMIT
+    }
+
+    /// A pending repository can have a notice even when there are no
+    /// recorded wakes. Check the plan before looking up any registrations.
+    pub(super) fn may_have_repo_notice(mission: &Mission) -> bool {
+        mission.plain_folder
+            && mission.nodes().any(|node| {
+                node.plan.repos.is_empty()
+                    && (!node.prs.is_empty()
+                        || (node.agent_id.is_some() && Self::repository_table_full(mission)))
+            })
+    }
+
+    /// A catalog or registration change alone can change a thread's next
+    /// input without editing the mission or posting a wake.
+    pub(super) fn worker_repository_inputs_changed(&mut self) {
+        if self.missions.book.missions.iter().any(|mission| {
+            self.conductor_thread(&mission.conductor.actor).is_some()
+                && Self::may_have_repo_notice(mission)
+        }) {
+            self.desk_mission_inputs_changed();
+        }
+    }
+
+    /// The same decision for admission, a later automatic bind and the
+    /// notice. Home takes one slot. A known root needs no new slot.
+    fn worker_repository_root<'a>(
+        &'a self,
+        mission: &Mission,
+        agent: &str,
+    ) -> Result<&'a str, WorkerRepoIssue> {
+        let ledger = self.delivery_state().map_err(|_| WorkerRepoIssue::Ledger)?;
+        let row = ledger
             .agents
             .iter()
             .rev()
             .find(|row| row.id == agent)
-            .filter(|row| row.machine == mission.device_id)
-            .and_then(|row| row.project.clone())?;
-        self.catalog_project_of(&mission.device_id, &path)
-            .map(|project| project.root_path.clone())
+            .ok_or(WorkerRepoIssue::Registration)?;
+        if row.machine != mission.device_id {
+            return Err(WorkerRepoIssue::Device);
+        }
+        let root = row
+            .project
+            .as_deref()
+            .and_then(|path| self.catalog_project_of(&mission.device_id, path))
+            .map(|project| project.root_path.as_str())
             .filter(|root| *root != mission.project)
+            .ok_or(WorkerRepoIssue::Folder)?;
+        if Self::repository_table_full(mission)
+            && !mission.blueprint.repos.iter().any(|repo| repo.root == root)
+        {
+            return Err(WorkerRepoIssue::Full);
+        }
+        Ok(root)
+    }
+
+    /// A plain-folder worker normally needs no repository. A refused
+    /// addition matters even before it has a pull request.
+    pub(super) fn worker_repository_notice(
+        &self,
+        mission: &Mission,
+        node: Node<'_>,
+    ) -> Option<(u64, String)> {
+        if !mission.plain_folder || !node.plan.repos.is_empty() {
+            return None;
+        }
+        let undecided = mission.repo_undecided(node);
+        if !undecided && !Self::repository_table_full(mission) {
+            return None;
+        }
+        let issue = node
+            .agent_id
+            .as_deref()
+            .ok_or(WorkerRepoIssue::Registration)
+            .and_then(|agent| self.worker_repository_root(mission, agent))
+            .err()?;
+        (undecided || issue == WorkerRepoIssue::Full).then(|| (issue as u64, issue.message()))
     }
 
     /// A worker bound to a plain folder's node that names no repository
@@ -6358,11 +6418,10 @@ impl Runtime {
         if !mission.plain_folder || !node.plan.repos.is_empty() {
             return Ok(());
         }
-        let Some(root) = self.worker_repository_root(mission, agent) else {
-            return Ok(());
-        };
-        let known = mission.blueprint.repos.iter().any(|repo| repo.root == root);
-        if !known && mission.blueprint.repos.len() + 1 >= crate::mission_repos::MISSION_REPO_LIMIT {
+        if matches!(
+            self.worker_repository_root(mission, agent),
+            Err(WorkerRepoIssue::Full)
+        ) {
             return Err(crate::coordination::refusal(
                 "mission_repos_too_many",
                 &format!(
@@ -6375,6 +6434,18 @@ impl Runtime {
         Ok(())
     }
 
+    /// Records the Git repository the worker of node `key` of mission `id`
+    /// works in as the node's repository, once (PRD mission-multi-repo
+    /// D-19): only for a node of a mission in a plain folder whose plan
+    /// names none, where the node's pull requests can only be its worker's
+    /// repository's. The repository is found from the worker's registration
+    /// on the mission's machine and the catalog; the table keeps one key per
+    /// root, and a root it does not hold gets a key Hide makes from its
+    /// folder's name (`mission_repos::auto_key`), so a retry or a reload
+    /// finds the same. What the node holds becomes that repository's. A
+    /// worker whose registration or repository cannot be read yet leaves
+    /// the node as it is, for the next read; one written stays, whoever
+    /// works the node next. Whether the book changed.
     pub(super) fn bind_worker_repository(&mut self, id: &str, key: &str, now: u64) -> bool {
         let Some(mission) = self.missions.book.get(id) else {
             return false;
@@ -6389,10 +6460,19 @@ impl Runtime {
         let Some(agent) = node.agent_id.as_deref() else {
             return false;
         };
-        let Some(root) = self.worker_repository_root(mission, agent) else {
-            return false;
+        let root = match self.worker_repository_root(mission, agent) {
+            Ok(root) => root,
+            Err(WorkerRepoIssue::Full) => {
+                crate::diagnostic!(json!({
+                    "component": "missions", "kind": "mission.worker_repository_full",
+                    "mission": id, "node": key,
+                }));
+                return false;
+            }
+            Err(_) => return false,
         };
-        let destination = self.checkout_destination(&mission.device_id, &root, &root);
+        let destination = self.checkout_destination(&mission.device_id, root, root);
+        let root = root.to_owned();
         let Some(mission) = self.missions.book.get_mut(id) else {
             return false;
         };
@@ -6405,13 +6485,6 @@ impl Runtime {
         let repo = match known {
             Some(repo) => repo,
             None => {
-                if mission.blueprint.repos.len() + 1 >= crate::mission_repos::MISSION_REPO_LIMIT {
-                    crate::diagnostic!(json!({
-                        "component": "missions", "kind": "mission.worker_repository_full",
-                        "mission": id, "node": key,
-                    }));
-                    return false;
-                }
                 let taken: Vec<String> = mission
                     .repositories()
                     .into_iter()
@@ -6474,6 +6547,17 @@ impl Runtime {
         }
     }
 
+    /// Compares a new GitHub answer with the facts each mission's pull
+    /// request was last seen with, and records a wake for every change that
+    /// is its Conductor's to act on (D-39, B36): a merge, a review asking
+    /// for changes, an open one's CI ending on its head, each result once
+    /// per head, the first answer's included. A done mission reopens with a
+    /// review or a CI result, unless its Conductor conducts another open
+    /// mission then, and
+    /// its merge wakes no one; a cancelled one is not woken (D-51). A stale
+    /// read wakes nothing.
+    /// Returns the intents of the wakes it records; each is sent as soon as
+    /// the Conductor is there and stays recorded until it is.
     pub(crate) fn note_mission_pulls(
         &mut self,
         device: &str,

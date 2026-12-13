@@ -85,7 +85,7 @@ export const DESK_SCENES = [
   { state: "s2b", label: "2-1 현황 묻기 (B7, D-24)" },
   { state: "s3", label: "3 카드 상태 모음 (B16-B24, B36-B39)" },
   { state: "s4", label: "4 Desk 옆에 연 세션 (B2, B6, B8, B9)" },
-  { state: "glance", label: "개요: 최근 7일 한 줄, 프로젝트, 자동화, 외부 연결, 미션, 파일, 끝난 것과 나머지는 접힘" },
+  { state: "glance", label: "개요: 방 머리줄의 ⚙(봇 설정), 최근 7일 한 줄, 프로젝트, 자동화, 외부 연결, 미션, 파일, 끝난 것과 나머지는 접힘" },
   { state: "glance-empty", label: "개요: 모을 것이 없는 봇도 시작 폴더 정하기, 자동화·외부 연결의 ＋와 한 줄, 흐린 최근 7일을 둠 (미션·파일은 없으면 숨김)" },
   { state: "glance-crumb", label: "개요: 세션 위 길 표시 ‹ 개요 ›" },
   { state: "s5", label: "5 세션이 물을 때: 에이전트 자신의 선택 카드 (B14, B34)" },
@@ -178,9 +178,9 @@ function SceneSidebar({ jobs, selected }: { jobs: readonly DeskJob[]; selected: 
   );
 }
 
-/** The chat column's head, as a scene sets it. */
-function ChatHead() {
-  return <DeskChatHead />;
+/** The chat column's head, as a scene sets it; a bot room's carries its `⚙`. */
+function ChatHead({ bot = false }: { bot?: boolean }) {
+  return <DeskChatHead settings={bot ? { open: false, onToggle: noop } : null} />;
 }
 
 /** Desk's composer with its bar in the box's foot, as a scene sets them. */
@@ -505,7 +505,6 @@ function SceneGlance({ jobs, empty = false }: { jobs: Record<string, DeskJob>; e
       automations={<GlanceAutomations automations={empty ? [] : sceneAutomations()} desk={null} onOpen={noop} newForm={null} onAction={noop} />}
       connections={<GlanceConnections bot={{ id: "hide", face: { default: true, name: "Hide", look: null, photo: null } }} connections={empty ? [] : [SCENE_CONNECTION]} invites={[]} machine="Mac" own actions={actions} />}
       threadLabel={(thread) => `#${thread} ${titles[thread % titles.length]}`}
-      settings={noop}
       onMission={noop}
       onFile={noop}
       onFold={noop}
@@ -537,8 +536,8 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
   }, [mission, layout, state, theme, params]);
 
   const pick = (...ids: string[]) => ids.map((id) => jobs[id]!);
-  const chat = (items: DeskItem[], composer: ReactNode, options: { jobs?: Record<string, DeskJob>; live?: DeskLiveAnswer | null; working?: WorkingPhase; place?: number; queued?: DeskQueuedMessage[] } = {}) => (
-    <DeskChatColumn head={<ChatHead />} composer={composer}>
+  const chat = (items: DeskItem[], composer: ReactNode, options: { jobs?: Record<string, DeskJob>; live?: DeskLiveAnswer | null; working?: WorkingPhase; place?: number; queued?: DeskQueuedMessage[]; bot?: boolean } = {}) => (
+    <DeskChatColumn head={<ChatHead bot={options.bot} />} composer={composer}>
       <DeskChat items={items} jobs={options.jobs ?? jobs} agents={AGENTS} live={options.live ?? null} working={options.working ? { phase: options.working, since: now - 3_000, place: options.place } : null} queued={options.queued ?? []} {...CHAT_ACTIONS} />
     </DeskChatColumn>
   );
@@ -589,10 +588,10 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       break;
     }
     case "glance":
-      body = <Room chat={chat(statusItems(now), <ChatComposer selection={CLAUDE} />)} glance session={<SceneGlance jobs={jobs} />} />;
+      body = <Room chat={chat(statusItems(now), <ChatComposer selection={CLAUDE} />, { bot: true })} glance session={<SceneGlance jobs={jobs} />} />;
       break;
     case "glance-empty":
-      body = <Room chat={chat(statusItems(now), <ChatComposer selection={CLAUDE} />)} glance session={<SceneGlance jobs={jobs} empty />} />;
+      body = <Room chat={chat(statusItems(now), <ChatComposer selection={CLAUDE} />, { bot: true })} glance session={<SceneGlance jobs={jobs} empty />} />;
       break;
     case "glance-crumb": {
       const thread = galleryThread();

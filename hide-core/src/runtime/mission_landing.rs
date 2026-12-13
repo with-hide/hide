@@ -66,7 +66,7 @@ pub struct NodeMerge {
     pub prs: Vec<u32>,
     /// The same pull requests with their repositories (PRD
     /// mission-multi-repo D-7), which every screen reads as the authority.
-    pub pulls: Vec<crate::mission_repos::PrRef>,
+    pub pulls: Vec<crate::mission_repos::RepoPr>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -128,7 +128,7 @@ pub(super) fn node_merge(mission: &Mission, node: Node<'_>, ready: bool) -> Opti
         state,
         prs: open_pulls(node.state).collect(),
         pulls: open_pulls(node.state)
-            .map(|number| crate::mission_repos::PrRef {
+            .map(|number| crate::mission_repos::RepoPr {
                 repo: repo.clone(),
                 number,
             })
