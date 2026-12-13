@@ -2532,11 +2532,6 @@ impl Runtime {
             self.gate_close(current, end)?;
         }
         let owes = self.owes_origin_report(&current.conductor.actor);
-        let handed = self
-            .missions
-            .book
-            .get(id)
-            .is_some_and(|mission| self.mission_answer_handed(mission));
         let target = self.missions.book.get_mut(id).ok_or("mission_unknown")?;
         let status = match (target.status, end) {
             (MissionStatus::Cancelled, _) => return Err("mission_cancelled".into()),
@@ -2563,7 +2558,7 @@ impl Runtime {
         let ended = if status == MissionStatus::MergeWait {
             Vec::new()
         } else {
-            super::mission_events::end_decision(target, now, handed)
+            super::mission_events::end_decision(target, now)
         };
         target.closed_at_unix_ms = Some(now);
         target.reopened_on = None;
@@ -2634,7 +2629,6 @@ impl Runtime {
             return false;
         }
         let owes = self.owes_origin_report(&mission.conductor.actor);
-        let handed = self.mission_answer_handed(mission);
         let Some(mission) = self.missions.book.get_mut(id) else {
             return false;
         };
@@ -2643,7 +2637,7 @@ impl Runtime {
         mission.closed_at_unix_ms = Some(now);
         mission.reopened_on = None;
         mission.updated_at_unix_ms = now;
-        let events = super::mission_events::end_decision(mission, now, handed);
+        let events = super::mission_events::end_decision(mission, now);
         crate::diagnostic!(json!({
             "component": "missions", "kind": "mission.closed_by_branches", "mission": id,
         }));
@@ -3119,6 +3113,7 @@ impl Runtime {
                     question_seq: 0,
                     conductor_views: Vec::new(),
                     answer: None,
+                    turn_answers: Vec::new(),
                     answer_failed: None,
                     delay: None,
                     delay_until_unix_ms: None,
@@ -3650,6 +3645,7 @@ impl Runtime {
                     .book
                     .get_mut(&mission)
                     .ok_or("mission_unknown")?;
+                target.turn_answers.clear();
                 target.conductor = conductor;
                 target.handover = None;
                 // The new Conductor reads every cell standing for the
@@ -5660,7 +5656,6 @@ impl Runtime {
             // lines still hold (B10): a commit no check ran on keeps it
             // waiting, for its Conductor to see.
             let closes = closes(self, &self.missions.book.missions[index]);
-            let handed = self.mission_answer_handed(&self.missions.book.missions[index]);
             let mission = &mut self.missions.book.missions[index];
             if closes {
                 mission.status = MissionStatus::Done;
@@ -5669,7 +5664,7 @@ impl Runtime {
                 mission.updated_at_unix_ms = now;
                 ended.push((
                     mission.id.clone(),
-                    super::mission_events::end_decision(mission, now, handed),
+                    super::mission_events::end_decision(mission, now),
                 ));
                 crate::diagnostic!(json!({
                     "component": "missions", "kind": "mission.closed_by_merge", "mission": mission.id,

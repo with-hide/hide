@@ -730,7 +730,7 @@ fn desk_command(machine: &str, intent: &str) -> crate::delivery::Command {
             mission: None,
             plan_node: None,
             plan: None,
-            parent: None,
+            parent: Some("here".into()),
             machine: Some(machine.into()),
             // The device's engine names its one agent `worker`.
             name: "worker".into(),
@@ -848,8 +848,12 @@ fn a_spawn_a_tool_asks_for_starts_as_its_connection_and_names_the_tool_as_origin
         crate::delivery::Command::Agents { command } => command,
         _ => unreachable!(),
     };
-    if let Command::Spawn { machine, .. } = &mut command {
+    if let Command::Spawn {
+        machine, parent, ..
+    } = &mut command
+    {
         *machine = Some(DEVICE.into());
+        *parent = None;
     }
     let prepared = spawner.runtime.lock().unwrap().prepare_delivery(
         crate::node::TEST_NODE,

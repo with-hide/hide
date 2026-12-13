@@ -372,7 +372,7 @@ impl Runtime {
         id: &str,
         key: &str,
         answer: GateAnswer,
-        via: GateVia,
+        (via, option): (GateVia, Option<u8>),
         words: &str,
         now: u64,
     ) -> Result<bool, String> {
@@ -507,6 +507,24 @@ impl Runtime {
         next.handled.retain(|handled| *handled != cause);
         let target = self.missions.book.get_mut(id).ok_or("mission_unknown")?;
         if let Some(asked) = asked {
+            if target.conductor.actor.desk_thread_number().is_some()
+                && answer != GateAnswer::Past
+                && let Some(question) = target.decision.take()
+            {
+                target.turn_answers.push(crate::missions::TurnAnswer {
+                    question,
+                    node: Some(key.to_owned()),
+                    gate: true,
+                    answer: crate::missions::Answer {
+                        key: asked,
+                        text: words.clone(),
+                        option,
+                        at_unix_ms: now,
+                        delivered: false,
+                        unconfirmed: false,
+                    },
+                });
+            }
             super::mission_criteria::note_decided(target, asked, Some(key));
             target.decision = None;
             target.question = None;
@@ -595,7 +613,7 @@ impl Runtime {
         } else {
             GateAnswer::Fix
         };
-        let changed = self.settle_gate(&id, node, answer, GateVia::Pane, &said, now)?;
+        let changed = self.settle_gate(&id, node, answer, (GateVia::Pane, None), &said, now)?;
         Ok((self.gate_answer(actor, &id), changed))
     }
 
@@ -949,7 +967,7 @@ impl Runtime {
             _ => return Err("mission_answer_invalid".into()),
         };
         let words = words.ok_or("mission_answer_invalid")?;
-        self.settle_gate(id, node, answer, via, &words, now)
+        self.settle_gate(id, node, answer, (via, option), &words, now)
     }
 }
 

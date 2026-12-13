@@ -371,7 +371,7 @@ fn plan_runs(plan: &Value, runs: &mut Vec<String>) {
 const SAFE_TARGETS: &[&str] = &["/dev/null", "/dev/stdout", "/dev/stderr", "$null"];
 
 /// Whether `line` runs `hide` commands and nothing else: the line Hide
-/// answers itself under 에이전트대로 (D-92, "a line made only of `hide`
+/// answers itself under 매번 물어보기 (D-92, "a line made only of `hide`
 /// commands"). Each command is `hide` ([`names_hide`]) or the `hide` Desk
 /// put first on the agent's `PATH`; they may be piped, joined by `;`, `&&`
 /// or `||`, and redirected only to or from nowhere (`2>&1`, `>/dev/null`),

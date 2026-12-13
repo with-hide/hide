@@ -771,7 +771,7 @@ export type PhoneThreadMade = {
 };
 
 /** A thread's line of 내 차례 (`desk_threads.asks`); only a mission session carries its address to the phone. */
-export type PhoneBotAsk = Omit<DeskThreadAsk, "ask" | "menu" | "mission_pane" | "mission_device"> & { bot: string; ask: DeskAskWords; /** The pane of the mission's session it asks for, which the phone opens to answer it (mission-147); absent otherwise. */ pane_id?: string; /** That pane's device, as the core projection keys it. */ device_id?: string };
+export type PhoneBotAsk = Omit<DeskThreadAsk, "ask" | "menu"> & { bot: string; ask: DeskAskWords; /** The pane of the mission's session it asks for, which the phone opens to answer it (mission-147); absent otherwise. */ pane_id?: string; /** That pane's device, as the core projection keys it. */ device_id?: string };
 
 /** A call on Hide Bot's threads; `send` with `ask` answers that card, `way` saying how. */
 export type BotThreadCall =

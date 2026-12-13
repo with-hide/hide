@@ -252,6 +252,7 @@ fn a_stopped_thread_stays_at_work_while_its_mission_runs() {
         [thread]
     );
     runtime.snapshot.missions.items[0].status = crate::missions::MissionStatus::Done;
+    runtime.missions.book.missions[0].status = crate::missions::MissionStatus::Done;
     runtime.refresh_desk_jobs();
     runtime.compose_desk_threads();
     assert_eq!(

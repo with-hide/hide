@@ -1187,7 +1187,7 @@ impl Runtime {
             entry.sessions_owed = true;
             entry.owes = self.desk_owes(line) && self.desk_thread_can_move(line);
         }
-        // A mission it records that still plans or runs keeps it at work,
+        // A mission it conducts that still plans or runs keeps it at work,
         // whatever its Conductor's own turn does (mission-147).
         for line in self.desk.threads.lines() {
             if self.desk_mission_running(line.number) {
@@ -1240,7 +1240,7 @@ impl Runtime {
     }
 
     /// Mission `mission` closed (done, waiting for its merges, or
-    /// cancelled) from planning or running: each thread that records it is
+    /// cancelled) from planning or running: its conducting thread is
     /// a line to read until a window shows it (operator decision 2026-12-11,
     /// mission-147), saved with the index. None while Hide Bot is off, when
     /// the mission is the operator's own row (D-35).
@@ -1328,8 +1328,18 @@ impl Runtime {
         if saved.is_empty() {
             return cards;
         }
+        // A recorded session may outlive its spawn. A known parentless
+        // start excluded by desk_spawns must not come back via its name.
+        let ledger = self.delivery_state().ok();
+        let independent: HashSet<_> = ledger.iter().flat_map(|ledger| &ledger.spawns)
+            .filter(|spawn| spawn.mode != crate::coordination::SpawnMode::Delegation)
+            .map(|spawn| spawn.intent.as_str())
+            .collect();
         let running = self.desk_sessions_running();
         for (intent, named) in saved {
+            if independent.contains(intent) {
+                continue;
+            }
             let Some(row) = running.get(&named.session).copied() else {
                 continue;
             };
@@ -2435,8 +2445,6 @@ impl Runtime {
                 .into_iter()
                 .map(|(_, id)| id.to_owned())
                 .collect(),
-            mission_pane: None,
-            mission_device: None,
         }
     }
 
@@ -2536,7 +2544,7 @@ impl Runtime {
             })
             .map(|line| {
                 (
-                    !(self.desk_mission_running(line.number) && self.desk_owes(line)),
+                    !self.desk_mission_running(line.number),
                     line.line_since_ms.unwrap_or(u64::MAX),
                     line.number,
                 )
@@ -2555,7 +2563,7 @@ impl Runtime {
                             seat
                         }
                         None if !ordinary => {
-                            // Owed mission work takes a seat above both limits.
+                            // A Conductor takes a seat above both limits.
                             let seat = self.desk.seats.empty();
                             self.desk_seat_take(seat, number);
                             seat

@@ -4266,10 +4266,6 @@ export type DeskThreadChildSession = { job: string; pane_id: string | null; titl
 export type DeskThreadAsk = {
   /** `desk:<thread>:<item>`, the item being the waiting card's or the reply read as a question (`deskAskItem`). */
   id: string;
-  /** The pane of the mission's session it asks for (mission-147): the bot never answers it, so the box answers nothing there; absent otherwise. */
-  mission_pane?: string;
-  /** The device of that pane in the core phone projection, including a connected device. */
-  mission_device?: string;
   thread: number;
   /** The bot whose thread asks, whose face its line wears (PRD Hide Bot 2 B18). */
   bot?: string;

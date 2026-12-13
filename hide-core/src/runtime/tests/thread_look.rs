@@ -83,3 +83,52 @@ fn a_thread_a_phone_has_open_is_read_until_it_leaves() {
     runtime.test_thread_reply(thread, 6);
     assert!(runtime.test_thread_unread(thread));
 }
+
+#[test]
+fn looking_at_a_thread_never_reads_a_former_handoff_or_its_delegated_pane() {
+    use crate::coordination::started::tests::{Child, register, spawn};
+    let mut runtime = runtime();
+    let _dirs = hold_dirs(&mut runtime);
+    runtime.start_test_desk();
+    let thread = runtime.test_new_thread();
+    let node = runtime.node.as_str().to_owned();
+    let mut ledger = crate::delivery::ledger::Ledger::default();
+    let actor = crate::delivery::Actor::desk_thread(thread, &node);
+    let origin = register(&mut ledger, &actor);
+    for (pane, delegated) in [("kept", true), ("conductor", false)] {
+        let at = Child {
+            machine: &node,
+            pane,
+            session: pane,
+        };
+        spawn(&mut ledger, &actor, &origin, delegated, None, pane, at).unwrap();
+    }
+    let ledger = std::sync::Arc::new(ledger);
+    runtime.hide_started = crate::coordination::started::hide_started(&ledger);
+    runtime.delivery_ledger = Ok(ledger);
+    // Both finished at `seq`, as a pass lays their owner and reads them.
+    let finished = |runtime: &mut Runtime, seq: u64| {
+        let mut agents = project_agents(
+            serde_json::from_value(serde_json::json!({"agents": [
+                {"pane_id": "kept", "agent": "claude", "agent_status": "done", "state_change_seq": seq},
+                {"pane_id": "conductor", "agent": "claude", "agent_status": "done", "state_change_seq": seq},
+            ]}))
+            .unwrap(),
+        )
+        .agents;
+        for row in &mut agents {
+            row.lineage_session = crate::engine::tokens::session_digest(&row.pane_id);
+        }
+        runtime.snapshot.navigator.agents = agents;
+        runtime.refresh_agent_lineage();
+        runtime.refresh_pane_read_state();
+    };
+    finished(&mut runtime, 1);
+    for (kind, data) in [
+        ("window_thread", serde_json::json!({"threads": [thread]})),
+        ("phone_viewing", serde_json::json!({"pane_ids": [], "threads": [thread]})),
+    ] {
+        runtime.dispatch_json(&event(kind, data));
+        assert!(row(&runtime, "conductor").0 && row(&runtime, "kept").0, "{kind}");
+    }
+}

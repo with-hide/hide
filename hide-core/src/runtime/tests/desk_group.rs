@@ -431,12 +431,9 @@ fn a_thread_s_later_sessions_join_its_tab_one_at_a_time() {
     assert_eq!(bot_group(&runtime, "hide").unwrap().tabs, [TABS[1]]);
 }
 
-/// A Conductor a thread handed a mission to has no parent and stays the
-/// operator's (D-39), yet it goes into the tab of the thread that started it,
-/// by the thread's spawn, as a session under the thread does (mission-132,
-/// final.html ⑤): it joins the thread's tab, beside the thread's session.
+/// A parentless start from an older ledger stays on the operator's tab.
 #[test]
-fn a_conductor_a_thread_handed_off_joins_the_thread_s_tab() {
+fn a_legacy_parentless_conductor_stays_out_of_the_threads_tab() {
     let (runtime, _) = tab_order_runtime(PATH);
     let mut runtime = with_new_views(runtime, "desk-group");
     runtime.live = Some(FakeEngine::absent().live());
@@ -463,15 +460,9 @@ fn a_conductor_a_thread_handed_off_joins_the_thread_s_tab() {
     );
     assert_eq!(
         joining(&runtime, "w-order:t3:p"),
-        Some(TABS[1].to_owned()),
-        "the Conductor joins the tab of the thread that started it"
+        None,
+        "an older Conductor is the operator's"
     );
-
-    runtime.ingest_session(Ok(joined_payload(TABS[1], TABS[2])));
-    runtime.sync_workspace_view();
-    place(&mut runtime);
-    assert_eq!(joining(&runtime, "w-order:t3:p"), None, "that move is done");
-    assert_eq!(bot_group(&runtime, "hide").unwrap().tabs, [TABS[1]]);
 }
 
 /// A session whose thread tab's layout a pass did not read is asked to join

@@ -472,12 +472,6 @@ pub mod phone {
         /// it reads nothing new.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub tool: Option<String>,
-        /// The Hide Bot thread that owns the row (`SidebarAgentSnapshot::bot_owner`),
-        /// read off the row by [`bot_owner_of`]: a row its thread's stands
-        /// for stands on no list and rides beside it (`WireGroups::folded`),
-        /// so the phone still opens it and answers what it asks.
-        #[serde(skip)]
-        pub bot_owner: Option<crate::model::BotOwner>,
         /// The row's mark (`RowMark`): `turn`, `going`, `waiting`, `done`, `unread`, `quiet` or `asleep`.
         pub mark: String,
         /// What an in-progress row waits on (`AgentWait`), which its line
@@ -1053,23 +1047,6 @@ pub mod phone {
         }
     }
 
-    /// The Hide Bot thread that owns a row, as the core laid it
-    /// (`SidebarAgentSnapshot::bot_owner`); a value it cannot read is
-    /// logged and read as none, as an invalid task card is.
-    fn bot_owner_of(agent: &Value) -> Option<crate::model::BotOwner> {
-        let owner = agent.get("bot_owner")?;
-        match crate::model::BotOwner::deserialize(owner) {
-            Ok(owner) => Some(owner),
-            Err(error) => {
-                crate::diagnostic!(serde_json::json!({
-                    "component": "mobile_phone", "kind": "agent.bot_owner_invalid",
-                    "pane_id": agent.get("pane_id"), "error": error.to_string(),
-                }));
-                None
-            }
-        }
-    }
-
     /// A line's `subject` or a row's `ask_subject`, as the core wrote it.
     fn subject_of(subject: Option<&Value>) -> Option<AskSubject> {
         AskSubject::deserialize(subject?).ok()
@@ -1255,7 +1232,6 @@ pub mod phone {
             // The core's `listed_for_operator`, as the row publishes it: a row
             // Hide AI's home keeps is on the phone only while it is in Needs
             // You (PRD hide-ai-work-home B4); its detail stays reachable from there.
-            let bot_owner = bot_owner_of(agent);
             if agent.get("unlisted").and_then(Value::as_bool) == Some(true) {
                 continue;
             }
@@ -1303,7 +1279,6 @@ pub mod phone {
                     .pointer("/tool/name")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
-                bot_owner,
                 mark: str_of(agent, "mark").to_owned(),
                 wait: agent.get("wait").and_then(Value::as_str).map(str::to_owned),
                 descendants_working: agent

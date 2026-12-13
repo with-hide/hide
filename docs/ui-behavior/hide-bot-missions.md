@@ -22,7 +22,9 @@ Check: `a_thread_keeps_the_mission_its_session_led_after_another_session_takes_i
 ## What the mission asks, over the thread's box
 
 Rule: the card above the box belongs only to the mission whose Conductor names this thread (`conductor.thread.thread`).
-Of its own missions the thread takes the first asking on the row, otherwise the newest open one in the snapshot, even if absent from the capped history (`threadMissions`).
+The core names the missions the thread conducts that ask now in `asking_missions`, earliest question first.
+The first of these holds the card over the box and is named on the thread's 내 차례 line.
+Otherwise the thread takes its newest open mission from the snapshot, even if absent from the capped history (`threadMissions`).
 A mission handed off or taken over stays in history without taking that place.
 A decision card above the box opens its map from the heading `M140 · <question>`.
 Other asks keep the heading `미션이 묻는 것 · M140 · <how long ago>` and open the map from the mission number.
@@ -35,9 +37,11 @@ Everything else it asks (a gate, a merge, a held raise, held letters, a person's
 A press belongs to the mission it was made on: another mission taking the place never shows it as its own answer.
 Words written in the thread's box always go to its bot (operator decision 2026-12-09).
 A press on one of those files or pages, open or closed, opens it on the thread's own desk beside the thread and the screen stays on the thread (operator decision 2026-12-09), a narrow window's thread giving way down to its 360px floor so the desk's 360px floor fits beside it over the sidebar, as in a 720px window, before the desk covers it (`roomWidths` in `web/src/deskRoom.ts`): the one press event (`mission_view_reopen`) names the thread, and the core resolves the link as for every press and opens it there as the desk opens a session's View (`desk_open_linked`), a closed one from what its link kept; a diff shows its file, since a desk has no diff tab, and an HTML file its page; the same press on the mission screen, the map or the phone still opens it in its own checkout.
-Pressing a choice records the answer once at that point in the conversation.
+Pressing a choice or sending a written answer records it once at that point in the conversation.
 The answer wakes the thread and becomes input to its next turn.
 It settles when a turn that took it finishes successfully.
+A failed or stopped turn leaves the answer for the next one, even if the question changed.
+A gate acts on the operator's answer once and shares the answer with the thread on the same terms.
 The desktop, phone and `hide thread read` read that same conversation item.
 The desktop and phone draw the question, the answer and a map link together (`MissionAnswerLine`).
 A press opens the map at the question's node if it names one, or the mission page on the phone.
@@ -67,7 +71,7 @@ Check: `web/src/components/desk/thread-mission.test.tsx`, `leaves the completion
 ## 내 차례
 
 The thread's 내 차례 line represents only the missions it conducts now, taking the earliest question first.
-Both read the missions on the thread's line (`DeskThreadAsk::missions`), which no row cap drops, so a thread past the rows calls the same.
+Desktop and phone read the missions on the thread's line (`DeskThreadAsk::missions`), which no row cap drops, so a thread past the rows calls the same.
 The notice list keeps the mission as `thread_mission_ask`, counted nowhere, so the Missions list, the mission's mark and the phone's 미션 tab still stand it in 내 차례 to be answered there; the phone's thread line opens the mission's page.
 Off, Hide Bot calls no one, and the mission's own line stands again; a mission the operator put away calls from neither until a newer ask.
 

@@ -399,21 +399,12 @@ impl Runtime {
             .question
             .as_ref()
             .and_then(|question| question.node.clone());
-        // A thread Conductor whose running turn took the answer read it
-        // before it asked again (PRD bot-thread-conductor D-07).
-        let handed = self.mission_answer_handed(mission);
         if let Some(answer) = mission
             .answer
             .as_ref()
             .filter(|answer| answer.key == key_before)
         {
-            if handed {
-                let mut event =
-                    MissionEvent::new(now, EventKind::Answered).line(Some(&answer.text));
-                event.source = Some(AnswerSource::Banner);
-                event.node.clone_from(&asked);
-                events.push(event);
-            } else if !answer.unconfirmed {
+            if !thread && !answer.unconfirmed {
                 // The Conductor changed its question before reading this.
                 let mut event =
                     MissionEvent::new(now, EventKind::AnswerUndelivered).line(Some(&answer.text));
@@ -451,6 +442,7 @@ impl Runtime {
         if cleared_after_answer {
             super::mission_criteria::note_decided(target, key_before, asked.as_deref());
         }
+        target.keep_turn_answer();
         target.decision.clone_from(&line);
         target.answer = None;
         target.answer_failed = None;
@@ -523,6 +515,10 @@ impl Runtime {
         if current != key {
             return Err("mission_decision_changed".into());
         }
+        // Never evict an answer that no completed turn has taken.
+        if mission.turn_answers.len() >= crate::missions::DECIDED_LIMIT {
+            return Err("mission_answers_pending".into());
+        }
         if let Some(node) = crate::missions::gate_asked(mission).map(|node| node.key.clone()) {
             if resend {
                 return Ok(false);
@@ -530,31 +526,7 @@ impl Runtime {
             if self.mission_stale(mission) {
                 return Err("mission_device_disconnected".into());
             }
-            let given = match (option, text.as_deref()) {
-                (Some(choice), _) => mission
-                    .question
-                    .as_ref()
-                    .and_then(|question| question.options.get(usize::from(choice).checked_sub(1)?))
-                    .cloned(),
-                (None, Some(text)) => answer_text(text),
-                _ => None,
-            };
-            let question = mission.decision.clone().unwrap_or_default();
-            let answered = self.answer_gate(id, &node, (option, text), via);
-            if answered == Ok(true)
-                && let Some(given) = given
-            {
-                self.desk_note_mission_answer(answer_to_draw(
-                    id,
-                    &question,
-                    given,
-                    option,
-                    key,
-                    Some(node),
-                    now,
-                ));
-            }
-            return answered;
+            return self.answer_gate(id, &node, (option, text), via);
         }
         let answered = mission.answer.as_ref().filter(|answer| answer.key == key);
         // Sending again is the operator's own choice for an answer typed
@@ -881,27 +853,39 @@ impl Runtime {
         let Some(mission) = self.missions.book.get(id) else {
             return;
         };
-        if self.conductor_thread(&mission.conductor.actor) != Some(thread)
-            || mission
-                .answer
-                .as_ref()
-                .is_none_or(|answer| answer.key != key)
-        {
+        if self.conductor_thread(&mission.conductor.actor) != Some(thread) {
             return;
         }
         let Some(mission) = self.missions.book.get_mut(id) else {
             return;
         };
-        let text = mission.answer.as_ref().map(|answer| answer.text.clone());
-        let mut event = MissionEvent::new(now, EventKind::Answered).line(text.as_deref());
+        let (answer, node) = if let Some(index) = mission
+            .turn_answers
+            .iter()
+            .position(|a| a.answer.key == key)
+        {
+            let prior = mission.turn_answers.remove(index);
+            if prior.gate {
+                // Gate settlement and its history belong to settle_gate.
+                self.save_missions();
+                return;
+            }
+            (prior.answer, prior.node)
+        } else if mission.answer.as_ref().is_some_and(|a| a.key == key) {
+            let Some(answer) = mission.answer.take() else {
+                return;
+            };
+            let node = mission.question.as_ref().and_then(|q| q.node.clone());
+            settle_answered(mission, now);
+            (answer, node)
+        } else {
+            return;
+        };
+        let mut event = MissionEvent::new(now, EventKind::Answered).line(Some(&answer.text));
         event.source = Some(AnswerSource::Banner);
-        event.node = mission
-            .question
-            .as_ref()
-            .and_then(|question| question.node.clone());
+        event.node = node;
         // The event writer can get ahead of the mission book on a restart.
         event.id = Some(format!("thread-answer:{key}"));
-        settle_answered(mission, now);
         crate::diagnostic!(json!({
             "component": "missions", "kind": "mission.answer_taken",
             "mission": id, "key": key, "thread": thread,
@@ -1125,30 +1109,51 @@ pub(crate) fn close_events(before: &Mission, after: &Mission, now: u64) -> Vec<M
 /// again, or an engine reconnect.
 const ABSENT_GRACE_MS: u64 = 30_000;
 
+impl Mission {
+    /// A new question or a close can precede the end of the turn, or
+    /// even its start. Keep the old key until a successful turn takes it.
+    fn keep_turn_answer(&mut self) {
+        if self.conductor.actor.desk_thread_number().is_some()
+            && let Some(answer) = self.answer.take()
+        {
+            self.turn_answers.push(crate::missions::TurnAnswer {
+                question: self.decision.take().unwrap_or_default(),
+                node: self.question.as_ref().and_then(|q| q.node.clone()),
+                answer,
+                gate: false,
+            });
+        }
+    }
+
+    pub(super) fn turn_answer(&self, key: u64) -> Option<(&str, &Answer, Option<&str>)> {
+        if let Some(a) = self.answer.as_ref().filter(|a| a.key == key) {
+            return Some((
+                self.decision.as_deref()?,
+                a,
+                self.question.as_ref().and_then(|q| q.node.as_deref()),
+            ));
+        }
+        let prior = self.turn_answers.iter().find(|a| a.answer.key == key)?;
+        Some((&prior.question, &prior.answer, prior.node.as_deref()))
+    }
+}
+
 /// Ends a mission's decision with the mission (B29, D-30): clears the
 /// question, the answer and why one failed, and records an answer not yet
 /// typed as not delivered.
-pub(crate) fn end_decision(mission: &mut Mission, now: u64, handed: bool) -> Vec<MissionEvent> {
+pub(crate) fn end_decision(mission: &mut Mission, now: u64) -> Vec<MissionEvent> {
     let asked = mission
         .question
         .as_ref()
         .and_then(|question| question.node.clone());
-    // An unconfirmed answer is already in the history as such; one a thread
-    // Conductor's running turn took was read (`handed`, PRD
-    // bot-thread-conductor D-07).
+    mission.keep_turn_answer();
     let undelivered = mission
         .answer
         .take()
         .filter(|answer| !answer.unconfirmed)
         .map(|answer| {
-            let mut event = if handed {
-                let mut event =
-                    MissionEvent::new(now, EventKind::Answered).line(Some(&answer.text));
-                event.source = Some(AnswerSource::Banner);
-                event
-            } else {
-                MissionEvent::new(now, EventKind::AnswerUndelivered).line(Some(&answer.text))
-            };
+            let mut event =
+                MissionEvent::new(now, EventKind::AnswerUndelivered).line(Some(&answer.text));
             event.node = asked;
             event
         });

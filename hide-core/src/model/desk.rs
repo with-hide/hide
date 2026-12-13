@@ -2611,21 +2611,13 @@ pub struct DeskThreadAsk {
     pub since_unix_ms: u64,
     pub ask: DeskThreadAskKind,
     pub menu: DeskThreadAskMenu,
-    /// Every mission the thread records that asks the operator now, the
+    /// Every mission the thread conducts that asks the operator now, the
     /// first asked first (with-hide/hide#3802): while the line calls, each
     /// calls as this line and not as its own. Kept on the ask, which no row
     /// cap drops, so the missions' lines and their notices read one fact.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub missions: Vec<String>,
-    /// The pane of the session it asks for when that is a session of a
-    /// mission the thread started (mission-147), which a phone opens to
-    /// answer it; absent for every other ask.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mission_pane: Option<String>,
-    /// That pane's device in the phone projection's address, made by
-    /// `phone::AgentKey::for_pane` for this node or a connected device.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mission_device: Option<String>,
+
 }
 
 /// The menu facts for each ask/resting row, including the ones beyond
@@ -3033,13 +3025,13 @@ pub struct DeskThreadStopped {
 
 /// What deleting a thread can end with it (with-hide/hide#3784): the
 /// sessions the thread started itself, which `세션도 끝내기` ends as `hide
-/// agent end` would, and the missions it handed off, which it never ends.
+/// agent end` would. Its mission can be taken over by another session.
 /// What a listed session delegated follows `hide agent end`'s rule and runs
 /// on.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeskThreadEnding {
     pub sessions: Vec<DeskThreadEndingSession>,
-    /// The missions its handed-off sessions conduct, each once.
+    /// Only older snapshots list independent missions and their sessions.
     pub missions: Vec<DeskThreadKeptMission>,
     /// The sessions those missions run, their Conductors included, which keep
     /// running either way.
