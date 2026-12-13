@@ -3,7 +3,7 @@ import type { Catalog, Catalogs } from "../../schema";
 // Flow 5's words (`practice/chapters/project.ts`).
 const en = {
   "practice.project.title": "The project at a glance",
-  "practice.project.summary": "The right lane: counts, the last 7 days, the file list, Hide AI",
+  "practice.project.summary": "The right lane: counts, the last 7 days, Hide AI, and the file list beside the viewer",
   "practice.project.pin.quest": "Pin a project",
   "practice.project.pin.kick": "Pin",
   "practice.project.pin.title": "Pin a project",
@@ -46,7 +46,7 @@ const en = {
 
 const ko = {
   "practice.project.title": "프로젝트 한눈에",
-  "practice.project.summary": "오른쪽 레인: 숫자, 최근 7일, 파일 목록, Hide AI",
+  "practice.project.summary": "오른쪽 레인: 숫자, 최근 7일, Hide AI, 보기 옆 파일 목록",
   "practice.project.pin.quest": "프로젝트 고정",
   "practice.project.pin.kick": "고정",
   "practice.project.pin.title": "프로젝트 고정하기",
@@ -89,7 +89,7 @@ const ko = {
 
 const zhCN = {
   "practice.project.title": "项目一览",
-  "practice.project.summary": "右侧面板：数字、最近 7 天、文件列表、Hide AI",
+  "practice.project.summary": "右侧面板：数字、最近 7 天、Hide AI，以及查看器旁的文件列表",
   "practice.project.pin.quest": "固定项目",
   "practice.project.pin.kick": "固定",
   "practice.project.pin.title": "固定一个项目",
@@ -132,7 +132,7 @@ const zhCN = {
 
 const ja = {
   "practice.project.title": "プロジェクトをひと目で",
-  "practice.project.summary": "右のレーン：件数、直近 7 日、ファイル一覧、Hide AI",
+  "practice.project.summary": "右のレーン：件数、直近 7 日、Hide AI、ビューアー横のファイル一覧",
   "practice.project.pin.quest": "プロジェクトを固定",
   "practice.project.pin.kick": "固定",
   "practice.project.pin.title": "プロジェクトを固定する",
