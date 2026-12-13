@@ -581,7 +581,7 @@ pub struct PhoneMerge {
     /// PRD mission-multi-repo D-7), the one a newer bundle reads; absent
     /// from a core before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pulls: Option<Vec<crate::mission_repos::PrRef>>,
+    pub pulls: Option<Vec<crate::mission_repos::RepoPr>>,
 }
 
 /// A step's gate as the map reads it (`GateView`), copied field by field: a

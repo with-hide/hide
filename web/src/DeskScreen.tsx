@@ -499,6 +499,8 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       bot={named ? bot : null}
       now={nowParts(named ? own?.counts : threads?.counts)}
       picked={named && picked ? { ...picked, onClear: () => actions.deskBotFilter(botId, null) } : null}
+      // `⚙` stands in the head whatever the right shows, and pressed while the settings stand there closes them (operator 2026-12-13).
+      settings={named ? { open: place.settings !== null, onToggle: () => (place.settings ? actions.closeBotSettings(place.settings) : actions.openBotSettings({ id: botId })) } : null}
       onNow={() => actions.deskOpenNow()}
       onGlance={glanceFolded ? () => actions.deskGlanceFold(false) : null}
     />
@@ -1528,10 +1530,9 @@ function currentDraft(thread: number | null, bot: string | null): DeskDraft {
 
 /**
  * 개요 at a bot room's right while no thread or session is open there (PRD Hide Bot 2 D-28, D-47, B21, B50, B51;
- * mission-134): its `⚙` stands the bot's settings at the right, its `최근 7일` line opens the week's detail in its
- * place until `‹ 개요`, a project row is the room's filter and its 📁 the room's own desk's Explorer, `시작 폴더 정하기`
- * saves the bot's start folder as its settings do, a mission row opens its conducting thread
- * and the map on the room's desk, and a file row opens it in front of the desk and turns it seen; `▯|`, which folds
+ * mission-134): its `최근 7일` line opens the week's detail in its place until `‹ 개요`, a project row is the room's
+ * filter and its 📁 the room's own desk's Explorer, `시작 폴더 정하기` saves the bot's start folder as its settings do,
+ * a mission row opens its conducting thread and the map on the room's desk, and a file row opens it in front of the desk and turns it seen; `▯|`, which folds
  * it whole, is the core's.
  */
 function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: RoomActions; bot: string; older: readonly DeskThreadRow[] }) {
@@ -1644,7 +1645,6 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
         />
       )}
       threadLabel={threadLabel}
-      settings={named ? () => actions.openBotSettings({ id: bot }) : null}
       onMission={(thread, mission) => {
         actions.openDeskThread(thread, bot);
         room.mission(mission);

@@ -12,7 +12,8 @@
   Git is the floor for code: a code node's result is a git branch, and a GitHub remote with a `gh` sign-in, or a gitlab.com remote with a `glab` sign-in, adds pull requests (merge requests on gitlab.com, which this guide also calls pull requests) and CI on top.
   In a plain folder, including a bot's own working folder, plan general nodes for research, documents or reports.
   Their workers leave results in that folder and finish by their own lines, checkers and gates.
-  A general node with no `repos` whose worker you start in a Git repository instead (`--repo <that repository>`) works there: Hide records that repository as the node's when the worker is bound, and reads the pull request it opens and its CI there.
+  If a general node has no `repos` and you start its worker in a Git repository with `--repo`, Hide records that repository at binding and reads its pull requests and CI there.
+  If a later binding fails, `hide mission show <node>` and the Conductor notice say why, including the 16-repository limit.
   A plain folder refuses a destination, code nodes and waits on pull requests, CI or branches (`mission_needs_git`).
   A wait on another mission or its node (`wait.mission`) works there.
   For code or a Git wait, name a separate Git repository on the node with `repos`.

@@ -85,7 +85,7 @@ pub struct Repository {
 /// A pull request with the repository it is in (D-7): two repositories of
 /// one mission may each have a `#12`.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
-pub struct PrRef {
+pub struct RepoPr {
     pub repo: String,
     pub number: u32,
 }
@@ -744,8 +744,7 @@ mod tests {
     }
 
     /// B-4, B-29: a node names one repository in this build and a mission
-    /// sixteen with its home; the refusal says the limit, and the mission
-    /// it would have changed stands.
+    /// sixteen with its home; the refusal says the limit.
     #[test]
     fn a_node_names_one_repository_and_a_mission_sixteen() {
         let reads = read(&[("/work/shop/be-a", None), ("/work/shop/fe-a", None)]);
@@ -803,6 +802,51 @@ mod tests {
         let taken =
             apply_plan_read(&shop(), &spare, 2, InterfaceLanguage::English, &reads).unwrap();
         assert_eq!(taken.repositories().len(), MISSION_REPO_LIMIT);
+    }
+
+    #[test]
+    fn a_replan_in_reverse_order_keeps_both_checks_with_their_repositories() {
+        use crate::mission_criteria::CriterionState;
+        let reads = read(&[("/work/shop/be-a", None), ("/work/shop/fe-a", None)]);
+        let mut input = plan(vec![
+            in_repos("api", NodeKind::Change, &["be-a"]),
+            in_repos("ui", NodeKind::Change, &["fe-a"]),
+        ]);
+        input.check = Some("run checks".into());
+        let mut planned =
+            apply_plan_read(&shop(), &input, 2, InterfaceLanguage::English, &reads).unwrap();
+        let cases = [
+            ("api", "be-a", "a".repeat(40), "API passed"),
+            ("ui", "fe-a", "b".repeat(40), "UI passed"),
+        ];
+        for (node, (_, repo, head, evidence)) in planned.nodes.iter_mut().zip(&cases) {
+            node.folder = Some(format!("/work/shop/{repo}"));
+            let check = node
+                .criteria
+                .iter_mut()
+                .find(|line| line.key == "check")
+                .unwrap();
+            check.state = CriterionState::Pass;
+            check.commit = Some(head.clone());
+            check.evidence = Some((*evidence).into());
+        }
+        input.nodes.reverse();
+        let again =
+            apply_plan_read(&planned, &input, 3, InterfaceLanguage::English, &reads).unwrap();
+        assert_eq!(again.blueprint.repos[0].key, "fe-a");
+        for (key, repo, head, evidence) in cases {
+            let node = again.node(key).unwrap();
+            assert_eq!(node.plan.repos, [repo]);
+            assert_eq!(node.folder.as_ref().unwrap(), &format!("/work/shop/{repo}"));
+            let check = node
+                .criteria
+                .iter()
+                .find(|line| line.key == "check")
+                .unwrap();
+            assert_eq!(check.state, CriterionState::Pass);
+            assert_eq!(check.commit.as_deref(), Some(head.as_str()));
+            assert_eq!(check.evidence.as_deref(), Some(evidence));
+        }
     }
 
     /// B-28, D-22: the order of the table moves nothing, a key with work
@@ -1045,7 +1089,7 @@ mod tests {
         );
         fits(
             "missionPrRef",
-            serde_json::to_value(PrRef {
+            serde_json::to_value(RepoPr {
                 repo: "fe-a".into(),
                 number: 12,
             })

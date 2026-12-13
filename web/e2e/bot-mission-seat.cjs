@@ -1,3 +1,4 @@
+/* global __dirname */
 // A stand-in ACP seat. Only Desk can give its process the authority to run
 // these CLI calls as the thread. No credential leaves this process.
 const { spawnSync } = require("node:child_process");
@@ -5,12 +6,14 @@ const fs = require("node:fs");
 const path = require("node:path");
 const readline = require("node:readline");
 
+const { cli, repo } = require("./fixture.json");
+
 function hide(...args) {
-  const result = spawnSync(process.env.HIDE_CLI_PATH || "hide", args, { encoding: "utf8", timeout: 60_000 });
+  const result = spawnSync(cli, args, { encoding: "utf8", timeout: 60_000 });
   try {
     return JSON.parse(result.stdout.trim().split("\n").at(-1));
   } catch {
-    throw new Error(`hide ${args[0]} ${args[1]} failed: ${result.error || result.stderr}`);
+    throw new Error(`hide ${args[0]} ${args[1]} failed: ${result.error?.code ?? result.signal ?? result.status}`);
   }
 }
 
@@ -21,7 +24,6 @@ function exercise(step) {
   const change = { key: "fix", title: "Fix", kind: "change", delivery: "direct", criteria: ["Fixed"] };
   const plan = (node, extra = {}) => hide("mission", "plan", "--inline", JSON.stringify({ nodes: [node], ...extra }));
   if (step === "scoped") {
-    const repo = fs.readFileSync(path.join(require("node:os").homedir(), "repo.txt"), "utf8");
     const nested = plan({ ...change, repos: ["nested"] });
     const code = plan({ ...change, repos: ["selected"] }, { repos: { selected: { path: repo } } });
     return { created, nested, code };
@@ -46,8 +48,14 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     const text = params.prompt.map((part) => part.text).join(" ");
     const step = [...text.matchAll(/exercise (folder|scoped|mentioned|default)/g)].at(-1)?.[1];
     if (step) {
-      const out = path.join(require("node:os").homedir(), step + ".json");
-      fs.writeFileSync(out + ".tmp", JSON.stringify(exercise(step)));
+      const out = path.join(__dirname, step + ".json");
+      let answer;
+      try {
+        answer = exercise(step);
+      } catch (error) {
+        answer = { failure: error.message };
+      }
+      fs.writeFileSync(out + ".tmp", JSON.stringify(answer));
       fs.renameSync(out + ".tmp", out);
     }
     send({ method: "session/update", params: { sessionId: params.sessionId, update: {

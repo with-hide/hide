@@ -1586,8 +1586,8 @@ export type MissionOperatorAction = "done" | "drop" | "attach" | "leave" | "resu
 /** One of a node's pull requests (`NodePrView`), the current one last: `base` is the branch it merges into as GitHub last answered, absent until it answered and from a core before it. */
 export type MissionNodePr = { number: number; /** The key of the repository it is in (`Mission.repos`); absent from an older core. */ repo?: string; state: PrState | null; url: string | null; base?: string; reference?: ChangeRequestRef | null };
 
-/** A pull request with its repository (`PrRef`, PRD mission-multi-repo D-7): two repositories of a mission may each have a `#12`. */
-export type MissionPrRef = { repo: string; number: number };
+/** A pull request with its repository (`RepoPr`, PRD mission-multi-repo D-7): two repositories of a mission may each have a `#12`. */
+export type RepoPr = { repo: string; number: number };
 
 /** One repository of a mission (`MissionRepoView`): its home first, then the ones its plan names (PRD mission-multi-repo D-1). `label` is its folder's name; `workspace_id` the project row its pull request cards open in, absent for one no row holds; `worked`, a node works in it. */
 export type MissionRepo = { key: string; label: string; root: string; git: boolean; destination?: string; workspace_id?: string; worked: boolean };
@@ -1600,7 +1600,7 @@ export type MissionMergeBy = "operator" | "conductor";
 /** Where that merge stands, decided by the core (`mission_merge_step`): `due` is the operator's turn, only for a node whose own plan gives them its merge. */
 export type MissionMergeStep = "ahead" | "due" | "merged";
 /** Who merges a change delivered by pull request and where it stands (`NodeMerge`, D-45): `why` is the plan's reason when the node's own value gives the operator its merge, absent when the scope decides. */
-export type MissionNodeMerge = { by: MissionMergeBy; why?: string; state: MissionMergeStep; /** Still-open held PRs, in held order; older cores omit it. A summary of `pulls`. */ prs?: number[]; /** The same pull requests with their repositories, the authority (PRD mission-multi-repo D-7); older cores omit it. */ pulls?: MissionPrRef[] };
+export type MissionNodeMerge = { by: MissionMergeBy; why?: string; state: MissionMergeStep; /** Still-open held PRs, in held order; older cores omit it. A summary of `pulls`. */ prs?: number[]; /** The same pull requests with their repositories, the authority (PRD mission-multi-repo D-7); older cores omit it. */ pulls?: RepoPr[] };
 
 /** A verify node's verdict (`mission_verdict`, PRD mission-plan-visibility B33). */
 export type MissionVerdict = "pass" | "fail";

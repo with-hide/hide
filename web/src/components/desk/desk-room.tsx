@@ -1,4 +1,4 @@
-import { PanelRightIcon, XIcon } from "lucide-react";
+import { PanelRightIcon, SettingsIcon, XIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { DividerGrip } from "../../LaneDivider";
 import { holdShellDrag } from "../../shellDrag";
@@ -23,18 +23,21 @@ const EDGE_STEP = 32;
  * The room's head (PRD hide-bot-threads B4; Hide Bot 2 B7, B11; drawing ⑪ ①; operator decision 2026-12-10, thread #85):
  * the bot's face and name, the project the room is filtered to as a chip whose `✕` shows every thread again, and at the
  * right the bot's threads in 내 차례, 읽을 것 and 작업 중 as one pill (`NowButton`), whose press stands `개요 › 지금` at
- * the right. The bot's settings are `⚙` in 개요's head (mission-134 decision 7), and with 개요 folded the sidebar tile's
- * `봇 설정`. The agent a new post goes to is the box's agent bar's, and the projects are 개요's. 개요's unfold stands at
- * the end while it is folded and nothing is open at the right. Leaving is the bot's tile in the sidebar and the
- * recent-tab chord (operator decision 2026-11-27).
+ * the right, then `⚙`, the bot's settings, which stands in this head whatever the right shows, 개요 folded or a thread
+ * open, pressed while the settings stand at the right, and pressed again closes them (operator 2026-12-13). The agent a
+ * new post goes to is the box's agent bar's, and the projects are 개요's. 개요's unfold stands at the end while it is
+ * folded and nothing is open at the right. Leaving is the bot's tile in the sidebar and the recent-tab chord (operator
+ * decision 2026-11-27).
  */
-export function DeskChatHead({ bot = null, now = [], picked = null, onNow, onGlance = null }: {
+export function DeskChatHead({ bot = null, now = [], picked = null, settings = null, onNow, onGlance = null }: {
   /** The bot whose room this is; null on a core before many bots, whose one room is Hide Bot's. */
   bot?: DeskBot | null;
   /** The groups that hold a thread of the bot, as the core counted them (`nowParts`). */
   now?: readonly NowPart[];
   /** The room's project filter (B11): the name it shows, and the press that lifts it; null while every thread shows. */
   picked?: { label: string; gone: boolean; onClear: () => void } | null;
+  /** `⚙`: whether the bot's settings stand at the right, and the press that stands or closes them; null on a core before many bots, which keeps no bot settings. */
+  settings?: { open: boolean; onToggle: () => void } | null;
   onNow?: () => void;
   /** 개요 is folded with nothing at the right: this unfolds it. */
   onGlance?: (() => void) | null;
@@ -55,6 +58,11 @@ export function DeskChatHead({ bot = null, now = [], picked = null, onNow, onGla
         ) : null}
       </span>
       <NowButton parts={now} onOpen={onNow} />
+      {settings ? (
+        <Hint label={t("deskBots.menu.settings")}>
+          <Button variant={settings.open ? "tint" : "ghost"} size="icon-sm" className={cn(!settings.open && "text-subtle-foreground")} aria-label={t("deskBots.menu.settings")} aria-pressed={settings.open} data-desk-head-settings={settings.open ? "open" : "closed"} onClick={settings.onToggle}><SettingsIcon /></Button>
+        </Hint>
+      ) : null}
       {onGlance ? (
         <Hint label={t("desk.glance.unfold")}>
           <Button variant="ghost" size="icon-sm" className="text-subtle-foreground" aria-label={t("desk.glance.unfold")} data-desk-glance-unfold="true" onClick={onGlance}><PanelRightIcon /></Button>

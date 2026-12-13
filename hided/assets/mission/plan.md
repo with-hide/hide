@@ -58,7 +58,8 @@ Write the plan as JSON and set it with `hide mission plan --file plan.json`:
   Hide reads each path on the mission's machine before it takes the plan.
   A missing Git repository, a submodule's folder or a repository inside Hide Bot's Desk folder is refused with the key, path and reason (`mission_repo_unknown`).
   Move a repository inside a bot folder outside Desk and register it as a project before naming its new path.
-  Two keys naming the same repository are refused (`mission_repo_twice`). A mission holds at most 16 repositories with its home.
+  Two keys naming the same repository are refused (`mission_repo_twice`).
+  A mission holds at most 16 repositories including home.
   A repository with a node's work in it stays: a started node keeps its repository, and a key whose repository holds a node's pull request or evidence keeps its path (`mission_repo_in_use`); a node left out of `repos` in a later plan keeps the one it has.
   Paths, issues and overlaps are each repository's: a node's `paths` are below its repository, `12` or `#12` in `issues` is an issue of its repository, and two nodes of different repositories never change the same file.
   A node on a finish line of a node in another repository (`"depends_on": ["api:c1"]`) starts once that line passes, from its own repository's destination, and merges after it; it stacks only on a node of its own repository, since a host takes no branch of another repository as a base.

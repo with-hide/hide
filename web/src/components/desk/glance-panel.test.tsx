@@ -10,7 +10,7 @@ import { GlanceCrumb, GlancePanel, botGlance, sceneProjects, type BotGlance, typ
 import { GlanceAutomations } from "./glance-automations";
 
 // Expected answers are mission-134's decisions 1-7 and Doop `2MhprVVwTe`, over PRD Hide Bot 2 D-47, B21, B50, B51:
-// 개요's head with `⚙`, then the `최근 7일` line, the projects one row each, the automations part, the missions with the
+// 개요's head (the bot's `⚙` is the room head's, operator 2026-12-13), then the `최근 7일` line, the projects one row each, the automations part, the missions with the
 // ended ones behind `› 끝남 n` and the files past three behind `› n개 더`, only the room's bot's; no sessions part and
 // no recent threads.
 
@@ -35,7 +35,7 @@ const label = (thread: number) => `#${thread} 스레드`;
 const part = (project: DeskThreadProject | null, start: boolean, threads: number): DeskBotPart => ({ project, start, threads, recent: [] });
 
 /** 개요 for bot b2 with nothing pressed but what a test watches. */
-function panel(gathered: BotGlance, projects: GlanceProjects = sceneProjects(gathered), on: { mission?: (thread: number, id: string) => void; settings?: () => void } = {}) {
+function panel(gathered: BotGlance, projects: GlanceProjects = sceneProjects(gathered), on: { mission?: (thread: number, id: string) => void } = {}) {
   return (
     <GlancePanel
       glance={gathered}
@@ -44,7 +44,6 @@ function panel(gathered: BotGlance, projects: GlanceProjects = sceneProjects(gat
       automations={<GlanceAutomations automations={[]} desk={null} onOpen={noop} newForm={null} onAction={noop} />}
       connections={<div data-test-connections="true" />}
       threadLabel={label}
-      settings={on.settings ?? null}
       onMission={on.mission ?? noop}
       onFile={noop}
       onFold={noop}
@@ -87,19 +86,14 @@ it("lists a bot folder mission under no project without showing its working path
 it("stands the week line, projects, the bot's automations, its connections, missions and files in that order, with no sessions or recent threads (decisions 1, 5, 6)", async () => {
   const cards = [card("c1", "Session", "working", { bot: "b2", thread: 9 })];
   const files = [file("a", "c1", false, { bot: "b2" })];
-  const settings = vi.fn();
-  await render(panel(botGlance({ files }, cards, "b2", [led("mission-126", 9, "running")]), undefined, { settings }));
+  await render(panel(botGlance({ files }, cards, "b2", [led("mission-126", 9, "running")])));
   const order = all("[data-test-week], [data-desk-glance-part], [data-desk-glance-automations-empty], [data-test-connections]").map((one) => one.dataset.deskGlancePart ?? Object.keys(one.dataset)[0]);
   expect(order).toEqual(["testWeek", "projects", "automations", "deskGlanceAutomationsEmpty", "testConnections", "missions", "files"]);
   expect(document.querySelector("[data-desk-glance-session], [data-desk-glance-recent], [data-desk-glance-part='sessions'], [data-desk-glance-part='threads']")).toBeNull();
-  // `⚙` stands in 개요's head (decision 7) and opens the bot's settings.
-  await act(async () => document.querySelector<HTMLElement>("[data-desk-glance] [data-desk-glance-settings]")!.click());
-  expect(settings).toHaveBeenCalledTimes(1);
 });
 
-it("draws no `⚙` on a core before many bots, which keeps no bot settings", async () => {
+it("keeps the parts with something to start for a bot with nothing gathered, and no missions or files part", async () => {
   await render(panel(botGlance({ files: [] }, [], "hide")));
-  expect(document.querySelector("[data-desk-glance-settings]")).toBeNull();
   // A bot with nothing gathered keeps the parts with something to start, its automations' `＋` (decision 3), and has no
   // missions or files part, which offer nothing to do while empty (operator 2026-12-06); the automations' quiet line
   // stands on the name, past the icon's column.
