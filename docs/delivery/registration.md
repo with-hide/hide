@@ -80,7 +80,8 @@ A node's worker sent to another repository is refused with `mission_other_reposi
 A listed device folder needs a named repository connection or an origin that a supported host recognizes.
 Without either, Hide explains why it cannot read the repository (`mission_device_no_repository`).
 For an unlisted folder each spawn reads the current origin before it uses a host id.
-A changed origin retires the previous answer and a late response cannot restore it.
+When a spawn or a device worktree update first sees the repository connection change, Hide discards the old host id before publishing the new name.
+A late response cannot restore the old id, so a new worker or checker binding waits for the new answer.
 While the new read is pending, retry the same intent (`mission_projects_loading`).
 The CLI sends `--repo` and `--path` in the machine's own spelling of the folders they name, as `hide diff open` sends its path; with `--device` they are that device's paths and go as typed.
 The `windows check` lane runs these spawn tests on every pull request that plans it, since the case they guard is Windows' own spelling of a folder.

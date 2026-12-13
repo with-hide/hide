@@ -1302,6 +1302,52 @@ fn a_device_folder_is_judged_by_its_repositorys_id_once_its_device_read_it() {
         refused.contains("is no project Hide reads there"),
         "{refused}"
     );
+    // The device can publish the new origin before the host answers.
+    // Neither the old node nor the new one can use the old id meanwhile.
+    const LISTED: &str = "/Users/example/listed";
+    list_origin(&mut runtime, LISTED, "acme/project");
+    runtime
+        .device_github
+        .insert(DEVICE.into(), repository_read(LISTED, Some("R_3")));
+    assert!(spawn(&runtime, LISTED).is_ok());
+    list_origin(&mut runtime, LISTED, "fork/project");
+    assert_eq!(
+        checker(&mut runtime, "agent-10", LISTED).unwrap_err(),
+        "mission_projects_loading"
+    );
+    assert_eq!(
+        spawn(&runtime, LISTED).unwrap_err(),
+        "mission_projects_loading"
+    );
+    let set_node_id = |runtime: &mut crate::runtime::Runtime, id: &str| {
+        runtime.github.projects[1].repository.as_mut().unwrap().id = Some(id.into());
+    };
+    set_node_id(&mut runtime, "R_9");
+    assert_eq!(
+        spawn(&runtime, LISTED).unwrap_err(),
+        "mission_projects_loading"
+    );
+    runtime
+        .device_github
+        .insert(DEVICE.into(), repository_read(LISTED, Some("R_9")));
+    assert!(spawn(&runtime, LISTED).is_ok());
+    set_node_id(&mut runtime, "R_3");
+    for refusal in [
+        spawn(&runtime, LISTED).unwrap_err(),
+        checker(&mut runtime, "agent-11", LISTED).unwrap_err(),
+    ] {
+        assert_eq!(
+            crate::coordination::split_refusal(&refusal).0,
+            "mission_machine_no_repository"
+        );
+    }
+    // An explicit link to acme/lib still takes precedence over a changed origin.
+    runtime
+        .device_github
+        .insert(DEVICE.into(), repository_read(NO_ORIGIN, Some("R_3")));
+    list_origin(&mut runtime, NO_ORIGIN, "fork/project");
+    assert!(spawn(&runtime, NO_ORIGIN).is_ok());
+
     // Read with the node's repository's id: the bind and the spawn take it.
     let mut there = repository_read(FOLDER, Some("R_3"));
     there
@@ -1351,6 +1397,34 @@ fn a_device_folder_is_judged_by_its_repositorys_id_once_its_device_read_it() {
     assert!(
         refused.starts_with("mission_machine_no_repository") && refused.contains("older than"),
         "{refused}"
+    );
+}
+
+/// A successful worktree refresh on a connected device, before the next host read.
+pub(super) fn list_origin(runtime: &mut crate::runtime::Runtime, root: &str, name: &str) {
+    use super::missions::DEVICE;
+    runtime.device_worktrees.get_mut(DEVICE).unwrap().in_flight = Some(42);
+    runtime.ingest_device_worktrees(
+        DEVICE,
+        42,
+        crate::runtime::device_catalog::WorktreesAnswer {
+            answers: vec![(
+                root.into(),
+                Some(crate::model::ProjectWorktreesSnapshot {
+                    root_path: root.into(),
+                    origin_url: Some(format!("https://github.com/{name}.git")),
+                    ..Default::default()
+                }),
+            )],
+            notes: Vec::new(),
+            failure: None,
+        },
+    );
+    assert_eq!(
+        runtime.device_worktrees[DEVICE].projects[root]
+            .repository
+            .as_deref(),
+        Some(name)
     );
 }
 

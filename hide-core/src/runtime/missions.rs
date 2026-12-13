@@ -6104,27 +6104,8 @@ impl Runtime {
         let name = origin
             .as_deref()
             .and_then(|url| crate::worktrees::origin_repository(self.code_hosts, url));
-        let asked = self.mission_folder_name(machine, root);
-        let listed = self.project_worktrees_on(machine, root);
-        let (old, current) = match listed {
-            Some(project) => (
-                self.device_repository_name(machine, root, project.repository.as_deref()),
-                self.device_repository_name(machine, root, name.as_deref()),
-            ),
-            None => (asked, name.as_deref()),
-        };
-        let changed = old != current || asked.is_some_and(|previous| Some(previous) != current);
-        let unreadable = current.is_none();
-        let listed = listed.is_some();
-        if (changed || unreadable)
-            && (old.is_some() || self.github_project_on(machine, root).is_some())
-        {
-            self.reset_device_repository(machine, root);
-        }
-        if listed || changed {
-            self.mission_folder_reads
-                .retain(|(device, folder, _)| device != machine || folder != root);
-        }
+        let listed = self.project_worktrees_on(machine, root).is_some();
+        let readable = self.observe_device_repository(machine, root, name.as_deref(), listed);
         if let Some(entry) = self.device_worktrees.get_mut(machine)
             && let Some(project) = entry.projects.get_mut(root)
         {
@@ -6135,13 +6116,53 @@ impl Runtime {
                 project.repository = name;
                 entry.discard_answer |= entry.in_flight.is_some();
             }
-        } else if changed && let Some(name) = name {
-            self.ask_mission_folder_read(machine, root, &name);
         }
-        if unreadable {
+        if !readable {
             return FolderRead::Failed(NO_DEVICE_REPOSITORY_NAME.into());
         }
         self.mission_folder_read(machine, root)
+    }
+
+    /// Both the device catalog and a spawn can see a replacement clone
+    /// first. Retire its predecessor's id before either publishes the new
+    /// origin, so a bind never sees the new name beside the old id.
+    /// Returns whether the folder has a name the host can read.
+    pub(super) fn observe_device_repository(
+        &mut self,
+        machine: &str,
+        root: &str,
+        origin: Option<&str>,
+        listed: bool,
+    ) -> bool {
+        let asked = self.mission_folder_name(machine, root);
+        let previous = self
+            .project_worktrees_on(machine, root)
+            .map_or(asked, |project| {
+                self.device_repository_name(machine, root, project.repository.as_deref())
+            });
+        let current = if listed {
+            self.device_repository_name(machine, root, origin)
+        } else {
+            origin
+        };
+        let changed = previous != current || asked.is_some_and(|old| Some(old) != current);
+        let readable = current.is_some();
+        if (changed || !readable)
+            && (previous.is_some() || self.github_project_on(machine, root).is_some())
+        {
+            self.reset_device_repository(machine, root);
+        }
+        if listed || changed {
+            self.mission_folder_reads
+                .retain(|(device, folder, _)| device != machine || folder != root);
+        }
+        if !listed
+            && changed
+            && let Some(name) = origin
+        {
+            self.ask_mission_folder_read(machine, root, name);
+        }
+        readable
     }
 
     /// Add a new unlisted root to the device poll, oldest asked first.

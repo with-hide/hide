@@ -879,35 +879,45 @@ fn a_device_spawn_reads_the_new_origin_before_reusing_a_folders_host_id() {
             "https://github.com/fork/project.git",
         ],
     );
-    {
-        let mut runtime = spawner.runtime.lock().unwrap();
-        runtime
-            .device_worktrees
-            .get_mut(DEVICE)
-            .unwrap()
-            .projects
-            .insert(
-                root.clone(),
-                crate::model::ProjectWorktreesSnapshot {
-                    root_path: root.clone(),
-                    repository: Some("acme/project".into()),
-                    ..Default::default()
-                },
+    for catalog_first in [false, true] {
+        let first = {
+            let mut runtime = spawner.runtime.lock().unwrap();
+            super::mission_repos::list_origin(&mut runtime, &root, "acme/project");
+            let first = runtime.device_github_request(DEVICE, std::time::Instant::now());
+            runtime.ingest_device_github(DEVICE, &first, repository_read(&root, Some("R_3")));
+            assert_eq!(
+                runtime.mission_folder_read(DEVICE, &root),
+                crate::runtime::missions::FolderRead::Id("R_3".into())
             );
-        runtime
-            .device_github
-            .insert(DEVICE.into(), repository_read(&root, Some("R_3")));
+            if catalog_first {
+                super::mission_repos::list_origin(&mut runtime, &root, "fork/project");
+            }
+            first
+        };
+        assert_eq!(spawn().unwrap_err(), "mission_projects_loading");
+        let next = request();
+        assert_eq!(
+            next.projects[0]
+                .place
+                .as_place()
+                .unwrap()
+                .stored_name()
+                .as_deref(),
+            Some("fork/project")
+        );
+        let mut runtime = spawner.runtime.lock().unwrap();
+        runtime.ingest_device_github(DEVICE, &first, repository_read(&root, Some("R_3")));
+        assert_eq!(
+            runtime.mission_folder_read(DEVICE, &root),
+            crate::runtime::missions::FolderRead::Unread
+        );
+        runtime.ingest_device_github(DEVICE, &next, repository_read(&root, Some("R_9")));
+        drop(runtime);
+        assert_eq!(
+            crate::coordination::split_refusal(&spawn().unwrap_err()).0,
+            "mission_machine_no_repository"
+        );
     }
-    assert_eq!(spawn().unwrap_err(), "mission_projects_loading");
-    assert_eq!(
-        request().projects[0]
-            .place
-            .as_place()
-            .unwrap()
-            .stored_name()
-            .as_deref(),
-        Some("fork/project")
-    );
     assert!(spawner.ledger().spawns.is_empty());
 }
 
