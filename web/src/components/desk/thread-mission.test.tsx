@@ -162,8 +162,10 @@ it("shows a press only on the mission it was made on, never on the next one in t
   await act(async () => (host.querySelector("[data-thread-mission-option='2']") as HTMLButtonElement).click());
   expect(host.querySelector("[data-thread-mission-ask]")).toBeNull();
   const settled = { ...a, decision: null, question: null, asks: [] };
-  useShellStore.setState({ rest: { missions: { items: [settled, b] } } as unknown as SnapshotRest });
-  await act(async () => root.render(<Harness actions={actions} asking={["mission-2"]} made={["mission-1", "mission-2"]} />));
+  await act(async () => {
+    useShellStore.setState({ rest: { missions: { items: [settled, b] } } as unknown as SnapshotRest });
+    root.render(<Harness actions={actions} asking={["mission-2"]} made={["mission-1", "mission-2"]} />);
+  });
   expect(host.querySelector("[data-thread-mission-ask='mission-2']")?.textContent).toContain("다른 질문인가요?");
   expect(host.querySelector("[data-thread-mission-pending]")).toBeNull();
 });
