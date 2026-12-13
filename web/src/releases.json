@@ -2,6 +2,314 @@
   "schema": 1,
   "versions": [
     {
+      "version": "1.4.3",
+      "date": "2026-12-13",
+      "highlights": [
+        {
+          "drawing": "mission-repos",
+          "measure": "hide_mission_started",
+          "chapter": null,
+          "settings": null,
+          "text": {
+            "en": {
+              "title": "Coordinate several repositories in one mission",
+              "line": "Each step of a mission can work in its own repository, and the map names the repository by each pull request, such as be-a #12 and fe-a #12."
+            },
+            "ko": {
+              "title": "미션에서 여러 저장소를 함께 조율해 보세요",
+              "line": "미션의 단계마다 자기 저장소에서 일해요. 미션 지도에는 be-a #12, fe-a #12처럼 PR 옆에 저장소 이름이 붙어요."
+            },
+            "zh-CN": {
+              "title": "在一个任务中协调多个仓库吧",
+              "line": "任务的每一步都可以在自己的仓库里进行，任务地图会在拉取请求旁标出仓库名，比如 be-a #12 和 fe-a #12。"
+            },
+            "ja": {
+              "title": "ミッションで複数のリポジトリをまとめて調整しましょう",
+              "line": "ミッションの各ステップがそれぞれのリポジトリで作業し、マップではプルリクエストの横に be-a #12、fe-a #12 のようにリポジトリ名が付きます。"
+            }
+          }
+        },
+        {
+          "drawing": "bot-mission",
+          "measure": "hide_mission_started",
+          "chapter": null,
+          "settings": null,
+          "text": {
+            "en": {
+              "title": "Hand a bot thread work that needs a mission",
+              "line": "The thread runs the mission itself: its questions and its result come back to the same thread, and once you answer, it carries on."
+            },
+            "ko": {
+              "title": "미션이 필요한 일도 봇 스레드에 맡겨 보세요",
+              "line": "스레드가 직접 미션을 진행해요. 질문과 결과가 같은 스레드로 오고, 답하면 바로 이어서 일해요."
+            },
+            "zh-CN": {
+              "title": "需要任务的工作也交给机器人线程吧",
+              "line": "线程会自己推进任务：问题和结果都回到同一个线程，你一回答它就接着做。"
+            },
+            "ja": {
+              "title": "ミッションが必要な仕事もボットのスレッドに任せましょう",
+              "line": "スレッドが自分でミッションを進めます。質問も結果も同じスレッドに届き、答えるとすぐ続きを進めます。"
+            }
+          }
+        }
+      ],
+      "changes": [
+        {
+          "kind": "change",
+          "text": {
+            "en": "A bot thread can run a research or writing mission without a project, and keeps its results in the bot's own folder.",
+            "ko": "봇 스레드는 프로젝트 없이도 조사나 글쓰기 미션을 진행하고, 결과는 봇의 폴더에 남겨요.",
+            "zh-CN": "机器人线程无需项目也能进行调研或写作任务，结果保存在机器人自己的文件夹里。",
+            "ja": "ボットのスレッドはプロジェクトなしでも調査や執筆のミッションを進め、結果はボット自身のフォルダーに残します。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A mission's map and panel show the bot and thread that run it, and pressing them opens that thread.",
+            "ko": "미션 지도와 패널에 미션을 진행하는 봇과 스레드가 보이고, 누르면 그 스레드가 열려요.",
+            "zh-CN": "任务地图和面板会显示负责它的机器人和线程，点一下就打开那个线程。",
+            "ja": "ミッションのマップとパネルに進めているボットとスレッドが表示され、押すとそのスレッドが開きます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Your answer to a mission's question stays as one line where you gave it in the bot thread, and the bot reads it too.",
+            "ko": "미션 질문에 한 답은 봇 스레드에서 답한 자리에 한 줄로 남고, 봇도 그 답을 읽어요.",
+            "zh-CN": "你对任务问题的回答会以一行留在机器人线程中你回答的位置，机器人也能读到。",
+            "ja": "ミッションの質問への答えは、ボットのスレッドで答えた場所に一行で残り、ボットもそれを読みます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A mission a bot thread started shows on that thread's row as the mission's mark, instead of as a second row.",
+            "ko": "봇 스레드가 시작한 미션은 따로 줄을 만들지 않고, 그 스레드 줄에 미션 표시로 붙어요.",
+            "zh-CN": "机器人线程发起的任务不再单独占一行，而是以任务标记显示在该线程的行上。",
+            "ja": "ボットのスレッドが始めたミッションは別の行にならず、そのスレッドの行にミッションの印として付きます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A bot thread at work shows as its own row under Working in the task list.",
+            "ko": "일하고 있는 봇 스레드는 작업 목록의 작업 중에 자기 줄로 보여요.",
+            "zh-CN": "正在工作的机器人线程会在任务列表的工作中里单独显示一行。",
+            "ja": "作業しているボットのスレッドは、タスク一覧の作業中に自分の行で表示されます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Beside a Workspace's desk, a list shows what the session in use made, such as its Views, mission, pull requests and files, as a bot thread does.",
+            "ko": "Workspace 데스크 옆 목록에 지금 쓰는 세션이 만든 볼 것, 미션, PR, 파일이 봇 스레드처럼 보여요.",
+            "zh-CN": "Workspace 桌面旁的列表会像机器人线程一样，显示当前会话打开的待看内容、任务、拉取请求和文件。",
+            "ja": "Workspace のデスクの横の一覧に、使っているセッションが作った見るもの、ミッション、プルリクエスト、ファイルがボットのスレッドと同じように表示されます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "The file tree opens in the list column at the viewer's left on every screen, from the folder button in the list's head.",
+            "ko": "파일 트리는 어느 화면에서나 보기 왼쪽의 목록 열에서 열려요. 목록 머리의 폴더 버튼을 누르면 돼요.",
+            "zh-CN": "文件树在每个画面中都在查看器左侧的列表栏里打开，按列表顶部的文件夹按钮即可。",
+            "ja": "ファイルツリーはどの画面でもビューアー左の一覧の列に開きます。一覧の上部のフォルダーボタンを押してください。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Dragging a list column's edge moves smoothly beside browser Views and terminals, and a folded list becomes a narrow rail with one line per group.",
+            "ko": "목록 열 가장자리를 끌면 브라우저 보기와 터미널 옆에서도 부드럽게 움직이고, 접은 목록은 그룹마다 한 줄인 좁은 막대가 돼요.",
+            "zh-CN": "拖动列表栏边缘时，在浏览器视图和终端旁也能顺畅移动；折叠后的列表变成每组一行的窄条。",
+            "ja": "一覧の列の端をドラッグすると、ブラウザービューやターミナルの横でも滑らかに動き、たたんだ一覧はグループごとに一行の細いバーになります。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A folder an agent opens becomes a temporary project: one row with no tab, your screen stays where it is, and the row leaves once no agent works there.",
+            "ko": "에이전트가 연 폴더는 임시 프로젝트가 돼요. 탭 없이 한 줄로만 보이고, 내 화면은 그대로이며, 그 폴더에서 일하는 에이전트가 없으면 사라져요.",
+            "zh-CN": "代理打开的文件夹会成为临时项目：只显示一行、没有标签页，你的画面保持不动，没有代理在那里工作时这一行就会消失。",
+            "ja": "エージェントが開いたフォルダーは一時的なプロジェクトになります。タブなしの一行だけで、画面はそのままで、そこで作業するエージェントがいなくなると消えます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A folder whose only tab is a terminal is one row in the sidebar, without a Tab 1 line under it.",
+            "ko": "터미널 탭 하나뿐인 폴더는 사이드바에 탭 1 줄 없이 한 줄로 보여요.",
+            "zh-CN": "只有一个终端标签页的文件夹在侧边栏中只显示一行，下面不再有标签页 1 的一行。",
+            "ja": "ターミナルのタブが一つだけのフォルダーは、サイドバーでタブ 1 の行なしに一行で表示されます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "In a browser View, ⌘R reloads, ⌘L selects the address, and ⌘[ and ⌘] go back and forward, as in Chrome (Ctrl+R, Ctrl+L, Alt+← and Alt+→ on Windows and Linux), and pressing a picture in a pull request, an issue or a document opens it beside.",
+            "ko": "브라우저 보기에서 ⌘R은 새로고침, ⌘L은 주소 선택, ⌘[와 ⌘]는 뒤로 가기와 앞으로 가기예요. Chrome과 같고, Windows와 Linux에서는 Ctrl+R, Ctrl+L, Alt+←, Alt+→예요. PR, 이슈, 문서 속 그림을 누르면 옆에 열려요.",
+            "zh-CN": "在浏览器视图中，⌘R 刷新，⌘L 选中地址，⌘[ 和 ⌘] 后退和前进，与 Chrome 相同（Windows 和 Linux 上为 Ctrl+R、Ctrl+L、Alt+← 和 Alt+→）；点击拉取请求、议题或文档中的图片会在旁边打开。",
+            "ja": "ブラウザービューでは ⌘R で再読み込み、⌘L でアドレス選択、⌘[ と ⌘] で戻る・進むができ、Chrome と同じです（Windows と Linux では Ctrl+R、Ctrl+L、Alt+←、Alt+→）。プルリクエスト、Issue、ドキュメントの画像を押すと横に開きます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "An agent or a mission's waiting step can wait for free memory with `hide wait memory`, or for a command you approved to succeed with `hide wait run`.",
+            "ko": "에이전트나 미션의 기다리는 단계가 `hide wait memory`로 메모리가 빌 때까지, `hide wait run`으로 승인한 명령이 성공할 때까지 기다릴 수 있어요.",
+            "zh-CN": "代理或任务的等待步骤可以用 `hide wait memory` 等待内存空出来，或用 `hide wait run` 等待你批准的命令成功。",
+            "ja": "エージェントやミッションの待機ステップは、`hide wait memory` でメモリが空くまで、`hide wait run` で承認したコマンドが成功するまで待てます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A bot's settings button stays in its room's top line, also with the overview folded or a thread open.",
+            "ko": "봇 설정 버튼이 방 맨 위 줄에 늘 있어요. 개요를 접거나 스레드를 열어도 그대로예요.",
+            "zh-CN": "机器人的设置按钮始终在房间顶部一行，折叠概览或打开线程时也一样。",
+            "ja": "ボットの設定ボタンはいつもルームの一番上の行にあります。概要をたたんでもスレッドを開いてもそのままです。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A bot thread's list shows the files you opened yourself, pull requests and browser pages each get their own group, and a session opens on its terminal wherever you press it.",
+            "ko": "봇 스레드 목록에 내가 직접 연 파일도 보이고, PR과 브라우저가 각자 묶음으로 보이며, 세션은 어디서 눌러도 터미널로 열려요.",
+            "zh-CN": "机器人线程的列表会显示你自己打开的文件，拉取请求和浏览器页面各成一组，会话无论从哪里点开都打开在它的终端上。",
+            "ja": "ボットのスレッドの一覧に自分で開いたファイルも表示され、プルリクエストとブラウザーはそれぞれのまとまりになり、セッションはどこで押してもターミナルで開きます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "When the last tab at a bot thread's left closes, the left folds away, unless you opened it yourself.",
+            "ko": "봇 스레드 왼쪽의 마지막 탭을 닫으면 왼쪽이 접혀요. 직접 연 경우에는 그대로 있어요.",
+            "zh-CN": "关闭机器人线程左侧的最后一个标签页后，左侧会收起；如果是你自己打开的，则保持不变。",
+            "ja": "ボットのスレッドの左にある最後のタブを閉じると、左側がたたまれます。自分で開いた場合はそのまま残ります。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "`hide mission help` gives agents a short index of mission topics instead of one long guide.",
+            "ko": "`hide mission help`가 긴 안내 대신 미션 주제별 짧은 목록을 보여 줘요.",
+            "zh-CN": "`hide mission help` 会给代理一份按主题列出的简短目录，而不是一篇长指南。",
+            "ja": "`hide mission help` は長い案内の代わりに、ミッションのトピックの短い目次をエージェントに示します。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A parent agent waiting on its children stays under Working after a child reports, and turns green only when it answers you.",
+            "ko": "자식을 기다리는 부모 에이전트는 자식이 보고해도 작업 중에 남고, 나에게 답할 때만 초록으로 바뀌어요.",
+            "zh-CN": "等待子代理的父代理在子代理汇报后仍留在工作中，只有在回答你时才变绿。",
+            "ja": "子を待っている親エージェントは、子が報告しても作業中に残り、あなたに答えたときだけ緑になります。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "On the phone, a bot thread keeps your scroll position after you send a reply, and shows that the bot is working.",
+            "ko": "폰에서 봇 스레드에 답을 보낸 뒤 스크롤이 되돌아가지 않고, 봇이 일하는 중이라는 줄이 보여요.",
+            "zh-CN": "在手机上，向机器人线程发送回复后滚动位置不再跳回，并会显示机器人正在工作。",
+            "ja": "スマートフォンで、ボットのスレッドに返信を送ってもスクロール位置が戻らず、ボットが作業中であることが表示されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Opening the Conductor of a finished mission that a bot thread started marks it read.",
+            "ko": "봇 스레드가 시작한 미션이 끝난 뒤 그 Conductor를 열면 읽음으로 바뀌어요.",
+            "zh-CN": "打开机器人线程发起的已结束任务的 Conductor 后，会标记为已读。",
+            "ja": "ボットのスレッドが始めて終わったミッションの Conductor を開くと、既読になります。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "In a bot thread, the mission and PR chips in its head, and the mission's question and end cards, open what they name in one press.",
+            "ko": "봇 스레드 머리의 미션 칩과 PR 칩, 미션의 질문 카드와 종료 카드가 한 번 누르면 바로 열려요.",
+            "zh-CN": "在机器人线程中，顶部的任务和拉取请求标签，以及任务的提问卡和结束卡，按一次就能打开对应内容。",
+            "ja": "ボットのスレッドでは、上部のミッションと PR のチップ、ミッションの質問カードと終了カードが一度押すだけで開きます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "In a bot room, a session, PR or mission under a thread's reply bar opens beside that thread, not the one in front.",
+            "ko": "봇 방에서 어떤 스레드의 답장 줄 아래 세션, PR, 미션을 누르면 앞에 있던 스레드가 아니라 그 스레드 옆에 열려요.",
+            "zh-CN": "在机器人房间中，点击某个线程回复栏下的会话、拉取请求或任务，会在该线程旁打开，而不是在前面的线程旁。",
+            "ja": "ボットのルームで、あるスレッドの返信バーの下のセッション、PR、ミッションを押すと、手前のスレッドではなくそのスレッドの横に開きます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "In a bot thread, Ctrl+Tab walks the thread's own items only while its left has the keyboard, so from the reply box it reaches your other agents again.",
+            "ko": "봇 스레드에서 Ctrl+Tab은 왼쪽 목록에 키보드가 있을 때만 스레드 안을 돌고, 답장 칸에서는 다시 다른 에이전트로 가요.",
+            "zh-CN": "在机器人线程中，只有键盘在左侧列表时 Ctrl+Tab 才在线程内部切换，在回复框中又能切到你的其他代理。",
+            "ja": "ボットのスレッドでは、キーボードが左の一覧にあるときだけ Ctrl+Tab がスレッド内を巡り、返信欄からは再びほかのエージェントへ移れます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A thread's folded list unfolds from To look at, and a thread tab in a Workspace no longer draws an extra row above its panes.",
+            "ko": "접힌 스레드 목록은 볼 것을 누르면 펼쳐지고, Workspace의 스레드 탭은 터미널 위에 줄을 하나 더 그리지 않아요.",
+            "zh-CN": "线程折叠的列表可以从待看展开，Workspace 中的线程标签页不再在窗格上方多画一行。",
+            "ja": "たたんだスレッドの一覧は見るものから広げられ、Workspace のスレッドのタブはペインの上に余分な行を描かなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Pressing a branch under Projects opens your own tabs instead of a bot's group, and a bot's new session no longer moves your screen into its group.",
+            "ko": "프로젝트 아래 브랜치를 누르면 봇 그룹이 아니라 내 탭이 열리고, 봇이 새 세션을 열어도 내 화면이 봇 그룹으로 넘어가지 않아요.",
+            "zh-CN": "点击项目下的分支会打开你自己的标签页，而不是机器人的分组；机器人新开会话也不会把你的画面带到它的分组。",
+            "ja": "プロジェクトの下のブランチを押すとボットのグループではなく自分のタブが開き、ボットが新しいセッションを開いても画面がボットのグループに移りません。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A mission whose conducting thread was deleted no longer links to it, and shows no Conductor until someone takes over.",
+            "ko": "진행하던 스레드가 지워진 미션은 그 스레드로 연결하지 않고, 누가 이어받을 때까지 Conductor 없음으로 보여요.",
+            "zh-CN": "负责的线程被删除后，任务不再链接到它，在有人接手前显示为没有 Conductor。",
+            "ja": "進めていたスレッドが削除されたミッションはそのスレッドにリンクせず、誰かが引き継ぐまで Conductor なしと表示されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Emoji such as 🗑️ take their right width in the terminal, so an agent's status line no longer shifts.",
+            "ko": "🗑️ 같은 이모지가 터미널에서 제 폭을 차지해, 에이전트 상태 줄이 밀리지 않아요.",
+            "zh-CN": "🗑️ 等表情符号在终端中占用正确的宽度，代理的状态行不再错位。",
+            "ja": "🗑️ などの絵文字がターミナルで正しい幅になり、エージェントのステータス行がずれなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Text an agent sends to a Codex CLI terminal, also on a paired computer, is submitted instead of staying in its box.",
+            "ko": "에이전트가 Codex CLI 터미널에 보낸 글이 연결한 컴퓨터에서도 입력칸에 남지 않고 바로 전송돼요.",
+            "zh-CN": "代理发到 Codex CLI 终端的文字，在配对的电脑上也会直接提交，不再留在输入框里。",
+            "ja": "エージェントが Codex CLI のターミナルに送った文字は、つないだコンピューターでも入力欄に残らずそのまま送信されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A child agent whose hook entry had gone missing from its agent's settings now starts and checks in, instead of waiting for hours.",
+            "ko": "에이전트 설정에서 훅 항목이 빠진 자식 에이전트도 몇 시간씩 기다리지 않고 바로 시작해 등록돼요.",
+            "zh-CN": "代理设置中缺少钩子条目的子代理现在也会直接启动并登记，不再等待数小时。",
+            "ja": "エージェントの設定からフックの項目が抜けていた子エージェントも、何時間も待たずに起動して登録されます。"
+          }
+        }
+      ]
+    },
+    {
       "version": "1.4.2",
       "date": "2026-12-11",
       "highlights": [],
