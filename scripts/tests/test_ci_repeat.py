@@ -95,6 +95,16 @@ class WebBudget(unittest.TestCase):
         self.assertEqual((plan["tests"], plan["seconds"], plan["repeat"]), (3, 60.0, 10))
         self.assertEqual(repeat.e2e_shard.weights(["a.spec.ts › new"], table), {"a.spec.ts › new": 20.0})
 
+    def test_timing_correction_cannot_cut_repeats_of_a_mixed_change(self):
+        table = repeat.e2e_shard.read_table(ROOT / repeat.WEB_TABLE)
+        tests = [name for name in table if name.startswith(("wait-memory.spec.ts › ", "wait-run.spec.ts › "))]
+        plan = self.plan(table, *tests)
+        # Both specs previously ran ten times. Charging their new combined
+        # 324 s to the repeat budget would cut both to seven.
+        self.assertEqual((plan["seconds"], plan["repeat"]), (324, 10))
+        self.assertGreater(plan["shards"], 1)
+        self.assertLessEqual(plan["shards"], repeat.WEB_MAX_SHARDS)
+
     def test_a_spec_under_600_s_of_repeats_runs_on_one_shard(self):
         plan = self.plan({"a.spec.ts › one": 6.6})
         self.assertEqual((plan["repeat"], plan["shards"], plan["parts"], plan["heaviest"]), (10, 1, 1, 66.0))
@@ -165,22 +175,39 @@ class WebBudget(unittest.TestCase):
             with self.subTest(shard=shard, shards=shards, parts=parts, times=times), self.assertRaises(ValueError):
                 repeat.shard_share(shard, shards, parts, times)
 
-    def test_the_total_is_one_count_from_every_shard(self):
+    def test_every_planned_name_must_complete_every_repeat_on_the_dealt_shards(self):
+        first, second = "a.spec.ts › one", "b.spec.ts › two"
         with tempfile.TemporaryDirectory() as directory:
-            paths = []
-            for index, count in enumerate((40, 30, 30), 1):
-                paths.append(Path(directory) / f"{index}.txt")
-                paths[-1].write_text(f"{count}\n", encoding="utf-8")
-            self.assertEqual(repeat.total_completed(paths, 3), 100)
-            for wrong in (2, 4):
-                with self.subTest(shards=wrong), self.assertRaisesRegex(ValueError, "shard counts"):
-                    repeat.total_completed(paths, wrong)
-            paths[0].write_text("0\n", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "zero"):
-                repeat.total_completed(paths, 3)
-            paths[0].write_text("\n", encoding="utf-8")
-            with self.assertRaises(ValueError):
-                repeat.total_completed(paths, 3)
+            paths = [Path(directory) / f"{i}.json" for i in range(1, 5)]
+
+            def total(counts, files=paths):
+                for path, (a, b) in zip(paths, counts):
+                    runs = {name: {"passed": n, "skipped": 0} for name, n in [(first, a), (second, b)] if n}
+                    path.write_text(json.dumps(runs), encoding="utf-8")
+                return repeat.total_completed(files, 4, 10, 4, repeat.web_digest([second, first]))
+
+            full = [(3, 3), (3, 3), (2, 2), (2, 2)]
+            self.assertEqual(total(full), 20)
+            for counts in ([(3, 0), (3, 0), (2, 0), (2, 0)], [(4, 2), *full[1:]],
+                           [(0, 0), *full[1:]], [(3, 2), *full[1:]], [(3, 0), *full[1:]]):
+                with self.subTest(counts=counts), self.assertRaises(ValueError):
+                    total(counts)
+            for files in (paths[1:], [paths[1], *paths[1:]]):
+                with self.assertRaises(ValueError):
+                    total(full, files)
+
+    def test_the_same_count_with_a_different_test_fails_and_declared_skips_never_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "1.json"
+            expected = repeat.web_digest(["a", "b"])
+            def total(name, passed, skipped):
+                path.write_text(json.dumps({"a": {"passed": 3, "skipped": 0},
+                                            name: {"passed": passed, "skipped": skipped}}))
+                return repeat.total_completed([path], 1, 3, 1, expected)
+            self.assertEqual(total("b", 0, 3), 3)
+            for args in [("c", 3, 0), ("b", 1, 2), ("b", 0, 2)]:
+                with self.assertRaises(ValueError):
+                    total(*args)
 
 
 class Detection(unittest.TestCase):
@@ -1048,6 +1075,48 @@ class Command(unittest.TestCase):
                     self.assertEqual((outputs["run-web"], outputs["run-rust"], outputs["repeat"], outputs["web-repeat"],
                                       outputs["web-shards"], outputs["web-parts"]), expected)
 
+    def test_the_filtered_plan_and_reports_must_agree_even_when_the_total_divides_evenly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            names = ["s3.spec.ts › first", "s3.spec.ts › second"]
+            (root / "list").write_text(listing(*names), encoding="utf-8")
+            (root / "table").write_text(json.dumps(dict.fromkeys(names, 1)))
+            result, plan = self.run_script("choose", "--event", "pull_request", "--web", "web/e2e/s3.spec.ts",
+                                           "--rust", "[]", "--table", str(root / "table"), "--web-list", str(root / "list"))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for a, b, valid in [(10, 10, True), (10, 0, False), (11, 9, False)]:
+                specs = [{"file": "s3.spec.ts", "title": name, "tests": [
+                    {"expectedStatus": "passed", "results": [{"status": "passed"}]}] * count}
+                         for name, count in [("first", a), ("second", b)] if count]
+                (root / "report").write_text(json.dumps({"suites": [{"specs": specs}]}))
+                manifest = str(root / "1.json")
+                result, _ = self.run_script("report", "--playwright", str(root / "report"), "--manifest", manifest)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                result, outputs = self.run_script("total", "--shards", plan["web-shards"], "--repeat", plan["web-repeat"],
+                                                  "--parts", plan["web-parts"], "--expected", plan["web-expected"], manifest)
+                self.assertEqual(result.returncode == 0, valid, result.stderr)
+                self.assertEqual(outputs, {"completed": "20"} if valid else {})
+
+    def test_new_title_warns_in_the_repeat_plan_without_borrowing_the_old_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            table = Path(directory) / "times.json"
+            table.write_text(json.dumps({"slow.spec.ts › old": 204, "b.spec.ts › b": 6, "c.spec.ts › c": 6}))
+            selected = Path(directory) / "selected.txt"
+            selected.write_text(listing("slow.spec.ts › new"), encoding="utf-8")
+            args = ("choose", "--event", "pull_request", "--web", "web/e2e/slow.spec.ts",
+                    "--rust", "[]", "--web-list", str(selected), "--table", str(table))
+            result, outputs = self.run_script(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("::warning::", result.stderr)
+            self.assertIn("slow.spec.ts › new", result.stderr)
+            self.assertIn("slow.spec.ts › old", result.stderr)
+            self.assertEqual((outputs["web-repeat"], outputs["web-shards"]), ("10", "1"))
+            table.write_text(json.dumps({"slow.spec.ts › new": 204}))
+            result, outputs = self.run_script(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("::warning::", result.stderr)
+            self.assertEqual((outputs["web-repeat"], outputs["web-shards"]), ("10", "4"))
+
     def test_a_pr_selection_needs_a_real_positive_count(self):
         with tempfile.TemporaryDirectory() as directory:
             empty = Path(directory) / "list.txt"
@@ -1291,15 +1360,27 @@ class Reports(unittest.TestCase):
     def test_playwright_counts_passed_results_inside_nested_suites_and_repeat_copies(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "report.json"
-            for statuses, expected in ((["passed"] * 10 + ["skipped"], 10), (["skipped"], 0), ([], 0)):
-                path.write_text(json.dumps({"suites": [{"suites": [{"specs": [{"tests": [
-                    {"results": [{"status": status}]} for status in statuses
-                ]}]}]}]}), encoding="utf-8")
-                if expected:
-                    self.assertEqual(repeat.completed_runs(str(path), None), expected)
-                else:
-                    with self.assertRaisesRegex(ValueError, "zero tests"):
-                        repeat.completed_runs(str(path), None)
+            manifest = Path(directory) / "1.json"
+            planned = Path(directory) / "manual.txt"
+            planned.write_text(listing("a.spec.ts › group › one", "a.spec.ts › group › two"))
+
+            def report(status, expected="skipped", retry=0):
+                one = {"title": "one", "file": "a.spec.ts", "tests": [
+                    {"expectedStatus": "passed", "results": [{"status": "passed", "retry": 0}]}] * 3}
+                two = {"title": "two", "file": "a.spec.ts", "tests": [
+                    {"expectedStatus": expected, "results": [{"status": status, "retry": retry}]}] * 3}
+                group = {"title": "group", "specs": [one, two]}
+                path.write_text(json.dumps({"suites": [{"suites": [group]}]}), encoding="utf-8")
+                return repeat.completed_runs(path, None, manifest, planned)
+
+            self.assertEqual(report("skipped"), 3)
+            self.assertEqual(repeat.total_completed([manifest], 1, 3, 1, "manual"), 3)
+            for args in [("skipped", "passed"), ("passed", "passed", 1), ("failed", "failed")]:
+                with self.assertRaises(ValueError):
+                    report(*args)
+            planned.write_text(listing("a.spec.ts › group › one"))
+            with self.assertRaisesRegex(ValueError, "manual listing"):
+                report("skipped")
             path.write_text('{"errors":[{"message":"No tests found"}]}', encoding="utf-8")
             with self.assertRaises(ValueError):
                 repeat.completed_runs(str(path), None)
@@ -1357,6 +1438,34 @@ class StressReport(unittest.TestCase):
         )
         path.write_text(f"<testsuites>{suites}</testsuites>", encoding="utf-8")
         return path
+
+    def test_partition_evidence_requires_the_same_tests_once_in_each_round(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "junit.xml"
+            log = Path(directory) / "log"
+            log.write_text("Summary [ 1.0s] 3/3 stress run iterations: 3 passed", encoding="utf-8")
+            manifest = Path(directory) / "names"
+
+            def run(rounds):
+                manifest.unlink(missing_ok=True)
+                suites = "".join(
+                    f'<testsuite name="core@stress-{i}">{cases}</testsuite>'
+                    for i, cases in enumerate(rounds)
+                )
+                report.write_text(f"<testsuites>{suites}</testsuites>", encoding="utf-8")
+                return self.run_script("--junit", report, "--summary", log, "--repeat", "3",
+                                       "--manifest", manifest)
+
+            a, b = '<testcase name="a"/>', '<testcase name="b"/>'
+            result = run([a + b, b + a, a + b])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([json.loads(line) for line in manifest.read_text().splitlines()],
+                             [["core", "a"], ["core", "b"]])
+            for rounds in ([a, a], [a, b, a], [a, a + a, a], ["", "", ""],
+                           [a, '<testcase name="a"><failure/></testcase>', a]):
+                with self.subTest(rounds=rounds):
+                    self.assertEqual(run(rounds).returncode, 1)
+                    self.assertFalse(manifest.exists())
 
     def test_every_iteration_passing_passes_the_check(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1725,6 +1834,7 @@ class WebLegShards(unittest.TestCase):
         web = jobs["web"]["with"]
         self.assertEqual(jobs["web"]["uses"], "./.github/workflows/web-e2e.yml")
         self.assertEqual(web["shards"], "${{ fromJSON(needs.count.outputs.web-shards) }}")
+        self.assertEqual(web["repeat-expected"], "${{ needs.count.outputs.web-expected }}")
         self.assertEqual(web["repeat-parts"], "${{ fromJSON(needs.count.outputs.web-parts) }}")
         self.assertEqual(web["repeat"], "${{ needs.count.outputs.web-repeat }}")
         choose = next(step for step in jobs["count"]["steps"] if step.get("id") == "repeat")

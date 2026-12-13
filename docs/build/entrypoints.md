@@ -1,6 +1,6 @@
 # Verify entrypoints and build inputs
 
-- Code: `scripts/verify-cargo.sh`, `scripts/verify-web.sh`, `scripts/merge-hide-cli-contract.py`, `contracts/hide-cli.json`, `hided/build.rs`
+- Code: `scripts/verify-remote.py`, `scripts/verify-cargo.sh`, `scripts/verify-web.sh`, `scripts/merge-hide-cli-contract.py`, `contracts/hide-cli.json`, `hided/build.rs`
 - Index: [BUILD.md](../BUILD.md)
 
 ## Two entrypoints
@@ -75,6 +75,35 @@ They require macOS with Cargo.
 The Windows/Linux package smoke uses an isolated HOME and state folder to check the command from a fresh shell, both configured agent hooks and the completed retirement row.
 It then uses a second complete package fixture with an executable overlay that changes the daemon hash, proving replacement, refreshed command and hook paths, same-build reuse and standalone refusal.
 All test daemons and temporary files are cleaned up on failure as well as success.
+
+## An attached check on a shared macOS builder
+
+For a remote Rust check, prepare a private clean Git checkout of the commit on the builder and check free space first.
+Use the absolute remote checkout path and the same absolute lock path as every other build on that machine.
+Keep the SSH command attached and let your runtime notify you when it exits, including when it fails.
+
+```sh
+python3 scripts/verify-remote.py --host "$builder" --checkout "$checkout" --lock "$lock" --commit "$(git rev-parse HEAD)" fmt-check
+```
+
+The helper reports the disk and refuses a dirty checkout or wrong commit before entering the queue.
+Every lane runs under the same shared lock.
+A format-only check waits up to 15 seconds for it. Builds and tests wait up to an hour.
+Set `--wait-seconds 0` before the lane to try once, or choose up to 3600 seconds to wait longer.
+This bounds queueing only. It never stops a running check.
+A busy lock (exit 75) means the check did not run. Keep independent work moving and run the outstanding check before claiming a pass.
+The wait and run lines include the same job ID (UTC start and lock process ID), the commit and the relevant process ID.
+Save the output in the local run evidence when a later handoff needs it.
+It checks the commit and clean tree under the lock before and after the command.
+Keep the checkout exclusive throughout and clean up only your own outputs after the process ends.
+The host needs noninteractive SSH, macOS `lockf` and the pinned toolchain.
+SSH probes a silent connection every 15 seconds and allows three missed replies.
+On disconnect the helper checks the host's boot session once.
+A different session means the builder restarted.
+An unchanged or unreadable session leaves the result unknown, even if the source looks unchanged.
+Check the remote process and lock holder against the job's start time and checkout before starting anything again.
+A process ID alone can be reused.
+The helper never retries a job or treats a missing result as success.
 
 ## Merging contracts/hide-cli.json
 

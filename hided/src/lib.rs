@@ -42,6 +42,7 @@ pub mod index;
 pub mod issue_cli;
 pub mod login_item;
 pub mod mission_cli;
+mod mission_help;
 mod mission_show;
 pub mod mobile;
 pub mod moved_core;

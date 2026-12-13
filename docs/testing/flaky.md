@@ -1,6 +1,6 @@
 # Flaky tests, the repeat lane and nightly failures
 
-- Code: `scripts/ci-flaky-report.py`, `scripts/ci-repeat.py`, `web/scripts/e2e-test-lines.mjs`, `scripts/check-stress-report.py`, `scripts/agent-canary-record.py`, `.config/nextest.toml`, `web/playwright.config.ts`, `web/e2e/windows-sockets-reporter.ts`, `web/e2e/unit-failure-reporter.ts`
+- Code: `scripts/ci-flaky-report.py`, `scripts/ci-repeat.py`, `web/e2e/repeat-budget-caps.json`, `web/scripts/e2e-test-lines.mjs`, `scripts/check-stress-report.py`, `.github/workflows/repeat-comparison.yml`, `scripts/agent-canary-record.py`, `.config/nextest.toml`, `web/playwright.config.ts`, `web/e2e/windows-sockets-reporter.ts`, `web/e2e/unit-failure-reporter.ts`
 - Index: [TESTING.md](../TESTING.md)
 
 ## Flaky tests
@@ -122,8 +122,11 @@ Nothing is handed to the nightly.
 - **The web specs' budget is 2400 recorded test-seconds for the pull request.**
   A web test costs seconds, from 1 to 150 of them, so a count of runs said nothing about how long the leg took: one spec of 132 runs at 38 s each held one runner for 84 minutes, and the web leg ended last in 28 % of the pull request runs that ran lanes (measured 2026-11-23 to 27).
   Playwright's own `--list` names the tests that will run (so a loop that declares tests counts as many as it runs), and each weighs its recorded seconds in the Linux table `web/e2e/shard-durations.json`, a test the table lacks weighing the table's median as `scripts/e2e-shard.py` weighs it.
-  One pass is their sum, and each test runs `clamp(floor(2400 / one pass), 3, 10)` times: a 6.6-second spec runs 10 times on one shard, a spec of 286 seconds 8 times, and one of 630 seconds 3 times.
-  The specs run on as many of `web-e2e.yml`'s shards as keep each at 600 s of planned test time or less, at most four; when even three repeats exceed 2400 seconds they run three times anyway, over the budget, on at most six.
+  For the count only, `web/e2e/repeat-budget-caps.json` limits a corrected timing to its previous budget weight when adopting the full value would reduce coverage in mixed changes.
+  The full time still sizes the shards, so actual planned work can exceed the count budget.
+  The summary shows both times.
+  One budget pass is the sum of the count weights, and each test runs `clamp(floor(2400 / one budget pass), 3, 10)` times: a 6.6-second spec runs 10 times on one shard, a spec of 286 seconds 8 times, and one of 630 seconds 3 times.
+  The specs run on as many of `web-e2e.yml`'s shards as keep each at 600 s of planned test time or less, at most four; when even three budget passes exceed 2400 seconds they run three times anyway, over the budget, on at most six.
   A shard runs one group of the tests, dealt by `e2e-shard.py split` as the suite's shards are, for one part of the repeat, so a test heavier than a shard's share repeats on several runners: one test of 150 s runs its ten repeats as 4, 3 and 3 on three shards.
   The repeat is cut only where dealing the tests alone needs more shards, and with no plan under 600 s the shards are the ones whose heaviest is lightest.
   `web_plan` in `scripts/ci-repeat.py` makes the plan and `shard_share` gives each shard its group and repeat; over the 2026-11 table, 133 of the 146 specs plan one shard that builds in place, and none plans a shard over 600 s.
@@ -144,7 +147,11 @@ Nothing is handed to the nightly.
   Fewer than three repeats shows too little, so a pull request that changes more than 66 of them runs over 200.
   The job summary says how many tests were counted and the repeat chosen.
 - **Web specs** run through `web-e2e.yml` with `specs`, `repeat`, `shards` and `repeat-parts` (the same builds, fixtures and runner setup as the suite; one shard builds in place, and more wait for the daemon and shell build jobs) as `playwright test --retries=0 --repeat-each=<share> <spec>$...`, with the shard's `--test-list` and the same `e2e-shard.py check` as a suite shard when the tests are dealt into groups.
-  Each shard keeps the runs its own report completed, and the lane's `repeat total` job adds them up for the verdict; it files no flaky issue, because a retry is what classifies a test as flaky and this run has none.
+  Each shard keeps passes and declared skips by file, describe path and title.
+  `repeat total` requires every shard, its assigned repeat count per test and the full repeat count for each name across shards.
+  A pull request must also match the count job's filtered list by SHA-256. A manual run checks each shard against its own filtered listing on the chosen system.
+  A consistently declared skip contributes no pass. Mixed skips and passes, retries and a shard with no passes fail the repeat.
+  The lane files no flaky issue because this run has no retries.
   **Unit test files** run as `<package> test --retry=0 <file>` once per iteration, `<repeat>` times, through the package's own `test` script, which builds what the tests import; Vitest has no `--repeat-each`, and each iteration writes its own report, which `scripts/check-stress-report.py` reads for the verdict.
   **Rust modules** run under nextest with `--profile ci --retries 0 --stress-count <repeat>`: a pull request's from the count job's archive of their target (`--archive-file`, the filterset picking the modules), and a hand run's built on the `rust` lane's caches, selected by target: `--test it` for a `tests/it` module, `--lib` or `--bins` for a `src` module.
   A PR's all-ignored module runs its target's ordinary tests, as above; the remote mailbox lane has its own `repeat` input for its opt-in tests.
@@ -182,6 +189,21 @@ Nothing is handed to the nightly.
   A green run with completed tests is the evidence.
   The macOS runner is the scarce one (operator decision 2026-11-01), so ask for it only when macOS is what failed.
   A hand run's web specs run on one shard, the repeat it named; the step cap for a web repeat is 120 minutes, which a pull request's 600-second shards stay far inside and a hand run of 100 repeats of a long spec can reach.
+
+#### Comparing a large Rust repeat
+
+Run `gh workflow run repeat-comparison.yml --ref <branch>` by hand for a timing sample.
+Use a full new run for each sample, since a partial rerun cannot supply the current attempt's archive and all three results.
+Only one comparison runs at a time.
+It builds the ordinary Linux `hide-core --lib` tests once and runs them three times without retries on one runner and on two runners sharing the work.
+It includes known flaky tests and does not reproduce a pull request's exclusions.
+It runs outside `verify` and cannot satisfy any required check.
+
+Each runner checks the stress summary and JUnit failures and must show the same nonempty test set exactly once per iteration.
+The two partitions together must match the single runner by binary and test name, with no duplicates.
+The summary compares test seconds and combined runner seconds.
+Check queue time, setup and total job minutes separately before considering a change to the required lane.
+A faster split alone cannot show that changing test order preserves the failures the original run would catch.
 
 ### Nightly failures
 

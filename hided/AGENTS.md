@@ -59,6 +59,7 @@ Do not copy those contracts here.
 - `TOPICS` in `cli.rs` is the one list of topics: the first screen, `hide <topic> --help`, `hide help <topic>` and the guide's test of what an agent is taught all read it, so a new topic, or a change of the screen's wording or grouping, is an edit of that list.
 - A topic's help is its own: `hide <topic> --help` prints that topic's commands and no other topic's, and a wrong command prints its reason, then that topic's usage.
 - `--help` is a topic's commands and its `help` verb is its guide: `hide mission --help` lists the mission commands and ends with the line naming `hide mission help`; only `hide agent spawn --help` prints a guide.
+  `hide mission help` gives the role and stage index, `hide mission help <topic>` one part and `hide mission help all` the full guide. Keep the index and the compiled topics in `src/mission_help.rs` together.
 - `hide help <topic> …` is read as `hide <topic> … --help` by the same parser, so the two print the same text; a retired topic word prints the help of the topic it is now, and a word that names no topic is refused with `hide --help`.
 - Usage text and the contract table hold each other: every command and option of the table is in its topic's `--help`, and every `hide` line and `--option` in a usage is in the table.
   A test fails either way, so change both in the same commit.

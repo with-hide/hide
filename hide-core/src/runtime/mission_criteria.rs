@@ -1304,7 +1304,7 @@ const BRIEF_LINES: [&str; 2] = [
 /// the kind of document that owns it in the project, Hide's own as the
 /// example, since every project's worker reads it (operator decision
 /// 2026-11-28: these four were most of a week's review findings).
-/// `hided/assets/mission/help.md`, section 9, lists the same.
+/// `hided/assets/mission/worker.md`, section 9, lists the same.
 const BRIEF_SELF_CHECK: &str = "Before your first `check`, check these four yourself and fix what you find, each against the project's own guide where it has one: (1) tests: every behaviour you add or change has a test at the right layer that fails without your change (its testing guide, such as `docs/TESTING.md`); (2) docs: the guide that owns the behaviour and its references change with it (its docs index, such as `docs/README.md`); (3) every OS and every agent: nothing assumes one operating system or one agent runtime (its agent instructions, such as `AGENTS.md`); (4) the pull request body: its pull or merge request template filled from the diff, not from intent (such as `.github/pull_request_template.md`).";
 
 /// The text `brief_round_line` ends a brief with, after `line`.

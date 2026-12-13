@@ -44,29 +44,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LIMIT = 60 * 1024
 TEMPLATE = 'docs/README.md, Splitting a document'
-# Over the cap when the cap arrived; each leaves the list when it is split.
-# One entry per line with a blank line between, so two splits that each remove
-# their own entry never change neighbouring lines and merge without a conflict;
-# scripts/split-doc.py removes the source's line and leaves the blank ones.
-EXCEPTIONS = {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    'hided/assets/mission/help.md',
-}
+# The last grandfathered file has been split. New documents have no exemption.
+EXCEPTIONS = set()
 # The split documents scripts/split-doc.py did not make, so no table file names
 # them: the table of contents and the folder of its pieces. Every other split
 # is read from its table file in TABLES.

@@ -1371,8 +1371,8 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
         return Ok(());
     }
     // The guides need no daemon and no environment.
-    if kind == CommandKind::Mission(crate::mission_cli::MissionCli::Help) {
-        print!("{}", crate::mission_cli::HELP);
+    if let CommandKind::Mission(crate::mission_cli::MissionCli::Help(page)) = &kind {
+        print!("{page}");
         return Ok(());
     }
     if kind == CommandKind::Plan(crate::plan_cli::PlanCli::Help) {
@@ -4640,8 +4640,15 @@ mod tests {
         }
         assert_eq!(
             parse(&["hide", "mission", "help"]).unwrap(),
-            CommandKind::Mission(crate::mission_cli::MissionCli::Help)
+            CommandKind::Mission(crate::mission_cli::MissionCli::Help(
+                crate::mission_help::INDEX
+            ))
         );
+        assert!(matches!(
+            parse(&["hide", "mission", "help", "worker"]).unwrap(),
+            CommandKind::Mission(crate::mission_cli::MissionCli::Help(page)) if page.contains("## 9.")
+        ));
+        assert!(parse(&["hide", "mission", "help", "unknown"]).is_err());
         assert_eq!(
             parse(&["hide", "device"]).unwrap_err(),
             format!(

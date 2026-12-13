@@ -3,6 +3,20 @@
 - Code: `scripts/merge-order.py`, `scripts/pull_requests.py`, `scripts/ci-watch.py`, `.claude/skills/merge-green/SKILL.md`, `.github/workflows/pr.yml`, `.github/workflows/release.yml`
 - Index: [CONTRIBUTING.md](../../CONTRIBUTING.md)
 
+## Planning a mission
+
+Follow `hide mission help` for who merges, when to ask for decisions and what can start early.
+For this repository, follow [Merging into main](#merging-into-main) even when the plan authorizes the lead to merge.
+A changed head needs its own evidence.
+Leave deployment, installation and coordinated device updates outside merge approval unless separately authorized.
+Keep the required order for overlapping code paths, including waits on other missions' open pull requests.
+
+Name one person or session for each pull request to [watch CI](pull-requests.md#waiting-for-ci) and start diagnosis on the first failure.
+In the existing mission record, keep the times of the start, pull request, first failure and response if any, human request and decision if any, readiness and merge.
+Record which commit the evidence covers and what is still pending.
+For example, a screen can be ready for a decision while its repeat run is still pending.
+The decision can clear the human step only.
+
 ## Starting work beside open pull requests
 
 Where work starts is decided twice: before it has code, and after its first push, from the conflicts git computes.
