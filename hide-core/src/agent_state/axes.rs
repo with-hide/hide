@@ -457,11 +457,15 @@ pub(crate) fn subagents_waited_on(agent: &SidebarAgentSnapshot) -> u32 {
 
 /// What a row the lineage found quiet over moving work waits on: its
 /// children, unless its own turn completed, the label read it as finished
-/// and the operator has not read that turn yet (`turn_to_read_over_work_below`).
-/// Once read, the row waits on them again until they end. A child finishing turns the root unread through its descendant
-/// signals, not its own turn (`own_unread`), so it never brings an old result
-/// back. Its own wait, a reply or running checks, still holds whatever the
-/// verdict. Called first by `derive_from_axes`, the one place derived again
+/// and it answers a request the operator made since they last read the row
+/// (`answer_unread`, `turn_to_read_over_work_below`). Once read, the row
+/// waits on them again until they end. A turn a child's letter woke it for
+/// answers no one the operator has to read, so the row goes on waiting
+/// (operator decision 2026-12-13), and one after an answer the operator has
+/// not read yet leaves that answer standing. A child finishing turns the
+/// root unread through its descendant signals, not its own turn
+/// (`own_unread`), so it never brings an old result back. Its own wait, a
+/// reply or running checks, still holds whatever the verdict. Called first by `derive_from_axes`, the one place derived again
 /// whenever the read axis moves, so every reader of `wait` sees one answer.
 ///
 /// Its own subagents still running are settled the same way, after its
@@ -472,7 +476,7 @@ pub(crate) fn settle_wait(agent: &mut SidebarAgentSnapshot) {
         return;
     }
     let finished = agent.completed && turn_read_finished(agent.row_facts.as_ref());
-    agent.wait = if turn_to_read_over_work_below(agent.own_unread, finished) {
+    agent.wait = if turn_to_read_over_work_below(agent.answer_unread, finished) {
         agent.own_wait
     } else if agent.children_moving {
         Some(AgentWait::Children)
@@ -481,11 +485,14 @@ pub(crate) fn settle_wait(agent: &mut SidebarAgentSnapshot) {
     };
 }
 
-/// Whether a row's own finished turn that the operator has not read stands
-/// over the work still moving under it, its children or its subagents: it
-/// does, as background tasks do not hide it either (`background_wait`), so the
-/// row is a turn to read (green) until read, and then waits on that work again
-/// until it ends. The one rule a session's row (`settle_wait`) and a Hide Bot
+/// Whether a row's own finished answer to the operator that they have not
+/// read stands over the work still moving under it, its children or its
+/// subagents: it does, as background tasks do not hide it either
+/// (`background_wait`), so the row is a turn to read (green) until read, and
+/// then waits on that work again until it ends. `unread` is an answer to the
+/// operator not read: a session's turn answering a request of theirs
+/// (`answer_unread`), a thread's reply to read, which a mission's quiet wake
+/// never is. The one rule a session's row (`settle_wait`) and a Hide Bot
 /// thread's row (`thread_mark`) follow, a thread read as a session whose
 /// children are the sessions it started (with-hide/hide#3821).
 pub(crate) fn turn_to_read_over_work_below(unread: bool, finished: bool) -> bool {
@@ -954,7 +961,20 @@ fn read_fingerprint(agent: &SidebarAgentSnapshot) -> PaneReadRecord {
             .map(|declared| declared.id.clone()),
         read_asks: Some(asks_on(agent)),
         views_opened: views_opened(agent),
+        operator_asked: operator_asked(agent),
     }
+}
+
+/// When the operator made the newest request of theirs the row's agent took
+/// (`RowFacts::operator_request`); a letter's bell or envelope is its
+/// sender's request, never this one.
+fn operator_asked(agent: &SidebarAgentSnapshot) -> Option<u64> {
+    agent
+        .row_facts
+        .as_ref()?
+        .operator_request
+        .as_ref()
+        .map(|request| request.at_unix_ms)
 }
 
 /// The newest open of a View the row's agent opened that the operator has
@@ -1509,6 +1529,14 @@ pub(crate) fn derive_read_state(
         };
         agent.unread = !read;
         agent.own_unread = !own_read;
+        // The unread turn answers the operator when they asked since the
+        // read; a record from before it was kept read none of their asks.
+        agent.answer_unread = agent.own_unread
+            && operator_asked(agent).is_some_and(|asked| {
+                record
+                    .and_then(|record| record.operator_asked)
+                    .is_none_or(|read| read < asked)
+            });
         // A View's open is compared by its own clock, which a restart keeps,
         // so it is judged on every server.
         agent.views_unread = !looked

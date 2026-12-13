@@ -1081,6 +1081,7 @@ mod tests {
             rests_on_work: false,
             own_wait: None,
             own_unread: false,
+            answer_unread: false,
             checks_ended: None,
             descendant_signals: std::collections::BTreeSet::new(),
             lineage_parent_pane_id: None,

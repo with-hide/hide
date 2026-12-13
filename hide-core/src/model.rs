@@ -2922,6 +2922,12 @@ pub struct SidebarAgentSnapshot {
     /// alone, and a record that cannot be compared leaves it false.
     #[serde(skip_serializing)]
     pub own_unread: bool,
+    /// Whether that unread turn answers a request the operator made after
+    /// the row was last read, not one a child's letter woke it for
+    /// (`PaneReadRecord::operator_asked`): only such a turn, finished,
+    /// stands over the work still moving under the row (`axes.rs::settle_wait`).
+    #[serde(skip_serializing)]
+    pub answer_unread: bool,
     /// The demands and completions of this row's live descendants, keyed by
     /// the descendant pane. It is what the read record compares against, so
     /// a descendant asking or finishing turns this row unread the same way
@@ -6239,6 +6245,15 @@ pub struct PaneReadRecord {
     /// View to look at).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub views_opened: Option<u64>,
+    /// When the operator made the newest request of theirs the pane's agent
+    /// had taken when the pane was read (`RowFacts::operator_request`): a
+    /// later one makes the agent's unread turn an answer to the operator,
+    /// whose finished end stands over its children still working, while a
+    /// turn a child's letter woke does not (`axes.rs::settle_wait`). None
+    /// in a record written before it was kept, which takes any request of
+    /// the operator's as not read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator_asked: Option<u64>,
 }
 
 /// A pane whose last stop finished work, as Hide last saw it. A
