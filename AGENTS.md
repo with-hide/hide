@@ -57,6 +57,7 @@ Leave out the technical detail and the comparison of alternatives unless the ope
 
 ## Working Beside Open Pull Requests
 
+For a mission here, [plan the handoffs](docs/contributing/merging.md#planning-a-mission) before starting workers: state who merges, what still needs the operator, and the earliest safe start for each dependent change.
 Other agents' pull requests are open while you work: start from main unless the work needs what an open pull request adds, then run `python3 scripts/merge-order.py` after the first push and, the lead only, before a merge, and act on its `Do:` line; a delegated session never merges.
 A documents-only overlap (`*.md`, `*.pen`, `site/`) never stacks; it is resolved once, by merging main right before the merge.
 `CONTRIBUTING.md`, Starting work beside open pull requests and Which green pull request merges first, owns the three steps, when work stacks, the measurements and the merge procedure (`.claude/skills/merge-green/SKILL.md`).

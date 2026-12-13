@@ -3,6 +3,27 @@
 - Code: `scripts/merge-order.py`, `scripts/pull_requests.py`, `scripts/ci-watch.py`, `.claude/skills/merge-green/SKILL.md`, `.github/workflows/pr.yml`, `.github/workflows/release.yml`
 - Index: [CONTRIBUTING.md](../../CONTRIBUTING.md)
 
+## Planning a mission
+
+Use the scope and gates in `hide mission help`.
+In the plan, say who merges each pull request and when the operator first has enough information to make each decision.
+Ask for that decision then, while unrelated work continues.
+For example, show the screen when it is ready to judge and flag a later change to what the operator saw.
+Leave a deployment, install or coordinated device update outside a merge approval unless separately authorized.
+
+- For `pr` scope or an `operator_merge` node, report readiness and leave the merge to the operator.
+- For an approved `merge` scope, the lead follows [Merging into main](#merging-into-main) as soon as the required reviews, verification, human gates and branch rules allow it, without a second routine permission prompt.
+  A changed head needs its own evidence.
+  Stop for unresolved decisions or a new risk outside the approval.
+
+For each dependency, say what becomes safe to do when it clears.
+Start independent work on main.
+Where two changes in the same mission share a settled contract, put its test on a finish line of the earlier change and depend on that line (for example `core:c1`) to start the later one on its branch.
+Check that the contract is actually available before starting, especially if a line was skipped or reopened.
+If it changes, recheck the dependent work against the new version before landing either change.
+Keep a real merge prerequisite, including one in another mission, when the later change needs the integrated result.
+Do independent preparation during that wait without opening extra nodes solely to keep workers busy.
+
 ## Starting work beside open pull requests
 
 Where work starts is decided twice: before it has code, and after its first push, from the conflicts git computes.
