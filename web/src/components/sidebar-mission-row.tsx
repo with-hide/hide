@@ -1,3 +1,4 @@
+import { conductorLink } from "../missionParts";
 import { EllipsisIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useAgentLogosShown } from "../agentLogoMode";
@@ -98,6 +99,7 @@ export function MissionAskLine({ ask, className }: { ask: Pick<MissionAskOf<Miss
 export function MissionAskChoices({ ask, actions, className }: { ask: MissionAsk; actions: Actions; className?: string }) {
   const { t } = useInterfaceTranslation();
   const present = ask.mission.conductor.present;
+  const link = conductorLink(ask.mission, actions, t);
   return (
     <span className={cn("flex min-w-0 flex-wrap items-center gap-xs", className)} data-mission-ask-choices={ask.mission.id}>
       {present ? null : <MissionTakeOver mission={ask.mission} actions={actions} />}
@@ -105,8 +107,8 @@ export function MissionAskChoices({ ask, actions, className }: { ask: MissionAsk
         safetyNetWayOut(ask.lead.net) === "hand_back" ? (
           <RowHandBack key={safetyNetKey(ask.lead.net)} mission={ask.mission} since={ask.lead.net.since_unix_ms} actions={actions} />
         ) : (
-          <Button size="sm" variant="secondary" onClick={() => actions.openAgent(ask.mission.conductor.pane_id)} data-mission-ask-conductor={ask.mission.id}>
-            {t("mission.toTerminal")}
+          <Button size="sm" variant="secondary" onClick={link.open} data-mission-ask-conductor={ask.mission.id}>
+            {link.label}
           </Button>
         )
       ) : null}
@@ -212,14 +214,15 @@ type MissionRowMenu = { items: () => MenuEntry<MissionRowMenuId>[]; select: (id:
  */
 function missionRowMenu(ask: MissionAsk, actions: Actions, t: TFunction<"translation">): MissionRowMenu {
   const present = ask.mission.conductor.present;
+  const link = conductorLink(ask.mission, actions, t);
   const items = (): MenuEntry<MissionRowMenuId>[] => [
     { id: "look", icon: "overview", label: t("missionScreen.pill.attention"), unavailable: null },
-    ...(present ? [{ id: "terminal" as const, icon: "terminal" as const, label: t("mission.toTerminal"), unavailable: null }] : []),
+    ...(present ? [{ id: "terminal" as const, icon: link.icon, label: link.label, unavailable: null }] : []),
     { id: "put_away", icon: "put_away", label: t("taskLens.menu.putAway"), unavailable: null, separated: true },
   ];
   const select = (id: MissionRowMenuId) => {
     if (id === "look") return actions.openMission(ask.mission.id);
-    if (id === "terminal") return actions.openAgent(ask.mission.conductor.pane_id);
+    if (id === "terminal") return link.open();
     return actions.putAwayMission(ask.mission.id);
   };
   return { items, select };

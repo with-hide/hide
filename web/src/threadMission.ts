@@ -9,15 +9,21 @@
 // bot (operator 2026-12-09).
 
 import type { AnswerView } from "./missionAnswer";
-import { awaitsOperator, missionCounts, missionPulls, type TurnItem } from "./missions";
-import type { Mission, PrState } from "./snapshot";
+import { awaitsOperator, landingOrder, missionCounts, missionOpen, missionPulls, type TurnItem } from "./missions";
+import type { Mission, MissionBrief, MissionNodeBrief, MissionNodePr, PrState } from "./snapshot";
 
 /** A mission's pull request still open, which the completion card says waits to merge. */
 const OPEN_PR: ReadonlySet<PrState> = new Set<PrState>(["pending", "mergeable", "draft", "failed"]);
 
-/** Whether a mission is over: done or cancelled. */
-function ended(mission: Mission): boolean {
-  return mission.status === "done" || mission.status === "cancelled";
+/** Keep the core's landing order and the remaining pulls on each step, including an explicitly empty set. */
+export function remainingPulls(mission: MissionBrief<MissionNodeBrief & { prs?: MissionNodePr[] }>): (MissionNodePr & { host?: string })[] {
+  return landingOrder(mission).flatMap((node) => {
+    const pulls = node.prs?.length || node.pr == null ? node.prs ?? [] : [{ number: node.pr, state: node.pr_state, reference: node.pr_reference, url: null }];
+    if (!node.merge?.prs) return pulls.filter((pr) => pr.state !== "merged" && pr.state !== "closed");
+    // A phone node can carry only the latest reference. Its host also labels the older numbers, without inventing links.
+    const host = node.pr_reference?.repository.host;
+    return node.merge.prs.map((number) => ({ host, ...(pulls.find((pr) => pr.number === number) ?? { number, state: null, url: null }) }));
+  });
 }
 
 /**
@@ -28,12 +34,16 @@ function ended(mission: Mission): boolean {
  * card whatever the slot holds. None the store does not hold is drawn, so nothing is drawn that the core's record does
  * not say.
  */
-export function threadMissions(asking: readonly string[], recorded: readonly string[], kept: readonly Mission[] | null | undefined): { slot: Mission | null; ended: Mission[] } {
+export function threadMissions(thread: number, asking: readonly string[], recorded: readonly string[], kept: readonly Mission[] | null | undefined): { slot: Mission | null; ended: Mission[] } {
   if (!kept) return { slot: null, ended: [] };
   const of = (id: string) => kept.find((one) => one.id === id) ?? [];
   const named = recorded.flatMap(of);
-  const slot = asking.flatMap(of)[0] ?? [...named].reverse().find((one) => !ended(one)) ?? null;
-  return { slot, ended: named.filter(ended) };
+  // The index also records old missions the thread handed off or another session has since taken over.
+  const conducts = (one: Mission) => one.conductor.thread?.thread === thread && missionOpen(one);
+  // History is capped, so even a mission missing from it may be this thread's current work.
+  const slot = asking.flatMap(of).find(conducts) ?? kept.reduce<Mission | null>((latest, one) =>
+    conducts(one) && (!latest || one.created_at_unix_ms >= latest.created_at_unix_ms) ? one : latest, null);
+  return { slot, ended: named.filter((one) => !missionOpen(one) || one.status === "merge_wait") };
 }
 
 /** What the thread draws of its mission: what it asks, and the end. */
@@ -47,12 +57,14 @@ export type ThreadMissionView = {
    */
   others: TurnItem[];
   /** The finished or cancelled mission's card, with its count and its open pull requests. */
-  ended: { status: "done" | "cancelled"; done: number; total: number; waiting: number } | null;
+  ended: { status: "done" | "cancelled"; done: number; total: number; waiting: number } | { status: "merge_wait" } | null;
 };
 
 /** What the thread draws of `mission`, from its decision's answer as `answerView` reads it (with a press not yet kept) and its turn items (`turnItems`). */
 export function threadMissionView(mission: Mission, view: AnswerView, items: readonly TurnItem[]): ThreadMissionView {
-  const over = mission.status === "done" || mission.status === "cancelled"
+  const over: ThreadMissionView["ended"] = mission.status === "merge_wait"
+    ? { status: mission.status }
+    : mission.status === "done" || mission.status === "cancelled"
     ? { status: mission.status, ...counted(mission), waiting: missionPulls(mission).filter(({ pr }) => pr.state !== null && OPEN_PR.has(pr.state)).length }
     : null;
   return {

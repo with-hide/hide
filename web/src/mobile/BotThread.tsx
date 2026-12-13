@@ -14,6 +14,7 @@ import { DeskChat, DeskUserMessage, ReplyChips, type DeskChatActions, type DeskL
 import type { MentionedAutomation } from "../components/desk/glance-automations";
 import { ViewsChipFace } from "../components/desk/output-shelf";
 import { MadeParts } from "../components/made-parts";
+import { MissionMergeCard } from "../components/conversation/mission-merge-card";
 import { MissionChipOf } from "../components/mission-chip";
 import { AgentPrMark } from "../components/pr-mark";
 import { AuthorFace, AuthorName } from "../components/desk/post-author";
@@ -347,6 +348,11 @@ function ThreadChat({ bot, thread, row, page, items, desk, olderMore, olderReadi
       <ReplyChips.Provider value={PHONE_REPLY_CHIPS}>
         <DeskChat size="phone" items={desk.items} first={desk.first} jobs={desk.jobs} agents={NO_AGENTS} bot={writer} earlier={earlier} goTo={goTo} onGoEnd={onGoEnd} live={working ? NO_WORDS_YET : null} working={working} {...actions} />
       </ReplyChips.Provider>
+      {missions?.filter((one) => one.status === "merge_wait" && one.conductor.thread?.thread === thread).map((one) => (
+        <div key={one.id} className="px-lg pb-sm">
+          <MissionMergeCard mission={one} onOpen={() => openMission(one.id)} />
+        </div>
+      ))}
       {page.queued.length > 0 ? (
         <ol className="flex min-w-0 flex-col pb-sm" data-phone-bot-queued={page.queued.length}>
           {page.queued.map((one, index) => (

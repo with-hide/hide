@@ -2675,7 +2675,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * changed, and keeps the first answer to the same question.
      */
     answerMission(missionId: string, key: number, answer: { option: number } | { text: string } | { resend: true } | { now: true }) {
-      dispatch({ schema_version: 2, kind: "mission_answer", payload: { mission: missionId, key, ...answer } });
+      return dispatch({ schema_version: 2, kind: "mission_answer", payload: { mission: missionId, key, ...answer } }) !== false;
     },
 
     /** `자료 요청` on the question with `key`: its Conductor is asked once for one page to look at. */

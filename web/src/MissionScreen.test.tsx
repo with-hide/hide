@@ -270,6 +270,15 @@ describe("a row drawn as the sidebar's 내 차례 row (B5; operator decision 202
     expect(q('[data-mission-list-row="mission-1"]')!.textContent).not.toContain("!");
   });
 
+  it("marks a thread answer as answered in the mission list without claiming it awaits delivery", async () => {
+    const one = mission("mission-1", { decision: "Which order?", answer: { key: 0, text: "A first", option: null } });
+    one.conductor.thread = { thread: 7 };
+    const { q } = await mount({ missions: { items: [one] }, asking: [] });
+    const row = q('[data-mission-row="mission-1"]')!;
+    expect(row.dataset.missionRowGroup).toBe("running");
+    expect(row.querySelector("[data-mission-row-text]")?.textContent).toBe("Answered");
+  });
+
   it("draws a mission at work with a breathing grey dot, and a sent answer as `답 보냄 · 전달 대기` with a still dot outside 내 차례, asking again when the answer did not arrive (B3)", async () => {
     const question = { key: 1, why: null, recommend: null, node: null, asked_at_unix_ms: 1 };
     const sent = mission("mission-1", { decision: "Which order?", question, answer: { key: 1, text: "A first", option: 0, state: "waiting" } });
