@@ -719,6 +719,34 @@ fn a_thread_conductors_view_names_its_thread_and_its_answer_has_no_delivery_stat
 }
 
 #[test]
+fn deleting_the_conducting_thread_leaves_the_mission_running_without_a_destination() {
+    let fixture = conducting();
+    let desk = crate::desk::restore(fixture._root.path());
+    let mut runtime = fixture.runtime.lock().unwrap();
+    runtime.install_desk_store(desk);
+    let thread = thread_seat(&mut runtime);
+    by_thread(
+        &mut runtime,
+        json!({"op": "create", "title": "Fix the bug"}),
+    )
+    .unwrap();
+    by_thread(&mut runtime, criteria_plan()).unwrap();
+    by_thread(&mut runtime, json!({"op": "start"})).unwrap();
+    let before = runtime.mission_view_of("mission-1").unwrap();
+    assert!(before.conductor.present);
+    assert_eq!(before.conductor.thread.unwrap().thread, thread);
+
+    let delete = serde_json::from_value(json!({"delete": {"thread": thread}})).unwrap();
+    runtime
+        .desk_thread_call(delete, crate::product_analytics::ActiveSurface::Desktop)
+        .unwrap();
+    let after = runtime.mission_view_of("mission-1").unwrap();
+    assert_eq!(after.status, MissionStatus::Running);
+    assert!(!after.conductor.present);
+    assert_eq!(after.conductor.thread, None);
+}
+
+#[test]
 fn binding_a_worker_does_not_reparent_it_or_grant_the_thread_input() {
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();

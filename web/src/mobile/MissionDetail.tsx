@@ -43,9 +43,9 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
   const open = missionOpen(mission);
   const { done, total } = progress(mission);
   const stateWord = open ? (mission.conductor.present ? t("mobile.mission.conductor") : t("mission.noConductor")) : t(STATE_PILL[mission.status]);
-  const conductorRow = usePhone((s) => agentOf(s.groups, mission.conductor.agent, s.folded));
-  // A Mac before thread Conductors gave the destination to its agent row.
-  const thread = mission.conductor.thread ?? (conductorRow ? rowOpens(conductorRow) : null);
+  const conductorRow = usePhone((s) => open && !mission.conductor.present ? null : agentOf(s.groups, mission.conductor.agent, s.folded));
+  // As on the map, only a present thread Conductor opens. Older Macs put its address on the agent row.
+  const thread = (mission.conductor.present ? mission.conductor.thread : null) ?? (conductorRow ? rowOpens(conductorRow) : null);
   const bot = useThreadBot(thread);
   const agent = conductorRow ? mission.conductor.agent : null;
   const onConductor = thread && bot ? () => openThread(bot.id, thread.thread) : agent ? () => openDetail(agent) : null;
