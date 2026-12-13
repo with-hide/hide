@@ -235,6 +235,7 @@ mod unseen_views;
 mod usage_limit;
 #[path = "tests/view_areas.rs"]
 mod view_areas;
+mod wait_runs;
 mod waits;
 #[path = "tests/workspace_control.rs"]
 mod workspace_control;

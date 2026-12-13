@@ -18,7 +18,7 @@ import type { DeskAskWords } from "../ownAsks";
 import type { AskLine } from "../components/open-asks";
 import type { Notice as ListNotice } from "../notices";
 import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskThreadAsk, DeskThreadRow, ThreadChoice } from "../snapshot";
-import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MemoryAsk, MemoryUnread, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
+import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
   device_id: string;
@@ -228,6 +228,10 @@ export type PhoneMissionNode = MissionNodeBrief & {
   wait_memory?: MemoryAsk;
   /** The value such a step's machine cannot give now, beside `unread`; absent otherwise. */
   wait_unread?: MemoryUnread;
+  /** What a waiting step on a command line runs (mission-151), its command whole, which `wait_target` leaves out so a bundle before it draws a wait with no line; absent otherwise and from a Mac before it. */
+  wait_run?: RunAsk;
+  /** Such a step's last run, while it has one. */
+  wait_last_run?: RunSeen;
   wait_until_unix_ms?: number;
   wait_progress?: { done: number; total: number };
   wait_outcome?: MissionWaitOutcome;

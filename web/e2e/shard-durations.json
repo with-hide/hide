@@ -494,6 +494,7 @@
   "view-toolbar-shortcuts.spec.ts › View toolbar shortcuts keep New tab, Close, recent tabs and Find in the View": 2.4,
   "view-wrap.spec.ts › file and diff views open wrapped and Wrap turns it off per tab": 3.7,
   "wait-memory.spec.ts › a worker's memory wait sleeps it at warning and its notice wakes it at normal; a memory waiting node wakes its Conductor": 145.0,
+  "wait-run.spec.ts › a worker's run wait sleeps it until its command exits 0, and a run waiting node wakes its Conductor": 120.0,
   "weekly-usage.spec.ts › weekly usage: a loading, an available and an unavailable row, and the hints the page sends": 4.4,
   "work-prs.spec.ts › a branch update on a pull request that moved is refused, looked at again, then goes out on the new head": 4.7,
   "work-prs.spec.ts › a card read at another head than the list's cannot merge: the write is refused before gh is asked": 3.2,

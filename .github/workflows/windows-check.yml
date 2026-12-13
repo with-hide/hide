@@ -165,6 +165,14 @@ jobs:
         if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         timeout-minutes: 10
         run: bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'package(hide-host) & kind(lib) & test(=kit::tests::every_kit_location_follows_the_home_the_platform_names)'
+      - name: A wait's command line, in Windows PowerShell, ended with its tree
+        # mission-151: `hide wait run` runs its line through Windows
+        # PowerShell with the sign-in environment, and its timeout and its
+        # wait's stop (`RunStop`) end what it started through the job object
+        # (hide-host/src/run.rs); the Linux lane proves the POSIX shell's.
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
+        timeout-minutes: 10
+        run: bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'package(hide-host) & kind(lib) & test(/^run::/)'
       - name: Each agent's account folders, from its definition's [account]
         # `resolve`'s contract (hide-agent-adapter/tests/it/account.rs): a
         # folder is absolute only in Windows' forms, variable names compare

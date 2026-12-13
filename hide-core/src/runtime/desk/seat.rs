@@ -1585,11 +1585,10 @@ impl SeatWorker {
             cwd: &cwd,
             home: home.as_deref(),
         };
-        let hide_line = match &request.action {
-            permission::Action::Command { command, .. } => permission::hide_line(command, &place),
-            _ => false,
-        };
-        let card = permission::card(&request.action, &place);
+        // A line that would have Hide run a command line of the agent's, or
+        // names a plan that cannot be read, is the operator's to approve
+        // (D2, D3, mission-151); a plan file is read here, off the lock.
+        let (card, hide_line) = permission::ask(&request.action, &place);
         let grant = running.grant;
         self.tell(SeatReport::Permission {
             grant,

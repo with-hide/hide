@@ -3710,6 +3710,8 @@ mod tests {
                 chosen: None,
                 answer: None,
                 refusal: None,
+                runs: Vec::new(),
+                plan_runs: Vec::new(),
             }]
         );
         // What this build writes, an older one reads past: no value it
@@ -3728,6 +3730,8 @@ mod tests {
                         chosen: Some(DeskOptionKind::AllowAlways),
                         answer: Some("Yes, and don't ask again".into()),
                         refusal: None,
+                        runs: Vec::new(),
+                        plan_runs: Vec::new(),
                     }],
                     ..Conversation::default()
                 },
@@ -3775,6 +3779,8 @@ mod tests {
             chosen: None,
             answer: None,
             refusal: None,
+            runs: Vec::new(),
+            plan_runs: Vec::new(),
         };
         assert!(card.text_bytes() > MAX_OPTIONS * MAX_OPTION_ID_BYTES);
         let mut stored = Stored::default();

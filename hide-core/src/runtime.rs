@@ -174,6 +174,7 @@ mod view_areas;
 mod view_callers;
 mod view_feedback;
 mod view_sessions;
+pub(crate) mod wait_runs;
 mod waits;
 mod worker_resume;
 mod workspace_control;

@@ -7,7 +7,8 @@
 //! choice under Desk's box does. Under 다 허용 the core answers every
 //! request with the agent's allow-once option; under 에이전트대로 each
 //! becomes a card of the agent's own options, but a line of `hide` commands
-//! ([`hide_line`]), which Hide answers once itself.
+//! ([`hide_line`]), which Hide answers once itself, unless it would have
+//! Hide run a command line of the agent's ([`hide_runs`], mission-151).
 
 use std::path::Path;
 
@@ -105,6 +106,13 @@ pub struct Card {
     pub command: String,
     pub folder: Option<String>,
     pub reason: Option<String>,
+    /// The command lines the line's `hide wait run` would have Hide run in
+    /// `folder`, each whole ([`hide_runs`]); empty for any other line.
+    pub runs: Vec<String>,
+    /// The command lines the plan a `hide mission plan` reads would have
+    /// Hide run in the mission's checkout on the mission's machine, which the
+    /// line does not name, each whole; empty for any other line.
+    pub plan_runs: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -147,6 +155,8 @@ pub fn card(action: &Action, place: &Place<'_>) -> Card {
                     .unwrap_or_else(|| place.cwd.to_owned()),
             ),
             reason: reason.clone(),
+            runs: Vec::new(),
+            plan_runs: Vec::new(),
         },
         Action::Edit { paths, reason } => Card {
             kind: CardKind::Edit,
@@ -157,6 +167,8 @@ pub fn card(action: &Action, place: &Place<'_>) -> Card {
                     .map(|path| path_of(path, Some(place.cwd), place.home)),
             ),
             reason: reason.clone(),
+            runs: Vec::new(),
+            plan_runs: Vec::new(),
         },
         Action::Read { what } => Card {
             kind: CardKind::Read,
@@ -164,13 +176,195 @@ pub fn card(action: &Action, place: &Place<'_>) -> Card {
             // Where a name it reads is found.
             folder: Some(place.cwd.to_owned()),
             reason: None,
+            runs: Vec::new(),
+            plan_runs: Vec::new(),
         },
         Action::Other { title, reason } => Card {
             kind: CardKind::Other,
             command: title.clone(),
             folder: None,
             reason: reason.clone(),
+            runs: Vec::new(),
+            plan_runs: Vec::new(),
         },
+    }
+}
+
+/// The card for `action`, and whether Hide answers it once itself under
+/// 에이전트대로 (D-92): a line of `hide` commands only ([`hide_line`]) that
+/// would have Hide run no command line of the agent's and names no plan it
+/// cannot read ([`hide_runs`], operator decisions D2 and D3, mission-151).
+/// Any other line is the agent's own card, which shows each command line it
+/// would have Hide run, whole, under its folder. Reads a plan file the line
+/// names, so it runs off the core's lock.
+pub fn ask(action: &Action, place: &Place<'_>) -> (Card, bool) {
+    let mut card = card(action, place);
+    let Action::Command { command, .. } = action else {
+        return (card, false);
+    };
+    let folder = card.folder.clone().unwrap_or_else(|| place.cwd.to_owned());
+    let runs = hide_runs(command, &folder, place);
+    let answered = hide_line(command, place) && runs.as_ref().is_ok_and(Runs::is_empty);
+    let runs = runs.unwrap_or_default();
+    card.runs = runs.here;
+    card.plan_runs = runs.mission;
+    (card, answered)
+}
+
+/// The largest plan file [`hide_runs`] reads: `hide mission plan` takes no
+/// larger one.
+const PLAN_FILE_MAX_BYTES: u64 = 1024 * 1024;
+
+/// What a line's `hide` commands would have Hide run ([`hide_runs`]).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Runs {
+    /// A `hide wait run`'s command, run in the line's folder.
+    pub here: Vec<String>,
+    /// A plan's run waits, run in the mission's checkout.
+    pub mission: Vec<String>,
+}
+
+impl Runs {
+    pub fn is_empty(&self) -> bool {
+        self.here.is_empty() && self.mission.is_empty()
+    }
+
+    fn add(list: &mut Vec<String>, run: String) {
+        if !list.contains(&run) {
+            list.push(run);
+        }
+    }
+}
+
+/// Why [`hide_runs`] could not say what a line would run.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RunsUnread {
+    /// A plan a `hide mission plan` names cannot be read or is not JSON.
+    Plan,
+}
+
+/// The command lines a line's `hide` commands would have Hide run on the
+/// machine (operator decisions D2 and D3, mission-151): the command of each
+/// `hide wait run "<command>"`, and the `run` of each waiting node of a plan
+/// `hide mission plan` reads from its `--inline` text or its `--file`, a
+/// path read from `folder` (the line's own). Each command is whole, as
+/// written. A plan that cannot be read or parsed is [`RunsUnread::Plan`],
+/// which a card asks, never answers. On Windows the line is read in both
+/// shells' syntax, as [`hide_line`] reads it.
+pub fn hide_runs(line: &str, folder: &str, place: &Place<'_>) -> Result<Runs, RunsUnread> {
+    let mut runs = Runs::default();
+    for syntax in Syntax::ON_THIS_SYSTEM {
+        for words in hide_shell::shell_line(line, *syntax).commands {
+            let Some((program, rest)) = words.split_first() else {
+                continue;
+            };
+            if !names_hide(program) && Path::new(program) != place.hide {
+                continue;
+            }
+            let rest = hide_shell::retired::current(rest);
+            let found = command_runs(&rest, folder)?;
+            for run in found.here {
+                Runs::add(&mut runs.here, run);
+            }
+            for run in found.mission {
+                Runs::add(&mut runs.mission, run);
+            }
+        }
+    }
+    Ok(runs)
+}
+
+/// What one `hide` command (`rest`, its words after `hide`) would run.
+fn command_runs(rest: &[String], folder: &str) -> Result<Runs, RunsUnread> {
+    let words: Vec<&str> = rest.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["wait", "run", args @ ..] => {
+            // The command is the one word not an option or an option's value.
+            let mut at = 0;
+            while at < args.len() {
+                match args[at] {
+                    "--every" | "--timeout" | "--for" => at += 2,
+                    word if word.starts_with('-') => at += 1,
+                    word => {
+                        return Ok(Runs {
+                            here: vec![word.to_owned()],
+                            mission: Vec::new(),
+                        });
+                    }
+                }
+            }
+            Ok(Runs::default())
+        }
+        ["mission", "plan", args @ ..] => {
+            let mut plans = Vec::new();
+            let mut at = 0;
+            while at < args.len() {
+                match (args[at], args.get(at + 1)) {
+                    ("--inline", Some(text)) => {
+                        plans.push((*text).to_owned());
+                        at += 2;
+                    }
+                    ("--file", Some(path)) => {
+                        plans.push(read_plan_file(path, folder)?);
+                        at += 2;
+                    }
+                    _ => at += 1,
+                }
+            }
+            let mut runs = Vec::new();
+            for plan in plans {
+                let plan: Value = serde_json::from_str(&plan).map_err(|_| RunsUnread::Plan)?;
+                plan_runs(&plan, &mut runs);
+            }
+            Ok(Runs {
+                here: Vec::new(),
+                mission: runs,
+            })
+        }
+        _ => Ok(Runs::default()),
+    }
+}
+
+/// The plan file at `path`, from `folder` when it is relative.
+fn read_plan_file(path: &str, folder: &str) -> Result<String, RunsUnread> {
+    let path = Path::new(path);
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        hide_platform::path::from_wire(folder)
+            .map_err(|_| RunsUnread::Plan)?
+            .join(path)
+    };
+    // Only a regular file is read, opened so that nothing at the name can
+    // hold the card back: a FIFO with no writer, a device or a link swapped
+    // in is refused at the open itself, never waited on.
+    let file = hide_platform::fs::open_regular(&path).map_err(|_| RunsUnread::Plan)?;
+    let mut text = String::new();
+    use std::io::Read;
+    file.take(PLAN_FILE_MAX_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| RunsUnread::Plan)?;
+    if text.len() as u64 > PLAN_FILE_MAX_BYTES {
+        return Err(RunsUnread::Plan);
+    }
+    Ok(text)
+}
+
+/// Every `run` of a `wait` object anywhere in `plan`, in order.
+fn plan_runs(plan: &Value, runs: &mut Vec<String>) {
+    match plan {
+        Value::Object(fields) => {
+            if let Some(Value::String(run)) = fields.get("wait").and_then(|wait| wait.get("run"))
+                && !runs.contains(run)
+            {
+                runs.push(run.clone());
+            }
+            for value in fields.values() {
+                plan_runs(value, runs);
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| plan_runs(item, runs)),
+        _ => {}
     }
 }
 

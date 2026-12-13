@@ -12189,6 +12189,7 @@ mod wire_enum_tests {
                 WaitOutcome::NodeDone,
                 WaitOutcome::NodeDropped,
                 WaitOutcome::MemoryFree,
+                WaitOutcome::RunSucceeded,
                 WaitOutcome::Expired,
             ];
             for variant in &outcomes {
@@ -12202,6 +12203,7 @@ mod wire_enum_tests {
                     | WaitOutcome::NodeDone
                     | WaitOutcome::NodeDropped
                     | WaitOutcome::MemoryFree
+                    | WaitOutcome::RunSucceeded
                     | WaitOutcome::Expired => {}
                 }
             }
@@ -12217,6 +12219,20 @@ mod wire_enum_tests {
             }
             assert_wire(&contract, "wait_memory_unread", &values);
             checked.insert("wait_memory_unread");
+            use crate::waits::RunResult;
+            let ends = [
+                RunResult::Exited { code: Some(0) },
+                RunResult::TimedOut,
+                RunResult::NotRun,
+            ];
+            for variant in &ends {
+                match variant {
+                    RunResult::Exited { .. } | RunResult::TimedOut | RunResult::NotRun => {}
+                }
+            }
+            let keys: Vec<&str> = ends.iter().map(|end| end.key()).collect();
+            assert_wire(&contract, "wait_run_ended", &keys);
+            checked.insert("wait_run_ended");
             use crate::missions::AttentionTo;
             let whom = [AttentionTo::Conductor, AttentionTo::Operator];
             for variant in whom {

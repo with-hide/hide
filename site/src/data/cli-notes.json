@@ -335,7 +335,7 @@
     "example": "hide task show"
   },
   "wait help": {
-    "line": "Prints the guide for waiting on a pull request, its CI, a branch, a mission, a mission's node or free memory: the targets, the deadline and the notice that ends a wait.",
+    "line": "Prints the guide for waiting on a pull request, its CI, a branch, a mission, a mission's node, free memory or a command's exit code: the targets, the deadline and the notice that ends a wait.",
     "example": "hide wait help"
   },
   "wait pr": {
@@ -353,6 +353,10 @@
   "wait memory": {
     "line": "Waits until your machine's memory pressure is normal, and with a size until that much memory is also available, before a heavy build or test run; several waiters on one machine go one a minute, oldest first.",
     "example": "hide wait memory 4GB --for 2h"
+  },
+  "wait run": {
+    "line": "Runs a command in your checkout every minute, or as often as --every says, until a run exits with code 0; a run past --timeout is ended with what it started.",
+    "example": "hide wait run \"test -f build/done\" --every 30s"
   },
   "wait list": {
     "line": "Shows your open waits with their targets and deadlines.",
