@@ -1365,7 +1365,7 @@ def main():
             if not found:
                 raise ValueError(f"expected CURRENT/TOTAL, got {args.shard!r}")
             group, groups, times = shard_share(int(found[1]), int(found[2]), args.parts, count_value(args.repeat))
-            print(f"{group}/{groups} {times}")
+            write_lines([f"{group}/{groups} {times}"])
         elif args.command == "total":
             write_outputs({"completed": total_completed(args.counts, args.shards)})
         elif args.command == "rust-archive":
@@ -1457,8 +1457,7 @@ def main():
         elif args.command == "count-nextest":
             print(nextest_listed(sys.stdin.read()))
         elif args.command == "spec-patterns":
-            for path in args.specs:
-                print(spec_pattern(path))
+            write_lines(spec_pattern(path) for path in args.specs)
         else:
             raise ValueError(f"unknown command {args.command}")
     except (ValueError, KeyError, TypeError, OSError, ET.ParseError, subprocess.CalledProcessError) as error:
