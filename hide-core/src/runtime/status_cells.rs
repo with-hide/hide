@@ -203,32 +203,28 @@ pub(crate) fn repo_subject(mission: &str, node: &str) -> String {
 /// the one kind given while no ledger has read (`StatusCells::unread_seen`).
 const UNREAD_SUBJECT: &str = "repo:";
 
-/// The cells telling `mission`'s Conductor that a node holding a pull
-/// request has no repository recorded: while the ledger does not read or
-/// the worker's folder is in no Git repository, until the node has its
-/// repository (PRD mission-multi-repo D-19, review S8). Each its own
-/// subject, never standing in for another cell of the node, and nothing of
-/// it written to the record.
-fn repo_cells(mission: &crate::missions::Mission) -> impl Iterator<Item = Cell> + '_ {
-    mission
-        .nodes()
-        .filter(|node| mission.repo_undecided(*node))
-        .map(|node| {
-            let prs: Vec<String> = node.state.prs.iter().map(|pr| format!("#{pr}")).collect();
-            Cell {
-                subject: repo_subject(&mission.id, &node.key),
-                line: cut(&format!(
-                    "Node {} of mission {} holds {} but Hide has not recorded the repository it is in: Hide records it once the agent ledger reads the worker's folder, or name it now with the node's \"repos\" in `hide mission plan`",
-                    node.key,
-                    mission.id,
-                    prs.join(" ")
-                )),
-                news: false,
-                revision: 1,
-                episode: 1,
-                mid_turn: false,
-            }
+/// A pending repository has its own subject, independent of the node's
+/// other news. Put the reason before the list of pull requests, which
+/// can be cut to fit the cell.
+fn repo_cells<'a>(
+    runtime: &'a Runtime,
+    mission: &'a crate::missions::Mission,
+) -> impl Iterator<Item = Cell> + 'a {
+    mission.nodes().filter_map(|node| {
+        let (revision, notice) = runtime.worker_repository_notice(mission, node)?;
+        let mut line = format!("Node {} of mission {}: {notice}", node.key, mission.id);
+        for pr in &node.state.prs {
+            line.push_str(&format!(" #{pr}"));
+        }
+        Some(Cell {
+            subject: repo_subject(&mission.id, &node.key),
+            line: cut(&line),
+            news: false,
+            revision,
+            episode: 1,
+            mid_turn: false,
         })
+    })
 }
 
 /// The subject of a cell about the child in pane `pane`.
@@ -422,7 +418,7 @@ impl Runtime {
                     cell: self.wake_cell(mission, wake),
                 });
             }
-            for cell in repo_cells(mission) {
+            for cell in repo_cells(self, mission) {
                 out.push(Addressed {
                     recipient: conductor_recipient(mission, ledger),
                     actor: mission
@@ -657,7 +653,7 @@ impl Runtime {
                 }
                 // A thread Conductor is told of an undecided repository as
                 // a pane's is (review S8).
-                for cell in repo_cells(mission) {
+                for cell in repo_cells(self, mission) {
                     put(number, &recipient, Some(&mission.id), cell);
                 }
             }

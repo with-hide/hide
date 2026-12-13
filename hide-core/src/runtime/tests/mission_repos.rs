@@ -272,6 +272,102 @@ fn upgraded(
     (ledger, read)
 }
 
+#[test]
+fn a_late_worker_repository_refusal_reaches_the_conductor_even_before_a_pull_request() {
+    for has_pull in [true, false] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        let (ledger, _) = upgraded(&mut runtime, &[("deploy", "agent-2", "/work/Web App", 17)]);
+        let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+        mission.conductor.agent_id = Some("agent-1".into());
+        if !has_pull {
+            mission.nodes[0].prs.clear();
+        }
+        // The home and fifteen repositories already named by working nodes.
+        for i in 1..16 {
+            let key = format!("lib-{i}");
+            let root = format!("/work/{key}");
+            mission
+                .blueprint
+                .repos
+                .push(crate::mission_repos::RepoPlan {
+                    key: key.clone(),
+                    path: root.clone(),
+                    root,
+                    destination: None,
+                    check: None,
+                });
+            let mut plan = mission.blueprint.nodes[0].clone();
+            plan.key = key.clone();
+            plan.repos = vec![key.clone()];
+            mission.blueprint.nodes.push(plan);
+            let mut state = mission.nodes[0].clone();
+            state.key = key;
+            state.agent_id = None;
+            state.prs = vec![i];
+            state.criteria[0].evidence = Some(format!("deployed {i}"));
+            mission.nodes.push(state);
+        }
+        runtime.forget_status_seen();
+        runtime.delivery_ledger = Err("ledger_unavailable".into());
+        let notice = |runtime: &mut crate::runtime::Runtime| {
+            runtime
+                .take_conductor_cells("mission-1")
+                .into_iter()
+                .find(|cell| cell.subject == "repo:mission-1:deploy")
+                .map(|cell| cell.line)
+        };
+        let first = notice(&mut runtime);
+        assert_eq!(first.is_some(), has_pull);
+        runtime.delivery_ledger = Ok(Arc::new(ledger));
+        runtime.drive_mission_health(crate::runtime::unix_milliseconds());
+        let (shown, _) =
+            command(&mut runtime, "sender", json!({"op":"show","node":"deploy"})).unwrap();
+        let given = notice(&mut runtime);
+        for line in [shown["unread_reason"].as_str(), given.as_deref()] {
+            let line = line.expect("the late refusal must reach both show and the Conductor");
+            assert!(
+                line.contains("limit") && line.contains("16") && !line.contains("ledger"),
+                "{line}"
+            );
+        }
+        assert!(notice(&mut runtime).is_none());
+        let mission = runtime.missions.book.get("mission-1").unwrap();
+        assert!(mission.node("deploy").unwrap().plan.repos.is_empty());
+        let kept = mission.node("lib-1").unwrap();
+        assert_eq!(kept.plan.repos, ["lib-1"]);
+        assert_eq!(kept.prs, [1]);
+        assert_eq!(kept.criteria[0].evidence.as_deref(), Some("deployed 1"));
+    }
+}
+
+#[test]
+fn a_late_worker_repository_missing_from_the_catalog_is_explained_after_the_ledger_reads() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let (ledger, _) = upgraded(&mut runtime, &[("deploy", "agent-2", "/work/Web App", 17)]);
+    runtime.worktree_catalog.projects.clear();
+    runtime.delivery_ledger = Ok(Arc::new(ledger));
+    runtime.drive_mission_health(crate::runtime::unix_milliseconds());
+    let (shown, _) = command(&mut runtime, "sender", json!({"op":"show","node":"deploy"})).unwrap();
+    let given = runtime.take_conductor_cells("mission-1");
+    let notice = given
+        .iter()
+        .find(|cell| cell.subject == "repo:mission-1:deploy")
+        .unwrap();
+    for line in [
+        shown["unread_reason"].as_str().unwrap(),
+        notice.line.as_str(),
+    ] {
+        assert!(
+            line.contains("Git repository")
+                && line.contains("\"repos\"")
+                && !line.contains("ledger"),
+            "{line}"
+        );
+    }
+}
+
 /// Verification row 1, the upgrade fixture (PRD mission-multi-repo B-26,
 /// B-36, D-19): a plain folder's general node a build before kept with its
 /// worker's pull request and no repository is given its worker's
