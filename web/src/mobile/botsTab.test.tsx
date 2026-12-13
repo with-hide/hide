@@ -1640,6 +1640,31 @@ it("opens the thread an address names on a reload, and the room for an address w
   }
 });
 
+it("shows No Conductor without a link even if the computer still names the deleted thread", async () => {
+  const { q, serve, store, unmount } = await connect();
+  try {
+    const conductor = { ...MADE_MISSION.conductor, present: false, thread: { bot: "deploy", thread: 12 } };
+    await serve({ ...BOTS, rows: [], asks: [] });
+    await serve({ type: "missions", items: [{ ...MADE_MISSION, conductor }], failed: false });
+    await act(async () => store.openMission("m7"));
+    expect(q("[data-phone-mission-conductor]")?.textContent).toBe("No Conductor");
+    expect(q("[data-phone-mission-chat]")).toBeNull();
+  } finally { await unmount(); }
+});
+
+it("shows only the missing thread message when a thread address no longer resolves", async () => {
+  const { q, serve, store, answer, click, unmount } = await connect();
+  try {
+    await serve({ ...BOTS, rows: [], asks: [] });
+    await act(async () => store.openThread("deploy", 12));
+    await answer({ ok: false, code: "thread_not_found" });
+    expect(q("[data-phone-bot-thread]")?.textContent).toBe("This thread is no longer kept");
+    expect(q("[data-phone-bot-box]")).toBeNull();
+    await click('[data-phone-back="thread"]');
+    expect(q("[data-phone-bot-thread]")).toBeNull();
+  } finally { await unmount(); }
+});
+
 it.each(["thread", "opens", "bot_conductor"] as const)("opens the mission from My turn, then its conducting thread via %s", async (field) => {
   const { q, serve, click, store, unmount } = await connect();
   try {
