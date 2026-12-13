@@ -320,6 +320,7 @@ Every worker's brief, code or general, says in its first line what the node is, 
 - the branch and worktree the spawn made, and that commits go on that branch only;
 - the destination, and that its pull request is opened with `gh pr create --base <destination>` on GitHub or `glab mr create --target-branch <destination>` on gitlab.com (a stacked one with the lower pull request's branch as its base), never a push to the destination itself; `hide mission show <node>` prints it as `destination <branch>`;
 - the checks the diff touches, by the repository's own commands, run before every push, since a push that fails a check the worker could run is a whole CI round lost;
+- for a screen the operator is refining at an end gate, send captures from the isolated candidate after each change and wait for explicit approval before the full checks, docs, push and review signal (the `check` pass or the last worker pass on a node without that command);
 - the push rhythm: each push starts the CI again and cancels the run before it, so the worker fixes every finding of a review round, runs those checks, and pushes once for the round, never once per finding;
 - that recording its `check` line (on a node without a check command, every line of its own passed) is what starts its node's review and verification, so it runs the local checks its change touches first and records `check` right after it pushes the commit, never after the CI, which its checkers run beside (section 9); on a node with a reviewer or a verifier, Hide adds a line saying so at the end of the worker's brief, with the self-check the worker does before its first `check` (section 9), and refuses a brief with no room left for it under 16 KiB (`mission_brief_too_long`, naming the bytes over);
 - that a commit that only merges the destination into its branch gets no `check`: the worker pushes it and its CI proves it, and records `check` on such a commit only when resolving a conflict changed its own code (section 9);
@@ -430,7 +431,8 @@ Every worker's brief, code or general, says in its first line what the node is, 
 - A gate on a screen is a look the operator refines in rounds, so keep each round short: while it has not passed, have the node's worker send you its screens (captures of an isolated candidate build) right after each fix, before the tests, the docs and the push, and show them at once with `hide mission gate <node> --show <path or View id>` (once per capture): it opens each path as a View, and the gate asks on the map then, with them linked, so the operator answers on the card or in your conversation; their words go back to the worker as a letter.
   Once they say it is right, relay their OK (below), and only then have the worker finish the tests, the docs and the push and start the node's checkers, so a round of feedback takes minutes, not a full review and CI.
   When a fix after their OK changes what they saw, show the new screens with your next report.
-  When they have the screens and give no answer, do not hold the node for it: start its checkers; the gate keeps asking on the map.
+  Silence leaves the screen gate open. Keep independent work moving, leave the question on the map and start no checkers for that node.
+  If Hide flags a stopped worker, confirm it delivered the captures and is waiting for this answer. Resume it by letter when the operator replies.
 - A gate asks by itself: once you show it, or once its node's own lines are met (its CI, review and verification may still run), Hide puts its question on the map as your decision (`Check <what to look at> and tell me`, with `Go on` and `Something to fix`, worded in Hide's interface language, naming the node), with the Views you and the node's worker opened.
   While a question of yours holds the decision, the gate waits for it; your next `decide --line` replaces the gate's question and the gate asks again once the decision is free, and `decide --clear` cannot take it off (`mission_gate_operator_only`).
   `Go on` passes it and the node may finish once its other lines are met; `Something to fix` or the operator's own words keep it open and go to the node's worker as a defect line, the node works again, and the gate asks anew when you show the fixed screens or once that line is met. Either way Hide tells you in a letter, and nothing passes the gate on its own.
@@ -626,6 +628,9 @@ Hide refuses a second session while the mission's Conductor is still present (`m
 
 A worker or checker of a mission records its own lines from its own pane; the Conductor briefs it with them.
 
+- When the operator is refining a screen at an end gate, run only what you need to show the change safely on an isolated candidate and send the Conductor the captures right away.
+  Wait for the Conductor to relay explicit approval before the full checks, docs, push and review signal.
+  Until then, do not pass `check` or, without a check command, the last line of your own. After approval, run every required check on the settled change.
 - A worker records its node's own lines and its `check` line: `hide mission record <node> <line> --pass|--fail --evidence <what the result rests on>`.
   Every record carries what its result rests on, at most 16 KiB (`mission_evidence_missing` without it, `mission_evidence_too_long` past it).
   Add `--summary` on a failed or rejected result: one line of at most 160 characters, in the operator's language, saying what the result means for them ("clearing the search drops the chosen row"), while the details stay in `--evidence`.
