@@ -6,6 +6,9 @@
 // thread desk's tabs); this module only places them, once, so the column and the head's toggle count the same lines.
 
 import { byTreeRank } from "./agentRow";
+import { samePull } from "./codeHost";
+import { repoLabel } from "./missionRepos";
+import { namesRepositories, nodeRepo } from "./missions";
 import { shelfViews } from "./components/desk/output-shelf";
 import type { DeskOutput } from "./desk";
 import { outputKey, shownKey } from "./deskThreads";
@@ -171,6 +174,20 @@ function tabNames(desk: ListDesk, tab: ViewDisplaySnapshot): { view: string; fil
   const view = outputKey({ device_id: desk.device_id, checkout: desk.path, id: tab.id });
   if (tab.kind !== "file") return { view, file: null };
   return { view, file: shownKey({ id: tab.id, device_id: tab.origin?.device_id ?? null, checkout: tab.origin?.path ?? null, path: tab.path, url: null }) };
+}
+
+/** A session also holds pulls outside its missions. Match a held pull by its host reference, or by its full address on older records. */
+export function listPullRepo(missions: readonly ListMission[], pull: SessionPull): string | null {
+  for (const { mission } of missions) {
+    if (!namesRepositories(mission.nodes)) continue;
+    for (const node of mission.nodes) {
+      const held = node.prs.find((pr) => pr.reference && pull.reference
+        ? samePull(pr.reference, pull.reference)
+        : !!pull.url && (pr.url ?? pr.reference?.url) === pull.url);
+      if (held) return repoLabel(mission.repos, held.repo ?? nodeRepo(node));
+    }
+  }
+  return null;
 }
 
 /** The key a line of the list is picked by (`shownLine`): a mission's, a pull request's, a desk tab's or a View's. */

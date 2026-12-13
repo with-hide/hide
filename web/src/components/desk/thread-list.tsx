@@ -14,7 +14,7 @@ import { cn } from "../../lib/utils";
 import { missionCounts, missionNumber } from "../../missions";
 import { pullLabel } from "../../codeHost";
 import type { RowMark, SessionPull, ViewDisplaySnapshot } from "../../snapshot";
-import { FIRST_LINES, pickKey, type ListMission, type ListSession, type ThreadListModel } from "../../threadList";
+import { FIRST_LINES, listPullRepo, pickKey, type ListMission, type ListSession, type ThreadListModel } from "../../threadList";
 import { displayName } from "../../viewLayout";
 import { ViewKindMark } from "../../viewMark";
 import { FileMark } from "../file-mark";
@@ -165,12 +165,16 @@ export function ThreadList({ model, views, picked, actions, label }: { model: Th
       {model.pulls.length > 0 ? (
         // A pull request never carries a dot, so its line starts at the column's edge (operator, 2026-12-11, mockup B).
         <Group group="pulls" label={t("desk.opened.pulls")} items={model.pulls} flush>
-          {(pull) => (
-            <RowButton key={pull.url} className={cn(LINE, "pl-xs", picked.line === pickKey.pull(pull) && PICKED)} aria-current={picked.line === pickKey.pull(pull) ? "true" : undefined} onClick={() => actions.onPull(pull)} data-thread-list-pull={pull.number}>
-              <PrMark state={pull.state} label={pullLabel(pull)} stale={pull.stale} />
-              <span className="min-w-0 flex-1 truncate text-foreground">{pull.title}</span>
-            </RowButton>
-          )}
+          {(pull) => {
+            const repo = listPullRepo(model.missions, pull);
+            return (
+              <RowButton key={pull.url} className={cn(LINE, "pl-xs", picked.line === pickKey.pull(pull) && PICKED)} aria-current={picked.line === pickKey.pull(pull) ? "true" : undefined} onClick={() => actions.onPull(pull)} data-thread-list-pull={pull.number}>
+                {repo && <span className="min-w-0 truncate text-muted-foreground" title={repo}>{repo}</span>}
+                <PrMark state={pull.state} label={pullLabel(pull)} stale={pull.stale} />
+                <span className="min-w-0 flex-1 truncate text-foreground">{pull.title}</span>
+              </RowButton>
+            );
+          }}
         </Group>
       ) : null}
       {model.browser.length > 0 ? (
