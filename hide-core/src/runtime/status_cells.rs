@@ -524,20 +524,12 @@ impl Runtime {
         let ledger = self.delivery_ledger.clone().ok();
         let recipient = match ledger.as_deref() {
             Some(ledger) => recipient_key(Some(ledger), &actor),
-            // While no ledger reads, a Conductor in this pane is known by the
-            // registration its mission records, which its cells are kept
-            // under (`conductor_recipient`, review S8).
-            None => self
-                .missions
-                .book
-                .missions
-                .iter()
-                .find(|mission| {
-                    mission.conductor.actor.pane_id == actor.pane_id
-                        && mission.conductor.actor.device_id == actor.device_id
-                })
-                .and_then(|mission| mission.conductor.agent_id.clone())
-                .unwrap_or_else(|| recipient_key(None, &actor)),
+            // Before the first read, match the open mission's recorded
+            // Conductor, including its session. A pane can be reused.
+            None if self.status_cells.seen.is_none() => {
+                conductor_recipient(self.missions.book.conducted_open(&actor)?, None)
+            }
+            None => return None,
         };
         // A tool event builds cells only for a caller a mission cell waits
         // for.

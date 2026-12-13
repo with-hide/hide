@@ -1362,23 +1362,29 @@ fn a_device_folder_is_judged_by_its_repositorys_id_once_its_device_read_it() {
 /// is kept.
 #[test]
 fn a_conductor_is_told_of_an_undecided_repository_while_the_ledger_never_read() {
+    unread_notice(false);
+}
+
+#[test]
+fn inbox_gives_the_registered_conductor_its_repository_notice_when_the_ledger_never_read() {
+    unread_notice(true);
+}
+
+fn unread_notice(inbox: bool) {
+    use crate::delivery::Command;
+    use crate::runtime::delivery::tests::authority;
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     let (mut ledger, read) = upgraded(&mut runtime, &[("deploy", "agent-2", "/work/Web App", 17)]);
-    let observed: crate::sidebar::SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
-        {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"idle","state_change_seq":1,"lineage_session":"sender-session"},
-    ]}))
-    .unwrap();
-    runtime.observe_delivery_laid(crate::node::TEST_NODE, &observed, None, None);
-    // The Conductor is registered, as its mission records it.
     let registration = "agent-conductor";
-    runtime
+    let conductor = &mut runtime
         .missions
         .book
         .get_mut("mission-1")
         .unwrap()
-        .conductor
-        .agent_id = Some(registration.into());
+        .conductor;
+    conductor.agent_id = Some(registration.into());
+    conductor.actor.session = crate::engine::tokens::session_digest("current");
     ledger
         .status_seen
         .entry(registration.into())
@@ -1387,22 +1393,58 @@ fn a_conductor_is_told_of_an_undecided_repository_while_the_ledger_never_read() 
     runtime.forget_status_seen();
     runtime.delivery_ledger = Err("ledger_unavailable".into());
     runtime.note_mission_pulls(crate::node::TEST_NODE, &read);
-    let take = |runtime: &mut crate::runtime::Runtime| {
-        runtime
-            .take_status(crate::node::TEST_NODE, "sender", Some(4_096), false)
-            .unwrap()
+    drop(runtime);
+    let take = |session: &str, inbox: bool| {
+        let mut runtime = fixture.runtime.lock().unwrap();
+        let observed = serde_json::from_value(json!({"agents":[
+            {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"idle","state_change_seq":1,
+            "lineage_session":crate::engine::tokens::session_digest(session)},
+        ]})).unwrap();
+        runtime.observe_delivery_laid(crate::node::TEST_NODE, &observed, None, None);
+        let command = if inbox {
+            Command::Inbox { bundle: true }
+        } else {
+            Command::Pull {
+                point: hide_node_link::panes::PullPoint::Prompt,
+                session: Some(session.into()),
+                prompt_digest: None,
+                bundle: true,
+            }
+        };
+        let prepared = runtime.prepare_delivery(
+            crate::node::TEST_NODE,
+            "sender",
+            &authority(&fixture.conductor).context,
+            None,
+            command,
+        )?;
+        drop(runtime);
+        prepared.run(std::time::Duration::from_secs(10))
     };
-    let given = take(&mut runtime);
-    assert!(
-        given.len() == 1
-            && given[0].subject == "repo:mission-1:deploy"
-            && given[0].line.contains("\"repos\""),
-        "{given:?}"
-    );
-    assert!(take(&mut runtime).is_empty(), "given once");
-    // The ledger reading binds the worker's repository and the notice goes;
-    // what the record said the Conductor saw is kept beside what it was
-    // given meanwhile.
+    // Reusing the pane must neither expose nor consume the notice.
+    assert_eq!(take("other", inbox).unwrap_err(), "ledger_unavailable");
+    let given = take("current", inbox).unwrap();
+    if inbox {
+        assert_eq!(given["status"][0]["subject"], "repo:mission-1:deploy");
+        assert!(
+            given["status"][0]["line"]
+                .as_str()
+                .unwrap()
+                .contains("\"repos\"")
+        );
+        assert_eq!(given["letters_error"], "ledger_unavailable");
+        assert!(given.get("ack_command").is_none());
+    } else {
+        let context = given["context"].as_str().unwrap();
+        assert!(
+            context.contains("deploy") && context.contains("\"repos\""),
+            "{context}"
+        );
+        assert_eq!(given["ids"], json!([]));
+    }
+    // No second handover, and no empty success pretending the mail was read.
+    assert_eq!(take("current", !inbox).unwrap_err(), "ledger_unavailable");
+    let mut runtime = fixture.runtime.lock().unwrap();
     runtime.delivery_ledger = Ok(Arc::new(ledger));
     runtime.drive_mission_health(crate::runtime::unix_milliseconds());
     assert!(repo_cells(&runtime).is_empty(), "bound: the cell goes");
