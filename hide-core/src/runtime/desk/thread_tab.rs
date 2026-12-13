@@ -206,10 +206,10 @@ impl Runtime {
 
     /// Puts `tab` in bot `bot`'s group of its checkout, made when missing,
     /// and makes it thread `thread`'s tab there unless the thread has one,
-    /// without changing the screen in front (PRD desk-2-ui B20): the group in
-    /// front stays, unless the tab is the one it shows, which the front then
-    /// follows into the group rather than leaving the screen to another tab
-    /// or to none.
+    /// without changing the group in front (PRD desk-2-ui B20): the
+    /// operator's own tabs stay in front even when the tab was the one they
+    /// showed, which then shows another of theirs or none (operator decision
+    /// 2026-12-13, replacing with-hide/hide-private#466's follow).
     fn desk_tab_to_thread(&mut self, path: &str, tab: &str, bot: &str, thread: u64) -> bool {
         let Some(name) = self.desk.bots.list.get(bot).map(|bot| bot.name.clone()) else {
             return false;
@@ -238,16 +238,24 @@ impl Runtime {
         let moved = view
             .move_agent_to_group(tab, Some(&group), super::super::unix_milliseconds())
             .is_ok();
-        // A move selects its target group; only the tab on screen keeps that.
-        if !(moved && shown) {
-            view.agent_groups.selected = selected;
-        }
+        // A move selects its target group; the group in front stays.
+        view.agent_groups.selected = selected;
         if moved && view.thread_tab(bot, thread).is_none() {
             // The tab is in the group now, so this cannot be refused.
             let _ = view.set_thread_tab(bot, thread, tab);
         }
+        // The tab on screen left the operator's tabs: the screen shows the
+        // tab their area shows now, or none, so the keyboard's pane leaves it
+        // too and nothing follows it into the bot's group.
+        let live = (moved && shown)
+            .then(|| view.selected_agent_layout().active().map(str::to_owned))
+            .flatten()
+            .filter(|id| !view.agent_groups.drafts.contains(id));
         self.prune_agent_group_canvases(&key);
         self.persist_workspace_views();
+        if moved && shown && self.front_workspace_key().as_ref() == Some(&key) {
+            self.show_agent_workspace_tab(&key, live);
+        }
         moved
     }
 

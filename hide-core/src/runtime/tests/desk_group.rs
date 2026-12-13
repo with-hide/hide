@@ -337,11 +337,13 @@ fn a_thread_s_first_session_makes_its_tab_in_its_bot_s_group_and_the_screen_stay
     );
 }
 
-/// The tab in front is the thread's first session: it stays on screen, so
-/// the group in front is the bot's group it went into, never the one it left
-/// empty (with-hide/hide-private#466).
+/// The tab in front is the thread's first session: it goes into its bot's
+/// group and the operator's own tabs stay in front, showing another of
+/// theirs (operator decision 2026-12-13, replacing with-hide/hide-private#466,
+/// where the front followed it into the bot's group), even once the engine
+/// next answers with that tab still focused.
 #[test]
-fn a_thread_s_first_session_in_the_tab_in_front_stays_on_screen_in_its_bot_s_group() {
+fn a_thread_s_first_session_in_the_tab_in_front_leaves_the_operator_s_tabs_in_front() {
     let mut runtime = setup_in(&[TABS[0]]);
     // The group in front and the tab it shows.
     let shown = |runtime: &Runtime| {
@@ -366,16 +368,15 @@ fn a_thread_s_first_session_in_the_tab_in_front_stays_on_screen_in_its_bot_s_gro
 
     let group = bot_group(&runtime, "hide").expect("the bot's group was made");
     assert_eq!(group.tabs, [TABS[0]]);
-    assert_eq!(
-        shown(&runtime),
-        (group.id.clone(), Some(TABS[0].to_owned()))
-    );
+    let (front, tab) = shown(&runtime);
+    assert_eq!(front, None, "the operator's own tabs stay in front");
+    assert_ne!(tab.as_deref(), Some(TABS[0]), "the bot's tab left them");
 }
 
 /// Operator decision 2026-12-13: a checkout the operator chooses comes
 /// forward on their own collection, the one they focused a tab of last, even
-/// while a bot's group took the front with its tab; only a press on one of a
-/// bot group's tabs or sessions brings that group forward.
+/// after a press on a bot's tab brought its group forward; only such a press
+/// brings a bot's group forward.
 #[test]
 fn a_checkout_the_operator_chooses_comes_forward_on_their_own_collection_never_a_bot_s() {
     let mut runtime = setup_in(&[TABS[0]]);
@@ -388,11 +389,22 @@ fn a_checkout_the_operator_chooses_comes_forward_on_their_own_collection_never_a
         .id;
     assert_eq!(
         selected(&runtime),
-        bot,
-        "the bot's tab in front took its group to the front"
+        None,
+        "placing it moved nothing in front"
     );
     let checkout =
         crate::workspace::checkout_id_for_path("workspace:order", std::path::Path::new(PATH));
+    // The operator presses the bot's thread tab: its group comes forward.
+    let event = serde_json::to_vec(&json!({"schema_version": 2, "kind": "focus_tab",
+        "payload": {"workspace_id": "workspace:order", "checkout_id": checkout, "tab_id": TABS[0]}}))
+    .unwrap();
+    assert!(runtime.dispatch_json(&event));
+    runtime.sync_workspace_view();
+    assert_eq!(
+        selected(&runtime),
+        bot,
+        "a press on the bot's tab brings its group forward"
+    );
     let choose = |runtime: &mut Runtime| {
         let event = serde_json::to_vec(&json!({"schema_version": 2, "kind": "focus_checkout",
             "payload": {"workspace_id": "workspace:order", "checkout_id": checkout}}))
