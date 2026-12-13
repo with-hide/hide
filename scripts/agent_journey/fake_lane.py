@@ -14,7 +14,7 @@ from pathlib import Path
 from agent_live_check.protection import private_directory, write_private
 
 from . import ci, update_policy
-from .local import PI_STARTED, PROFILE_ROOT
+from .local import OMP_SET_UP, PI_STARTED, PROFILE_ROOT
 from .fake_model import MODEL
 
 # Not a secret: the fake model takes any key, and a CLI needs one to start.
@@ -141,7 +141,7 @@ def omp_files(folder, url):
                                           f"    apiKey: JOURNEY_FAKE_KEY\n    api: openai-completions\n"
                                           f"    models:\n      - id: {MODEL}\n        name: Journey\n"
                                           f"        reasoning: false\n").encode())
-    write_private(folder / "config.yml", (ci.OMP_SET_UP + f"modelRoles:\n  default: {PROVIDER}/{MODEL}\n").encode())
+    write_private(folder / "config.yml", (OMP_SET_UP + f"modelRoles:\n  default: {PROVIDER}/{MODEL}\n").encode())
 
 
 def agy(home, url, root, local, key=KEY):
