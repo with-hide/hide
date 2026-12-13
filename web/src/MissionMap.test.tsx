@@ -453,6 +453,11 @@ it("turns the choices off with a reason when no Conductor or no device can read 
     expect(unsupported.q("[data-mission-conductor-terminal]")).not.toBeNull();
     expect(unsupported.q("[data-mission-banner-reason]")?.getAttribute("data-mission-banner-reason")).toBe("unsupported");
   } finally { await unsupported.unmount(); }
+  const full = await mount({ items: [asked({ answer_failed: "answers_pending" })] });
+  try {
+    expect(full.q("[data-mission-banner-reason]")?.textContent).toBe("The thread has too many pending answers. Try again after its next turn.");
+    expect(full.q("[data-mission-option]")?.hasAttribute("disabled")).toBe(true);
+  } finally { await full.unmount(); }
   const failed = await mount({ items: [asked({ answer_failed: "send_failed" })] });
   try {
     // A failed send goes back to before it was sent, with what to do.

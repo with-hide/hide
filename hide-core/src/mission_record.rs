@@ -268,6 +268,8 @@ pub(crate) struct StoredMission {
     #[serde(default)]
     answer: Option<Answer>,
     #[serde(default)]
+    turn_answers: Vec<crate::missions::TurnAnswer>,
+    #[serde(default)]
     answer_failed: Option<AnswerFailure>,
     #[serde(default)]
     delay: Option<String>,
@@ -452,6 +454,8 @@ struct MissionOut<'a> {
     conductor_views: &'a [ViewLink],
     #[serde(skip_serializing_if = "Option::is_none")]
     answer: Option<&'a Answer>,
+    #[serde(skip_serializing_if = "slice_empty")]
+    turn_answers: &'a [crate::missions::TurnAnswer],
     #[serde(skip_serializing_if = "Option::is_none")]
     answer_failed: Option<&'a AnswerFailure>,
     delay: Option<&'a String>,
@@ -646,6 +650,7 @@ impl<'a> MissionOut<'a> {
             question_seq,
             conductor_views,
             answer,
+            turn_answers,
             answer_failed,
             delay,
             delay_until_unix_ms,
@@ -711,6 +716,7 @@ impl<'a> MissionOut<'a> {
             question_seq: *question_seq,
             conductor_views,
             answer: answer.as_ref(),
+            turn_answers,
             answer_failed: answer_failed.as_ref(),
             delay: delay.as_ref(),
             delay_until_unix_ms: delay_until_unix_ms.as_ref(),
@@ -830,6 +836,7 @@ impl From<StoredMission> for Mission {
             question_seq: stored.question_seq,
             conductor_views: stored.conductor_views,
             answer: stored.answer,
+            turn_answers: stored.turn_answers,
             answer_failed: stored.answer_failed,
             delay: stored.delay,
             delay_until_unix_ms: stored.delay_until_unix_ms,

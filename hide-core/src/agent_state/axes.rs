@@ -89,16 +89,8 @@ pub enum Ownership {
         /// (`TaskHome::reads_on_look`, PRD automations B15).
         look_reads: bool,
     },
-    /// A row a Hide Bot thread owns (`SidebarAgentSnapshot::bot_owner`):
-    /// work it keeps (PRD Hide Bot 2 D-26, D-33), a root
-    /// the thread holds as `BotHold::Kept`. The thread is the session's
-    /// parent seat and answers it first, so nothing on the row calls the
-    /// operator, a person's turn included: the thread's own Needs You line
-    /// does when the thread cannot or did not answer (B17, B19, B45). It is
-    /// Seen, never Working or Done. A mission's root a thread started
-    /// (`BotHold::Mission`, `BotHold::Conductor`) is drawn the same way:
-    /// what it asks calls as its thread's line at once, which the thread
-    /// never answers (mission-147).
+    /// A session delegated below a Hide Bot thread. Its parent answers
+    /// first, and calls the operator on the thread when necessary.
     Bot,
 }
 
@@ -814,13 +806,6 @@ pub fn kept_elsewhere(agent: &SidebarAgentSnapshot) -> bool {
 /// the raised Needs You and the phone, which read the same group. This is
 /// the one decision, so no list filters on its own; `unlisted` publishes it.
 pub fn listed_for_operator(agent: &SidebarAgentSnapshot) -> bool {
-    if agent
-        .bot_owner
-        .as_ref()
-        .is_some_and(crate::model::BotOwner::stood_for)
-    {
-        return false;
-    }
     match ownership_of(agent) {
         Ownership::HideAi {
             look_reads: true, ..
@@ -1335,25 +1320,6 @@ pub fn prune_completions(
     let before = completions.len();
     completions.retain(|pane_id, _| !scope.owns(pane_id) || live_pane_ids.contains(pane_id));
     completions.len() != before
-}
-
-/// The panes of `agents` read through a Hide Bot thread the operator looks
-/// at (`threads`, a window's or a phone's): a row whose press opens that
-/// thread instead of its own session (`SidebarAgentSnapshot::opens`) is
-/// looked at with it, since the thread's row stands for it (mission-150).
-pub fn looked_through_threads<'a>(
-    agents: &'a [SidebarAgentSnapshot],
-    threads: &'a BTreeSet<u64>,
-) -> impl Iterator<Item = &'a str> + 'a {
-    agents
-        .iter()
-        .filter(|agent| {
-            agent
-                .opens
-                .as_ref()
-                .is_some_and(|thread| threads.contains(&thread.thread))
-        })
-        .map(|agent| agent.pane_id.as_str())
 }
 
 /// Raises the read record of every pane the operator is looking at and sets

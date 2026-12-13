@@ -584,13 +584,13 @@ class Scenario:
             {"key": "login", "title": "Login", "kind": "change", "delivery": "pr", "repos": ["fe-a"],
              "depends_on": ["api:c1"], "criteria": ["it logs in"]}]}
         planned = self.run("core-c", f"hide mission plan --inline '{json.dumps(plan)}'")
-        # A release before repositories refuses the plan as one it cannot
-        # read (a node's `repos`, or a code node in a plain folder); any other
-        # failure is the scenario's, and stops it.
+        # A release whose mission guide does not teach a node's `repos` has
+        # no repositories, and refuses the plan; a release that does and
+        # still refuses it is a failed scenario, which stops the run.
         if (planned.get("json") or {}).get("ok") is not True:
-            code = refused_code(planned.get("json"))
-            if code in ("mission_plan_invalid", "mission_needs_git", "invalid_json"):
-                raise NotInRelease(f"refused {code}")
+            guide = self.run("core-c", "hide mission help")
+            if '"repos"' not in (guide.get("out") or ""):
+                raise NotInRelease(f"no repositories: refused {refused_code(planned.get('json'))}")
             raise Stop(f"the plan failed: rc={planned['rc']} {(planned['err'] or planned['out'])[-300:]}")
         self.checked("core-c", "hide mission start")
         self.checked("core-c", "hide mission node api --status working --pr be-a#12 --branch feat/api")

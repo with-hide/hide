@@ -86,7 +86,7 @@ const claude = (state: DeskAgent["state"], signedIn: boolean | null): DeskAgent 
 const desk = (state: DeskAgent["state"] = "ready", signedIn: boolean | null = true): DeskSection => ({
   selection: { agent: "claude", model: null, effort: null },
   agents: [claude(state, signedIn)],
-  settings: { enabled: true, location: "worktree", threads_cap: null, permission: "allow_all" },
+  settings: { enabled: true, location: "worktree", threads_cap: null },
   lane: { view_width: null, session_width: null },
 }) as DeskSection;
 
@@ -778,7 +778,7 @@ describe("Hide Bot's room", () => {
   });
 
   // issue 3784 (Doop `스레드 지우기 선택 (12-08)`, design A, approved 12-08): while sessions the thread started
-  // run, the question lists them with their marks and how many work now, says the mission it handed off runs on, and
+  // run, the question lists them with their marks and how many work now, and
   // offers `스레드만 지우기`, which has the keyboard, and `세션도 끝내기`, each one delete call.
   it.each([
     ["Delete thread only", false],
@@ -791,8 +791,6 @@ describe("Hide Bot's room", () => {
         { pane_id: "w1:p3", title: "재현 테스트 추가", mark: "quiet" as const, project: "shop-api", working: false },
         { pane_id: "w1:p4", title: "빌드 기다리기", mark: "waiting" as const, project: "shop-api", working: true },
       ],
-      missions: [{ id: "mission-7", title: "결제 모듈 정리" }],
-      mission_sessions: 3,
     };
     await render(desk(), undefined, thread([], { row: { running: 5, ending } }));
     await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
@@ -806,7 +804,7 @@ describe("Hide Bot's room", () => {
     expect(listed[2]!.textContent).toContain("working");
     expect(listed[0]!.textContent).toContain("working");
     expect(listed[1]!.className, "a session at rest is dimmed").toContain("opacity-");
-    expect(question.querySelector("[data-desk-thread-ending-missions]")?.textContent).toBe("결제 모듈 정리 mission and its 3 sessions keep going.");
+    expect(question.querySelector("[data-desk-thread-ending-missions]")).toBeNull();
     const answers = [...question.querySelectorAll<HTMLButtonElement>("[data-desk-thread-delete-confirm]")];
     expect(answers.map((button) => button.textContent)).toEqual(["Delete thread only", "End sessions too"]);
     expect(document.activeElement, "Enter deletes the thread only").toBe(answers[0]);
@@ -825,8 +823,6 @@ describe("Hide Bot's room", () => {
         { pane_id: "w1:p2", title: "결제 로그 정리", mark: "quiet" as const, project: "shop-api", working: false },
         { pane_id: "w1:p3", title: "재현 테스트 추가", mark: "done" as const, project: "shop-api", working: false },
       ],
-      missions: [],
-      mission_sessions: 0,
     };
     await render(desk(), undefined, thread([], { row: { running: 2, ending } }));
     await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
@@ -838,32 +834,11 @@ describe("Hide Bot's room", () => {
     expect(question.querySelector("[data-desk-thread-ending-missions]")).toBeNull();
   });
 
-  // Operator 2026-12-09 (Hide Bot thread 62, '추천대로'): the line that counts the sessions that keep running names them,
-  // the first two and the rest as a count, a long name cut, and says only how many where no name is known.
-  it.each([
-    ["one named", { mission_sessions: 1, kept: [{ pane_id: "w1:p7", title: "Journey check" }] }, "1 session (Journey check) keeps running."],
-    ["two named", { mission_sessions: 2, kept: [{ pane_id: "w1:p7", title: "Journey check" }, { pane_id: "w1:p8", title: "Release notes" }] }, "2 sessions (Journey check, Release notes) keep running."],
-    ["more than two", { mission_sessions: 5, kept: [{ pane_id: "w1:p7", title: "Journey check" }, { pane_id: "w1:p8", title: "Release notes" }, { pane_id: "w1:p9", title: "Build" }] }, "5 sessions (Journey check, Release notes and 3 more) keep running."],
-    ["a long name", { mission_sessions: 1, kept: [{ pane_id: "w1:p7", title: "Journey check for every signed-in agent on every system" }] }, "1 session (Journey check for ev…) keeps running."],
-    ["none named, a session with no row yet", { mission_sessions: 2, kept: [] }, "2 sessions keep running."],
-    ["an older core, which sends no names", { mission_sessions: 1 }, "1 session keeps running."],
-  ])("names the sessions that keep running when they are %s", async (_case, kept, line) => {
-    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
-    const ending = { sessions: [], missions: [], ...kept };
-    await render(desk(), undefined, thread([], { row: { running: 1, ending } }));
-    await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
-    await settle();
-    await press("[data-menu-item='delete']");
-    const question = document.body.querySelector<HTMLElement>("[data-desk-thread-delete='1']")!;
-    expect(question.querySelector("[data-desk-thread-ending-kept]")?.textContent).toBe(line);
-    expect(question.querySelector("[data-desk-thread-ending-session]"), "no session of its own to end, so no list").toBeNull();
-  });
-
   // Review round 1 (R2): the thread is gone but a session did not end; the question stays and says so, and
   // `세션도 끝내기` again sends the same one call, which ends what is left.
   it("says when a session did not end, and ends it again from the same question", async () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
-    const ending = { sessions: [{ pane_id: "w1:p2", title: "결제 로그 정리", mark: "going" as const, project: "shop-api", working: true }], missions: [], mission_sessions: 0 };
+    const ending = { sessions: [{ pane_id: "w1:p2", title: "결제 로그 정리", mark: "going" as const, project: "shop-api", working: true }] };
     await render(desk(), undefined, thread([], { row: { running: 1, ending } }));
     await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
     await settle();
@@ -1199,6 +1174,25 @@ describe("Hide Bot's room", () => {
     expect(items.map((item) => item.querySelector("[data-pr-mark]")?.textContent?.trim())).toEqual(["be-a #12", "fe-a #12"]);
     await act(async () => items[1]!.click());
     expect(sent("desk_view_open").at(-1)).toMatchObject({ kind: "card", card: { kind: "pull_request", workspace_id: "w-fe", number: 12 } });
+  });
+
+  // PRD mission-multi-repo B-27: a finished mission's pull request with no address opens only in its own repository's
+  // project row; fe-a's #12 beside the home's #12, with fe-a held by no row, opens nothing rather than the home's #12.
+  it("opens a finished mission's url-less pull request only in its own repository, never the home's of the same number", async () => {
+    const node = (key: string, repo: string) => ({ key, title: key, kind: "change", depends_on: [], status: "done", pr: 12, pr_state: "mergeable", repos: [{ key: repo }], prs: [{ number: 12, repo, state: "mergeable", url: null }] }) as unknown as Mission["nodes"][number];
+    const repos = [{ key: "repo", label: "repo", root: "/repo", git: true, workspace_id: "w-repo", worked: true }, { key: "fe-a", label: "fe-a", root: "/repo/fe-a", git: true, worked: true }];
+    const ended = missionOf("mission-8", { status: "done", closed_at_unix_ms: 2, repos, nodes: [node("api", "repo"), node("login", "fe-a")] } as Partial<Mission>);
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread([], { row: { missions: ["mission-8"], made: { outputs: [], pulls: [], missions: [] } } }));
+    await act(async () => useShellStore.setState({ rest: { ...rest, missions: { items: [ended] } } as unknown as SnapshotRest }));
+    const menu = async () => act(async () => document.body.querySelector<HTMLElement>(`${OPEN} [data-thread-mission-id='mission-8'] [data-thread-mission-pulls]`)!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })));
+    const opened = () => sent("desk_view_open").filter((event) => (event as { card?: { kind?: string } }).card?.kind === "pull_request").length;
+    await menu();
+    await press("[data-thread-mission-pull='12'][title='login']");
+    expect(opened(), "fe-a's #12 has no row: nothing opens, not the home's #12").toBe(0);
+    await menu();
+    await press("[data-thread-mission-pull='12'][title='api']");
+    expect(sent("desk_view_open").at(-1)).toMatchObject({ kind: "card", card: { kind: "pull_request", workspace_id: "w-repo", number: 12 }, thread: 1 });
   });
 
   // mission-149, the operator's thread 105: an answer to the mission stood at the conversation's foot below every later
@@ -3046,32 +3040,11 @@ describe("Hide Bot's room", () => {
       expect(sent("desk_approval")).toEqual([{ thread: 1, id: 7, option: "exit-plan-accept-edits" }]);
     });
 
-    it("chooses 다 허용 or 에이전트대로 under the box in one event, the second naming the chosen agent", async () => {
-      const open = async () => {
-        const trigger = document.body.querySelector<HTMLElement>("[data-desk-bar='permissions']")!;
-        await act(async () => { trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })); });
-      };
-      const choices = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-permission-choice]")].map((item) => [item.dataset.deskPermissionChoice, item.getAttribute("data-state"), item.textContent]);
-      await render(desk());
-      expect(document.body.querySelector("[data-desk-bar='permissions']")?.textContent).toBe("Allow all");
-      await open();
-      expect(document.body.textContent).toContain("How the bot asks while it works");
-      expect(choices()).toEqual([
-        ["allow_all", "checked", "Allow allDefaultDoes it right away without asking."],
-        ["agent", "unchecked", "As the agentAsks each time Claude Code asks, with its own answers."],
-      ]);
-      // Each row carries its level's mark, and only the chosen one the dot the composer's other menus mark theirs with.
-      const rows = [...document.body.querySelectorAll<HTMLElement>("[data-desk-permission-choice]")];
-      expect(rows.map((row) => [row.querySelector("[data-desk-permission-icon]") !== null, row.querySelector(".lucide-circle") !== null])).toEqual([[true, true], [true, false]]);
-      await press("[data-desk-permission-choice='agent']");
-      expect(sent("desk_settings_set")).toEqual([{ permission: "agent" }]);
-
-      await show({ ...desk(), settings: { ...desk().settings, permission: "agent" } });
-      expect(document.body.querySelector("[data-desk-bar='permissions']")?.textContent).toBe("As the agent");
-      await open();
-      // The chosen one pressed again sends nothing.
-      await press("[data-desk-permission-choice='agent']");
-      expect(sent("desk_settings_set")).toHaveLength(1);
+    it("leaves permissions to the agent setting and ignores an old host's box choice", async () => {
+      const old = { ...desk(), settings: { ...desk().settings, permission: "agent" } };
+      await render(old);
+      expect(document.body.querySelector("[data-desk-bar='permissions']")).toBeNull();
+      expect(sent("desk_settings_set")).toEqual([]);
     });
 
     it("sends a refusal's line to Hide Bot with the agent's reject on Enter, never mid-composition, and refuses plainly when the line is empty", async () => {

@@ -372,7 +372,7 @@ impl Runtime {
         id: &str,
         key: &str,
         answer: GateAnswer,
-        via: GateVia,
+        (via, option): (GateVia, Option<u8>),
         words: &str,
         now: u64,
     ) -> Result<bool, String> {
@@ -505,8 +505,32 @@ impl Runtime {
         }
         let cause = crate::missions::cause_key(AttentionReason::HumanGate, None, None);
         next.handled.retain(|handled| *handled != cause);
+        // A gate is already settled. Its card and status cell always go
+        // through, even when every slot holds an unacknowledged answer.
+        let notice = self
+            .conductor_thread(&mission.conductor.actor)
+            .filter(|_| answer != GateAnswer::Past)
+            .and_then(|thread| Some((thread, asked?, mission.decision.clone()?)));
+        let keep = notice
+            .as_ref()
+            .is_some_and(|(thread, _, _)| self.reserve_thread_answer(*thread));
         let target = self.missions.book.get_mut(id).ok_or("mission_unknown")?;
         if let Some(asked) = asked {
+            if keep && let Some(question) = target.decision.take() {
+                target.turn_answers.push(crate::missions::TurnAnswer {
+                    question,
+                    node: Some(key.to_owned()),
+                    gate: true,
+                    answer: crate::missions::Answer {
+                        key: asked,
+                        text: words.clone(),
+                        option,
+                        at_unix_ms: now,
+                        delivered: false,
+                        unconfirmed: false,
+                    },
+                });
+            }
             super::mission_criteria::note_decided(target, asked, Some(key));
             target.decision = None;
             target.question = None;
@@ -565,6 +589,17 @@ impl Runtime {
             "answer": answer.as_str(),
         }));
         self.record_mission_events(id, events);
+        if let Some((_, asked, question)) = notice {
+            self.desk_note_mission_answer(super::mission_events::answer_to_draw(
+                id,
+                &question,
+                words,
+                option,
+                asked,
+                Some(key.to_owned()),
+                now,
+            ));
+        }
         Ok(true)
     }
 
@@ -585,7 +620,7 @@ impl Runtime {
         // operator's and an outside connection's alike, so only the
         // operator's own answer on a screen passes or reopens its gate (PRD
         // bot-thread-conductor D-09, B19).
-        if actor.desk_thread_number().is_some() {
+        if self.conductor_thread(actor).is_some() {
             return Err(crate::coordination::refusal(
                 "mission_gate_operator_only",
                 node,
@@ -596,7 +631,7 @@ impl Runtime {
         } else {
             GateAnswer::Fix
         };
-        let changed = self.settle_gate(&id, node, answer, GateVia::Pane, &said, now)?;
+        let changed = self.settle_gate(&id, node, answer, (GateVia::Pane, None), &said, now)?;
         Ok((self.gate_answer(actor, &id), changed))
     }
 
@@ -950,7 +985,7 @@ impl Runtime {
             _ => return Err("mission_answer_invalid".into()),
         };
         let words = words.ok_or("mission_answer_invalid")?;
-        self.settle_gate(id, node, answer, via, &words, now)
+        self.settle_gate(id, node, answer, (via, option), &words, now)
     }
 }
 

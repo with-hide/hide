@@ -242,7 +242,7 @@ mod tests {
 
     use super::super::parent::tests::{Bot, CHILD_PANE, ended};
     use super::super::seat::{SeatReport, TurnOutcome};
-    use super::super::tests::{listed, opened, send, sent};
+    use super::super::tests::{event, listed, opened, send, sent};
     use super::super::thread_call::tests::{call, rows, started};
     use crate::desk::AdapterId;
     use crate::model::{DeskItem, DeskThreadAskKind, DeskThreadState};
@@ -753,6 +753,10 @@ mod tests {
         )
         .unwrap();
         ended(&mut bot.runtime, 0, tag);
+        assert!(
+            !bot.runtime.desk_conductor_rests(1),
+            "an open operator question holds off the safety net"
+        );
         let section = bot
             .runtime
             .snapshot
@@ -838,16 +842,12 @@ mod tests {
     /// the list its bot reads.
     #[test]
     fn an_approval_stays_in_needs_you_read_or_not_until_allowed() {
-        use super::super::tests::{claude_options, event, permission_with};
+        use super::super::tests::{claude_options, permission_with};
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
         assert!(send(&mut bot.runtime, Some(1), json!({"text": "clean up"})));
         bot.sends();
-        assert!(event(
-            &mut bot.runtime,
-            "desk_settings_set",
-            json!({"permission": "agent"})
-        ));
+        crate::runtime::desk::tests::ask_permission(&mut bot.runtime);
         bot.runtime.test_seat_report(permission_with(
             bot.grant,
             "rm -rf /tmp/x",

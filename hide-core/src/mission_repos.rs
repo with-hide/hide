@@ -349,6 +349,10 @@ pub enum RepoRead {
     Repository {
         root: String,
         branch: Option<String>,
+        /// Its remotes' addresses as its machine read them, which place it
+        /// on a code host before Hide reads it there (review S13); empty
+        /// when none were read.
+        remotes: Vec<String>,
     },
     /// Not a repository, missing, a submodule's folder or unreadable: the
     /// reason, in words the Conductor acts on.
@@ -389,6 +393,7 @@ pub fn read_of(fact: Option<&hide_node_link::catalog::PathFact>) -> RepoRead {
     RepoRead::Repository {
         root: place.main_root.clone(),
         branch: place.branch.clone(),
+        remotes: Vec::new(),
     }
 }
 
@@ -456,6 +461,7 @@ mod tests {
                     RepoRead::Repository {
                         root: (*path).to_owned(),
                         branch: branch.map(str::to_owned),
+                        remotes: Vec::new(),
                     },
                 )
             })
@@ -655,7 +661,8 @@ mod tests {
             read_of(Some(&fact(Some("/work/shop/x")))),
             RepoRead::Repository {
                 root: "/work/shop/x".into(),
-                branch: Some("main".into())
+                branch: Some("main".into()),
+                remotes: Vec::new(),
             }
         );
         assert!(matches!(

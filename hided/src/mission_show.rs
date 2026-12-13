@@ -369,13 +369,14 @@ fn names_repos(repos: &Value) -> bool {
 
 /// The destination of the one repository a mission's nodes work in, when
 /// that is not its home (a plain-folder home, or a home whose nodes all
-/// work in another repository); None when the home is the one worked or
-/// none is, whose destination the mission's own `destination` names.
-fn worked_destination(repos: &Value) -> Option<&str> {
+/// work in another repository): `Some(None)` while it has none read. None
+/// when the home is the one worked or none is, whose destination the
+/// mission's own `destination` names.
+fn worked_destination(repos: &Value) -> Option<Option<&str>> {
     let repos = repos.as_array()?;
     let worked: Vec<&Value> = repos.iter().filter(|repo| repo["worked"] == true).collect();
     match worked.as_slice() {
-        [one] if !std::ptr::eq(*one, repos.first()?) => one["destination"].as_str(),
+        [one] if !std::ptr::eq(*one, repos.first()?) => Some(one["destination"].as_str()),
         _ => None,
     }
 }
@@ -569,9 +570,12 @@ fn draw_mission(mission: &Value, now: u64) -> Result<String, String> {
             })
             .collect();
         let _ = writeln!(out, "repos · {}", each.join(" · "));
-    } else if let Some(destination) =
-        worked_destination(&mission["repos"]).or_else(|| mission["destination"].as_str())
-    {
+    } else if let Some(destination) = match worked_destination(&mission["repos"]) {
+        // One repository besides the home is worked: its destination, the
+        // default branch while none is read, never the home's (S15).
+        Some(worked) => Some(worked.unwrap_or("its default branch")),
+        None => mission["destination"].as_str(),
+    } {
         let _ = writeln!(out, "destination · {destination}");
     }
     // The scope's line, said only when the plan gave the operator a merge
@@ -593,7 +597,7 @@ fn draw_mission(mission: &Value, now: u64) -> Result<String, String> {
     }
     // A Hide Bot thread conducts as itself, not from a pane (PRD
     // bot-thread-conductor D-02).
-    if let Some(thread) = mission["conductor"]["thread"].as_u64() {
+    if let Some(thread) = mission["conductor"]["thread"]["thread"].as_u64() {
         let _ = writeln!(out, "Conductor · Hide Bot thread #{thread}");
     }
     if mission["conductor"]["present"] == false && mission["status"] != "done" {
@@ -1100,7 +1104,8 @@ mod tests {
     #[test]
     fn a_thread_conductor_is_named_by_its_thread() {
         let mut shown = mission();
-        shown["mission"]["conductor"] = json!({"present": true, "thread": 109});
+        shown["mission"]["conductor"] =
+            json!({"present": true, "thread": {"bot": "b3", "thread": 109}});
         let drawn = draw(&shown, NOW).unwrap();
         assert!(
             drawn.contains("\nConductor · Hide Bot thread #109\n"),
@@ -1689,6 +1694,16 @@ mod tests {
         let text = draw(&value, NOW).unwrap();
         assert!(text.contains("\ndestination · develop\n"), "{text}");
         assert!(!text.contains("repos · "), "{text}");
+        // Its destination not read yet: its default branch, never the home's.
+        value["mission"]["repos"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("destination");
+        let unread = draw(&value, NOW).unwrap();
+        assert!(
+            unread.contains("\ndestination · its default branch\n"),
+            "{unread}"
+        );
         value["mission"]["repos"][0]["worked"] = json!(true);
         value["mission"]["repos"][1]["worked"] = json!(false);
         assert!(

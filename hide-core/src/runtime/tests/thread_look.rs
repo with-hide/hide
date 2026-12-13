@@ -84,13 +84,8 @@ fn a_thread_a_phone_has_open_is_read_until_it_leaves() {
     assert!(runtime.test_thread_unread(thread));
 }
 
-/// mission-150 T2: a mission's Conductor its thread handed off is pressed
-/// open as that thread (`opens`, the value the screens follow), and the
-/// thread looked at, as a window shows it on that press or a phone opens it,
-/// reads that row: its unread dot goes with the one press. A session the
-/// thread keeps, whose press opens itself, is not read by the thread.
 #[test]
-fn a_conductor_whose_press_opens_its_thread_is_read_when_the_thread_is() {
+fn looking_at_a_thread_never_reads_a_former_handoff_or_its_delegated_pane() {
     use crate::coordination::started::tests::{Child, register, spawn};
     let mut runtime = runtime();
     let _dirs = hold_dirs(&mut runtime);
@@ -128,54 +123,18 @@ fn a_conductor_whose_press_opens_its_thread_is_read_when_the_thread_is() {
         runtime.refresh_agent_lineage();
         runtime.refresh_pane_read_state();
     };
-    let opens = |runtime: &Runtime, pane: &str| {
-        runtime
-            .snapshot
-            .navigator
-            .agents
-            .iter()
-            .find(|row| row.pane_id == pane)
-            .and_then(|row| row.opens.clone())
-            .map(|opened| opened.thread)
-    };
-    let unread = |runtime: &Runtime, pane: &str| row(runtime, pane).0;
     finished(&mut runtime, 1);
-    assert_eq!(
-        opens(&runtime, "conductor"),
-        Some(thread),
-        "its press opens the thread"
-    );
-    assert_eq!(opens(&runtime, "kept"), None, "a kept session opens itself");
-    assert!(unread(&runtime, "conductor") && unread(&runtime, "kept"));
-
-    // The press brings the thread to a room's right: its window's one report.
-    runtime.dispatch_json(&event(
-        "window_thread",
-        serde_json::json!({"threads": [thread]}),
-    ));
-    assert!(
-        !unread(&runtime, "conductor"),
-        "read with the thread it opens"
-    );
-    assert!(
-        unread(&runtime, "kept"),
-        "the thread reads no row it does not stand in for"
-    );
-
-    // News after the window left it is unread again, and a phone that opens
-    // the thread from the row reads it the same way.
-    runtime.dispatch_json(&event("window_thread", serde_json::json!({"threads": []})));
-    finished(&mut runtime, 2);
-    assert!(
-        unread(&runtime, "conductor"),
-        "news once the thread is not looked at"
-    );
-    runtime.dispatch_json(&event(
-        "phone_viewing",
-        serde_json::json!({"pane_ids": [], "threads": [thread]}),
-    ));
-    assert!(
-        !unread(&runtime, "conductor"),
-        "read with the thread the phone opened"
-    );
+    for (kind, data) in [
+        ("window_thread", serde_json::json!({"threads": [thread]})),
+        (
+            "phone_viewing",
+            serde_json::json!({"pane_ids": [], "threads": [thread]}),
+        ),
+    ] {
+        runtime.dispatch_json(&event(kind, data));
+        assert!(
+            row(&runtime, "conductor").0 && row(&runtime, "kept").0,
+            "{kind}"
+        );
+    }
 }

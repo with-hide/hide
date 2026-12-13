@@ -3211,6 +3211,7 @@ mod tests {
             lines,
             lines_cut: 0,
             compactions: Vec::new(),
+            mission_wake: false,
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
@@ -3444,6 +3445,7 @@ mod tests {
             }],
             lines_cut: 0,
             compactions: Vec::new(),
+            mission_wake: false,
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
@@ -3483,6 +3485,7 @@ mod tests {
             ],
             lines_cut: 0,
             compactions: Vec::new(),
+            mission_wake: false,
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
@@ -3522,6 +3525,7 @@ mod tests {
             lines: Vec::new(),
             lines_cut: 0,
             compactions: Vec::new(),
+            mission_wake: false,
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
@@ -3663,13 +3667,8 @@ mod tests {
     }
 
     #[test]
-    fn the_permission_choice_comes_back_after_a_restart_and_a_store_from_before_reads_as_allow_all()
-    {
-        use crate::model::{DeskApprovalState, DeskCardKind, DeskOptionKind, DeskPermission};
-        let mut stored = Stored::default();
-        stored.settings.permission = DeskPermission::Agent;
-        let restored = decode(&encode(&stored).unwrap()).unwrap();
-        assert_eq!(restored.settings.permission, DeskPermission::Agent);
+    fn old_box_permissions_are_ignored_and_do_not_survive_a_save() {
+        use crate::model::{DeskApprovalState, DeskCardKind, DeskOptionKind};
 
         // A store #2972's build wrote: its permission table, a card it kept
         // allowed for the conversation, and notices this build no longer
@@ -3691,12 +3690,14 @@ mod tests {
             "choices": [],
         });
         let restored = decode(&serde_json::to_vec(&older).unwrap()).unwrap();
-        assert_eq!(restored.settings.permission, DeskPermission::AllowAll);
-        // A word a later Hide wrote restores as the side that asks.
-        let mut later = older.clone();
-        later["settings"]["permission"] = "ask_more".into();
-        let later = decode(&serde_json::to_vec(&later).unwrap()).unwrap();
-        assert_eq!(later.settings.permission, DeskPermission::Agent);
+        for word in ["allow_all", "agent", "ask_more"] {
+            let mut legacy = older.clone();
+            legacy["settings"]["permission"] = word.into();
+            let saved = decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+            assert_eq!(saved.settings, restored.settings);
+            let wire: serde_json::Value = serde_json::from_slice(&encode(&saved).unwrap()).unwrap();
+            assert!(wire["settings"].get("permission").is_none());
+        }
         assert_eq!(
             restored.conversation.items,
             [DeskItem::Approval {

@@ -719,11 +719,18 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
     const both = mission("m", { repos: [{ key: "shop", label: "shop", root: "/shop", git: false, worked: false }, { key: "be-a", label: "be-a", root: "/shop/be-a", git: true, workspace_id: "w-be", worked: true }, { key: "fe-a", label: "fe-a", root: "/shop/fe-a", git: true, worked: true }] });
     const be = { number: 12, repo: "be-a", url: "https://github.com/acme/be-a/pull/12", reference: null };
     const fe = { number: 12, repo: "fe-a", url: "https://github.com/acme/fe-a/pull/12", reference: null };
-    expect(missionPullCard(both, {}, be)).toEqual({ workspace_id: "w-be", url: be.url, number: 12, reference: null });
-    expect(missionPullCard(both, {}, fe)).toEqual({ workspace_id: null, url: fe.url, number: 12, reference: null });
+    expect(missionPullCard(both, {}, be)).toEqual({ url: { workspace_id: "w-be", url: be.url, number: 12, reference: null } });
+    expect(missionPullCard(both, {}, fe)).toEqual({ url: { workspace_id: null, url: fe.url, number: 12, reference: null } });
     // A pull request the core carries no repository for is its node's.
-    expect(missionPullCard(both, { repos: [{ key: "be-a" }] }, { ...fe, repo: undefined })?.workspace_id).toBe("w-be");
-    expect(missionPullCard(both, {}, { ...be, url: null })).toBeNull();
+    expect(missionPullCard(both, { repos: [{ key: "be-a" }] }, { ...fe, repo: undefined })).toMatchObject({ url: { workspace_id: "w-be" } });
+    // Out of the list, its reference's address still opens it in its repository.
+    const reference = { repository: { host: "github", authority: "github.com", path: "acme/fe-a" }, number: 12, key: "github.com/acme/fe-a#12", label: "#12", url: fe.url, checks_url: "", files_url: "" };
+    expect(missionPullCard(both, {}, { ...fe, url: null, reference })).toMatchObject({ url: { url: fe.url, workspace_id: null } });
+    // With no address, a number opens only in its own repository's project row: be-a's #12 in be-a's, fe-a's (no row) nowhere,
+    // never the home's #12 in its place; an older core's numbers are the home's.
+    expect(missionPullCard(both, {}, { ...be, url: null })).toEqual({ number: { workspace_id: "w-be", number: 12 } });
+    expect(missionPullCard(both, {}, { ...fe, url: null })).toBeNull();
+    expect(missionPullCard(mission("old"), {}, { number: 12, url: null, reference: null })).toEqual({ number: { workspace_id: "w", number: 12 } });
   });
 
   it("reads the state of the pull request a node is stacked on in its own repository, whichever node comes first, on the desktop and the phone (PRD mission-multi-repo S1, D-8)", () => {

@@ -24,7 +24,7 @@ import { requireInterfaceLanguage } from "./i18n/locale";
 import { cn } from "./lib/utils";
 import { useNodeTimes } from "./components/mission-node-card";
 import { CheckerRow, markWord, MissionDevice, RunText, useMissionDeviceName, useNodeRun, useNodeSpans, useWorkerRow } from "./missionParts";
-import { attentionWords, cardLine, checkerState, criteriaTally, criterionName, criterionNote, dependencyNodes, eventWords, gateWaitedLong, hideWords, landingLeft, lineOutrun, mainCommit, missionOpen, type MissionPulls, nodeLook, nodePace, nodeQuestion, nodeResumable, nodeSteps, openAttention, missionPull, nodeRepo, ownCriteria, pullKey, pullRefs, repoWorkspace, shortCommit } from "./missions";
+import { attentionWords, cardLine, checkerState, criteriaTally, criterionName, criterionNote, dependencyNodes, eventWords, gateWaitedLong, hideWords, landingLeft, lineOutrun, mainCommit, missionOpen, type MissionPulls, nodeLook, nodePace, nodeQuestion, nodeResumable, nodeSteps, openAttention, missionPull, missionPullCard, pullKey, nodeRepo, ownCriteria, pullRefs, shortCommit } from "./missions";
 import { AttentionChoices } from "./components/mission-attention";
 import { PILL_TONE, ProgressCells } from "./components/mission-tone";
 import { PlanChecklist, PlannedSteps } from "./components/plan-checklist";
@@ -198,7 +198,7 @@ function WorkerWays({ mission, node, actions }: { mission: Mission; node: Missio
     <>
       {node.pr != null && card ? (
         <Hint label={card}>
-          <Button size="sm" variant="secondary" className="shrink-0 px-xs" aria-label={card} disabled={!node.pr_url} onClick={() => node.pr_url && actions.openSessionPullRequest({ workspace_id: repoWorkspace(mission, nodeRepo(node)), url: node.pr_url, number: node.pr!, reference: node.pr_reference }, "here")} data-node-pr-card={node.pr}>
+          <Button size="sm" variant="secondary" className="shrink-0 px-xs" aria-label={card} disabled={!node.pr_url} onClick={() => { const pull = missionPullCard(mission, node, { number: node.pr!, repo: nodeRepo(node), url: node.pr_url, reference: node.pr_reference ?? null }); if (pull && "url" in pull) actions.openSessionPullRequest(pull.url, "here"); }} data-node-pr-card={node.pr}>
             <MissionPrMark number={node.pr} reference={node.pr_reference} state={node.pr_state} repo={nodeRepoName(mission, node)} stale={mission.github_stale} />
           </Button>
         </Hint>

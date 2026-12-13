@@ -71,6 +71,21 @@ fn settles(outcome: &Outcome) -> bool {
 }
 
 impl Runtime {
+    /// The machine and the project there a node's worker's registration
+    /// runs in, when that is another machine than its mission's: the clone
+    /// its registered folder is in, as that machine lists it; none when its
+    /// folder is not one of them (review S12).
+    fn worker_clone(
+        &self,
+        ledger: Option<&crate::delivery::ledger::Ledger>,
+        node: crate::missions::Node<'_>,
+    ) -> Option<(String, String)> {
+        let id = node.agent_id.as_deref()?;
+        let record = ledger?.agents.iter().find(|record| record.id == id)?;
+        let root = self.device_root_of(&record.machine, record.project.as_deref()?)?;
+        Some((record.machine.clone(), root.to_owned()))
+    }
+
     /// The worktrees a pass retires now: every done node's merged branches
     /// that nothing more is known to need, none while the switch is off.
     /// A node with pull requests is judged only on GitHub's fresh answer
@@ -83,27 +98,31 @@ impl Runtime {
             return Vec::new();
         }
         let ledger = self.delivery_state().ok();
-        // A branch a node still at work holds, in that node's repository:
-        // another repository's branch of the same name holds nothing here
-        // (review S12).
-        let held: HashSet<(String, &str)> = self
+        // A branch a node still at work holds, where it is held: its node's
+        // repository on the mission's machine, and the clone its worker
+        // runs in on another machine. Another repository's branch of the
+        // same name holds nothing there (review S12).
+        let mut held: HashSet<(String, String, &str)> = HashSet::new();
+        for mission in self
             .missions
             .book
             .missions
             .iter()
             .filter(|mission| mission.status.open())
-            .flat_map(|mission| {
-                mission
-                    .nodes()
-                    .filter(|node| !node.status.finished())
-                    .filter_map(move |node| {
-                        let root = mission
-                            .node_repository(node)
-                            .map_or_else(|| mission.project.clone(), |repository| repository.root);
-                        Some((root, node.state.branch.as_deref()?))
-                    })
-            })
-            .collect();
+        {
+            for node in mission.nodes().filter(|node| !node.status.finished()) {
+                let Some(branch) = node.state.branch.as_deref() else {
+                    continue;
+                };
+                let root = mission
+                    .node_repository(node)
+                    .map_or_else(|| mission.project.clone(), |repository| repository.root);
+                held.insert((mission.device_id.clone(), root, branch));
+                if let Some((machine, clone)) = self.worker_clone(ledger.as_deref(), node) {
+                    held.insert((machine, clone, branch));
+                }
+            }
+        }
         let mut targets = BTreeSet::new();
         for mission in &self.missions.book.missions {
             if self.mission_stale(mission) {
@@ -206,21 +225,13 @@ impl Runtime {
                             .filter(|project| project.repository_id() == Some(repository))
                             .map(|project| project.root_path.as_str())
                             .collect();
-                        let worker_root = node.agent_id.as_deref().and_then(|id| {
-                            let record = ledger
-                                .as_deref()?
-                                .agents
-                                .iter()
-                                .find(|record| record.id == id)?;
-                            self.device_root_of(&record.machine, record.project.as_deref()?)
-                        });
-                        let clone = match (worker_root, clones.as_slice()) {
-                            (Some(root), _) => clones.contains(&root).then_some(root),
-                            (None, [one]) => Some(*one),
-                            (None, _) => None,
-                        };
-                        if let Some(clone) = clone {
-                            places.push((machine.to_owned(), clone.to_owned()));
+                        // The clone the worker's registration names there,
+                        // never another one in its place (review S12).
+                        if let Some((_, clone)) = self
+                            .worker_clone(ledger.as_deref(), node)
+                            .filter(|(_, clone)| clones.contains(&clone.as_str()))
+                        {
+                            places.push((machine.to_owned(), clone));
                         }
                     }
                     pulls
@@ -232,10 +243,13 @@ impl Runtime {
                         .collect()
                 };
                 for branch in branches {
-                    if open.contains(branch) || held.contains(&(root.clone(), branch)) {
+                    if open.contains(branch) {
                         continue;
                     }
                     for (machine, root) in &places {
+                        if held.contains(&(machine.clone(), root.clone(), branch)) {
+                            continue;
+                        }
                         targets.insert(Target {
                             mission: mission.id.clone(),
                             node: node.key.clone(),

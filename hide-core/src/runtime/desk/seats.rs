@@ -228,7 +228,7 @@ fn under(held: usize, cap: Option<u16>) -> bool {
 impl Seats {
     /// An empty seat: the first, or the number of a new one after the
     /// others, which [`Seats::opened`] opens as the seat is taken.
-    fn empty(&self) -> usize {
+    pub(super) fn empty(&self) -> usize {
         self.seats
             .iter()
             .position(|seat| !seat.held())

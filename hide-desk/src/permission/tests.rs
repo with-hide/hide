@@ -1,6 +1,6 @@
 //! How Hide reads what Desk's agent asks: the agents' own request shapes,
 //! the card they become, and the `hide` line Hide answers itself under
-//! 에이전트대로 (PRD Desk D-92).
+//! 매번 물어보기 (PRD Desk D-92).
 
 use super::*;
 use serde_json::json;
@@ -318,7 +318,7 @@ fn a_request_hide_can_tell_little_of_is_still_a_card_named_as_the_agent_named_it
         None,
     );
     assert_eq!(card(&untitled.action, &place()).command, "fetch");
-    // No allowance for this one call: under 다 허용 the operator chooses.
+    // No allowance for this one call: under 전부 허용 the operator chooses.
     assert_eq!(allow_once(&untitled.choices), None);
 }
 
@@ -435,7 +435,7 @@ fn command(line: &str, folder: Option<&str>) -> Action {
     }
 }
 
-/// D2: a `hide wait run` line is the agent's card under 에이전트대로, with
+/// D2: a `hide wait run` line is the agent's card under 매번 물어보기, with
 /// its command whole; any other `hide` line Hide still answers itself.
 #[test]
 fn a_hide_wait_run_line_is_asked_with_its_command_whole() {

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { startRooms, type AgentRunner } from "./hide-bot-stack";
+import { startRooms, threadMission } from "./hide-bot-stack";
 import { chord, held } from "./chords";
 import { chooseTheme, screenshot } from "./wire";
 
@@ -300,23 +300,13 @@ test("the recent chord in a thread's left walks the session opened there and the
   }
 });
 
-/** One `hide mission` command run as the thread's live session, which must succeed. */
-async function mission(agent: AgentRunner, args: string[]): Promise<void> {
-  const ran = await agent(args);
-  expect(ran.out.trim().split("\n").at(-1) ?? "", args.join(" ")).toContain('"ok":true');
-}
-
-test("a thread's session that leads a mission puts its chip in the thread head's row, which opens its map at the left at once, and its line in the thread's list, 개요's mission row opens the thread with the mission beside, and a node pressed on the map opens only its summary, whose 대화 and 터미널 open the worker at the left (PRD Hide Bot 2 B47, B50; final.html ⑦; operator decision 2026-12-09) @platform", async ({ page }) => {
+test("a thread that leads a mission puts its chip in the thread head's row, which opens its map at the left at once, and its line in the thread's list, 개요's mission row opens the thread with the mission beside, and a node pressed on the map opens only its summary, whose 대화 and 터미널 open the worker at the left (PRD Hide Bot 2 B47, B50; final.html ⑦; operator decision 2026-12-09) @platform", async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1440, height: 900 });
-  const { daemon, engine, agent } = await startRooms(page, "hide-bot-rooms-mission", true);
+  const stack = await startRooms(page, "hide-bot-rooms-mission", true);
+  const { engine } = stack;
   try {
-    await page.locator('[data-sidebar-bot="hide"]').click();
-    // The core reads this machine's projects just after it starts; until then it answers that it is still reading.
-    await expect.poll(async () => (await agent!(["mission", "create", "--title", "1.3.1 릴리스"])).out, { timeout: 20_000 }).toContain('"ok":true'); // wait-ok: the core has read this machine's projects
-    await mission(agent!, ["mission", "plan", "--json", JSON.stringify({ scope: "pr", nodes: [{ key: "notes", title: "릴리스 노트", kind: "general", criteria: ["노트가 있다"] }] })]);
-    await mission(agent!, ["mission", "start"]);
-
+    await threadMission(stack, "working");
     // 개요 lists the mission first, naming the thread that started it.
     const missions = page.locator('[data-desk-glance-part="missions"]');
     await expect(missions).toBeVisible();
@@ -328,10 +318,6 @@ test("a thread's session that leads a mission puts its chip in the thread head's
 
     // The node's worker is the thread's live session, the agent the stack registered.
     const [, live] = engine.panes;
-    const shown = JSON.parse((await agent!(["agent", "show", "here"])).out.trim().split("\n").at(-1) ?? "{}") as { value: { id: string } };
-    const worker = shown.value.id;
-    await mission(agent!, ["mission", "node", "notes", "--status", "working", "--agent-id", worker]);
-
     // A press on the row opens thread 1 at the right with the mission map at the left.
     await row.click();
     const thread = page.locator('[data-hide-bot-thread="1"]');
@@ -379,7 +365,7 @@ test("a thread's session that leads a mission puts its chip in the thread head's
     await expect(thread).toBeVisible();
     await expect(page.locator("[data-desk-screen]")).toBeVisible();
   } finally {
-    daemon.stop();
+    stack.daemon.stop();
     engine.stop();
   }
 });
