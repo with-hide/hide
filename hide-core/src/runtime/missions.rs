@@ -7074,25 +7074,32 @@ impl Runtime {
                         })
                 };
                 let pull = node.current_pr().and_then(pull_of);
-                let pr_state = pull
-                    .map(|pull| PrState::of(pull.badge, pull.is_draft, pull.checks, pull.review));
-                let prs = node
+                let prs: Vec<_> = node
                     .prs
                     .iter()
                     .map(|&number| {
                         let pull = pull_of(number);
+                        // A finished node keeps the terminal state its host
+                        // reported, even after that repository leaves the read.
+                        let state = match node
+                            .seen(number)
+                            .filter(|_| node.finished_in(mission.status))
+                        {
+                            Some(seen) if seen.merged => Some(PrState::Merged),
+                            Some(seen) if seen.closed => Some(PrState::Closed),
+                            _ => pull.map(|pull| pull.state()),
+                        };
                         NodePrView {
                             number,
                             repo: repo.clone(),
-                            state: pull.map(|pull| {
-                                PrState::of(pull.badge, pull.is_draft, pull.checks, pull.review)
-                            }),
+                            state,
                             url: pull.map(|pull| pull.url.clone()),
                             reference: reference_of(number),
                             base: pull.map(|pull| pull.base_branch.clone()),
                         }
                     })
                     .collect();
+                let pr_state = prs.last().and_then(|pr| pr.state);
                 let mut criteria: Vec<Criterion> = if node.criteria.is_empty() {
                     Vec::new()
                 } else {

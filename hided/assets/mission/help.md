@@ -559,7 +559,9 @@ To hold on purpose: a node that waits on something outside its own work depends 
 
 - `hide mission show <node>` lists the node's finish lines (`criteria` in `--json`): each one's key, state (`open`, `pass`, `fail`, `skipped`), who recorded it and the evidence.
   Workers record their own lines and the `check` line, checkers record theirs; you record a line only for a node that never had a worker, and it shows as yours.
-  A `check` line passes only for the commit the checkout it was recorded from is at now, whoever works there: a new commit, a replan that changes the check command, or a checkout Hide no longer reads opens it again; once the node's pull request is merged, its merged head is that commit, and a check that passed on an earlier commit stands when the `ci` line passed on that merged head (a merge of the destination moved the head after the check; the commits after it were proved by CI).
+  While the mission is open, including merge wait, a new commit, a changed check command or a lost checkout reopens `check`.
+  After merge, the merged head counts and an earlier check stands if `ci` passed on that head.
+  Once the mission is done, finished nodes keep their lines and settled PR states through cleanup.
 - Hide refuses `--status done` while a line is open or failed (`mission_criteria_unmet`, which names the lines), judging the node as the command would leave it: a pull request named in the same command brings its CI, and another worker runs the check again.
   A close as done or merge_wait is refused while a node is unfinished (`mission_nodes_unfinished`) or a done node's line no longer holds (`mission_criteria_unmet`, `<node>: <lines>`), and a waiting mission closes itself only while every done node's lines hold.
   Then finish the check, or skip the line with its reason.
