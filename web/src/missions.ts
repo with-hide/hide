@@ -1316,9 +1316,18 @@ function pullWords(number: number, pulls: MissionPulls | undefined, repo: string
 /** What `pullRefs` reads of a node: the desktop's node, or the phone's as `phoneLineNode` reads it. */
 type PulledNode = { key?: string; repos?: readonly ({ key: string } | string)[]; pr?: number | null; pr_reference?: ChangeRequestRef | null; prs?: readonly MissionNodePr[]; base_pr?: number | null; base_reference?: ChangeRequestRef | null; external?: MissionExternal | null; wait_target?: MissionWaitTarget | null; outside?: MissionOutside | null; attention?: { pr?: number | null; repo?: string | null; reference?: ChangeRequestRef | null } | null };
 
-/** Where one of a mission's pull requests opens (review S2): its own repository's project row and its address, so two repositories' `#12` open two cards; none when the core carries no address for it. */
-export function missionPullCard(mission: Pick<Mission, "repos" | "workspace_id">, node: { repos?: readonly ({ key: string } | string)[] }, pr: Pick<MissionNodePr, "number" | "repo" | "url" | "reference">): { workspace_id: string | null; url: string; number: number; reference: ChangeRequestRef | null } | null {
-  return pr.url ? { workspace_id: repoWorkspace(mission, pr.repo ?? nodeRepo(node)), url: pr.url, number: pr.number, reference: pr.reference ?? null } : null;
+/**
+ * Where one of a mission's pull requests opens, the one rule every screen that presses one shares (review S2, B-27): by
+ * its own address, else its reference's, in its repository's project row, so two repositories' `#12` open two cards; with
+ * no address, by its number only in its own repository's project row (an older core's numbers are the home's), and
+ * nowhere for a repository no project row holds: never another repository's `#12` in its place.
+ */
+export function missionPullCard(mission: Pick<Mission, "repos" | "workspace_id">, node: { repos?: readonly ({ key: string } | string)[] }, pr: Pick<MissionNodePr, "number" | "repo" | "url" | "reference">): { url: { workspace_id: string | null; url: string; number: number; reference: ChangeRequestRef | null } } | { number: { workspace_id: string; number: number } } | null {
+  const repo = pr.repo ?? nodeRepo(node);
+  const workspace = repoWorkspace(mission, repo);
+  const url = pr.url ?? pr.reference?.url ?? null;
+  if (url) return { url: { workspace_id: workspace, url, number: pr.number, reference: pr.reference ?? null } };
+  return workspace ? { number: { workspace_id: workspace, number: pr.number } } : null;
 }
 
 /** Pull request `number` of a mission's repository `repo`, named by the reference a node carries for it (`!12` on gitlab.com). */

@@ -109,8 +109,8 @@ export function useThreadMission(thread: number, asking: readonly string[], reco
   // A pull request opens in its own repository's project, by the address the core carries for it: two repositories' #12 are two cards (PRD mission-multi-repo D-18, review S2).
   const openPull = (one: Mission, node: MissionNode, pr: MissionNodePr) => {
     const card = missionPullCard(one, node, pr);
-    if (card) actions.openSessionPullRequest(card, "here");
-    else actions.openPrCard(one.workspace_id, pr.number);
+    if (card && "url" in card) actions.openSessionPullRequest(card.url, "here");
+    else if (card) actions.openPrCard(card.number.workspace_id, card.number.number);
   };
   const pending = mission ? pendingAnswer(view, items, mission.id) : null;
   const foot = ended.length > 0 || pending ? (

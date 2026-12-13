@@ -1179,6 +1179,25 @@ describe("Hide Bot's room", () => {
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
   });
 
+  // PRD mission-multi-repo B-27: a finished mission's pull request with no address opens only in its own repository's
+  // project row; fe-a's #12 beside the home's #12, with fe-a held by no row, opens nothing rather than the home's #12.
+  it("opens a finished mission's url-less pull request only in its own repository, never the home's of the same number", async () => {
+    const node = (key: string, repo: string) => ({ key, title: key, kind: "change", depends_on: [], status: "done", pr: 12, pr_state: "mergeable", repos: [{ key: repo }], prs: [{ number: 12, repo, state: "mergeable", url: null }] }) as unknown as Mission["nodes"][number];
+    const repos = [{ key: "repo", label: "repo", root: "/repo", git: true, workspace_id: "w-repo", worked: true }, { key: "fe-a", label: "fe-a", root: "/repo/fe-a", git: true, worked: true }];
+    const ended = missionOf("mission-8", { status: "done", closed_at_unix_ms: 2, repos, nodes: [node("api", "repo"), node("login", "fe-a")] } as Partial<Mission>);
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread([], { row: { missions: ["mission-8"], made: { outputs: [], pulls: [], missions: [] } } }));
+    await act(async () => useShellStore.setState({ rest: { ...rest, missions: { items: [ended] } } as unknown as SnapshotRest }));
+    const menu = async () => act(async () => document.body.querySelector<HTMLElement>(`${OPEN} [data-thread-mission-id='mission-8'] [data-thread-mission-pulls]`)!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })));
+    const opened = () => sent("desk_view_open").filter((event) => (event as { card?: { kind?: string } }).card?.kind === "pull_request").length;
+    await menu();
+    await press("[data-thread-mission-pull='12'][title='login']");
+    expect(opened(), "fe-a's #12 has no row: nothing opens, not the home's #12").toBe(0);
+    await menu();
+    await press("[data-thread-mission-pull='12'][title='api']");
+    expect(sent("desk_view_open").at(-1)).toMatchObject({ kind: "card", card: { kind: "pull_request", workspace_id: "w-repo", number: 12 }, thread: 1 });
+  });
+
   // mission-149, the operator's thread 105: an answer to the mission stood at the conversation's foot below every later
   // reply. It is the core's item now, drawn as one line where it was given; the bot's reply after it stands after it, and a
   // press opens the mission's map at the thread's left, at the question's node.
