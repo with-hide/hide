@@ -1580,7 +1580,7 @@ export type MissionAttentionTo = "conductor" | "operator";
 /** The `!` a node carries (`AttentionView`): why, the pull request it is about, who looks and since when, and, waiting on the operator, whether a Needs You row carries it; without one the mission itself is the Needs You item (D-19, B14). */
 /** `item`: the mission itself is a Needs You item for it, decided by the core (waits on the operator, no row carries it, the mission still asks, the node is not dropped). */
 /** `choices`: the operator's choices for it, in the order drawn, decided by the core (`AttentionReason::choices`); the screen draws them and decides none. */
-export type MissionAttention = { reason: MissionAttentionReason; pr: number | null; /** `pr` as its host's unit names it; absent with none and from an older core, which reads as `#n`. */ reference?: ChangeRequestRef | null; to: MissionAttentionTo; since_unix_ms: number; choices: MissionOperatorAction[]; unmet_nodes?: number };
+export type MissionAttention = { reason: MissionAttentionReason; pr: number | null; /** The key of the repository `pr` is in (PRD mission-multi-repo D-7); absent with none and from an older core. */ repo?: string | null; /** `pr` as its host's unit names it; absent with none and from an older core, which reads as `#n`. */ reference?: ChangeRequestRef | null; to: MissionAttentionTo; since_unix_ms: number; choices: MissionOperatorAction[]; unmet_nodes?: number };
 /** What Hide itself did to a node (`mission_hide_action`, D-03). */
 export type MissionHideAction = "done" | "attached" | "woke";
 /** Why Hide woke a worker (`mission_fix_reason`, D-13). */
@@ -1590,14 +1590,23 @@ export type MissionHideMark = { action: MissionHideAction; pr?: number; why?: Mi
 /** What the operator chose for a node that waits on them (`mission_operator_action`, B15, B16). */
 export type MissionOperatorAction = "done" | "drop" | "attach" | "leave" | "resume" | "hand_back";
 /** One of a node's pull requests (`NodePrView`), the current one last: `base` is the branch it merges into as GitHub last answered, absent until it answered and from a core before it. */
-export type MissionNodePr = { number: number; state: PrState | null; url: string | null; base?: string; reference?: ChangeRequestRef | null };
+export type MissionNodePr = { number: number; /** The key of the repository it is in (`Mission.repos`); absent from an older core. */ repo?: string; state: PrState | null; url: string | null; base?: string; reference?: ChangeRequestRef | null };
+
+/** A pull request with its repository (`PrRef`, PRD mission-multi-repo D-7): two repositories of a mission may each have a `#12`. */
+export type MissionPrRef = { repo: string; number: number };
+
+/** One repository of a mission (`MissionRepoView`): its home first, then the ones its plan names (PRD mission-multi-repo D-1). `label` is its folder's name; `workspace_id` the project row its pull request cards open in, absent for one no row holds; `worked`, a node works in it. */
+export type MissionRepo = { key: string; label: string; root: string; git: boolean; destination?: string; workspace_id?: string; worked: boolean };
+
+/** One repository a node works in (`NodeRepoView`), its first first, with where its work there goes. */
+export type MissionNodeRepo = { key: string; destination?: string; landing?: MissionLanding | null; stack?: MissionNodeStack | null };
 
 /** Who merges a node's pull request (`mission_merge_by`, PRD mission-destination D-10, D-35). */
 export type MissionMergeBy = "operator" | "conductor";
 /** Where that merge stands, decided by the core (`mission_merge_step`): `due` is the operator's turn, only for a node whose own plan gives them its merge. */
 export type MissionMergeStep = "ahead" | "due" | "merged";
 /** Who merges a change delivered by pull request and where it stands (`NodeMerge`, D-45): `why` is the plan's reason when the node's own value gives the operator its merge, absent when the scope decides. */
-export type MissionNodeMerge = { by: MissionMergeBy; why?: string; state: MissionMergeStep; /** Still-open held PRs, in held order; older cores omit it. */ prs?: number[] };
+export type MissionNodeMerge = { by: MissionMergeBy; why?: string; state: MissionMergeStep; /** Still-open held PRs, in held order; older cores omit it. A summary of `pulls`. */ prs?: number[]; /** The same pull requests with their repositories, the authority (PRD mission-multi-repo D-7); older cores omit it. */ pulls?: MissionPrRef[] };
 
 /** A verify node's verdict (`mission_verdict`, PRD mission-plan-visibility B33). */
 export type MissionVerdict = "pass" | "fail";
@@ -1766,6 +1775,8 @@ export type MissionEvent = {
   options?: string[];
   count?: number;
   pr?: number;
+  /** The key of the repository `pr` is in when it is not its node's first (PRD mission-multi-repo D-14); absent for the first. */
+  repo?: string;
   /** Where an `answered` event's answer came from; an `answered` event with none is a Hide Bot thread Conductor's question taken back (거둠). */
   source?: "banner" | "conversation";
   /** A skipped line's key, or for `reopened` the node that found the defect. */
@@ -1831,6 +1842,8 @@ export type MissionNode = {
   pr: number | null;
   /** Every pull request the node holds, the current one last (PRD mission-node-simple D-10). */
   prs: MissionNodePr[];
+  /** The repositories it works in, its first first (PRD mission-multi-repo D-1): `pr`, `base_pr`, `stack` and `landing` stay a summary of them all. Absent from an older core. */
+  repos?: MissionNodeRepo[];
   base_pr: number | null;
   /** `base_pr` as its host's unit names it (`!12` on gitlab.com); absent with none and from an older core, which reads as `#n`. */
   base_reference?: ChangeRequestRef | null;
@@ -2009,6 +2022,8 @@ export type Mission = {
   /** The branch the mission's results go to, the one the core judges it against (`Runtime::judged_destination`): what it records, else the project's default branch; absent only while neither can be read, and from a core before destinations, so the map names no branch then. */
   destination?: string;
   cap: number;
+  /** Its repositories, its home first (PRD mission-multi-repo D-1); `project`, `workspace_id` and `destination` stay the home's. Absent from an older core. */
+  repos?: MissionRepo[];
   /** Made before node criteria: its nodes show their sentence only and nothing is gated (B23). */
   exempt: boolean;
   /** Settings › Mission's default when the mission was created, then what its plan names; null for one from before verification strength. */

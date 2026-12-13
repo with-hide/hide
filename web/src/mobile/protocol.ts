@@ -18,7 +18,7 @@ import type { DeskAskWords } from "../ownAsks";
 import type { AskLine } from "../components/open-asks";
 import type { Notice as ListNotice } from "../notices";
 import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskThreadAsk, DeskThreadRow, ThreadChoice } from "../snapshot";
-import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
+import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionNodeRepo, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
   device_id: string;
@@ -205,6 +205,8 @@ export type PhoneMissionNode = MissionNodeBrief & {
   /** The issues the step works on, as the map names them (`MissionIssue`); absent with none and from a Mac before them. */
   issues?: MissionIssue[];
   delivery: MissionDelivery | null;
+  /** The keys of the repositories the step works in, its first first (`PhoneNode::repos`): `pr`, `base_pr` and `merge` are in the first. Absent from a Mac before them; the shared rules read a desktop node's as well (`nodeRepo`). */
+  repos?: readonly (string | MissionNodeRepo)[];
   base_pr: number | null;
   /** `base_pr` as its host's unit names it (`!12` on gitlab.com); absent with none and from a Mac before it, which reads as `#n`. */
   base_reference?: ChangeRequestRef | null;
@@ -302,6 +304,8 @@ export type PhoneMission = MissionBrief<PhoneMissionNode> & {
   destination?: string;
   /** The device a mission away from the paired Mac runs on; null on the Mac. */
   device_label: string | null;
+  /** The mission's repositories, its home first (`PhoneMission::repos`): each step names its own by key. Absent from a Mac before them. */
+  repos?: { key: string; label: string }[];
   answer: MissionAnswer | null;
   answer_failed: MissionAnswerFailure | null;
   /** The Views linked to the open decision; absent when none. Each opens the 볼 것 of the agent that opened it. */

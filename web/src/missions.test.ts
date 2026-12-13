@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { STRENGTHS } from "./conductorSettings";
 import { english } from "./i18n/catalogs";
 import { initializeInterfaceI18n } from "./i18n/instance";
-import { heldLettersText, heldNodes, heldRowChoices, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, missionDelay, missionTurn, nodeWait, missionNumber, nodeWork, nodeWorkWords, nodeSteps, holdReason, attentionPr, attentionWords, missionAsks, cardLine, checkerState, eventWords, hideWords, lineOutrun, nodeResumable, summaryGroups, liveNodes, conductorState, missionResultCounts, reportLine, chipWords, conductedBy, criteriaTally, itemNames, launchSession, runWords, criterionName, missionHeadCells, criterionNote, defectEdges, firstPlans, landingLeft, mainCommit, nodeLanded, missionCells, missionOfPane, missionWorkedIn, missionResults, missionStalled, missionTally, missionTone, missionWorkLine, neighbours, nodeLook, nodeResult, nodeSpans, nodeTook, nodeTone, paneChipWords, missionCounts, nodeLine, nodeMark, nodePace, pacedSteps, workerAsleep, conductorResume, stackWaiting, stageWord, takeOverPrompt, takeOverProvider, turnItems, warningWords, workerEscalation, escalationWhy, attentionReasonText, pullsByNumber, type EscalationCause } from "./missions";
+import { heldLettersText, heldNodes, heldRowChoices, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, missionDelay, missionTurn, nodeWait, missionNumber, nodeWork, nodeWorkWords, nodeSteps, holdReason, attentionPr, attentionWords, missionAsks, cardLine, checkerState, eventWords, hideWords, lineOutrun, nodeResumable, summaryGroups, liveNodes, conductorState, missionResultCounts, reportLine, chipWords, conductedBy, criteriaTally, itemNames, launchSession, runWords, criterionName, missionHeadCells, criterionNote, defectEdges, firstPlans, landingLeft, mainCommit, nodeLanded, missionCells, missionOfPane, missionWorkedIn, missionResults, missionStalled, missionTally, missionTone, missionWorkLine, neighbours, nodeLook, nodeResult, nodeSpans, nodeTook, nodeTone, paneChipWords, missionCounts, nodeLine, nodeMark, nodePace, pacedSteps, workerAsleep, conductorResume, stackWaiting, stageWord, takeOverPrompt, takeOverProvider, turnItems, warningWords, workerEscalation, escalationWhy, attentionReasonText, pullRefs, missionPull, mergePull, nodeRepo, repoWorkspace, type EscalationCause } from "./missions";
 import { HEAD_FILL, TONE_FILL } from "./components/mission-tone";
 import { kindWord } from "./missionLine";
 import { missionAskMore, missionAskText, missionEntry, missionPillKey, rowActionKey, rowLine, rowLineText, rowMark } from "./missionList";
@@ -672,6 +672,29 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
     expect(attentionWords(node("n"), t)).toBeNull();
   });
 
+  it("keeps two repositories' pull requests of one number apart: their references, the merge turn and a raise each read their own repository's (PRD mission-multi-repo D-7, B-27)", () => {
+    const ref = (path: string, number: number) => ({ repository: { host: "github", authority: "github.com", path }, number, key: `github.com/${path}#${number}`, label: `#${number}`, url: `https://github.com/${path}/pull/${number}`, checks_url: "", files_url: "" });
+    const api = node("api", { status: "done", pr: 12, pr_state: "merged", pr_reference: ref("acme/be-a", 12), repos: [{ key: "be-a" }], prs: [{ number: 12, repo: "be-a", state: "merged", url: null, reference: ref("acme/be-a", 12) }], merge: { by: "operator", state: "merged", prs: [], pulls: [] } });
+    const login = node("login", { status: "done", pr: 12, pr_state: "mergeable", pr_reference: ref("acme/fe-a", 12), repos: [{ key: "fe-a" }], prs: [{ number: 12, repo: "fe-a", state: "mergeable", url: null, reference: ref("acme/fe-a", 12) }], merge: { by: "operator", why: "release", state: "due", prs: [12], pulls: [{ repo: "fe-a", number: 12 }] }, attention: { ...raised("conductor", "pr_closed", 12), repo: "fe-a" } });
+    const pulls = pullRefs([api, login]);
+    expect(missionPull(12, pulls, "be-a").reference?.repository.path).toBe("acme/be-a");
+    expect(missionPull(12, pulls, "fe-a").reference?.repository.path).toBe("acme/fe-a");
+    // The operator's merge turn names fe-a's #12 alone, with its state; be-a's merged one is not in it.
+    expect(mergePull(login)).toEqual({ number: 12, repo: "fe-a", state: "mergeable", reference: ref("acme/fe-a", 12), more: 0 });
+    expect(mergePull(api)).toMatchObject({ number: null, more: 0 });
+    // A raise reads its pull request in its own repository's reference.
+    expect(attentionPr(login, login.attention!, null)).toEqual({ number: 12, state: "mergeable", reference: ref("acme/fe-a", 12) });
+    // An event names its node's repository's pull request.
+    expect(eventWords({ at_unix_ms: 1, kind: "pr_merged", node: "api", pr: 12 }, t, pulls).what).toContain("#12");
+    // A card opens in the project of its repository, and none for a repository no project row holds; an older core's in the home's.
+    const both = mission("m", { repos: [{ key: "shop", label: "shop", root: "/shop", git: false, worked: false }, { key: "be-a", label: "be-a", root: "/shop/be-a", git: true, workspace_id: "w-be", worked: true }, { key: "fe-a", label: "fe-a", root: "/shop/fe-a", git: true, worked: true }] });
+    expect([repoWorkspace(both, "be-a"), repoWorkspace(both, "fe-a"), repoWorkspace(mission("old"), "")]).toEqual(["w-be", null, "w"]);
+    // A core before repositories names none: one mission repository, keyed by number as before.
+    const old = node("n", { pr: 7, pr_reference: ref("acme/app", 7) });
+    expect(missionPull(7, pullRefs([old]), nodeRepo(old)).reference?.number).toBe(7);
+    expect(mergePull(node("n", { pr: 7, merge: { by: "operator", state: "due", prs: [7] } }))).toMatchObject({ number: 7, repo: "" });
+  });
+
   it("names a waited-on or stacked-on merge request of a gitlab.com project `MR !n` from the reference the core carries beside its number (D1)", () => {
     const ref = (number: number) => ({ repository: { host: "gitlab", authority: "gitlab.com", path: "acme/app" }, number, key: `gitlab.com/acme/app#${number}`, label: `!${number}`, url: "", checks_url: "", files_url: "" });
     const outside = node("n", { kind: "wait", delivery: null, wait_target: { pr: 44 }, external: { pr: 44 }, outside: { reference: ref(44) }, attention: raised("conductor", "pr_closed", 44) });
@@ -683,15 +706,15 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
     const stacked = node("n", { pr: 45, base_pr: 40, base_reference: ref(40), attention: raised("conductor", "pr_closed", 40) });
     expect(attentionWords(stacked, t)?.why).toBe("MR !40 closed without a merge");
     // A raise in the node's record names it the same way.
-    expect(eventWords({ at_unix_ms: 1, kind: "raised", node: "n", reason: "pr_closed", pr: 44 }, t, pullsByNumber([outside])).line).toBe("MR !44 closed without a merge");
+    expect(eventWords({ at_unix_ms: 1, kind: "raised", node: "n", reason: "pr_closed", pr: 44 }, t, pullRefs([outside])).line).toBe("MR !44 closed without a merge");
     // An unplanned one no node holds: the raise and the held cell carry its reference.
     const unplanned = node("n", { pr: 45, attention: { ...raised("operator", "unplanned_pr", 50), reference: ref(50) } });
     expect(attentionWords(unplanned, t)?.why).toBe("Unplanned MR !50");
-    expect(attentionReasonText("unplanned_pr", 50, t, 0, pullsByNumber([{ attention: { pr: 50, reference: ref(50) } }]))).toBe("Unplanned MR !50");
+    expect(attentionReasonText("unplanned_pr", 50, t, 0, pullRefs([{ attention: { pr: 50, reference: ref(50) } }]))).toBe("Unplanned MR !50");
     // A core that sent no reference beside the number: GitHub's words, as before.
     expect(attentionWords(node("n", { kind: "wait", delivery: null, wait_target: { pr: 44 }, external: { pr: 44 }, attention: raised("conductor", "pr_closed", 44) }), t)?.why).toBe("PR #44 closed without a merge");
     expect(attentionWords(node("n", { attention: raised("operator", "unplanned_pr", 50) }), t)?.why).toBe("Unplanned PR #50");
-    expect(eventWords({ at_unix_ms: 1, kind: "raised", node: "n", reason: "pr_closed", pr: 44 }, t, pullsByNumber([])).line).toBe("PR #44 closed without a merge");
+    expect(eventWords({ at_unix_ms: 1, kind: "raised", node: "n", reason: "pr_closed", pr: 44 }, t, pullRefs([])).line).toBe("PR #44 closed without a merge");
   });
 
   it("draws the missions the device scope names as their one Needs You row, in its order, each leading with what the core says was asked first and naming the next after the count (mission-126 A1)", () => {
