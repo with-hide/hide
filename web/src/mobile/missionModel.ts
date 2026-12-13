@@ -10,6 +10,7 @@ import type { TFunction } from "i18next";
 import { useMemo } from "react";
 import { missionEntry, type MissionEntry } from "../missionList";
 import {
+  nodeRepo,
   attentionReasonText, cardGate, escalationWhy, holdReason, missionCounts, missionOpen, nodeLook, nodePace, openAttention, pullRefs, workerAsleep, type MissionPulls,
   type NodeLook, type NodePace, type WorkerEscalation,
 } from "../missions";
@@ -59,12 +60,13 @@ export function workerOf(node: PhoneMissionNode): WorkerEscalation | null {
  * pull request it is; the frame carries no older ones, so another stays grey
  * (D-57).
  */
-export function phoneLineNode(node: PhoneMissionNode, nodes: readonly Pick<PhoneMissionNode, "pr" | "pr_state">[] = []): LineNode {
+export function phoneLineNode(node: PhoneMissionNode, nodes: readonly Pick<PhoneMissionNode, "pr" | "pr_state" | "repos">[] = []): LineNode {
   const external = node.external_pr != null ? { pr: node.external_pr }
     : node.external_branch != null ? { branch: node.external_branch }
       : node.kind === "wait" && node.pr != null ? { pr: node.pr } : null;
   const outside = node.external_base != null || node.external_state != null || node.external_reference != null ? { base: node.external_base, state: node.external_state, reference: node.external_reference } : null;
-  const base = node.base_pr == null ? null : nodes.find((one) => one.pr === node.base_pr);
+  // The step it is stacked on, in its own repository: two repositories' #12 are two pull requests.
+  const base = node.base_pr == null ? null : nodes.find((one) => one.pr === node.base_pr && nodeRepo(one) === nodeRepo(node));
   const wait_target = node.wait_memory != null ? { memory: node.wait_memory } : node.wait_run != null ? { run: node.wait_run } : node.wait_target;
   return { ...node, wait_target, external, outside, pr_base: node.pr_base ?? null, pr_more: node.pr_more ?? 0, base_state: base?.pr_state ?? null };
 }

@@ -14,7 +14,7 @@ import { planCells, planChecklist, stepOf } from "./plans";
 import { orderByDependencies } from "./projectBoard";
 import { humanTurnText } from "./humanTurn";
 import { resumeProvider } from "./linkPanel";
-import { lineNode, nodeKindWord, resultLine, waitCard, waitCardWords } from "./missionLine";
+import { lineNode, nodeKindWord, nodeRepo, resultLine, waitCard, waitCardWords } from "./missionLine";
 import type { AgentRow, AgentStartChoice, BackgroundAi, ChangeRequestRef, Device, HumanKind, Mission, MissionAttention, MissionBrief, MissionSafetyNet, MissionHeldNode, MissionSkip, MissionNodeBrief, MissionTurnAsk, MissionAttentionReason, MissionHeldCellReason, MissionChecker, MissionCriterion, MissionCriterionState, MissionHeldLetters, MissionNodeWait, MissionTurn, MissionNodeWork, MissionStopCause, MissionWorker, MissionEvent, MissionEventsSnapshot, MissionGate, MissionHideAction, MissionLandingAction, MissionNode, MissionNodePr, MissionNodeWarning, MissionVerdict, PrState, PullRequest, RowMark, SnapshotRest, MissionExternal, MissionOutside, MissionWaitTarget } from "./snapshot";
 import { pullLabel, pullName } from "./codeHost";
 
@@ -1267,11 +1267,7 @@ export function repoWorkspace(mission: Pick<Mission, "repos" | "workspace_id">, 
   return mission.repos.find((one) => one.key === repo)?.workspace_id ?? null;
 }
 
-/** The key of the repository a node works in, its first (`NodeView.repos`, the phone's `repos`); `""` from an older core. */
-export function nodeRepo(node: { repos?: readonly ({ key: string } | string)[] }): string {
-  const first = node.repos?.[0];
-  return (typeof first === "string" ? first : first?.key) ?? "";
-}
+export { nodeRepo };
 
 /** The references a mission's nodes carry, by repository and number: each node's current pull request and the ones it holds, the one it is stacked on, the one a waiting node watches or whose CI it watches, and the one a raise or a held cell is about. */
 export function pullRefs(nodes: readonly PulledNode[], named = namesRepositories(nodes)): MissionPulls {
@@ -1319,6 +1315,11 @@ function pullWords(number: number, pulls: MissionPulls | undefined, repo: string
 
 /** What `pullRefs` reads of a node: the desktop's node, or the phone's as `phoneLineNode` reads it. */
 type PulledNode = { key?: string; repos?: readonly ({ key: string } | string)[]; pr?: number | null; pr_reference?: ChangeRequestRef | null; prs?: readonly MissionNodePr[]; base_pr?: number | null; base_reference?: ChangeRequestRef | null; external?: MissionExternal | null; wait_target?: MissionWaitTarget | null; outside?: MissionOutside | null; attention?: { pr?: number | null; repo?: string | null; reference?: ChangeRequestRef | null } | null };
+
+/** Where one of a mission's pull requests opens (review S2): its own repository's project row and its address, so two repositories' `#12` open two cards; none when the core carries no address for it. */
+export function missionPullCard(mission: Pick<Mission, "repos" | "workspace_id">, node: { repos?: readonly ({ key: string } | string)[] }, pr: Pick<MissionNodePr, "number" | "repo" | "url" | "reference">): { workspace_id: string | null; url: string; number: number; reference: ChangeRequestRef | null } | null {
+  return pr.url ? { workspace_id: repoWorkspace(mission, pr.repo ?? nodeRepo(node)), url: pr.url, number: pr.number, reference: pr.reference ?? null } : null;
+}
 
 /** Pull request `number` of a mission's repository `repo`, named by the reference a node carries for it (`!12` on gitlab.com). */
 export function missionPull(number: number, pulls: MissionPulls | undefined, repo = ""): { number: number; reference: ChangeRequestRef | null } {
