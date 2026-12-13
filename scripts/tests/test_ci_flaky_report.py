@@ -159,6 +159,7 @@ class Filing(unittest.TestCase):
         self.assertEqual(body["labels"], ["quarantine", "bug"])
         for text in ("actions/runs/77", "pull request o/r#9", "abcdef012345", "Expires: 2026-10-12", "boom", "Linux"):
             self.assertIn(text, body["body"])
+        self.assertIn("docs/testing/strategy.md#choosing-what-to-keep", body["body"])
         self.assertNotIn("\x1b", body["body"])
 
     def test_a_tracked_test_gets_a_comment_and_no_second_issue(self):
@@ -227,7 +228,9 @@ class Filing(unittest.TestCase):
         test = {"file": "web/e2e/a.spec.ts", "name": "wobbles", "error": "boom"}
         issue = {"number": 5, "body": '`web/e2e/a.spec.ts` "wobbles"\n- Expires: 2026-10-01\n'}
         r.report([test], "Linux", ENV, self.call([issue]), TODAY, "o/i")
-        self.assertIn("past its expiry", [c for c in self.calls if c[1] is not None][0][1]["body"])
+        body = [c for c in self.calls if c[1] is not None][0][1]["body"]
+        self.assertIn("past its expiry", body)
+        self.assertIn("docs/testing/strategy.md#choosing-what-to-keep", body)
 
     def test_a_run_files_at_most_a_cap(self):
         tests = [{"file": None, "name": f"t{n}", "error": ""} for n in range(r.MAX_PER_RUN + 5)]

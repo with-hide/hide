@@ -97,7 +97,7 @@ A first start that misses its deadline says what it was doing: its pid, the proc
    The pin is at least 0.9.145, because an older nextest on macOS let a test started beside another inherit the other's output pipe, and reported the test whose pipe it held as leaking (LEAK) though it had left nothing running; `.config/nextest.toml` warns a local run on an older nextest, and on macOS with 0.9.145 or later a LEAK names a child the test left behind, which rule 7 forbids.
    The `ci` profile also ends a test still running at 120 s (`slow-timeout`; 240 s for the remote mailbox test), so a hang fails with the test's name, is retried and is filed like any other flaky failure, instead of holding the lane until a step or job limit cancels it with no test named.
    That limit is a hang guard set well above the slowest test each lane measures, and the comment beside it in `.config/nextest.toml` says how it was measured; a test that needs more is the finding, not the limit.
-   A flaky OS-contract test is fixed or deleted by its issue's deadline like any other; it is not ignored.
+   A flaky OS-contract test follows the [same decision process](flaky.md#flaky-tests) and stays in its required lane while the cause is unclear.
    The rule against raising a deadline to pass is unchanged.
 
 10. **Run through the entry point; it takes the operator out of the run.**

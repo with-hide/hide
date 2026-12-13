@@ -124,6 +124,6 @@ A piece that another open change is still building is marked as pending with the
    See [Operating-system differences belong to one fixture helper](fixtures.md#operating-system-differences-belong-to-one-fixture-helper); native home variables, executable names, the tool path and the no-op opener live in `web/e2e/platform-fixture.ts`, not in a `process.platform` branch in a spec.
 9. **A retry is a label, not a fix.**
    CI runs Playwright with `retries: 1` (`web/playwright.config.ts`, `desktop/playwright.config.ts`), so a test that fails and then passes is reported as `flaky` instead of failing the run; two failures still fail the lane.
-   That is a classification for the issue `scripts/ci-flaky-report.py` files for the test, with a seven-day expiry to fix or delete it.
-   It is never a reason to loosen a wait.
-   The rule is in [Flaky tests](flaky.md#flaky-tests); locally nothing retries.
+   Follow [Flaky tests](flaky.md#flaky-tests) to investigate the first failure and record a decision by the deadline.
+   Keep the wait intact.
+   Local runs and the repeat lane use no retries.

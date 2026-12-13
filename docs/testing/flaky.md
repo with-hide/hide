@@ -65,9 +65,10 @@ A job that only reads them, such as the repeat lane's count of the open `quarant
   A repeated job reads its own report with `scripts/check-stress-report.py`, because `--stress-count` exits 0 when its last iteration passes however many earlier ones failed.
   That the read is right is shown on the runner rather than assumed: `-f repeat=10 -f canary-fail-iteration=3` fails the lane's gate canary in one iteration and passes the rest, and a red job proves the gate ([The repeat lane](#the-repeat-lane)).
 - When a test flakes, apply [Choosing what to keep](strategy.md#choosing-what-to-keep) to the failing assertion.
-  By the deadline, remove redundant checks, combine equivalent cases, move rules to a cheaper layer or fix the cause of the failure.
-  Preserve the first failure and the reason for the decision in the existing issue or linked pull request.
-  If the cause or coverage remains unclear, keep the check and bring the issue to the operator.
+  By the seven-day deadline, record the decision to fix, combine, move or remove the check and the evidence for it.
+  Keep the first failure in the issue or linked pull request.
+  New issues and overdue reminders link to the same decision guide.
+  If the cause or coverage remains unclear, keep the check, record the open question and bring it to the operator.
   Neither the deadline nor the number of failures authorizes a skip or a move to nightly.
 - A green lane is not proof that a flaky test passed on that commit: its first attempt failed.
   Read the `Report flaky and failed tests` step and the `quarantine` issues before claiming a flow verified.
@@ -89,8 +90,8 @@ What the retry does not do:
 
 A flaky test is isolated by its issue, never by leaving a required lane:
 
-- There is no quarantine tag and no quarantine step: every web and desktop e2e test runs in the lanes its plan picks, and a flaky one is retried, filed and fixed or deleted like any other.
-- Rust has no quarantine either: a flaky Rust test is retried, filed and fixed or deleted, and the policy is zero `ignore`.
+- Web and desktop e2e tests stay in the lanes their plan selects, with no quarantine tag or step.
+- Rust tests never use `ignore` for quarantine.
   An `ignore` that names an external binary, such as `remote_delivery`, is an opt-in run with its own step and says what it needs; it is not a quarantine.
 
 ### The repeat lane
