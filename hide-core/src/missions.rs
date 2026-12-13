@@ -2625,7 +2625,7 @@ impl Strength {
     /// round at the limit fails, its Conductor is told once to move the
     /// ordinary and minor findings to follow-up issues and skip the line
     /// (`mission_health::warn_acts`). The one place these numbers live;
-    /// `hide mission help` (Verification strength) says the same.
+    /// `hide mission help review` (Verification strength) says the same.
     pub fn review_rounds(self) -> u32 {
         match self {
             Self::Fast => 1,

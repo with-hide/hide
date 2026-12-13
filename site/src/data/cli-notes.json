@@ -239,7 +239,7 @@
     "example": "hide bot leave"
   },
   "mission help": {
-    "line": "Prints the guide for a mission's Conductor, the agent that plans a mission and starts the agents that do its work.",
+    "line": "Lists the mission guide by role and stage. Give a topic for one part or all for the full guide.",
     "example": "hide mission help"
   },
   "mission create": {

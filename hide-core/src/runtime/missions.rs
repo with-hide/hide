@@ -1619,7 +1619,7 @@ pub(super) fn wake_words(
 /// limit (`NodeState::round_hold`, operator decision 2026-11-28): the
 /// node and its choices, worded to fit one cell (`status_cells::CELL_BYTES`,
 /// 700 bytes) with the longest node key, so it names the mission by its id
-/// alone; the steps in full are `hide mission help`, Verification strength.
+/// alone; the steps in full are `hide mission help review`, Verification strength.
 fn limit_letter(mission: &Mission, node: Node<'_>) -> String {
     let limit = crate::mission_health::review_limit(mission);
     let held = node.review_line(limit);

@@ -22556,11 +22556,11 @@ fn a_node_workers_brief_ends_with_what_starts_its_checkers_and_its_self_check() 
         "{first}"
     );
     let end = first.rsplit("\n\n").next().unwrap();
-    // Each item and its document, which `hide mission help` section 9
+    // Each item and its document, which `hide mission help worker` section 9
     // lists the same (mission-112 review m4).
     let help = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../hided/assets/mission/help.md"
+        "/../hided/assets/mission/worker.md"
     ))
     .unwrap();
     let nine = help.split("## 9. ").nth(1).unwrap();
@@ -22573,7 +22573,7 @@ fn a_node_workers_brief_ends_with_what_starts_its_checkers_and_its_self_check() 
         "the pull request body: its pull or merge request template filled from the diff, not from intent (such as `.github/pull_request_template.md`)",
     ] {
         assert!(end.contains(words), "{words:?} in {end}");
-        assert!(nine.contains(words), "{words:?} in help.md section 9");
+        assert!(nine.contains(words), "{words:?} in worker.md section 9");
     }
     assert_eq!(brief(&mut runtime, "mission-1:fix"), first);
     assert_eq!(brief(&mut runtime, "mission-1:docs"), "Fix it.");

@@ -269,6 +269,8 @@ def exceptions_layout(text):
     """The EXCEPTIONS entries written in a check-docs.py text, and its layout problems: an entry
     not alone on its line, or two entries on neighbouring lines. Blank lines a split left
     behind are allowed."""
+    if "EXCEPTIONS = set()" in text:
+        return [], []
     start = text.index('EXCEPTIONS = {\n') + len('EXCEPTIONS = {\n')
     lines = text[start:text.index('\n}\n', start - 1) + 1].split('\n')
     entries, problems, last = [], [], None
