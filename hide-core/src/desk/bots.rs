@@ -242,13 +242,55 @@ pub(crate) fn bot_folder(
     owned_folder(desk, &folder_names(bot)?, make)
 }
 
-/// The folder a bot's Memory uses. Hide uses the existing Desk work path.
-pub(crate) fn memory_folder(desk: &Path, bot: &str) -> Result<Option<PathBuf>, FolderRefused> {
-    if bot == DEFAULT_BOT {
-        owned_folder(desk, &[hide_desk::adapter::WORK_FOLDER], true)
-    } else {
-        bot_folder(desk, bot, true)
+/// The seat's working folder, named under the runtime lock and checked
+/// on the spawn worker before a pane is opened there.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct WorkFolder {
+    desk: PathBuf,
+    pub(crate) bot: String,
+}
+
+impl WorkFolder {
+    pub(crate) fn new(desk: PathBuf, bot: String) -> Self {
+        Self { desk, bot }
     }
+
+    pub(crate) fn path(&self) -> Option<PathBuf> {
+        let mut path = self.desk.clone();
+        path.extend(work_names(&self.bot).ok()?);
+        Some(path)
+    }
+
+    pub(crate) fn check(&self) -> Result<(), String> {
+        match work_names(&self.bot).and_then(|names| owned_folder(&self.desk, &names, false)) {
+            Ok(Some(_)) => Ok(()),
+            failure => {
+                let reason = match failure {
+                    Err(FolderRefused::NotOwn(_)) => "not_owned",
+                    Err(FolderRefused::Failed(_)) => "unreadable",
+                    _ => "missing",
+                };
+                crate::diagnostic!(serde_json::json!({
+                    "component": "desk", "kind": "desk.work_folder_refused",
+                    "bot": self.bot, "reason": reason,
+                }));
+                Err(crate::coordination::FOLDER_GONE.into())
+            }
+        }
+    }
+}
+
+/// The seat, its Memory and its mission workers use the same folder.
+fn work_names(bot: &str) -> Result<Vec<&str>, FolderRefused> {
+    if bot == DEFAULT_BOT {
+        Ok(vec![hide_desk::adapter::WORK_FOLDER])
+    } else {
+        Ok(folder_names(bot)?.into())
+    }
+}
+
+pub(crate) fn memory_folder(desk: &Path, bot: &str) -> Result<Option<PathBuf>, FolderRefused> {
+    owned_folder(desk, &work_names(bot)?, true)
 }
 
 /// Every name below Desk must belong to this account and be a folder with

@@ -313,6 +313,7 @@ pub(crate) fn mission(
         title: format!("{id} title"),
         planned_title: None,
         tool: None,
+        bot_folder_name: None,
         workspace_id: "project".into(),
         project: "/fixture/main".into(),
         checkout_path: "/fixture/main".into(),

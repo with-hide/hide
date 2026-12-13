@@ -31,8 +31,8 @@ export function deviceMissions<M extends Pick<Mission, "device_id">>(missions: r
 export type MissionProject = { id: string; label: string };
 
 /** The name a mission's project shows: the catalog's, else its path's last folder for a project the catalog does not hold. */
-export function missionProjectLabel(mission: Pick<Mission, "workspace_id" | "project">, catalog: readonly Pick<Workspace, "id" | "label">[]): string {
-  return catalog.find((row) => row.id === mission.workspace_id)?.label ?? mission.project.split(/[\\/]/).filter(Boolean).at(-1) ?? mission.project;
+export function missionProjectLabel(mission: Pick<Mission, "workspace_id" | "project" | "bot_folder_name">, catalog: readonly Pick<Workspace, "id" | "label">[]): string {
+  return mission.bot_folder_name ?? catalog.find((row) => row.id === mission.workspace_id)?.label ?? mission.project.split(/[\\/]/).filter(Boolean).at(-1) ?? mission.project;
 }
 
 /**
@@ -40,10 +40,10 @@ export function missionProjectLabel(mission: Pick<Mission, "workspace_id" | "pro
  * once, by name (`missionProjectLabel`), so a project the catalog does not
  * hold still has a chip that narrows to it.
  */
-export function missionProjects(missions: readonly Pick<Mission, "workspace_id" | "project">[], catalog: readonly Pick<Workspace, "id" | "label">[]): MissionProject[] {
+export function missionProjects(missions: readonly Pick<Mission, "workspace_id" | "project" | "bot_folder_name">[], catalog: readonly Pick<Workspace, "id" | "label">[]): MissionProject[] {
   const seen = new Map<string, MissionProject>();
   for (const mission of missions) {
-    if (seen.has(mission.workspace_id)) continue;
+    if (mission.bot_folder_name || seen.has(mission.workspace_id)) continue;
     seen.set(mission.workspace_id, { id: mission.workspace_id, label: missionProjectLabel(mission, catalog) });
   }
   return [...seen.values()].sort((a, b) => a.label.localeCompare(b.label));

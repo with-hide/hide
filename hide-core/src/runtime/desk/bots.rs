@@ -38,6 +38,8 @@ pub(in crate::runtime) struct Bots {
     /// Desk's folder as given and with its links followed, normalized, for
     /// the one check that keeps it from being a project (B31).
     spellings: Vec<String>,
+    /// The engine identifies a pane by its resolved working directory.
+    canonical: Option<PathBuf>,
     /// Desk's sent files, where a bot's picture is.
     files_dir: Option<PathBuf>,
     pub(super) list: BotList,
@@ -60,6 +62,7 @@ impl Default for Bots {
         Self {
             folder: None,
             spellings: Vec::new(),
+            canonical: None,
             files_dir: None,
             list: BotList::of(&crate::desk::Stored::default()),
             unreadable: None,
@@ -84,6 +87,7 @@ impl Bots {
             .map(|folder| lexical(&hide_platform::path::to_wire_lossy(folder)))
             .collect();
         self.spellings.dedup();
+        self.canonical = canonical;
         let BotsRestored {
             list,
             unreadable,
@@ -100,7 +104,11 @@ impl Bots {
     /// The list counts as read from `folder`, as Desk's start reads it.
     #[cfg(test)]
     pub(super) fn test_read_from(&mut self, folder: PathBuf) {
-        self.folder.get_or_insert(folder);
+        if self.folder.is_none() {
+            self.spellings
+                .push(lexical(&hide_platform::path::to_wire_lossy(&folder)));
+            self.folder = Some(folder);
+        }
     }
 
     /// Each live bot's name by its id, none until the list was read: an
@@ -515,17 +523,14 @@ impl Runtime {
         if let Some(mission) = self.missions.book.conducted_open(actor) {
             return Some(mission.checkout_path.clone());
         }
-        // A project chip names its folder; a bot's default project its id.
-        let registered = |found: &dyn Fn(&crate::model::WorkspaceSnapshot) -> bool| {
-            self.catalog_workspaces()
-                .find(|workspace| {
-                    workspace.registered && workspace.device_id == node && found(workspace)
-                })
-                .map(|workspace| workspace.path.clone())
-        };
-        if let Some(body) = self.desk.threads.body(thread) {
-            let newest = body
-                .conversation
+        self.desk_mentioned_project(thread)
+            .or_else(|| self.desk_thread_project(thread))
+            .map(|workspace| workspace.path.clone())
+    }
+
+    fn desk_project_mentions(&self, thread: u64) -> impl Iterator<Item = &str> {
+        self.desk.threads.body(thread).into_iter().flat_map(|body| {
+            body.conversation
                 .items
                 .iter()
                 .rev()
@@ -533,18 +538,21 @@ impl Runtime {
                     crate::model::DeskItem::User { mentions, .. } => Some(mentions),
                     _ => None,
                 })
-                .unwrap_or(&body.head.mentions);
-            if let Some(path) = newest
+                .unwrap_or(&body.head.mentions)
                 .iter()
                 .filter(|mention| mention.kind == crate::model::DeskMentionKind::Project)
-                .find_map(|mention| registered(&|workspace| workspace.path == mention.id))
-            {
-                return Some(path);
-            }
-        }
-        let line = self.desk.threads.line(thread)?;
-        self.desk_bot_working(line.bot.as_deref())
-            .map(|workspace| workspace.path.clone())
+                .map(|mention| mention.id.as_str())
+        })
+    }
+
+    fn desk_mentioned_project(&self, thread: u64) -> Option<&crate::model::WorkspaceSnapshot> {
+        self.desk_project_mentions(thread).find_map(|path| {
+            self.catalog_workspaces().find(|workspace| {
+                workspace.registered
+                    && workspace.device_id == self.node.as_str()
+                    && workspace.path == path
+            })
+        })
     }
 
     /// The project bot `bot` (none for the default bot) works in: its
@@ -556,12 +564,7 @@ impl Runtime {
         &self,
         bot: Option<&str>,
     ) -> Option<&crate::model::WorkspaceSnapshot> {
-        let bot = self.desk.bots.list.get(self.desk.bots.owner(bot))?;
-        let project = &bot.project.as_ref()?.id;
-        let node = self.node.as_str();
-        self.catalog_workspaces().find(|workspace| {
-            workspace.registered && workspace.device_id == node && workspace.id == *project
-        })
+        self.desk_bot_registered_project(self.desk.bots.owner(bot))
     }
 
     /// The id of the live bot of this machine that `key` names, by its id
@@ -683,22 +686,109 @@ impl Runtime {
         (session, listed, unknown)
     }
 
-    /// Where a mission Hide Bot thread `actor` makes works (PRD
-    /// bot-thread-conductor D-20, B2): the project a spawn of its that names
-    /// none starts in (`desk_bot_place`), the one its operator's newest
-    /// message names, else its bot's default project, at that project's own
-    /// folder. The mission keeps it, so a project a later message names
-    /// does not move it. None for any other caller, or a thread that names
-    /// no registered project of this machine.
+    /// The seat's own folder on the core that runs this thread. No
+    /// registration is made, even when a mission starts workers there.
+    fn desk_work_folder(
+        &self,
+        actor: &crate::delivery::Actor,
+    ) -> Option<crate::desk::bots::WorkFolder> {
+        let bot = self.desk_thread_bot(self.conductor_thread(actor)?)?;
+        Some(crate::desk::bots::WorkFolder::new(
+            self.desk
+                .bots
+                .canonical
+                .as_ref()
+                .or(self.desk.bots.folder.as_ref())?
+                .clone(),
+            bot,
+        ))
+    }
+
+    /// A core predating bot folders can rewrite a record without the
+    /// owner field. Keep that local Desk path private too. A start still
+    /// has to match the live seat's exact folder below.
+    pub(in crate::runtime) fn desk_mission_uses_bot_folder(
+        &self,
+        mission: &crate::missions::Mission,
+    ) -> bool {
+        mission.bot_folder.is_some()
+            || (mission.plain_folder
+                && mission.device_id == self.node.as_str()
+                && self.desk_folder_holds(&mission.checkout_path))
+    }
+
+    pub(in crate::runtime) fn desk_folder_label(&self, bot: Option<&str>) -> String {
+        bot.and_then(|id| self.desk_bot_name(id))
+            .unwrap_or_else(|| "Hide Bot".into())
+    }
+
+    /// Only the conducting seat may supply a folder absent from the
+    /// project list, and only for its own mission on this core.
+    pub(in crate::runtime) fn desk_worker_folder(
+        &self,
+        actor: &crate::delivery::Actor,
+        machine: Option<&str>,
+        path: Option<&str>,
+    ) -> Result<Option<crate::desk::bots::WorkFolder>, String> {
+        let Some(mission) = self.missions.book.conducted_open(actor) else {
+            return Ok(None);
+        };
+        if !self.desk_mission_uses_bot_folder(mission)
+            || machine.is_some_and(|machine| machine != self.node.as_str())
+            || path != Some(mission.checkout_path.as_str())
+        {
+            return Ok(None);
+        }
+        let folder = self
+            .desk_work_folder(actor)
+            .filter(|folder| {
+                mission
+                    .bot_folder
+                    .as_ref()
+                    .is_none_or(|owner| &folder.bot == owner)
+            })
+            .ok_or("spawn_bot_folder_unavailable")?;
+        if folder
+            .path()
+            .and_then(|path| hide_platform::path::to_wire(&path).ok())
+            .as_deref()
+            != path
+        {
+            return Err("spawn_bot_folder_unavailable".into());
+        }
+        Ok(Some(folder))
+    }
+
+    /// An unresolved selection is not permission to start elsewhere.
+    /// Only a thread with neither choice gets the seat's own folder.
     pub(in crate::runtime) fn desk_mission_context(
         &self,
         actor: &crate::delivery::Actor,
-    ) -> Option<crate::workspace_control::Context> {
-        let path = self.desk_bot_place(actor, None)?;
+    ) -> Option<(crate::workspace_control::Context, Option<String>)> {
         let node = self.node.as_str();
-        project_context(self.catalog_workspaces().find(|workspace| {
-            workspace.registered && workspace.device_id == node && workspace.path == path
-        })?)
+        let thread = self.conductor_thread(actor)?;
+        if self.desk_project_mentions(thread).next().is_some() {
+            return Some((project_context(self.desk_mentioned_project(thread)?)?, None));
+        }
+        let bot = self.desk_thread_bot(thread)?;
+        if self.desk.bots.list.get(&bot)?.project.is_some() {
+            return Some((project_context(self.desk_thread_project(thread)?)?, None));
+        }
+        if self.projects_loading(node) {
+            return None;
+        }
+        let folder = self.desk_work_folder(actor)?;
+        let path = folder.path()?;
+        let workspace_id = crate::workspace::workspace_id_for_path(&path);
+        Some((
+            crate::workspace_control::Context {
+                device_id: node.into(),
+                checkout_id: crate::workspace::checkout_id_for_path(&workspace_id, &path),
+                workspace_id,
+                checkout_path: hide_platform::path::to_wire(&path).ok()?,
+            },
+            Some(folder.bot),
+        ))
     }
 
     /// Which kind of bot a line naming `bot` is of, as the usage
