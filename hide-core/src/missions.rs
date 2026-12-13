@@ -4464,7 +4464,7 @@ pub fn next_action(code: &str) -> &'static str {
             "You conduct one open mission at a time, and the refusal names the one you conduct now: finish it first (one waiting for its merges ends once the operator merges what hide mission show lists, so tell them what to merge), or close or cancel it with hide mission close, then create the next"
         }
         "mission_thread_project_unknown" => {
-            "This thread names no project for the mission: ask the operator in your reply which registered project it works in; they name it with @ in their next message, or give this bot a default project in its settings, and you create the mission again"
+            "Hide could not resolve this thread's project or bot folder. Ask the operator to check that the folder is available on the machine running the bot or name an available project with @ and retry creation"
         }
         "mission_thread_session" => {
             "A Hide Bot thread conducts the missions it starts itself, so a session it started neither makes nor takes one: report what you found to the thread the refusal names with hide letter send <it> --kind report, and it makes the mission"
@@ -4762,7 +4762,7 @@ pub fn next_action(code: &str) -> &'static str {
             "Run the command from a pane in a checkout of a registered project"
         }
         "mission_needs_git" => {
-            "This mission's project is a plain folder, not a Git repository: a code node (change) works on a branch and a waiting node (wait) on a pull request, its CI or a branch needs one too (a wait on another mission or its node does not), and so does a destination branch. Plan the work as general nodes (kind general, with a preset or none), which run in the folder itself; for code work, make the project a Git repository and create the mission again"
+            "In a plain folder, including a bot's own folder, plan general nodes without a destination. Only a wait on another mission or its node is allowed. For code or other waits, ask the operator to name a Git project with @ in the thread or use a pane there, then create a new mission"
         }
         "mission_unavailable" => {
             "Stop and tell the operator: Hide could not read its mission record (the reason is in Hide's diagnostic log); it is kept as it is, and Hide reads it again when it restarts"

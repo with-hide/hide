@@ -43,7 +43,10 @@ Asking again while the archive runs answers the same success and closes nothing 
 `--repo` and `--branch` say where the child works.
 In a Git project they are required: the child works in a worktree of `--repo` with `--branch` out, an existing one or a new one (at `--path` when given), and a spawn without them there is `spawn_repo_required`, whose next action says to pass both.
 In a project that is a plain folder, not a Git repository, the child works in the folder itself, on no branch (with-hide/hide#2479): with neither, the caller's own checkout, and with `--repo` alone, the plain-folder project of that path on the child's machine (`--device` included).
-The core names that folder before the intent is reserved (`Runtime::spawn_place`, `Runtime::checkout_kind`): a project row of that machine must hold it, and the machine's own answer for the path (this machine's path read, a device's helper) must say it is a Project of kind Folder.
+The core names that folder before reserving the intent (`Runtime::spawn_place`, `Runtime::checkout_kind`).
+For a project, its machine must hold a project row and identify the path as a Folder.
+A thread conducting a mission in its own bot folder can start workers there without registering a project.
+The core checks the folder on the machine running the bot before opening the pane and before starting the worker.
 For a folder with no row here, a paired machine's core judges ([ADR 0041](../adr/0041-peer-connection.md#the-two-cores-stream)).
 A folder no project holds gets its row from the caller's `hide <path>`, which, run by an agent, adds it as a temporary project that leaves the list once no agent works there ([projects.md](../ui-behavior/projects.md#a-folder-an-agent-opens-is-a-temporary-project)); a spawn after it has left is `spawn_repo_required` again, and the same `hide <path>` adds it again.
 A `--device` the caller cannot start on is refused first (`device_unknown`, `device_unavailable`); a folder or project list not yet answered is `spawn_project_loading`, run again; a folder gone, or whose Project is unreadable (a dangling `.git` link), `spawn_folder_unreadable`; one no project row holds, or a Git project's, `spawn_repo_required`, naming which.

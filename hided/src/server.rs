@@ -1678,7 +1678,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "That device runs an older Hide that cannot take this command; update Hide on that device, then run the same command again"
         }
         "repository_unavailable" => {
-            "Pass --repo as the path of a Git repository on that device, with --branch, then run the command again; a plain folder, not a Git repository, takes no --branch once it is added as a project on that device"
+            "For a Git repository on that device, pass --repo <path> and --branch <branch>. A plain folder takes no --branch. In a bot folder mission omit both --repo and --branch"
         }
         // A spawn with no branch works in a plain folder itself
         // (with-hide/hide#2479).
@@ -1689,7 +1689,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "Hide is still reading that project's folder; run the same command again in a few seconds"
         }
         "spawn_folder_unreadable" => {
-            "Hide could not read that project's folder: it is gone, or the Git repository it points at cannot be read. Check the folder; for a Git repository pass --repo and --branch, and for a plain folder that moved, add it as a project again"
+            "Hide could not read the folder. For a bot's own folder check that the original folder is available on the bot's machine, then retry without --repo or --branch. For a Git repository pass --repo and --branch. If a plain-folder project moved, add it again at its new path"
         }
         "agent_not_installed" => {
             "Install the agent CLI on the device so it is on the device's PATH, then run the command again"

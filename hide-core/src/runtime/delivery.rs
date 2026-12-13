@@ -1861,11 +1861,15 @@ impl Runtime {
     pub(super) fn spawn_place(
         &mut self,
         caller: &Context,
+        bot_folder: Option<&crate::desk::bots::WorkFolder>,
         machine: Option<&str>,
         repo: Option<String>,
         branch: Option<&str>,
     ) -> Result<String, String> {
         use super::CheckoutKind;
+        if branch.is_some() && bot_folder.is_some() {
+            return Err("repository_unavailable".into());
+        }
         if branch.is_some() {
             return repo.ok_or_else(|| "invalid_spawn".to_owned());
         }
@@ -1884,7 +1888,16 @@ impl Runtime {
         if self.project_ask(device, &folder)?.is_some() {
             return Ok(folder);
         }
-        let kind = self.checkout_kind(device, &folder);
+        // A thread's own mission needs no project row to start its
+        // first worker. The executor checks the seat's folder off-lock.
+        let kind = if bot_folder.is_some() {
+            Some(CheckoutKind::Folder)
+        } else if device == self.node.as_str() && self.desk_folder_holds(&folder) {
+            // A worker's engine row never lends its folder to another thread.
+            None
+        } else {
+            self.checkout_kind(device, &folder)
+        };
         // A device's projects are listed with its first session; until then
         // no folder of it can be told unheld.
         if kind.is_none()
@@ -2238,16 +2251,23 @@ impl Runtime {
                         && repo.as_ref().is_none_or(|repo| *repo == record.repo)
                 })
                 .map(|record| record.repo.clone());
+            let asked = repo
+                .take()
+                .or_else(|| self.desk_bot_place(&actor, machine.as_deref()));
+            let bot_folder = self.desk_worker_folder(
+                &actor,
+                machine.as_deref(),
+                admitted.as_deref().or(asked.as_deref()),
+            );
             let place = match admitted {
                 Some(folder) => folder,
-                None => {
-                    // A Hide Bot thread's spawn that names no project starts
-                    // where its operator's words or its bot point (B9).
-                    let asked = repo
-                        .take()
-                        .or_else(|| self.desk_bot_place(&actor, machine.as_deref()));
-                    self.spawn_place(&context, machine.as_deref(), asked, branch.as_deref())?
-                }
+                None => self.spawn_place(
+                    &context,
+                    bot_folder.as_ref(),
+                    machine.as_deref(),
+                    asked,
+                    branch.as_deref(),
+                )?,
             };
             *repo = Some(place);
             // A node's worker named by no `--profile` starts as its plan
@@ -2263,7 +2283,10 @@ impl Runtime {
             };
             *mission = self
                 .mission_spawn_admission(&actor, machine.as_deref(), intent, brief.is_some())?
-                .map(Box::new);
+                .map(|mut admission| {
+                    admission.bot_folder = bot_folder;
+                    Box::new(admission)
+                });
             // A mission's worker or checker is its Conductor's child, so it
             // folds under the Conductor; one with no parent would stand in
             // the operator's list as work they started. Only a start beside

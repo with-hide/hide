@@ -683,22 +683,67 @@ impl Runtime {
         (session, listed, unknown)
     }
 
-    /// Where a mission Hide Bot thread `actor` makes works (PRD
-    /// bot-thread-conductor D-20, B2): the project a spawn of its that names
-    /// none starts in (`desk_bot_place`), the one its operator's newest
-    /// message names, else its bot's default project, at that project's own
-    /// folder. The mission keeps it, so a project a later message names
-    /// does not move it. None for any other caller, or a thread that names
-    /// no registered project of this machine.
+    /// The seat's own folder on the core that runs this thread. No
+    /// registration is made, even when a mission starts workers there.
+    fn desk_work_folder(
+        &self,
+        actor: &crate::delivery::Actor,
+    ) -> Option<crate::desk::bots::WorkFolder> {
+        let bot = self.desk_thread_bot(self.conductor_thread(actor)?)?;
+        Some(crate::desk::bots::WorkFolder::new(
+            self.desk.bots.folder.clone()?,
+            bot,
+        ))
+    }
+
+    /// Only the conducting seat may supply a folder absent from the
+    /// project list, and only for its own mission on this core.
+    pub(in crate::runtime) fn desk_worker_folder(
+        &self,
+        actor: &crate::delivery::Actor,
+        machine: Option<&str>,
+        path: Option<&str>,
+    ) -> Option<crate::desk::bots::WorkFolder> {
+        if machine.is_some_and(|machine| machine != self.node.as_str()) {
+            return None;
+        }
+        let mission = self.missions.book.conducted_open(actor)?;
+        if !mission.plain_folder || mission.checkout_path != path? {
+            return None;
+        }
+        let folder = self.desk_work_folder(actor)?;
+        (hide_platform::path::to_wire(&folder.path()?).ok()? == mission.checkout_path)
+            .then_some(folder)
+    }
+
+    /// The project picked by the newest message or the bot wins even
+    /// while its checkout is unread. Only a thread with neither gets its
+    /// seat's working folder, after this core's first catalog read.
     pub(in crate::runtime) fn desk_mission_context(
         &self,
         actor: &crate::delivery::Actor,
-    ) -> Option<crate::workspace_control::Context> {
-        let path = self.desk_bot_place(actor, None)?;
+    ) -> Option<(crate::workspace_control::Context, bool)> {
         let node = self.node.as_str();
-        project_context(self.catalog_workspaces().find(|workspace| {
-            workspace.registered && workspace.device_id == node && workspace.path == path
-        })?)
+        if let Some(path) = self.desk_bot_place(actor, None) {
+            let workspace = self.catalog_workspaces().find(|workspace| {
+                workspace.registered && workspace.device_id == node && workspace.path == path
+            })?;
+            return Some((project_context(workspace)?, false));
+        }
+        if self.projects_loading(node) {
+            return None;
+        }
+        let path = self.desk_work_folder(actor)?.path()?;
+        let workspace_id = crate::workspace::workspace_id_for_path(&path);
+        Some((
+            crate::workspace_control::Context {
+                device_id: node.into(),
+                checkout_id: crate::workspace::checkout_id_for_path(&workspace_id, &path),
+                workspace_id,
+                checkout_path: hide_platform::path::to_wire(&path).ok()?,
+            },
+            true,
+        ))
     }
 
     /// Which kind of bot a line naming `bot` is of, as the usage

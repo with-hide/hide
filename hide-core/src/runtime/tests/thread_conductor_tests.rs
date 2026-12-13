@@ -15,8 +15,12 @@ use crate::runtime::desk::test_desk_caller;
 /// (`agent-9`, which hided makes before a thread's create) beside the
 /// fixture's panes, whose `recipient` and `reviewer` the thread started.
 fn thread_seat(runtime: &mut Runtime) -> u64 {
+    thread_seat_for(runtime, None)
+}
+
+fn thread_seat_for(runtime: &mut Runtime, bot: Option<&str>) -> u64 {
     runtime.snapshot.git_worktrees_loading = false;
-    let thread = runtime.test_bot_thread(None, "thread-session", &[], 1, 0);
+    let thread = runtime.test_bot_thread(bot, "thread-session", &[], 1, 0);
     runtime.open_test_desk();
     runtime.test_desk_seat_session(crate::desk::AdapterId::CLAUDE, "thread-session", None);
     runtime.test_bot_project(Some(("workspace", PROJECT)));
@@ -174,24 +178,69 @@ fn a_thread_makes_its_mission_in_its_project_and_conducts_it_as_itself() {
     );
 }
 
-/// D-20, B2: a thread whose words and bot name no registered project makes
-/// no mission, and the answer says what the operator chooses.
+/// A projectless thread works in its own seat folder with no project
+/// registration. The first worker can use it even before any pane exists.
 #[test]
-fn a_thread_with_no_project_makes_no_mission_and_is_told_what_to_choose() {
-    let fixture = conducting();
-    let mut runtime = fixture.runtime.lock().unwrap();
-    thread_seat(&mut runtime);
-    runtime.test_bot_project(None);
-    assert_eq!(
+fn a_projectless_thread_starts_a_plain_folder_mission_in_its_bot_folder() {
+    for (bot, relative) in [(None, "work"), (Some("b3"), "bots/b3")] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        runtime.test_dirs.push(scratch_dir("bot-mission"));
+        runtime.test_make_bot("b3", "Reports");
+        thread_seat_for(&mut runtime, bot);
+        runtime.test_bot_project(None);
+        let path = runtime.test_dirs[0].path().join("desk").join(relative);
+        let expected = hide_platform::path::to_wire(&path).unwrap();
+        let create = json!({"op":"create", "title":"Report"});
+        runtime.snapshot.git_worktrees_loading = true;
+        assert_eq!(
+            by_thread(&mut runtime, create.clone()).unwrap_err(),
+            "mission_projects_loading"
+        );
+        runtime.snapshot.git_worktrees_loading = false;
+        by_thread(&mut runtime, create).unwrap();
+        let mission = runtime.missions.book.get("mission-1").unwrap();
+        assert!(mission.plain_folder);
+        assert_eq!(mission.project, expected);
+        assert_eq!(mission.checkout_path, expected);
+        assert_eq!(mission.blueprint.destination, None);
+        assert!(!runtime.catalog_workspaces().any(|row| row.path == expected));
+        let refused = by_thread(
+            &mut runtime,
+            json!({"op":"plan","plan":{"nodes":[{
+                "key":"fix","title":"Fix","kind":"change","delivery":"direct","criteria":["Fixed"]
+            }]}}),
+        )
+        .unwrap_err();
+        assert_eq!(code(&refused), "mission_needs_git");
         by_thread(
             &mut runtime,
-            json!({"op": "create", "title": "Fix the bug"})
+            json!({"op":"plan","plan":{"nodes":[{
+                "key":"notes","title":"Notes","kind":"general","criteria":["Report saved"]
+            }]}}),
         )
-        .unwrap_err(),
-        "mission_thread_project_unknown"
-    );
-    assert!(runtime.missions.book.missions.is_empty());
-    assert!(crate::missions::next_action("mission_thread_project_unknown").contains(" with @ "));
+        .unwrap();
+        by_thread(&mut runtime, json!({"op":"start"})).unwrap();
+        let mut command = spawn(None, "mission-1:notes", Some("Write the report."));
+        if let crate::delivery::Command::Agents {
+            command: crate::coordination::Command::Spawn { repo, branch, .. },
+        } = &mut command
+        {
+            *repo = None;
+            *branch = None;
+        }
+        let node = crate::node::TEST_NODE;
+        let prepared = runtime
+            .prepare_delivery(
+                node,
+                &test_desk_caller(),
+                &crate::desk::desk_context(node),
+                None,
+                command,
+            )
+            .unwrap();
+        assert_eq!(prepared.spawn_place(), Some((expected.as_str(), None)));
+    }
 }
 
 /// D-21, B3: a thread conducts one open mission, one waiting for its merges

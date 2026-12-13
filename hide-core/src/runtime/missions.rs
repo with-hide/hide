@@ -873,6 +873,9 @@ pub struct MissionAdmission {
     /// destination.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub node_worker: bool,
+    /// Only an own-folder start needs the seat's folder check off the lock.
+    #[serde(skip)]
+    pub(crate) bot_folder: Option<crate::desk::bots::WorkFolder>,
     /// The registrations closed now, which Reopen closed holds and which
     /// hold no place under the cap (`closed_registrations.rs`).
     #[serde(default)]
@@ -3061,8 +3064,12 @@ impl Runtime {
                 let thread = self.conductor_thread(&actor).is_some();
                 let (context, place) = if thread {
                     match self.desk_mission_context(&actor) {
-                        Some(context) => {
-                            let place = self.mission_project_of(device, &context.checkout_path);
+                        Some((context, own_folder)) => {
+                            let place = if own_folder {
+                                Some((context.checkout_path.clone(), true))
+                            } else {
+                                self.mission_project_of(device, &context.checkout_path)
+                            };
                             (context, place)
                         }
                         None => (context, None),
@@ -3084,8 +3091,11 @@ impl Runtime {
                 if !(1..=crate::missions::CAP_LIMIT).contains(&cap) {
                     return Err("mission_cap_out_of_range".into());
                 }
-                let destination =
-                    self.checkout_destination(device, &project, &context.checkout_path);
+                let destination = if plain_folder {
+                    None
+                } else {
+                    self.checkout_destination(device, &project, &context.checkout_path)
+                };
                 let id = self.missions.book.allocate();
                 let mission = Mission {
                     id: id.clone(),
@@ -5043,6 +5053,7 @@ impl Runtime {
             destination: mission.blueprint.destination.clone(),
             project,
             node_worker: node.is_some(),
+            bot_folder: None,
             closed: self.closed_registration_ids().into_iter().collect(),
         }))
     }
