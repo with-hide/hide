@@ -117,9 +117,14 @@ def missing_duration_note(tests, table, name):
     missing = [test for test in tests if test not in table]
     if not missing:
         return None
+    # A filtered list can omit valid measurements. Offer same-file entries
+    # for inspection, never as automatic substitutes for renamed tests.
+    files = {test.partition(" › ")[0] for test in missing[:3]}
+    unlisted = sorted(test for test in table.keys() - set(tests) if test.partition(" › ")[0] in files)
+    related = f". Other measurements in those files: {', '.join(unlisted[:3])}" if unlisted else ""
     return (
         f"{len(missing)} of {len(tests)} listed tests are not in {name} and weigh its median "
-        f"({', '.join(missing[:3])}{', ...' if len(missing) > 3 else ''}); refresh it"
+        f"({', '.join(missing[:3])}{', ...' if len(missing) > 3 else ''}); refresh it{related}"
     )
 
 

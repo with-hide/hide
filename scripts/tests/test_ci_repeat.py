@@ -94,6 +94,16 @@ class WebBudget(unittest.TestCase):
         self.assertEqual((plan["tests"], plan["seconds"], plan["repeat"]), (3, 60.0, 10))
         self.assertEqual(repeat.e2e_shard.weights(["a.spec.ts › new"], table), {"a.spec.ts › new": 20.0})
 
+    def test_timing_correction_cannot_cut_repeats_of_a_mixed_change(self):
+        table = repeat.e2e_shard.read_table(ROOT / repeat.WEB_TABLE)
+        tests = [name for name in table if name.startswith(("wait-memory.spec.ts › ", "wait-run.spec.ts › "))]
+        plan = self.plan(table, *tests)
+        # Both specs previously ran ten times. Charging their new combined
+        # 324 s to the repeat budget would cut both to seven.
+        self.assertEqual((plan["seconds"], plan["repeat"]), (324, 10))
+        self.assertGreater(plan["shards"], 1)
+        self.assertLessEqual(plan["shards"], repeat.WEB_MAX_SHARDS)
+
     def test_a_spec_under_600_s_of_repeats_runs_on_one_shard(self):
         plan = self.plan({"a.spec.ts › one": 6.6})
         self.assertEqual((plan["repeat"], plan["shards"], plan["parts"], plan["heaviest"]), (10, 1, 1, 66.0))
@@ -1058,7 +1068,8 @@ class Command(unittest.TestCase):
             result, outputs = self.run_script(*args)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("::warning::", result.stderr)
-            self.assertIn("slow.spec.ts", result.stderr)
+            self.assertIn("slow.spec.ts › new", result.stderr)
+            self.assertIn("slow.spec.ts › old", result.stderr)
             self.assertEqual((outputs["web-repeat"], outputs["web-shards"]), ("10", "1"))
             table.write_text(json.dumps({"slow.spec.ts › new": 204}))
             result, outputs = self.run_script(*args)

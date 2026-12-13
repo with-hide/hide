@@ -42,7 +42,8 @@ Two budgets, because a web test costs seconds and a unit or Rust test does not:
 * Web specs: `WEB_BUDGET_SECONDS` recorded test-seconds for the pull request,
   read from the Linux suite's duration table (`WEB_TABLE`, the one
   `scripts/e2e-shard.py` deals the web shards by; a test it does not know
-  weighs the table's median, as there). One pass is the summed seconds of the
+  weighs the table's median, as there). Only the repeat count uses the
+  reviewed caps in WEB_BUDGET_CAPS. One pass is the summed seconds of the
   tests `playwright test --list` names, and each test runs
   `clamp(floor(WEB_BUDGET_SECONDS / one pass), MIN_REPEAT, MAX_REPEAT)` times.
   The specs run on as many shards of `web-e2e.yml` as keep each one at
@@ -118,6 +119,7 @@ WEB_MAX_SHARDS = 4
 WEB_OVER_BUDGET_MAX_SHARDS = 6
 # The Linux suite's table, which a pull request's web repeat runs against.
 WEB_TABLE = "web/e2e/shard-durations.json"
+WEB_BUDGET_CAPS = Path(__file__).resolve().parents[1] / "web/e2e/repeat-budget-caps.json"
 MIN_REPEAT = 3
 MAX_REPEAT = 10
 # A hand run names its own repeat; this is the most it may ask for, so a typo
@@ -267,14 +269,21 @@ def web_plan(listing, table):
     # report drift. Surface the missing measurement at the decision itself.
     missing = e2e_shard.missing_duration_note(tests, table, "the web duration table")
     if missing:
-        print(f"::warning::{missing}", file=sys.stderr)
-    one_pass = sum(e2e_shard.weights(tests, table).values())
-    if one_pass > 0:
-        times = max(MIN_REPEAT, min(MAX_REPEAT, math.floor(WEB_BUDGET_SECONDS / one_pass)))
+        print(f"::warning::{flaky_report.escape_data(missing)}", file=sys.stderr)
+    # A corrected duration can otherwise cut every test's repeat on a mixed
+    # change. Preserve reviewed count weights without understating shard load.
+    weights = e2e_shard.weights(tests, table)
+    one_pass = sum(weights.values())
+    caps = e2e_shard.read_table(WEB_BUDGET_CAPS)
+    if any(not math.isfinite(cap) or cap <= 0 for cap in caps.values()):
+        raise ValueError("web repeat budget caps must be positive finite seconds")
+    budget_pass = sum(min(seconds, caps.get(test, seconds)) for test, seconds in weights.items())
+    if budget_pass > 0:
+        times = max(MIN_REPEAT, min(MAX_REPEAT, math.floor(WEB_BUDGET_SECONDS / budget_pass)))
     else:
         # Tests the Linux lane only skips cost it nothing.
         times = MAX_REPEAT
-    most = WEB_MAX_SHARDS if one_pass * times <= WEB_BUDGET_SECONDS else WEB_OVER_BUDGET_MAX_SHARDS
+    most = WEB_MAX_SHARDS if budget_pass * times <= WEB_BUDGET_SECONDS else WEB_OVER_BUDGET_MAX_SHARDS
     candidates = []
     # No more groups than tests and no more parts than repeats: a shard with
     # no test or no run would prove nothing.
@@ -286,7 +295,8 @@ def web_plan(listing, table):
             shards = groups * parts
             candidates.append(((0, shards, parts, heaviest) if fits else (1, heaviest, shards, parts), groups, parts, heaviest))
     _, groups, parts, heaviest = min(candidates)
-    return {"tests": len(tests), "seconds": round(one_pass, 1), "repeat": times, "shards": groups * parts,
+    return {"tests": len(tests), "seconds": round(one_pass, 1), "budget_seconds": round(budget_pass, 1),
+            "repeat": times, "shards": groups * parts,
             "parts": parts, "heaviest": round(heaviest, 1)}
 
 
@@ -1359,7 +1369,8 @@ def main():
             write_outputs(decision)
             if os.environ.get("GITHUB_STEP_SUMMARY"):
                 with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-                    web = (f"{plan['tests']} ({plan['seconds']} s a pass, the heaviest of {plan['shards']} shards "
+                    web = (f"{plan['tests']} ({plan['seconds']} s a pass, {plan['budget_seconds']} s for the count, "
+                           f"the heaviest of {plan['shards']} shards "
                            f"in {plan['parts']} repeat parts {plan['heaviest']} s)") if plan else "not counted"
                     summary.write(f"Tests counted: web={web}, "
                                   f"units={args.units_count or 'not counted'}, Rust={args.rust_count or 'not counted'}; "

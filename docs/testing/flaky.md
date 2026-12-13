@@ -1,6 +1,6 @@
 # Flaky tests, the repeat lane and nightly failures
 
-- Code: `scripts/ci-flaky-report.py`, `scripts/ci-repeat.py`, `web/scripts/e2e-test-lines.mjs`, `scripts/check-stress-report.py`, `.github/workflows/repeat-comparison.yml`, `scripts/agent-canary-record.py`, `.config/nextest.toml`, `web/playwright.config.ts`, `web/e2e/windows-sockets-reporter.ts`, `web/e2e/unit-failure-reporter.ts`
+- Code: `scripts/ci-flaky-report.py`, `scripts/ci-repeat.py`, `web/e2e/repeat-budget-caps.json`, `web/scripts/e2e-test-lines.mjs`, `scripts/check-stress-report.py`, `.github/workflows/repeat-comparison.yml`, `scripts/agent-canary-record.py`, `.config/nextest.toml`, `web/playwright.config.ts`, `web/e2e/windows-sockets-reporter.ts`, `web/e2e/unit-failure-reporter.ts`
 - Index: [TESTING.md](../TESTING.md)
 
 ## Flaky tests
@@ -122,8 +122,11 @@ Nothing is handed to the nightly.
 - **The web specs' budget is 2400 recorded test-seconds for the pull request.**
   A web test costs seconds, from 1 to 150 of them, so a count of runs said nothing about how long the leg took: one spec of 132 runs at 38 s each held one runner for 84 minutes, and the web leg ended last in 28 % of the pull request runs that ran lanes (measured 2026-11-23 to 27).
   Playwright's own `--list` names the tests that will run (so a loop that declares tests counts as many as it runs), and each weighs its recorded seconds in the Linux table `web/e2e/shard-durations.json`, a test the table lacks weighing the table's median as `scripts/e2e-shard.py` weighs it.
-  One pass is their sum, and each test runs `clamp(floor(2400 / one pass), 3, 10)` times: a 6.6-second spec runs 10 times on one shard, a spec of 286 seconds 8 times, and one of 630 seconds 3 times.
-  The specs run on as many of `web-e2e.yml`'s shards as keep each at 600 s of planned test time or less, at most four; when even three repeats exceed 2400 seconds they run three times anyway, over the budget, on at most six.
+  For the count only, `web/e2e/repeat-budget-caps.json` limits a corrected timing to its previous budget weight when adopting the full value would reduce coverage in mixed changes.
+  The full time still sizes the shards, so actual planned work can exceed the count budget.
+  The summary shows both times.
+  One budget pass is the sum of the count weights, and each test runs `clamp(floor(2400 / one budget pass), 3, 10)` times: a 6.6-second spec runs 10 times on one shard, a spec of 286 seconds 8 times, and one of 630 seconds 3 times.
+  The specs run on as many of `web-e2e.yml`'s shards as keep each at 600 s of planned test time or less, at most four; when even three budget passes exceed 2400 seconds they run three times anyway, over the budget, on at most six.
   A shard runs one group of the tests, dealt by `e2e-shard.py split` as the suite's shards are, for one part of the repeat, so a test heavier than a shard's share repeats on several runners: one test of 150 s runs its ten repeats as 4, 3 and 3 on three shards.
   The repeat is cut only where dealing the tests alone needs more shards, and with no plan under 600 s the shards are the ones whose heaviest is lightest.
   `web_plan` in `scripts/ci-repeat.py` makes the plan and `shard_share` gives each shard its group and repeat; over the 2026-11 table, 133 of the 146 specs plan one shard that builds in place, and none plans a shard over 600 s.
