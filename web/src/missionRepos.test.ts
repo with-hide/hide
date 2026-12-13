@@ -53,7 +53,7 @@ it("names one destination in the head for one repository, and one per repository
   expect(headDestinations({ destination: "main", nodes: [at("pay", "be-b"), at("fix", "be-b")], repos })).toEqual([{ key: "be-b", repo: null, branch: "develop" }]);
   expect(headDestinations({ nodes: [at("pay", "be-b")], repos })).toEqual([{ key: "be-b", repo: null, branch: "develop" }]);
   // A core before repositories: the mission's destination, as before.
-  expect(headDestinations({ destination: "main", nodes: [{ key: "a", kind: "change" }] })).toEqual([{ key: "", repo: null, branch: "main" }]);
+  expect(headDestinations({ destination: "main", nodes: [{ kind: "change" }] })).toEqual([{ key: "", repo: null, branch: "main" }]);
   // Research, verification and outside nodes land in no branch of the mission's, so the head names none.
   expect(headDestinations({ destination: "main", nodes: [at("look", "shop", "general")] })).toEqual([]);
   expect(headDestinations({ nodes: [at("api", "shop")] })).toEqual([]);

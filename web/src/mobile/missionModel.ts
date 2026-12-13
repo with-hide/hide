@@ -15,7 +15,6 @@ import {
 } from "../missions";
 import { branchLine, type BranchLine, type LineNode } from "../missionLine";
 import { nodeRepoName, repoDestination, sameRepoNodes } from "../missionRepos";
-import type { MissionHeldNode } from "../snapshot";
 import type { Notices } from "../notices";
 import type { AgentKey, PhoneMission, PhoneMissionNode, PhonePr } from "./protocol";
 import { usePhone } from "./store";
@@ -85,9 +84,14 @@ export function usePhoneBranchLine(mission: PhoneMission, node: PhoneMissionNode
   }, [mission, node]);
 }
 
-/** The references a phone mission's steps carry, by number, and a held cell's, so a reason names a gitlab.com merge request `!12`. */
-export function phonePulls(mission: PhoneMission, held?: Pick<MissionHeldNode, "pr" | "reference">): MissionPulls {
-  return pullRefs([...mission.nodes.map((node) => phoneLineNode(node)), ...(held ? [{ attention: held }] : [])]);
+/** The references a phone mission's steps carry, by repository and number, so a reason names a gitlab.com merge request `!12`. */
+export function phonePulls(mission: PhoneMission): MissionPulls {
+  return pullRefs(phoneSteps(mission));
+}
+
+/** A phone mission's steps as the desktop's rules read them (`phoneLineNode`). */
+export function phoneSteps(mission: PhoneMission): LineNode[] {
+  return mission.nodes.map((node) => phoneLineNode(node));
 }
 
 /** The progress words and counts of the head: `n / m` of the steps in the plan. */

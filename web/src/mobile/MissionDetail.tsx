@@ -16,13 +16,13 @@ import { cn } from "../lib/utils";
 import { ANSWER_LIMIT, answerView, reasonKey, usePressedAnswer, writtenAnswer } from "../missionAnswer";
 import { STATE_PILL } from "../missionList";
 import { headDestinations } from "../missionRepos";
-import { DECISION_VIEWS_SHOWN, attentionReasonText, decisionAnswered, gatesAhead, missionCells, missionOpen, heldRowChoices, type HeldRowChoice, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, skipWords } from "../missions";
+import { DECISION_VIEWS_SHOWN, decisionAnswered, gatesAhead, missionCells, missionOpen, heldReasonText, heldRowChoices, type HeldRowChoice, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, skipWords } from "../missions";
 import { answerMission, askMissionMaterial, goBack, openDetail, reopenMissionView, settleMissionAnswer, settleMissionNet } from "./connection";
 import { PhoneMissionMap } from "./PhoneMissionMap";
 import { MissionSteps } from "./MissionSteps";
 import { Composer, PageHead } from "./layout";
 import { OfflineText } from "./OfflineText";
-import { phonePulls, progress } from "./missionModel";
+import { phoneSteps, progress } from "./missionModel";
 import { AgentStatusMark } from "./parts";
 import type { MissionHeldNode, MissionSafetyNet, MissionSkip } from "../snapshot";
 import { noticeText, type AgentKey, type PhoneDecisionView, type PhoneMission } from "./protocol";
@@ -164,7 +164,7 @@ function HeldStep({ mission, held, disabled, onChoose }: { mission: PhoneMission
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="break-keep text-body text-foreground">{held.title}</span>
         <span className="break-keep text-caption text-muted-foreground">
-          {attentionReasonText(held.reason, held.pr, t, 0, phonePulls(mission, held))}
+          {heldReasonText(held, phoneSteps(mission), t)}
           {age ? ` · ${t("mission.net.age", { age })}` : null}
         </span>
       </span>

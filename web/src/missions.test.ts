@@ -4,11 +4,11 @@ import { describe, expect, it } from "vitest";
 import { STRENGTHS } from "./conductorSettings";
 import { english } from "./i18n/catalogs";
 import { initializeInterfaceI18n } from "./i18n/instance";
-import { heldLettersText, namesRepositories, heldNodes, heldRowChoices, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, missionDelay, missionTurn, nodeWait, missionNumber, nodeWork, nodeWorkWords, nodeSteps, holdReason, attentionPr, attentionRepo, attentionWords, missionAsks, cardLine, checkerState, eventWords, hideWords, lineOutrun, nodeResumable, summaryGroups, liveNodes, conductorState, missionResultCounts, reportLine, chipWords, conductedBy, criteriaTally, itemNames, launchSession, runWords, criterionName, missionHeadCells, criterionNote, defectEdges, firstPlans, landingLeft, mainCommit, nodeLanded, missionCells, missionOfPane, missionWorkedIn, missionResults, missionStalled, missionTally, missionTone, missionWorkLine, neighbours, nodeLook, nodeResult, nodeSpans, nodeTook, nodeTone, paneChipWords, missionCounts, nodeLine, nodeMark, nodePace, pacedSteps, workerAsleep, conductorResume, stackWaiting, stageWord, takeOverPrompt, takeOverProvider, turnItems, warningWords, workerEscalation, escalationWhy, attentionReasonText, pullRefs, missionPull, mergePull, nodeRepo, repoWorkspace, type EscalationCause } from "./missions";
+import { heldLettersText, heldReasonText, namesRepositories, heldNodes, heldRowChoices, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, missionDelay, missionTurn, nodeWait, missionNumber, nodeWork, nodeWorkWords, nodeSteps, holdReason, attentionPr, attentionRepo, attentionWords, missionAsks, cardLine, checkerState, eventWords, hideWords, lineOutrun, nodeResumable, summaryGroups, liveNodes, conductorState, missionResultCounts, reportLine, chipWords, conductedBy, criteriaTally, itemNames, launchSession, runWords, criterionName, missionHeadCells, criterionNote, defectEdges, firstPlans, landingLeft, mainCommit, nodeLanded, missionCells, missionOfPane, missionWorkedIn, missionResults, missionStalled, missionTally, missionTone, missionWorkLine, neighbours, nodeLook, nodeResult, nodeSpans, nodeTook, nodeTone, paneChipWords, missionCounts, nodeLine, nodeMark, nodePace, pacedSteps, workerAsleep, conductorResume, stackWaiting, stageWord, takeOverPrompt, takeOverProvider, turnItems, warningWords, workerEscalation, escalationWhy, attentionReasonText, pullRefs, missionPull, mergePull, nodeRepo, repoWorkspace, type EscalationCause } from "./missions";
 import { HEAD_FILL, TONE_FILL } from "./components/mission-tone";
 import { kindWord } from "./missionLine";
 import { missionAskMore, missionAskText, missionEntry, missionPillKey, rowActionKey, rowLine, rowLineText, rowMark } from "./missionList";
-import { missionEntries } from "./mobile/missionModel";
+import { missionEntries, phoneSteps } from "./mobile/missionModel";
 import type { Notices } from "./notices";
 import { notice } from "../test/notices";
 import type { PhoneMission } from "./mobile/protocol";
@@ -713,6 +713,19 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
     expect(namesRepositories([api, one])).toBe(false);
     expect(eventWords({ at_unix_ms: 1, kind: "pr_opened", node: "api", pr: 12 }, t, pullRefs([api, one])).what).toBe("PR #12 opened");
     expect(namesRepositories([node("a"), node("b")])).toBe(false);
+  });
+
+  it("names a held node's pull request by its node's repository, and never counts the held cell as a repository of its own, on the desktop and the phone (PRD mission-multi-repo B-7)", () => {
+    const ref = (path: string, number: number) => ({ repository: { host: "github", authority: "github.com", path }, number, key: `github.com/${path}#${number}`, label: `#${number}`, url: "", checks_url: "", files_url: "" });
+    const held = { key: "fix", title: "Fix", reason: "pr_closed" as const, pr: 12, reference: ref("acme/shop", 12), since_unix_ms: 1 };
+    // One repository: the reason reads as before, on the desktop's nodes and on the phone's steps.
+    const shop = [node("fix", { pr: 12, pr_reference: ref("acme/shop", 12), repos: [{ key: "shop" }] }), node("docs", { repos: [{ key: "shop" }] })];
+    expect(heldReasonText(held, shop, t)).toBe("PR #12 closed without a merge");
+    const phone = { nodes: shop.map((one) => ({ ...one, repos: ["shop"], worker_agent: null, agent: null, escalation: null })) } as unknown as PhoneMission;
+    expect(heldReasonText(held, phoneSteps(phone), t)).toBe("PR #12 closed without a merge");
+    // Two: the held node's own repository names it.
+    const two = [node("api", { repos: [{ key: "be-a" }] }), node("fix", { pr: 12, pr_reference: ref("acme/fe-a", 12), repos: [{ key: "fe-a" }] })];
+    expect(heldReasonText({ ...held, reference: ref("acme/fe-a", 12) }, two, t)).toBe("fe-a #12 closed without a merge");
   });
 
   it("names a waited-on or stacked-on merge request of a gitlab.com project `MR !n` from the reference the core carries beside its number (D1)", () => {
