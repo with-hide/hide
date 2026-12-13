@@ -1186,9 +1186,9 @@ pub struct ConnectionStarter {
     pub name: String,
 }
 
-/// A Hide Bot thread named on a row: its number and its bot, which a row
-/// whose press opens that thread (`SidebarAgentSnapshot::opens`) wears the
-/// face of.
+/// A Hide Bot thread a press opens: its number and its bot, whose face and
+/// name the thing pressed wears, such as a mission's thread Conductor
+/// (`ConductorView::thread`, PRD bot-thread-conductor D-15).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BotThreadRef {
     /// The thread's bot (`ThreadLine::bot`); absent for the default bot's,
@@ -1254,16 +1254,6 @@ impl BotOwner {
     /// operator's, so the row itself stands on none (mission-147).
     pub fn stood_for(&self) -> bool {
         !self.thread_answers()
-    }
-
-    /// What a press on the row opens instead of its own session: the
-    /// thread, for the Conductor it handed off. The row is read whenever
-    /// that thread is (`agent_state::looked_through_threads`).
-    pub fn opens(&self) -> Option<BotThreadRef> {
-        (self.hold == BotHold::Conductor).then(|| BotThreadRef {
-            bot: self.bot.clone(),
-            thread: self.thread,
-        })
     }
 }
 
@@ -3052,12 +3042,6 @@ pub struct SidebarAgentSnapshot {
     /// the thread left, when they are the operator's own again.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bot_owner: Option<BotOwner>,
-    /// What a press on the row opens instead of its own session
-    /// (`BotOwner::opens`), whose bot's face the row wears in its agent
-    /// logo's place; a screen follows it and judges nothing of its own.
-    /// Laid with `bot_owner`; absent for every row a press opens itself.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub opens: Option<BotThreadRef>,
     /// The operator's own lists leave this row out
     /// (`agent_state::listed_for_operator`): work Hide AI's home, an
     /// external tool or a Hide Bot thread keeps, while it asks nothing of

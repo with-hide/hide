@@ -372,7 +372,6 @@ impl Runtime {
                     };
                     Some(owner(work.thread, hold))
                 });
-            agent.opens = agent.bot_owner.as_ref().and_then(BotOwner::opens);
         }
     }
 

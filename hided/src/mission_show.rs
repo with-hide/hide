@@ -542,7 +542,7 @@ fn draw_mission(mission: &Value, now: u64) -> Result<String, String> {
     }
     // A Hide Bot thread conducts as itself, not from a pane (PRD
     // bot-thread-conductor D-02).
-    if let Some(thread) = mission["conductor"]["thread"].as_u64() {
+    if let Some(thread) = mission["conductor"]["thread"]["thread"].as_u64() {
         let _ = writeln!(out, "Conductor · Hide Bot thread #{thread}");
     }
     if mission["conductor"]["present"] == false && mission["status"] != "done" {
@@ -1025,7 +1025,7 @@ mod tests {
     #[test]
     fn a_thread_conductor_is_named_by_its_thread() {
         let mut shown = mission();
-        shown["mission"]["conductor"] = json!({"present": true, "thread": 109});
+        shown["mission"]["conductor"] = json!({"present": true, "thread": {"bot": "b3", "thread": 109}});
         let drawn = draw(&shown, NOW).unwrap();
         assert!(
             drawn.contains("\nConductor · Hide Bot thread #109\n"),

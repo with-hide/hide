@@ -150,7 +150,7 @@ export type RowTurn = {
   left: { background: number; children: number; subagents: number };
 };
 
-/** A Hide Bot thread a row names (`BotThreadRef`): its bot, absent for the default bot's, and its number. */
+/** A Hide Bot thread a press opens (`BotThreadRef`): its bot, absent for the default bot's, and its number. */
 export type BotThreadRef = { bot?: string; thread: number };
 
 export type AgentRow = {
@@ -164,12 +164,6 @@ export type AgentRow = {
   tool?: ToolWork;
   /** The operator's lists leave this row out (`agent_state::listed_for_operator`); the core's scopes already did, and the phone reads it. */
   unlisted?: boolean;
-  /**
-   * What a press on the row opens instead of its own session (`SidebarAgentSnapshot::opens`, mission-150): the Hide Bot thread that
-   * handed it off as a mission's Conductor, whose bot's face the row wears in its logo's place. The core decides it from the thread
-   * that owns the row; a screen follows it and judges nothing of its own. Absent for every row a press opens itself.
-   */
-  opens?: BotThreadRef;
   resolved?: { at_unix_ms: number; source: "operator" | "automatic" } | null;
   /** Resolved within the last 24 hours, so Sessions still lists it. */
   resolved_recent?: boolean;
@@ -1749,7 +1743,7 @@ export type MissionAnswerState = "sending" | "waiting" | "unconfirmed";
 /** The operator's answer from the banner (`AnswerView`); `option` counts from 1, none for a written answer. */
 /** What a waiting answer waits for (`mission_answer_hold`, `AnswerHold`): the Conductor works, the operator's own typing is in its input, the quiet period just after either, a menu of its own waits, another wait that ends on its own, or `지금 보내기` was pressed. */
 export type MissionAnswerHold = "working" | "typing" | "recent" | "approval" | "other" | "forced";
-export type MissionAnswer = { key: number; text: string; option: number | null; state: MissionAnswerState; /** Absent from an older core and from the phone's relay. */ hold?: MissionAnswerHold };
+export type MissionAnswer = { key: number; text: string; option: number | null; /** Absent for a Hide Bot thread Conductor's answer, which its next turn takes: nothing is typed, so there is no delivery to say (PRD bot-thread-conductor D-07). */ state?: MissionAnswerState; /** Absent from an older core and from the phone's relay. */ hold?: MissionAnswerHold };
 /** Why the last answer did not reach the Conductor, or why one still waits (`session_unreadable`) (`mission_answer_failure`, B28, B39). */
 export type MissionAnswerFailure = "conductor_gone" | "device_disconnected" | "send_failed" | "session_unreadable";
 
@@ -2013,8 +2007,12 @@ export type Mission = {
   exempt: boolean;
   /** Settings › Mission's default when the mission was created, then what its plan names; null for one from before verification strength. */
   strength: MissionStrength | null;
-  /** `takes_answers`: its agent takes an answer typed from the banner, which the doorbell types only into the agents it rings (B26). */
-  conductor: { pane_id: string; name: string; agent_kind: string; session: WorkSession | null; present: boolean; takes_answers: boolean };
+  /**
+   * `takes_answers`: it takes the banner's answer, a Hide Bot thread always and a pane only when the doorbell rings its agent (B26).
+   * `thread`: the Hide Bot thread that conducts, where a press on the Conductor goes in place of its pane, whose bot's face and name and
+   * `#n` it wears (PRD bot-thread-conductor D-15, D-23); absent for a pane Conductor and from a core before it.
+   */
+  conductor: { pane_id: string; name: string; agent_kind: string; session: WorkSession | null; present: boolean; takes_answers: boolean; thread?: BotThreadRef };
   nodes: MissionNode[];
   merge_order: string[];
   /** The nodes left to merge or join, by key, in the order to take them; the core orders them (B18, B25). */

@@ -672,3 +672,39 @@ fn a_thread_records_its_own_check_in_its_missions_folder() {
         crate::mission_criteria::CriterionState::Pass
     );
 }
+
+/// PRD bot-thread-conductor D-07, D-15, B4, B17 (c1): the mission screens'
+/// Conductor of a thread's mission names the thread a press goes to, which
+/// takes the operator's answer, and that answer carries no delivery state;
+/// no row names a thread to open in its own place any more.
+#[test]
+fn a_thread_conductors_view_names_its_thread_and_its_answer_has_no_delivery_state() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let thread = thread_seat(&mut runtime);
+    by_thread(
+        &mut runtime,
+        json!({"op": "create", "title": "Fix the bug"}),
+    )
+    .unwrap();
+    by_thread(&mut runtime, criteria_plan()).unwrap();
+    by_thread(
+        &mut runtime,
+        json!({"op": "decide", "line": "Which base?", "options": ["main", "next"]}),
+    )
+    .unwrap();
+    assert!(runtime.mission_answer_event("mission-1", 1, Some(1), None, false));
+    let view = serde_json::to_value(runtime.mission_view_of("mission-1").unwrap()).unwrap();
+    assert_eq!(view["conductor"]["thread"], json!({"thread": thread}));
+    assert_eq!(view["conductor"]["takes_answers"], true);
+    assert_eq!(
+        view["answer"],
+        json!({"key": 1, "text": "main", "option": 1}),
+        "no delivery state, nothing to send again"
+    );
+
+    let mut row = runtime.snapshot.navigator.agents[0].clone();
+    row.bot_owner = Some(crate::model::BotOwner::kept(thread));
+    let row = serde_json::to_value(&row).unwrap();
+    assert!(row.get("bot_owner").is_some() && row.get("opens").is_none());
+}

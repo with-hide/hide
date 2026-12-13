@@ -57,7 +57,8 @@ export function answerView(mission: AnswerSource, device: string | null, pressed
   const key = question?.key ?? 0;
   const answer = mission.answer?.key === key ? mission.answer : null;
   const resending = pressed?.resend === true && answer?.state === "unconfirmed";
-  const shown = answer && !resending ? { text: answer.text, state: answer.state, hold: answer.hold } : pressed ? { text: pressed.text, state: "sending" as const, hold: undefined } : null;
+  // A thread Conductor's answer has no delivery state: its next turn takes it, so it reads as being read (PRD bot-thread-conductor D-07).
+  const shown = answer && !resending ? { text: answer.text, state: answer.state ?? ("sending" as const), hold: answer.hold } : pressed ? { text: pressed.text, state: "sending" as const, hold: undefined } : null;
   const sent: AnswerView["sent"] = shown ? { text: shown.text, state: shown.state, ...sentLine(shown.state, mission.answer_failed, shown.hold), canNow: shown.state === "waiting" && (shown.hold === "working" || shown.hold === "typing" || shown.hold === "recent") } : null;
   const gone = !mission.conductor.present;
   const offline = mission.stale;

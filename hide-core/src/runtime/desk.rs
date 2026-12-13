@@ -20,6 +20,7 @@
 mod ask;
 mod bot_files;
 pub(super) mod bots;
+mod conducting;
 mod connections;
 mod glance;
 pub(super) mod jobs;

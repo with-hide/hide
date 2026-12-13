@@ -472,13 +472,6 @@ pub mod phone {
         /// it reads nothing new.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub tool: Option<String>,
-        /// What a press on the row opens instead of its own detail, the
-        /// desktop row's (`SidebarAgentSnapshot::opens`): the Hide Bot
-        /// thread, whose bot's face the row wears. Absent on every other
-        /// row, so a phone that predates it reads nothing new; a phone reads
-        /// an older Mac's `bot_conductor` as this (`rowOpens`).
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub opens: Option<crate::model::BotThreadRef>,
         /// The Hide Bot thread that owns the row (`SidebarAgentSnapshot::bot_owner`),
         /// read off the row by [`bot_owner_of`]: a row its thread's stands
         /// for stands on no list and rides beside it (`WireGroups::folded`),
@@ -1380,7 +1373,6 @@ pub mod phone {
                     .pointer("/tool/name")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
-                opens: bot_owner.as_ref().and_then(crate::model::BotOwner::opens),
                 bot_owner,
                 mark: str_of(agent, "mark").to_owned(),
                 wait: agent.get("wait").and_then(Value::as_str).map(str::to_owned),

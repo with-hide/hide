@@ -175,7 +175,11 @@ pub struct AnswerView {
     pub key: u64,
     pub text: String,
     pub option: Option<u8>,
-    pub state: AnswerState,
+    /// Where its delivery stands; absent for a Hide Bot thread Conductor's
+    /// answer, which its next turn takes and which has no delivery to say
+    /// (PRD bot-thread-conductor D-07).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<AnswerState>,
     /// What the answer waits for while it is `waiting`, so the banner says it
     /// and offers `지금 보내기` where pressing could help.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -213,11 +217,12 @@ pub struct ConductorView {
     /// types only into the agents it rings (PRD mission-plan-visibility
     /// B26), and the banner sends any other to the conversation.
     pub takes_answers: bool,
-    /// The Hide Bot thread that conducts, by its number, where a thread does
-    /// (PRD bot-thread-conductor D-02): `hide mission show` names it `#n`
-    /// rather than as a pane.
+    /// Where a press on the Conductor goes: the Hide Bot thread that
+    /// conducts, in its bot's room, whose face, name and `#n` the Conductor
+    /// wears, when a thread does (PRD bot-thread-conductor D-02, D-15, D-23);
+    /// absent, the Conductor's pane (`pane_id`).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub thread: Option<u64>,
+    pub thread: Option<crate::model::BotThreadRef>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -4664,10 +4669,28 @@ impl Runtime {
             .map(seen_of)
     }
 
+    /// Whether the Conductor `actor` names is there to take the mission's
+    /// input (PRD bot-thread-conductor D-02): a pane Conductor while its
+    /// pane runs the same identity, a Hide Bot thread while Hide Bot is on
+    /// and the thread stands, seat or none (`Runtime::desk_conducts`). The
+    /// one presence every reader asks (the safety net, take-over, the
+    /// answer's intake, the map's `Conductor 없음`).
     pub(crate) fn conductor_present(&self, actor: &Actor) -> bool {
+        if let Some(thread) = self.conductor_thread(actor) {
+            return self.desk_conducts(thread);
+        }
         self.delivery_observations
             .get(&actor.pane_id)
             .is_some_and(|observation| observation.actor.same_identity(actor))
+    }
+
+    /// Whether the Conductor `actor` names takes the operator's answer from
+    /// the map, a card or a phone (D-02, D-08): a thread always, as its next
+    /// turn's input; a pane only when its agent is one the doorbell types
+    /// into, the last step that writes into a pane.
+    pub(crate) fn conductor_takes_answers(&self, actor: &Actor) -> bool {
+        self.conductor_thread(actor).is_some()
+            || crate::delivery::doorbell::bell_target(&actor.kind)
     }
 
     /// An open mission whose Conductor's pane is gone and whose Conductor's
@@ -5888,6 +5911,7 @@ impl Runtime {
         let project = self.mission_home(mission);
         let blocked = mission.blocked();
         let conductor_present = self.conductor_present(&mission.conductor.actor);
+        let thread_conducts = self.conductor_thread(&mission.conductor.actor).is_some();
         let operator_waits = self.operator_waits(mission);
         let lines = self.lines_now(mission);
         let pull_of = |number: u32| {
@@ -6210,10 +6234,10 @@ impl Runtime {
                 agent_kind: mission.conductor.actor.kind.clone(),
                 session: mission.conductor.session.clone(),
                 present: conductor_present,
-                takes_answers: crate::delivery::doorbell::bell_target(
-                    &mission.conductor.actor.kind,
-                ),
-                thread: mission.conductor.actor.desk_thread_number(),
+                takes_answers: self.conductor_takes_answers(&mission.conductor.actor),
+                thread: self
+                    .conductor_thread(&mission.conductor.actor)
+                    .map(|number| self.conductor_thread_ref(number)),
             },
             nodes,
             landing_order: landing_order(mission, |node| {
@@ -6242,16 +6266,23 @@ impl Runtime {
                 key: answer.key,
                 text: answer.text.clone(),
                 option: answer.option,
-                state: if self.missions.answers_typing.contains(&mission.id) {
-                    AnswerState::Sending
-                } else if answer.unconfirmed {
-                    AnswerState::Unconfirmed
-                } else if self.missions.answers_held.contains_key(&mission.id) {
-                    AnswerState::Waiting
-                } else {
-                    AnswerState::Sending
-                },
-                hold: (!answer.unconfirmed && !self.missions.answers_typing.contains(&mission.id))
+                // A thread Conductor's answer is its next turn's input and
+                // settles when that turn ends done: nothing is typed, so
+                // there is no delivery to say (D-07, B17).
+                state: (!thread_conducts).then(|| {
+                    if self.missions.answers_typing.contains(&mission.id) {
+                        AnswerState::Sending
+                    } else if answer.unconfirmed {
+                        AnswerState::Unconfirmed
+                    } else if self.missions.answers_held.contains_key(&mission.id) {
+                        AnswerState::Waiting
+                    } else {
+                        AnswerState::Sending
+                    }
+                }),
+                hold: (!thread_conducts
+                    && !answer.unconfirmed
+                    && !self.missions.answers_typing.contains(&mission.id))
                     .then(|| {
                         if self.missions.answers_forced.get(&mission.id) == Some(&answer.key) {
                             Some(AnswerHold::Forced)

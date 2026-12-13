@@ -1337,25 +1337,6 @@ pub fn prune_completions(
     completions.len() != before
 }
 
-/// The panes of `agents` read through a Hide Bot thread the operator looks
-/// at (`threads`, a window's or a phone's): a row whose press opens that
-/// thread instead of its own session (`SidebarAgentSnapshot::opens`) is
-/// looked at with it, since the thread's row stands for it (mission-150).
-pub fn looked_through_threads<'a>(
-    agents: &'a [SidebarAgentSnapshot],
-    threads: &'a BTreeSet<u64>,
-) -> impl Iterator<Item = &'a str> + 'a {
-    agents
-        .iter()
-        .filter(|agent| {
-            agent
-                .opens
-                .as_ref()
-                .is_some_and(|thread| threads.contains(&thread.thread))
-        })
-        .map(|agent| agent.pane_id.as_str())
-}
-
 /// Raises the read record of every pane the operator is looking at and sets
 /// every row's read axis and derived values. Authoritative topology pruning is
 /// separate because an agent list is not a pane list during server restoration.

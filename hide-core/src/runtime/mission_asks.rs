@@ -164,7 +164,7 @@ pub(super) fn asks_of(
     // again.
     let answered =
         view.answer.as_ref().is_some_and(|answer| {
-            answer.key == question && answer.state != AnswerState::Unconfirmed
+            answer.key == question && answer.state != Some(AnswerState::Unconfirmed)
         }) && view.answer_failed.is_none();
     let deciding = open && view.decision.is_some() && !answered;
     if deciding {
