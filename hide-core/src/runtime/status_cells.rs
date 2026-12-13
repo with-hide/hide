@@ -368,11 +368,9 @@ impl Runtime {
                     actor,
                     cell: Cell {
                         subject: node_subject(&mission.id, &wake.node),
-                        line: cut(&super::missions::wake_words(
-                            mission,
-                            wake,
-                            self.node_unit(mission, &wake.node),
-                        )),
+                        line: cut(&super::missions::wake_words(mission, wake, &|key| {
+                            self.node_unit(mission, key)
+                        })),
                         news: !wake.standing(),
                         revision: wake.seq,
                         episode: wake.opened_seq.unwrap_or(wake.seq),

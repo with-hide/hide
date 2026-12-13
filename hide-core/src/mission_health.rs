@@ -334,8 +334,15 @@ fn node_acts(
     // Every line met and each open pull request ready for its merge but
     // for what a person owes: the Conductor is told, once per head and what
     // is owed, in place of each CI pass.
+    // A node merged by its order (the Conductor's merge, or the operator's
+    // own turn the plan gives it) waits for another repository's node it
+    // merges after; a scope that leaves every merge to the operator after
+    // the report finishes it on its readiness as before (D-35).
+    let below = mission.blueprint.scope != crate::missions::MissionScope::Pr
+        && crate::runtime::mission_landing::merges_after_other(mission, node).is_some();
     if fact.unmet.is_empty()
         && !resumed(node)
+        && !below
         && let Some(heads) = ready_heads(node, &live)
     {
         acts.push(Act::Ready { node: at, heads });
@@ -347,7 +354,7 @@ fn node_acts(
     // with nothing owed; the merge is theirs (PRD mission-destination D-10,
     // D-35).
     let ready = if mission.operator_merges(node) {
-        live.iter().all(|pull| readiness(pull) == Readiness::Ready)
+        !below && live.iter().all(|pull| readiness(pull) == Readiness::Ready)
     } else {
         merged
     };

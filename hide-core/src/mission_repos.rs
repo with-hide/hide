@@ -176,7 +176,7 @@ impl<'a> RepoPulls<'a> {
         &self,
         plan: &crate::workflow::NodePlan,
     ) -> Option<&'a crate::model::GithubProjectSnapshot> {
-        self.repo(plan.repos.first().unwrap_or(&self.home))
+        self.repo(plan.repo_key(&self.home))
     }
 
     /// Whether any repository of the mission was read.
@@ -222,7 +222,7 @@ impl<'a> NodePulls<'a> for &RepoPulls<'a> {
     }
 
     fn key_of(self, node: crate::missions::Node<'_>) -> String {
-        node.plan.repos.first().unwrap_or(&self.home).clone()
+        node.plan.repo_key(&self.home).to_owned()
     }
 }
 
@@ -783,6 +783,19 @@ mod tests {
             )
         );
         assert_eq!(full.repositories().len(), MISSION_REPO_LIMIT);
+        // A `repos` entry no node works in takes no room: it leaves the
+        // table, and the plan is taken at the limit (review O2).
+        let mut spare = nodes(MISSION_REPO_LIMIT - 1);
+        spare.repos.insert(
+            keys[MISSION_REPO_LIMIT - 1].clone(),
+            RepoInput {
+                path: Some(paths[MISSION_REPO_LIMIT - 1].clone()),
+                ..RepoInput::default()
+            },
+        );
+        let taken =
+            apply_plan_read(&shop(), &spare, 2, InterfaceLanguage::English, &reads).unwrap();
+        assert_eq!(taken.repositories().len(), MISSION_REPO_LIMIT);
     }
 
     /// B-28, D-22: the order of the table moves nothing, a key with work
@@ -858,6 +871,45 @@ mod tests {
             "/work/shop/fe-a"
         );
         assert!(moved.blueprint.repo("fe-a").is_none());
+        // A check recorded before any worker is work too: neither its key
+        // nor its key's path moves (review S10).
+        let mut checked = idle.clone();
+        checked.nodes[0].folder = Some("/work/shop/be-a".into());
+        let other_key = plan(vec![
+            in_repos("api", NodeKind::Change, &["fe-a"]),
+            in_repos("ui", NodeKind::Change, &["fe-a"]),
+        ]);
+        assert_eq!(
+            refused(&checked, &other_key, &reads).0,
+            "mission_repo_in_use"
+        );
+        assert_eq!(
+            refused(&checked, &elsewhere, &reads).0,
+            "mission_repo_in_use"
+        );
+    }
+
+    /// D-19, review S8: a plain-folder home's general node a build before
+    /// repositories kept with its worker's pull request may be given the Git
+    /// repository by a replan while the ledger cannot say it; one that keeps
+    /// folder work in the home stays.
+    #[test]
+    fn an_unbound_plain_folder_node_may_be_given_its_repository_by_a_replan() {
+        let reads = read(&[("/work/shop/web", None)]);
+        let input = plan(vec![node("deploy", NodeKind::General, &[])]);
+        let mut planned =
+            apply_plan_read(&shop(), &input, 2, InterfaceLanguage::English, &reads).unwrap();
+        planned.nodes[0].prs = vec![17];
+        planned.nodes[0].status = NodeStatus::Working;
+        planned.nodes[0].agent_id = Some("agent-2".into());
+        let named = plan(vec![in_repos("deploy", NodeKind::General, &["web"])]);
+        let again =
+            apply_plan_read(&planned, &named, 3, InterfaceLanguage::English, &reads).unwrap();
+        assert_eq!(again.node("deploy").unwrap().plan.repos, ["web"]);
+        assert_eq!(again.node("deploy").unwrap().prs, [17]);
+        let mut kept = planned.clone();
+        kept.nodes[0].folder = Some("/work/shop".into());
+        assert_eq!(refused(&kept, &named, &reads).0, "mission_repo_in_use");
     }
 
     /// B-5, B-13, D-6, D-11: each repository has its destination and check

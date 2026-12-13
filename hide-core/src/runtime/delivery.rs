@@ -1906,7 +1906,7 @@ impl Runtime {
     /// spawn names no `--repo` (PRD mission-multi-repo B-6, D-13): its node's
     /// repository on the mission's machine; on another machine the one
     /// project there of the same code-host repository, refused when there
-    /// are several to choose from (`mission_device_no_repository`, with the
+    /// are several to choose from (`mission_machine_no_repository`, with the
     /// repository's key and their folders). None for any other spawn, a node
     /// in a plain folder that names no repository, and a machine that holds
     /// none, whose spawn the mission's admission refuses.
@@ -1920,7 +1920,7 @@ impl Runtime {
             return Ok(None);
         };
         let Some(repository) = mission
-            .worker_intent_node(intent)
+            .intent_node(intent)
             .and_then(|node| mission.node_repository(node))
             .filter(|repository| repository.git)
         else {
@@ -1945,7 +1945,7 @@ impl Runtime {
             [] => Ok(None),
             [one] => Ok(Some((*one).to_owned())),
             several => Err(crate::coordination::refusal(
-                "mission_device_no_repository",
+                "mission_machine_no_repository",
                 &format!(
                     "{}: give --repo, one of {}",
                     repository.key,
@@ -2320,7 +2320,13 @@ impl Runtime {
                 None
             };
             *mission = self
-                .mission_spawn_admission(&actor, machine.as_deref(), intent, brief.is_some())?
+                .mission_spawn_admission_in(
+                    &actor,
+                    machine.as_deref(),
+                    intent,
+                    brief.is_some(),
+                    repo.as_deref(),
+                )?
                 .map(Box::new);
             // A mission's worker or checker is its Conductor's child, so it
             // folds under the Conductor; one with no parent would stand in

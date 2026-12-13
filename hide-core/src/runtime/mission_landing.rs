@@ -111,6 +111,7 @@ pub(super) fn node_merge(mission: &Mission, node: Node<'_>, ready: bool) -> Opti
             if why.is_some()
                 && ready
                 && node.status == NodeStatus::Done
+                && merges_after_other(mission, node).is_none()
                 && matches!(
                     mission.status,
                     MissionStatus::Running | MissionStatus::MergeWait
@@ -137,11 +138,7 @@ pub(super) fn node_merge(mission: &Mission, node: Node<'_>, ready: bool) -> Opti
 
 /// The key of the repository `node` works in, its first (D-4, D-19).
 pub(super) fn node_repo_key(mission: &Mission, node: Node<'_>) -> String {
-    node.plan
-        .repos
-        .first()
-        .cloned()
-        .unwrap_or_else(|| mission.home_key())
+    node.plan.repo_key(&mission.home_key()).to_owned()
 }
 
 /// Held PRs GitHub last read open. Unknown PRs are not evidence of an
@@ -304,6 +301,19 @@ pub(crate) fn stacked_below<'a>(mission: &'a Mission, node: Node<'_>) -> Option<
 /// its merge first (PRD mission-multi-repo D-8, B-9).
 pub(crate) fn merges_after_below<'a>(mission: &'a Mission, node: Node<'_>) -> Option<Node<'a>> {
     mission.merges_after(node).filter(|lower| unlanded(*lower))
+}
+
+/// The node of another repository `node` merges after, while that one's
+/// work has not reached main, its pull request not opened yet included:
+/// `node` may start and open its own (B-9), but is not ready, not finished
+/// on its readiness and not the operator's merge turn until that one's is
+/// in (PRD mission-multi-repo D-8, review S4). A node stacked on its own
+/// repository's keeps the stack's rules.
+pub(crate) fn merges_after_other<'a>(mission: &'a Mission, node: Node<'_>) -> Option<Node<'a>> {
+    if mission.stacks_on(node).is_some() {
+        return None;
+    }
+    merges_after_below(mission, node)
 }
 
 /// Whether `node`'s work has not reached main: its pull request not merged

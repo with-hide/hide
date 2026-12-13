@@ -175,10 +175,7 @@ function NodeName({ node, onSelect }: { node: MissionNode; onSelect: (key: strin
 function Pulls({ mission, nodes }: { mission: Mission; nodes: ReturnType<typeof missionPulls> }) {
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs">
-      {nodes.map(({ node, pr }) => {
-        const repo = pr.repo ?? nodeRepo(node);
-        return <MissionPrMark key={pullKey(repo, pr.number)} number={pr.number} reference={pr.reference} state={pr.state} repo={repoName(mission, repo)} stale={mission.github_stale} title={node.title} data-mission-summary-pr={pr.number} />;
-      })}
+      {nodes.map(({ node, pr }) => <MissionPrMark key={pullKey(pr.repo ?? nodeRepo(node), pr.number)} number={pr.number} reference={pr.reference} state={pr.state} repo={repoName(mission, pr.repo ?? nodeRepo(node))} stale={mission.github_stale} title={node.title} data-mission-summary-pr={pr.number} />)}
     </span>
   );
 }

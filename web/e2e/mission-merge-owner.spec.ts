@@ -132,7 +132,8 @@ test("a node the plan leaves to the operator is done once its pull request is re
     await expect.poll(async () => (await schemaNode(conductor)).merge?.state, { timeout: 30_000 }).toBe("due"); // wait-ok: the fresh GitHub read finishes the node and publishes its operator merge turn
     const node = await schemaNode(conductor);
     expect(node.status).toBe("done");
-    expect(node.merge).toEqual({ by: "operator", why: WHY, state: "due", prs: [31] });
+    // Each open pull request also by its repository, the home's here (PRD mission-multi-repo D-7).
+    expect(node.merge).toEqual({ by: "operator", why: WHY, state: "due", prs: [31], pulls: [{ repo: "fixture", number: 31 }] });
     const detail = (await conductor(["mission", "show", "schema"])).out;
     expect(detail).toContain("👤 yours to merge");
     keepText("merge-owner-node-text", detail);
@@ -187,7 +188,7 @@ test("a mission whose scope stops at the pull request asks nothing for a ready o
     // The same ready pull request finishes the node, and no merge is the operator's turn.
     await expect.poll(async () => (await schemaNode(conductor)).status, { timeout: 30_000 }).toBe("done"); // wait-ok: the fresh GitHub read finishes the PR-scope node without adding a turn
     const node = await schemaNode(conductor);
-    expect(node.merge).toEqual({ by: "operator", state: "ahead", prs: [31] });
+    expect(node.merge).toEqual({ by: "operator", state: "ahead", prs: [31], pulls: [{ repo: "fixture", number: 31 }] });
     expect((await conductor(["mission", "show"])).out).not.toContain("👤");
 
     await page.locator("[data-pane-mission-chip]").click();

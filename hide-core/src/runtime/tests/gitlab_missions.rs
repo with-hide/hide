@@ -136,7 +136,8 @@ fn letter(runtime: &Runtime, event: WakeEvent) -> String {
         .rev()
         .find(|wake| wake.event == event)
         .expect("the wake is recorded");
-    crate::runtime::missions::wake_words(mission, wake, runtime.mission_unit(mission))
+    let unit = runtime.mission_unit(mission);
+    crate::runtime::missions::wake_words(mission, wake, &|_| unit)
 }
 
 /// The CI failure and merge letters of a gitlab.com project's mission name
@@ -389,11 +390,15 @@ fn a_mission_in_a_github_and_a_gitlab_repository_names_each_in_its_hosts_words()
             .rev()
             .find(|wake| wake.event == WakeEvent::Ci && wake.node == node)
             .expect("the wake is recorded");
-        crate::runtime::missions::wake_words(mission, wake, runtime.node_unit(mission, node))
+        crate::runtime::missions::wake_words(mission, wake, &|key| runtime.node_unit(mission, key))
     };
     let (api, web) = (words("api"), words("web"));
-    assert!(api.starts_with("PR #7: CI failed on commit a1"), "{api}");
-    assert!(web.starts_with("MR !7: CI failed on commit b2"), "{web}");
+    // Two repositories: each is named by its key, in its own host's words.
+    assert!(
+        api.starts_with("fixture #7: CI failed on commit a1"),
+        "{api}"
+    );
+    assert!(web.starts_with("lab !7: CI failed on commit b2"), "{web}");
     let named = mission.names_repositories();
     assert!(named);
     let report = crate::runtime::mission_health::closing_report_by(mission, &|node| {

@@ -81,10 +81,17 @@ export function nodeKindWord(node: Pick<MissionNode, "kind" | "preset">): Messag
   return node.kind === "general" && node.preset ? (PRESET_WORD[node.preset] ?? KIND_WORD.general) : KIND_WORD[node.kind];
 }
 
-/** The desktop's node as the line reads it: the base and count from its pull request list, the current one last, and the state of the pull request it is stacked on from whichever of the mission's nodes holds it. */
-export function lineNode(node: MissionNode, nodes: readonly Pick<MissionNode, "prs">[] = []): LineNode {
+/** The key of the repository a node works in, its first (`NodeView.repos`, the phone's `repos`); `""` from an older core. */
+export function nodeRepo(node: { repos?: readonly ({ key: string } | string)[] }): string {
+  const first = node.repos?.[0];
+  return (typeof first === "string" ? first : first?.key) ?? "";
+}
+
+/** The desktop's node as the line reads it: the base and count from its pull request list, the current one last, and the state of the pull request it is stacked on from whichever of the mission's nodes holds it in the node's own repository (a stack never crosses one, PRD mission-multi-repo D-8). */
+export function lineNode(node: MissionNode, nodes: readonly Pick<MissionNode, "prs" | "repos">[] = []): LineNode {
   const current = node.prs.at(-1);
-  const base = node.base_pr == null ? null : nodes.flatMap((one) => one.prs).find((pr) => pr.number === node.base_pr);
+  const repo = nodeRepo(node);
+  const base = node.base_pr == null ? null : nodes.flatMap((one) => one.prs.map((pr) => ({ ...pr, repo: pr.repo ?? nodeRepo(one) }))).find((pr) => pr.number === node.base_pr && pr.repo === repo);
   return { ...node, pr_base: current?.base ?? null, pr_more: Math.max(node.prs.length - 1, 0), base_state: base?.state ?? null };
 }
 

@@ -4,16 +4,16 @@ import { describe, expect, it } from "vitest";
 import { STRENGTHS } from "./conductorSettings";
 import { english } from "./i18n/catalogs";
 import { initializeInterfaceI18n } from "./i18n/instance";
-import { heldLettersText, heldReasonText, namesRepositories, heldNodes, heldRowChoices, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, missionDelay, missionTurn, nodeWait, missionNumber, nodeWork, nodeWorkWords, nodeSteps, holdReason, attentionPr, attentionRepo, attentionWords, missionAsks, cardLine, checkerState, eventWords, hideWords, lineOutrun, nodeResumable, summaryGroups, liveNodes, conductorState, missionResultCounts, reportLine, chipWords, conductedBy, criteriaTally, itemNames, launchSession, runWords, criterionName, missionHeadCells, criterionNote, defectEdges, firstPlans, landingLeft, mainCommit, nodeLanded, missionCells, missionOfPane, missionWorkedIn, missionResults, missionStalled, missionTally, missionTone, missionWorkLine, neighbours, nodeLook, nodeResult, nodeSpans, nodeTook, nodeTone, paneChipWords, missionCounts, nodeLine, nodeMark, nodePace, pacedSteps, workerAsleep, conductorResume, stackWaiting, stageWord, takeOverPrompt, takeOverProvider, turnItems, warningWords, workerEscalation, escalationWhy, attentionReasonText, pullRefs, missionPull, mergePull, nodeRepo, repoWorkspace, type EscalationCause } from "./missions";
+import { heldLettersText, heldReasonText, missionPullCard, namesRepositories, heldNodes, heldRowChoices, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, missionDelay, missionTurn, nodeWait, missionNumber, nodeWork, nodeWorkWords, nodeSteps, holdReason, attentionPr, attentionRepo, attentionWords, missionAsks, cardLine, checkerState, eventWords, hideWords, lineOutrun, nodeResumable, summaryGroups, liveNodes, conductorState, missionResultCounts, reportLine, chipWords, conductedBy, criteriaTally, itemNames, launchSession, runWords, criterionName, missionHeadCells, criterionNote, defectEdges, firstPlans, landingLeft, mainCommit, nodeLanded, missionCells, missionOfPane, missionWorkedIn, missionResults, missionStalled, missionTally, missionTone, missionWorkLine, neighbours, nodeLook, nodeResult, nodeSpans, nodeTook, nodeTone, paneChipWords, missionCounts, nodeLine, nodeMark, nodePace, pacedSteps, workerAsleep, conductorResume, stackWaiting, stageWord, takeOverPrompt, takeOverProvider, turnItems, warningWords, workerEscalation, escalationWhy, attentionReasonText, pullRefs, missionPull, mergePull, nodeRepo, repoWorkspace, type EscalationCause } from "./missions";
 import { HEAD_FILL, TONE_FILL } from "./components/mission-tone";
-import { kindWord } from "./missionLine";
+import { kindWord, lineNode } from "./missionLine";
 import { missionAskMore, missionAskText, missionEntry, missionPillKey, rowActionKey, rowLine, rowLineText, rowMark } from "./missionList";
-import { missionEntries, phoneSteps } from "./mobile/missionModel";
+import { missionEntries, phoneLineNode, phoneSteps } from "./mobile/missionModel";
 import type { Notices } from "./notices";
 import { notice } from "../test/notices";
-import type { PhoneMission } from "./mobile/protocol";
+import type { PhoneMission, PhoneMissionNode } from "./mobile/protocol";
 import { forgetCatalogs } from "./agentPicker";
-import { MISSION_ATTENTION_REASONS, type AgentRow, type BackgroundAi, type Device, type Mission, type MissionAttention, type MissionAttentionReason, type MissionCriterion, type MissionEvent, type MissionLanding, type MissionNode, type PullRequest, type SnapshotRest } from "./snapshot";
+import { MISSION_ATTENTION_REASONS, type AgentRow, type MissionNodePr, type BackgroundAi, type Device, type Mission, type MissionAttention, type MissionAttentionReason, type MissionCriterion, type MissionEvent, type MissionLanding, type MissionNode, type PullRequest, type SnapshotRest } from "./snapshot";
 
 /** The core's notice list holding the missions `ids` ask of the operator: whether a mission stands in 내 차례 is the list's (mission-135). */
 function held(...ids: string[]): Pick<Notices, "items"> {
@@ -713,6 +713,29 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
     expect(namesRepositories([api, one])).toBe(false);
     expect(eventWords({ at_unix_ms: 1, kind: "pr_opened", node: "api", pr: 12 }, t, pullRefs([api, one])).what).toBe("PR #12 opened");
     expect(namesRepositories([node("a"), node("b")])).toBe(false);
+  });
+
+  it("opens each of two repositories' #12 in its own repository's project by its own address (review S2)", () => {
+    const both = mission("m", { repos: [{ key: "shop", label: "shop", root: "/shop", git: false, worked: false }, { key: "be-a", label: "be-a", root: "/shop/be-a", git: true, workspace_id: "w-be", worked: true }, { key: "fe-a", label: "fe-a", root: "/shop/fe-a", git: true, worked: true }] });
+    const be = { number: 12, repo: "be-a", url: "https://github.com/acme/be-a/pull/12", reference: null };
+    const fe = { number: 12, repo: "fe-a", url: "https://github.com/acme/fe-a/pull/12", reference: null };
+    expect(missionPullCard(both, {}, be)).toEqual({ workspace_id: "w-be", url: be.url, number: 12, reference: null });
+    expect(missionPullCard(both, {}, fe)).toEqual({ workspace_id: null, url: fe.url, number: 12, reference: null });
+    // A pull request the core carries no repository for is its node's.
+    expect(missionPullCard(both, { repos: [{ key: "be-a" }] }, { ...fe, repo: undefined })?.workspace_id).toBe("w-be");
+    expect(missionPullCard(both, {}, { ...be, url: null })).toBeNull();
+  });
+
+  it("reads the state of the pull request a node is stacked on in its own repository, whichever node comes first, on the desktop and the phone (PRD mission-multi-repo S1, D-8)", () => {
+    const pr = (repo: string, number: number, state: MissionNodePr["state"]) => ({ number, repo, state, url: null, reference: null });
+    const beA = node("api", { pr: 12, pr_state: "merged", repos: [{ key: "be-a" }], prs: [pr("be-a", 12, "merged")] });
+    const feA = node("login", { pr: 12, pr_state: "mergeable", repos: [{ key: "fe-a" }], prs: [pr("fe-a", 12, "mergeable")] });
+    const above = node("form", { pr: 13, base_pr: 12, repos: [{ key: "fe-a" }], prs: [pr("fe-a", 13, "mergeable")] });
+    for (const nodes of [[beA, feA, above], [feA, beA, above]]) {
+      expect(lineNode(above, nodes).base_state).toBe("mergeable");
+      const phone = nodes.map((one) => ({ ...one, repos: [nodeRepo(one)] })) as unknown as PhoneMissionNode[];
+      expect(phoneLineNode(phone[2]!, phone).base_state).toBe("mergeable");
+    }
   });
 
   it("names a held node's pull request by its node's repository, and never counts the held cell as a repository of its own, on the desktop and the phone (PRD mission-multi-repo B-7)", () => {
