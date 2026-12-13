@@ -4378,9 +4378,7 @@ pub(crate) fn plan_paths(mission: &Mission, input: &PlanInput) -> Vec<String> {
         .collect();
     let mut paths: Vec<String> = planned_keys(mission, input)
         .into_iter()
-        .filter(|key| {
-            *key != home && used.contains(key) && hide_platform::path::portable_name(key)
-        })
+        .filter(|key| *key != home && used.contains(key) && hide_platform::path::portable_name(key))
         .filter_map(|key| {
             let path = input
                 .repos

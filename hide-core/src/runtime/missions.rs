@@ -5606,11 +5606,13 @@ impl Runtime {
         if remotes.is_empty() {
             return None;
         }
-        match self
-            .code_hosts
-            .placement_of_checkout(std::path::Path::new(root), CheckoutRemotes::Addresses(remotes))
-        {
-            Placement::At(Place::Repository { host, repository, .. }) => Some((host, repository)),
+        match self.code_hosts.placement_of_checkout(
+            std::path::Path::new(root),
+            CheckoutRemotes::Addresses(remotes),
+        ) {
+            Placement::At(Place::Repository {
+                host, repository, ..
+            }) => Some((host, repository)),
             Placement::At(Place::Checkout { host, remotes, .. }) if remotes.len() == 1 => {
                 Some((host, remotes.into_iter().next()?))
             }

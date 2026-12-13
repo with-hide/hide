@@ -1391,7 +1391,10 @@ fn check_target(
     let ((link, engine), hosts) = {
         let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
         let mut runtime = runtime.lock().map_err(|_| "delivery_unavailable")?;
-        (runtime.spawn_target(&actor.device_id, device)?, runtime.code_hosts)
+        (
+            runtime.spawn_target(&actor.device_id, device)?,
+            runtime.code_hosts,
+        )
     };
     // A node that did not answer says nothing about the repository or the
     // CLI, so it is the device that is unavailable; only its own answer can
@@ -1474,7 +1477,11 @@ fn holds_repository(
     expected: &crate::code_host::RepositoryRef,
 ) -> bool {
     use crate::code_host::{CheckoutRemotes, Place, Placement};
-    let Some(place) = facts.paths.get(path).and_then(|fact| fact.repository.as_ref()) else {
+    let Some(place) = facts
+        .paths
+        .get(path)
+        .and_then(|fact| fact.repository.as_ref())
+    else {
         return false;
     };
     let Some(addresses) = facts.remote_addresses.get(&place.main_root) else {

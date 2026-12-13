@@ -531,7 +531,7 @@ fn a_nodes_worker_on_another_device_starts_where_its_own_repository_is_cloned() 
         "sender",
         json!({"op": "plan", "plan": {"repos": {"lib": {"path": lib}}, "nodes": [
             {"key": "fix", "title": "Fix it", "kind": "change", "delivery": "pr", "repos": ["lib"],
-             "criteria": ["it works"], "checks": [{"as": "review", "by": [{"agent": "codex"}]}]},
+             "criteria": ["it works"], "checks": [{"as": "review", "by": [{"agent": "codex", "model": "gpt-6-astra"}]}]},
         ]}}),
     )
     .unwrap();
@@ -656,7 +656,10 @@ fn a_nodes_worker_on_another_device_starts_where_its_own_repository_is_cloned() 
         )
     };
     let refused = checker(&mut runtime, "agent-7", "/Users/example/nowhere").unwrap_err();
-    assert!(refused.contains("is no project Hide reads there"), "{refused}");
+    assert!(
+        refused.contains("is no project Hide reads there"),
+        "{refused}"
+    );
     checker(&mut runtime, "agent-8", CLONE).unwrap();
     runtime
         .device_github
@@ -688,11 +691,21 @@ fn a_nodes_worker_on_another_device_starts_where_its_own_repository_is_cloned() 
     // node's rules, and refused while the node is held (review S6).
     // With two clones there, a spawn or a checker that names no folder is
     // asked which (review S5); one that names a clone is admitted.
+    let mut two = repository_read(CLONE, Some("R_3"));
+    two.projects
+        .extend(repository_read("/Users/example/lib-2", Some("R_3")).projects);
+    runtime.device_github.insert(DEVICE.into(), two);
     let refused = admit(&runtime, "mission-1:fix:2").unwrap_err();
     assert!(refused.contains("which clone is not named"), "{refused}");
     assert_eq!(
         runtime
-            .mission_spawn_admission_in(&conductor, Some(DEVICE), "mission-1:fix:2", true, Some(CLONE))
+            .mission_spawn_admission_in(
+                &conductor,
+                Some(DEVICE),
+                "mission-1:fix:2",
+                true,
+                Some(CLONE)
+            )
             .map(|admission| admission.map(|admission| admission.mission))
             .unwrap(),
         mission
@@ -710,10 +723,6 @@ fn a_nodes_worker_on_another_device_starts_where_its_own_repository_is_cloned() 
         );
     }
     // Two clones of it there: which one is asked, never guessed.
-    let mut two = repository_read(CLONE, Some("R_3"));
-    two.projects
-        .extend(repository_read("/Users/example/lib-2", Some("R_3")).projects);
-    runtime.device_github.insert(DEVICE.into(), two);
     let refused = runtime
         .node_worker_place(&conductor, Some(DEVICE), "mission-1:fix")
         .unwrap_err();
@@ -1017,7 +1026,12 @@ fn a_nodes_issue_is_placed_by_its_own_repository_never_the_homes() {
     let status = Command::new("git")
         .arg("-C")
         .arg(folder.path().join("fe-a"))
-        .args(["remote", "add", "origin", "https://github.com/acme/fe-a.git"])
+        .args([
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/fe-a.git",
+        ])
         .status()
         .unwrap();
     assert!(status.success());
@@ -1081,7 +1095,10 @@ fn a_replan_names_an_undecided_nodes_repository_while_the_ledger_does_not_read()
     assert_eq!(mission.blueprint.nodes[0].repos, ["web"]);
     assert_eq!(mission.blueprint.repos[0].root, web);
     assert_eq!(
-        (mission.nodes[0].prs.as_slice(), mission.nodes[0].agent_id.as_deref()),
+        (
+            mission.nodes[0].prs.as_slice(),
+            mission.nodes[0].agent_id.as_deref()
+        ),
         (&[17][..], Some("agent-2"))
     );
     assert!(repo_cells(&runtime).is_empty(), "named: the cell goes");

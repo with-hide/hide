@@ -358,7 +358,7 @@ fn a_mission_in_a_github_and_a_gitlab_repository_names_each_in_its_hosts_words()
             {"key": "api", "title": "API", "kind": "change", "criteria": ["it works"], "delivery": "pr"},
             {"key": "web", "title": "Web", "kind": "change", "criteria": ["it works"], "delivery": "pr",
              "repos": ["lab"]},
-            {"key": "lab-ci", "title": "Lab CI", "kind": "wait", "wait": {"ci": 7}, "repos": ["lab"]},
+            {"key": "lab-ci", "title": "Lab CI", "kind": "wait", "wait": {"pr": 7, "ci": true}, "repos": ["lab"]},
         ]}}),
     );
     command(&mut runtime, json!({"op": "start"}));
@@ -425,5 +425,8 @@ fn a_mission_in_a_github_and_a_gitlab_repository_names_each_in_its_hosts_words()
     );
     let words =
         crate::runtime::missions::wake_words(mission, &met, &|key| runtime.node_unit(mission, key));
-    assert!(words.starts_with("The wait for lab !7 CI is met"), "{words}");
+    assert!(
+        words.starts_with("The wait for lab !7 CI is met"),
+        "{words}"
+    );
 }
