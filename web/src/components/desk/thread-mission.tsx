@@ -12,6 +12,7 @@ import type { DeskItem, LinkedView, Mission } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { answerLineSent, pendingAnswer, threadMissions, threadMissionView, type ThreadMissionView } from "../../threadMission";
 import { useUiStore } from "../../ui";
+import { MissionMergeCard } from "../conversation/mission-merge-card";
 import { MissionAnswerLine, type MissionAnswerLook } from "../conversation/mission-answer-line";
 import { MissionTakeOver } from "../../MissionTakeOver";
 import { DecisionViews } from "../../MissionDecision";
@@ -202,20 +203,7 @@ function DecisionPart({ mission, view, device, onSend, onView }: { mission: Miss
 /** ② The mission's end: its mark, `미션 완료 · 13/13`, what it left waiting, and its report and pull requests. */
 export function ThreadMissionEnd({ mission, ended, onReport, onPull }: { mission: Mission; ended: NonNullable<ThreadMissionView["ended"]>; onReport: () => void; onPull: (number: number) => void }) {
   const { t } = useInterfaceTranslation();
-  if (ended.status === "merge_wait") {
-    return (
-      <div className="flex min-w-0 flex-wrap items-center gap-sm rounded-lg border border-border px-md py-sm" data-thread-mission-end={ended.status} data-thread-mission-id={mission.id}>
-        <KindIcon kind="mission" className="size-(--size-icon-sm)" />
-        <Button variant="text-link" size="inline" onClick={onReport} title={mission.title}>{missionName(mission)}</Button>
-        <span className="break-keep text-body font-semibold">{t("mission.pill.mergeWait")}</span>
-        {ended.pulls.map((pr) => (
-          <Button key={pr.number} variant="secondary" size="sm" onClick={() => onPull(pr.number)} data-thread-mission-pull={pr.number}>
-            <MissionPrMark number={pr.number} reference={pr.reference} state={pr.state} stale={mission.github_stale} />
-          </Button>
-        ))}
-      </div>
-    );
-  }
+  if (ended.status === "merge_wait") return <MissionMergeCard mission={mission} onOpen={onReport} onPull={onPull} />;
   const pulls = missionPulls(mission);
   return (
     <div className="flex min-w-0 flex-col gap-xs rounded-lg border border-border px-md py-sm" data-thread-mission-end={ended.status} data-thread-mission-id={mission.id}>

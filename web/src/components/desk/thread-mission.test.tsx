@@ -93,7 +93,7 @@ it("asks the mission's question over the box, and a pressed choice is the operat
   const pending = host.querySelector("[data-thread-mission-pending='mission-140'] [data-mission-answer-state='settled']")!;
   expect(pending.textContent).toContain("M140 물음:");
   expect(pending.textContent).toContain("바깥 파일을 어디까지 보여 줄까요?");
-  expect(pending.textContent).toContain(`→ 나:${LONG}`);
+  expect(pending.textContent).toContain(`→ 나: ${LONG}`);
 });
 
 it("draws the answer once, on the core's item, without delivery controls while the thread holds it", async () => {

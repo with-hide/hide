@@ -10,15 +10,15 @@
 
 import type { AnswerView } from "./missionAnswer";
 import { awaitsOperator, landingOrder, missionCounts, missionOpen, missionPulls, type TurnItem } from "./missions";
-import type { Mission, MissionNodePr, PrState } from "./snapshot";
+import type { Mission, MissionBrief, MissionNodeBrief, MissionNodePr, PrState } from "./snapshot";
 
 /** A mission's pull request still open, which the completion card says waits to merge. */
 const OPEN_PR: ReadonlySet<PrState> = new Set<PrState>(["pending", "mergeable", "draft", "failed"]);
 
 /** Keep the core's landing order and the remaining pulls on each step, including an explicitly empty set. */
-function remainingPulls(mission: Mission): MissionNodePr[] {
+export function remainingPulls(mission: MissionBrief<MissionNodeBrief & { prs?: MissionNodePr[] }>): MissionNodePr[] {
   return landingOrder(mission).flatMap((node) => {
-    const pulls = node.prs.length || node.pr == null ? node.prs : [{ number: node.pr, state: node.pr_state, reference: node.pr_reference, url: null }];
+    const pulls = node.prs?.length || node.pr == null ? node.prs ?? [] : [{ number: node.pr, state: node.pr_state, reference: node.pr_reference, url: null }];
     if (!node.merge?.prs) return pulls.filter((pr) => pr.state !== "merged" && pr.state !== "closed");
     return node.merge.prs.map((number) => pulls.find((pr) => pr.number === number) ?? { number, state: null, url: null });
   });
@@ -53,13 +53,13 @@ export type ThreadMissionView = {
    */
   others: TurnItem[];
   /** The finished or cancelled mission's card, with its count and its open pull requests. */
-  ended: { status: "done" | "cancelled"; done: number; total: number; waiting: number } | { status: "merge_wait"; pulls: MissionNodePr[] } | null;
+  ended: { status: "done" | "cancelled"; done: number; total: number; waiting: number } | { status: "merge_wait" } | null;
 };
 
 /** What the thread draws of `mission`, from its decision's answer as `answerView` reads it (with a press not yet kept) and its turn items (`turnItems`). */
 export function threadMissionView(mission: Mission, view: AnswerView, items: readonly TurnItem[]): ThreadMissionView {
   const over: ThreadMissionView["ended"] = mission.status === "merge_wait"
-    ? { status: mission.status, pulls: remainingPulls(mission) }
+    ? { status: mission.status }
     : mission.status === "done" || mission.status === "cancelled"
     ? { status: mission.status, ...counted(mission), waiting: missionPulls(mission).filter(({ pr }) => pr.state !== null && OPEN_PR.has(pr.state)).length }
     : null;
