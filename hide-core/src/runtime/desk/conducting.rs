@@ -18,19 +18,17 @@ impl Runtime {
     }
 
     /// Where a press on a thread Conductor goes: the thread, in its bot's
-    /// room, whose face and name the Conductor wears (D-15, D-23).
+    /// room, whose face and name the Conductor wears (D-15, D-23). A
+    /// deleted thread still identifies the Conductor but has no destination.
     pub(in crate::runtime) fn conductor_thread_ref(
         &self,
         number: u64,
-    ) -> crate::model::BotThreadRef {
-        crate::model::BotThreadRef {
-            bot: self
-                .desk
-                .threads
-                .line(number)
-                .and_then(|line| line.bot.clone()),
+    ) -> Option<crate::model::BotThreadRef> {
+        let line = self.desk.threads.line(number)?;
+        Some(crate::model::BotThreadRef {
+            bot: line.bot.clone(),
             thread: number,
-        }
+        })
     }
 
     /// Whether thread `number` is there to conduct (D-13, B28, B30, B31):

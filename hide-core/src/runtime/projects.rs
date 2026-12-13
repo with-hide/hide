@@ -3759,6 +3759,25 @@ impl Runtime {
         }
     }
 
+    /// The name a device project can be read by. A named connection
+    /// takes precedence over the repository its origin identifies.
+    pub(super) fn device_repository_name<'a>(
+        &'a self,
+        device: &str,
+        root: &str,
+        origin: Option<&'a str>,
+    ) -> Option<&'a str> {
+        let link =
+            crate::project_settings::get(&self.snapshot.ui_state.project_settings, device, root)
+                .and_then(|record| record.repository.as_ref());
+        match link {
+            Some(crate::project_settings::RepositoryConnection::Repository { repository }) => {
+                Some(repository)
+            }
+            _ => origin,
+        }
+    }
+
     /// The repositories of node `device_id` read for GitHub, as (root,
     /// `owner/name`) in path order, so the request does not move with the
     /// focus: those whose `origin` names one, at most each host's
@@ -3775,21 +3794,9 @@ impl Runtime {
             .projects
             .iter()
             .filter_map(|(root, project)| {
-                let explicit = crate::project_settings::get(
-                    &self.snapshot.ui_state.project_settings,
-                    device_id,
-                    root,
-                )
-                .and_then(|record| match record.repository.as_ref() {
-                    Some(crate::project_settings::RepositoryConnection::Repository {
-                        repository,
-                    }) => Some(repository.clone()),
-                    _ => None,
-                });
-                Some((
-                    root.clone(),
-                    explicit.or_else(|| project.repository.clone())?,
-                ))
+                let name =
+                    self.device_repository_name(device_id, root, project.repository.as_deref())?;
+                Some((root.clone(), name.to_owned()))
             })
             .collect();
         // A folder a mission's spawn named there, which it lists no project
@@ -3799,7 +3806,7 @@ impl Runtime {
             .iter()
             .filter(|(device, ..)| device == device_id)
         {
-            if !repositories.iter().any(|(listed, _)| listed == root) {
+            if !listed.projects.contains_key(root) {
                 repositories.push((root.clone(), name.clone()));
             }
         }
@@ -3934,6 +3941,20 @@ impl Runtime {
             })
             .collect();
         crate::code_host::read::GithubRequest { projects }
+    }
+
+    /// Forget an answer for the previous repository and advance its read
+    /// generation so an outstanding answer cannot put that id back.
+    pub(super) fn reset_device_repository(&mut self, device: &str, root: &str) {
+        if let Some(github) = self.device_github.get_mut(device) {
+            github.projects.retain(|project| project.root_path != root);
+        }
+        let key = (device.to_owned(), root.to_owned());
+        self.device_github_read_generation.remove(&key);
+        self.refresh_device_pull_requests(device, root);
+        if let Some(read) = self.device_github_reads.get_mut(&key) {
+            read.answered = None;
+        }
     }
 
     /// Asks a node's repository at `root` on the next read, whatever its

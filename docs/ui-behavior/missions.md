@@ -19,7 +19,8 @@ Pressing it replaces the center, whatever was there, with the screen on its tabl
 A Hide Bot thread conducting a mission keeps the Conductor row in its usual place under the map head, with the bot's face and name and the thread number.
 Pressing the row opens that thread in its bot's room (`conductor.thread`, `ConductorRow`), even when no agent row lists it.
 The My turn menu, a held notice and a safety net that offers a visit follow that address too.
-The phone's mission page follows the same address, and on an older computer follows the listed agent's `opens` or `bot_conductor` through `rowOpens` (`MissionDetail`).
+The phone's mission page follows the same address while the Conductor is present, and on an older computer follows the listed agent's `opens` or `bot_conductor` through `rowOpens` (`MissionDetail`).
+An open mission with no Conductor shows `Conductor 없음` without a link on the phone and reflects a takeover on the desktop or through the command line.
 Every `터미널로 이동` on the screen (the Conductor's row, a row of 내 차례, a node's panel, a checker) asks the core for that pane as a sidebar row does, a device's pane on its device, and the screen gives way to the Workspace once the pane is in front.
 While it is on its way a quiet `여는 중…` line stands at the top of the screen, and when the pane does not come (its terminal closed, which reads `그 터미널은 이제 열려 있지 않아요.`, its device or the core refused it, or no answer within 15 seconds) the screen stays and that line says why with Dismiss; it is the same line All projects, the Overview page and Desk draw for an open pressed there (`web/src/OpeningStatus.tsx`, drawn by `CenterScreen` in `web/src/App.tsx`; with-hide/hide#2505).
 A node's or a checker's button is off only while no pane is named: a named pane whose agent row is gone is still asked for, so the press answers instead of doing nothing.

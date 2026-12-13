@@ -1388,13 +1388,10 @@ fn check_target(
 ) -> Result<(), String> {
     use crate::node_access::{LinkError, call_as};
     use hide_node_link::{cleanup::RepositoryDirs, protocol::Call};
-    let ((link, engine), hosts) = {
+    let (link, engine) = {
         let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
         let mut runtime = runtime.lock().map_err(|_| "delivery_unavailable")?;
-        (
-            runtime.spawn_target(&actor.device_id, device)?,
-            runtime.code_hosts,
-        )
+        runtime.spawn_target(&actor.device_id, device)?
     };
     // A node that did not answer says nothing about the repository or the
     // CLI, so it is the device that is unavailable; only its own answer can
@@ -1427,7 +1424,7 @@ fn check_target(
                                     .unwrap_or("repository_unavailable".into())
                             })
                     };
-                    mission_folder(client, device, repository, admission, hosts, read)?;
+                    mission_folder(client, device, repository, admission, read)?;
                 }
             }
             Ok(None) => return Err("repository_unavailable".into()),
@@ -1471,10 +1468,8 @@ fn mission_folder(
     device: &str,
     folder: &str,
     admission: &crate::runtime::missions::MissionAdmission,
-    hosts: crate::code_host::CodeHosts,
     read: impl Fn(hide_node_link::protocol::Call) -> Result<Value, String>,
 ) -> Result<(), String> {
-    use crate::runtime::missions::FolderRead;
     use hide_node_link::protocol::Call;
     let expected = admission
         .repository
@@ -1493,50 +1488,27 @@ fn mission_folder(
     else {
         return Err("repository_unavailable".into());
     };
-    let runtime = || {
-        client
-            .runtime
-            .upgrade()
-            .ok_or("delivery_unavailable".to_owned())
-    };
-    let (known, asked) = {
-        let runtime = runtime()?;
-        let runtime = runtime.lock().map_err(|_| "delivery_unavailable")?;
-        (
-            runtime.mission_folder_read(device, &main),
-            runtime.mission_folder_asked(device, &main),
-        )
-    };
-    let known = match known {
-        FolderRead::Unread if !asked => {
-            let worktrees: Option<hide_node_link::worktrees::RepositoryWorktrees> =
-                serde_json::from_value(read(Call::Worktrees {
-                    path: main.clone(),
-                    bases: Default::default(),
-                    base_override: None,
-                    remote_default: None,
-                    reuse_unchanged: true,
-                })?)
-                .map_err(|_| "repository_unavailable")?;
-            let origin = worktrees
-                .and_then(|facts| facts.origin_url)
-                .map(|url| hide_node_link::catalog::without_credentials(&url))
-                .and_then(|origin| crate::worktrees::origin_repository(hosts, &origin));
-            match origin {
-                Some(name) => {
-                    runtime()?
-                        .lock()
-                        .map_err(|_| "delivery_unavailable")?
-                        .ask_mission_folder_read(device, &main, &name);
-                    FolderRead::Unread
-                }
-                None => FolderRead::Failed(
-                    "its origin names no repository a code host Hide reads".to_owned(),
-                ),
-            }
-        }
-        known => known,
-    };
+    // PathFacts identifies the main worktree, not which clone occupies
+    // that path now. Read the current origin before using any previous id.
+    let worktrees: Option<hide_node_link::worktrees::RepositoryWorktrees> =
+        serde_json::from_value(read(Call::Worktrees {
+            path: main.clone(),
+            bases: Default::default(),
+            base_override: None,
+            remote_default: None,
+            reuse_unchanged: false,
+        })?)
+        .map_err(|_| "repository_unavailable")?;
+    let origin = worktrees
+        .and_then(|facts| facts.origin_url)
+        .map(|url| hide_node_link::catalog::without_credentials(&url));
+    let known = client
+        .runtime
+        .upgrade()
+        .ok_or("delivery_unavailable")?
+        .lock()
+        .map_err(|_| "delivery_unavailable")?
+        .read_spawn_folder(device, &main, origin);
     expected.map_or(Ok(()), |expected| folder_verdict(folder, &known, expected))
 }
 

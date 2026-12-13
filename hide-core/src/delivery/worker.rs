@@ -245,13 +245,17 @@ impl Prepared {
             Command::Inbox { bundle: true } => Some(true),
             _ => None,
         };
-        let caller = status.map(|_| {
-            (
-                self.client.runtime.clone(),
-                self.actor.device_id.clone(),
-                self.actor.pane_id.clone(),
-            )
-        });
+        // A delayed hook from the previous session cannot take the
+        // registered session's notice in place of the missing ledger.
+        let stale_prompt = matches!(
+            &self.command,
+            Command::Pull {
+                point: hide_node_link::panes::PullPoint::Prompt,
+                session: Some(session),
+                ..
+            } if crate::engine::tokens::session_digest(session) != self.actor.session
+        );
+        let caller = status.map(|inbox| (self.client.runtime.clone(), self.actor.clone(), inbox));
         let mut result = if let Some(answer) = self.answered {
             Ok(answer)
         } else if let Some(Forwarded { forward, start }) = self.forward {
@@ -313,27 +317,64 @@ impl Prepared {
                 timeout,
             )
         };
-        if let (Some(inbox), Some((runtime, device, pane)), Ok(value)) =
-            (status, caller, result.as_mut())
+        if let Some((runtime, actor, inbox)) = caller
+            && (result.is_ok() || !stale_prompt)
             && let Some(runtime) = runtime.upgrade()
         {
-            crate::runtime::with_status(value, inbox, |room| {
-                let mut guard = runtime
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                let cells = guard.take_status(&device, &pane, room, tool)?;
-                let text = if cells.is_empty() {
-                    String::new()
-                } else {
-                    crate::runtime::status_text(&cells)
-                };
-                Some((text, json!(cells)))
-            });
+            let mut guard = runtime
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            hand_over_status(&mut guard, &actor, inbox, tool, &mut result);
         }
         if let Some(after) = self.then {
             after(&mut result);
         }
         result
+    }
+}
+
+/// A repository notice can be due before the first ledger read. Only a
+/// real handover can replace that failure, and it must still say that the
+/// letters could not be read. No letter is acknowledged by this answer.
+fn hand_over_status(
+    runtime: &mut Runtime,
+    actor: &Actor,
+    inbox: bool,
+    tool: bool,
+    result: &mut Result<Value, String>,
+) {
+    if !runtime.delivery_identity_current(actor) {
+        return;
+    }
+    let mut partial = None;
+    let value = match result {
+        Ok(value) => value,
+        Err(code) if !tool && runtime.delivery_state().as_ref().err() == Some(code) => partial
+            .insert(if inbox {
+                let mut value = json!(super::answer::Inbox::default());
+                value["letters_error"] = json!(code);
+                value
+            } else {
+                json!(mailbox::Intake {
+                    context: "Hide could not read letters. Retry `hide inbox`.".into(),
+                    ..Default::default()
+                })
+            }),
+        Err(_) => return,
+    };
+    let mut delivered = false;
+    crate::runtime::with_status(value, inbox, |room| {
+        let cells = runtime.take_status(&actor.device_id, &actor.pane_id, room, tool)?;
+        delivered = !cells.is_empty();
+        let text = if delivered {
+            crate::runtime::status_text(&cells)
+        } else {
+            String::new()
+        };
+        Some((text, json!(cells)))
+    });
+    if delivered && let Some(answer) = partial {
+        *result = Ok(answer);
     }
 }
 

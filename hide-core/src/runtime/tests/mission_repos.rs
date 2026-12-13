@@ -1226,6 +1226,48 @@ fn a_device_folder_is_judged_by_its_repositorys_id_once_its_device_read_it() {
             json!({"op": "node", "node": "fix", "patch": {"reviewer": id}}),
         )
     };
+    // A listed Git folder with neither a named link nor a usable origin
+    // will never produce a host answer. A named link makes a read possible.
+    const NO_ORIGIN: &str = "/Users/example/no-origin";
+    runtime
+        .device_worktrees
+        .get_mut(DEVICE)
+        .unwrap()
+        .projects
+        .insert(
+            NO_ORIGIN.into(),
+            crate::model::ProjectWorktreesSnapshot {
+                root_path: NO_ORIGIN.into(),
+                ..Default::default()
+            },
+        );
+    let refused = spawn(&runtime, NO_ORIGIN).unwrap_err();
+    let (code, why) = crate::coordination::split_refusal(&refused);
+    assert_eq!(code, "mission_machine_no_repository");
+    assert!(
+        why.is_some_and(|why| why.contains(NO_ORIGIN) && why.contains("origin")),
+        "{refused}"
+    );
+    let mut settings = crate::project_settings::ProjectSettings::new(DEVICE, NO_ORIGIN);
+    settings.repository = Some(crate::project_settings::RepositoryConnection::Repository {
+        repository: "acme/lib".into(),
+    });
+    runtime
+        .snapshot
+        .ui_state
+        .project_settings
+        .insert(crate::project_settings::key(DEVICE, NO_ORIGIN), settings);
+    assert_eq!(
+        spawn(&runtime, NO_ORIGIN).unwrap_err(),
+        "mission_projects_loading"
+    );
+    assert!(
+        runtime
+            .device_github_request(DEVICE, std::time::Instant::now())
+            .projects
+            .iter()
+            .any(|project| project.root == Path::new(NO_ORIGIN))
+    );
     // The spawn into a folder the device lists no project of is admitted
     // with the node's repository's id, which it compares with what the
     // device reads there before anything is made.
@@ -1260,6 +1302,52 @@ fn a_device_folder_is_judged_by_its_repositorys_id_once_its_device_read_it() {
         refused.contains("is no project Hide reads there"),
         "{refused}"
     );
+    // The device can publish the new origin before the host answers.
+    // Neither the old node nor the new one can use the old id meanwhile.
+    const LISTED: &str = "/Users/example/listed";
+    list_origin(&mut runtime, LISTED, "acme/project");
+    runtime
+        .device_github
+        .insert(DEVICE.into(), repository_read(LISTED, Some("R_3")));
+    assert!(spawn(&runtime, LISTED).is_ok());
+    list_origin(&mut runtime, LISTED, "fork/project");
+    assert_eq!(
+        checker(&mut runtime, "agent-10", LISTED).unwrap_err(),
+        "mission_projects_loading"
+    );
+    assert_eq!(
+        spawn(&runtime, LISTED).unwrap_err(),
+        "mission_projects_loading"
+    );
+    let set_node_id = |runtime: &mut crate::runtime::Runtime, id: &str| {
+        runtime.github.projects[1].repository.as_mut().unwrap().id = Some(id.into());
+    };
+    set_node_id(&mut runtime, "R_9");
+    assert_eq!(
+        spawn(&runtime, LISTED).unwrap_err(),
+        "mission_projects_loading"
+    );
+    runtime
+        .device_github
+        .insert(DEVICE.into(), repository_read(LISTED, Some("R_9")));
+    assert!(spawn(&runtime, LISTED).is_ok());
+    set_node_id(&mut runtime, "R_3");
+    for refusal in [
+        spawn(&runtime, LISTED).unwrap_err(),
+        checker(&mut runtime, "agent-11", LISTED).unwrap_err(),
+    ] {
+        assert_eq!(
+            crate::coordination::split_refusal(&refusal).0,
+            "mission_machine_no_repository"
+        );
+    }
+    // An explicit link to acme/lib still takes precedence over a changed origin.
+    runtime
+        .device_github
+        .insert(DEVICE.into(), repository_read(NO_ORIGIN, Some("R_3")));
+    list_origin(&mut runtime, NO_ORIGIN, "fork/project");
+    assert!(spawn(&runtime, NO_ORIGIN).is_ok());
+
     // Read with the node's repository's id: the bind and the spawn take it.
     let mut there = repository_read(FOLDER, Some("R_3"));
     there
@@ -1312,6 +1400,34 @@ fn a_device_folder_is_judged_by_its_repositorys_id_once_its_device_read_it() {
     );
 }
 
+/// A successful worktree refresh on a connected device, before the next host read.
+pub(super) fn list_origin(runtime: &mut crate::runtime::Runtime, root: &str, name: &str) {
+    use super::missions::DEVICE;
+    runtime.device_worktrees.get_mut(DEVICE).unwrap().in_flight = Some(42);
+    runtime.ingest_device_worktrees(
+        DEVICE,
+        42,
+        crate::runtime::device_catalog::WorktreesAnswer {
+            answers: vec![(
+                root.into(),
+                Some(crate::model::ProjectWorktreesSnapshot {
+                    root_path: root.into(),
+                    origin_url: Some(format!("https://github.com/{name}.git")),
+                    ..Default::default()
+                }),
+            )],
+            notes: Vec::new(),
+            failure: None,
+        },
+    );
+    assert_eq!(
+        runtime.device_worktrees[DEVICE].projects[root]
+            .repository
+            .as_deref(),
+        Some(name)
+    );
+}
+
 /// Review S8 (PRD mission-multi-repo D-19): a Conductor whose core started
 /// while the agent ledger does not read, so nothing of what it saw is
 /// loaded, is still told at its turn that a node holding a pull request has
@@ -1320,23 +1436,29 @@ fn a_device_folder_is_judged_by_its_repositorys_id_once_its_device_read_it() {
 /// is kept.
 #[test]
 fn a_conductor_is_told_of_an_undecided_repository_while_the_ledger_never_read() {
+    unread_notice(false);
+}
+
+#[test]
+fn inbox_gives_the_registered_conductor_its_repository_notice_when_the_ledger_never_read() {
+    unread_notice(true);
+}
+
+fn unread_notice(inbox: bool) {
+    use crate::delivery::Command;
+    use crate::runtime::delivery::tests::authority;
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     let (mut ledger, read) = upgraded(&mut runtime, &[("deploy", "agent-2", "/work/Web App", 17)]);
-    let observed: crate::sidebar::SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
-        {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"idle","state_change_seq":1,"lineage_session":"sender-session"},
-    ]}))
-    .unwrap();
-    runtime.observe_delivery_laid(crate::node::TEST_NODE, &observed, None, None);
-    // The Conductor is registered, as its mission records it.
     let registration = "agent-conductor";
-    runtime
+    let conductor = &mut runtime
         .missions
         .book
         .get_mut("mission-1")
         .unwrap()
-        .conductor
-        .agent_id = Some(registration.into());
+        .conductor;
+    conductor.agent_id = Some(registration.into());
+    conductor.actor.session = crate::engine::tokens::session_digest("current");
     ledger
         .status_seen
         .entry(registration.into())
@@ -1345,22 +1467,71 @@ fn a_conductor_is_told_of_an_undecided_repository_while_the_ledger_never_read() 
     runtime.forget_status_seen();
     runtime.delivery_ledger = Err("ledger_unavailable".into());
     runtime.note_mission_pulls(crate::node::TEST_NODE, &read);
-    let take = |runtime: &mut crate::runtime::Runtime| {
-        runtime
-            .take_status(crate::node::TEST_NODE, "sender", Some(4_096), false)
-            .unwrap()
+    drop(runtime);
+    let take = |session: &str, reported: &str, inbox: bool| {
+        let mut runtime = fixture.runtime.lock().unwrap();
+        let observed = serde_json::from_value(json!({"agents":[
+            {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"idle","state_change_seq":1,
+            "lineage_session":crate::engine::tokens::session_digest(session)},
+        ]})).unwrap();
+        runtime.observe_delivery_laid(crate::node::TEST_NODE, &observed, None, None);
+        let command = if inbox {
+            Command::Inbox { bundle: true }
+        } else {
+            Command::Pull {
+                point: hide_node_link::panes::PullPoint::Prompt,
+                session: Some(reported.into()),
+                prompt_digest: None,
+                bundle: true,
+            }
+        };
+        let prepared = runtime.prepare_delivery(
+            crate::node::TEST_NODE,
+            "sender",
+            &authority(&fixture.conductor).context,
+            None,
+            command,
+        )?;
+        drop(runtime);
+        prepared.run(std::time::Duration::from_secs(10))
     };
-    let given = take(&mut runtime);
-    assert!(
-        given.len() == 1
-            && given[0].subject == "repo:mission-1:deploy"
-            && given[0].line.contains("\"repos\""),
-        "{given:?}"
+    // Reusing the pane must neither expose nor consume the notice.
+    assert_eq!(
+        take("other", "other", inbox).unwrap_err(),
+        "ledger_unavailable"
     );
-    assert!(take(&mut runtime).is_empty(), "given once");
-    // The ledger reading binds the worker's repository and the notice goes;
-    // what the record said the Conductor saw is kept beside what it was
-    // given meanwhile.
+    if !inbox {
+        // The old hook can still arrive after the pane has changed hands.
+        assert_eq!(
+            take("current", "other", false).unwrap_err(),
+            "ledger_unavailable"
+        );
+    }
+    let given = take("current", "current", inbox).unwrap();
+    if inbox {
+        assert_eq!(given["status"][0]["subject"], "repo:mission-1:deploy");
+        assert!(
+            given["status"][0]["line"]
+                .as_str()
+                .unwrap()
+                .contains("\"repos\"")
+        );
+        assert_eq!(given["letters_error"], "ledger_unavailable");
+        assert!(given.get("ack_command").is_none());
+    } else {
+        let context = given["context"].as_str().unwrap();
+        assert!(
+            context.contains("deploy") && context.contains("\"repos\""),
+            "{context}"
+        );
+        assert_eq!(given["ids"], json!([]));
+    }
+    // No second handover, and no empty success pretending the mail was read.
+    assert_eq!(
+        take("current", "current", !inbox).unwrap_err(),
+        "ledger_unavailable"
+    );
+    let mut runtime = fixture.runtime.lock().unwrap();
     runtime.delivery_ledger = Ok(Arc::new(ledger));
     runtime.drive_mission_health(crate::runtime::unix_milliseconds());
     assert!(repo_cells(&runtime).is_empty(), "bound: the cell goes");

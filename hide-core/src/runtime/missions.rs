@@ -223,7 +223,7 @@ pub struct ConductorView {
     /// Where a press on the Conductor goes: the Hide Bot thread that
     /// conducts, in its bot's room, whose face, name and `#n` the Conductor
     /// wears, when a thread does (PRD bot-thread-conductor D-02, D-15, D-23);
-    /// absent, the Conductor's pane (`pane_id`).
+    /// a present Conductor without a thread opens its pane (`pane_id`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<crate::model::BotThreadRef>,
 }
@@ -916,6 +916,9 @@ pub(crate) struct PlanRepositoryAsk {
 /// (`Runtime::mission_folder_reads`); past it the oldest asked goes.
 const MISSION_FOLDER_READ_LIMIT: usize = 64;
 
+const NO_DEVICE_REPOSITORY_NAME: &str =
+    "no named repository link and no origin that identifies a repository on a supported code host";
+
 /// What Hide read of a device folder's repository
 /// (`Runtime::mission_folder_read`).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1014,14 +1017,10 @@ pub struct MissionAdmission {
     /// starts from the branch its own folder has out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub destination: Option<String>,
-    /// That repository's main worktree, when the destination is a branch of
-    /// it only if the spawn's repository is that one: a spawn on the
-    /// mission's own machine. The spawn reads both repositories there, off
-    /// the lock, and compares them by the Git directory they share, so any
-    /// spelling of the folder, a link to it or one of its worktrees is the
-    /// repository (with-hide/hide#2634). None for a worker on another
-    /// machine, admitted above as the same GitHub repository, and for a
-    /// repository with no destination.
+    /// On the mission's machine, the main worktree every node worker must
+    /// match, or the home whose destination another spawn may inherit.
+    /// The executor compares shared Git directories off the lock, so links
+    /// and other worktrees match too (with-hide/hide#2634).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
     /// The spawn is a node's worker, which works in its node's repository
@@ -5486,8 +5485,7 @@ impl Runtime {
         // A node's worker's folder on the mission's machine is its node's
         // repository's, whatever the mission: a folder Hide reads as a
         // checkout of another repository is refused here, and one it does not
-        // read is judged by the spawn by its Git directory when the
-        // repository records a destination (review S5).
+        // read is judged by the spawn by its Git directory.
         if let (Some(repository), Some(place), Some(node)) = (repository.as_ref(), place, node)
             && worker_machine == mission.device_id
             && match self.folder_repository(&mission.device_id, place) {
@@ -5507,17 +5505,13 @@ impl Runtime {
                 ),
             ));
         }
-        // A spawn is judged against its repository by the Git directory there
-        // where that repository records a destination, as on main; a node's
-        // worker in a repository the plan names besides the home is judged
-        // whether or not it records one (review S5), while the home keeps
-        // that rule unchanged for a mission of one repository.
+        // Every node worker must prove its repository before reservation.
+        // Other spawns need the comparison only to choose a starting branch.
         let project = repository
             .as_ref()
             .filter(|repository| {
                 worker_machine == mission.device_id
-                    && (repository.destination.is_some()
-                        || (node.is_some() && repository.root != mission.project))
+                    && (node.is_some() || repository.destination.is_some())
             })
             .map(|repository| repository.root.clone());
         Ok(Some(MissionAdmission {
@@ -5950,7 +5944,13 @@ impl Runtime {
         // read of its own clones, none included (review S5).
         if spawn
             && let Some(place) = place
-            && self.device_root_of(machine, place).is_none()
+            && self.device_root_of(machine, place).is_none_or(|root| {
+                // A previous request for an unlisted folder may have read
+                // another clone. Check its current origin off the lock even
+                // when the earlier host read is pending or refused.
+                self.mission_folder_asked(machine, root)
+                    && self.project_worktrees_on(machine, root).is_none()
+            })
             && repository.is_some()
         {
             return Ok(());
@@ -6009,10 +6009,10 @@ impl Runtime {
         };
         match place {
             Some(place) => match self.device_root_of(machine, place) {
-                Some(root) if clones.contains(&root) => {}
                 // A project there whose repository has another id; one whose
                 // id is not read yet is not known to be another (review S5).
                 Some(root) => match self.mission_folder_read(machine, root) {
+                    FolderRead::Id(id) if Some(id.as_str()) == repository => {}
                     FolderRead::Id(_) => {
                         return refused(format!("{place} is a clone of another repository"));
                     }
@@ -6056,6 +6056,13 @@ impl Runtime {
     /// id (PRD mission-multi-repo D-13): the id, a read that failed with
     /// what to fix, or nothing yet (a read pending, or none asked).
     pub(crate) fn mission_folder_read(&self, machine: &str, root: &str) -> FolderRead {
+        if let Some(listed) = self.project_worktrees_on(machine, root)
+            && self
+                .device_repository_name(machine, root, listed.repository.as_deref())
+                .is_none()
+        {
+            return FolderRead::Failed(NO_DEVICE_REPOSITORY_NAME.into());
+        }
         let Some(project) = self
             .github_projects_on(machine)
             .find(|project| project.root_path == root)
@@ -6075,21 +6082,91 @@ impl Runtime {
         }
     }
 
-    /// Whether a spawn asked the device `machine` to read the repository at
-    /// `root` and that read is still kept (`mission_folder_reads`).
-    pub(crate) fn mission_folder_asked(&self, machine: &str, root: &str) -> bool {
+    fn mission_folder_name(&self, machine: &str, root: &str) -> Option<&str> {
         self.mission_folder_reads
             .iter()
-            .any(|(device, folder, _)| device == machine && folder == root)
+            .find(|(device, folder, _)| device == machine && folder == root)
+            .map(|(_, _, name)| name.as_str())
     }
 
-    /// Asks the device `machine` to read the repository at `root`, whose
-    /// `origin` names `name`, on its next read of its projects
-    /// (`mission_folder_reads`); the oldest asked goes past the cap.
+    pub(crate) fn mission_folder_asked(&self, machine: &str, root: &str) -> bool {
+        self.mission_folder_name(machine, root).is_some()
+    }
+
+    /// Reuse an answer only for the name this spawn observed. A project
+    /// may have appeared since the last spawn opened a worktree here.
+    pub(crate) fn read_spawn_folder(
+        &mut self,
+        machine: &str,
+        root: &str,
+        origin: Option<String>,
+    ) -> FolderRead {
+        let name = origin
+            .as_deref()
+            .and_then(|url| crate::worktrees::origin_repository(self.code_hosts, url));
+        let listed = self.project_worktrees_on(machine, root).is_some();
+        let readable = self.observe_device_repository(machine, root, name.as_deref(), listed);
+        if let Some(entry) = self.device_worktrees.get_mut(machine)
+            && let Some(project) = entry.projects.get_mut(root)
+        {
+            // The list owns the poll once a worktree has appeared. An
+            // older worktree answer cannot restore the previous origin.
+            if project.repository != name {
+                project.origin_url = origin;
+                project.repository = name;
+                entry.discard_answer |= entry.in_flight.is_some();
+            }
+        }
+        if !readable {
+            return FolderRead::Failed(NO_DEVICE_REPOSITORY_NAME.into());
+        }
+        self.mission_folder_read(machine, root)
+    }
+
+    /// Both the device catalog and a spawn can see a replacement clone
+    /// first. Retire its predecessor's id before either publishes the new
+    /// origin, so a bind never sees the new name beside the old id.
+    /// Returns whether the folder has a name the host can read.
+    pub(super) fn observe_device_repository(
+        &mut self,
+        machine: &str,
+        root: &str,
+        origin: Option<&str>,
+        listed: bool,
+    ) -> bool {
+        let asked = self.mission_folder_name(machine, root);
+        let previous = self
+            .project_worktrees_on(machine, root)
+            .map_or(asked, |project| {
+                self.device_repository_name(machine, root, project.repository.as_deref())
+            });
+        let current = if listed {
+            self.device_repository_name(machine, root, origin)
+        } else {
+            origin
+        };
+        let changed = previous != current || asked.is_some_and(|old| Some(old) != current);
+        let readable = current.is_some();
+        if (changed || !readable)
+            && (previous.is_some() || self.github_project_on(machine, root).is_some())
+        {
+            self.reset_device_repository(machine, root);
+        }
+        if listed || changed {
+            self.mission_folder_reads
+                .retain(|(device, folder, _)| device != machine || folder != root);
+        }
+        if !listed
+            && changed
+            && let Some(name) = origin
+        {
+            self.ask_mission_folder_read(machine, root, name);
+        }
+        readable
+    }
+
+    /// Add a new unlisted root to the device poll, oldest asked first.
     pub(crate) fn ask_mission_folder_read(&mut self, machine: &str, root: &str, name: &str) {
-        let asked =
-            |(device, folder, _): &(String, String, String)| device == machine && folder == root;
-        self.mission_folder_reads.retain(|read| !asked(read));
         self.mission_folder_reads
             .push((machine.to_owned(), root.to_owned(), name.to_owned()));
         if self.mission_folder_reads.len() > MISSION_FOLDER_READ_LIMIT {
@@ -7208,7 +7285,7 @@ impl Runtime {
                 takes_answers: self.conductor_takes_answers(&mission.conductor.actor),
                 thread: self
                     .conductor_thread(&mission.conductor.actor)
-                    .map(|number| self.conductor_thread_ref(number)),
+                    .and_then(|number| self.conductor_thread_ref(number)),
             },
             nodes,
             landing_order: landing_order(mission, |node| {
