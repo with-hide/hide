@@ -11,7 +11,7 @@ import { Button } from "./components/ui/button";
 import { useInterfaceTranslation } from "./i18n/client";
 import { cn } from "./lib/utils";
 import { DecisionBanner } from "./MissionDecision";
-import { attentionReasonText, awaitsOperator, heldLettersText, heldRowChoices, type HeldRowChoice, mergePull, missionPull, nodeRepo, pullRefs, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, type TurnItem, turnItems } from "./missions";
+import { attentionReasonText, awaitsOperator, heldLettersText, heldReasonText, heldRowChoices, type HeldRowChoice, mergePull, missionPull, nodeRepo, pullRefs, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, type TurnItem, turnItems } from "./missions";
 import { MissionTakeOver } from "./MissionTakeOver";
 import { useWorkerEscalation, useWorkerHumanTurn } from "./missionWorkers";
 import { useMissionListed } from "./notices";
@@ -174,7 +174,7 @@ function HeldRow({ mission, held, disabled, onChoose, onSelect }: { mission: Mis
   const { t } = useInterfaceTranslation();
   const age = useElapsed(mission.stale ? null : held.since_unix_ms);
   const node = mission.nodes.find((one) => one.key === held.key) ?? null;
-  const reason = attentionReasonText(held.reason, held.pr, t, 0, pullRefs([...mission.nodes, { attention: held }]));
+  const reason = heldReasonText(held, mission.nodes, t);
   return (
     <li className="flex min-w-0 items-center gap-sm text-body" data-mission-held-node={held.key} data-mission-turn-reason={held.reason}>
       {node ? <NodeChip node={node} onSelect={onSelect} /> : <span className="min-w-0 shrink truncate text-caption">{held.title}</span>}

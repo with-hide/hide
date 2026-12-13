@@ -1300,6 +1300,17 @@ export function namesRepositories(nodes: readonly { repos?: readonly ({ key: str
   return new Set(nodes.map(nodeRepo)).size > 1;
 }
 
+/**
+ * A node the safety net holds, its reason in words (the held rows of the desktop and the phone): its pull request in its
+ * node's repository, named by the rule the mission's nodes give, so the held cell never counts as a repository of its
+ * own and a one-repository mission's reason reads as before (PRD mission-multi-repo B-7).
+ */
+export function heldReasonText(held: Pick<MissionHeldNode, "key" | "reason" | "pr" | "reference">, nodes: readonly PulledNode[], t: TFunction<"translation">): string {
+  const repo = nodeRepo(nodes.find((node) => node.key === held.key) ?? {});
+  const pulls = pullRefs([...nodes, { attention: { pr: held.pr, reference: held.reference ?? null, repo } }], namesRepositories(nodes));
+  return attentionReasonText(held.reason, held.pr, t, 0, pulls, repo);
+}
+
 /** Pull request `number` of repository `repo` in words: `PR #12`, or `be-a #12` where the mission names repositories. */
 function pullWords(number: number, pulls: MissionPulls | undefined, repo: string): string {
   const pull = missionPull(number, pulls, repo);
