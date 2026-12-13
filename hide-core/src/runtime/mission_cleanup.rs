@@ -98,31 +98,41 @@ impl Runtime {
             if self.mission_stale(mission) {
                 continue;
             }
-            let github = self.mission_pulls(mission);
-            let open: HashSet<&str> = github
-                .map(|github| {
-                    github
-                        .pull_requests
-                        .iter()
-                        .filter(|pull| {
-                            !matches!(
-                                pull.badge,
-                                PullRequestBadge::Merged | PullRequestBadge::Closed
-                            )
-                        })
-                        .map(|pull| pull.head_branch.as_str())
-                        .collect()
-                })
-                .unwrap_or_default();
+            let reads = self.mission_pulls(mission);
             for node in mission.nodes() {
                 if node.status != NodeStatus::Done {
                     continue;
                 }
-                // The project on the mission's machine, and for a pull
+                // Each node's worktree is retired in the repository it
+                // works in (PRD mission-multi-repo D-12), as that
+                // repository's read says.
+                let Some(repository) = mission
+                    .node_repository(node)
+                    .filter(|repository| repository.git)
+                else {
+                    continue;
+                };
+                let github = reads.of(node);
+                let open: HashSet<&str> = github
+                    .map(|github| {
+                        github
+                            .pull_requests
+                            .iter()
+                            .filter(|pull| {
+                                !matches!(
+                                    pull.badge,
+                                    PullRequestBadge::Merged | PullRequestBadge::Closed
+                                )
+                            })
+                            .map(|pull| pull.head_branch.as_str())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                // The repository on the mission's machine, and for a pull
                 // request the one of the same GitHub repository where the
                 // node's worker ran when that is another machine that
-                // answers; a direct change runs on the project's machine.
-                let mut places = vec![(mission.device_id.clone(), mission.project.clone())];
+                // answers; a direct change runs on the mission's machine.
+                let mut places = vec![(mission.device_id.clone(), repository.root)];
                 let branches: Vec<&str> = if node.prs.is_empty() {
                     // A direct change once Hide read its branch in the
                     // destination (PRD mission-destination D-48), which needs

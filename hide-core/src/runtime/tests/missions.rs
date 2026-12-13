@@ -31,7 +31,7 @@ pub(super) const PROJECT: &str = "/checkouts/fixture";
 pub(super) struct Fixture {
     _root: tempfile::TempDir,
     pub(super) runtime: Arc<Mutex<Runtime>>,
-    conductor: Actor,
+    pub(super) conductor: Actor,
     _worker: Worker,
 }
 
@@ -2128,6 +2128,7 @@ fn a_ci_result_refused_by_a_full_queue_is_told_once_there_is_room() {
             seq: at as u64 + 1,
             node: format!("docs-{at}"),
             pr: None,
+            repo: None,
             event: WakeEvent::NewHead,
             head: None,
             to: None,
@@ -3416,7 +3417,7 @@ fn a_plain_folder_missions_pull_request_is_read_from_its_workers_project() {
     let head = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
     let mut read = github(vec![pull(17, head, PullRequestBadge::Open, None)], false);
     read.projects[0].root_path = APP.into();
-    let mut other = github(Vec::new(), false);
+    let mut other = github(vec![pull(4, head, PullRequestBadge::Open, None)], false);
     other.projects[0].root_path = OTHER.into();
     read.projects.extend(other.projects);
     // The read is noted before the runtime keeps it, as a GitHub answer is.
@@ -3446,19 +3447,33 @@ fn a_plain_folder_missions_pull_request_is_read_from_its_workers_project() {
         "the pull request and its CI are read from the worker's project"
     );
 
-    // A second node's worker in another Git project leaves the mission no
-    // one project to read from.
+    // A second node's worker in another Git project has its node read from
+    // that project, and the first node keeps its own (PRD
+    // mission-multi-repo D-19, P-3).
     command(
         &mut runtime,
         "sender",
         json!({"op": "node", "node": "docs", "patch": {"status": "working", "agent_id": "agent-3", "pr": 4}}),
     )
     .unwrap();
+    runtime.note_mission_pulls(crate::node::TEST_NODE, &read);
+    let url = |runtime: &Runtime, key: &str| {
+        let view = runtime.mission_view_of("mission-1").unwrap();
+        view.nodes
+            .into_iter()
+            .find(|node| node.key == key)
+            .and_then(|node| node.pr_url)
+    };
+    assert!(deploy(&runtime).0.is_some());
+    assert!(url(&runtime, "docs").is_some());
+    let mission = runtime.missions.book.get("mission-1").unwrap();
     assert_eq!(
-        runtime.mission_pull_root(runtime.missions.book.get("mission-1").unwrap()),
-        PROJECT
+        mission
+            .nodes()
+            .map(|node| node.plan.repos.clone())
+            .collect::<Vec<_>>(),
+        [vec!["app".to_owned()], vec!["other".to_owned()]]
     );
-    assert_eq!(deploy(&runtime).0, None);
 }
 
 #[test]
@@ -5041,7 +5056,7 @@ fn a_mission_opens_in_its_conductors_slot() {
 
 /// The fixture's `recipient` pane as the node's worker and a third pane,
 /// `reviewer`, as another agent, each registered in the ledger.
-fn with_worker_and_reviewer(runtime: &mut Runtime) {
+pub(super) fn with_worker_and_reviewer(runtime: &mut Runtime) {
     let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
         {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working","state_change_seq":1,"lineage_session":"sender-session"},
         {"id":"recipient","pane_id":"recipient","agent":"codex","agent_status":"working","state_change_seq":1,"lineage_session":"recipient-session"},
@@ -9284,6 +9299,7 @@ fn a_present_conductor_is_taken_over_once_with_the_operators_handover() {
         runtime.missions.book.get_mut("mission-1").unwrap().nodes[0].attention = Some(Attention {
             reason,
             pr: None,
+            repo: None,
             agent: None,
             key: 1,
             since_unix_ms,
@@ -9512,6 +9528,7 @@ fn a_full_wake_queue_keeps_what_waits() {
         seq: 99,
         node: "a".into(),
         pr: Some(7),
+        repo: None,
         event: WakeEvent::Fix,
         head: None,
         to: Some("agent-2".into()),
@@ -9711,11 +9728,11 @@ fn a_node_that_cannot_remember_a_cause_does_not_raise_it() {
     assert_eq!(mission.nodes[0].handled.len(), HANDLED_LIMIT);
 }
 
-const DEVICE: &str = "mini";
-const DEVICE_ROOT: &str = "/Users/example/fixture";
+pub(super) const DEVICE: &str = "mini";
+pub(super) const DEVICE_ROOT: &str = "/Users/example/fixture";
 
 /// `DEVICE`'s link in `state`, its engine session showing `workspaces`.
-fn device_status(
+pub(super) fn device_status(
     state: &str,
     workspaces: Vec<WorkspaceSnapshot>,
 ) -> crate::model::RemoteStatusSnapshot {
@@ -9744,7 +9761,7 @@ fn device_status(
 
 /// GitHub's answer for the project at `root`, of the repository GitHub
 /// gives the id `id`, or of none it has read.
-fn repository_read(root: &str, id: Option<&str>) -> GithubSnapshot {
+pub(super) fn repository_read(root: &str, id: Option<&str>) -> GithubSnapshot {
     let mut project = GithubProjectSnapshot {
         pull_requests_read: true,
         root_path: root.into(),
@@ -10775,6 +10792,7 @@ fn a_warning_raised_while_the_letters_are_full_is_told_once_there_is_room() {
             seq: at as u64 + 1,
             node: format!("docs-{at}"),
             pr: None,
+            repo: None,
             event: WakeEvent::NewHead,
             head: None,
             to: None,
@@ -11446,6 +11464,7 @@ fn a_worker_stopped_with_nothing_to_wait_on_warns_its_conductor_once_with_why() 
                 mission.nodes[0].attention = Some(crate::missions::Attention {
                     reason: crate::missions::AttentionReason::WarningStood,
                     pr: None,
+                    repo: None,
                     agent: None,
                     key: 1,
                     since_unix_ms: STOPPED_SINCE + 35 * MINUTE,
@@ -11584,6 +11603,7 @@ fn a_worker_stopped_with_nothing_to_wait_on_warns_its_conductor_once_with_why() 
                 mission.nodes[0].attention = Some(crate::missions::Attention {
                     reason: crate::missions::AttentionReason::WorkerEnded,
                     pr: None,
+                    repo: None,
                     agent: None,
                     key: 1,
                     since_unix_ms: STOPPED_SINCE,
@@ -19458,6 +19478,7 @@ fn a_stall_letter_asks_for_a_move_and_a_failed_review_promises_no_stall() {
                 seq: 1,
                 node: "fix".into(),
                 pr: None,
+                repo: None,
                 event,
                 head: None,
                 to: None,
@@ -20123,6 +20144,7 @@ fn warn_stopped(runtime: &mut Runtime, node: &str, since: u64, cell_since: Optio
         seq: mission.wake_seq,
         node: node.into(),
         pr: None,
+        repo: None,
         event: WakeEvent::Warning,
         head: None,
         to: None,
@@ -22716,6 +22738,7 @@ fn a_workers_unread_conflict_cell_keeps_its_round_failure_too() {
         .unwrap();
     node.woken.push(Woken {
         pr: 7,
+        repo: None,
         why: FixReason::Conflict,
         head: Some(HEAD.into()),
     });
@@ -23433,6 +23456,7 @@ fn a_missions_change_requests_carry_their_hosts_reference() {
     runtime.missions.book.missions[0].nodes[fix].attention = Some(Attention {
         reason: AttentionReason::UnplannedPr,
         pr: Some(50),
+        repo: None,
         agent: None,
         key: 1,
         since_unix_ms: 1,

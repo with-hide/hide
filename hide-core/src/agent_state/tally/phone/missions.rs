@@ -75,6 +75,12 @@ pub struct PhoneMission {
     pub destination: Option<String>,
     /// The device's name for a mission away from the paired Mac; `None` on the Mac.
     pub device_label: Option<String>,
+    /// The mission's repositories, its home first (`MissionView::repos`,
+    /// PRD mission-multi-repo D-1): each step names its own by key
+    /// (`PhoneNode::repos`). Absent from a core before them; an older
+    /// bundle ignores it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<PhoneRepo>,
     pub status: String,
     pub decision: Option<String>,
     pub question: Option<Question>,
@@ -111,6 +117,13 @@ pub struct PhoneMission {
     pub closed_at_unix_ms: Option<u64>,
     /// The mission's device does not answer, so the values are the last ones.
     pub stale: bool,
+}
+
+/// One repository of a mission as the phone names it (`MissionRepoView`).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct PhoneRepo {
+    pub key: String,
+    pub label: String,
 }
 
 /// How many letters, and how many of Hide's notices, wait for the
@@ -224,6 +237,10 @@ pub struct PhoneAttention {
     pub reason: String,
     #[serde(default)]
     pub pr: Option<u32>,
+    /// The key of the repository `pr` is in (`AttentionView::repo`); absent
+    /// from a core before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
     /// `pr` as its host's unit names it (`AttentionView::reference`); absent
     /// with none and from a core before it, which the phone reads as `#n`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -274,6 +291,11 @@ pub struct PhoneNode {
     pub status: String,
     pub blocked: Option<String>,
     pub delivery: Option<String>,
+    /// The keys of the repositories the step works in, its first first
+    /// (`NodeView::repos`): `pr`, `base_pr` and `merge` are in the first.
+    /// Absent from a core before them; an older bundle ignores it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<String>,
     pub pr: Option<u32>,
     /// The current pull request as its host's unit named it
     /// (`NodeView::pr_reference`), so the step's line names it `!12` on
@@ -538,9 +560,15 @@ pub struct PhoneMerge {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
     pub state: String,
-    /// Still-open held PRs; absent only from cores before this field.
+    /// Still-open held PRs by number, a summary of `pulls` an older bundle
+    /// reads; absent only from cores before this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prs: Option<Vec<u32>>,
+    /// The same pull requests with their repositories (`NodeMerge::pulls`,
+    /// PRD mission-multi-repo D-7), the one a newer bundle reads; absent
+    /// from a core before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pulls: Option<Vec<crate::mission_repos::PrRef>>,
 }
 
 /// A step's gate as the map reads it (`GateView`), copied field by field: a
@@ -650,6 +678,8 @@ struct MissionIn {
     device_id: String,
     #[serde(default)]
     destination: Option<String>,
+    #[serde(default)]
+    repos: Vec<PhoneRepo>,
     status: String,
     #[serde(default)]
     decision: Option<String>,
@@ -710,6 +740,8 @@ struct NodeIn {
     delivery: Option<String>,
     #[serde(default)]
     pane_id: Option<String>,
+    #[serde(default)]
+    repos: Vec<NodeRepoIn>,
     #[serde(default)]
     pr: Option<u32>,
     #[serde(default)]
@@ -1130,6 +1162,12 @@ struct NodePrIn {
     base: Option<String>,
 }
 
+/// A repository a node works in (`NodeRepoView`): its key reaches the phone.
+#[derive(Deserialize)]
+struct NodeRepoIn {
+    key: String,
+}
+
 /// What an outside node watches: a pull request's number or a branch.
 #[derive(Deserialize)]
 struct ExternalIn {
@@ -1338,6 +1376,7 @@ fn phone_mission(
                 status: source.status,
                 blocked: source.blocked,
                 delivery: source.delivery,
+                repos: source.repos.into_iter().map(|repo| repo.key).collect(),
                 pr: source.pr,
                 pr_reference: source.pr_reference,
                 pr_state: source.pr_state,
@@ -1449,6 +1488,14 @@ fn phone_mission(
         device_id: mission.device_id,
         destination: mission.destination,
         device_label,
+        repos: mission
+            .repos
+            .into_iter()
+            .map(|repo| PhoneRepo {
+                label: cut(&repo.label),
+                ..repo
+            })
+            .collect(),
         status: mission.status,
         decision: mission.decision,
         question: mission.question,
@@ -2355,6 +2402,72 @@ mod tests {
                 [None, None, None, None],
             ]
         );
+    }
+
+    /// PRD mission-multi-repo B-27, verification row 1: two repositories'
+    /// `#12` reach the phone each with its repository: the step names its
+    /// repositories, a raise and an operator's merge turn their pull
+    /// request's, and the number list an older bundle reads is the summary
+    /// of the turn left (fe-a's open `#12`), which an older reader takes
+    /// whole.
+    #[test]
+    fn two_repositories_pull_requests_of_one_number_reach_the_phone_apart() {
+        let mut both = mission(
+            "m1",
+            10,
+            "running",
+            vec![
+                node(
+                    "api",
+                    json!({"pr": 12, "repos": [{"key": "be-a"}],
+                        "prs": [{"number": 12, "repo": "be-a"}],
+                        "merge": {"by": "operator", "state": "merged", "prs": [], "pulls": []}}),
+                ),
+                node(
+                    "login",
+                    json!({"pr": 12, "repos": [{"key": "fe-a", "destination": "main"}],
+                        "prs": [{"number": 12, "repo": "fe-a"}],
+                        "attention": {"reason": "pr_closed", "pr": 12, "repo": "fe-a", "to": "conductor", "since_unix_ms": 1},
+                        "merge": {"by": "operator", "why": "release", "state": "due", "prs": [12],
+                                  "pulls": [{"repo": "fe-a", "number": 12}]}}),
+                ),
+            ],
+        );
+        both["repos"] = json!([
+            {"key": "shop", "label": "shop", "root": "/private/never-send/shop", "git": false, "worked": false},
+            {"key": "be-a", "label": "be-a", "root": "/private/never-send/shop/be-a", "git": true, "worked": true},
+            {"key": "fe-a", "label": "FE A", "root": "/private/never-send/shop/fe-a", "git": true, "worked": true},
+        ]);
+        let sent = serde_json::to_value(projected(&rest(vec![both], json!({})))).unwrap();
+        let mission = &sent["items"][0];
+        assert_eq!(
+            mission["repos"],
+            json!([{"key": "shop", "label": "shop"}, {"key": "be-a", "label": "be-a"},
+                   {"key": "fe-a", "label": "FE A"}])
+        );
+        let [api, login] = [&mission["nodes"][0], &mission["nodes"][1]];
+        assert_eq!((&api["repos"], &api["pr"]), (&json!(["be-a"]), &json!(12)));
+        assert_eq!(
+            (&login["repos"], &login["pr"]),
+            (&json!(["fe-a"]), &json!(12))
+        );
+        assert_eq!(login["attention"]["repo"], "fe-a");
+        assert_eq!(login["merge"]["prs"], json!([12]));
+        assert_eq!(
+            login["merge"]["pulls"],
+            json!([{"repo": "fe-a", "number": 12}])
+        );
+        assert_eq!(api["merge"]["pulls"], json!([]));
+        // An older reader of the turn knows no `pulls` and reads it whole.
+        #[derive(serde::Deserialize)]
+        struct OlderMerge {
+            state: String,
+            prs: Option<Vec<u32>>,
+        }
+        let older: OlderMerge = serde_json::from_value(login["merge"].clone()).unwrap();
+        assert_eq!((older.state.as_str(), older.prs), ("due", Some(vec![12])));
+        // No root reaches the phone.
+        assert!(!sent.to_string().contains("never-send/shop"));
     }
 
     #[test]

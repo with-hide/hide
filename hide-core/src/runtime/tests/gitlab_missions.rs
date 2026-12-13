@@ -335,3 +335,74 @@ fn an_outside_merge_request_on_a_gitlab_project_finishes_its_node_once_merged() 
         ]
     );
 }
+
+/// A mission whose nodes work in a GitHub repository and a gitlab.com one
+/// (PRD mission-multi-repo D-20): each node's request is read in its own
+/// repository and named in its own host's words, in the letters Hide writes
+/// and in the report it closes the mission with, by its repository's key.
+#[test]
+fn a_mission_in_a_github_and_a_gitlab_repository_names_each_in_its_hosts_words() {
+    let folder = tempfile::tempdir().unwrap();
+    let lab = super::mission_repos::repository(&folder.path().join("lab"));
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    runtime.own_node = Arc::new(hide_node::Local::new(Some(folder.path().to_owned())));
+    command(
+        &mut runtime,
+        json!({"op": "create", "title": "Fix the bug"}),
+    );
+    command(
+        &mut runtime,
+        json!({"op": "plan", "plan": {"repos": {"lab": {"path": lab}}, "nodes": [
+            {"key": "api", "title": "API", "kind": "change", "criteria": ["it works"], "delivery": "pr"},
+            {"key": "web", "title": "Web", "kind": "change", "criteria": ["it works"], "delivery": "pr",
+             "repos": ["lab"]},
+        ]}}),
+    );
+    command(&mut runtime, json!({"op": "start"}));
+    command(
+        &mut runtime,
+        json!({"op": "node", "node": "api", "patch": {"pr": 7}}),
+    );
+    command(
+        &mut runtime,
+        json!({"op": "node", "node": "web", "patch": {"pr": 7}}),
+    );
+    let failing = |head: &str| {
+        let mut pull = pull(7, head, PullRequestBadge::Open);
+        pull.checks = PullRequestChecks::Failed;
+        pull
+    };
+    let mut read = read_by(None, vec![failing("a1")]);
+    read.projects[0].pull_requests[0].url = "https://github.com/acme/api/pull/7".into();
+    let mut lab_read = read_by(gitlab(), vec![failing("b2")]);
+    lab_read.projects[0].root_path = lab.clone();
+    read.projects.extend(lab_read.projects);
+    runtime.github = read.clone();
+    let woken = runtime.note_mission_pulls(crate::node::TEST_NODE, &read);
+    assert_eq!(woken.len(), 2, "{woken:?}");
+    let mission = runtime.missions.book.get("mission-1").unwrap();
+    let words = |node: &str| {
+        let wake = mission
+            .wakes
+            .iter()
+            .rev()
+            .find(|wake| wake.event == WakeEvent::Ci && wake.node == node)
+            .expect("the wake is recorded");
+        crate::runtime::missions::wake_words(mission, wake, runtime.node_unit(mission, node))
+    };
+    let (api, web) = (words("api"), words("web"));
+    assert!(api.starts_with("PR #7: CI failed on commit a1"), "{api}");
+    assert!(web.starts_with("MR !7: CI failed on commit b2"), "{web}");
+    let named = mission.names_repositories();
+    assert!(named);
+    let report = crate::runtime::mission_health::closing_report_by(mission, &|node| {
+        (
+            runtime.node_unit(mission, &node.key),
+            named.then(|| crate::runtime::mission_landing::node_repo_key(mission, node)),
+        )
+    });
+    assert!(report.contains("MR !7"), "{report}");
+    assert!(report.contains("PR #7"), "{report}");
+    assert!(report.contains("lab"), "{report}");
+}

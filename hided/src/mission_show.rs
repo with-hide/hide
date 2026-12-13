@@ -357,10 +357,29 @@ fn change_request_name(number: u64, reference: &Value) -> String {
     }
 }
 
-fn pr_words(node: &Value) -> Option<String> {
+/// Whether a mission's repositories (`MissionView::repos`) are named
+/// beside its pull requests and branches: once it works in more than one,
+/// where a number alone no longer says which (PRD mission-multi-repo D-18).
+/// The map's `namesRepositories` reads the same rule.
+fn names_repos(repos: &Value) -> bool {
+    repos.as_array().map_or(0, |repos| {
+        repos.iter().filter(|repo| repo["worked"] == true).count()
+    }) >= 2
+}
+
+/// The key of the repository `node` works in, its first.
+fn node_repo(node: &Value) -> Option<&str> {
+    node["repos"][0]["key"].as_str()
+}
+
+fn pr_words(node: &Value, named: bool) -> Option<String> {
     let number = node["pr"].as_u64()?;
+    let repo = node_repo(node)
+        .filter(|_| named)
+        .map(|repo| format!("{repo} "))
+        .unwrap_or_default();
     let mut words = format!(
-        "{} {}",
+        "{repo}{} {}",
         number_label(number, &node["pr_reference"]),
         pr_word(&node["pr_state"])
     );
@@ -519,8 +538,25 @@ fn draw_mission(mission: &Value, now: u64) -> Result<String, String> {
         let _ = writeln!(out, "named by a person · the plan's title {planned}");
     }
     // Where the results go; a mission from before destinations names none
-    // and reads as it did.
-    if let Some(destination) = mission["destination"].as_str() {
+    // and reads as it did. One that works in more than one repository names
+    // each one's (PRD mission-multi-repo D-6, D-18).
+    let named = names_repos(&mission["repos"]);
+    if named {
+        let each: Vec<String> = mission["repos"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|repo| repo["worked"] == true)
+            .map(|repo| {
+                format!(
+                    "{} → {}",
+                    text(repo, "key"),
+                    repo["destination"].as_str().unwrap_or("its default branch")
+                )
+            })
+            .collect();
+        let _ = writeln!(out, "repos · {}", each.join(" · "));
+    } else if let Some(destination) = mission["destination"].as_str() {
         let _ = writeln!(out, "destination · {destination}");
     }
     // The scope's line, said only when the plan gave the operator a merge
@@ -583,7 +619,7 @@ fn draw_mission(mission: &Value, now: u64) -> Result<String, String> {
         fields.extend(push_words(node, now));
         fields.extend(wait_words(node, now));
         fields.extend(stop_words(node, now));
-        fields.extend(pr_words(node));
+        fields.extend(pr_words(node, named));
         fields.extend(merge_words(node).map(str::to_owned));
         fields.extend(waits_on(node, now, false)?);
         let mark = if warning_count(node) > 0 { WARN } else { " " };
@@ -810,11 +846,35 @@ fn draw_node(result: &Value, now: u64) -> Result<String, String> {
     if let Some(worker) = worker_words(node) {
         let _ = writeln!(out, "worker {worker}");
     }
+    // A node of a mission in more than one repository reads one line per
+    // repository it works in: its branch there, where it goes and its pull
+    // request (PRD mission-multi-repo D-18).
+    if names_repos(&result["repos"]) {
+        for repo in node["repos"].as_array().into_iter().flatten() {
+            let mut words = text(repo, "key").to_owned();
+            if let Some(branch) = node["branch"].as_str() {
+                let _ = write!(
+                    words,
+                    " · branch {branch} → {}",
+                    repo["destination"].as_str().unwrap_or("its default branch")
+                );
+            }
+            if let Some(pr) = pr_words(node, false) {
+                let _ = write!(words, " · PR {pr}");
+            }
+            let _ = writeln!(out, "{words}");
+        }
+    }
+    let named = names_repos(&result["repos"]);
     for pr in node["prs"].as_array().into_iter().flatten() {
         let name = pr["number"].as_u64().map_or_else(
             || format!("PR #{}", pr["number"]),
             |number| change_request_name(number, &pr["reference"]),
         );
+        let name = match pr["repo"].as_str().filter(|_| named) {
+            Some(repo) => format!("{repo} {name}"),
+            None => name,
+        };
         let mut words = format!("{name} {}", pr_word(&pr["state"]));
         if let Some(url) = pr["url"].as_str() {
             let _ = write!(words, " · {url}");

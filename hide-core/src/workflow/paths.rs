@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::{Blueprint, NodePlan, RunSummary};
+use crate::mission_repos::Repository;
 use crate::missions::{Dependency, NodeKind};
 
 /// Whether a declared path names documents only: a `*.md` or `*.pen` file
@@ -134,12 +135,17 @@ pub(crate) fn waits_whole_on<'a>(
 /// the other: one waits on the other through `depends_on`, or the plan is
 /// refused naming both and the paths they share. Only nodes not started are
 /// held to it, so a node at work, done or dropped is never refused again and
-/// a replan of a running mission keeps working.
+/// a replan of a running mission keeps working. Paths compare within one
+/// repository, each read below it: the same path of two repositories is
+/// two files (PRD mission-multi-repo D-10).
 pub(super) fn check_paths_ordered(
     blueprint: &Blueprint,
     run: &RunSummary,
-    project: &str,
+    repositories: &[Repository],
 ) -> Result<(), String> {
+    let root = |node: &NodePlan| {
+        super::plan::node_repository(repositories, &node.repos).map(|repo| repo.root.as_str())
+    };
     let fresh: Vec<&NodePlan> = blueprint
         .nodes
         .iter()
@@ -148,6 +154,9 @@ pub(super) fn check_paths_ordered(
     let depends_on = |key: &str| blueprint.node(key).map(|node| node.depends_on.as_slice());
     for (index, a) in fresh.iter().enumerate() {
         for b in &fresh[index + 1..] {
+            let (Some(project), true) = (root(a), root(a) == root(b)) else {
+                continue;
+            };
             let shared: Vec<&str> = shared_code_paths(project, &a.paths, &b.paths)
                 .map(String::as_str)
                 .collect();

@@ -342,6 +342,39 @@ pub fn wire_name(path: &str) -> &str {
         .unwrap_or(path)
 }
 
+/// The longest name [`portable_name`] takes.
+pub const PORTABLE_NAME_LIMIT: usize = 64;
+
+/// Whether `name` is one folder name every supported system keeps as it is
+/// written: lower-case ASCII letters, digits and `.`, `_`, `-`, starting
+/// with a letter or digit, at most [`PORTABLE_NAME_LIMIT`] bytes, ending in
+/// neither `.` nor `-` (Windows drops a trailing dot), and none of the
+/// names Windows reserves for a device (`con`, `prn`, `aux`, `nul`,
+/// `com1`-`com9`, `lpt1`-`lpt9`), with or without an extension after them.
+/// Lower case alone keeps two names apart on a volume that ignores case. It
+/// reads the spelling only, so every system judges a name the same.
+pub fn portable_name(name: &str) -> bool {
+    const RESERVED: [&str; 4] = ["con", "prn", "aux", "nul"];
+    let Some(first) = name.bytes().next() else {
+        return false;
+    };
+    if name.len() > PORTABLE_NAME_LIMIT
+        || !(first.is_ascii_lowercase() || first.is_ascii_digit())
+        || name.ends_with(['.', '-'])
+        || !name.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
+        })
+    {
+        return false;
+    }
+    let stem = name.split('.').next().unwrap_or(name);
+    let numbered = |prefix: &str| {
+        stem.strip_prefix(prefix)
+            .is_some_and(|digit| digit.len() == 1 && matches!(digit.as_bytes()[0], b'1'..=b'9'))
+    };
+    !(RESERVED.contains(&stem) || numbered("com") || numbered("lpt"))
+}
+
 /// The folder above a wire spelling, by names alone, so any machine may ask
 /// it of any machine's path: a root keeps its `/` (`/`, a drive's `C:/`),
 /// and a root, a share's `//server/share` among them, has none.
@@ -721,6 +754,53 @@ mod tests {
         assert_eq!(path.strip_prefix(&src).unwrap().as_str(), "lib/a.rs");
         assert!(src.strip_prefix(&src).unwrap().is_root());
         assert_eq!(path.strip_prefix(&RelPath::parse("sr").unwrap()), None);
+    }
+
+    #[test]
+    fn a_portable_name_is_one_folder_name_every_system_keeps_as_written() {
+        for name in [
+            "be-a",
+            "fe_b",
+            "web.app",
+            "a",
+            "0x",
+            &"a".repeat(64),
+            "con-a",
+            "com0",
+            "lpt10",
+        ] {
+            assert!(portable_name(name), "{name}");
+        }
+        for name in [
+            "",
+            "-a",
+            ".a",
+            "_a",
+            "a.",
+            "a-",
+            "A",
+            "Web",
+            "web app",
+            "a/b",
+            "a\\b",
+            "서비스",
+            "a#1",
+            "a@b",
+            &"a".repeat(65),
+            "con",
+            "prn",
+            "aux",
+            "nul",
+            "com1",
+            "com9",
+            "lpt1",
+            "lpt9",
+            "con.txt",
+            "nul.tar.gz",
+            "com1.x",
+        ] {
+            assert!(!portable_name(name), "{name}");
+        }
     }
 
     #[test]

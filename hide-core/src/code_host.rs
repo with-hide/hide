@@ -130,6 +130,7 @@ impl WrittenChangeRequest {
         ChangeRequestPlace {
             host: self.host.clone(),
             repository: self.repository.clone(),
+            repo: None,
         }
     }
 }
@@ -145,12 +146,17 @@ pub struct ChangeRequestPlace {
     pub host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository: Option<String>,
+    /// The key of the mission's repository it was written with,
+    /// `<key>#<number>` (PRD mission-multi-repo D-7), which the node must
+    /// work in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
 }
 
 impl ChangeRequestPlace {
     /// Whether it names nothing beside the number.
     pub fn is_bare(&self) -> bool {
-        self.host.is_none() && self.repository.is_none()
+        self.host.is_none() && self.repository.is_none() && self.repo.is_none()
     }
 }
 

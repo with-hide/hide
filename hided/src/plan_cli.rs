@@ -462,6 +462,7 @@ mod tests {
                 (host.is_some() || repository.is_some()).then(|| hide_core::ChangeRequestPlace {
                     host: host.map(str::to_owned),
                     repository: repository.map(str::to_owned),
+                    repo: None,
                 }),
                 "{written}"
             );

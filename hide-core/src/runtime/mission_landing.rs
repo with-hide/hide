@@ -61,8 +61,12 @@ pub struct NodeMerge {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
     pub state: MergeStep,
-    /// Still-open held PRs in held order, from the same read as landing.
+    /// Still-open held PRs in held order, from the same read as landing,
+    /// by number: a summary of `pulls` a phone app from before it reads.
     pub prs: Vec<u32>,
+    /// The same pull requests with their repositories (PRD
+    /// mission-multi-repo D-7), which every screen reads as the authority.
+    pub pulls: Vec<crate::mission_repos::PrRef>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -116,12 +120,28 @@ pub(super) fn node_merge(mission: &Mission, node: Node<'_>, ready: bool) -> Opti
         }
         _ => MergeStep::Ahead,
     };
+    let repo = node_repo_key(mission, node);
     Some(NodeMerge {
         by,
         why,
         state,
         prs: open_pulls(node.state).collect(),
+        pulls: open_pulls(node.state)
+            .map(|number| crate::mission_repos::PrRef {
+                repo: repo.clone(),
+                number,
+            })
+            .collect(),
     })
+}
+
+/// The key of the repository `node` works in, its first (D-4, D-19).
+pub(super) fn node_repo_key(mission: &Mission, node: Node<'_>) -> String {
+    node.plan
+        .repos
+        .first()
+        .cloned()
+        .unwrap_or_else(|| mission.home_key())
 }
 
 /// Held PRs GitHub last read open. Unknown PRs are not evidence of an
@@ -276,9 +296,20 @@ fn holds_close(node: Node<'_>) -> bool {
 /// the stack's own rules move what is left (`stack_waiting`, the merge into
 /// the one above, `hide mission help`).
 pub(crate) fn stacked_below<'a>(mission: &'a Mission, node: Node<'_>) -> Option<Node<'a>> {
-    mission.stacks_on(node).filter(|lower| {
-        pull_state(*lower) != Some(PullState::Merged) && in_main(lower.state).is_none()
-    })
+    mission.stacks_on(node).filter(|lower| unlanded(*lower))
+}
+
+/// The node `node` merges after (`Mission::merges_after`), in any
+/// repository, while that one's work has not reached main: `node` waits on
+/// its merge first (PRD mission-multi-repo D-8, B-9).
+pub(crate) fn merges_after_below<'a>(mission: &'a Mission, node: Node<'_>) -> Option<Node<'a>> {
+    mission.merges_after(node).filter(|lower| unlanded(*lower))
+}
+
+/// Whether `node`'s work has not reached main: its pull request not merged
+/// and its branch not read there.
+fn unlanded(node: Node<'_>) -> bool {
+    pull_state(node) != Some(PullState::Merged) && in_main(node.state).is_none()
 }
 
 /// Where a stacked node starts and what its pull request is based on: the

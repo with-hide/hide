@@ -521,6 +521,7 @@ impl Runtime {
             seq: 0,
             node: key.to_owned(),
             pr: None,
+            repo: None,
             event: match answer {
                 GateAnswer::Pass | GateAnswer::Past => WakeEvent::GatePassed,
                 GateAnswer::Fix => WakeEvent::GateFix,

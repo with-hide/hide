@@ -198,9 +198,15 @@ impl Runtime {
             .missions
             .iter()
             .filter(|_| !self.missions.hosts_resting.is_empty())
-            .filter_map(|mission| {
-                let end = self.code_host_rest_end(&mission.device_id, &mission.project, now)?;
-                Some(((mission.device_id.clone(), mission.project.clone()), end))
+            .flat_map(|mission| {
+                mission
+                    .worked_roots()
+                    .into_iter()
+                    .map(|root| (mission.device_id.clone(), root))
+            })
+            .filter_map(|(device, root)| {
+                let end = self.code_host_rest_end(&device, &root, now)?;
+                Some(((device, root), end))
             })
             .collect();
         if self.missions.unreadable.is_none() {
@@ -222,11 +228,18 @@ impl Runtime {
                     if let Some(target) = node.plan.wait_target.as_ref().filter(|t| t.code_host()) {
                         let owner = Owner::node(&mission.id, &node.key);
                         due.insert(owner.clone());
+                        // A waiting node waits in its own repository (PRD
+                        // mission-multi-repo D-10).
+                        let place = (
+                            mission.device_id.clone(),
+                            mission.node_repository(node).map_or_else(
+                                || mission.project.clone(),
+                                |repository| repository.root,
+                            ),
+                        );
                         let held = target
                             .change_request()
-                            .and_then(|_| {
-                                rests.get(&(mission.device_id.clone(), mission.project.clone()))
-                            })
+                            .and_then(|_| rests.get(&place))
                             .copied();
                         match self
                             .missions
@@ -236,7 +249,7 @@ impl Runtime {
                             DeadlineRead::Fail => {}
                             DeadlineRead::Wait => continue,
                             DeadlineRead::Ask => {
-                                look.insert((mission.device_id.clone(), mission.project.clone()));
+                                look.insert(place);
                                 continue;
                             }
                         }

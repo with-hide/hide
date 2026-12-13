@@ -1379,3 +1379,31 @@ fn the_minute_between_memory_releases_holds_across_a_restart() {
     // release pass ends at its guard (review round 2, R5).
     assert!(!runtime.has_memory_waits());
 }
+
+/// The machine's waits stop at `MACHINE_WAIT_LIMIT`, as before missions
+/// worked in more than one repository (PRD mission-multi-repo, verification
+/// row of the wait cap): a plan that adds a waiting node past it is refused
+/// `mission_wait_full` and keeps the plan it had; one wait fewer and it is
+/// taken.
+#[test]
+fn a_plan_past_the_machines_wait_limit_is_refused_and_one_under_it_is_taken() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    created(&mut runtime);
+    for n in 0..crate::waits::MACHINE_WAIT_LIMIT {
+        other_mission(&mut runtime, &format!("mission-{}", n + 2));
+        let other = runtime.missions.book.missions.last_mut().unwrap();
+        other.blueprint.nodes[0].kind = crate::missions::NodeKind::Wait;
+    }
+    assert_eq!(runtime.open_wait_count(), crate::waits::MACHINE_WAIT_LIMIT);
+    let plan = json!({"op": "plan", "plan": {"nodes": [
+        {"key": "first", "title": "First", "kind": "general", "criteria": ["it is done"]},
+        {"key": "wait", "title": "Wait", "kind": "wait", "wait": {"mission": "mission-2"}},
+    ]}});
+    let refused = command(&mut runtime, "sender", plan.clone()).unwrap_err();
+    assert!(refused.starts_with("mission_wait_full"), "{refused}");
+    assert_eq!(runtime.missions.book.missions[0].blueprint.nodes.len(), 1);
+    runtime.missions.book.missions.pop();
+    command(&mut runtime, "sender", plan).unwrap();
+    assert_eq!(runtime.missions.book.missions[0].blueprint.nodes.len(), 2);
+}

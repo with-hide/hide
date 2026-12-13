@@ -371,7 +371,7 @@ impl Runtime {
                         line: cut(&super::missions::wake_words(
                             mission,
                             wake,
-                            self.mission_unit(mission),
+                            self.node_unit(mission, &wake.node),
                         )),
                         news: !wake.standing(),
                         revision: wake.seq,

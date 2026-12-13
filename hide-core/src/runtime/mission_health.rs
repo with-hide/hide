@@ -163,6 +163,7 @@ pub(super) fn raise_for(
     let attention = Attention {
         reason,
         pr,
+        repo: None,
         agent,
         key: mission.attention_seq,
         since_unix_ms: now,
@@ -183,6 +184,7 @@ pub(super) fn raise_for(
                 seq: mission.wake_seq,
                 node: key.to_owned(),
                 pr,
+                repo: None,
                 event: WakeEvent::Attention,
                 head: None,
                 to: None,
@@ -287,6 +289,7 @@ pub(super) fn ensure_raise_cells(mission: &mut Mission) -> bool {
                 seq: mission.wake_seq,
                 node,
                 pr,
+                repo: None,
                 event: WakeEvent::Attention,
                 head: None,
                 to: None,
@@ -418,6 +421,7 @@ fn tell_warnings(mission: &mut Mission, now: u64) -> bool {
                 seq: mission.wake_seq + 1,
                 node: target.key.clone(),
                 pr: target.current_pr(),
+                repo: None,
                 event: WakeEvent::Warning,
                 head: None,
                 to: None,
@@ -503,32 +507,49 @@ pub(super) fn closing_report(mission: &Mission) -> String {
 /// A node's change requests as the report names them: the first by its
 /// name (`PR #12`, `MR !12`), the rest by their labels after it.
 fn named_pulls(
-    unit: &dyn crate::code_host::CodeHost,
+    (unit, repo): (&dyn crate::code_host::CodeHost, Option<String>),
     numbers: impl IntoIterator<Item = u32>,
 ) -> String {
     let mut numbers = numbers.into_iter();
     let Some(first) = numbers.next() else {
         return String::new();
     };
-    std::iter::once(unit.change_request_name(first))
+    let first = match repo {
+        Some(repo) => format!("{repo} {}", unit.change_request_name(first)),
+        None => unit.change_request_name(first),
+    };
+    std::iter::once(first)
         .chain(numbers.map(|number| unit.number_label(number)))
         .collect::<Vec<_>>()
         .join(" ")
 }
 
+/// The host and, where the mission works in more than one repository, the
+/// key of the repository a node's change requests are named by.
+pub(super) type UnitOf<'a> =
+    dyn Fn(Node<'_>) -> (&'static dyn crate::code_host::CodeHost, Option<String>) + 'a;
+
 /// The report Hide gives a mission it closed (B18): each node's result,
 /// its pull requests and its lines met, named as `unit`, the host of the
 /// mission's project, names them.
+#[cfg(test)]
 pub(super) fn closing_report_in(
     mission: &Mission,
-    unit: &dyn crate::code_host::CodeHost,
+    unit: &'static dyn crate::code_host::CodeHost,
 ) -> String {
+    closing_report_by(mission, &|_| (unit, None))
+}
+
+/// `closing_report_in` naming each node's change requests as `unit_of` says:
+/// its repository's host, and its repository's key where the mission works
+/// in more than one (PRD mission-multi-repo D-18, D-20).
+pub(super) fn closing_report_by(mission: &Mission, unit_of: &UnitOf<'_>) -> String {
     let mut lines = vec![format!(
         "Hide closed the mission: every node is done or dropped ({} nodes).",
         mission.nodes.len()
     )];
     for node in mission.nodes() {
-        let prs = named_pulls(unit, node.prs.iter().copied());
+        let prs = named_pulls(unit_of(node), node.prs.iter().copied());
         let met = node
             .criteria
             .iter()
@@ -570,7 +591,10 @@ pub(super) fn closing_report_in(
             )
         })
         .map(|node| {
-            let named = named_pulls(unit, super::mission_landing::open_pulls(node.state));
+            let named = named_pulls(
+                unit_of(node),
+                super::mission_landing::open_pulls(node.state),
+            );
             let pr = if named.is_empty() {
                 " · PR ".to_owned()
             } else {
@@ -814,13 +838,13 @@ impl Runtime {
             let sleeping = self.mission_sleeping(mission, ledger.as_deref());
             let mut facts = self.health_facts(mission, ledger.as_deref(), &sleeping);
             let operator_waits = self.operator_waits(mission);
-            let seen =
-                self.stops_seen(mission, &mut facts.nodes, facts.pulls, &operator_waits, now);
-            let acts = warn_acts(mission, facts.pulls, &facts.nodes, &operator_waits, now);
+            let pulls = facts.pulls.clone();
+            let seen = self.stops_seen(mission, &mut facts.nodes, &pulls, &operator_waits, now);
+            let acts = warn_acts(mission, &facts.pulls, &facts.nodes, &operator_waits, now);
             error_stops.extend(
                 crate::mission_health::error_stops(
                     mission,
-                    facts.pulls,
+                    &facts.pulls,
                     &facts.nodes,
                     &operator_waits,
                 )
@@ -1037,7 +1061,7 @@ impl Runtime {
             let operator_waits = self.operator_waits(mission);
             let standing = crate::mission_health::stalls(
                 mission,
-                self.mission_pulls(mission),
+                &self.mission_pulls(mission),
                 cap_full,
                 &operator_waits,
                 &self.lines_now(mission),
@@ -1127,7 +1151,7 @@ impl Runtime {
                             .iter()
                             .filter(|pull| pull.own)
                             .filter(|pull| {
-                                pulls.is_some_and(|project| {
+                                pulls.of(node).is_some_and(|project| {
                                     project.pull_requests.iter().any(|listed| {
                                         listed.number == pull.number && listed.url == pull.url
                                     })
@@ -1176,7 +1200,7 @@ impl Runtime {
         &self,
         mission: &Mission,
         nodes: &mut [NodeFacts],
-        pulls: Option<&crate::model::GithubProjectSnapshot>,
+        pulls: &crate::mission_repos::RepoPulls<'_>,
         operator_waits: &[bool],
         now: u64,
     ) -> Vec<((String, String, String), u64)> {
@@ -1192,8 +1216,14 @@ impl Runtime {
                 fact.worker,
             );
             if !gone
-                && crate::mission_health::stopped_worker(mission, node, fact, pulls, operator_waits)
-                    .is_none()
+                && crate::mission_health::stopped_worker(
+                    mission,
+                    node,
+                    fact,
+                    pulls.of(node),
+                    operator_waits,
+                )
+                .is_none()
             {
                 continue;
             }
@@ -1438,7 +1468,7 @@ impl Runtime {
         let Some(mission) = self.missions.book.get(id) else {
             return false;
         };
-        let seen = self.pull_seen(mission, pr);
+        let seen = self.pull_seen(mission, mission.node_at(at), pr);
         let Some(mission) = self.missions.book.get_mut(id) else {
             return false;
         };
@@ -1592,6 +1622,7 @@ impl Runtime {
                 seq: mission.wake_seq,
                 node: key.clone(),
                 pr: Some(pr),
+                repo: None,
                 event: WakeEvent::Fix,
                 head: head.clone(),
                 to: Some(agent),
@@ -1621,7 +1652,12 @@ impl Runtime {
         let node = &mut mission.nodes[at];
         node.woken
             .retain(|woken| !(woken.pr == pr && woken.why == why));
-        node.woken.push(Woken { pr, why, head });
+        node.woken.push(Woken {
+            pr,
+            repo: None,
+            why,
+            head,
+        });
         if !asleep {
             crate::diagnostic!(json!({
                 "component": "missions", "kind": "mission.worker_told_conflict",
@@ -1748,11 +1784,20 @@ impl Runtime {
         if self.missions.outside.destination_lost(id) {
             return false;
         }
-        let unit = self.mission_unit(mission);
+        // Each node's change requests in its repository's host's words, and
+        // named by its repository where the mission works in more than one
+        // (PRD mission-multi-repo D-18, D-20).
+        let named = mission.names_repositories();
+        let unit_of = |node: Node<'_>| {
+            (
+                self.node_unit(mission, &node.key),
+                named.then(|| super::mission_landing::node_repo_key(mission, node)),
+            )
+        };
         let report = mission
             .report
             .is_none()
-            .then(|| closing_report_in(mission, unit));
+            .then(|| closing_report_by(mission, &unit_of));
         let key = close_key(mission);
         let wake_key = key.clone();
         // The close, the refused close it settles, its letter and its
@@ -1777,6 +1822,7 @@ impl Runtime {
                         seq: mission.wake_seq,
                         node,
                         pr: None,
+                        repo: None,
                         event: WakeEvent::Closed,
                         head: None,
                         to: None,
@@ -2140,7 +2186,7 @@ impl Runtime {
                 if !mission.exempt {
                     next.ensure_ci_line(node.plan.kind);
                 }
-                if let Some(seen) = self.pull_seen(mission, pr) {
+                if let Some(seen) = self.pull_seen(mission, node, pr) {
                     super::missions::note_seen(&mut next, seen, now);
                 }
             }
@@ -2201,6 +2247,7 @@ impl Runtime {
                     seq: mission.wake_seq,
                     node: payload.node.clone(),
                     pr: attention.as_ref().and_then(|attention| attention.pr),
+                    repo: None,
                     event: WakeEvent::Resolved,
                     head: None,
                     to: None,
@@ -2265,11 +2312,15 @@ impl Runtime {
         if !mission.status.open() {
             return;
         }
-        let due = (
-            mission.device_id.clone(),
-            self.mission_pull_root(mission).to_owned(),
-        );
-        self.missions.reads_due.insert(due);
+        // Each repository the mission works in is read again (PRD
+        // mission-multi-repo D-9).
+        let due: Vec<(String, String)> = mission
+            .repositories()
+            .into_iter()
+            .filter(|repository| repository.git)
+            .map(|repository| (mission.device_id.clone(), repository.root))
+            .collect();
+        self.missions.reads_due.extend(due);
         self.drain_mission_reads(std::time::Instant::now());
     }
 
@@ -2509,7 +2560,7 @@ impl Runtime {
                         && (crate::mission_health::quiet_waits(
                             mission,
                             node,
-                            self.mission_pulls(mission),
+                            self.mission_pulls(mission).of(node),
                             &self.operator_waits(mission),
                         ) == Some(true)
                             || node.warnings.iter().any(|warning| {

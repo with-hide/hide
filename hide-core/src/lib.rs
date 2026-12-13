@@ -76,6 +76,7 @@ pub mod mission_events;
 mod mission_health;
 pub mod mission_issues;
 mod mission_record;
+pub mod mission_repos;
 mod mission_store;
 pub mod missions;
 mod model;

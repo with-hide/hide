@@ -487,12 +487,19 @@ fn outside_asks(
         Some(answer) => found.push((ask, answer)),
         None => asks.push(ask),
     };
+    // A node is read in the repository it works in (PRD mission-multi-repo
+    // D-9, B-12).
+    let in_project = |mission: &Mission, node: Node<'_>| {
+        mission
+            .node_repository(node)
+            .is_some_and(|repository| repository.root == project)
+    };
     for mission in &book.missions {
-        if !mission.status.open() || mission.device_id != device || mission.project != project {
+        if !mission.status.open() || mission.device_id != device {
             continue;
         }
         for node in mission.nodes() {
-            if !judged(node) {
+            if !judged(node) || !in_project(mission, node) {
                 continue;
             }
             let Some(target) = node.plan.wait_target.clone().filter(WaitTarget::code_host) else {
@@ -525,15 +532,21 @@ fn outside_asks(
         });
     }
     for mission in &book.missions {
-        if !mission.status.open() || mission.device_id != device || mission.project != project {
+        if !mission.status.open() || mission.device_id != device {
             continue;
         }
         for node in landing(mission) {
+            let Some(repository) = mission
+                .node_repository(node)
+                .filter(|repository| repository.root == project)
+            else {
+                continue;
+            };
             let ask = Ask {
                 owner: Owner::node(&mission.id, &node.key),
                 watch: Watch::Landing {
                     branch: node.branch.clone(),
-                    base: mission.blueprint.destination.clone(),
+                    base: repository.destination,
                     reopens: outside.reopens_of(&mission.id),
                     done: node.finished_at_unix_ms,
                 },
@@ -638,7 +651,7 @@ impl Runtime {
             .missions
             .iter()
             .filter(|mission| mission.device_id == device && followed(mission))
-            .map(|mission| mission.project.clone())
+            .flat_map(Mission::worked_roots)
             .collect();
         projects.extend(
             self.snapshot
@@ -659,7 +672,12 @@ impl Runtime {
             .missions
             .iter()
             .filter(|mission| followed(mission))
-            .map(|mission| (mission.device_id.clone(), mission.project.clone()))
+            .flat_map(|mission| {
+                mission
+                    .worked_roots()
+                    .into_iter()
+                    .map(|root| (mission.device_id.clone(), root))
+            })
             .collect();
         places.extend(
             self.snapshot
@@ -1083,7 +1101,9 @@ impl Runtime {
                     .position(|node| {
                         node.key == node_key
                             && node.branch == *branch
-                            && mission.blueprint.destination == *base
+                            && mission
+                                .node_repository(node)
+                                .is_some_and(|repository| repository.destination == *base)
                             && node.finished_at_unix_ms == *done
                             && reopens == *asked
                     })

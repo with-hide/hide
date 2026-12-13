@@ -13,6 +13,7 @@ use super::Runtime;
 use crate::delivery::Actor;
 use crate::mission_criteria::{CheckKind, CriterionKind, CriterionState, Recorded, Role};
 use crate::mission_events::{EventKind, MissionEvent};
+use crate::mission_repos::RepoPulls;
 use crate::missions::{
     DECIDED_LIMIT, Decided, Mission, MissionEnd, MissionStatus, Node, NodeKind, NodePatch,
     NodeState, NodeStatus, RoundWake, WakeEvent,
@@ -178,56 +179,23 @@ fn merged(pull: &PullRequestSnapshot) -> bool {
 }
 
 impl Runtime {
-    /// The pull request list of the mission's project as the last GitHub
-    /// read that was not stale has it.
-    pub(super) fn mission_pulls(&self, mission: &Mission) -> Option<&GithubProjectSnapshot> {
-        self.github_project_on(&mission.device_id, self.mission_pull_root(mission))
-            .filter(|project| project.pulls_current())
+    /// Each pull request list of the mission's repositories as the last
+    /// code-host read of it that was not stale has it (PRD
+    /// mission-multi-repo D-9): a node's pull requests are read from the
+    /// repository it works in (`RepoPulls::of`).
+    pub(super) fn mission_pulls<'a>(&'a self, mission: &Mission) -> RepoPulls<'a> {
+        RepoPulls::new(mission, |root| {
+            self.github_project_on(&mission.device_id, root)
+                .filter(|project| project.pulls_current())
+        })
     }
 
-    /// The project on the mission's machine whose GitHub read holds the
-    /// mission's pull requests. A Git mission's is its own project. A
-    /// plain-folder mission's own folder has no repository, so its general
-    /// nodes' workers open their pull requests in the Git project they
-    /// were started in (`hide agent spawn --repo`): its pull requests are
-    /// read from that project, found from the checkout of each worker
-    /// whose node holds a pull request. Workers in more than one such
-    /// project, or in none, leave the mission's own folder, whose read
-    /// holds nothing. It is decided before a new GitHub read is kept, so the
-    /// read that arrives is the one asked of it (`note_mission_pulls`).
-    pub(super) fn mission_pull_root<'a>(&'a self, mission: &'a Mission) -> &'a str {
-        if !mission.plain_folder {
-            return &mission.project;
-        }
-        let ledger = self.delivery_state().ok();
-        let mut found: Option<&str> = None;
-        for node in mission.nodes.iter().filter(|node| !node.prs.is_empty()) {
-            let Some(agent) = node.agent_id.as_deref() else {
-                continue;
-            };
-            let Some(path) = ledger
-                .as_deref()
-                .and_then(|ledger| ledger.agents.iter().rev().find(|row| row.id == agent))
-                .filter(|row| row.machine == mission.device_id)
-                .and_then(|row| row.project.clone())
-            else {
-                continue;
-            };
-            // The catalog holds Git projects only, so a worker in the plain
-            // folder itself names none.
-            let Some(root) = self
-                .catalog_project_of(&mission.device_id, &path)
-                .map(|project| project.root_path.as_str())
-            else {
-                continue;
-            };
-            match found {
-                None => found = Some(root),
-                Some(seen) if seen == root => {}
-                Some(_) => return &mission.project,
-            }
-        }
-        found.unwrap_or(&mission.project)
+    /// `mission_pulls` with the reads that went stale too, which the map
+    /// draws dimmed (B16).
+    pub(super) fn mission_reads<'a>(&'a self, mission: &Mission) -> RepoPulls<'a> {
+        RepoPulls::new(mission, |root| {
+            self.github_project_on(&mission.device_id, root)
+        })
     }
 
     /// The commit the node's work folder is on now (B7, D-16): the head the
@@ -298,7 +266,7 @@ impl Runtime {
     /// not reported is not known to pass, so it counts as `ci` until a read
     /// says it has none.
     pub(super) fn node_unmet(&self, mission: &Mission, node: Node<'_>) -> Vec<String> {
-        self.node_unmet_in(mission, node, self.mission_pulls(mission))
+        self.node_unmet_in(mission, node, self.mission_pulls(mission).of(node))
     }
 
     /// Each node's lines as their owner shows them now, in the record's
@@ -329,8 +297,8 @@ impl Runtime {
                     return crate::missions::LinesNow::default();
                 }
                 crate::missions::LinesNow {
-                    unmet: self.node_unmet_in(mission, node, pulls),
-                    head_read: self.node_head(mission, &node, pulls).is_some(),
+                    unmet: self.node_unmet_in(mission, node, pulls.of(node)),
+                    head_read: self.node_head(mission, &node, pulls.of(node)).is_some(),
                 }
             })
             .collect()
@@ -383,7 +351,7 @@ impl Runtime {
         mission: &Mission,
         node: Node<'_>,
     ) -> Vec<crate::mission_criteria::Criterion> {
-        let pulls = self.mission_pulls(mission);
+        let pulls = self.mission_pulls(mission).of(node);
         let head = self.node_head(mission, &node, pulls);
         let heads = crate::mission_criteria::Heads {
             work: head.as_deref(),
@@ -430,7 +398,7 @@ impl Runtime {
     /// The lines that keep each done node of `mission` from being done
     /// now, against `pulls` (B7, B9): a new commit, a changed check command
     /// or a checker's new verdict after the node was done opens it again.
-    fn done_unmet(&self, mission: &Mission, pulls: Option<&GithubProjectSnapshot>) -> Vec<String> {
+    fn done_unmet(&self, mission: &Mission, pulls: &RepoPulls<'_>) -> Vec<String> {
         self.done_unmet_lines(mission, pulls)
             .into_iter()
             .map(|(index, unmet)| format!("{}: {}", mission.nodes[index].key, unmet.join(", ")))
@@ -441,20 +409,20 @@ impl Runtime {
     /// the keys of its open lines: what `done_unmet` words and what the
     /// operator's close of a refused mission passes.
     pub(super) fn unmet_done_nodes(&self, mission: &Mission) -> Vec<(usize, Vec<String>)> {
-        self.done_unmet_lines(mission, self.mission_pulls(mission))
+        self.done_unmet_lines(mission, &self.mission_pulls(mission))
     }
 
     fn done_unmet_lines(
         &self,
         mission: &Mission,
-        pulls: Option<&GithubProjectSnapshot>,
+        pulls: &RepoPulls<'_>,
     ) -> Vec<(usize, Vec<String>)> {
         mission
             .nodes()
             .enumerate()
             .filter(|(_, node)| node.status == NodeStatus::Done && Self::gated(mission, *node))
             .filter_map(|(index, node)| {
-                let unmet = self.node_unmet_in(mission, node, pulls);
+                let unmet = self.node_unmet_in(mission, node, pulls.of(node));
                 (!unmet.is_empty()).then_some((index, unmet))
             })
             .collect()
@@ -466,11 +434,7 @@ impl Runtime {
     /// waiting mission makes by itself, on its pull requests merged (B41) or
     /// its branches in main (B18), ask this one rule; a mission made before
     /// criteria is not held (D-19).
-    pub(super) fn close_held(
-        &self,
-        mission: &Mission,
-        pulls: Option<&GithubProjectSnapshot>,
-    ) -> Option<String> {
+    pub(super) fn close_held(&self, mission: &Mission, pulls: &RepoPulls<'_>) -> Option<String> {
         if mission.exempt {
             return None;
         }
@@ -495,7 +459,7 @@ impl Runtime {
         if end == MissionEnd::Cancelled {
             return Ok(());
         }
-        self.close_held(mission, self.mission_pulls(mission))
+        self.close_held(mission, &self.mission_pulls(mission))
             .map_or(Ok(()), Err)
     }
 
@@ -519,7 +483,7 @@ impl Runtime {
         if next.current_pr() != node.current_pr() {
             next.criteria.retain(|line| line.kind != CriterionKind::Ci);
             next.ensure_ci_line(node.plan.kind);
-            if let Some(project) = self.mission_pulls(mission) {
+            if let Some(project) = self.mission_pulls(mission).of(node) {
                 read_node_ci(&mut next, project, now);
             }
         }
@@ -678,6 +642,15 @@ impl Runtime {
             .position(|row| row.key == node)
             .ok_or("mission_node_unknown")?;
         let row = mission.node_at(index);
+        // A commit written with a repository's key is that repository's,
+        // which must be the node's (PRD mission-multi-repo D-16).
+        let commit = match commit {
+            Some(written) => {
+                let repo = super::mission_landing::node_repo_key(mission, row);
+                Some(crate::mission_repos::node_commit(&written, node, &repo)?)
+            }
+            None => None,
+        };
         let at = row
             .criteria
             .iter()
@@ -1177,13 +1150,14 @@ pub(super) fn note_decided(mission: &mut Mission, key: u64, node: Option<&str>) 
     }
 }
 
-/// The CI GitHub reports for each node's pull request in `project` (B8,
-/// B13): a line where the pull request has checks, none where it has none,
-/// unchanged where the read does not say. Answers the nodes whose rerun
-/// failed again, which go back to work.
+/// The CI the code host reports for each node's pull request, read in the
+/// node's repository (B8, B13, PRD mission-multi-repo D-9): a line where the
+/// pull request has checks, none where it has none, unchanged where the
+/// read does not say or the repository was not read. Answers the nodes
+/// whose rerun failed again, which go back to work.
 pub(super) fn read_mission_ci(
     mission: &mut Mission,
-    project: &crate::model::GithubProjectSnapshot,
+    reads: &RepoPulls<'_>,
     now: u64,
 ) -> (bool, Vec<usize>) {
     if mission.exempt {
@@ -1191,7 +1165,11 @@ pub(super) fn read_mission_ci(
     }
     let mut changed = false;
     let mut spent = Vec::new();
+    let plans = &mission.blueprint.nodes;
     for (at, node) in mission.nodes.iter_mut().enumerate() {
+        let Some(project) = plans.get(at).and_then(|plan| reads.of_plan(plan)) else {
+            continue;
+        };
         let effect = read_node_ci(node, project, now);
         changed |= effect.changed;
         if effect.spent {
