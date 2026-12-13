@@ -210,7 +210,7 @@ fn repo_cells<'a>(
     runtime: &'a Runtime,
     mission: &'a crate::missions::Mission,
 ) -> impl Iterator<Item = Cell> + 'a {
-    mission.nodes().filter_map(|node| {
+    mission.nodes().filter_map(move |node| {
         let (revision, notice) = runtime.worker_repository_notice(mission, node)?;
         let mut line = format!("Node {} of mission {}: {notice}", node.key, mission.id);
         for pr in &node.state.prs {
