@@ -11,7 +11,7 @@ import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { createActions } from "../actions";
 import { SignInCommand } from "../settings/SignInCommand";
 import { AgentMark } from "../AgentMark";
-import { DeskAgentBar, DeskComposer, DeskPermissionMenu, SessionAgentBar } from "../components/desk/desk-composer";
+import { DeskAgentBar, DeskComposer, SessionAgentBar } from "../components/desk/desk-composer";
 import { QueueGroup } from "../components/desk/queue-group";
 import { sampleShot } from "../components/sample-shot";
 import { DeskApprovalCard, DeskChat, DeskEmpty, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
@@ -56,9 +56,8 @@ import { NO_BOTS, type SessionBots } from "../components/conversation/writers";
 import { HIDE_FACE } from "../deskBots";
 import { SessionRow } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
-import { Separator } from "../components/ui/separator";
 import { TooltipProvider } from "../components/ui/tooltip";
-import { outputKindOf, recordCard, threadLines, type DeskAgent, type DeskItem, type DeskJob, type DeskMention, type DeskQueuedMessage, type DeskOutput, type DeskPermission, type DeskSelection, type DeskSessionRef, type ThreadReadFailure, type WorkingPhase } from "../desk";
+import { outputKindOf, recordCard, threadLines, type DeskAgent, type DeskItem, type DeskJob, type DeskMention, type DeskQueuedMessage, type DeskOutput, type DeskSelection, type DeskSessionRef, type ThreadReadFailure, type WorkingPhase } from "../desk";
 import { commandRows, keepSent, mentionTree, type ComposerTray, type TrayFile } from "../deskComposer";
 import { useInterfaceTranslation } from "../i18n/client";
 import { requireInterfaceLanguage } from "../i18n/locale";
@@ -103,8 +102,6 @@ export const DESK_SCENES = [
   { state: "agent-preparing", label: "Desk를 켠 직후 · 어댑터 받는 중 (B44, D-80)" },
   { state: "agent-bar-long", label: "긴 모델 이름과 프로필: 바가 좁으면 에이전트·모델이 …로 줄고 권한은 그대로 (mission-132)" },
   { state: "agent-profiles", label: "에이전트 · 프로필 한 줄씩, 봇에서 못 쓰는 프로필은 이유와 함께 (mission-132)" },
-  { state: "permissions", label: "권한: 다 허용 ⌄ 메뉴를 연 모습 (피드백 1, A2)" },
-  { state: "permissions-agent", label: "권한: 에이전트대로를 고른 뒤 (피드백 1, A2)" },
   { state: "mention", label: "@ 메뉴: 부모만, 물어보는 자식은 펼침 (B18, B48)" },
   { state: "mention-open", label: "@ 메뉴: ▾ 하위 펼침 (B48)" },
   { state: "mention-search", label: "@리뷰: 부모 먼저, 그다음 하위 세션 (B48)" },
@@ -187,15 +184,13 @@ function ChatHead() {
 }
 
 /** Desk's composer with its bar in the box's foot, as a scene sets them. */
-function ChatComposer({ agents = AGENTS, selection, menuOpen = null, value = "", mentions = [], answering = false, preparing = false, focused = false, mention = null, files = [], permission = "allow_all", queued = [] }: { agents?: DeskAgent[]; selection: DeskSelection; menuOpen?: "agent" | "permissions" | null; value?: string; mentions?: DeskMention[]; answering?: boolean; /** The agent opens ahead of the words being written (mission-132). */ preparing?: boolean; /** The keyboard is in the box. */ focused?: boolean; mention?: ReactNode; files?: TrayFile[]; permission?: DeskPermission; queued?: DeskQueuedMessage[] }) {
+function ChatComposer({ agents = AGENTS, selection, menuOpen = null, value = "", mentions = [], answering = false, preparing = false, focused = false, mention = null, files = [], queued = [] }: { agents?: DeskAgent[]; selection: DeskSelection; menuOpen?: "agent" | null; value?: string; mentions?: DeskMention[]; answering?: boolean; /** The agent opens ahead of the words being written (mission-132). */ preparing?: boolean; /** The keyboard is in the box. */ focused?: boolean; mention?: ReactNode; files?: TrayFile[]; queued?: DeskQueuedMessage[] }) {
   const { t } = useInterfaceTranslation();
   const [text, setText] = useState(value);
   return (
     <div className="flex min-w-0 flex-col gap-xs">
     <QueueGroup state="waiting" lines={queued.map((one) => ({ id: one.id, text: one.text, files: [] }))} sendable={!answering} onAction={noop} />
     <DeskComposer value={text} draft={{ text, mentions }} label={t("desk.composer.label")} placeholder={t("desk.composer.placeholder")} tray={sceneTray(files)} answering={answering} preparing={preparing} focused={focused || mention !== null} menu={mention} menuOpen={mention !== null} onChange={setText} onSend={noop} onStop={noop}>
-      <DeskPermissionMenu permission={permission} agent={agents.find((agent) => agent.id === selection.agent)?.label ?? null} open={menuOpen === "permissions" ? true : undefined} onPermission={noop} />
-      <Separator orientation="vertical" className="mx-xxs data-[orientation=vertical]:h-(--size-icon)" />
       <DeskAgentBar agents={agents} selection={selection} open={menuOpen === "agent" ? "agent" : null} onAgent={noop} onModel={noop} onEffort={noop} />
     </DeskComposer>
     </div>
@@ -632,12 +627,6 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     case "agent-preparing":
       body = <Room chat={chat([], <ChatComposer agents={AGENTS_PREPARING} selection={CLAUDE} menuOpen="agent" />)} />;
       break;
-    case "permissions":
-      body = <Room chat={chat(switchedItems(now), <ChatComposer selection={CLAUDE} menuOpen="permissions" />)} />;
-      break;
-    case "permissions-agent":
-      body = <Room chat={chat(switchedItems(now), <ChatComposer selection={CLAUDE} permission="agent" />)} />;
-      break;
     case "mention":
     case "mention-open":
     case "mention-search":
@@ -844,7 +833,7 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     case "settings-off":
       sidebar = null;
       // On, one row set to 묻기 so both answers show; off is every default, 바로 on each row.
-      body = <div className="w-(--size-settings-sheet-w) max-w-full p-xl"><DeskSettingsTab settings={{ enabled: state === "settings", location: "desk", threads_cap: null, permission: "allow_all" }} onChange={noop} /></div>;
+      body = <div className="w-(--size-settings-sheet-w) max-w-full p-xl"><DeskSettingsTab settings={{ enabled: state === "settings", location: "desk", threads_cap: null }} onChange={noop} /></div>;
       break;
   }
   return (

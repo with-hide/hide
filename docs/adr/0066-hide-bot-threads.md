@@ -40,7 +40,10 @@ Before it writes, it keeps `desk.json` as it was once, owner-only, in `desk.json
 
 ### Seats
 
-A seat is one agent process a thread sits in (D-06), and the seat line is the threads waiting for one (D-09).
+The ordinary seat line shares a cap and a memory total.
+A thread conducting a planning or running mission keeps its seat under both limits.
+When owed work, it takes the first available seat ahead of the line, opening another even above either limit.
+After a process exit or restart, the next event reopens the seat and loads the session.
 The cap is a setting from 1 to 1,000, or none for no limit, the default (`threads_cap`, D-07, mission-135), and `seats.rs` holds the rules that grant, take, close and count seats, for any cap or none: a seat opens when a thread or a box needs one and none is empty (`Seats::opened`), so with no limit every thread that has a message may run its own agent at once, and only the memory total below holds them back.
 `desk.json` keeps it as `threads_limit` (`"none"` or the number) and writes `threads_cap` 1..8 and `cap` 8 beside it for an older Hide, which requires both: no limit and a number past eight are written as 8, its most; a store without `threads_limit` reads `threads_cap` 8 as no limit and a smaller one as that number (`settings_file` in `hide-core/src/model/desk.rs`).
 A thread waiting in line takes an empty seat while fewer seats than the cap hold a thread and the seats hold no more than the memory total, else a seat a box opened ahead of a post, then the one whose thread rested longest, never one that is busy (a turn runs, a card waits, a refusal is still to be told) or whose thread still has runnable messages (D-08).
@@ -206,6 +209,10 @@ The sessions they started run on as the operator's by the rule a thread that lef
 
 ### A thread's tab
 
+The thread itself conducts its missions.
+Its worker sessions sit in its tab directly under it, with no extra Conductor pane.
+Only a delegated start belongs there.
+A node binding and an older parentless start do not place a session in the tab.
 Each bot has one reserved group in a checkout, and each of its threads one tab in it (operator decision 2026-12-04, ADR 0050, Agent groups): the thread's first session in that checkout makes its own tab the thread's tab, moved into the bot's group by membership alone, and every later session of the thread is split into that tab, halving its largest pane across its long side (down when the pane is less than twice as wide as tall), the newest of equal ones; the tab's size is the one a window last measured one of its panes at while in it, kept by the tab so a pane that moves carries none into another, and a tab no window measured reads as 160 by 44 (`runtime/desk/thread_tab.rs`, `desk_thread_place`).
 The one step that moves a delegated child to its own tab (`relocate_delegated_child_panes`) places them, a session of a bot thread being its second target: it asks the engine for `PaneControlAction::MoveBeside` (the engine's `move_pane_beside`, which closes the emptied tab), for the sessions the ledger's record of what each thread started names (`HideStarted::bot_work`), never the sidebar rows, which come as each agent is read, taken in the order the thread started them (its line's `spawned`), whether each is registered yet or still owed its registration, so the first started is the one whose tab becomes the thread's when several are found at once, as after an update or a restart.
 A join is one geometry operation of the tab it leaves and of the thread's tab (`JoinHold`, in `geometry_in_flight`): it is asked only while neither tab's line is busy, no close of either is on its way and neither is zoomed, which the engine moves nothing into or out of, and the layout that ends any of them asks it, and from the ask both tabs hold every split, zoom or close behind it, and a whole-tab close of either is refused, until a layout shows the pane in the thread's tab; the engine's answer, or its loss, asks for a fresh topology read, and the layout that read brings ends the join wherever the pane is, so a lost answer is never sent twice and never lets a close capture the tab without the pane.
@@ -223,7 +230,8 @@ The screen's change deleted it with the old one-conversation fields and `desk_se
 
 ## Consequences
 
-Up to eight agent processes run at once, each under its own grant, so what Hide Bot holds is bounded by each process's cap, the seat cap and the memory total together.
+Each process keeps its own grant and limits.
+Ordinary threads share the seat limits described above.
 A downgrade hides the threads and reads `desk.json` as it was before the move; an upgrade brings them back.
 A downgrade below many bots shows every thread as Hide Bot's; an upgrade gives a made bot back the threads the older Hide did not write again ([Bots](#bots)).
 The diagnostic log names threads and seats by number and never carries a post's words (D-23).

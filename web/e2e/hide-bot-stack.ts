@@ -23,7 +23,7 @@ export function deskStore(): string {
   return JSON.stringify({
     schema_version: 1,
     selection: { agent: "claude", model: null, effort: null },
-    settings: { enabled: true, default_agent: "claude", location: "desk", cap: 8, permission: "allow_all" },
+    settings: { enabled: true, default_agent: "claude", location: "desk", cap: 8 },
     conversation: { generation: 1, dropped: 0, next_id: 1, items: [] },
     sessions: [],
     choices: [],

@@ -440,7 +440,7 @@ const HIDE_BOT: HideBotSections = {
   desk: {
     selection: { agent: "claude", model: null, effort: null },
     agents: [{ id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude", models: [], efforts: [] }],
-    settings: { enabled: true, location: "desk", threads_cap: 4, permission: "agent" },
+    settings: { enabled: true, location: "desk", threads_cap: 4 },
     lane: { view_width: null, session_width: null },
     bots: [HIDE],
   },

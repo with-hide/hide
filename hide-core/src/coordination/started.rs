@@ -129,11 +129,6 @@ pub(crate) struct HideStarted {
     /// which decides which rows a thread keeps out of the operator's lists
     /// and answers first.
     pub(crate) bot_work: Vec<BotWork>,
-    /// Every live session a thread handed off with no parent, a mission's
-    /// Conductor (PRD Hide Bot 2 D-39), and what it delegated: the
-    /// operator's from the start, and still what its bot started for the
-    /// count a delete says keeps running and a mission's `from` (B28, B52).
-    pub(crate) bot_handoffs: Vec<BotWork>,
 }
 
 /// The agents and checkouts Hide started, in ledger order. Compared by value
@@ -142,7 +137,7 @@ pub(crate) struct HideStarted {
 pub(crate) fn hide_started(ledger: &Ledger) -> HideStarted {
     let mut started = HideStarted {
         bot_work: bot_work(ledger),
-        bot_handoffs: bot_handoffs(ledger),
+
         ..HideStarted::default()
     };
     // Hide's own identities are a few records, found once; the ledger's
@@ -370,103 +365,6 @@ fn bot_work(ledger: &Ledger) -> Vec<BotWork> {
     registered.chain(starting).collect()
 }
 
-/// Every live registration at or below one of `conductors`, the Conductors
-/// of the missions Hide Bot's threads record, by registration and with the
-/// thread that records each (mission-147): the thread's row stands for its
-/// mission whoever conducts it now, so a session that took the mission over
-/// and the workers moved under it are that thread's mission work too.
-pub(crate) fn mission_work(ledger: &Ledger, conductors: &HashMap<String, u64>) -> Vec<BotWork> {
-    if conductors.is_empty() {
-        return Vec::new();
-    }
-    let roots: HashMap<&str, u64> = ledger
-        .agents
-        .iter()
-        .filter_map(|agent| Some((agent.id.as_str(), *conductors.get(&agent.id)?)))
-        .collect();
-    let owner = below(ledger, roots);
-    ledger
-        .agents
-        .iter()
-        .filter(|agent| !agent.ended)
-        .filter_map(|agent| {
-            Some(BotWork {
-                thread: *owner.get(agent.id.as_str())?,
-                agent_id: Some(agent.id.clone()),
-                parent: agent.parent.clone().unwrap_or_default(),
-                pane_id: agent.actor.pane_id.clone(),
-                session: agent.actor.session.clone(),
-                machine: agent.machine.clone(),
-                intent: None,
-            })
-        })
-        .collect()
-}
-
-/// Every live session a Hide Bot thread handed off, with no parent and the
-/// thread's registration as its origin, and what each delegated, however
-/// deep; a fork's origin is its source session, never a thread. The handoff
-/// itself carries the intent of the thread's spawn, by which it is placed in
-/// the thread's tab; what it delegated carries none.
-fn bot_handoffs(ledger: &Ledger) -> Vec<BotWork> {
-    let threads: HashMap<&str, u64> = ledger
-        .agents
-        .iter()
-        .filter_map(|agent| match super::ParentSeat::of(agent) {
-            super::ParentSeat::Thread(thread) => Some((agent.id.as_str(), thread)),
-            super::ParentSeat::Agent(_) => None,
-        })
-        .collect();
-    if threads.is_empty() {
-        return Vec::new();
-    }
-    let roots: HashMap<&str, (u64, &str)> = ledger
-        .agents
-        .iter()
-        .filter(|agent| agent.parent.is_none() && !agent.forked)
-        .filter_map(|agent| {
-            let origin = agent.origin.as_deref()?;
-            Some((agent.id.as_str(), (*threads.get(origin)?, origin)))
-        })
-        .collect();
-    let owner = below(ledger, roots);
-    // The spawn the thread made for each handoff, which keys the job's mark
-    // and places the handoff in the thread's tab, as it places a session
-    // under the thread (mission-132, final.html ⑤): who started it, read
-    // from the ledger, never its name.
-    let spawned: HashMap<&str, &str> = ledger
-        .spawns
-        .iter()
-        .filter(|spawn| threads.contains_key(spawn.parent.as_str()))
-        .filter_map(|spawn| Some((spawn.child.as_deref()?, spawn.intent.as_str())))
-        .collect();
-    ledger
-        .agents
-        .iter()
-        .filter(|agent| !agent.ended)
-        .filter_map(|agent| {
-            let &(thread, origin) = owner.get(agent.id.as_str())?;
-            Some(BotWork {
-                thread,
-                agent_id: Some(agent.id.clone()),
-                parent: agent.parent.clone().unwrap_or_else(|| origin.to_owned()),
-                pane_id: agent.actor.pane_id.clone(),
-                session: agent.actor.session.clone(),
-                machine: agent.machine.clone(),
-                intent: agent
-                    .parent
-                    .is_none()
-                    .then(|| {
-                        spawned
-                            .get(agent.id.as_str())
-                            .map(|intent| (*intent).to_owned())
-                    })
-                    .flatten(),
-            })
-        })
-        .collect()
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -690,7 +588,7 @@ pub(crate) mod tests {
         assert_eq!(
             HideStarted {
                 bot_work: Vec::new(),
-                bot_handoffs: Vec::new(),
+
                 ..started.clone()
             },
             HideStarted::default(),
@@ -713,15 +611,6 @@ pub(crate) mod tests {
                 .collect::<Vec<_>>(),
             vec![(7, Some(child("child-bot/fix")), origin.clone())],
             "only the session under the thread is the thread's work, not the Conductor"
-        );
-        assert_eq!(
-            started
-                .bot_handoffs
-                .iter()
-                .map(|work| (work.thread, work.agent_id.clone()))
-                .collect::<Vec<_>>(),
-            vec![(7, Some(child("child-bot/mission")))],
-            "the Conductor it handed off is what it started, for its count (B28)"
         );
         let parent = |name: &str| {
             ledger

@@ -1809,7 +1809,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "The mission's workers are at its cap; wait for one to finish and end it with hide agent end <id> (a start that has not registered by its spawn id), then run the same command again with the same intent"
         }
         "mission_spawn_parent_required" => {
-            "A mission's worker or checker is your own child: spawn again with --parent here and the same intent"
+            "Start the session as your child with --parent here and the same intent"
         }
         "mission_brief_missing" => {
             "A mission node's worker starts on its brief: spawn again with --brief-file <path> (or --brief <text>) holding what the node is to do"
@@ -2237,7 +2237,11 @@ fn admit_command(
     admitted.map_err(|reason| {
         (
             reason.to_owned(),
-            crate::pane_auth::refusal_next_action(reason),
+            if reason == "mission_spawn_parent_required" {
+                delivery_next_action(reason)
+            } else {
+                crate::pane_auth::refusal_next_action(reason)
+            },
         )
     })
 }
@@ -7366,6 +7370,24 @@ mod tests {
         assert_eq!(
             hide_core::access::admit(&hide_core::access::Mode::Full, under.access_need()),
             Err(hide_core::access::SPAWN_PARENT)
+        );
+        let mut handoff = under;
+        let ScopedRequest::Delivery(command, _) = &mut handoff else {
+            unreachable!()
+        };
+        let hide_core::delivery::Command::Agents {
+            command: hide_core::coordination::Command::Spawn { parent, .. },
+        } = command.as_mut()
+        else {
+            unreachable!()
+        };
+        *parent = None;
+        let (code, action) = admit_command(&desk, &handoff).unwrap_err();
+        assert_eq!(code, "mission_spawn_parent_required");
+        assert!(action.contains("--parent here"));
+        assert_eq!(
+            hide_core::access::admit(&hide_core::access::Mode::Full, handoff.access_need()),
+            Ok(())
         );
         // A seat's thread makes and conducts its missions, which a full
         // connection still does not; taking one over stays a pane agent's

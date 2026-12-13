@@ -92,9 +92,8 @@ import { botConnections, outsideReaches } from "./externalTools";
 import { GlanceConnections } from "./components/desk/glance-connections";
 import { coreMachineOwnName } from "./screenMachine";
 import { ownWindow } from "./pairing";
-import { DeskAgentBar, DeskComposer, DeskPermissionMenu } from "./components/desk/desk-composer";
+import { DeskAgentBar, DeskComposer } from "./components/desk/desk-composer";
 import { QueueGroup } from "./components/desk/queue-group";
-import { Separator } from "./components/ui/separator";
 import { Button } from "./components/ui/button";
 import { DropdownMenu, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
 import type { MentionInputHandle } from "./components/desk/mention-input";
@@ -491,8 +490,6 @@ export function DeskScreen({ actions }: { actions: Actions }) {
         held={!canSend || post.sending}
         onSend={send}
       >
-        <DeskPermissionMenu permission={desk.settings.permission} agent={agent?.label ?? null} onPermission={(permission) => actions.deskPermission(permission)} />
-        <Separator orientation="vertical" className="mx-xxs data-[orientation=vertical]:h-(--size-icon)" />
         <DeskAgentBar agents={desk.agents} selection={selection} usage={usage} pickFirst={agent === undefined} onAgent={(id, profile) => actions.deskSelect(id, null, null, botId, profile)} onModel={(model) => actions.deskSelect(null, model, null, botId)} onEffort={(effort) => actions.deskSelect(null, null, effort, botId)} />
       </DraftComposer>
     </div>

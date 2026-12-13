@@ -89,7 +89,9 @@ To recover:
 ### Desk's agents
 
 Desk (`◆ Desk` in the sidebar) talks to the agents switched on in Settings › Agents over ACP: Claude Code, Codex, Pi, omp, Antigravity and Grok, each started as your terminal starts it, in its own default mode with your own settings, so what it asks before it acts is what it asks there.
-Under Desk's box, `다 허용` (the default) lets Desk allow each of those asks once without a card, and `에이전트대로` shows each as a card with the agent's own choices; a line of `hide` commands is allowed once either way ([UI_BEHAVIOR.md](../UI_BEHAVIOR.md#desk)).
+Hide Bot uses the agent's permission in Settings › Agents for each request.
+Full access picks allow-once when offered.
+Other requests use the agent's options and the same Hide-only exceptions as in a pane.
 Claude Code, Codex and Pi speak ACP through an npm package, which Hide downloads for every one of them not yet in place when you turn Desk on, while the selector says `준비 중`.
 Each adapter is pinned to one version, with every package it needs checked against the integrity in `contracts/desk-adapters/<agent>/package-lock.json`: `@agentclientprotocol/claude-agent-acp` for Claude Code, `@agentclientprotocol/codex-acp` for Codex, and `pi-acp` for Pi.
 Hide runs `npm ci` with the Node and npm your login shell finds, into a staging folder it renames into place only once the adapter's program is there, so an install that fails or stops leaves nothing that looks installed, and `다시 받기` tries again.

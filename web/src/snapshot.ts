@@ -3555,8 +3555,6 @@ export type DeskAgentState = "checking" | "ready" | "not_fetched" | "preparing" 
 export type DeskAnswered = "typed" | "chose" | "refused";
 /** `desk_approval_state`: how a card was answered; `chosen` on the card says which kind of the agent's options was pressed. */
 export type DeskApprovalState = "waiting" | "allowed" | "rejected" | "closed";
-/** `desk_permission` (D-92): under Desk's box, `allow_all` (the default) answers every request with the agent's allow-once option, `agent` shows each request the agent makes as a card. */
-export type DeskPermission = "allow_all" | "agent";
 /** `desk_option_kind`: the kind ACP gives one of the agent's own options. */
 export type DeskOptionKind = "allow_once" | "allow_always" | "reject_once" | "reject_always" | "other";
 /** One of the agent's own answers to a request, in the agent's order: `desk_approval` sends its `id` back. */
@@ -3962,7 +3960,7 @@ export type DeskSection = {
   selection: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null };
   agents: DeskAgent[];
   /** `enabled` is Settings › 봇's Hide Bot switch, on by default (PRD external-connections B43): off, no entry to Desk is drawn. */
-  settings: { enabled: boolean; location: DeskLocation; /** How many threads answer at once, 1..1000, or `null` for no limit, the default (PRD hide-bot-threads D-07, mission-135). */ threads_cap: number | null; /** How Desk answers its agent's requests, chosen under Desk's box (D-92). */ permission: DeskPermission };
+  settings: { enabled: boolean; location: DeskLocation; /** How many threads answer at once, 1..1000, or `null` for no limit, the default (PRD hide-bot-threads D-07, mission-135). */ threads_cap: number | null; };
   /** The panels' widths the core keeps (PRD desk-2-ui B23); which session, panel and tab show is the window's. */
   lane: DeskLane;
   /** This machine's bots (PRD Hide Bot 2 D-06, D-08), the default bot `hide` first; absent from a core before many bots. */

@@ -4,12 +4,14 @@
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 A mission started from a Hide Bot thread asks and ends in that thread (with-hide/hide#3802, the approved drawing of 2026-12-09 ① ②); the thread's head keeps the mission chip [hide-bot.md](hide-bot.md) describes.
-The thread's bot hands the mission off and never answers it, and its instructions (`hide-desk/src/instructions.md`) have it tell the operator that the mission's questions and its end come to this thread's card, never that the Conductor asks them elsewhere.
-The mission has no row of its own on the operator's lists while Hide Bot is on: the thread's row stands for it and wears its chip, the Conductor's own prompts call as the thread's 내 차례 line, its row in the thread's tab opens this thread and is read with it, and the thread stays in 작업 중 until the mission closes and is a line to read then (operator decision 2026-12-11, mission-147, [bots-and-notices.md](hide-bot/bots-and-notices.md#the-sidebars-bots-and-내-차례)).
+A Hide Bot thread conducts its own mission and starts workers directly under itself.
+While Hide Bot is on, only a mission the thread currently conducts calls through it.
 
 ## The thread keeps its missions
 
-Rule: once a session the thread started conducts a mission, the thread's line records the mission's id (`ThreadLine::missions`), each once, oldest first, saved with the index; the thread keeps it when another session takes the mission over, when the Conductor's pane closes and across a restart, and a mission Hide no longer holds is no chip.
+The core records the mission id on the thread at creation for the chip and end card.
+After a takeover, questions and answers follow the new Conductor.
+A pane mission handed off by an earlier version has its own row and keeps its pane delivery controls.
 At 64 (`MAX_THREAD_MISSIONS`) the oldest finished mission makes room; with none finished the new one is left out and `desk.thread_missions_full` is logged.
 Deleting the thread leaves its missions running, as every session it started runs on ([hide-bot.md](hide-bot.md)).
 
@@ -31,8 +33,10 @@ Everything else it asks (a gate, a merge, a held raise, held letters, a person's
 A press belongs to the mission it was made on: another mission taking the place never shows it as its own answer.
 Words written in the thread's box always go to its bot (operator decision 2026-12-09).
 A press on one of those files or pages, open or closed, opens it on the thread's own desk beside the thread and the screen stays on the thread (operator decision 2026-12-09), a narrow window's thread giving way down to its 360px floor so the desk's 360px floor fits beside it over the sidebar, as in a 720px window, before the desk covers it (`roomWidths` in `web/src/deskRoom.ts`): the one press event (`mission_view_reopen`) names the thread, and the core resolves the link as for every press and opens it there as the desk opens a session's View (`desk_open_linked`), a closed one from what its link kept; a diff shows its file, since a desk has no diff tab, and an HTML file its page; the same press on the mission screen, the map or the phone still opens it in its own checkout.
-A choice pressed takes the card away at once, and the answer is an item of the thread's conversation the core writes the moment it takes the answer, from any screen, the decision's or the gate's (`DeskItem::MissionAnswer`, `mission_answer` on the wire, mission-149): the mission, the question in its own words (cut at 512 bytes), the answer, the option pressed, the question's key and its node; it stands in time order among the thread's items, so the bot's replies after it stand after it, it starts no turn and makes nothing unread, and a thread whose body is away from memory holds it on its line (`ThreadLine::answers_to_draw`, at most 16) until a read draws it, with the sessions' ends the line holds, in the order they happened and never twice, though a stop fell between the body's write and the index's (`desk_draw_held`).
-The desktop, the phone and `hide thread read` (`operator answered <mission>`, then its question and answer) read that one item, and the bot learns the operator's answer from it.
+Pressing a choice records the answer once at that point in the conversation.
+The answer wakes the thread and becomes input to its next turn.
+It settles when a turn that took it finishes successfully.
+The desktop, phone and `hide thread read` read that same conversation item.
 The desktop and phone draw the question, the answer and a map link together (`MissionAnswerLine`).
 A press opens the map at the question's node if it names one, or the mission page on the phone.
 A thread Conductor takes its own answers without a delivery step.
@@ -60,7 +64,7 @@ Check: `web/src/components/desk/thread-mission.test.tsx`, `leaves the completion
 
 ## 내 차례
 
-Rule: while Hide Bot calls, the missions a thread records that ask the operator call once, as that thread's line (`DeskThreadAskKind::Mission` naming the one that asked first: `M140 · <its decision>`, or `M140 · 미션이 묻는 것` for anything else), counted once, and none of their own lines (`mission_asks`) stands beside it (operator decision 2026-12-09); its Conductor has no row of its own to call from, and what it asks of its own calls as the thread's line too, `<session> · <what it asks>` (operator decision 2026-12-11, mission-147).
+The thread's 내 차례 line represents only the missions it conducts now, taking the earliest question first.
 Both read the missions on the thread's line (`DeskThreadAsk::missions`), which no row cap drops, so a thread past the rows calls the same.
 The notice list keeps the mission as `thread_mission_ask`, counted nowhere, so the Missions list, the mission's mark and the phone's 미션 tab still stand it in 내 차례 to be answered there; the phone's thread line opens the mission's page.
 Off, Hide Bot calls no one, and the mission's own line stands again; a mission the operator put away calls from neither until a newer ask.

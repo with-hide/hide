@@ -1201,7 +1201,7 @@ pub struct BotThreadRef {
 
 /// The Hide Bot thread that owns a row (mission-150): the one relation every
 /// rule about a thread's sessions reads, laid by `Runtime::lay_bot_work`
-/// from the coordination ledger and the missions' records while Hide Bot is
+/// from the ledger's parent chain while Hide Bot is
 /// on, never from a name. Its methods are the decisions; no reader compares
 /// its parts on its own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1211,49 +1211,13 @@ pub struct BotOwner {
     /// The thread's bot; absent for the default bot's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot: Option<String>,
-    pub hold: BotHold,
-}
-
-/// How a thread holds a row it owns.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BotHold {
-    /// Work the thread keeps (PRD Hide Bot 2 D-26, D-33): a session it
-    /// started under itself or one delegated below it, unless it or a
-    /// session above it conducts a mission (D-39). The thread answers what
-    /// the row asks first, so nothing on the row calls the operator; the
-    /// thread's own Needs You line does when it must.
-    Kept,
-    /// A session of a mission the thread started (`Runtime::bot_mission_work`):
-    /// a session under the thread that went on to conduct one, whoever
-    /// conducts a mission the thread records now, and every session either
-    /// delegated. The thread's row stands for it on the operator's lists and
-    /// calls for what it asks (operator decision 2026-12-11, mission-147),
-    /// while the thread never answers it (D-39).
-    Mission,
-    /// The mission's Conductor the thread handed off itself
-    /// (`Runtime::bot_starts` less `bot_work_kept`): a `Mission` row whose
-    /// row in the thread's tab wears the bot's face and opens that thread
-    /// (operator 2026-12-10).
-    Conductor,
 }
 
 impl BotOwner {
-    /// The thread answers what the row asks first (`BotHold::Kept`).
-    pub fn thread_answers(&self) -> bool {
-        self.hold == BotHold::Kept
-    }
-
     /// Thread `thread` keeps the row: the one rule that lets that thread's
     /// agent type into the row's prompt (D-34).
     pub fn kept_by(&self, thread: u64) -> bool {
-        self.thread_answers() && self.thread == thread
-    }
-
-    /// The thread's row stands for this one on every list of the
-    /// operator's, so the row itself stands on none (mission-147).
-    pub fn stood_for(&self) -> bool {
-        !self.thread_answers()
+        self.thread == thread
     }
 }
 
@@ -1261,20 +1225,7 @@ impl BotOwner {
 impl BotOwner {
     /// Work thread `thread` of the default bot keeps.
     pub(crate) fn kept(thread: u64) -> Self {
-        Self {
-            thread,
-            bot: None,
-            hold: BotHold::Kept,
-        }
-    }
-
-    /// A session of a mission thread `thread` of the default bot started.
-    pub(crate) fn mission(thread: u64) -> Self {
-        Self {
-            thread,
-            bot: None,
-            hold: BotHold::Mission,
-        }
+        Self { thread, bot: None }
     }
 }
 
@@ -12928,12 +12879,6 @@ mod wire_enum_tests {
             ],
         );
         checked.insert("desk_option_kind");
-        assert_wire(
-            &contract,
-            "desk_permission",
-            &[DeskPermission::AllowAll, DeskPermission::Agent],
-        );
-        checked.insert("desk_permission");
         assert_wire(
             &contract,
             "desk_approval_state",
