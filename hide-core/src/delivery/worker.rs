@@ -245,6 +245,16 @@ impl Prepared {
             Command::Inbox { bundle: true } => Some(true),
             _ => None,
         };
+        // A delayed hook from the previous session cannot take the
+        // registered session's notice in place of the missing ledger.
+        let stale_prompt = matches!(
+            &self.command,
+            Command::Pull {
+                point: hide_node_link::panes::PullPoint::Prompt,
+                session: Some(session),
+                ..
+            } if crate::engine::tokens::session_digest(session) != self.actor.session
+        );
         let caller = status.map(|inbox| (self.client.runtime.clone(), self.actor.clone(), inbox));
         let mut result = if let Some(answer) = self.answered {
             Ok(answer)
@@ -308,6 +318,7 @@ impl Prepared {
             )
         };
         if let Some((runtime, actor, inbox)) = caller
+            && (result.is_ok() || !stale_prompt)
             && let Some(runtime) = runtime.upgrade()
         {
             let mut guard = runtime

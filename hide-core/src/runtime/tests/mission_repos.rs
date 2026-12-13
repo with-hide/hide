@@ -1394,7 +1394,7 @@ fn unread_notice(inbox: bool) {
     runtime.delivery_ledger = Err("ledger_unavailable".into());
     runtime.note_mission_pulls(crate::node::TEST_NODE, &read);
     drop(runtime);
-    let take = |session: &str, inbox: bool| {
+    let take = |session: &str, reported: &str, inbox: bool| {
         let mut runtime = fixture.runtime.lock().unwrap();
         let observed = serde_json::from_value(json!({"agents":[
             {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"idle","state_change_seq":1,
@@ -1406,7 +1406,7 @@ fn unread_notice(inbox: bool) {
         } else {
             Command::Pull {
                 point: hide_node_link::panes::PullPoint::Prompt,
-                session: Some(session.into()),
+                session: Some(reported.into()),
                 prompt_digest: None,
                 bundle: true,
             }
@@ -1422,8 +1422,18 @@ fn unread_notice(inbox: bool) {
         prepared.run(std::time::Duration::from_secs(10))
     };
     // Reusing the pane must neither expose nor consume the notice.
-    assert_eq!(take("other", inbox).unwrap_err(), "ledger_unavailable");
-    let given = take("current", inbox).unwrap();
+    assert_eq!(
+        take("other", "other", inbox).unwrap_err(),
+        "ledger_unavailable"
+    );
+    if !inbox {
+        // The old hook can still arrive after the pane has changed hands.
+        assert_eq!(
+            take("current", "other", false).unwrap_err(),
+            "ledger_unavailable"
+        );
+    }
+    let given = take("current", "current", inbox).unwrap();
     if inbox {
         assert_eq!(given["status"][0]["subject"], "repo:mission-1:deploy");
         assert!(
@@ -1443,7 +1453,10 @@ fn unread_notice(inbox: bool) {
         assert_eq!(given["ids"], json!([]));
     }
     // No second handover, and no empty success pretending the mail was read.
-    assert_eq!(take("current", !inbox).unwrap_err(), "ledger_unavailable");
+    assert_eq!(
+        take("current", "current", !inbox).unwrap_err(),
+        "ledger_unavailable"
+    );
     let mut runtime = fixture.runtime.lock().unwrap();
     runtime.delivery_ledger = Ok(Arc::new(ledger));
     runtime.drive_mission_health(crate::runtime::unix_milliseconds());
