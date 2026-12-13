@@ -3591,14 +3591,14 @@ mod tests {
         use crate::model::AgentWait;
         let working = [("c1", "working", 3), ("c2", "working", 3)];
         let said = |root: &SidebarAgentSnapshot| {
-            (
-                root.group.clone(),
-                root.mark,
-                root.wait,
-                root.children_left,
-            )
+            (root.group.clone(), root.mark, root.wait, root.children_left)
         };
-        let waiting = ("working".to_owned(), RowMark::Waiting, Some(AgentWait::Children), 0);
+        let waiting = (
+            "working".to_owned(),
+            RowMark::Waiting,
+            Some(AgentWait::Children),
+            0,
+        );
         let to_read = ("done".to_owned(), RowMark::Done, None, 2);
         let mut connection = connection();
         let mut saved = Saved::default();
@@ -3619,7 +3619,11 @@ mod tests {
             None,
         ));
         assert!(woken.unread, "the turn is news");
-        assert_eq!(said(&woken), waiting, "it answered no one the operator reads");
+        assert_eq!(
+            said(&woken),
+            waiting,
+            "it answered no one the operator reads"
+        );
 
         // The operator asks it directly: its finished answer is to read.
         let answered = root_of(pass_payload(
