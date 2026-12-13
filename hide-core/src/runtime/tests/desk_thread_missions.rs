@@ -26,6 +26,10 @@ fn asking(runtime: &mut Runtime) -> (u64, u64) {
     runtime.open_test_desk();
     let thread = runtime.test_thread();
     runtime.test_thread_mission(thread, "mission-1");
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    mission.conductor.actor = crate::delivery::Actor::desk_thread(thread, crate::node::TEST_NODE);
+    mission.conductor.agent_id = None;
+    runtime.save_missions();
     runtime.snapshot_delta_payload(0);
     let key = runtime
         .missions
@@ -111,11 +115,6 @@ fn an_answer_to_a_threads_mission_stands_in_its_conversation_where_it_was_given(
         unread,
         "the operator's own answer makes nothing unread"
     );
-    assert!(
-        runtime.test_seat_turn().is_none(),
-        "it starts no turn of the thread's agent"
-    );
-
     // Delivered: the mission forgets the answer, the thread's record keeps it.
     let mission = runtime.missions.book.get_mut("mission-1").unwrap();
     crate::runtime::mission_events::settle_answered(mission, 2);
@@ -241,4 +240,28 @@ fn held_ends_and_mission_answers_are_drawn_in_the_order_they_happened() {
         };
         assert_eq!(kinds, expected, "end first: {end_first}");
     }
+}
+
+#[test]
+fn the_chip_of_a_mission_taken_over_gives_the_thread_neither_its_answer_nor_a_turn() {
+    let fixture = super::missions::conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let (thread, key) = asking(&mut runtime);
+    let actor = runtime.delivery_observations["sender"].actor.clone();
+    runtime
+        .missions
+        .book
+        .get_mut("mission-1")
+        .unwrap()
+        .conductor
+        .actor = actor;
+    runtime.save_missions();
+    assert_eq!(
+        runtime.answer_mission("mission-1", key, Some(1), None, false),
+        Ok(true)
+    );
+    runtime.snapshot_delta_payload(0);
+    assert!(answers(&runtime.test_thread_items(thread).unwrap()).is_empty());
+    assert!(runtime.test_seat_turn().is_none());
+    assert_eq!(runtime.mission_answers_due().len(), 1);
 }
