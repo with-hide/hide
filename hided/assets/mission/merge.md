@@ -2,7 +2,8 @@
 
 - Within approved `merge` scope, proceed bottom up without asking again for the same permission once all required checks, gates and repository rules allow it.
   Merge permission alone never authorizes installation or deployment.
-  Right before each merge run the plan's check command on the change merged onto the current destination.
+  Right before each merge run the check command for the node's repository on the change merged onto that repository's current destination.
+  Run each merge command in the pull request's repository. Find its host and destination in `hide mission show <node>`.
   Merge only the head you checked, and only now: `gh pr merge <n> --match-head-commit <head>` on GitHub; `glab mr merge <n> --sha <head> --auto-merge=false --yes` on gitlab.com, where without `--auto-merge=false` `glab` sets auto-merge on a merge request whose pipeline runs and exits 0 with nothing merged, and without `--sha` a newer head merges.
   Then read it again before you go on (`glab mr view <n> -F json`: `state` `merged` with `sha` the head you checked); gitlab.com answers a head that moved with 409 and leaves it open, which is a failure above, not a merge.
   Never merge an `operator_merge` node (`👤 the operator merges` in `hide mission show`).

@@ -140,6 +140,8 @@ mod memory;
 mod mission_letters;
 #[path = "tests/mission_names.rs"]
 mod mission_names;
+#[path = "tests/mission_repos.rs"]
+mod mission_repos;
 #[path = "tests/mission_worker_item.rs"]
 mod mission_worker_item;
 #[path = "tests/mission_worker_sleep.rs"]

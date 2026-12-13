@@ -6934,9 +6934,7 @@
                 {
                     "name": "--branch",
                     "required": false,
-                    "requires": [
-                        "--repo"
-                    ],
+                    "requires": [],
                     "value": {
                         "type": "text"
                     }
@@ -9713,6 +9711,11 @@
                 "mission_wait_invalid",
                 "mission_destination_invalid",
                 "mission_needs_git",
+                "mission_repo_unknown",
+                "mission_repo_key_invalid",
+                "mission_repo_twice",
+                "mission_repo_in_use",
+                "mission_repos_too_many",
                 "mission_operator_merge_invalid",
                 "mission_preset_invalid",
                 "mission_gate_node_started",
@@ -10042,6 +10045,7 @@
                 "mission_device_unavailable",
                 "mission_projects_loading",
                 "mission_device_no_repository",
+                "mission_commit_invalid",
                 "change_request_other_host",
                 "change_request_other_repository",
                 "change_request_project_unknown"
@@ -10136,6 +10140,7 @@
                 "ledger_unavailable",
                 "mission_ambiguous",
                 "mission_commit_required",
+                "mission_commit_invalid",
                 "mission_rerun_spent",
                 "mission_relook_spent",
                 "mission_evidence_missing",
@@ -13622,7 +13627,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:e709de5056ac2525ad62cba8bbff65309fb1ae6626fa33c88be3b8742f04df51",
+    "digest": "sha256:3df6bcfc7d0522d51110bd294d5653809069c426eacc5325675317d82845ebfd",
     "envelopes": {
         "access": {
             "answer": "value",

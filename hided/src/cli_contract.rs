@@ -1336,11 +1336,10 @@ pub const COMMANDS: &[Spec] = &[
             required("--kind", Text),
             // A plain folder's agent works in the folder itself, so both may
             // be left out; a Git project refuses that (`spawn_repo_required`).
+            // A mission node's worker may name its branch alone: its node
+            // names its repository (PRD mission-multi-repo B-6).
             optional("--repo", Text),
-            Opt {
-                requires: &["--repo"],
-                ..optional("--branch", Text)
-            },
+            optional("--branch", Text),
             Opt {
                 requires: &["--branch"],
                 ..optional("--path", Text)
@@ -2503,6 +2502,11 @@ pub const COMMANDS: &[Spec] = &[
             "mission_wait_invalid",
             "mission_destination_invalid",
             "mission_needs_git",
+            "mission_repo_unknown",
+            "mission_repo_key_invalid",
+            "mission_repo_twice",
+            "mission_repo_in_use",
+            "mission_repos_too_many",
             "mission_operator_merge_invalid",
             "mission_preset_invalid",
             "mission_gate_node_started",
@@ -2588,6 +2592,7 @@ pub const COMMANDS: &[Spec] = &[
             "mission_machine_unavailable",
             "mission_projects_loading",
             "mission_machine_no_repository",
+            "mission_commit_invalid",
             "change_request_other_host",
             "change_request_other_repository",
             "change_request_project_unknown",
@@ -2648,6 +2653,7 @@ pub const COMMANDS: &[Spec] = &[
             "ledger_unavailable",
             "mission_ambiguous",
             "mission_commit_required",
+            "mission_commit_invalid",
             "mission_rerun_spent",
             "mission_relook_spent",
             "mission_evidence_missing",

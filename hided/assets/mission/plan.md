@@ -11,8 +11,9 @@ Write the plan as JSON and set it with `hide mission plan --file plan.json`:
   "strength": "thorough",
   "strength_why": "the parser's stored format changes",
   "merge_order": ["api", "screen"],
+  "repos": {"lib": {"path": "../shared-lib", "check": "go test ./..."}},
   "nodes": [
-    {"key": "parser", "title": "parser (outside)", "kind": "wait", "wait": {"pr": 1232}},
+    {"key": "parser", "title": "parser (outside)", "kind": "wait", "repos": ["lib"], "wait": {"pr": 1232}},
     {"key": "cause", "title": "find the cause", "kind": "general", "preset": "research", "issues": [1487],
      "criteria": ["the cause is named with the line that shows it"],
      "steps": ["Reproduce it on the real screen", "Find the line that loses the filter", "Write the cause down"],
@@ -51,5 +52,13 @@ Write the plan as JSON and set it with `hide mission plan --file plan.json`:
     The branch counts only once Hide has seen a commit of its own on it and that commit is in main, or its host merged a pull request from it: a branch just cut from main waits for its commits, and one merged before you added the node, with no pull request, waits until its deadline.
     A mission or node must be on this machine, and neither this mission nor one that waits on it (`mission_wait_unknown`, `mission_wait_self`); a project whose code host cannot read a pull request by its number refuses `pr` and `ci` (`mission_wait_unsupported`); a machine that cannot give what a `memory` wait needs (Linux without PSI, or an older Hide there for a size) refuses it (`mission_wait_memory_unread`), and so does a machine not read yet in the first 15 seconds after Hide or the device starts, the same way, and a size above its memory (`mission_wait_memory_above_total`); a `run` that is not one line of at most 4 KiB or a span out of its bounds is refused (`mission_wait_run_invalid`), and so is one whose mission's checkout Hide does not read on its machine (`mission_wait_run_folder_unknown`); the machine holds at most 256 open waits (`mission_wait_full`).
     You cannot set it done yourself (`mission_wait_invalid`). A plan written with `"kind": "external"` and `"external": {…}` reads as a waiting node.
+- A node names the repository it works in with `"repos": ["<key>"]`, one in this version (`mission_repos_too_many`); a node that names none works in the mission's home.
+  A key is a folder of that name below the home (`be-a` is `<home>/be-a`), or a key of the plan's top `repos` table, which gives it a `path` (relative to the home, such as `../fe-a`, or absolute), a `destination` and a `check` command of its own; write the table only for what differs, and a plan that leaves a key's entry out keeps what the mission holds of it.
+  A key is one folder name every system keeps: lower case letters, digits, `.`, `_` and `-`, ending in neither `.` nor `-`, no Windows device name such as `con`, no two alike in another case, and not the home's own key (`mission_repo_key_invalid`); a folder named otherwise is given a key with its path (`"repos": {"web": {"path": "Web App"}}`).
+  Hide reads each path on the mission's machine before it takes the plan: one that is no Git repository, or a submodule's folder, is refused with the key, the path and why (`mission_repo_unknown`), and one repository named by two keys too (`mission_repo_twice`). A mission holds at most 16 repositories with its home.
+  A repository with a node's work in it stays: a started node keeps its repository, and a key whose repository holds a node's pull request or evidence keeps its path (`mission_repo_in_use`); a node left out of `repos` in a later plan keeps the one it has.
+  Paths, issues and overlaps are each repository's: a node's `paths` are below its repository, `12` or `#12` in `issues` is an issue of its repository, and two nodes of different repositories never change the same file.
+  A node on a finish line of a node in another repository (`"depends_on": ["api:c1"]`) starts once that line passes, from its own repository's destination, and merges after it; it stacks only on a node of its own repository, since a host takes no branch of another repository as a base.
+  Plan one node per repository for work that spans several, and the nodes of one repository's contract first.
 
 Before submitting, read `hide mission help checks` for criteria and gates, then `hide mission help dependencies` for ordering and ownership.

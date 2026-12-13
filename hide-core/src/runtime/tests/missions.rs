@@ -31,7 +31,7 @@ pub(super) const PROJECT: &str = "/checkouts/fixture";
 pub(super) struct Fixture {
     _root: tempfile::TempDir,
     pub(super) runtime: Arc<Mutex<Runtime>>,
-    conductor: Actor,
+    pub(super) conductor: Actor,
     _worker: Worker,
 }
 
@@ -2128,6 +2128,7 @@ fn a_ci_result_refused_by_a_full_queue_is_told_once_there_is_room() {
             seq: at as u64 + 1,
             node: format!("docs-{at}"),
             pr: None,
+            repo: None,
             event: WakeEvent::NewHead,
             head: None,
             to: None,
@@ -2647,6 +2648,83 @@ fn merged_fix() -> crate::runtime::mission_cleanup::Target {
         root: PROJECT.into(),
         branch: "fix".into(),
     }
+}
+
+/// Review S12 (PRD mission-multi-repo D-12, D-13): on a device that holds
+/// two clones of the node's repository, cleanup retires the merged branch
+/// in the clone its worker ran in, never the first one listed, and none
+/// when Hide cannot tell which.
+#[test]
+fn a_merged_branch_is_retired_in_the_device_clone_its_worker_ran_in() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    done_with_pull(&mut runtime);
+    let mut read = repository_read(PROJECT, Some("R_1"));
+    read.projects[0].pull_requests = vec![pull(7, "a1", PullRequestBadge::Merged, None)];
+    runtime.github = read;
+    runtime
+        .snapshot
+        .status
+        .remote
+        .push(device_status("connected", Vec::new()));
+    let (first, second) = ("/Users/example/fixture", "/Users/example/fixture-2");
+    let mut clones = repository_read(first, Some("R_1"));
+    clones
+        .projects
+        .extend(repository_read(second, Some("R_1")).projects);
+    runtime.device_github.insert(DEVICE.into(), clones);
+    let mut listed = crate::device_catalog::DeviceWorktrees::default();
+    for root in [first, second] {
+        listed.projects.insert(
+            root.into(),
+            crate::model::ProjectWorktreesSnapshot {
+                root_path: root.into(),
+                worktrees: vec![crate::model::WorktreeSnapshot {
+                    path: format!("{root}.worktrees/fix"),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        );
+    }
+    runtime.device_worktrees.insert(DEVICE.into(), listed);
+    let worker = |runtime: &mut Runtime, project: Option<String>| {
+        let (_, mut record) = far_agent("agent-9", "far");
+        record.project = project;
+        let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+        ledger.agents.retain(|row| row.id != "agent-9");
+        ledger.agents.push(record);
+        runtime.delivery_ledger = Ok(Arc::new(ledger));
+        runtime.missions.book.missions[0].nodes[0].agent_id = Some("agent-9".into());
+    };
+    let on_device = |runtime: &Runtime| -> Vec<String> {
+        runtime
+            .mission_cleanup_targets()
+            .into_iter()
+            .filter(|target| target.machine == DEVICE)
+            .map(|target| target.root)
+            .collect()
+    };
+    worker(&mut runtime, Some(format!("{second}.worktrees/fix")));
+    assert_eq!(on_device(&runtime), [second]);
+    worker(&mut runtime, None);
+    assert!(
+        on_device(&runtime).is_empty(),
+        "two clones and no registration: none guessed"
+    );
+    // The worker's clone gone from the device's list: the other clone is
+    // never taken in its place.
+    worker(&mut runtime, Some(format!("{second}.worktrees/fix")));
+    runtime
+        .device_worktrees
+        .get_mut(DEVICE)
+        .unwrap()
+        .projects
+        .remove(second);
+    runtime
+        .device_github
+        .insert(DEVICE.into(), repository_read(first, Some("R_1")));
+    assert!(on_device(&runtime).is_empty(), "{:?}", on_device(&runtime));
 }
 
 /// Operator decision 2026-11-02: with the switch on, a done node's merged
@@ -3416,7 +3494,7 @@ fn a_plain_folder_missions_pull_request_is_read_from_its_workers_project() {
     let head = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
     let mut read = github(vec![pull(17, head, PullRequestBadge::Open, None)], false);
     read.projects[0].root_path = APP.into();
-    let mut other = github(Vec::new(), false);
+    let mut other = github(vec![pull(4, head, PullRequestBadge::Open, None)], false);
     other.projects[0].root_path = OTHER.into();
     read.projects.extend(other.projects);
     // The read is noted before the runtime keeps it, as a GitHub answer is.
@@ -3446,19 +3524,33 @@ fn a_plain_folder_missions_pull_request_is_read_from_its_workers_project() {
         "the pull request and its CI are read from the worker's project"
     );
 
-    // A second node's worker in another Git project leaves the mission no
-    // one project to read from.
+    // A second node's worker in another Git project has its node read from
+    // that project, and the first node keeps its own (PRD
+    // mission-multi-repo D-19, P-3).
     command(
         &mut runtime,
         "sender",
         json!({"op": "node", "node": "docs", "patch": {"status": "working", "agent_id": "agent-3", "pr": 4}}),
     )
     .unwrap();
+    runtime.note_mission_pulls(crate::node::TEST_NODE, &read);
+    let url = |runtime: &Runtime, key: &str| {
+        let view = runtime.mission_view_of("mission-1").unwrap();
+        view.nodes
+            .into_iter()
+            .find(|node| node.key == key)
+            .and_then(|node| node.pr_url)
+    };
+    assert!(deploy(&runtime).0.is_some());
+    assert!(url(&runtime, "docs").is_some());
+    let mission = runtime.missions.book.get("mission-1").unwrap();
     assert_eq!(
-        runtime.mission_pull_root(runtime.missions.book.get("mission-1").unwrap()),
-        PROJECT
+        mission
+            .nodes()
+            .map(|node| node.plan.repos.clone())
+            .collect::<Vec<_>>(),
+        [vec!["app".to_owned()], vec!["other".to_owned()]]
     );
-    assert_eq!(deploy(&runtime).0, None);
 }
 
 #[test]
@@ -5044,7 +5136,7 @@ fn a_mission_opens_in_its_conductors_slot() {
 
 /// The fixture's `recipient` pane as the node's worker and a third pane,
 /// `reviewer`, as another agent, each registered in the ledger.
-fn with_worker_and_reviewer(runtime: &mut Runtime) {
+pub(super) fn with_worker_and_reviewer(runtime: &mut Runtime) {
     let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
         {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working","state_change_seq":1,"lineage_session":"sender-session"},
         {"id":"recipient","pane_id":"recipient","agent":"codex","agent_status":"working","state_change_seq":1,"lineage_session":"recipient-session"},
@@ -9287,6 +9379,7 @@ fn a_present_conductor_is_taken_over_once_with_the_operators_handover() {
         runtime.missions.book.get_mut("mission-1").unwrap().nodes[0].attention = Some(Attention {
             reason,
             pr: None,
+            repo: None,
             agent: None,
             key: 1,
             since_unix_ms,
@@ -9515,6 +9608,7 @@ fn a_full_wake_queue_keeps_what_waits() {
         seq: 99,
         node: "a".into(),
         pr: Some(7),
+        repo: None,
         event: WakeEvent::Fix,
         head: None,
         to: Some("agent-2".into()),
@@ -9714,11 +9808,11 @@ fn a_node_that_cannot_remember_a_cause_does_not_raise_it() {
     assert_eq!(mission.nodes[0].handled.len(), HANDLED_LIMIT);
 }
 
-const DEVICE: &str = "mini";
-const DEVICE_ROOT: &str = "/Users/example/fixture";
+pub(super) const DEVICE: &str = "mini";
+pub(super) const DEVICE_ROOT: &str = "/Users/example/fixture";
 
 /// `DEVICE`'s link in `state`, its engine session showing `workspaces`.
-fn device_status(
+pub(super) fn device_status(
     state: &str,
     workspaces: Vec<WorkspaceSnapshot>,
 ) -> crate::model::RemoteStatusSnapshot {
@@ -9747,7 +9841,7 @@ fn device_status(
 
 /// GitHub's answer for the project at `root`, of the repository GitHub
 /// gives the id `id`, or of none it has read.
-fn repository_read(root: &str, id: Option<&str>) -> GithubSnapshot {
+pub(super) fn repository_read(root: &str, id: Option<&str>) -> GithubSnapshot {
     let mut project = GithubProjectSnapshot {
         pull_requests_read: true,
         root_path: root.into(),
@@ -10778,6 +10872,7 @@ fn a_warning_raised_while_the_letters_are_full_is_told_once_there_is_room() {
             seq: at as u64 + 1,
             node: format!("docs-{at}"),
             pr: None,
+            repo: None,
             event: WakeEvent::NewHead,
             head: None,
             to: None,
@@ -11449,6 +11544,7 @@ fn a_worker_stopped_with_nothing_to_wait_on_warns_its_conductor_once_with_why() 
                 mission.nodes[0].attention = Some(crate::missions::Attention {
                     reason: crate::missions::AttentionReason::WarningStood,
                     pr: None,
+                    repo: None,
                     agent: None,
                     key: 1,
                     since_unix_ms: STOPPED_SINCE + 35 * MINUTE,
@@ -11587,6 +11683,7 @@ fn a_worker_stopped_with_nothing_to_wait_on_warns_its_conductor_once_with_why() 
                 mission.nodes[0].attention = Some(crate::missions::Attention {
                     reason: crate::missions::AttentionReason::WorkerEnded,
                     pr: None,
+                    repo: None,
                     agent: None,
                     key: 1,
                     since_unix_ms: STOPPED_SINCE,
@@ -18782,6 +18879,72 @@ fn a_destination_hide_cannot_find_lands_nothing_and_holds_the_missions_own_close
     assert_eq!(mission_status(&runtime), MissionStatus::Done);
 }
 
+/// PRD mission-multi-repo D-6, review S11: a mission whose nodes land in
+/// two repositories holds its own close while either repository's
+/// destination is lost; the other repository's answer finding its own
+/// destination does not let it go.
+#[test]
+fn a_lost_destination_of_one_repository_holds_the_close_whatever_the_other_answers() {
+    let (_home_folder, home_repo, home) = repository(&["feat/x", "feat/a"]);
+    let (lib_folder, lib_repo, lib) = repository(&["feat/y", "feat/b"]);
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    runtime.own_node = Arc::new(hide_node::Local::new(Some(lib_folder.path().to_owned())));
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Two repositories"}),
+    )
+    .unwrap();
+    in_repository(&mut runtime, &home);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "plan", "plan": {"destination": "feat/x",
+            "repos": {"lib": {"path": lib, "destination": "feat/y"}},
+            "nodes": [
+                {"key": "a", "title": "A", "kind": "change", "delivery": "direct", "criteria": ["a works"]},
+                {"key": "b", "title": "B", "kind": "change", "delivery": "direct", "repos": ["lib"],
+                 "criteria": ["b works"]},
+            ]}}),
+    )
+    .unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    with_worker_and_reviewer(&mut runtime);
+    for (node, agent, pane) in [("a", "agent-2", "recipient"), ("b", "agent-3", "reviewer")] {
+        command(
+            &mut runtime,
+            "sender",
+            json!({"op": "node", "node": node, "patch": {"status": "working", "agent_id": agent, "branch": format!("feat/{node}")}}),
+        )
+        .unwrap();
+        command(&mut runtime, pane, record_of(node, "c1", json!({}))).unwrap();
+        command(
+            &mut runtime,
+            "sender",
+            json!({"op": "node", "node": node, "patch": {"status": "done"}}),
+        )
+        .unwrap();
+    }
+    let device = crate::node::TEST_NODE;
+    let home_host = Host(hide_host::serve::Env::standalone(Some(home_repo.clone())));
+    let lib_host = Host(hide_host::serve::Env::standalone(Some(lib_repo.clone())));
+    merge_into(&home_repo, "feat/x", "feat/a");
+    merge_into(&lib_repo, "feat/y", "feat/b");
+    // Home's destination is gone; lib's answers and finds its own.
+    git_in(&home_repo, &["branch", "-q", "-D", "feat/x"]);
+    runtime.read_outside_through(device, &home, &home_host);
+    runtime.read_outside_through(device, &lib, &lib_host);
+    assert!(runtime.missions.outside.destination_lost("mission-1"));
+    runtime.drive_mission_health(crate::runtime::unix_milliseconds());
+    assert_eq!(mission_status(&runtime), MissionStatus::Running);
+    // Home's found again: nothing holds the close.
+    git_in(&home_repo, &["branch", "-q", "feat/x", "feat/a"]);
+    runtime.read_outside_through(device, &home, &home_host);
+    runtime.read_outside_through(device, &lib, &lib_host);
+    assert!(!runtime.missions.outside.destination_lost("mission-1"));
+}
+
 /// A published mission cut to what its record alone decides, as
 /// `scripts/release_state/scenario.py` (`published_mission`) cut what the
 /// release itself published.
@@ -18825,11 +18988,22 @@ fn published(mission: &Value) -> Value {
                 row.insert(name.into(), field(node, name));
             }
             let list = |name: &str| node[name].as_array().cloned().unwrap_or_default();
+            // As `published_mission` cuts it: by repository and number once
+            // the mission works in two or more, by number otherwise.
+            let named = mission["repos"].as_array().map_or(0, |repos| {
+                repos.iter().filter(|repo| repo["worked"] == true).count()
+            }) > 1;
             row.insert(
                 "prs".into(),
                 list("prs")
                     .iter()
-                    .map(|pull| pull["number"].clone())
+                    .map(|pull| {
+                        if named {
+                            json!([pull["repo"], pull["number"]])
+                        } else {
+                            pull["number"].clone()
+                        }
+                    })
                     .collect(),
             );
             row.insert(
@@ -19461,6 +19635,7 @@ fn a_stall_letter_asks_for_a_move_and_a_failed_review_promises_no_stall() {
                 seq: 1,
                 node: "fix".into(),
                 pr: None,
+                repo: None,
                 event,
                 head: None,
                 to: None,
@@ -20126,6 +20301,7 @@ fn warn_stopped(runtime: &mut Runtime, node: &str, since: u64, cell_since: Optio
         seq: mission.wake_seq,
         node: node.into(),
         pr: None,
+        repo: None,
         event: WakeEvent::Warning,
         head: None,
         to: None,
@@ -22719,6 +22895,7 @@ fn a_workers_unread_conflict_cell_keeps_its_round_failure_too() {
         .unwrap();
     node.woken.push(Woken {
         pr: 7,
+        repo: None,
         why: FixReason::Conflict,
         head: Some(HEAD.into()),
     });
@@ -23436,6 +23613,7 @@ fn a_missions_change_requests_carry_their_hosts_reference() {
     runtime.missions.book.missions[0].nodes[fix].attention = Some(Attention {
         reason: AttentionReason::UnplannedPr,
         pr: Some(50),
+        repo: None,
         agent: None,
         key: 1,
         since_unix_ms: 1,
@@ -24204,7 +24382,8 @@ fn a_hand_back_keeps_the_raises_and_the_card_comes_back_after_another_rest() {
     let handed = wake.handed_back.clone().unwrap();
     assert_eq!(handed.nodes, ["cause"]);
     assert_eq!(handed.parent.as_deref(), Some("recipient"));
-    let words = crate::runtime::missions::wake_words(mission, wake, runtime.mission_unit(mission));
+    let unit = runtime.mission_unit(mission);
+    let words = crate::runtime::missions::wake_words(mission, wake, &|_| unit);
     assert!(words.contains("node cause") && words.contains("recipient was told first"));
     assert_eq!(net_view(&runtime), None, "the card leaves at once");
     assert_eq!(

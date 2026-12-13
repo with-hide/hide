@@ -14,7 +14,7 @@ import { planCells, planChecklist, stepOf } from "./plans";
 import { orderByDependencies } from "./projectBoard";
 import { humanTurnText } from "./humanTurn";
 import { resumeProvider } from "./linkPanel";
-import { lineNode, nodeKindWord, resultLine, waitCard, waitCardWords } from "./missionLine";
+import { lineNode, nodeKindWord, nodeRepo, resultLine, waitCard, waitCardWords } from "./missionLine";
 import type { AgentRow, AgentStartChoice, BackgroundAi, ChangeRequestRef, Device, HumanKind, Mission, MissionAttention, MissionBrief, MissionSafetyNet, MissionHeldNode, MissionSkip, MissionNodeBrief, MissionTurnAsk, MissionAttentionReason, MissionHeldCellReason, MissionChecker, MissionCriterion, MissionCriterionState, MissionHeldLetters, MissionNodeWait, MissionTurn, MissionNodeWork, MissionStopCause, MissionWorker, MissionEvent, MissionEventsSnapshot, MissionGate, MissionHideAction, MissionLandingAction, MissionNode, MissionNodePr, MissionNodeWarning, MissionVerdict, PrState, PullRequest, RowMark, SnapshotRest, MissionExternal, MissionOutside, MissionWaitTarget } from "./snapshot";
 import { pullLabel, pullName } from "./codeHost";
 
@@ -1147,12 +1147,13 @@ export function missionEventsOf(rest: SnapshotRest | null | undefined, missionId
 
 /** An event in words (B20, B31): what happened, and the one line it carried. */
 /** What Hide did, in words, with the pull request it was about. */
-function hideAction(action: MissionHideAction, pr: number | null, t: TFunction<"translation">, pulls?: MissionPulls): string {
-  return t(`mission.hide.${action}`, { pr: prWords(pr, t, pulls) });
+function hideAction(action: MissionHideAction, pr: number | null, t: TFunction<"translation">, pulls?: MissionPulls, repo = ""): string {
+  return t(`mission.hide.${action}`, { pr: prWords(pr, t, pulls, repo) });
 }
 
 export function eventWords(event: MissionEvent, t: TFunction<"translation">, pulls?: MissionPulls): { what: string; line: string | null } {
   const line = event.line ?? null;
+  const repo = eventRepo(event, pulls);
   switch (event.kind) {
     case "planned":
       return { what: t("mission.event.planned", { count: event.count ?? 0 }), line: null };
@@ -1163,9 +1164,9 @@ export function eventWords(event: MissionEvent, t: TFunction<"translation">, pul
     case "retried":
       return { what: t("mission.event.retried", { count: event.count ?? 0 }), line: null };
     case "pr_opened":
-      return { what: t("mission.event.prOpened", { pull: event.pr == null ? "" : pullName(missionPull(event.pr, pulls)) }), line: null };
+      return { what: t("mission.event.prOpened", { pull: event.pr == null ? "" : pullWords(event.pr, pulls, repo) }), line: null };
     case "pr_merged":
-      return { what: t("mission.event.prMerged", { pull: event.pr == null ? "" : pullName(missionPull(event.pr, pulls)) }), line: null };
+      return { what: t("mission.event.prMerged", { pull: event.pr == null ? "" : pullWords(event.pr, pulls, repo) }), line: null };
     case "landed":
       return { what: t("mission.event.landed"), line: line ? shortCommit(line) : null };
     case "asked":
@@ -1189,13 +1190,13 @@ export function eventWords(event: MissionEvent, t: TFunction<"translation">, pul
     case "strength":
       return { what: t("mission.event.strength", { strength: event.strength ? t(`mission.strength.${event.strength}`) : "" }), line };
     case "hide":
-      return { what: event.hide ? t("mission.hide.mark", { what: hideAction(event.hide, event.pr ?? null, t, pulls) }) : t("mission.hide.title"), line: event.why ? `${prWords(event.pr ?? null, t, pulls)} ${t(`mission.fix.${event.why}`)}` : line };
+      return { what: event.hide ? t("mission.hide.mark", { what: hideAction(event.hide, event.pr ?? null, t, pulls, repo) }) : t("mission.hide.title"), line: event.why ? `${prWords(event.pr ?? null, t, pulls, repo)} ${t(`mission.fix.${event.why}`)}` : line };
     case "hide_closed":
       return { what: t("mission.hide.mark", { what: t("mission.hide.closed") }), line };
     case "raised":
     case "raised_to_operator":
       // Only a raise to the operator carries its `!`; one to the Conductor is the Conductor's work (B1).
-      return { what: event.kind === "raised" ? t("mission.attention.to.conductor") : `! ${t("mission.attention.to.operator")}`, line: event.reason ? attentionReasonText(event.reason, event.pr ?? null, t, 0, pulls) : line };
+      return { what: event.kind === "raised" ? t("mission.attention.to.conductor") : `! ${t("mission.attention.to.operator")}`, line: event.reason ? attentionReasonText(event.reason, event.pr ?? null, t, 0, pulls, repo) : line };
     case "resolved":
       return { what: event.action ? `${t("mission.operator")} · ${t(`mission.operator.${event.action}`)}` : t("mission.operator"), line };
   }
@@ -1243,41 +1244,112 @@ export function nodeQuestion(mission: Mission, node: MissionNode): string | null
   return mission.decision;
 }
 
-/** A mission's pull requests by number, each with the reference its node carries: events and marks name a number only. */
-export type MissionPulls = ReadonlyMap<number, ChangeRequestRef>;
+/**
+ * A mission's pull requests by repository and number, each with the reference its node carries, and the repository each node
+ * works in: events and marks name a number, and their node or their own repository says which repository's (PRD
+ * mission-multi-repo D-7). Two repositories' `#12` are two entries.
+ */
+/** `named`: the mission's texts name each pull request's repository (`namesRepositories`). */
+export type MissionPulls = { readonly refs: ReadonlyMap<string, ChangeRequestRef>; readonly repos: ReadonlyMap<string, string>; readonly named: boolean };
 
-/** The references a mission's nodes carry, by number: each node's current pull request and the ones it holds, the one it is stacked on, the one a waiting node watches or whose CI it watches, and the one a raise or a held cell is about. */
-export function pullsByNumber(nodes: readonly PulledNode[]): MissionPulls {
-  const pulls = new Map<number, ChangeRequestRef>();
-  for (const node of nodes) {
-    if (node.attention?.pr != null && node.attention.reference) pulls.set(node.attention.pr, node.attention.reference);
-    if (node.base_pr != null && node.base_reference) pulls.set(node.base_pr, node.base_reference);
-    if (node.external && "pr" in node.external && node.outside?.reference) pulls.set(node.external.pr, node.outside.reference);
-    if (node.wait_target && "ci" in node.wait_target && node.outside?.reference) pulls.set(node.wait_target.ci, node.outside.reference);
-    for (const pr of node.prs ?? []) if (pr.reference) pulls.set(pr.number, pr.reference);
-    if (node.pr != null && node.pr_reference) pulls.set(node.pr, node.pr_reference);
-  }
-  return pulls;
+/** A pull request's key among a mission's: its repository's key and its number. An older core names no repository: its one repository is `""`. */
+export function pullKey(repo: string | null | undefined, number: number): string {
+  return `${repo ?? ""}#${number}`;
 }
 
-/** What `pullsByNumber` reads of a node: the desktop's node, or the phone's as `phoneLineNode` reads it. */
-type PulledNode = { pr?: number | null; pr_reference?: ChangeRequestRef | null; prs?: readonly MissionNodePr[]; base_pr?: number | null; base_reference?: ChangeRequestRef | null; external?: MissionExternal | null; wait_target?: MissionWaitTarget | null; outside?: MissionOutside | null; attention?: { pr?: number | null; reference?: ChangeRequestRef | null } | null };
+/**
+ * The project row a mission's repository `repo` opens its pull request cards in (`MissionRepoView.workspace_id`): the home's
+ * for an older core, which names no repository, and none for a repository no project row holds, whose card is found by its
+ * reference wherever it is listed (PRD mission-multi-repo D-18).
+ */
+export function repoWorkspace(mission: Pick<Mission, "repos" | "workspace_id">, repo: string): string | null {
+  if (!mission.repos) return mission.workspace_id || null;
+  return mission.repos.find((one) => one.key === repo)?.workspace_id ?? null;
+}
 
-/** Pull request `number` of a mission, named by the reference a node carries for it (`!12` on gitlab.com). */
-export function missionPull(number: number, pulls: MissionPulls | undefined): { number: number; reference: ChangeRequestRef | null } {
-  return { number, reference: pulls?.get(number) ?? null };
+export { nodeRepo };
+
+/** The references a mission's nodes carry, by repository and number: each node's current pull request and the ones it holds, the one it is stacked on, the one a waiting node watches or whose CI it watches, and the one a raise or a held cell is about. */
+export function pullRefs(nodes: readonly PulledNode[], named = namesRepositories(nodes)): MissionPulls {
+  const refs = new Map<string, ChangeRequestRef>();
+  const repos = new Map<string, string>();
+  for (const node of nodes) {
+    const repo = nodeRepo(node);
+    if (node.key != null) repos.set(node.key, repo);
+    const set = (number: number, reference: ChangeRequestRef, own = repo) => refs.set(pullKey(own, number), reference);
+    if (node.attention?.pr != null && node.attention.reference) set(node.attention.pr, node.attention.reference, node.attention.repo ?? repo);
+    if (node.base_pr != null && node.base_reference) set(node.base_pr, node.base_reference);
+    if (node.external && "pr" in node.external && node.outside?.reference) set(node.external.pr, node.outside.reference);
+    if (node.wait_target && "ci" in node.wait_target && node.outside?.reference) set(node.wait_target.ci, node.outside.reference);
+    for (const pr of node.prs ?? []) if (pr.reference) set(pr.number, pr.reference, pr.repo ?? repo);
+    if (node.pr != null && node.pr_reference) set(node.pr, node.pr_reference);
+  }
+  return { refs, repos, named };
+}
+
+/**
+ * Whether a mission's texts name each pull request's repository (`be-a #12`): once its nodes work in two or more, the
+ * core's `Mission::names_repositories` rule (PRD mission-multi-repo D-18, B-7). A mission in one repository, and an older
+ * core's, which names none, read as before.
+ */
+export function namesRepositories(nodes: readonly { repos?: readonly ({ key: string } | string)[] }[]): boolean {
+  return new Set(nodes.map(nodeRepo)).size > 1;
+}
+
+/**
+ * A node the safety net holds, its reason in words (the held rows of the desktop and the phone): its pull request in its
+ * node's repository, named by the rule the mission's nodes give, so the held cell never counts as a repository of its
+ * own and a one-repository mission's reason reads as before (PRD mission-multi-repo B-7).
+ */
+export function heldReasonText(held: Pick<MissionHeldNode, "key" | "reason" | "pr" | "reference">, nodes: readonly PulledNode[], t: TFunction<"translation">): string {
+  const repo = nodeRepo(nodes.find((node) => node.key === held.key) ?? {});
+  const pulls = pullRefs([...nodes, { attention: { pr: held.pr, reference: held.reference ?? null, repo } }], namesRepositories(nodes));
+  return attentionReasonText(held.reason, held.pr, t, 0, pulls, repo);
+}
+
+/** Pull request `number` of repository `repo` in words: `PR #12`, or `be-a #12` where the mission names repositories. */
+function pullWords(number: number, pulls: MissionPulls | undefined, repo: string): string {
+  const pull = missionPull(number, pulls, repo);
+  return pulls?.named && repo ? `${repo} ${pullLabel(pull)}` : pullName(pull);
+}
+
+/** What `pullRefs` reads of a node: the desktop's node, or the phone's as `phoneLineNode` reads it. */
+type PulledNode = { key?: string; repos?: readonly ({ key: string } | string)[]; pr?: number | null; pr_reference?: ChangeRequestRef | null; prs?: readonly MissionNodePr[]; base_pr?: number | null; base_reference?: ChangeRequestRef | null; external?: MissionExternal | null; wait_target?: MissionWaitTarget | null; outside?: MissionOutside | null; attention?: { pr?: number | null; repo?: string | null; reference?: ChangeRequestRef | null } | null };
+
+/**
+ * Where one of a mission's pull requests opens, the one rule every screen that presses one shares (review S2, B-27): by
+ * its own address, else its reference's, in its repository's project row, so two repositories' `#12` open two cards; with
+ * no address, by its number only in its own repository's project row (an older core's numbers are the home's), and
+ * nowhere for a repository no project row holds: never another repository's `#12` in its place.
+ */
+export function missionPullCard(mission: Pick<Mission, "repos" | "workspace_id">, node: { repos?: readonly ({ key: string } | string)[] }, pr: Pick<MissionNodePr, "number" | "repo" | "url" | "reference">): { url: { workspace_id: string | null; url: string; number: number; reference: ChangeRequestRef | null } } | { number: { workspace_id: string; number: number } } | null {
+  const repo = pr.repo ?? nodeRepo(node);
+  const workspace = repoWorkspace(mission, repo);
+  const url = pr.url ?? pr.reference?.url ?? null;
+  if (url) return { url: { workspace_id: workspace, url, number: pr.number, reference: pr.reference ?? null } };
+  return workspace ? { number: { workspace_id: workspace, number: pr.number } } : null;
+}
+
+/** Pull request `number` of a mission's repository `repo`, named by the reference a node carries for it (`!12` on gitlab.com). */
+export function missionPull(number: number, pulls: MissionPulls | undefined, repo = ""): { number: number; reference: ChangeRequestRef | null } {
+  return { number, reference: pulls?.refs.get(pullKey(repo, number)) ?? null };
+}
+
+/** The repository of the pull request an event names: its own, else its node's first. */
+function eventRepo(event: Pick<MissionEvent, "node" | "repo">, pulls: MissionPulls | undefined): string {
+  return event.repo ?? (event.node != null ? pulls?.repos.get(event.node) : undefined) ?? "";
 }
 
 /** A pull request in words: `PR #n`, or `PR` when the record names none. */
-function prWords(pr: number | null, t: TFunction<"translation">, pulls?: MissionPulls): string {
-  return pr != null ? t("mission.attention.pr", { pull: pullName(missionPull(pr, pulls)) }) : t("mission.attention.prNone");
+function prWords(pr: number | null, t: TFunction<"translation">, pulls?: MissionPulls, repo = ""): string {
+  return pr != null ? t("mission.attention.pr", { pull: pullWords(pr, pulls, repo) }) : t("mission.attention.prNone");
 }
 
-/** Why a node waits on someone to look, in one line (PRD mission-node-simple B2): its hover, its panel and its 내 차례 item say the same. */
-export function attentionReasonText(reason: MissionAttentionReason | MissionHeldCellReason, pr: number | null, t: TFunction<"translation">, unmet = 0, pulls?: MissionPulls): string {
+/** Why a node waits on someone to look, in one line (PRD mission-node-simple B2): its hover, its panel and its 내 차례 item say the same. `repo` is the key of the repository `pr` is in. */
+export function attentionReasonText(reason: MissionAttentionReason | MissionHeldCellReason, pr: number | null, t: TFunction<"translation">, unmet = 0, pulls?: MissionPulls, repo = ""): string {
   // A refused close says how many finished nodes have a line empty when the core counted them.
   if (reason === "close_refused" && unmet > 0) return t("mission.attention.reason.close_refused_unmet", { count: unmet });
-  return t(`mission.attention.reason.${reason}`, { pr: prWords(pr, t, pulls) });
+  return t(`mission.attention.reason.${reason}`, { pr: prWords(pr, t, pulls, repo) });
 }
 
 /**
@@ -1306,13 +1378,18 @@ export type MissionAskOf<M extends MissionBrief> = { mission: M; since_unix_ms: 
 
 /** The last still-open held PR and the other open PRs, from the core's
  * merge reading. Older cores omit `prs` and keep their previous PR display. */
-export function mergePull(node: Pick<MissionNode, "merge" | "pr" | "pr_state" | "pr_reference"> & { prs?: readonly MissionNodePr[] }): { number: number | null; state: PrState | null; reference: ChangeRequestRef | null; more: number } {
-  const open = node.merge?.prs;
-  const number = open === undefined ? node.pr : (open.at(-1) ?? null);
-  const held = node.prs?.find((pr) => pr.number === number);
-  const state = number === node.pr ? node.pr_state : (held?.state ?? null);
-  const reference = (number === node.pr ? node.pr_reference : null) ?? held?.reference ?? null;
-  return { number, state, reference, more: Math.max(0, (open?.length ?? 1) - 1) };
+export function mergePull(node: Pick<MissionNode, "merge" | "pr" | "pr_state" | "pr_reference"> & { prs?: readonly MissionNodePr[]; repos?: readonly ({ key: string } | string)[] }): { number: number | null; repo: string; state: PrState | null; reference: ChangeRequestRef | null; more: number } {
+  // The pull requests with their repositories are the authority; the numbers alone are an older core's (PRD mission-multi-repo D-7).
+  const home = nodeRepo(node);
+  const open = node.merge?.pulls ?? node.merge?.prs?.map((number) => ({ repo: home, number }));
+  const last = open === undefined ? (node.pr == null ? null : { repo: home, number: node.pr }) : (open.at(-1) ?? null);
+  const number = last?.number ?? null;
+  const repo = last?.repo ?? home;
+  const current = number === node.pr && repo === home;
+  const held = node.prs?.find((pr) => pr.number === number && (pr.repo ?? home) === repo);
+  const state = current ? node.pr_state : (held?.state ?? null);
+  const reference = (current ? node.pr_reference : null) ?? held?.reference ?? null;
+  return { number, repo, state, reference, more: Math.max(0, (open?.length ?? 1) - 1) };
 }
 
 /** When a mission began to ask, which its own Needs You row stands by: its first ask's time, else its start. */
@@ -1340,10 +1417,10 @@ export function projectAsks(asks: readonly MissionAsk[], projectId: string | nul
 }
 
 /** A node's `!` with who looks and why: `! 나 · <reason>`, as the card's hover and accessible name say it. */
-export function attentionWords(node: MissionNode, t: TFunction<"translation">): { who: string; why: string } | null {
+export function attentionWords(node: MissionNode, t: TFunction<"translation">, pulls: MissionPulls = pullRefs([node])): { who: string; why: string } | null {
   const attention = node.attention;
   if (!attention) return null;
-  return { who: t(`mission.attention.to.${attention.to}`), why: attentionReasonText(attention.reason, attention.pr, t, attention.unmet_nodes, pullsByNumber([node])) };
+  return { who: t(`mission.attention.to.${attention.to}`), why: attentionReasonText(attention.reason, attention.pr, t, attention.unmet_nodes, pulls, attention.repo ?? nodeRepo(node)) };
 }
 
 /**
@@ -1400,9 +1477,10 @@ export function warningWords(mission: Mission, node: MissionNode, t: TFunction<"
 export function hideWords(mission: Mission, node: MissionNode, t: TFunction<"translation">): string | null {
   const mark = node.hide;
   if (!mark) return null;
-  const pulls = pullsByNumber(mission.nodes);
-  const what = hideAction(mark.action, mark.pr ?? null, t, pulls);
-  if (mark.action === "woke") return mark.why ? `${what} · ${prWords(mark.pr ?? null, t, pulls)} ${t(`mission.fix.${mark.why}`)}` : what;
+  const pulls = pullRefs(mission.nodes);
+  const repo = nodeRepo(node);
+  const what = hideAction(mark.action, mark.pr ?? null, t, pulls, repo);
+  if (mark.action === "woke") return mark.why ? `${what} · ${prWords(mark.pr ?? null, t, pulls, repo)} ${t(`mission.fix.${mark.why}`)}` : what;
   if (mark.action !== "done") return what;
   const tally = criteriaTally(mission, node);
   const prs = node.prs.length > 0 ? t(node.prs.every((pr) => pr.state === "merged") ? "mission.hide.because.merged" : "mission.hide.because.ready") : null;
@@ -1434,7 +1512,8 @@ export function attentionPr(node: MissionNode, attention: MissionAttention, pull
   const number = attention.pr ?? node.pr ?? (node.external && "pr" in node.external ? node.external.pr : null);
   if (number == null) return null;
   const pull = pulls?.find((row) => row.number === number) ?? null;
-  return { number, state: pull?.state ?? (number === node.pr ? (node.pr_state ?? null) : null), reference: pull?.reference ?? pullsByNumber([node]).get(number) ?? null };
+  const repo = attention.pr != null ? (attention.repo ?? nodeRepo(node)) : nodeRepo(node);
+  return { number, state: pull?.state ?? (number === node.pr ? (node.pr_state ?? null) : null), reference: pull?.reference ?? missionPull(number, pullRefs([node]), repo).reference };
 }
 
 /** Whether the operator can set a done or dropped node to work again (B16): not in a cancelled mission, which does not reopen. */

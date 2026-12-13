@@ -16,13 +16,18 @@ import type { Mission, MissionBrief, MissionNodeBrief, MissionNodePr, PrState } 
 const OPEN_PR: ReadonlySet<PrState> = new Set<PrState>(["pending", "mergeable", "draft", "failed"]);
 
 /** Keep the core's landing order and the remaining pulls on each step, including an explicitly empty set. */
-export function remainingPulls(mission: MissionBrief<MissionNodeBrief & { prs?: MissionNodePr[] }>): (MissionNodePr & { host?: string })[] {
+export function remainingPulls<N extends MissionNodeBrief & { prs?: MissionNodePr[] }>(mission: MissionBrief<N>): { node: N; pr: MissionNodePr & { host?: string } }[] {
   return landingOrder(mission).flatMap((node) => {
     const pulls = node.prs?.length || node.pr == null ? node.prs ?? [] : [{ number: node.pr, state: node.pr_state, reference: node.pr_reference, url: null }];
-    if (!node.merge?.prs) return pulls.filter((pr) => pr.state !== "merged" && pr.state !== "closed");
+    // The held pulls with their repositories (PRD mission-multi-repo D-7); an older core names only their numbers.
+    const held: { number: number; repo?: string }[] | undefined = node.merge?.pulls ?? node.merge?.prs?.map((number) => ({ number }));
+    if (!held) return pulls.filter((pr) => pr.state !== "merged" && pr.state !== "closed").map((pr) => ({ node, pr }));
     // A phone node can carry only the latest reference. Its host also labels the older numbers, without inventing links.
     const host = node.pr_reference?.repository.host;
-    return node.merge.prs.map((number) => ({ host, ...(pulls.find((pr) => pr.number === number) ?? { number, state: null, url: null }) }));
+    return held.map(({ number, repo }) => ({
+      node,
+      pr: { host, ...(pulls.find((pr) => pr.number === number && (repo === undefined || pr.repo === undefined || pr.repo === repo)) ?? { number, repo, state: null, url: null }) },
+    }));
   });
 }
 

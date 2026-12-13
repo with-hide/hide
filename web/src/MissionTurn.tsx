@@ -12,7 +12,7 @@ import { Button } from "./components/ui/button";
 import { useInterfaceTranslation } from "./i18n/client";
 import { cn } from "./lib/utils";
 import { DecisionBanner } from "./MissionDecision";
-import { attentionReasonText, awaitsOperator, heldLettersText, heldRowChoices, type HeldRowChoice, mergePull, pullsByNumber, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, type TurnItem, turnItems } from "./missions";
+import { attentionReasonText, awaitsOperator, heldLettersText, heldReasonText, heldRowChoices, type HeldRowChoice, mergePull, missionPull, nodeRepo, pullRefs, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, type TurnItem, turnItems } from "./missions";
 import { MissionTakeOver } from "./MissionTakeOver";
 import { useWorkerEscalation, useWorkerHumanTurn } from "./missionWorkers";
 import { useMissionListed } from "./notices";
@@ -90,7 +90,7 @@ export function MissionTurnItem({ item, mission, device, actions, onSelect }: { 
       return item.net ? <SafetyNetCard key={safetyNetKey(item.net)} mission={mission} net={item.net} actions={actions} onSelect={onSelect} /> : null;
     case "attention": {
       // Only a raise the operator settles first comes here: the Conductor's own failure, or a gate reached with no Conductor, which says what to look at (PRD mission-human-gate D-23).
-      const what = item.attention.reason === "human_gate" && item.node.gate ? item.node.gate.look : attentionReasonText(item.attention.reason, item.attention.pr, t, item.attention.unmet_nodes, pullsByNumber(mission.nodes));
+      const what = item.attention.reason === "human_gate" && item.node.gate ? item.node.gate.look : attentionReasonText(item.attention.reason, item.attention.pr, t, item.attention.unmet_nodes, pullRefs(mission.nodes), item.attention.repo ?? nodeRepo(item.node));
       return (
         <Row data-mission-turn-item="attention" data-mission-turn-reason={item.attention.reason}>
           <StatusMark mark="turn" />
@@ -171,7 +171,7 @@ function HeldRow({ mission, held, disabled, onChoose, onSelect }: { mission: Mis
   const { t } = useInterfaceTranslation();
   const age = useElapsed(mission.stale ? null : held.since_unix_ms);
   const node = mission.nodes.find((one) => one.key === held.key) ?? null;
-  const reason = attentionReasonText(held.reason, held.pr, t, 0, pullsByNumber([...mission.nodes, { attention: held }]));
+  const reason = heldReasonText(held, mission.nodes, t);
   return (
     <li className="flex min-w-0 items-center gap-sm text-body" data-mission-held-node={held.key} data-mission-turn-reason={held.reason}>
       {node ? <NodeChip node={node} onSelect={onSelect} /> : <span className="min-w-0 shrink truncate text-caption">{held.title}</span>}
@@ -211,7 +211,7 @@ function Row({ children, ...data }: { children: ReactNode } & Record<`data-${str
 /** A node named in 내 차례, which picks it on the map (B25): its title, with its pull request's mark when it has one (PRD mission-tool B18). */
 function NodeChip({ node, onSelect, merging = false }: { node: MissionNode; onSelect: (key: string) => void; merging?: boolean }) {
   const number = node.pr ?? (node.external && "pr" in node.external ? node.external.pr : null);
-  const pull = merging ? mergePull(node) : { number, state: node.pr_state, reference: number == null ? null : (pullsByNumber([node]).get(number) ?? null), more: 0 };
+  const pull = merging ? mergePull(node) : { number, state: node.pr_state, reference: number == null ? null : missionPull(number, pullRefs([node]), nodeRepo(node)).reference, more: 0 };
   return (
     <button type="button" onClick={() => onSelect(node.key)} title={node.title} className="flex min-w-0 max-w-(--size-flow-title) shrink items-center gap-xxs rounded-xs bg-muted px-xs text-caption outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring" data-mission-turn-node={node.key}>
       <span className="min-w-0 truncate">{node.title}</span>

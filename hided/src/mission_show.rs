@@ -357,10 +357,43 @@ fn change_request_name(number: u64, reference: &Value) -> String {
     }
 }
 
-fn pr_words(node: &Value) -> Option<String> {
+/// Whether a mission's repositories (`MissionView::repos`) are named
+/// beside its pull requests and branches: once it works in more than one,
+/// where a number alone no longer says which (PRD mission-multi-repo D-18).
+/// The map's `namesRepositories` reads the same rule.
+fn names_repos(repos: &Value) -> bool {
+    repos.as_array().map_or(0, |repos| {
+        repos.iter().filter(|repo| repo["worked"] == true).count()
+    }) >= 2
+}
+
+/// The destination of the one repository a mission's nodes work in, when
+/// that is not its home (a plain-folder home, or a home whose nodes all
+/// work in another repository): `Some(None)` while it has none read. None
+/// when the home is the one worked or none is, whose destination the
+/// mission's own `destination` names.
+fn worked_destination(repos: &Value) -> Option<Option<&str>> {
+    let repos = repos.as_array()?;
+    let worked: Vec<&Value> = repos.iter().filter(|repo| repo["worked"] == true).collect();
+    match worked.as_slice() {
+        [one] if !std::ptr::eq(*one, repos.first()?) => Some(one["destination"].as_str()),
+        _ => None,
+    }
+}
+
+/// The key of the repository `node` works in, its first.
+fn node_repo(node: &Value) -> Option<&str> {
+    node["repos"][0]["key"].as_str()
+}
+
+fn pr_words(node: &Value, named: bool) -> Option<String> {
     let number = node["pr"].as_u64()?;
+    let repo = node_repo(node)
+        .filter(|_| named)
+        .map(|repo| format!("{repo} "))
+        .unwrap_or_default();
     let mut words = format!(
-        "{} {}",
+        "{repo}{} {}",
         number_label(number, &node["pr_reference"]),
         pr_word(&node["pr_state"])
     );
@@ -519,8 +552,30 @@ fn draw_mission(mission: &Value, now: u64) -> Result<String, String> {
         let _ = writeln!(out, "named by a person · the plan's title {planned}");
     }
     // Where the results go; a mission from before destinations names none
-    // and reads as it did.
-    if let Some(destination) = mission["destination"].as_str() {
+    // and reads as it did. One that works in more than one repository names
+    // each one's (PRD mission-multi-repo D-6, D-18).
+    let named = names_repos(&mission["repos"]);
+    if named {
+        let each: Vec<String> = mission["repos"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|repo| repo["worked"] == true)
+            .map(|repo| {
+                format!(
+                    "{} → {}",
+                    text(repo, "key"),
+                    repo["destination"].as_str().unwrap_or("its default branch")
+                )
+            })
+            .collect();
+        let _ = writeln!(out, "repos · {}", each.join(" · "));
+    } else if let Some(destination) = match worked_destination(&mission["repos"]) {
+        // One repository besides the home is worked: its destination, the
+        // default branch while none is read, never the home's (S15).
+        Some(worked) => Some(worked.unwrap_or("its default branch")),
+        None => mission["destination"].as_str(),
+    } {
         let _ = writeln!(out, "destination · {destination}");
     }
     // The scope's line, said only when the plan gave the operator a merge
@@ -583,7 +638,7 @@ fn draw_mission(mission: &Value, now: u64) -> Result<String, String> {
         fields.extend(push_words(node, now));
         fields.extend(wait_words(node, now));
         fields.extend(stop_words(node, now));
-        fields.extend(pr_words(node));
+        fields.extend(pr_words(node, named));
         fields.extend(merge_words(node).map(str::to_owned));
         fields.extend(waits_on(node, now, false)?);
         let mark = if warning_count(node) > 0 { WARN } else { " " };
@@ -810,11 +865,35 @@ fn draw_node(result: &Value, now: u64) -> Result<String, String> {
     if let Some(worker) = worker_words(node) {
         let _ = writeln!(out, "worker {worker}");
     }
+    // A node of a mission in more than one repository reads one line per
+    // repository it works in: its branch there, where it goes and its pull
+    // request (PRD mission-multi-repo D-18).
+    if names_repos(&result["repos"]) {
+        for repo in node["repos"].as_array().into_iter().flatten() {
+            let mut words = text(repo, "key").to_owned();
+            if let Some(branch) = node["branch"].as_str() {
+                let _ = write!(
+                    words,
+                    " · branch {branch} → {}",
+                    repo["destination"].as_str().unwrap_or("its default branch")
+                );
+            }
+            if let Some(pr) = pr_words(node, false) {
+                let _ = write!(words, " · PR {pr}");
+            }
+            let _ = writeln!(out, "{words}");
+        }
+    }
+    let named = names_repos(&result["repos"]);
     for pr in node["prs"].as_array().into_iter().flatten() {
         let name = pr["number"].as_u64().map_or_else(
             || format!("PR #{}", pr["number"]),
             |number| change_request_name(number, &pr["reference"]),
         );
+        let name = match pr["repo"].as_str().filter(|_| named) {
+            Some(repo) => format!("{repo} {name}"),
+            None => name,
+        };
         let mut words = format!("{name} {}", pr_word(&pr["state"]));
         if let Some(url) = pr["url"].as_str() {
             let _ = write!(words, " · {url}");
@@ -1599,6 +1678,39 @@ mod tests {
         let placed = gate_line(json!({"key": "gate", "kind": "human", "state": "open",
             "text": "배포된 화면", "after": 3}));
         assert!(placed.contains("after step 3 · 배포된 화면"), "{placed}");
+    }
+
+    /// PRD mission-multi-repo D-18, review S15: a mission whose nodes all
+    /// work in one repository besides its home names no repository, and its
+    /// head says where that repository's results go, not the home's.
+    #[test]
+    fn one_worked_repository_besides_the_home_names_its_own_destination() {
+        let mut value = mission();
+        value["mission"]["destination"] = json!("main");
+        value["mission"]["repos"] = json!([
+            {"key": "shop", "label": "shop", "root": "/shop", "git": true, "destination": "main", "worked": false},
+            {"key": "fe-a", "label": "fe-a", "root": "/shop/fe-a", "git": true, "destination": "develop", "worked": true},
+        ]);
+        let text = draw(&value, NOW).unwrap();
+        assert!(text.contains("\ndestination · develop\n"), "{text}");
+        assert!(!text.contains("repos · "), "{text}");
+        // Its destination not read yet: its default branch, never the home's.
+        value["mission"]["repos"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("destination");
+        let unread = draw(&value, NOW).unwrap();
+        assert!(
+            unread.contains("\ndestination · its default branch\n"),
+            "{unread}"
+        );
+        value["mission"]["repos"][0]["worked"] = json!(true);
+        value["mission"]["repos"][1]["worked"] = json!(false);
+        assert!(
+            draw(&value, NOW)
+                .unwrap()
+                .contains("\ndestination · main\n")
+        );
     }
 
     /// PRD mission-destination B1, B15: a mission that records where its

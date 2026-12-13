@@ -23,7 +23,7 @@ import { requireInterfaceLanguage } from "./i18n/locale";
 import { cn } from "./lib/utils";
 import { useNodeTimes } from "./components/mission-node-card";
 import { CheckerRow, markWord, MissionDevice, RunText, useMissionDeviceName, useNodeRun, useNodeSpans, useWorkerRow } from "./missionParts";
-import { attentionWords, cardLine, checkerState, criteriaTally, criterionName, criterionNote, dependencyNodes, eventWords, gateWaitedLong, hideWords, landingLeft, lineOutrun, mainCommit, missionOpen, type MissionPulls, nodeLook, nodePace, nodeQuestion, nodeResumable, nodeSteps, openAttention, ownCriteria, pullsByNumber, shortCommit } from "./missions";
+import { attentionWords, cardLine, checkerState, criteriaTally, criterionName, criterionNote, dependencyNodes, eventWords, gateWaitedLong, hideWords, landingLeft, lineOutrun, mainCommit, missionOpen, type MissionPulls, nodeLook, nodePace, nodeQuestion, nodeResumable, nodeSteps, openAttention, missionPull, missionPullCard, nodeRepo, ownCriteria, pullRefs, shortCommit } from "./missions";
 import { AttentionChoices } from "./components/mission-attention";
 import { PILL_TONE, ProgressCells } from "./components/mission-tone";
 import { PlanChecklist, PlannedSteps } from "./components/plan-checklist";
@@ -65,7 +65,7 @@ export function MissionNodePanel({ mission, node, events, end, onSelect, onClose
       <Links mission={mission} node={node} onSelect={onSelect} />
       <Ways mission={mission} node={node} actions={actions} />
       <HideRecord mission={mission} node={node} events={events} />
-      <Events node={node} events={events} pulls={pullsByNumber(mission.nodes)} />
+      <Events node={node} events={events} pulls={pullRefs(mission.nodes)} />
       <Brief key={node.key} mission={mission} node={node} actions={actions} />
     </MapPanel>
   );
@@ -192,7 +192,7 @@ function WorkerWays({ mission, node, actions }: { mission: Mission; node: Missio
     <>
       {node.pr != null && card ? (
         <Hint label={card}>
-          <Button size="sm" variant="secondary" className="shrink-0 px-xs" aria-label={card} disabled={!node.pr_url} onClick={() => node.pr_url && actions.openSessionPullRequest({ workspace_id: mission.workspace_id, url: node.pr_url, number: node.pr!, reference: node.pr_reference }, "here")} data-node-pr-card={node.pr}>
+          <Button size="sm" variant="secondary" className="shrink-0 px-xs" aria-label={card} disabled={!node.pr_url} onClick={() => { const pull = missionPullCard(mission, node, { number: node.pr!, repo: nodeRepo(node), url: node.pr_url, reference: node.pr_reference ?? null }); if (pull && "url" in pull) actions.openSessionPullRequest(pull.url, "here"); }} data-node-pr-card={node.pr}>
             <MissionPrMark number={node.pr} reference={node.pr_reference} state={node.pr_state} stale={mission.github_stale} />
           </Button>
         </Hint>
@@ -297,7 +297,7 @@ function Gate({ mission, node }: { mission: Mission; node: MissionNode }) {
  */
 function Attention({ mission, node, actions }: { mission: Mission; node: MissionNode; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const words = attentionWords(node, t);
+  const words = attentionWords(node, t, pullRefs(mission.nodes));
   // A reached gate is said by the gate card above, and its choices by the mission's 내 차례 (D-25).
   if (!words || !node.attention || !openAttention(mission, node) || node.attention.reason === "human_gate") return null;
   return (
@@ -461,7 +461,7 @@ function Made({ mission, node, events, actions }: { mission: Mission; node: Miss
       t("mission.field.pr"),
       <span key="pr" className="flex min-w-0 flex-wrap items-center gap-xs" data-panel-prs={prs.map((pr) => pr.number).join(" ")}>
         {prs.map((pr) => <MissionPrMark key={pr.number} number={pr.number} reference={pr.reference} state={pr.state} stale={mission.github_stale} />)}
-        {node.base_pr != null ? <span className="text-caption text-muted-foreground" data-panel-base={node.base_pr}>{t("mission.panel.base", { label: pullLabel({ number: node.base_pr, reference: node.base_reference ?? pullsByNumber(mission.nodes).get(node.base_pr) }) })}</span> : null}
+        {node.base_pr != null ? <span className="text-caption text-muted-foreground" data-panel-base={node.base_pr}>{t("mission.panel.base", { label: pullLabel({ number: node.base_pr, reference: node.base_reference ?? missionPull(node.base_pr, pullRefs(mission.nodes), nodeRepo(node)).reference }) })}</span> : null}
       </span>,
     ]);
   }
@@ -655,7 +655,7 @@ function Links({ mission, node, onSelect }: { mission: Mission; node: MissionNod
         return (
           <button key={other.key} type="button" onClick={() => onSelect(other.key)} title={other.title} aria-label={`${t(which === "before" ? "mission.panel.waitsOn" : "mission.panel.waitedBy")} · ${other.title}`} className="flex min-w-0 max-w-full items-center gap-xxs rounded-xs border border-border px-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring" data-panel-link={other.key}>
             <span className="min-w-0 truncate">{other.title}</span>
-            {pr != null ? <MissionPrMark number={pr} reference={pullsByNumber([other]).get(pr)} state={other.pr_state} stale={mission.github_stale} /> : null}
+            {pr != null ? <MissionPrMark number={pr} reference={missionPull(pr, pullRefs([other]), nodeRepo(other)).reference} state={other.pr_state} stale={mission.github_stale} /> : null}
           </button>
         );
       })}
@@ -699,7 +699,7 @@ function HideRecord({ mission, node, events }: { mission: Mission; node: Mission
   const language = requireInterfaceLanguage(i18n.language);
   const own = events?.filter((event) => event.node === node.key && HIDE_KINDS.has(event.kind)) ?? [];
   const mark = hideWords(mission, node, t);
-  const pulls = pullsByNumber(mission.nodes);
+  const pulls = pullRefs(mission.nodes);
   if (own.length === 0 && !mark) return null;
   const time = (at: number) => formatDateTime(language, at, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
   return (

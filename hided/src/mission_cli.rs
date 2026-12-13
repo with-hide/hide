@@ -219,6 +219,17 @@ fn minutes(flag: &str, value: &str) -> Result<u32, String> {
 /// A pull request's number, written bare, with its host's label (`#12`,
 /// `!12`) or as its address; the node's project is the one it is read in.
 fn number(flag: &str, value: &str) -> Result<(u32, hide_core::ChangeRequestPlace), String> {
+    // `<key>#12` names the mission's repository it is in (PRD
+    // mission-multi-repo D-7), which the core holds to the node's.
+    if let Some((repo, number)) = hide_core::mission_repos::written_repo_pr(value) {
+        return Ok((
+            number,
+            hide_core::ChangeRequestPlace {
+                repo: Some(repo.to_owned()),
+                ..hide_core::ChangeRequestPlace::default()
+            },
+        ));
+    }
     hide_core::written_change_request(value)
         .and_then(|written| Some((u32::try_from(written.number).ok()?, written.place())))
         .ok_or_else(|| format!("{flag} takes a pull request number"))
@@ -252,10 +263,14 @@ fn checks(value: &str) -> Result<Checks, String> {
 }
 
 fn commit(flag: &str, value: &str) -> Result<String, String> {
-    if hide_core::missions::valid_commit(value) {
+    // `<key>@<commit>` names the repository it is in (PRD
+    // mission-multi-repo D-16), which the core holds to the node's.
+    if hide_core::mission_repos::written_commit(value).is_some() {
         Ok(value.to_owned())
     } else {
-        Err(format!("{flag} takes a commit: 7 to 64 hexadecimal digits"))
+        Err(format!(
+            "{flag} takes a commit: 7 to 64 hexadecimal digits, or <repo>@<commit>"
+        ))
     }
 }
 
@@ -1003,6 +1018,7 @@ mod tests {
         let place = |host: &str, repository: Option<&str>| hide_core::ChangeRequestPlace {
             host: Some(host.to_owned()),
             repository: repository.map(str::to_owned),
+            repo: None,
         };
         for (written, expected) in [
             ("12", None),

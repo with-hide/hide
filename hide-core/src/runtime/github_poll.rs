@@ -32,9 +32,9 @@ impl Runtime {
             .github_projects()
             .0
             .into_iter()
-            .filter(|workspace| {
+            .filter(|path| {
                 matches!(
-                    self.github_clock.get(&workspace.path),
+                    self.github_clock.get(*path),
                     Some(GithubClock::Answered {
                         failures: 0,
                         pull_requests_read: true,
@@ -42,13 +42,8 @@ impl Runtime {
                     })
                 )
             })
-            .filter_map(|workspace| {
-                self.poll_project(
-                    host,
-                    head_limit,
-                    &workspace.path,
-                    in_front.as_ref() == Some(&workspace.path),
-                )
+            .filter_map(|path| {
+                self.poll_project(host, head_limit, path, in_front.as_deref() == Some(path))
             })
             .collect();
         projects.sort_by(|left, right| {
