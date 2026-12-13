@@ -104,7 +104,11 @@ impl Bots {
     /// The list counts as read from `folder`, as Desk's start reads it.
     #[cfg(test)]
     pub(super) fn test_read_from(&mut self, folder: PathBuf) {
-        self.folder.get_or_insert(folder);
+        if self.folder.is_none() {
+            self.spellings
+                .push(lexical(&hide_platform::path::to_wire_lossy(&folder)));
+            self.folder = Some(folder);
+        }
     }
 
     /// Each live bot's name by its id, none until the list was read: an
@@ -700,6 +704,24 @@ impl Runtime {
         ))
     }
 
+    /// A core predating bot folders can rewrite a record without the
+    /// owner field. Keep that local Desk path private too. A start still
+    /// has to match the live seat's exact folder below.
+    pub(in crate::runtime) fn desk_mission_uses_bot_folder(
+        &self,
+        mission: &crate::missions::Mission,
+    ) -> bool {
+        mission.bot_folder.is_some()
+            || (mission.plain_folder
+                && mission.device_id == self.node.as_str()
+                && self.desk_folder_holds(&mission.checkout_path))
+    }
+
+    pub(in crate::runtime) fn desk_folder_label(&self, bot: Option<&str>) -> String {
+        bot.and_then(|id| self.desk_bot_name(id))
+            .unwrap_or_else(|| "Hide Bot".into())
+    }
+
     /// Only the conducting seat may supply a folder absent from the
     /// project list, and only for its own mission on this core.
     pub(in crate::runtime) fn desk_worker_folder(
@@ -711,17 +733,20 @@ impl Runtime {
         let Some(mission) = self.missions.book.conducted_open(actor) else {
             return Ok(None);
         };
-        let Some(owner) = &mission.bot_folder else {
-            return Ok(None);
-        };
-        if machine.is_some_and(|machine| machine != self.node.as_str())
+        if !self.desk_mission_uses_bot_folder(mission)
+            || machine.is_some_and(|machine| machine != self.node.as_str())
             || path != Some(mission.checkout_path.as_str())
         {
             return Ok(None);
         }
         let folder = self
             .desk_work_folder(actor)
-            .filter(|folder| &folder.bot == owner)
+            .filter(|folder| {
+                mission
+                    .bot_folder
+                    .as_ref()
+                    .is_none_or(|owner| &folder.bot == owner)
+            })
             .ok_or("spawn_bot_folder_unavailable")?;
         if folder
             .path()

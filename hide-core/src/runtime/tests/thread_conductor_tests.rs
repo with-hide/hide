@@ -285,6 +285,22 @@ fn a_projectless_thread_starts_a_plain_folder_mission_in_its_bot_folder() {
             )
             .unwrap();
         assert_eq!(prepared.spawn_place(), Some((expected.as_str(), None)));
+        // An older build wrote the record back without its owner. The
+        // original seat can still start work, and no other seat can.
+        runtime
+            .missions
+            .book
+            .get_mut("mission-1")
+            .unwrap()
+            .bot_folder = None;
+        let mission = runtime.missions.book.get("mission-1").unwrap();
+        assert!(runtime.desk_mission_uses_bot_folder(mission));
+        assert!(
+            runtime
+                .desk_worker_folder(&mission.conductor.actor, None, Some(&expected))
+                .unwrap()
+                .is_some()
+        );
         if let Some(bot) = bot {
             runtime.test_bot_leaving(bot);
             let actor = &runtime

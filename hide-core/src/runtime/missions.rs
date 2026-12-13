@@ -6242,10 +6242,9 @@ impl Runtime {
                 .is_some()
                 .then(|| mission.blueprint.title.clone()),
             tool: self.mission_tool(mission),
-            bot_folder_name: mission
-                .bot_folder
-                .as_deref()
-                .map(|id| self.desk_bot_name(id).unwrap_or_else(|| "Hide Bot".into())),
+            bot_folder_name: self
+                .desk_mission_uses_bot_folder(mission)
+                .then(|| self.desk_folder_label(mission.bot_folder.as_deref())),
             workspace_id: mission.workspace_id.clone(),
             project: mission.project.clone(),
             checkout_path: mission.checkout_path.clone(),

@@ -1037,10 +1037,7 @@ impl Runtime {
         let project = if device == self.node.as_str() && self.desk_folder_holds(repo) {
             DeskJobProject {
                 workspace_id: None,
-                label: bot
-                    .as_deref()
-                    .and_then(|id| self.desk_bot_name(id))
-                    .unwrap_or_default(),
+                label: self.desk_folder_label(bot.as_deref()),
             }
         } else {
             self.catalog_workspaces()
