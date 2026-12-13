@@ -2609,15 +2609,31 @@ pub(super) mod tests {
             crate::mission_store::MissionStore::new(root.path()),
             crate::mission_store::Restored::Read(crate::missions::decode(&saved).unwrap().book),
         );
-        bot.read_in();
-        bot.runtime.tick_desk_mission_inputs();
+        assert!(
+            !bot.runtime.tick_desk_mission_inputs(),
+            "cannot tell what was read yet"
+        );
         assert!(bot.sends().is_empty(), "wait for the ledger's read marks");
 
         // Neither the book nor a window changes while delivery recovers.
         bot.runtime
             .publish_delivery(Arc::new(bot.ledger.clone()), false);
-        bot.runtime.tick_desk_mission_inputs();
-        let (tag, text) = bot.sends().pop().expect("the stored close woke the thread");
+        assert!(
+            bot.runtime.tick_desk_mission_inputs(),
+            "the recovered ledger makes the closed cell due: {:?}",
+            bot.runtime.desk_mission_inputs()
+        );
+        bot.read_in();
+        bot.runtime.desk_dispatch();
+        let sends = bot.sends();
+        assert_eq!(
+            sends.len(),
+            1,
+            "a closed seat takes the stored close once: {:?}, {:?}",
+            bot.state(),
+            bot.runtime.desk_mission_inputs()
+        );
+        let (tag, text) = sends.into_iter().next().unwrap();
         assert!(
             text.contains("Hide closed mission mission-1") && !text.contains("40726"),
             "{text}"
