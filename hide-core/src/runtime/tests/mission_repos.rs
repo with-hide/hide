@@ -113,6 +113,15 @@ fn a_plain_folder_missions_nodes_work_in_two_unregistered_repositories_apart() {
     // Read beside the rows the sidebar shows, and no row is made of them.
     assert_eq!(runtime.mission_read_roots(), [be.clone(), fe.clone()]);
     command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    let background = runtime
+        .github_background_request(None, std::time::Instant::now())
+        .expect("both repositories are read even with no window");
+    let requested: std::collections::BTreeSet<_> = background
+        .projects
+        .iter()
+        .map(|project| project.root.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(requested, [be.clone(), fe.clone()].into());
     // `fe-a#12` names a repository the api node does not work in.
     let refused = command(
         &mut runtime,
@@ -1721,7 +1730,11 @@ fn a_device_folder_is_judged_by_its_repositorys_id_once_its_device_read_it() {
     );
     // It asks that read: the device's next read of its projects reads the
     // folder by its origin's name.
-    runtime.ask_mission_folder_read(DEVICE, FOLDER, "acme/lib");
+    runtime.read_spawn_folder(
+        DEVICE,
+        FOLDER,
+        Some("https://github.com/acme/lib.git".into()),
+    );
     assert!(runtime.mission_folder_asked(DEVICE, FOLDER));
     let request = runtime.device_github_request(DEVICE, std::time::Instant::now());
     assert!(

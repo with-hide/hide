@@ -1967,8 +1967,8 @@ impl Runtime {
     }
 
     /// Takes the answer to a read of only some of the projects (`asked`),
-    /// which the core makes with no window attached for the projects an open
-    /// wait reads (PRD core-wait D-12): every other project keeps its last
+    /// which the core makes with no window attached for open missions and
+    /// waits (PRD core-wait D-12): every other project keeps its last
     /// answer. An answer to projects the request no longer asks the same way
     /// (one removed, re-placed or asked again since) is dropped.
     pub(crate) fn ingest_github_part(
@@ -1987,23 +1987,42 @@ impl Runtime {
         self.ingest_github_read(github, asked, &requested)
     }
 
-    /// The request a read with no window attached asks (PRD core-wait D-12):
-    /// the projects of this machine an open wait reads, each asked again on
-    /// its host's read clock as a window's read would; none when no wait
-    /// reads one. Every other project is left as its last answer.
-    pub(crate) fn github_wait_request(
+    fn background_roots(&self, device: &str) -> std::collections::BTreeSet<String> {
+        let mut needed = self.code_host_projects(device, |mission| mission.status.open());
+        needed.extend(
+            self.mission_folder_reads
+                .iter()
+                .filter(|folder| {
+                    folder.device == device && folder.read == super::missions::FolderRead::Unread
+                })
+                .map(|folder| folder.root.clone()),
+        );
+        needed
+    }
+
+    /// With no window, keep the normal host clocks and limits, but only
+    /// request what an open mission or wait needs. A spawn also needs the
+    /// identity of its clone on the worker's device until the host answers.
+    pub(crate) fn github_background_request(
         &mut self,
+        target: Option<&str>,
         now: std::time::Instant,
     ) -> Option<crate::code_host::read::GithubRequest> {
-        let waited = self.outside_projects(self.node.as_str());
-        if waited.is_empty() {
+        let device = target.unwrap_or_else(|| self.node.as_str());
+        let needed = self.background_roots(device);
+        if needed.is_empty() {
             return None;
         }
-        self.reread_stale_github(now);
-        let mut request = self.github_request();
+        let mut request = match target {
+            Some(device) => self.device_github_request(device, now),
+            None => {
+                self.reread_stale_github(now);
+                self.github_request()
+            }
+        };
         request
             .projects
-            .retain(|project| waited.contains(project.root.to_string_lossy().as_ref()));
+            .retain(|project| needed.contains(project.root.to_string_lossy().as_ref()));
         (!request.projects.is_empty()).then_some(request)
     }
 
@@ -2059,29 +2078,13 @@ impl Runtime {
         }
         let mut merged = github;
         keep_previous_reads(&mut merged, &self.github, asked);
-        // A read of some projects keeps every other one's last answer, in
-        // the request's order.
         if asked.projects.len() < requested.projects.len() {
-            for previous in &self.github.projects {
-                let path = previous.root_path.as_str();
-                let in_asked = asked
-                    .projects
-                    .iter()
-                    .any(|project| project.root.to_string_lossy() == path);
-                if !in_asked && merged.project(path).is_none() {
-                    merged.projects.push(previous.clone());
-                }
-            }
-            let at = |path: &str| {
-                requested
-                    .projects
-                    .iter()
-                    .position(|project| project.root.to_string_lossy() == path)
-                    .unwrap_or(usize::MAX)
-            };
-            merged
-                .projects
-                .sort_by_key(|project| at(&project.root_path));
+            keep_unasked_projects(
+                &mut merged,
+                &self.github,
+                asked,
+                requested.projects.iter().map(|p| p.root.to_string_lossy()),
+            );
         }
         self.read_merges_made_here(&mut merged);
         // A mission's pull request that merged, was asked for changes or got
@@ -3782,8 +3785,8 @@ impl Runtime {
     /// The repositories of node `device_id` read for GitHub, as (root,
     /// `owner/name`) in path order, so the request does not move with the
     /// focus: those whose `origin` names one, at most each host's
-    /// `project_limit` of its own, the one in front of the Overview first past
-    /// it. The second value is how many the node names in all.
+    /// `project_limit` of its own, missions and waits first and then the
+    /// Overview. The second value is how many the node names in all.
     pub(super) fn node_github_repositories(
         &self,
         device_id: &str,
@@ -3802,13 +3805,12 @@ impl Runtime {
             .collect();
         // A folder a mission's spawn named there, which it lists no project
         // of, is read by its origin's name too (`mission_folder_reads`).
-        for (_, root, name) in self
-            .mission_folder_reads
-            .iter()
-            .filter(|(device, ..)| device == device_id)
-        {
-            if !listed.projects.contains_key(root) {
-                repositories.push((root.clone(), name.clone()));
+        for folder in &self.mission_folder_reads {
+            if folder.device == device_id
+                && let Some(name) = &folder.origin
+                && !listed.projects.contains_key(&folder.root)
+            {
+                repositories.push((folder.root.clone(), name.clone()));
             }
         }
         let total = repositories.len();
@@ -3816,9 +3818,13 @@ impl Runtime {
             .focused_node_checkout()
             .filter(|(node, _, _)| *node == device_id)
             .map(|(_, workspace, _)| workspace.path.as_str());
+        // Admission and answer validation must choose the same bounded
+        // set. Reserve slots before cutting the list, even without a UI.
+        let needed = self.background_roots(device_id);
         repositories.sort_by(|left, right| {
-            (Some(left.0.as_str()) != in_front)
-                .cmp(&(Some(right.0.as_str()) != in_front))
+            let priority = |root: &str| (!needed.contains(root), Some(root) != in_front);
+            priority(&left.0)
+                .cmp(&priority(&right.0))
                 .then_with(|| left.cmp(right))
         });
         let mut repositories = self
@@ -3833,7 +3839,7 @@ impl Runtime {
     /// The repositories of a node that dials this core whose `origin` names
     /// a GitHub repository, read with this machine's login by that name
     /// (D-16): each once, then again every five minutes, as this machine's
-    /// are. Past the limit the one in front of the Overview is read first.
+    /// are. `node_github_repositories` applies the host limits.
     pub(crate) fn device_github_request(
         &mut self,
         device_id: &str,
@@ -3947,6 +3953,13 @@ impl Runtime {
     /// Forget an answer for the previous repository and advance its read
     /// generation so an outstanding answer cannot put that id back.
     pub(super) fn reset_device_repository(&mut self, device: &str, root: &str) {
+        // A new repository invalidates a retained spawn answer too.
+        // An outstanding request can still read the replacement.
+        self.mission_folder_reads.retain(|folder| {
+            folder.device != device
+                || folder.root != root
+                || folder.read == super::missions::FolderRead::Unread
+        });
         if let Some(github) = self.device_github.get_mut(device) {
             github.projects.retain(|project| project.root_path != root);
         }
@@ -4144,15 +4157,6 @@ impl Runtime {
         }) {
             return false;
         }
-        for project in &request.projects {
-            self.device_github_read_generation.insert(
-                (
-                    device_id.to_owned(),
-                    project.root.to_string_lossy().into_owned(),
-                ),
-                project.generation,
-            );
-        }
         // Each project's own outcome, before a failed part is filled in from
         // the previous answer below: the device's clock retries by it.
         for project in &github.projects {
@@ -4171,7 +4175,39 @@ impl Runtime {
                 .unwrap_or(&crate::model::GithubSnapshot::default()),
             request,
         );
+        // Retain only the folder result, with the same identity the
+        // project shows. A later poll can displace the full project.
+        for project in &request.projects {
+            let root = project.root.to_string_lossy();
+            let previous = self
+                .device_github_read_generation
+                .insert((device_id.to_owned(), root.to_string()), project.generation);
+            // A cached failure returned with another project does not
+            // consume a new request for the next retry.
+            if previous != Some(project.generation)
+                && let Some(answer) = merged.project(&root)
+                && let Some(folder) = self
+                    .mission_folder_reads
+                    .iter_mut()
+                    .find(|folder| folder.device == device_id && folder.root == root)
+            {
+                folder.read = super::missions::FolderRead::of(answer);
+            }
+        }
         self.note_mission_pulls(device_id, &merged);
+        // A windowless pass can ask for just one clone. Keep the other
+        // answers only while their roots still belong to this device's
+        // request, without treating them as fresh mission observations.
+        if request.projects.len() < repositories.len()
+            && let Some(previous) = self.device_github.get(device_id)
+        {
+            keep_unasked_projects(
+                &mut merged,
+                previous,
+                request,
+                repositories.iter().map(|(root, _)| root.as_str().into()),
+            );
+        }
         if self.device_github.get(device_id) == Some(&merged) {
             return false;
         }
@@ -6051,6 +6087,34 @@ pub(super) fn resume_session_arguments(kind: &str, session_id: &str) -> Option<V
         session_id: Some(session_id.to_owned()),
         ..Default::default()
     })
+}
+
+/// A partial read keeps unasked answers in the current request's order.
+/// A root that left the request while the read ran stays out.
+fn keep_unasked_projects<'a>(
+    answer: &mut crate::model::GithubSnapshot,
+    previous: &crate::model::GithubSnapshot,
+    asked: &crate::code_host::read::GithubRequest,
+    roots: impl Iterator<Item = std::borrow::Cow<'a, str>>,
+) {
+    let order: Vec<_> = roots.collect();
+    for root in &order {
+        if !asked
+            .projects
+            .iter()
+            .any(|p| p.root.to_string_lossy() == *root)
+            && answer.project(root).is_none()
+            && let Some(project) = previous.project(root)
+        {
+            answer.projects.push(project.clone());
+        }
+    }
+    answer.projects.sort_by_key(|project| {
+        order
+            .iter()
+            .position(|root| root == &project.root_path)
+            .unwrap_or(usize::MAX)
+    });
 }
 
 /// `answer` with what `previous` read kept wherever a project's read failed:

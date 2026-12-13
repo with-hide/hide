@@ -12,13 +12,12 @@ import { fileIcon } from "../../fileIcons";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { missionCounts, missionNumber } from "../../missions";
-import { pullLabel } from "../../codeHost";
 import type { RowMark, SessionPull, ViewDisplaySnapshot } from "../../snapshot";
-import { FIRST_LINES, pickKey, type ListMission, type ListSession, type ThreadListModel } from "../../threadList";
+import { FIRST_LINES, listPullRepo, pickKey, type ListMission, type ListSession, type ThreadListModel } from "../../threadList";
 import { displayName } from "../../viewLayout";
 import { ViewKindMark } from "../../viewMark";
 import { FileMark } from "../file-mark";
-import { PrMark } from "../pr-mark";
+import { MissionPrMark } from "../mission-pr";
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
@@ -167,7 +166,7 @@ export function ThreadList({ model, views, picked, actions, label }: { model: Th
         <Group group="pulls" label={t("desk.opened.pulls")} items={model.pulls} flush>
           {(pull) => (
             <RowButton key={pull.url} className={cn(LINE, "pl-xs", picked.line === pickKey.pull(pull) && PICKED)} aria-current={picked.line === pickKey.pull(pull) ? "true" : undefined} onClick={() => actions.onPull(pull)} data-thread-list-pull={pull.number}>
-              <PrMark state={pull.state} label={pullLabel(pull)} stale={pull.stale} />
+              <MissionPrMark number={pull.number} reference={pull.reference} state={pull.state} stale={pull.stale} repo={listPullRepo(model.missions, pull)} truncateRepo />
               <span className="min-w-0 flex-1 truncate text-foreground">{pull.title}</span>
             </RowButton>
           )}

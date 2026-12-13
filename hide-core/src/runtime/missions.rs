@@ -919,6 +919,15 @@ pub(crate) struct PlanRepositoryAsk {
 /// (`Runtime::mission_folder_reads`); past it the oldest asked goes.
 const MISSION_FOLDER_READ_LIMIT: usize = 64;
 
+/// A spawn and its later bind need the clone's identity even after another
+/// project takes its host read slot. Only an unlisted clone supplies a name.
+pub(super) struct SpawnFolder {
+    pub device: String,
+    pub root: String,
+    pub origin: Option<String>,
+    pub read: FolderRead,
+}
+
 const NO_DEVICE_REPOSITORY_NAME: &str =
     "no named repository link and no origin that identifies a repository on a supported code host";
 
@@ -932,6 +941,22 @@ pub(crate) enum FolderRead {
     Failed(String),
     /// No read has answered yet.
     Unread,
+}
+
+impl FolderRead {
+    pub(super) fn of(project: &crate::model::GithubProjectSnapshot) -> Self {
+        if let Some(id) = project.repository_id() {
+            return FolderRead::Id(id.to_owned());
+        }
+        match project.status.failure_category {
+            Some(category) => FolderRead::Failed(
+                crate::code_host::unread_action(project.status.unit(), category).unwrap_or_else(
+                    || "Hide could not read its repository on its code host".to_owned(),
+                ),
+            ),
+            None => FolderRead::Unread,
+        }
+    }
 }
 
 /// How long a plan waits for its machine to read the paths it names.
@@ -6014,13 +6039,12 @@ impl Runtime {
         {
             return Ok(());
         }
-        let held = repository.is_some_and(|id| {
-            self.github_projects_on(machine)
-                .any(|project| project.repository_id() == Some(id))
-        });
+        let clones = repository
+            .map(|id| self.mission_clones(machine, id))
+            .unwrap_or_default();
         // A named folder is judged by its own read below, whatever else the
         // machine holds (review S5).
-        if !held && (repository.is_none() || place.is_none()) {
+        if clones.is_empty() && (repository.is_none() || place.is_none()) {
             // A host read that failed says why the repository is unknown,
             // so the agent can tell the operator what to fix rather than
             // wait for a read that keeps failing.
@@ -6047,11 +6071,6 @@ impl Runtime {
         // repository there by the id its host gives it, never another
         // repository's, and never a folder Hide reads nothing of there
         // (D-13, review S5).
-        let clones: Vec<&str> = self
-            .github_projects_on(machine)
-            .filter(|project| project.repository_id() == repository)
-            .map(|project| project.root_path.as_str())
-            .collect();
         let key = node
             .map(|node| super::mission_landing::node_repo_key(mission, node))
             .unwrap_or_default();
@@ -6122,30 +6141,37 @@ impl Runtime {
         {
             return FolderRead::Failed(NO_DEVICE_REPOSITORY_NAME.into());
         }
-        let Some(project) = self
-            .github_projects_on(machine)
-            .find(|project| project.root_path == root)
-        else {
-            return FolderRead::Unread;
-        };
-        if let Some(id) = project.repository_id() {
-            return FolderRead::Id(id.to_owned());
+        if let Some(project) = self.github_project_on(machine, root) {
+            return FolderRead::of(project);
         }
-        match project.status.failure_category {
-            Some(category) => FolderRead::Failed(
-                crate::code_host::unread_action(project.status.unit(), category).unwrap_or_else(
-                    || "Hide could not read its repository on its code host".to_owned(),
-                ),
-            ),
-            None => FolderRead::Unread,
-        }
+        self.spawn_folder(machine, root)
+            .map_or(FolderRead::Unread, |folder| folder.read.clone())
+    }
+
+    fn spawn_folder(&self, machine: &str, root: &str) -> Option<&SpawnFolder> {
+        self.mission_folder_reads
+            .iter()
+            .find(|folder| folder.device == machine && folder.root == root)
+    }
+
+    /// Admission and automatic selection see the same clones. A live
+    /// project always owns the answer while it occupies a host slot.
+    pub(super) fn mission_clones(&self, machine: &str, id: &str) -> Vec<&str> {
+        self.github_projects_on(machine)
+            .filter(|project| project.repository_id() == Some(id))
+            .map(|project| project.root_path.as_str())
+            .chain(self.mission_folder_reads.iter().filter_map(|folder| {
+                (folder.device == machine
+                    && matches!(&folder.read, FolderRead::Id(held) if held == id)
+                    && self.github_project_on(machine, &folder.root).is_none())
+                .then_some(folder.root.as_str())
+            }))
+            .collect()
     }
 
     fn mission_folder_name(&self, machine: &str, root: &str) -> Option<&str> {
-        self.mission_folder_reads
-            .iter()
-            .find(|(device, folder, _)| device == machine && folder == root)
-            .map(|(_, _, name)| name.as_str())
+        self.spawn_folder(machine, root)
+            .and_then(|folder| folder.origin.as_deref())
     }
 
     pub(crate) fn mission_folder_asked(&self, machine: &str, root: &str) -> bool {
@@ -6172,14 +6198,18 @@ impl Runtime {
             // older worktree answer cannot restore the previous origin.
             if project.repository != name {
                 project.origin_url = origin;
-                project.repository = name;
+                project.repository = name.clone();
                 entry.discard_answer |= entry.in_flight.is_some();
             }
         }
         if !readable {
             return FolderRead::Failed(NO_DEVICE_REPOSITORY_NAME.into());
         }
-        self.mission_folder_read(machine, root)
+        let read = self.mission_folder_read(machine, root);
+        if !matches!(read, FolderRead::Id(_)) {
+            self.ask_mission_folder_read(machine, root, if listed { None } else { name });
+        }
+        read
     }
 
     /// Both the device catalog and a spawn can see a replacement clone
@@ -6211,28 +6241,47 @@ impl Runtime {
         {
             self.reset_device_repository(machine, root);
         }
+        // Registration transfers the name to the catalog. A pending read
+        // or an answer for that same repository survives the handoff.
         if listed || changed {
-            self.mission_folder_reads
-                .retain(|(device, folder, _)| device != machine || folder != root);
-        }
-        if !listed
-            && changed
-            && let Some(name) = origin
-        {
-            self.ask_mission_folder_read(machine, root, name);
+            self.mission_folder_reads.retain_mut(|folder| {
+                if folder.device != machine || folder.root != root {
+                    return true;
+                }
+                folder.origin = None;
+                listed && readable
+            });
         }
         readable
     }
 
-    /// Add a new unlisted root to the device poll, oldest asked first.
-    pub(crate) fn ask_mission_folder_read(&mut self, machine: &str, root: &str, name: &str) {
-        self.mission_folder_reads
-            .push((machine.to_owned(), root.to_owned(), name.to_owned()));
+    /// A new command can ask again after a failed answer. It does not
+    /// advance the host's clock or change an in-flight generation.
+    pub(super) fn ask_mission_folder_read(
+        &mut self,
+        device: &str,
+        root: &str,
+        origin: Option<String>,
+    ) {
+        if let Some(folder) = self
+            .mission_folder_reads
+            .iter_mut()
+            .find(|folder| folder.device == device && folder.root == root)
+        {
+            folder.read = FolderRead::Unread;
+            return;
+        }
+        self.mission_folder_reads.push(SpawnFolder {
+            device: device.to_owned(),
+            root: root.to_owned(),
+            origin,
+            read: FolderRead::Unread,
+        });
         if self.mission_folder_reads.len() > MISSION_FOLDER_READ_LIMIT {
-            let (device, folder, _) = self.mission_folder_reads.remove(0);
+            let folder = self.mission_folder_reads.remove(0);
             crate::diagnostic!(json!({
                 "component": "missions", "kind": "mission.folder_read_dropped",
-                "device": device, "folder": folder,
+                "device": folder.device, "folder": folder.root,
             }));
         }
     }
@@ -6256,6 +6305,11 @@ impl Runtime {
                 self.github_projects_on(machine)
                     .find(|project| project.root_path == path)
                     .map(|project| project.root_path.as_str())
+            })
+            .or_else(|| {
+                self.spawn_folder(machine, path)
+                    .filter(|folder| matches!(folder.read, FolderRead::Id(_)))
+                    .map(|folder| folder.root.as_str())
             })
     }
 
@@ -7074,25 +7128,32 @@ impl Runtime {
                         })
                 };
                 let pull = node.current_pr().and_then(pull_of);
-                let pr_state = pull
-                    .map(|pull| PrState::of(pull.badge, pull.is_draft, pull.checks, pull.review));
-                let prs = node
+                let prs: Vec<_> = node
                     .prs
                     .iter()
                     .map(|&number| {
                         let pull = pull_of(number);
+                        // A finished node keeps the terminal state its host
+                        // reported, even after that repository leaves the read.
+                        let state = match node
+                            .seen(number)
+                            .filter(|_| node.finished_in(mission.status))
+                        {
+                            Some(seen) if seen.merged => Some(PrState::Merged),
+                            Some(seen) if seen.closed => Some(PrState::Closed),
+                            _ => pull.map(|pull| pull.state()),
+                        };
                         NodePrView {
                             number,
                             repo: repo.clone(),
-                            state: pull.map(|pull| {
-                                PrState::of(pull.badge, pull.is_draft, pull.checks, pull.review)
-                            }),
+                            state,
                             url: pull.map(|pull| pull.url.clone()),
                             reference: reference_of(number),
                             base: pull.map(|pull| pull.base_branch.clone()),
                         }
                     })
                     .collect();
+                let pr_state = prs.last().and_then(|pr| pr.state);
                 let mut criteria: Vec<Criterion> = if node.criteria.is_empty() {
                     Vec::new()
                 } else {

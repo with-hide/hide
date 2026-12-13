@@ -36,9 +36,10 @@ A legacy folder that is a link or not this account's is not moved, one other acc
 When `~/.hide/state` already exists nothing is merged: the new folder is used, and each daemon start logs `state.legacy_left` with both paths while the legacy folder remains.
 A folder `HIDE_STATE_DIR` or `XDG_STATE_HOME` chose is never moved (D-04).
 
-With no window attached the daemon does only the work that keeps labels current (D-20, B29).
+With no window attached the daemon keeps labels current (D-20, B29) and serves work that continues in the background.
 `hided` counts web and desktop renderers, another machine's view among them, tells the core `ui_attached` when the first arrives and when the last leaves (under one lock, so two windows arriving together cannot leave the core told the opposite of the final count), and refuses `ui_attached` from a client, because a window that sent it would pause the readers every other window draws ([Which connection may send what](0041-peer-connection.md#which-connection-may-send-what)).
-While none is attached the session-sync coordinator rests the readers that only feed what a window draws: foreground processes, provider usage, ports, GitHub and disk, and the Background AI probe; the worktree catalog is read either way, because missions read it.
+Without a window the session-sync coordinator rests readers used only for display, including foreground processes, ports and disk.
+It still reads the worktree catalog and the code-host projects that missions and open waits need, including on connected devices.
 Label work, which runs on the coordinator's own wakes, goes on, and the root follower skips its snapshot reads while no client is connected and catches up with one read when the next client arrives (`RootFollower::resume`).
 The readers resume on the coordinator's next wake after a window attaches.
 Local hook diagnosis belongs to the existing kit pump, not the session coordinator: one startup read, another after a successful apply, and a refresh due one second after completion while a window observes Settings.

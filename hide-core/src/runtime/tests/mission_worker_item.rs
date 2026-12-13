@@ -1046,3 +1046,104 @@ fn a_node_worker_starts_at_its_local_only_destination_in_any_spelling_of_the_pro
     );
     assert_eq!(git_in(&made, &["rev-parse", "HEAD"]), destination);
 }
+
+#[test]
+fn a_windowless_device_spawn_reads_listed_clones_before_admission_and_auto_selection() {
+    use super::missions::{DEVICE, DEVICE_ROOT, repository_read};
+    for named in [true, false] {
+        let spawner = conduct(super::beside_spawn::caller_here_with_device());
+        let mission = mission_id(&spawner);
+        let mut runtime = spawner.runtime.lock().unwrap();
+        runtime.github = repository_read(LOCAL_CHECKOUT, Some("R_3"));
+        runtime.device_worktrees.entry(DEVICE.into()).or_default();
+        super::mission_repos::list_origin(&mut runtime, DEVICE_ROOT, "acme/project");
+        let prepare = |runtime: &mut Runtime| {
+            let mut worker = node_worker(&mission, None);
+            let Command::Agents {
+                command:
+                    crate::coordination::Command::Spawn {
+                        machine,
+                        repo,
+                        parent,
+                        beside,
+                        ..
+                    },
+            } = &mut worker
+            else {
+                unreachable!()
+            };
+            *machine = Some(DEVICE.into());
+            *repo = named.then(|| DEVICE_ROOT.into());
+            *parent = Some("here".into());
+            *beside = false;
+            runtime
+                .prepare_delivery(
+                    crate::node::TEST_NODE,
+                    "sender",
+                    &authority(&spawner.actor).context,
+                    None,
+                    worker,
+                )
+                .map(|_| ())
+        };
+        assert_eq!(
+            prepare(&mut runtime).unwrap_err(),
+            "mission_projects_loading"
+        );
+        let now = std::time::Instant::now();
+        let request = runtime
+            .github_background_request(Some(DEVICE), now)
+            .expect("a registered clone needs a first read too");
+        assert_eq!(request.projects.len(), 1);
+        assert_eq!(request.projects[0].root, std::path::Path::new(DEVICE_ROOT));
+        runtime.ingest_device_github(DEVICE, &request, repository_read(DEVICE_ROOT, Some("R_3")));
+        if named {
+            // A later catalog refresh and a different host read displace
+            // the full project before the original command is repeated.
+            super::mission_repos::list_origin(&mut runtime, DEVICE_ROOT, "acme/project");
+            super::node_issues::fill_device_project_limit(&mut runtime, DEVICE);
+            runtime.read_spawn_folder(
+                DEVICE,
+                "/y",
+                Some("https://github.com/acme/other.git".into()),
+            );
+            let other = runtime
+                .github_background_request(Some(DEVICE), now)
+                .unwrap();
+            assert_eq!(other.projects.len(), 1);
+            runtime.ingest_device_github(DEVICE, &other, repository_read("/y", Some("R_4")));
+            assert!(runtime.github_project_on(DEVICE, DEVICE_ROOT).is_none());
+        }
+        prepare(&mut runtime).expect("the same command now passes admission");
+        assert_eq!(
+            runtime
+                .node_worker_place(&spawner.actor, Some(DEVICE), &format!("{mission}:fix"))
+                .unwrap()
+                .as_deref(),
+            Some(DEVICE_ROOT)
+        );
+        assert!(
+            runtime
+                .github_background_request(Some(DEVICE), now)
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn a_windowless_device_spawn_keeps_its_request_when_the_catalog_catches_up() {
+    use super::missions::{DEVICE, DEVICE_ROOT};
+    let spawner = conduct(super::beside_spawn::caller_here_with_device());
+    let mut runtime = spawner.runtime.lock().unwrap();
+    runtime.device_worktrees.entry(DEVICE.into()).or_default();
+    runtime.read_spawn_folder(
+        DEVICE,
+        DEVICE_ROOT,
+        Some("https://github.com/acme/project.git".into()),
+    );
+    super::mission_repos::list_origin(&mut runtime, DEVICE_ROOT, "acme/project");
+    let request = runtime
+        .github_background_request(Some(DEVICE), std::time::Instant::now())
+        .unwrap();
+    assert_eq!(request.projects[0].root, std::path::Path::new(DEVICE_ROOT));
+}
