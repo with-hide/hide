@@ -135,7 +135,7 @@
     "web/e2e/recent-agents-restart.spec.ts": 2,
     "web/e2e/recent.spec.ts": 1,
     "web/e2e/s2.spec.ts": 22,
-    "web/e2e/s3.spec.ts": 58,
+    "web/e2e/s3.spec.ts": 57,
     "web/e2e/s4.spec.ts": 1,
     "web/e2e/s6.spec.ts": 18,
     "web/e2e/s7.spec.ts": 19,

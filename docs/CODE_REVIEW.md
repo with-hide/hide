@@ -59,6 +59,10 @@ So every review covers the perspectives below, and names the perspective of each
 
 - A test asserts what a caller observes, with the expected answer taken from outside the implementation.
 - A test that costs more to keep than it returns, or that would still pass with the fix reverted, is a finding.
+  Apply [Choosing what to keep](testing/strategy.md#choosing-what-to-keep) to each disputed assertion.
+- Dropping a distinct failure path, OS or device check without equivalent protection or a retired requirement is a finding.
+  For a replacement, check that the surviving test fails on the fault and runs where needed.
+  Treat an unexplained loss of input or data as a possible product defect even when a retry passed.
 - A mission plan's verification row that rests on a weaker check than its claim needs (a unit test for a flow a user performs, an isolated-app row missing on a node that changes what a user runs) is an ordinary finding; `docs/VERIFICATION.md`, Pick the check by the claim, names the check each claim needs.
 - A bug fix comes with a test that fails without it and covers the kind of bug, not only the reported case, so the same bug cannot come back unseen; a fix without one is a finding.
 - A change that stores a device or machine id adds a step to the release-state scenario (`scripts/release_state/scenario.py`) and regenerates the folders it applies to ([TESTING.md, Upgrading a released state folder](TESTING.md#upgrading-a-released-state-folder)); without one, the first start after an upgrade can hold the device unconnected and no test sees it, which is an ordinary finding.
@@ -132,5 +136,5 @@ When one piece of work lands as a series, such as a mission's nodes or a stack, 
 - `AGENTS.md` routes every reviewer here.
 - The file list in a pull request's folded `Risky files` block (runtime mutex, snapshot wire, ownership, engine contract, failure path, high-frequency path) is where a reviewer spends the most time; the perspectives above apply to the whole diff.
   `contracts/peer-link.json` belongs in that block whenever it changes: a machine of another build reads it, and a field or message an older reader misreads cannot be taken back once two machines are paired ([contracts/README.md](../contracts/README.md#peer-link)).
-- The folded `Tests` block of a pull request that adds or changes a test (layer, what the test catches, repeat result, waits) is where a reviewer starts perspective 6; the reviewer checks each line against the diff rather than taking it as written.
+- The folded `Tests` block of a pull request that adds, changes, moves or removes tests (layer, protection kept or retired, repeat result, waits) is where a reviewer starts perspective 6; the reviewer checks each line against the diff rather than taking it as written.
 - `docs/TESTING.md`, `docs/VERIFICATION.md` and `docs/PERFORMANCE_TESTING.md` own the detail behind perspectives 5 and 6.

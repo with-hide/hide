@@ -5,13 +5,17 @@
 
 ## Before an e2e run
 
-- Both suites run built output: `pnpm --dir web e2e` rebuilds `web/dist` and `pnpm --dir desktop e2e` rebuilds `desktop/dist`, but neither builds `target/debug/hided` or `hide`.
+- Build the current web shell with `bash scripts/verify-web.sh web build` before either suite.
+  The web e2e command prepares phone assets but uses the existing `web/dist`.
+  The desktop e2e command builds the host before launching it.
+  Neither rebuilds the daemon or CLI.
   After a merge or checkout that touches `hide-core/` or `hided/`, run `bash scripts/verify-cargo.sh cli` first; a spec that fails on behavior main already has usually means the binary predates the merge.
-- A single spec run through `pnpm --dir web exec playwright test` skips the build, so run `pnpm --dir web build` first.
-- Spec filters resolve against the package directory: `pnpm --dir web exec playwright test e2e/overview.spec.ts`, never `web/e2e/overview.spec.ts`.
+- Spec filters resolve against the package directory, as in `bash scripts/verify-web.sh web e2e e2e/overview-modal.spec.ts`.
+  To list matching tests without a build, use `bash scripts/verify-web.sh web e2e-list e2e/overview-modal.spec.ts`.
+  A list confirms selection only.
   A wrong filter prints "No tests found" and exits 1, which a pipe into `tail` hides; set `-o pipefail` and read the "N passed" line before trusting the result.
 - Desktop e2e windows open on the operator's screen, behind their windows.
-  Run `pnpm --dir desktop e2e --grep-invert @needs-focus` locally, and leave the focus tests and repeated runs (`--repeat-each`) to CI.
+  Run `bash scripts/verify-web.sh desktop e2e --grep-invert @needs-focus` locally, and leave the focus tests and repeated runs (`--repeat-each`) to CI.
 - A relaunch that attaches to a running daemon swaps its page within tens of milliseconds, which Playwright can miss; use `relaunch()` from `desktop/e2e/fixture.ts`, which reads the window through the main process.
 
 ## Manual native QA
@@ -86,7 +90,7 @@ Its keys are CGEvents posted at the HID tap, each refused unless the candidate i
 System Events' `key down control` posts no flags-changed event, so no page ever sees Control go down or come up and a release case fails for a reason the product does not have.
 Typed keys are digits, because a key code passes through the operator's input source: under Korean 2-set a letter becomes a jamo and leaves a composition open.
 Input the run did not send, such as an operator typing while the candidate is frontmost, reaches the candidate and spoils the run, so the slot must be one where nobody uses the keyboard.
-Run it only in an agreed foreground QA slot, using `pnpm --dir desktop exec playwright test browser.spec.ts --project needs-focus --no-deps --grep 'area cycle native'` after building this worktree's web and desktop output.
+Run it only in an agreed foreground QA slot, using `bash scripts/verify-web.sh desktop e2e browser.spec.ts --project needs-focus --no-deps --grep 'area cycle native'` after building this worktree's web and desktop output.
 Record the candidate PID/window, private daemon/server/profile and build head beside the captures.
 Compare any temporary weak-blur proposal against the readable treatment in the actual terminal, document and native page, with idle and driven measurements, before choosing it.
 

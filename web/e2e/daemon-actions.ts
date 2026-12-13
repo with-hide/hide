@@ -41,6 +41,18 @@ export async function chooseCoreLanguage(control: HidedControl, language: "en" |
   );
 }
 
+/** Existing diagnostics in FIFO order, in the daemon's two bounded files. */
+export function coreRecords(daemon: Pick<Daemon, "stateDir">): { kind: string; message?: string }[] {
+  return ["core.previous.jsonl", "core.jsonl"].flatMap((name) => {
+    const file = path.join(daemon.stateDir, "Logs", name);
+    if (!fs.existsSync(file)) return [];
+    // The writer may be appending the last record. Only complete lines count;
+    // malformed complete records fail instead of silently losing evidence.
+    return fs.readFileSync(file, "utf8").split("\n").slice(0, -1)
+      .map((line) => JSON.parse(line));
+  });
+}
+
 /** The core's log of `daemon`, every file of it, as text. */
 export function coreLog(daemon: Pick<Daemon, "stateDir">): string {
   const dir = path.join(daemon.stateDir, "Logs");

@@ -1,6 +1,6 @@
 import { expect, test, type CDPSession, type Page } from "@playwright/test";
 import fs from "node:fs";
-import { corePaneFocus, withControl } from "./daemon-actions";
+import { corePaneFocus, coreRecords, withControl } from "./daemon-actions";
 import { startFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { dumpOnFailure, pageSide } from "./failure-dump";
@@ -8,32 +8,37 @@ import { enterWorkspace, screenshot } from "./wire";
 
 type Diagnostic = { kind: string; message: string; occurred_at: number };
 
-/** The diagnostics list the page is sent, with a count of every entry of a
- * kind it has ever been sent and of every frame. The list is capped and drops
- * from its front as a burst appends, so the number of entries of one kind in
- * it falls and cannot say how many arrived. */
-function observeDiagnostics(page: Page): (() => Diagnostic[]) & { added: (kind: string) => number; frames: () => number } {
+/** The diagnostics list the page is sent, with a count of every frame. */
+function observeDiagnostics(page: Page): (() => Diagnostic[]) & { frames: () => number } {
   let diagnostics: Diagnostic[] = [];
   let frames = 0;
-  const added = new Map<string, number>();
-  const same = (a: Diagnostic, b: Diagnostic) => a.kind === b.kind && a.message === b.message && a.occurred_at === b.occurred_at;
   page.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => {
     frames += 1;
     const frame = JSON.parse(String(payload)) as {
       type: string; payload?: { rest?: { status?: { diagnostics?: Diagnostic[] } } };
     };
     if ((frame.type === "snapshot" || frame.type === "delta") && frame.payload?.rest?.status?.diagnostics) {
-      const next = frame.payload.rest.status.diagnostics;
-      // The list drops from its front and appends at its back, so what is
-      // new is whatever follows the longest run of the old tail that the new
-      // list starts with.
-      let kept = Math.min(diagnostics.length, next.length);
-      while (kept > 0 && !diagnostics.slice(diagnostics.length - kept).every((entry, i) => same(entry, next[i]!))) kept -= 1;
-      for (const entry of next.slice(kept)) added.set(entry.kind, (added.get(entry.kind) ?? 0) + 1);
-      diagnostics = next;
+      diagnostics = frame.payload.rest.status.diagnostics;
     }
   }));
-  return Object.assign(() => diagnostics, { added: (kind: string) => added.get(kind) ?? 0, frames: () => frames });
+  return Object.assign(() => diagnostics, { frames: () => frames });
+}
+
+/**
+ * Read acceptance and confirmation from the same ordered log. The page can
+ * still be showing an earlier confirmation. The core also requests focus
+ * itself after a stale layout, logging pane.focus.corrected just before
+ * pane.focus.requested. Counting those as clicks ends the wait early or
+ * overshoots the expected count (with-hide/hide#3375).
+ */
+function focusProgress(daemon: Daemon, target: string) {
+  const records = coreRecords(daemon);
+  const count = (kind: string) => records.filter((record) => record.kind === kind).length;
+  const last = records.filter(({ kind }) => kind === "pane.focus" || kind === "pane.focus.requested").at(-1);
+  return {
+    changes: count("pane.focus.requested") - count("pane.focus.corrected"),
+    confirmed: last?.kind === "pane.focus" && last.message?.startsWith(`Pane ${target} focus confirmed`),
+  };
 }
 
 /** Passive evidence only: retain the last 64 outgoing focus messages without
@@ -78,7 +83,6 @@ function observeFocusFrames(page: Page) {
   return {
     completedClicks: () => completedClicks,
     changes: () => changes,
-    lastPane: () => lastPane,
     save: () => test.info().attach("pane-focus-sent", {
       contentType: "application/json",
       body: Buffer.from(JSON.stringify({ record_limit: limit, evicted, records })),
@@ -86,8 +90,8 @@ function observeFocusFrames(page: Page) {
   };
 }
 
-/** The page on `daemon`'s two panes, with the clicks and the facts the burst tests read: the same on either engine. */
-async function focusHarness(page: Page, daemon: Daemon, panes: readonly string[], focusFrames: ReturnType<typeof observeFocusFrames>, mark: (stage: string) => void) {
+/** The page on `daemon`'s two panes, with the clicks and the observations needed to check the result. */
+async function focusHarness(page: Page, daemon: Daemon, panes: readonly string[], focusFrames: ReturnType<typeof observeFocusFrames>) {
   const diagnostics = observeDiagnostics(page);
   await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
   await enterWorkspace(page, "fixture");
@@ -100,22 +104,17 @@ async function focusHarness(page: Page, daemon: Daemon, panes: readonly string[]
     for (const pane of views) await expect(pane).toHaveAttribute("data-transport", "controlling");
   });
   const boxes = await Promise.all(views.map((pane) => pane.boundingBox()));
-  // These polls read captured diagnostics in memory, without browser or
-  // engine I/O. Observe acceptance promptly within the unchanged timeout.
+  // These polls read captured diagnostics in memory or the core's small log
+  // file, without browser or engine I/O. Observe acceptance promptly within
+  // the unchanged timeout.
   const focusObservation = { intervals: [25] };
   let lastClickAt = 0;
-  const click = async (index: number) => {
-    const box = boxes[index]!;
-    lastClickAt = Date.now();
-    await page.mouse.click(box.x + 100, box.y + 100);
-  };
   const clickBurst = async (mouse: CDPSession) => {
     const completedAfter = focusFrames.completedClicks() + 40;
     const inputs: Promise<unknown>[] = [];
     lastClickAt = Date.now();
     // Use the same trusted Chromium input as page.mouse, queued in order.
-    // Awaiting 40 separate browser round trips can outlast the held
-    // request's real five-second deadline on a loaded macOS runner.
+    // Queue the whole burst without waiting for a round trip per click.
     for (let i = 0; i < 20; i += 1) {
       for (const index of [1, 0]) {
         const box = boxes[index]!;
@@ -125,24 +124,19 @@ async function focusHarness(page: Page, daemon: Daemon, panes: readonly string[]
         inputs.push(mouse.send("Input.dispatchMouseEvent", { ...point, type: "mouseReleased", button: "left", buttons: 0, clickCount: 1 }));
       }
     }
-    mark("cdp.inputs.before");
     await Promise.all(inputs);
-    mark("cdp.inputs.after");
     // ACKs from the separate CDP session do not fence frame observation.
     // Each real mouseup sends a terminal_mouse release after its focus event on the
     // same WebSocket. The last click fences every earlier focus frame.
-    mark("cdp.processed.before");
     await expect.poll(() => focusFrames.completedClicks(), focusObservation).toBe(completedAfter);
-    mark("cdp.processed.after");
   };
-  const requested = () => diagnostics().filter((entry) => entry.kind === "pane.focus.requested");
   const confirmed = () => {
     const last = diagnostics().filter((entry) => entry.kind.startsWith("pane.focus")).at(-1);
     return last?.kind === "pane.focus"
       && last.message.startsWith(`Pane ${first} focus confirmed`)
       && last.occurred_at >= lastClickAt;
   };
-  return { diagnostics, views, focusObservation, click, clickBurst, requested, confirmed };
+  return { diagnostics, views, focusObservation, clickBurst, confirmed };
 }
 
 test("keys typed after rapid pane clicks reach the last pane", { tag: "@platform" }, async ({ page }) => {
@@ -154,17 +148,18 @@ test("keys typed after rapid pane clicks reach the last pane", { tag: "@platform
     daemon = await startHided(fixture, "focus-keys");
     const live = daemon;
     const [first] = fixture.panes;
-    const { diagnostics, views: panes, focusObservation, clickBurst, confirmed } = await focusHarness(page, live, fixture.panes, focusFrames, () => {});
+    const { diagnostics, views: panes, focusObservation, clickBurst, confirmed } = await focusHarness(page, live, fixture.panes, focusFrames);
     await withControl(live, (control) => control.until((rest) => corePaneFocus(rest) === first || undefined, `the focus of ${first}`, 20_000));
     mouse = await page.context().newCDPSession(page);
-    // The page has sent every click when the burst returns, not hided accepted
-    // them: confirming a request that was not the last one is not the burst's
-    // end. Every focus change the page sent is observed accepted, so the last
-    // confirmation is the last click's.
-    const requestedBefore = diagnostics.added("pane.focus.requested");
+    const before = focusProgress(live, first).changes;
     const sentBefore = focusFrames.changes();
     await clickBurst(mouse);
-    await expect.poll(() => diagnostics.added("pane.focus.requested"), focusObservation).toBe(requestedBefore + focusFrames.changes() - sentBefore);
+    // The daemon must process the burst and confirm its final target before
+    // the page and keyboard checks. An earlier confirmation cannot satisfy both.
+    await expect.poll(() => focusProgress(live, first), focusObservation).toEqual({
+      changes: before + focusFrames.changes() - sentBefore,
+      confirmed: true,
+    });
     await expect.poll(confirmed, focusObservation).toBe(true);
     // Playwright sees a frame on the wire before the page's handler runs it, so
     // every frame seen has to have reached the page before its focus is read.

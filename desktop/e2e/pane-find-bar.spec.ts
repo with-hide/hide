@@ -8,7 +8,7 @@ import { chord } from "../../web/e2e/chords";
 import { agentIn, sendKeys, withControl } from "../../web/e2e/daemon-actions";
 import { enterWorkspace } from "../../web/e2e/wire";
 import { pairCandidates } from "./device-lan-fixture";
-import { connectHome, fitWindow, isolate, launch, launchShell, screenshot, startStack, test, type Isolated, type Stack } from "./fixture";
+import { connectHome, fitWindow, isolate, launch, launchShell, screenshot, shellPage, startStack, test, type Isolated, type Stack } from "./fixture";
 import { captureElectronWindow } from "./electron-window";
 import { finishNative } from "./native-teardown";
 import { withProbe, type Probe } from "./terminal-probe";
@@ -111,8 +111,11 @@ test("on another computer's screen the find bar stands inside that computer's pa
     await pairCandidates(host.daemon, guest);
     ({ app } = await launch(guest.env));
     await fitWindow(app, { width: 1440, height: 900 });
-    const window = await app.firstWindow();
+    // The shell drawn, the paired machine listed, then connected, each on its
+    // own wait (with-hide/hide#3434), as in remote-phones.spec.ts.
+    const window = await shellPage(app);
     const tile = window.locator('[data-rail-tile="find-host"]');
+    await expect(tile).toBeVisible();
     await expect(tile).toHaveAttribute("data-rail-connected", "true");
     await tile.click();
     await expect.poll(() => app!.context().pages().some((page) => page.url() === "hide-remote://find-host/")).toBe(true);

@@ -8,7 +8,8 @@
 A test is flaky when it both fails and passes on the same SHA.
 A failure on a different SHA is not evidence of flakiness by itself, and the same title can carry two different failures.
 
-A flaky test never blocks a pull request's required gate or a merge, and it does not stay: it is isolated as an issue rather than moved out of its lane, and its cause is removed by that issue's deadline.
+An open flaky issue leaves the test in its required lane.
+A failure that persists through the lane's retry still fails that check.
 CI retries a failed test once, for classification and for the report, and for nothing else.
 The repeat lane, which retries nothing, leaves out a known flaky test that a pull request did not change itself, a Rust test it reached only through another file and a web test of a changed spec whose own lines it did not change, and repeats one it did change ([The repeat lane](#the-repeat-lane)).
 
@@ -63,9 +64,12 @@ A job that only reads them, such as the repeat lane's count of the open `quarant
 - A fix is shown by repetition in a CI job, not on a machine under load: `gh workflow run repeat.yml` repeats a named web spec, unit test file or Rust test module on Linux, macOS or Windows ([The repeat lane](#the-repeat-lane)), and `gh workflow run remote-mailbox.yml --ref <branch> -f repeat=10` runs the remote mailbox lane's tests ten times in one Linux job (nextest's `--stress-count`, with `--retries 0`), and a green job is the evidence.
   A repeated job reads its own report with `scripts/check-stress-report.py`, because `--stress-count` exits 0 when its last iteration passes however many earlier ones failed.
   That the read is right is shown on the runner rather than assumed: `-f repeat=10 -f canary-fail-iteration=3` fails the lane's gate canary in one iteration and passes the rest, and a red job proves the gate ([The repeat lane](#the-repeat-lane)).
-- At the deadline a flaky test is fixed or deleted.
-  Whoever knows the cause opens the fix or the deletion; if nobody does, the issue goes to the operator.
-  The deadline is not a timer that moves the test somewhere quieter, and a later flake on an issue past its deadline says so in its comment.
+- When a test flakes, apply [Choosing what to keep](strategy.md#choosing-what-to-keep) to the failing assertion.
+  By the seven-day deadline, record the decision to fix, combine, move or remove the check and the evidence for it.
+  Keep the first failure in the issue or linked pull request.
+  New issues and overdue reminders link to the same decision guide.
+  If the cause or coverage remains unclear, keep the check, record the open question and bring it to the operator.
+  Neither the deadline nor the number of failures authorizes a skip or a move to nightly.
 - A green lane is not proof that a flaky test passed on that commit: its first attempt failed.
   Read the `Report flaky and failed tests` step and the `quarantine` issues before claiming a flow verified.
 - The report step cannot fail a lane: the run already passed.
@@ -86,8 +90,8 @@ What the retry does not do:
 
 A flaky test is isolated by its issue, never by leaving a required lane:
 
-- There is no quarantine tag and no quarantine step: every web and desktop e2e test runs in the lanes its plan picks, and a flaky one is retried, filed and fixed or deleted like any other.
-- Rust has no quarantine either: a flaky Rust test is retried, filed and fixed or deleted, and the policy is zero `ignore`.
+- Web and desktop e2e tests stay in the lanes their plan selects, with no quarantine tag or step.
+- Rust tests never use `ignore` for quarantine.
   An `ignore` that names an external binary, such as `remote_delivery`, is an opt-in run with its own step and says what it needs; it is not a quarantine.
 
 ### The repeat lane

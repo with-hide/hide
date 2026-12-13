@@ -556,11 +556,12 @@ test("editing a document marks it dirty, saves it, and a disk change asks how to
     expect(sent.get("file_conflict.reload")).toBe(1);
 
     // A tab with nothing of the operator's follows the file when something
-    // else writes it, as an agent does (file_changed).
-    const follows = sent.get("file_conflict.follow") ?? 0;
+    // else writes it, as an agent does (file_changed). The text on screen is
+    // the proof: a follow asked for an earlier change may be the one that
+    // reads this write, so the count of follow requests at that moment says
+    // nothing about it (with-hide/hide#3313).
     fs.writeFileSync(file, "export const answer = 7;\n");
     await expect(content).toContainText("export const answer = 7;");
-    expect(sent.get("file_conflict.follow")).toBeGreaterThan(follows);
     await expect(page.locator('[data-editor-dirty="true"]')).toHaveCount(0);
     await expect(page.locator("[data-editor-conflict]")).toHaveCount(0);
   } finally {
@@ -572,26 +573,28 @@ test("a refused save keeps the tab dirty and takes the saving mark off", async (
   const fixture = await openCheckout(page);
   const { file, sent } = fixture;
   try {
+    // The file stops being writable while its tab is open and holds nothing
+    // of its own yet. It is made so before the edit and before any save: a
+    // write Hide made to the shown file is announced (`file_changed`) and
+    // followed, and a follow that read the file after this change made the
+    // clean document read-only before the edit reached it, so no save was
+    // ever sent (with-hide/hide#3289). A permission change alone moves no
+    // file stamp, so nothing is followed here.
+    fs.chmodSync(file, 0o444);
     const content = page.locator('[data-editor-codemirror] .cm-content');
     await content.click();
     await page.keyboard.press("ControlOrMeta+KeyA");
-    await page.keyboard.type("export const answer = 42;\n");
-    await expect.poll(() => sent.get("file_save"), { timeout: 5_000 }).toBeGreaterThanOrEqual(1);
-    await expect.poll(() => onDisk(file)).toBe("export const answer = 42;\n");
-
-    // A file the process can no longer write: the next autosave is refused, so
-    // the tab stops saying it is saving and stays dirty, with the detail in
-    // the diagnostic log (B5, D-10).
-    fs.chmodSync(file, 0o444);
-    const savesBefore = sent.get("file_save") ?? 0;
-    await content.click();
-    await page.keyboard.press("ControlOrMeta+KeyA");
     await page.keyboard.type("export const answer = 43;\n");
-    await expect.poll(() => sent.get("file_save"), { timeout: 5_000 }).toBeGreaterThan(savesBefore);
-    const tab = page.locator('[data-tab-kind="file"]');
-    await expect(tab).toHaveAttribute("data-saving", "false", { timeout: 10_000 });
+
+    // The autosave is refused where the save is shown, so the tab stops
+    // saying it is saving and stays dirty, the edit stays in the editor and
+    // the file keeps what it held (B5, D-10, S5.5 B15).
+    await expect.poll(() => sent.get("file_save"), { timeout: 5_000 }).toBeGreaterThanOrEqual(1);
+    await expect(page.locator('[data-editor-save-state="refused"]')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('[data-tab-kind="file"]')).toHaveAttribute("data-saving", "false");
     await expect(page.locator('[data-editor-dirty="true"]')).toBeVisible();
-    await expect.poll(() => onDisk(file)).toBe("export const answer = 42;\n");
+    await expect(content).toContainText("export const answer = 43;");
+    expect(onDisk(file)).toBe(SOURCE);
   } finally {
     fs.chmodSync(file, 0o644);
     close(fixture);
