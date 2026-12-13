@@ -147,7 +147,11 @@ Nothing is handed to the nightly.
   Fewer than three repeats shows too little, so a pull request that changes more than 66 of them runs over 200.
   The job summary says how many tests were counted and the repeat chosen.
 - **Web specs** run through `web-e2e.yml` with `specs`, `repeat`, `shards` and `repeat-parts` (the same builds, fixtures and runner setup as the suite; one shard builds in place, and more wait for the daemon and shell build jobs) as `playwright test --retries=0 --repeat-each=<share> <spec>$...`, with the shard's `--test-list` and the same `e2e-shard.py check` as a suite shard when the tests are dealt into groups.
-  Each shard keeps the runs its own report completed, and the lane's `repeat total` job adds them up for the verdict; it files no flaky issue, because a retry is what classifies a test as flaky and this run has none.
+  Each shard keeps passes and declared skips by file, describe path and title.
+  `repeat total` requires every shard, its assigned repeat count per test and the full repeat count for each name across shards.
+  A pull request must also match the count job's filtered list by SHA-256. A manual run checks each shard against its own filtered listing on the chosen system.
+  A consistently declared skip contributes no pass. Mixed skips and passes, retries and a shard with no passes fail the repeat.
+  The lane files no flaky issue because this run has no retries.
   **Unit test files** run as `<package> test --retry=0 <file>` once per iteration, `<repeat>` times, through the package's own `test` script, which builds what the tests import; Vitest has no `--repeat-each`, and each iteration writes its own report, which `scripts/check-stress-report.py` reads for the verdict.
   **Rust modules** run under nextest with `--profile ci --retries 0 --stress-count <repeat>`: a pull request's from the count job's archive of their target (`--archive-file`, the filterset picking the modules), and a hand run's built on the `rust` lane's caches, selected by target: `--test it` for a `tests/it` module, `--lib` or `--bins` for a `src` module.
   A PR's all-ignored module runs its target's ordinary tests, as above; the remote mailbox lane has its own `repeat` input for its opt-in tests.

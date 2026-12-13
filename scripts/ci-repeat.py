@@ -86,6 +86,7 @@ units leg listing on the system it asked for.
 `repeat.yml` and `web-e2e.yml` call.
 """
 import argparse
+import hashlib
 import importlib.util
 import json
 import math
@@ -315,14 +316,68 @@ def shard_share(shard, shards, parts, times):
     return (shard - 1) % groups + 1, groups, times // parts + (part < times % parts)
 
 
-def total_completed(paths, shards):
-    """The completed runs of a sharded web repeat: one count per shard, each read from that shard's own report."""
-    if len(paths) != shards:
-        raise ValueError(f"{len(paths)} shard counts for a repeat on {shards} shards")
-    counts = [count_value(Path(path).read_text(encoding="utf-8").strip()) for path in paths]
-    if 0 in counts:
-        raise ValueError("a repeat shard completed zero tests")
-    return sum(counts)
+def web_digest(names):
+    """An order-independent fingerprint of the count job's filtered test list."""
+    return hashlib.sha256(json.dumps(sorted(names), ensure_ascii=False).encode()).hexdigest()
+
+
+def web_runs(report):
+    """Each spec copy is one repeat. No retries, failures or undeclared skips."""
+    runs = {}
+
+    def visit(suite, trail):
+        for spec in suite.get("specs", []):
+            name = " › ".join([spec["file"], *trail, spec["title"]])
+            for test in spec["tests"]:
+                results = test["results"]
+                if len(results) != 1 or results[0].get("retry", 0) != 0:
+                    raise ValueError(f"{name}: expected one attempt without retries")
+                status = results[0]["status"]
+                if status not in ("passed", "skipped") or status != test["expectedStatus"]:
+                    raise ValueError(f"{name}: unexpected repeat result {status}")
+                counts = runs.setdefault(name, {"passed": 0, "skipped": 0})
+                counts[status] += 1
+        for child in suite.get("suites", []):
+            visit(child, [*trail, child["title"]])
+
+    for suite in report["suites"]:
+        visit(suite, [])
+    return runs
+
+
+def total_completed(paths, shards, repeat, parts, expected):
+    """Prove each named test's share and total across the complete set of shards."""
+    if not 1 <= shards <= REPORT_FILES or len(paths) != shards or {
+        Path(path).name for path in paths
+    } != {f"{index}.json" for index in range(1, shards + 1)}:
+        raise ValueError(f"expected one report for each of {shards} shards")
+    if sum(Path(path).stat().st_size for path in paths) > REPORT_BYTES:
+        raise ValueError("repeat manifests exceed 16 MiB")
+    totals = {}
+    owners = {}
+    for path in map(Path, paths):
+        group, _, share = shard_share(int(path.stem), shards, parts, repeat)
+        passed = 0
+        for name, counts in json.loads(path.read_text(encoding="utf-8")).items():
+            if owners.setdefault(name, group) != group:
+                raise ValueError(f"{name}: reported by more than one test group")
+            done, skipped = counts["passed"], counts["skipped"]
+            if (type(done) is not int or type(skipped) is not int
+                    or (done, skipped) not in ((share, 0), (0, share))):
+                raise ValueError(f"{name}: expected {share} passes or declared skips on shard {path.stem}")
+            passed += done
+            total = totals.setdefault(name, [0, 0])
+            total[0] += done
+            total[1] += skipped
+        if not passed:
+            raise ValueError(f"repeat shard {path.stem} completed zero tests")
+    for name, counts in totals.items():
+        if counts not in ([repeat, 0], [0, repeat]):
+            raise ValueError(f"{name}: expected {repeat} consistent results, got {counts}")
+    # A hand run checks the runner's own filtered listing in completed_runs.
+    if expected != "manual" and expected != web_digest(totals):
+        raise ValueError("the reported web tests differ from the filtered plan")
+    return sum(done for done, _ in totals.values())
 
 
 def verdict(needs):
@@ -366,7 +421,7 @@ def verdict(needs):
         raise ValueError("the repeat and run decisions disagree")
 
 
-def completed_runs(playwright, junit):
+def completed_runs(playwright, junit, manifest=None, planned=None):
     """Read actual passes, excluding skips, from the runners' own reports.
 
     Nextest emits a suite per stress iteration, so each testcase is one run:
@@ -380,14 +435,14 @@ def completed_runs(playwright, junit):
         if report.get("errors"):
             raise ValueError("the Playwright report contains run errors")
 
-        def passed(suite):
-            return sum(
-                result["status"] == "passed"
-                for spec in suite.get("specs", [])
-                for test in spec["tests"] for result in test["results"]
-            ) + sum(passed(child) for child in suite.get("suites", []))
-
-        completed = passed(report)
+        runs = web_runs(report)
+        if planned:
+            listing = planned.read_text(encoding="utf-8")
+            if set(runs) != set(e2e_shard.listed_tests(listing)) or len(runs) != listed_tests(listing):
+                raise ValueError("the reported web tests differ from the manual listing")
+        completed = sum(counts["passed"] for counts in runs.values())
+        if manifest and completed:
+            manifest.write_text(json.dumps(runs), encoding="utf-8")
     else:
         completed = 0
         for path in paths:
@@ -1350,10 +1405,15 @@ def main():
     share_parser.add_argument("--repeat", required=True)
     total_parser = sub.add_parser("total", help="sum the completed runs each shard of a web repeat kept")
     total_parser.add_argument("--shards", required=True, type=int)
-    total_parser.add_argument("counts", nargs="*", help="one file per shard holding its completed runs")
+    total_parser.add_argument("--repeat", required=True, type=int)
+    total_parser.add_argument("--parts", required=True, type=int)
+    total_parser.add_argument("--expected", required=True, help="the filtered listing digest, or manual for a hand run")
+    total_parser.add_argument("counts", nargs="+", help="one JSON manifest per shard")
     report_parser = sub.add_parser("report", help="report completed runs from Playwright JSON or a JUnit report")
     reports = report_parser.add_mutually_exclusive_group(required=True)
     reports.add_argument("--playwright")
+    report_parser.add_argument("--planned", type=Path, help="manual shard listing with the run filters")
+    report_parser.add_argument("--manifest", type=Path, help="write the web shard counts by test")
     reports.add_argument("--junit", nargs="+")
     report_parser.add_argument("--leg", choices=sorted(RUNNERS), help="a units leg's system, which names its output")
     args = parser.parse_args()
@@ -1362,10 +1422,13 @@ def main():
         if args.command == "choose":
             plan = None
             if args.web_list:
-                plan = web_plan(Path(args.web_list).read_text(encoding="utf-8"), e2e_shard.read_table(args.table))
+                listing = Path(args.web_list).read_text(encoding="utf-8")
+                plan = web_plan(listing, e2e_shard.read_table(args.table))
             decision = choose(args.event, args.web, json.loads(args.rust), args.repeat, plan, args.rust_count,
                               json.loads(args.units), args.units_count, json.loads(args.units_elsewhere), args.runner,
                               rust_left_out=args.rust_left_out or "0", web_left_out=args.web_left_out or "0")
+            if plan:
+                decision["web-expected"] = web_digest(e2e_shard.listed_tests(listing))
             write_outputs(decision)
             if os.environ.get("GITHUB_STEP_SUMMARY"):
                 with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
@@ -1383,7 +1446,7 @@ def main():
             group, groups, times = shard_share(int(found[1]), int(found[2]), args.parts, count_value(args.repeat))
             print(f"{group}/{groups} {times}")
         elif args.command == "total":
-            write_outputs({"completed": total_completed(args.counts, args.shards)})
+            write_outputs({"completed": total_completed(args.counts, args.shards, args.repeat, args.parts, args.expected)})
         elif args.command == "rust-archive":
             rust_archive(json.loads(args.plan), args.dir, nextest_packer)
             write_outputs({"rust-archived": "true"})
@@ -1391,7 +1454,7 @@ def main():
             verdict(json.loads(os.environ["NEEDS"]))
             print("Every chosen repeat leg completed its tests.")
         elif args.command == "report":
-            write_outputs({f"completed-{args.leg}" if args.leg else "completed": completed_runs(args.playwright, args.junit)})
+            write_outputs({f"completed-{args.leg}" if args.leg else "completed": completed_runs(args.playwright, args.junit, args.manifest, args.planned)})
         elif args.command == "resolve":
             work = resolve(args.event, args.web, args.rust, args.repeat, args.runner, args.units)
             write_outputs({
@@ -1477,7 +1540,7 @@ def main():
                 print(spec_pattern(path))
         else:
             raise ValueError(f"unknown command {args.command}")
-    except (ValueError, KeyError, TypeError, OSError, ET.ParseError, subprocess.CalledProcessError) as error:
+    except (ValueError, KeyError, TypeError, OSError, e2e_shard.Refused, ET.ParseError, subprocess.CalledProcessError) as error:
         print(f"ci-repeat: {error}" + (f"\n{error.stderr}" if isinstance(error, subprocess.CalledProcessError) and error.stderr else ""), file=sys.stderr)
         sys.exit(1)
 

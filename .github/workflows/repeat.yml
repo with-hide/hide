@@ -110,6 +110,7 @@ jobs:
       repeat: ${{ steps.repeat.outputs.repeat }}
       web-repeat: ${{ steps.repeat.outputs.web-repeat }}
       web-shards: ${{ steps.repeat.outputs.web-shards }}
+      web-expected: ${{ steps.repeat.outputs.web-expected }}
       web-parts: ${{ steps.repeat.outputs.web-parts }}
       run-web: ${{ steps.repeat.outputs.run-web }}
       run-units: ${{ steps.repeat.outputs.run-units }}
@@ -309,6 +310,7 @@ jobs:
       # recorded test time, the repeat cut into `repeat-parts` of them; a
       # hand run is one shard.
       shards: ${{ fromJSON(needs.count.outputs.web-shards) }}
+      repeat-expected: ${{ needs.count.outputs.web-expected }}
       repeat-parts: ${{ fromJSON(needs.count.outputs.web-parts) }}
       grep: ${{ inputs.grep || '' }}
       specs: ${{ needs.count.outputs.web }}
