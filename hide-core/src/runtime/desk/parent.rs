@@ -265,8 +265,8 @@ impl Runtime {
     /// The registration of thread `thread`'s work whose pane is the one
     /// `key` names, as a pane command reads it on `device`: the one rule
     /// that lets the thread's agent type into a session's prompt (D-34),
-    /// its whole work and nothing else, never a mission's Conductor or its
-    /// workers, never a shell.
+    /// its own delegated work, never a shell. Binding a session to a node
+    /// changes no parent.
     pub(in crate::runtime) fn desk_thread_work_in(
         &self,
         thread: u64,
@@ -468,18 +468,18 @@ impl Runtime {
             .iter()
             .flat_map(|n| owed.get(n).into_iter().flatten())
             .filter_map(|input| {
-                let MissionInput::Answer { mission, .. } = input else {
+                let MissionInput::Answer { mission, key } = input else {
                     return None;
                 };
                 let m = self.missions.book.get(mission)?;
-                let a = m.answer.as_ref()?;
+                let (question, a, node) = m.turn_answer(*key)?;
                 Some(super::super::mission_events::answer_to_draw(
                     mission,
-                    m.decision.as_deref()?,
+                    question,
                     a.text.clone(),
                     a.option,
                     a.key,
-                    m.question.as_ref().and_then(|q| q.node.clone()),
+                    node.map(str::to_owned),
                     a.at_unix_ms,
                 ))
             })
@@ -1370,28 +1370,6 @@ impl Runtime {
         self.desk_mission_handed(number, &read.missions);
     }
 
-    /// Whether a turn of thread `number` was handed the operator's answer
-    /// `key` to mission `mission`: the Conductor read it, so a question it
-    /// changes in that turn was answered, never left undelivered.
-    pub(in crate::runtime) fn desk_answer_handed(
-        &self,
-        number: u64,
-        mission: &str,
-        key: u64,
-    ) -> bool {
-        self.desk
-            .seats
-            .of(number)
-            .and_then(|seat| self.desk.seats.get(seat))
-            .and_then(|seat| seat.turn.as_ref())
-            .is_some_and(|turn| {
-                turn.read.missions.contains(&MissionInput::Answer {
-                    mission: mission.to_owned(),
-                    key,
-                })
-            })
-    }
-
     /// Only AI-read questions still standing and handed to this turn can be relayed by its reply.
     pub(super) fn desk_reply_questions(
         &self,
@@ -2220,6 +2198,7 @@ pub(super) mod tests {
     fn conducting(bot: &mut Bot) {
         let mut mission = crate::missions::tests::planned_mission();
         mission.id = "mission-1".into();
+        mission.device_id = NODE.to_owned();
         mission.status = crate::missions::MissionStatus::Running;
         mission.conductor.actor = bot.thread.clone();
         mission.conductor.agent_id = Some(bot.ledger.agents[0].id.clone());
@@ -2366,6 +2345,7 @@ pub(super) mod tests {
             "the previous operator turn stays unread"
         );
         bot.runtime.desk_read_through_newest([1]);
+        bot.runtime.compose_desk_threads();
         assert!(!bot.runtime.test_thread_unread(1));
     }
 
@@ -2387,9 +2367,9 @@ pub(super) mod tests {
             .desk_seat_close(0, super::super::seats::Close::MemoryTotal);
         assert!(bot.runtime.conductor_present(&bot.thread));
         assert!(bot.runtime.desk_conductor_rests(1));
-        assert!(say(&mut bot.runtime, json!({"text":"other busy seat"})));
+        assert!(send(&mut bot.runtime, None, json!({"text":"other busy seat"})));
         assert_eq!(bot.sends().len(), 1);
-        bot.runtime.desk.seats.get_mut(0).unwrap().rss_bytes = Some(16 * 1024 * 1024 * 1024);
+        bot.runtime.desk.seats.get_mut(0).unwrap().rss_bytes = Some(u64::MAX / 2);
         bot.runtime.desk_note_mission_inputs();
         let (tag, text) = bot.sends().pop().expect("over cap and memory");
         assert!(text.contains("Turn left"));
@@ -2401,7 +2381,7 @@ pub(super) mod tests {
             Some(seat),
             "a quiet Conductor keeps its seat"
         );
-        assert!(say(&mut bot.runtime, json!({"text":"ordinary post"})));
+        assert!(send(&mut bot.runtime, None, json!({"text":"ordinary post"})));
         assert!(bot.sends().is_empty(), "ordinary work still waits");
     }
 
@@ -2455,6 +2435,7 @@ pub(super) mod tests {
             bot.runtime.missions.book = crate::missions::decode(&saved).unwrap().book;
             bot.runtime.desk_note_mission_inputs();
             bot.read_in();
+            bot.runtime.desk_dispatch();
             let (_, text) = bot.sends().pop().expect("replayed");
             assert!(
                 text.contains("40726") && text.contains("Turn left"),
@@ -2468,10 +2449,55 @@ pub(super) mod tests {
                 1
             );
         }
-        let tag = bot.runtime.test_seat_turn().unwrap();
+        let tag = bot.runtime.desk_turn_tag(0).unwrap();
         ended(&mut bot.runtime, 0, tag);
         assert!(bot.runtime.desk_mission_inputs().is_empty());
         assert!(bot.runtime.missions.book.missions[0].answer.is_none());
+    }
+
+    #[test]
+    fn thread_conductor_keeps_an_answer_across_a_new_question_and_a_cancelled_turn() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        conducting(&mut bot);
+        answer(&mut bot);
+        bot.runtime.desk_note_mission_inputs();
+        let (tag, text) = bot.sends().pop().unwrap();
+        assert!(text.contains("Turn left"));
+        bot.runtime
+            .decide_mission(
+                "mission-1",
+                Some("And then?".into()),
+                (None, vec![], None, None, vec![]),
+                None,
+                30,
+            )
+            .unwrap();
+        let saved =
+            crate::missions::encode_mission(&bot.runtime.missions.book.missions[0]).unwrap();
+        bot.runtime.missions.book = crate::missions::decode(&saved).unwrap().book;
+        bot.runtime.test_seat_report(SeatReport::TurnEnded {
+            tag,
+            outcome: TurnOutcome::Cancelled,
+        });
+        bot.runtime.desk_note_mission_inputs();
+        assert!(send(&mut bot.runtime, Some(1), json!({"text":"continue"})));
+        let (tag, text) = bot.sends().pop().unwrap();
+        assert!(
+            text.contains("Which direction?") && text.contains("Turn left"),
+            "{text}"
+        );
+        ended(&mut bot.runtime, 0, tag);
+        let mission = &bot.runtime.missions.book.missions[0];
+        assert_eq!(mission.decision.as_deref(), Some("And then?"));
+        assert!(mission.turn_answers.is_empty());
+        assert_eq!(
+            bot.items()
+                .iter()
+                .filter(|item| matches!(item, DeskItem::MissionAnswer { .. }))
+                .count(),
+            1
+        );
     }
 
     fn reply(bot: &mut Bot, text: &str) -> u64 {
@@ -3433,8 +3459,7 @@ pub(super) mod tests {
     /// prompts of its whole work, a session it started and one that session
     /// delegated, and is refused with its reason everywhere else: the
     /// operator's session, a Conductor it only handed a mission to and that
-    /// Conductor's worker, and a session of its own once it conducts a
-    /// mission (B43).
+    /// Conductor's worker. Its own work keeps the same parent.
     #[test]
     fn the_thread_types_only_into_its_own_works_prompts() {
         let root = tempfile::tempdir().unwrap();
@@ -3497,11 +3522,12 @@ pub(super) mod tests {
         let mut mission = crate::missions::tests::mission();
         mission.conductor.agent_id = Some(child_id);
         bot.runtime.missions.book.missions.push(mission);
-        assert!(
-            bot.send_refused(CHILD_PANE),
-            "a session that conducts is the operator's"
+        assert_eq!(
+            bot.send_refusal(CHILD_PANE),
+            None,
+            "the parent is unchanged"
         );
-        assert!(bot.send_refused("w1:p3"));
+        assert_eq!(bot.send_refusal("w1:p3"), None);
     }
 
     /// Conductor's addition 1: a session its thread's session delegated

@@ -2235,7 +2235,7 @@ impl Runtime {
                 &payload.mission,
                 &key,
                 super::mission_gates::GateAnswer::Past,
-                crate::mission_criteria::GateVia::Card,
+                (crate::mission_criteria::GateVia::Card, None),
                 decision,
                 now,
             ) {

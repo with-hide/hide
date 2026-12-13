@@ -7,9 +7,8 @@
 //! ([`Runtime::desk_thread_own_sessions`]): the row's `ending` lists them
 //! and the delete ends them, so the question names exactly what goes.
 //!
-//! A mission the thread handed off is never ended with it: its Conductor and
-//! workers run on, and the question says so. What a listed session
-//! delegated follows `hide agent end`'s rule and runs on as well.
+//! Deleting a Conductor leaves the mission without one. A session outside
+//! its direct children, including an older independent Conductor, runs on.
 
 use serde_json::json;
 
@@ -82,10 +81,8 @@ impl SessionsEnd {
 impl Runtime {
     /// The sessions thread `thread` started itself that run now and that it
     /// still keeps, each with the sidebar row that shows it, in the order the
-    /// ledger keeps them: what `세션도 끝내기` ends. One that conducts a
-    /// mission is the operator's from then (`bot_work_kept`), as is a
-    /// session it handed off; neither is among them, nor what its sessions
-    /// delegated, nor a start that has not registered yet, which has no row.
+    /// ledger keeps them: what `세션도 끝내기` ends. This excludes starts
+    /// without a parent, grandchildren and starts with no registered row.
     fn desk_thread_own_sessions(&self, thread: u64) -> Vec<(&BotWork, &SidebarAgentSnapshot)> {
         self.bot_work_kept()
             .into_iter()
@@ -322,6 +319,9 @@ mod tests {
         )
         .unwrap();
         fixture.install();
+        fixture.runtime.desk_thread_spawned(1, "intent-plan");
+        assert!(!fixture.runtime.desk_spawns().iter().any(|spawn| spawn.intent == "intent-plan"),
+            "a former handoff no longer counts or gets a watch");
         let id = fixture
             .ledger
             .agents
@@ -345,7 +345,7 @@ mod tests {
             .into_iter()
             .find(|row| row["number"] == 1)
             .expect("thread 1's row");
-        assert_eq!(row["running"], 3, "its two sessions and the handed one run");
+        assert_eq!(row["running"], 2, "only the two delegated sessions count");
         (row, title)
     }
 
@@ -380,7 +380,7 @@ mod tests {
     /// sessions with the marks their rows wear and whether each works, never
     /// the Conductor of the mission it handed off, which it names as staying.
     #[test]
-    fn a_thread_s_row_lists_its_own_sessions_and_the_mission_it_leaves() {
+    fn a_threads_row_lists_its_children_and_leaves_out_a_parentless_conductor() {
         let root = tempfile::tempdir().unwrap();
         let mut fixture = Bot::new(root.path());
         let (row, _) = thread_with_a_mission(&mut fixture, "w1:p4");

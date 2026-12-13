@@ -891,3 +891,13 @@ it("stands each Hide Bot thread at work in 작업 중 as its own row and opens i
   expect([useUiStore.getState().screen?.kind, useUiStore.getState().deskRoom.thread]).toEqual(["desk", 42]);
   expect(sent.filter((event) => event.kind === "focus_pane")).toEqual([]);
 });
+
+it("opens the pane itself even when a former handoff row still names a thread", async () => {
+  const former = { ...row("conductor"), opens: { bot: "planner", thread: 7 } };
+  const { container, sent } = await render(snapshot([former], [card("conductor", "working", "hide-main")]), [former]);
+  const task = container.querySelector('[data-task-row="conductor"]')!;
+  sent.length = 0;
+  await act(async () => task.querySelector<HTMLButtonElement>('[data-task-focus="row"]')!.click());
+  expect(sent.map((event) => event.kind)).toEqual(["focus_pane"]);
+  expect(sent[0]?.payload.pane_id).toBe("conductor");
+});

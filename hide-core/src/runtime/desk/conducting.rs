@@ -19,21 +19,6 @@ impl Runtime {
             .filter(|_| actor.device_id == self.node.as_str())
     }
 
-    /// Whether the operator's answer `mission` waits on was handed to a
-    /// running turn of the thread that conducts it: that Conductor read it,
-    /// so a question it changes or a close it makes in that turn ends an
-    /// answered question, never an undelivered one (D-07).
-    pub(in crate::runtime) fn mission_answer_handed(
-        &self,
-        mission: &crate::missions::Mission,
-    ) -> bool {
-        let Some(answer) = mission.answer.as_ref() else {
-            return false;
-        };
-        self.conductor_thread(&mission.conductor.actor)
-            .is_some_and(|number| self.desk_answer_handed(number, &mission.id, answer.key))
-    }
-
     /// Where a press on a thread Conductor goes: the thread, in its bot's
     /// room, whose face and name the Conductor wears (D-15, D-23).
     pub(in crate::runtime) fn conductor_thread_ref(
@@ -133,15 +118,20 @@ impl Runtime {
                 );
         }
         for mission in &self.missions.book.missions {
-            if let Some(answer) = &mission.answer
-                && mission.status.open()
-                && let Some(number) = self.conductor_thread(&mission.conductor.actor)
+            if let Some(number) = self.conductor_thread(&mission.conductor.actor)
                 && self.desk_conducts(number)
             {
-                owed.entry(number).or_default().push(MissionInput::Answer {
-                    mission: mission.id.clone(),
-                    key: answer.key,
-                });
+                let keys = mission
+                    .turn_answers
+                    .iter()
+                    .map(|a| a.answer.key)
+                    .chain(mission.answer.iter().map(|a| a.key));
+                for key in keys {
+                    owed.entry(number).or_default().push(MissionInput::Answer {
+                        mission: mission.id.clone(),
+                        key,
+                    });
+                }
             }
         }
         owed
@@ -155,12 +145,12 @@ impl Runtime {
         for input in inputs {
             match input {
                 MissionInput::Cell { cell, .. } => cells.push(cell.clone()),
-                MissionInput::Answer { mission, .. } => {
+                MissionInput::Answer { mission, key } => {
                     if let Some(mission) = self.missions.book.get(mission)
-                        && let Some(answer) = &mission.answer
+                        && let Some((question, answer, _)) = mission.turn_answer(*key)
                     {
                         answers.push_str(&super::super::mission_events::answer_line(
-                            mission.decision.as_deref().unwrap_or_default(),
+                            question,
                             &answer.text,
                             self.interface_language(),
                         ));

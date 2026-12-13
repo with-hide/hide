@@ -615,7 +615,7 @@ const BUTTON_WORD: Record<ApprovalWord, MessageKey> = {
  * the card on the ask surface (`border-warning/50 bg-warning/10`) without an
  * agent mark, since it is Desk's own, its kind (`셸 명령`) first in the ask
  * colour and then `Desk가 이 일을 하려고 해요`. It comes
- * under `에이전트대로` for each request the agent makes, and under `다 허용`
+ * under `매번 물어보기` for each request the agent makes, and under `전부 허용`
  * only for one with no allow-once answer. The command on one grey block,
  * folded to two lines when longer, the folder, Desk's reason when it gave
  * one, and the agent's own answers (`approvalButtons`), `거절…` as words, `항상 허용`

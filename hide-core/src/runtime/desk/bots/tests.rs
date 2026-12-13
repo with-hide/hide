@@ -1215,13 +1215,12 @@ fn a_deleted_bot_s_sessions_become_the_operator_s_and_its_threads_go_with_every_
     runtime.compose_desk_sections();
     assert_eq!(bots(runtime)[1]["running"], 1);
     assert_eq!(bots(runtime)[1]["threads"], 1);
-    // The session takes a mission: the operator's from then (D-39), and
-    // still one of the sessions the delete says keep running (B28).
+    // Conducting a mission changes neither the parent nor its work count.
     let mut mission = crate::missions::tests::mission();
     mission.conductor.agent_id = Some(child);
     runtime.missions.book.missions.push(mission);
     runtime.compose_desk_sections();
-    assert!(runtime.bot_work_kept().is_empty());
+    assert_eq!(runtime.bot_work_kept().len(), 1);
     assert_eq!(bots(runtime)[1]["running"], 1);
     runtime.missions.book.missions.clear();
     // Hide's thread names the bot's: its chip reads as gone once the bot is (B15).

@@ -3877,7 +3877,7 @@ impl Runtime {
                         .line(thread)
                         .and_then(|line| line.agent)
                         .is_some_and(|agent| {
-                            self.agent_permission(self.node.as_str(), agent.as_str())
+                            self.agent_permission(self.node.as_str(), agent.catalog().id)
                                 == crate::agent_permission::AgentPermission::Full
                         });
                 if answered && let Some(allow_once) = allow_once {
@@ -5382,7 +5382,7 @@ mod tests {
 
     pub(in crate::runtime::desk) fn ask_permission(runtime: &mut Runtime) {
         runtime.snapshot.ui_state.agent_permissions.insert(
-            AdapterId::CLAUDE.as_str().into(),
+            AdapterId::CLAUDE.catalog().id.into(),
             crate::agent_permission::AgentPermission::Ask,
         );
     }
@@ -5424,7 +5424,7 @@ mod tests {
         (runtime, received, tag)
     }
 
-    /// D-92: `다 허용` by default, every request allowed once with no card
+    /// D-92: `전부 허용` by default, every request allowed once with no card
     /// and no exception, closing a working session and a force push
     /// included; a request that offers no allow-once option is the
     /// operator's to answer.
@@ -5464,7 +5464,7 @@ mod tests {
         ));
     }
 
-    /// D-92: `에이전트대로` makes each request a card of the agent's own
+    /// D-92: `매번 물어보기` makes each request a card of the agent's own
     /// options as it names them, but a line of `hide` commands, which Hide
     /// allows once itself; the choice holds from the next request.
     /// Hide AI's read of a reply, as the analyzer hands it back.
@@ -5894,7 +5894,7 @@ mod tests {
             }
         );
 
-        // Back to `다 허용`: the card waits for its answer, and the next
+        // Back to `전부 허용`: the card waits for its answer, and the next
         // request runs.
         runtime.snapshot.ui_state.agent_permissions.clear();
         assert_eq!(request(&mut runtime, "touch other.md"), None);

@@ -66,8 +66,7 @@ impl Runtime {
     /// registration `id` holds, asked by the agent itself, its parent, or
     /// Desk. It admits the archive the screen's event admits, so a working
     /// session is refused `archive_confirmation_required` unless Desk asks:
-    /// what Desk runs the operator allowed under Desk's box, by `다 허용` or
-    /// by the agent's own card, and Hide asks nothing more (PRD Desk D-92).
+    /// the session follows its agent's permission in Settings.
     /// Returns the answer and whether anything changed.
     pub(crate) fn agent_archive_command(
         &mut self,
