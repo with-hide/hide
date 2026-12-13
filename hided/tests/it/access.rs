@@ -871,6 +871,19 @@ async fn a_home_with_two_keys_needs_hide_access_to_choose() {
         assert!(tool.request_until_answered(name).await.ok);
     }
     tool.run(&["ps"]).refused("access_ambiguous");
+    // A Claude Code session its own supervisor runs in a pane (a
+    // background one, or the pane's conversation taken up from a spare
+    // process) names the pane and is its caller, never a bot that has to
+    // be chosen (with-hide/hide#3902): out of every pane and checkout here,
+    // it hears the pane caller's refusal, which on Windows, where no other
+    // process's folder can be read, is that its folder is unknown.
+    let session = tool.run_with(&["ps"], &in_a_claude_session("w1:p1"));
+    session.refused(if cfg!(windows) {
+        "caller_unavailable"
+    } else {
+        "checkout_not_registered"
+    });
+    assert!(!session.out.contains("HIDE_BOT"), "{}", session.out);
     let chosen = tool.run_with(
         &["access", "status", "--json"],
         &[("HIDE_ACCESS", "second")],
@@ -946,6 +959,11 @@ async fn a_pane_programs_child_is_never_a_tool() {
     let inside = pane.finish();
     inside.refused("checkout_not_registered");
     assert!(!inside.out.contains("access_"), "{}", inside.out);
+    // A Claude Code session its own supervisor runs names its pane too, and
+    // is never this home's one bot (with-hide/hide#3902).
+    let session = tool.run_with(&["ps", "--json"], &in_a_claude_session("w1:p1"));
+    session.refused("checkout_not_registered");
+    assert!(!session.out.contains("access_"), "{}", session.out);
     tool.in_a_pane(&["access", "request", "--name", "paned", "--full", "--json"])
         .finish()
         .refused("access_from_pane");
@@ -971,6 +989,19 @@ async fn a_pane_programs_child_is_never_a_tool() {
         );
     }
     running.stop();
+}
+
+/// The environment of a Claude Code session its own supervisor runs in the
+/// pane `pane`: the pane's name, and the job folder Claude Code sets in each
+/// such session.
+fn in_a_claude_session(pane: &str) -> [(&str, &str); 2] {
+    [
+        (hided::env::HIDE_PANE_ID, pane),
+        (
+            hide_agent_hooks::pane::CLAUDE_JOB_DIR,
+            "/Users/example/.claude/jobs/fb383ae6",
+        ),
+    ]
 }
 
 /// The approved connection `name` of kind `mode`, its key in its own home.
