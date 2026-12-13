@@ -113,6 +113,15 @@ fn a_plain_folder_missions_nodes_work_in_two_unregistered_repositories_apart() {
     // Read beside the rows the sidebar shows, and no row is made of them.
     assert_eq!(runtime.mission_read_roots(), [be.clone(), fe.clone()]);
     command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    let background = runtime
+        .github_background_request(None, std::time::Instant::now())
+        .expect("both repositories are read even with no window");
+    let requested: std::collections::BTreeSet<_> = background
+        .projects
+        .iter()
+        .map(|project| project.root.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(requested, [be.clone(), fe.clone()].into());
     // `fe-a#12` names a repository the api node does not work in.
     let refused = command(
         &mut runtime,

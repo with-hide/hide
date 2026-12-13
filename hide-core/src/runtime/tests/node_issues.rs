@@ -3109,3 +3109,50 @@ fn confirmed_override_names_remote_search_and_auto_source_before_a_provider_repl
     assert_eq!(targets.len(), 1);
     assert_eq!(targets[0].repository.as_deref(), Some("example/override"));
 }
+
+#[test]
+fn a_mission_spawn_reads_only_its_unlisted_device_folder_without_a_window() {
+    use crate::runtime::missions::FolderRead;
+    let repo = repo(Some("https://github.com/acme/app.git"), "feature");
+    let shared = node_runtime(
+        &repo,
+        FakeDevice::new(),
+        Recording::of(None),
+        Default::default(),
+    );
+    let mut runtime = shared.lock().unwrap();
+    ingest_node_pull_request(&mut runtime, &repo);
+    let now = std::time::Instant::now();
+    assert!(runtime.github_background_request(Some(NODE), now).is_none());
+    let folder = "/work/unlisted";
+    let origin = || Some("https://github.com/acme/project.git".to_owned());
+    assert_eq!(
+        runtime.read_spawn_folder(NODE, folder, origin()),
+        FolderRead::Unread
+    );
+    let request = runtime
+        .github_background_request(Some(NODE), now)
+        .expect("the spawn must reach the code host with no renderer");
+    assert_eq!(request.projects.len(), 1);
+    assert_eq!(request.projects[0].root, std::path::Path::new(folder));
+    assert_eq!(
+        request.projects[0]
+            .place
+            .as_place()
+            .and_then(crate::code_host::Place::stored_name)
+            .as_deref(),
+        Some("acme/project")
+    );
+    runtime.ingest_device_github(
+        NODE,
+        &request,
+        super::missions::repository_read(folder, Some("R_3")),
+    );
+    assert_eq!(
+        runtime.read_spawn_folder(NODE, folder, origin()),
+        FolderRead::Id("R_3".into())
+    );
+    // An unrelated listed project's last answer survives the partial read.
+    assert!(runtime.github_project_on(NODE, &repo.root).is_some());
+    assert!(runtime.github_background_request(Some(NODE), now).is_none());
+}
