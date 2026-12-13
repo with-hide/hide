@@ -51,14 +51,14 @@ export function MissionAnswerLine({ answer, look, size = "compact" }: { answer: 
       data-mission-answer-state={sent?.state ?? "settled"}
     >
       {look?.onOpen ? <RowOverlayButton aria-label={whole} reach={size === "phone" ? "touch" : "row"} onClick={look.onOpen} data-mission-answer-open="true" /> : null}
-      <span className="pointer-events-none relative flex min-w-0 flex-1 basis-(--size-flow-title) flex-wrap items-center gap-xs">
-        <KindIcon kind="mission" className="size-(--size-icon-sm)" />
-        <span className="shrink-0 whitespace-nowrap text-muted-foreground">{t("desk.thread.mission.asked", { mission })}</span>
-        <span className="min-w-0 break-keep text-muted-foreground" data-mission-answer-question="true">{answer.question}</span>
-        <span className="shrink-0 whitespace-nowrap text-muted-foreground">{t("desk.thread.mission.me")}</span>
-        <span className="min-w-0 break-keep font-medium text-foreground" data-mission-answer-text="true">{answer.answer}</span>
+      <span className="pointer-events-none relative min-w-0 break-keep text-muted-foreground">
+        <KindIcon kind="mission" className="mr-xs inline-block size-(--size-icon-sm) align-text-bottom" />
+        <span className="whitespace-nowrap">{t("desk.thread.mission.asked", { mission })}</span>{" "}
+        <span data-mission-answer-question="true">{answer.question}</span>{" "}
+        <span className="whitespace-nowrap">{t("desk.thread.mission.me")}</span>{" "}
+        <span className="font-medium text-foreground" data-mission-answer-text="true">{answer.answer}</span>
+        {look?.onOpen && !sent?.line ? <span className="whitespace-nowrap"> · <span className="text-foreground underline underline-offset-2">{t("desk.thread.mission.map")}</span></span> : null}
       </span>
-      {look?.onOpen && !sent?.line ? <span className="pointer-events-none relative shrink-0 text-muted-foreground underline">{t("desk.thread.mission.map")}</span> : null}
       {sent?.line ? (
         <span className="pointer-events-none relative flex min-w-0 items-center gap-xs text-muted-foreground" data-mission-answer-sent={sent.line}>
           {sent.line === "delivered" ? <CheckIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-mission-done" /> : <CircleAlertIcon aria-hidden="true" className={cn("size-(--size-icon-sm) shrink-0", sent.line === "unreadable" ? "text-mission-failed" : "text-mission-hold")} />}

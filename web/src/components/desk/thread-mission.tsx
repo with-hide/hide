@@ -138,7 +138,7 @@ export function ThreadMissionAsk({ mission, thread, decision, others, device, ac
   const { t } = useInterfaceTranslation();
   const since = decision ? (mission.question?.asked_at_unix_ms ?? null) : (mission.asks?.[0]?.since_unix_ms ?? null);
   return (
-    <div role="group" aria-label={mission.decision ?? t("desk.thread.mission.asks")} className="mb-xs flex min-w-0 flex-col gap-xs rounded-lg border border-border bg-card px-md py-sm" data-thread-mission-ask={mission.id}>
+    <div role="group" aria-label={mission.decision ?? t("desk.thread.mission.asks")} className="tone-hold mb-xs flex min-w-0 flex-col gap-sm rounded-lg border border-mission-hold/30 bg-mission-hold/8 px-md py-sm" data-thread-mission-ask={mission.id}>
       <div className="flex min-w-0 items-center gap-xs text-caption">
         <StatusMark mark="turn" />
         <span className="shrink-0 font-semibold text-mission-hold">{t("desk.thread.mission.asks")}</span>
@@ -169,11 +169,11 @@ function DecisionPart({ mission, view, device, onSend, onView }: { mission: Miss
   const reason = view.reason ? t(reasonKey(view.reason), { device }) : null;
   return (
     <>
-      <p className="min-w-0 break-keep text-body text-foreground" data-thread-mission-question="true">{mission.decision}</p>
+      <p className="min-w-0 break-keep text-body font-semibold text-foreground" data-thread-mission-question="true">{mission.decision}</p>
       {mission.question?.why ? <p className="min-w-0 break-keep text-caption text-muted-foreground">{mission.question.why}</p> : null}
       {mission.decision_views?.length ? <DecisionViews views={mission.decision_views} onOpen={onView} /> : null}
       {view.options.length > 0 ? (
-        <ul className="flex min-w-0 flex-col gap-xs" aria-label={mission.decision ?? undefined}>
+        <ul className="flex min-w-0 flex-wrap gap-xs" aria-label={mission.decision ?? undefined}>
           {view.options.map((option, index) => {
             const recommended = view.recommend === index + 1;
             return (
@@ -181,7 +181,7 @@ function DecisionPart({ mission, view, device, onSend, onView }: { mission: Miss
                 <RowButton
                   disabled={view.closed}
                   onClick={() => onSend({ option: index + 1 }, option)}
-                  className={cn("items-start gap-sm rounded-md border px-md py-sm text-body", recommended ? "border-primary" : "border-border")}
+                  className={cn("items-start gap-sm rounded-md border bg-card px-sm py-xs text-body", recommended ? "border-primary" : "border-border")}
                   data-thread-mission-option={index + 1}
                   data-thread-mission-recommended={recommended || undefined}
                 >
@@ -193,7 +193,7 @@ function DecisionPart({ mission, view, device, onSend, onView }: { mission: Miss
           })}
         </ul>
       ) : null}
-      <MissionAnswerInput disabled={view.closed} onSend={(text) => onSend({ text }, text)} />
+      <MissionAnswerInput disabled={view.closed} alternative={view.options.length > 0} onSend={(text) => onSend({ text }, text)} />
       {reason ? <p role="alert" className={cn("min-w-0 break-keep text-caption", view.refused ? "text-mission-failed" : "text-muted-foreground")} data-thread-mission-reason={view.reason?.kind}>{reason}</p> : null}
     </>
   );

@@ -7,8 +7,9 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 
 /** Decisions and gates send the same written answer. Only an explicit press to write takes focus from the current box. */
-export function MissionAnswerInput({ disabled, onSend, toggle }: {
+export function MissionAnswerInput({ disabled, onSend, toggle, alternative = !!toggle }: {
   disabled: boolean;
+  alternative?: boolean;
   onSend: (text: string) => void;
   toggle?: { writing: boolean; setWriting: (writing: boolean) => void };
 }) {
@@ -29,7 +30,7 @@ export function MissionAnswerInput({ disabled, onSend, toggle }: {
         autoFocus={!!toggle}
         disabled={disabled}
         aria-label={t("mission.banner.input")}
-        placeholder={t("mission.banner.write")}
+        placeholder={t(alternative ? "mission.banner.other" : "mission.banner.write")}
         maxLength={ANSWER_LIMIT}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
@@ -49,9 +50,9 @@ export function MissionAnswerInput({ disabled, onSend, toggle }: {
         className="h-(--size-control-sm)"
         data-mission-answer-input="true"
       />
-      <span className="shrink-0 text-caption text-muted-foreground tabular-nums" data-mission-answer-left={left}>
+      {draft ? <span className="shrink-0 text-caption text-muted-foreground tabular-nums" data-mission-answer-left={left}>
         {t("mission.banner.left", { count: left })}
-      </span>
+      </span> : null}
     </span>
   );
 }
