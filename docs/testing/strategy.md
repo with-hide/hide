@@ -140,7 +140,8 @@ Keep one representative journey per user-visible flow; when a long spec carries 
   After a burst of clicks, `terminal_mouse` release frames counted at the page say the page sent them; hided may still hold a dozen on its socket, and the last `pane.focus` diagnostic the page has seen can be an earlier request's confirmation.
   Count replies only when each request produces exactly one matching reply and nothing else can produce one.
   In `pane-focus-ordering.spec.ts`, the core can also request focus to correct a late result, so the total of `pane.focus.requested` records cannot prove that the last click was processed.
-  Match the operation to its own completion, then check where the typed text went.
+  The test reads the core's ordered log, excludes requests caused by `pane.focus.corrected` and waits for focus confirmation before typing.
+  The result that matters is which pane receives the text.
   Playwright's `framereceived` fires before the page's handler runs, so before reading what the page shows, poll `window.__hideProbe.arrivals()` up to the frames Playwright has seen.
 - A test's own waiting must not compete with a deadline the product enforces.
   A hook fixture that tests a decision with a finite payload prepares that payload and EOF before starting the hook; `agy_hooks` preloads at most `PIPE_BUF` bytes into an empty pipe and preserves stderr and guard diagnostics on a refusal mismatch, while a separate open-input case tests the actual payload cutoff.
@@ -152,14 +153,11 @@ Keep one representative journey per user-visible flow; when a long spec carries 
   The usage store's 250 ms step budget is measured on the clock it was opened with, and its tests open it on one that does not move (`open` in `hide-core/src/usage_ledger/store/tests.rs`): a prune of 40,000 rows ran past it at load 50 (#331).
   A budget in another process cannot be held this way: `every_supported_observation_reaches_admission` in `hide-agent-hooks/tests/it/adapter_contract.rs` runs the helper against its 1.2 s send budget, and when it answers not observed the failure names the time taken and the cause the helper recorded (#334, open).
 
-`web/e2e/pane-focus-ordering.spec.ts`'s rapid-click test showed the cost.
-It holds the first focus request, whose transport deadline is five seconds, while it sends forty clicks.
-Between holding and releasing, it detached a CDP session (about 2.1 seconds on a loaded macOS runner) and waited out an `expect.poll` default backoff (about 0.9 seconds), so the held request was released only at about 4.4 seconds and the test failed intermittently on macOS CI.
-The cause was found by timestamping each stage against the first request, not by rerunning it.
-A second cost was the page's own rendering: headless Chromium composites in software, so every frame of xterm's WebGL canvas is read back synchronously on the page's main thread.
-A local trace of the held window showed long tasks of 250 to 500 ms, most of them in `GLES2::ReadPixels`, which delayed both the clicks and the snapshot frames the test observes.
-On the failing macOS run, the stage timings and the hided log showed the first diagnostic taking 2.5 seconds to reach the page and the forty clicks another 2.3 seconds, so the held request hit its deadline before the test could release it.
-`web/playwright.config.ts` now launches every web e2e Chromium with `--disable-webgl`, so the shell uses xterm's DOM renderer, its existing fallback, and the held window stays near 0.2 seconds; [Writing a Playwright e2e test](playwright-e2e.md#writing-a-playwright-e2e-test) step 6 says how a spec that tests WebGL opts back in.
+An earlier rapid-click test held a focus request while sending forty clicks.
+On a loaded macOS runner, detaching a CDP session and waiting through the default poll backoff consumed about three seconds of a five-second deadline.
+Timing each stage also showed long pauses from reading back WebGL frames in headless Chromium.
+Today web e2e runs use xterm's DOM renderer by default.
+See [Writing a Playwright e2e test](playwright-e2e.md#writing-a-playwright-e2e-test) step 6 for the WebGL opt-in.
 Terminal pixels in a web e2e screenshot come from the DOM renderer, so a claim about how the terminal looks comes from the desktop app.
 
 ## The test decides the order

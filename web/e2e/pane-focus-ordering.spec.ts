@@ -1,5 +1,6 @@
 import { expect, test, type CDPSession, type Page } from "@playwright/test";
 import fs from "node:fs";
+import path from "node:path";
 import { corePaneFocus, withControl } from "./daemon-actions";
 import { startFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
@@ -8,32 +9,42 @@ import { enterWorkspace, screenshot } from "./wire";
 
 type Diagnostic = { kind: string; message: string; occurred_at: number };
 
-/** The diagnostics list the page is sent, with a count of every entry of a
- * kind it has ever been sent and of every frame. The list is capped and drops
- * from its front as a burst appends, so the number of entries of one kind in
- * it falls and cannot say how many arrived. */
-function observeDiagnostics(page: Page): (() => Diagnostic[]) & { added: (kind: string) => number; frames: () => number } {
+/** The diagnostics list the page is sent, with a count of every frame. */
+function observeDiagnostics(page: Page): (() => Diagnostic[]) & { frames: () => number } {
   let diagnostics: Diagnostic[] = [];
   let frames = 0;
-  const added = new Map<string, number>();
-  const same = (a: Diagnostic, b: Diagnostic) => a.kind === b.kind && a.message === b.message && a.occurred_at === b.occurred_at;
   page.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => {
     frames += 1;
     const frame = JSON.parse(String(payload)) as {
       type: string; payload?: { rest?: { status?: { diagnostics?: Diagnostic[] } } };
     };
     if ((frame.type === "snapshot" || frame.type === "delta") && frame.payload?.rest?.status?.diagnostics) {
-      const next = frame.payload.rest.status.diagnostics;
-      // The list drops from its front and appends at its back, so what is
-      // new is whatever follows the longest run of the old tail that the new
-      // list starts with.
-      let kept = Math.min(diagnostics.length, next.length);
-      while (kept > 0 && !diagnostics.slice(diagnostics.length - kept).every((entry, i) => same(entry, next[i]!))) kept -= 1;
-      for (const entry of next.slice(kept)) added.set(entry.kind, (added.get(entry.kind) ?? 0) + 1);
-      diagnostics = next;
+      diagnostics = frame.payload.rest.status.diagnostics;
     }
   }));
-  return Object.assign(() => diagnostics, { added: (kind: string) => added.get(kind) ?? 0, frames: () => frames });
+  return Object.assign(() => diagnostics, { frames: () => frames });
+}
+
+/**
+ * How many pane focus requests the core made for focus changes it was sent,
+ * counted in its own log, which it writes in order under the runtime's lock.
+ * The core also tells the engine again on its own when a layout frame from
+ * before its last move names another pane (`pane.focus.corrected`,
+ * hide-core/AGENTS.md, Runtime Architecture): that record comes right before
+ * the `pane.focus.requested` it makes, so it is taken off. Counting every
+ * request equated those corrections with clicks: the count passed the page's
+ * changes and the wait failed (with-hide/hide#3375), or reached it before the
+ * last click's request and the wait ended early.
+ */
+function focusRequestsAsked(daemon: Daemon): number {
+  const records = ["core.previous.jsonl", "core.jsonl"].flatMap((name) => {
+    const file = path.join(daemon.stateDir, "Logs", name);
+    if (!fs.existsSync(file)) return [];
+    // The writer may be appending the last record; only complete lines count.
+    return fs.readFileSync(file, "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line) as { kind?: string });
+  });
+  const count = (kind: string) => records.filter((record) => record.kind === kind).length;
+  return count("pane.focus.requested") - count("pane.focus.corrected");
 }
 
 /** Passive evidence only: retain the last 64 outgoing focus messages without
@@ -100,8 +111,9 @@ async function focusHarness(page: Page, daemon: Daemon, panes: readonly string[]
     for (const pane of views) await expect(pane).toHaveAttribute("data-transport", "controlling");
   });
   const boxes = await Promise.all(views.map((pane) => pane.boundingBox()));
-  // These polls read captured diagnostics in memory, without browser or
-  // engine I/O. Observe acceptance promptly within the unchanged timeout.
+  // These polls read captured diagnostics in memory or the core's small log
+  // file, without browser or engine I/O. Observe acceptance promptly within
+  // the unchanged timeout.
   const focusObservation = { intervals: [25] };
   let lastClickAt = 0;
   const click = async (index: number) => {
@@ -159,12 +171,12 @@ test("keys typed after rapid pane clicks reach the last pane", { tag: "@platform
     mouse = await page.context().newCDPSession(page);
     // The page has sent every click when the burst returns, not hided accepted
     // them: confirming a request that was not the last one is not the burst's
-    // end. Every focus change the page sent is observed accepted, so the last
-    // confirmation is the last click's.
-    const requestedBefore = diagnostics.added("pane.focus.requested");
+    // end. Every focus change the page sent is observed asked of the engine,
+    // once each, so the last confirmation is the last click's.
+    const askedBefore = focusRequestsAsked(live);
     const sentBefore = focusFrames.changes();
     await clickBurst(mouse);
-    await expect.poll(() => diagnostics.added("pane.focus.requested"), focusObservation).toBe(requestedBefore + focusFrames.changes() - sentBefore);
+    await expect.poll(() => focusRequestsAsked(live), focusObservation).toBe(askedBefore + focusFrames.changes() - sentBefore);
     await expect.poll(confirmed, focusObservation).toBe(true);
     // Playwright sees a frame on the wire before the page's handler runs it, so
     // every frame seen has to have reached the page before its focus is read.
