@@ -18,8 +18,8 @@ import { Hint, Tooltip, TooltipContent, TooltipTrigger, useHintOpen } from "./ui
  * (D-38), the tag names itself to a screen reader instead of hinting. A
  * mission that works in several repositories draws one tag per repository,
  * each led by its repository's name (`repo`, PRD mission-multi-repo D-18);
- * `wide`, on a row of their own, lets a tag take the row and its name all
- * but the branch's width.
+ * `wide`, on a row of their own, lets a tag take the row, its name giving way
+ * before its branch.
  */
 export function MissionDestinationTag({ branch, repo = null, touch = false, wide = false, className }: { branch: string; repo?: string | null; touch?: boolean; wide?: boolean; className?: string }) {
   const { t } = useInterfaceTranslation();
@@ -31,9 +31,10 @@ export function MissionDestinationTag({ branch, repo = null, touch = false, wide
       data-mission-destination-repo={repo ?? undefined}
       {...(touch ? { role: "note", "aria-label": label } : {})}
     >
-      {repo ? <span className={cn("min-w-0 truncate font-semibold", wide ? "shrink" : "max-w-(--size-mission-repo-name) shrink-0")}>{repo}</span> : null}
+      {/* On a row of its own the name gives way and the branch keeps its whole name up to two thirds of the row. */}
+      {repo ? <span className={cn("min-w-0 truncate font-semibold", wide ? "shrink-[10]" : "max-w-(--size-mission-repo-name) shrink-0")}>{repo}</span> : null}
       <span aria-hidden="true" className="shrink-0">→</span>
-      <span className="min-w-0 truncate">{branch}</span>
+      <span className={cn("truncate", wide ? "max-w-2/3 shrink-0" : "min-w-0")}>{branch}</span>
     </span>
   );
   return touch ? tag : <Hint label={label}>{tag}</Hint>;
