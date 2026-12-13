@@ -1381,18 +1381,18 @@ fn check_target(
     device: &str,
     kind: &str,
     intent: &str,
-    repository: Option<&str>,
+    // The repository folder still to judge there, and the repository a
+    // mission node's worker's folder must be a clone of.
+    repository: Option<(&str, Option<&crate::code_host::RepositoryRef>)>,
     agent: bool,
 ) -> Result<(), String> {
     use crate::node_access::{LinkError, call_as};
     use hide_node_link::{cleanup::RepositoryDirs, protocol::Call};
-    let (link, engine) = client
-        .runtime
-        .upgrade()
-        .ok_or("delivery_unavailable")?
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
-        .spawn_target(&actor.device_id, device)?;
+    let ((link, engine), hosts) = {
+        let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+        let mut runtime = runtime.lock().map_err(|_| "delivery_unavailable")?;
+        (runtime.spawn_target(&actor.device_id, device)?, runtime.code_hosts)
+    };
     // A node that did not answer says nothing about the repository or the
     // CLI, so it is the device that is unavailable; only its own answer can
     // refuse them.
@@ -1407,7 +1407,7 @@ fn check_target(
             _ => Some("machine_unavailable".to_owned()),
         }
     };
-    if let Some(repository) = repository {
+    if let Some((repository, expected)) = repository {
         match call_as::<Option<RepositoryDirs>>(
             link.as_ref(),
             Call::Repository {
@@ -1415,7 +1415,29 @@ fn check_target(
             },
             TARGET_CHECK_TIMEOUT,
         ) {
-            Ok(Some(_)) => {}
+            Ok(Some(_)) => {
+                // A mission node's worker's folder there is a clone of its
+                // node's repository, read by that folder's remotes there
+                // (PRD mission-multi-repo D-13, review S5).
+                if let Some(expected) = expected {
+                    let read = call_as::<hide_node_link::catalog::PathFacts>(
+                        link.as_ref(),
+                        Call::PathFacts {
+                            paths: vec![repository.to_owned()],
+                        },
+                        TARGET_CHECK_TIMEOUT,
+                    )
+                    .map_err(|error| {
+                        unavailable("repository", error).unwrap_or("repository_unavailable".into())
+                    })?;
+                    if !holds_repository(&read, repository, hosts, expected) {
+                        return Err(super::refusal(
+                            "mission_machine_no_repository",
+                            &format!("{repository} is no clone of {}", expected.path),
+                        ));
+                    }
+                }
+            }
             Ok(None) => return Err("repository_unavailable".into()),
             Err(error) => {
                 return Err(
@@ -1441,6 +1463,36 @@ fn check_target(
             Err(unavailable("agent_installed", error).unwrap_or("agent_not_installed".into()))
         }
     }
+}
+
+/// Whether the folder `path`, as its machine read it (`facts`), is a clone
+/// of `expected`: the repository its remotes name on a code host.
+fn holds_repository(
+    facts: &hide_node_link::catalog::PathFacts,
+    path: &str,
+    hosts: crate::code_host::CodeHosts,
+    expected: &crate::code_host::RepositoryRef,
+) -> bool {
+    use crate::code_host::{CheckoutRemotes, Place, Placement};
+    let Some(place) = facts.paths.get(path).and_then(|fact| fact.repository.as_ref()) else {
+        return false;
+    };
+    let Some(addresses) = facts.remote_addresses.get(&place.main_root) else {
+        return false;
+    };
+    let named = match hosts.placement_of_checkout(
+        std::path::Path::new(&place.main_root),
+        CheckoutRemotes::Addresses(addresses),
+    ) {
+        Placement::At(Place::Repository { host, repository }) => vec![(host, repository)],
+        Placement::At(Place::Checkout { host, remotes, .. }) => {
+            remotes.into_iter().map(|remote| (host, remote)).collect()
+        }
+        _ => Vec::new(),
+    };
+    named
+        .iter()
+        .any(|(host, repository)| host.repository_key(repository) == host.repository_key(expected))
 }
 
 /// Asks the paired machine `device`'s own core whether `folder` is a
@@ -1721,7 +1773,13 @@ fn spawn(
                 // reachable: the repository and the agent were already used.
                 // A plain folder is no repository; its project is judged
                 // below and by the core (`Runtime::spawn_place`).
-                (!started && branch.is_some()).then_some(repo.as_str()),
+                (!started && branch.is_some()).then_some((
+                    repo.as_str(),
+                    mission
+                        .as_deref()
+                        .filter(|admission| admission.node_worker)
+                        .and_then(|admission| admission.repository.as_ref()),
+                )),
                 !started,
             )?;
         }
@@ -3316,6 +3374,43 @@ fn overridden_later(kind: &str, name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    /// Review S5 (PRD mission-multi-repo D-13): a device folder is a clone of
+    /// the node's repository by the repository its remotes name there, and
+    /// no clone when they name another or none.
+    #[test]
+    fn a_device_folder_holds_the_node_repository_by_its_remotes() {
+        let facts = |remote: Option<&str>| {
+            let mut facts = hide_node_link::catalog::PathFacts::default();
+            facts.paths.insert(
+                "/srv/lib".into(),
+                hide_node_link::catalog::PathFact {
+                    comparison: "/srv/lib".into(),
+                    exists: true,
+                    project: None,
+                    project_unread: None,
+                    repository: Some(hide_node_link::catalog::RepositoryPlace {
+                        root: "/srv/lib".into(),
+                        main_root: "/srv/lib".into(),
+                        branch: Some("main".into()),
+                        head_oid: None,
+                    }),
+                },
+            );
+            if let Some(remote) = remote {
+                facts
+                    .remote_addresses
+                    .insert("/srv/lib".into(), vec![remote.to_owned()]);
+            }
+            facts
+        };
+        let hosts = crate::code_host::CodeHosts::STANDARD;
+        let expected = hosts.repository("acme/lib").unwrap().1;
+        let holds = |remote| super::holds_repository(&facts(remote), "/srv/lib", hosts, &expected);
+        assert!(holds(Some("https://github.com/acme/lib.git")));
+        assert!(!holds(Some("https://github.com/acme/other.git")));
+        assert!(!holds(None));
+    }
     /// The host's own git answering for real repositories on this machine.
     struct OwnHost(hide_host::serve::Env);
     impl crate::node_access::NodeLink for OwnHost {

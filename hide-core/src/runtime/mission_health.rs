@@ -1711,8 +1711,11 @@ impl Runtime {
         let owing: Vec<&str> = owed.iter().map(|owe| owe.as_str()).collect();
         let act = act_key(
             &node,
+            // The node's own repository's pull request: its first, which
+            // names none in the key (`pr_key`, PRD mission-multi-repo D-7).
             &format!(
-                "ready:{pr}:{}:{}",
+                "ready:{}:{}:{}",
+                crate::missions::pr_key(None, pr),
                 short(Some(head.as_str())),
                 owing.join("+")
             ),

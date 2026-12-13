@@ -103,7 +103,8 @@ fn ring_known(
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Cell {
     /// What the cell is about: `node:<mission>:<node>`, `mission:<mission>`,
-    /// `child:<pane>`, `letter:<id>`, `heal:<line>` or `resume:<worker>`.
+    /// `repo:<mission>:<node>`, `child:<pane>`, `letter:<id>`, `heal:<line>`
+    /// or `resume:<worker>`.
     pub subject: String,
     /// What the receiver reads.
     pub line: String,
@@ -182,6 +183,12 @@ pub(crate) fn node_subject(mission: &str, node: &str) -> String {
     } else {
         format!("node:{mission}:{node}")
     }
+}
+
+/// The subject of the cell telling a Conductor that mission `mission`'s
+/// node `node` has no repository recorded (`Mission::repo_undecided`).
+pub(crate) fn repo_subject(mission: &str, node: &str) -> String {
+    format!("repo:{mission}:{node}")
 }
 
 /// The subject of a cell about the child in pane `pane`.
@@ -375,6 +382,37 @@ impl Runtime {
                         revision: wake.seq,
                         episode: wake.opened_seq.unwrap_or(wake.seq),
                         mid_turn: wake.mid_turn(),
+                    },
+                });
+            }
+            // A node holding a pull request whose repository is not recorded
+            // tells its Conductor how to name it, while the ledger does not
+            // read or the worker's folder is in no Git repository, and goes
+            // once the node has its repository (PRD mission-multi-repo D-19,
+            // review S8). Its own subject: it never stands in for another
+            // cell of the node, and nothing of it is written to the record.
+            for node in mission.nodes().filter(|node| mission.repo_undecided(*node)) {
+                let prs: Vec<String> = node.state.prs.iter().map(|pr| format!("#{pr}")).collect();
+                out.push(Addressed {
+                    recipient: conductor_recipient(mission, ledger),
+                    actor: mission
+                        .conductor
+                        .agent_id
+                        .as_deref()
+                        .and_then(|agent| registered_actor(ledger, agent))
+                        .or_else(|| Some(mission.conductor.actor.clone())),
+                    cell: Cell {
+                        subject: repo_subject(&mission.id, &node.key),
+                        line: cut(&format!(
+                            "Node {} of mission {} holds {} but Hide has not recorded the repository it is in: Hide records it once the agent ledger reads the worker's folder, or name it now with the node's \"repos\" in `hide mission plan`",
+                            node.key,
+                            mission.id,
+                            prs.join(" ")
+                        )),
+                        news: false,
+                        revision: 1,
+                        episode: 1,
+                        mid_turn: false,
                     },
                 });
             }

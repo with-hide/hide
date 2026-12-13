@@ -2712,6 +2712,19 @@ fn a_merged_branch_is_retired_in_the_device_clone_its_worker_ran_in() {
         on_device(&runtime).is_empty(),
         "two clones and no registration: none guessed"
     );
+    // The worker's clone gone from the device's list: the other clone is
+    // never taken in its place.
+    worker(&mut runtime, Some(format!("{second}.worktrees/fix")));
+    runtime
+        .device_worktrees
+        .get_mut(DEVICE)
+        .unwrap()
+        .projects
+        .remove(second);
+    runtime
+        .device_github
+        .insert(DEVICE.into(), repository_read(first, Some("R_1")));
+    assert!(on_device(&runtime).is_empty(), "{:?}", on_device(&runtime));
 }
 
 /// Operator decision 2026-11-02: with the switch on, a done node's merged

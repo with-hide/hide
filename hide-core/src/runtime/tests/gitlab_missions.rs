@@ -358,6 +358,7 @@ fn a_mission_in_a_github_and_a_gitlab_repository_names_each_in_its_hosts_words()
             {"key": "api", "title": "API", "kind": "change", "criteria": ["it works"], "delivery": "pr"},
             {"key": "web", "title": "Web", "kind": "change", "criteria": ["it works"], "delivery": "pr",
              "repos": ["lab"]},
+            {"key": "lab-ci", "title": "Lab CI", "kind": "wait", "wait": {"ci": 7}, "repos": ["lab"]},
         ]}}),
     );
     command(&mut runtime, json!({"op": "start"}));
@@ -381,7 +382,11 @@ fn a_mission_in_a_github_and_a_gitlab_repository_names_each_in_its_hosts_words()
     read.projects.extend(lab_read.projects);
     runtime.github = read.clone();
     let woken = runtime.note_mission_pulls(crate::node::TEST_NODE, &read);
-    assert_eq!(woken.len(), 2, "{woken:?}");
+    assert_eq!(
+        woken.iter().filter(|key| key.contains(":ci:")).count(),
+        2,
+        "{woken:?}"
+    );
     let mission = runtime.missions.book.get("mission-1").unwrap();
     let words = |node: &str| {
         let wake = mission
@@ -410,4 +415,15 @@ fn a_mission_in_a_github_and_a_gitlab_repository_names_each_in_its_hosts_words()
     assert!(report.contains("MR !7"), "{report}");
     assert!(report.contains("PR #7"), "{report}");
     assert!(report.contains("lab"), "{report}");
+    // A wait on lab's CI is met in lab's words, apart from home's #7 (S3).
+    let met = crate::runtime::missions::wake_about(
+        "lab-ci".into(),
+        None,
+        WakeEvent::OutsideDone,
+        None,
+        None,
+    );
+    let words =
+        crate::runtime::missions::wake_words(mission, &met, &|key| runtime.node_unit(mission, key));
+    assert!(words.starts_with("The wait for lab !7 CI is met"), "{words}");
 }

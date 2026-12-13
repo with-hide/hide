@@ -2345,6 +2345,20 @@ impl Mission {
         crate::workflow::node_repository(&self.repositories(), &node.plan.repos).cloned()
     }
 
+    /// Whether `node` holds a pull request in a plain-folder mission with no
+    /// Git repository recorded for it: a node a build before repositories
+    /// kept, whose worker's repository Hide records once the ledger reads its
+    /// folder (`Runtime::bind_worker_repository`, PRD mission-multi-repo
+    /// D-19); `hide mission show <node>` and its Conductor's cell say how to
+    /// name it meanwhile (review S8).
+    pub(crate) fn repo_undecided(&self, node: Node<'_>) -> bool {
+        self.plain_folder
+            && !node.state.prs.is_empty()
+            && !self
+                .node_repository(node)
+                .is_some_and(|repository| repository.git)
+    }
+
     /// The Git repositories the mission's nodes work in, by main worktree,
     /// each once: where its code-host reads and outside reads are asked
     /// (PRD mission-multi-repo D-9).
@@ -4265,7 +4279,7 @@ fn plan_table(
         let resolved =
             resolve_path(&mission.project, &path).ok_or_else(|| unknown("above its root"))?;
         let (root, branch) = match reads.get(&resolved) {
-            Some(RepoRead::Repository { root, branch }) => (root.clone(), branch.clone()),
+            Some(RepoRead::Repository { root, branch, .. }) => (root.clone(), branch.clone()),
             Some(RepoRead::Refused(why)) => return Err(unknown(why)),
             None => match was.filter(|was| was.path == path) {
                 Some(was) => (was.root.clone(), was.destination.clone()),
@@ -4336,9 +4350,18 @@ fn planned_keys(mission: &Mission, input: &PlanInput) -> Vec<String> {
 /// is refused by the plan.
 pub(crate) fn plan_paths(mission: &Mission, input: &PlanInput) -> Vec<String> {
     let home = mission.home_key();
+    // Only a repository a node works in is read: a `repos` entry no node
+    // names takes no read and no room (review O2).
+    let used: BTreeSet<String> = input
+        .nodes
+        .iter()
+        .flat_map(|node| crate::workflow::planned_repos(&mission.blueprint, node))
+        .collect();
     let mut paths: Vec<String> = planned_keys(mission, input)
         .into_iter()
-        .filter(|key| *key != home && hide_platform::path::portable_name(key))
+        .filter(|key| {
+            *key != home && used.contains(key) && hide_platform::path::portable_name(key)
+        })
         .filter_map(|key| {
             let path = input
                 .repos
