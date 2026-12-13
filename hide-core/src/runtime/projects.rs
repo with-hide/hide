@@ -1992,7 +1992,9 @@ impl Runtime {
         needed.extend(
             self.mission_folder_reads
                 .iter()
-                .filter(|folder| folder.device == device && folder.pending)
+                .filter(|folder| {
+                    folder.device == device && folder.read == super::missions::FolderRead::Unread
+                })
                 .map(|folder| folder.root.clone()),
         );
         needed
@@ -3951,6 +3953,13 @@ impl Runtime {
     /// Forget an answer for the previous repository and advance its read
     /// generation so an outstanding answer cannot put that id back.
     pub(super) fn reset_device_repository(&mut self, device: &str, root: &str) {
+        // A new repository invalidates a retained spawn answer too.
+        // An outstanding request can still read the replacement.
+        self.mission_folder_reads.retain(|folder| {
+            folder.device != device
+                || folder.root != root
+                || folder.read == super::missions::FolderRead::Unread
+        });
         if let Some(github) = self.device_github.get_mut(device) {
             github.projects.retain(|project| project.root_path != root);
         }
@@ -4148,27 +4157,6 @@ impl Runtime {
         }) {
             return false;
         }
-        for project in &request.projects {
-            let root = project.root.to_string_lossy();
-            let previous = self
-                .device_github_read_generation
-                .insert((device_id.to_owned(), root.to_string()), project.generation);
-            // A cached failure returned with another project does not
-            // consume a new request for the next retry.
-            if previous != Some(project.generation)
-                && github.project(&root).is_some_and(|answer| {
-                    answer.repository_id().is_some() || answer.status.failure_category.is_some()
-                })
-            {
-                self.mission_folder_reads.retain_mut(|folder| {
-                    if folder.device != device_id || folder.root != root {
-                        return true;
-                    }
-                    folder.pending = false;
-                    folder.origin.is_some()
-                });
-            }
-        }
         // Each project's own outcome, before a failed part is filled in from
         // the previous answer below: the device's clock retries by it.
         for project in &github.projects {
@@ -4187,6 +4175,25 @@ impl Runtime {
                 .unwrap_or(&crate::model::GithubSnapshot::default()),
             request,
         );
+        // Retain only the folder result, with the same identity the
+        // project shows. A later poll can displace the full project.
+        for project in &request.projects {
+            let root = project.root.to_string_lossy();
+            let previous = self
+                .device_github_read_generation
+                .insert((device_id.to_owned(), root.to_string()), project.generation);
+            // A cached failure returned with another project does not
+            // consume a new request for the next retry.
+            if previous != Some(project.generation)
+                && let Some(answer) = merged.project(&root)
+                && let Some(folder) = self
+                    .mission_folder_reads
+                    .iter_mut()
+                    .find(|folder| folder.device == device_id && folder.root == root)
+            {
+                folder.read = super::missions::FolderRead::of(answer);
+            }
+        }
         self.note_mission_pulls(device_id, &merged);
         // A windowless pass can ask for just one clone. Keep the other
         // answers only while their roots still belong to this device's

@@ -3209,22 +3209,14 @@ fn a_windowless_device_spawn_retries_a_failed_read_at_the_host_clock() {
     );
 }
 
-#[test]
-fn a_windowless_device_spawn_gets_a_slot_before_unrelated_projects_at_the_limit() {
-    use crate::runtime::missions::FolderRead;
-    let repo = repo(None, "feature");
-    let shared = node_runtime(
-        &repo,
-        FakeDevice::new(),
-        Recording::of(None),
-        Default::default(),
-    );
-    let mut runtime = shared.lock().unwrap();
+/// Enough unrelated listed projects to fill the host's entire read before
+/// the requested clone in path order.
+pub(super) fn fill_device_project_limit(runtime: &mut Runtime, device: &str) {
     for i in 0..64 {
-        let path = format!("/a{i:02}");
+        let path = format!("/0{i:02}");
         runtime
             .device_worktrees
-            .get_mut(NODE)
+            .get_mut(device)
             .unwrap()
             .projects
             .insert(
@@ -3236,6 +3228,20 @@ fn a_windowless_device_spawn_gets_a_slot_before_unrelated_projects_at_the_limit(
                 },
             );
     }
+}
+
+#[test]
+fn a_windowless_device_spawn_gets_a_slot_before_unrelated_projects_at_the_limit() {
+    use crate::runtime::missions::FolderRead;
+    let repo = repo(None, "feature");
+    let shared = node_runtime(
+        &repo,
+        FakeDevice::new(),
+        Recording::of(None),
+        Default::default(),
+    );
+    let mut runtime = shared.lock().unwrap();
+    fill_device_project_limit(&mut runtime, NODE);
     let now = std::time::Instant::now();
     let root = "/z";
     runtime.read_spawn_folder(
@@ -3258,6 +3264,34 @@ fn a_windowless_device_spawn_gets_a_slot_before_unrelated_projects_at_the_limit(
         runtime.mission_folder_read(NODE, root),
         FolderRead::Id("R_3".into())
     );
+
+    // A different partial answer lands before the caller can retry. The
+    // poll no longer needs /z, but the spawn and bind still need its id.
+    runtime.read_spawn_folder(NODE, "/y", Some("https://github.com/acme/other.git".into()));
+    let other = runtime.github_background_request(Some(NODE), now).unwrap();
+    assert_eq!(other.projects.len(), 1);
+    assert_eq!(other.projects[0].root, Path::new("/y"));
+    runtime.ingest_device_github(
+        NODE,
+        &other,
+        super::missions::repository_read("/y", Some("R_4")),
+    );
+    assert!(runtime.github_project_on(NODE, root).is_none());
+    assert_eq!(
+        runtime.read_spawn_folder(
+            NODE,
+            root,
+            Some("https://github.com/acme/project.git".into()),
+        ),
+        FolderRead::Id("R_3".into())
+    );
+    assert_eq!(runtime.device_root_of(NODE, root), Some(root));
+    assert!(runtime.github_background_request(Some(NODE), now).is_none());
+    assert_eq!(
+        runtime.read_spawn_folder(NODE, root, Some("https://github.com/acme/fork.git".into())),
+        FolderRead::Unread
+    );
+    assert_eq!(runtime.mission_folder_read(NODE, root), FolderRead::Unread);
 }
 
 #[test]

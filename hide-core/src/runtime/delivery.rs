@@ -2007,11 +2007,7 @@ impl Runtime {
         else {
             return Ok(None);
         };
-        let clones: Vec<&str> = self
-            .github_projects_on(device)
-            .filter(|project| project.repository_id() == Some(id))
-            .map(|project| project.root_path.as_str())
-            .collect();
+        let clones = self.mission_clones(device, id);
         match clones.as_slice() {
             [] => Ok(None),
             [one] => Ok(Some((*one).to_owned())),

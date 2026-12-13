@@ -1097,7 +1097,31 @@ fn a_windowless_device_spawn_reads_listed_clones_before_admission_and_auto_selec
         assert_eq!(request.projects.len(), 1);
         assert_eq!(request.projects[0].root, std::path::Path::new(DEVICE_ROOT));
         runtime.ingest_device_github(DEVICE, &request, repository_read(DEVICE_ROOT, Some("R_3")));
+        if named {
+            // A later catalog refresh and a different host read displace
+            // the full project before the original command is repeated.
+            super::mission_repos::list_origin(&mut runtime, DEVICE_ROOT, "acme/project");
+            super::node_issues::fill_device_project_limit(&mut runtime, DEVICE);
+            runtime.read_spawn_folder(
+                DEVICE,
+                "/y",
+                Some("https://github.com/acme/other.git".into()),
+            );
+            let other = runtime
+                .github_background_request(Some(DEVICE), now)
+                .unwrap();
+            assert_eq!(other.projects.len(), 1);
+            runtime.ingest_device_github(DEVICE, &other, repository_read("/y", Some("R_4")));
+            assert!(runtime.github_project_on(DEVICE, DEVICE_ROOT).is_none());
+        }
         prepare(&mut runtime).expect("the same command now passes admission");
+        assert_eq!(
+            runtime
+                .node_worker_place(&spawner.actor, Some(DEVICE), &format!("{mission}:fix"))
+                .unwrap()
+                .as_deref(),
+            Some(DEVICE_ROOT)
+        );
         assert!(
             runtime
                 .github_background_request(Some(DEVICE), now)

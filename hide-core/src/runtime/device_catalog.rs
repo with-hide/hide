@@ -684,6 +684,13 @@ impl Runtime {
             let known = entry.projects.len();
             entry.projects.retain(|root, _| roots.contains(root));
             if entry.projects.len() < known {
+                // A listed clone's retained identity belongs to that
+                // catalog entry. Unlisted origins are owned by the spawn.
+                self.mission_folder_reads.retain(|folder| {
+                    folder.device != target
+                        || folder.origin.is_some()
+                        || entry.projects.contains_key(&folder.root)
+                });
                 crate::diagnostic!(serde_json::json!({
                     "component": "device_catalog",
                     "kind": "catalog.worktrees_pruned",

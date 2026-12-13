@@ -919,13 +919,13 @@ pub(crate) struct PlanRepositoryAsk {
 /// (`Runtime::mission_folder_reads`); past it the oldest asked goes.
 const MISSION_FOLDER_READ_LIMIT: usize = 64;
 
-/// The catalog supplies a listed clone's name. Only an unlisted one needs
-/// to keep its observed origin after the host answers, for the later bind.
+/// A spawn and its later bind need the clone's identity even after another
+/// project takes its host read slot. Only an unlisted clone supplies a name.
 pub(super) struct SpawnFolder {
     pub device: String,
     pub root: String,
     pub origin: Option<String>,
-    pub pending: bool,
+    pub read: FolderRead,
 }
 
 const NO_DEVICE_REPOSITORY_NAME: &str =
@@ -941,6 +941,22 @@ pub(crate) enum FolderRead {
     Failed(String),
     /// No read has answered yet.
     Unread,
+}
+
+impl FolderRead {
+    pub(super) fn of(project: &crate::model::GithubProjectSnapshot) -> Self {
+        if let Some(id) = project.repository_id() {
+            return FolderRead::Id(id.to_owned());
+        }
+        match project.status.failure_category {
+            Some(category) => FolderRead::Failed(
+                crate::code_host::unread_action(project.status.unit(), category).unwrap_or_else(
+                    || "Hide could not read its repository on its code host".to_owned(),
+                ),
+            ),
+            None => FolderRead::Unread,
+        }
+    }
 }
 
 /// How long a plan waits for its machine to read the paths it names.
@@ -6023,13 +6039,12 @@ impl Runtime {
         {
             return Ok(());
         }
-        let held = repository.is_some_and(|id| {
-            self.github_projects_on(machine)
-                .any(|project| project.repository_id() == Some(id))
-        });
+        let clones = repository
+            .map(|id| self.mission_clones(machine, id))
+            .unwrap_or_default();
         // A named folder is judged by its own read below, whatever else the
         // machine holds (review S5).
-        if !held && (repository.is_none() || place.is_none()) {
+        if clones.is_empty() && (repository.is_none() || place.is_none()) {
             // A host read that failed says why the repository is unknown,
             // so the agent can tell the operator what to fix rather than
             // wait for a read that keeps failing.
@@ -6056,11 +6071,6 @@ impl Runtime {
         // repository there by the id its host gives it, never another
         // repository's, and never a folder Hide reads nothing of there
         // (D-13, review S5).
-        let clones: Vec<&str> = self
-            .github_projects_on(machine)
-            .filter(|project| project.repository_id() == repository)
-            .map(|project| project.root_path.as_str())
-            .collect();
         let key = node
             .map(|node| super::mission_landing::node_repo_key(mission, node))
             .unwrap_or_default();
@@ -6131,29 +6141,36 @@ impl Runtime {
         {
             return FolderRead::Failed(NO_DEVICE_REPOSITORY_NAME.into());
         }
-        let Some(project) = self
-            .github_projects_on(machine)
-            .find(|project| project.root_path == root)
-        else {
-            return FolderRead::Unread;
-        };
-        if let Some(id) = project.repository_id() {
-            return FolderRead::Id(id.to_owned());
+        if let Some(project) = self.github_project_on(machine, root) {
+            return FolderRead::of(project);
         }
-        match project.status.failure_category {
-            Some(category) => FolderRead::Failed(
-                crate::code_host::unread_action(project.status.unit(), category).unwrap_or_else(
-                    || "Hide could not read its repository on its code host".to_owned(),
-                ),
-            ),
-            None => FolderRead::Unread,
-        }
+        self.spawn_folder(machine, root)
+            .map_or(FolderRead::Unread, |folder| folder.read.clone())
     }
 
-    fn mission_folder_name(&self, machine: &str, root: &str) -> Option<&str> {
+    fn spawn_folder(&self, machine: &str, root: &str) -> Option<&SpawnFolder> {
         self.mission_folder_reads
             .iter()
             .find(|folder| folder.device == machine && folder.root == root)
+    }
+
+    /// Admission and automatic selection see the same clones. A live
+    /// project always owns the answer while it occupies a host slot.
+    pub(super) fn mission_clones(&self, machine: &str, id: &str) -> Vec<&str> {
+        self.github_projects_on(machine)
+            .filter(|project| project.repository_id() == Some(id))
+            .map(|project| project.root_path.as_str())
+            .chain(self.mission_folder_reads.iter().filter_map(|folder| {
+                (folder.device == machine
+                    && matches!(&folder.read, FolderRead::Id(held) if held == id)
+                    && self.github_project_on(machine, &folder.root).is_none())
+                .then_some(folder.root.as_str())
+            }))
+            .collect()
+    }
+
+    fn mission_folder_name(&self, machine: &str, root: &str) -> Option<&str> {
+        self.spawn_folder(machine, root)
             .and_then(|folder| folder.origin.as_deref())
     }
 
@@ -6224,15 +6241,15 @@ impl Runtime {
         {
             self.reset_device_repository(machine, root);
         }
-        // Registration transfers ownership of the name, not the pending
-        // request. A removed or unreadable project leaves no fallback name.
+        // Registration transfers the name to the catalog. A pending read
+        // or an answer for that same repository survives the handoff.
         if listed || changed {
             self.mission_folder_reads.retain_mut(|folder| {
                 if folder.device != machine || folder.root != root {
                     return true;
                 }
                 folder.origin = None;
-                listed && readable && folder.pending
+                listed && readable
             });
         }
         readable
@@ -6251,14 +6268,14 @@ impl Runtime {
             .iter_mut()
             .find(|folder| folder.device == device && folder.root == root)
         {
-            folder.pending = true;
+            folder.read = FolderRead::Unread;
             return;
         }
         self.mission_folder_reads.push(SpawnFolder {
             device: device.to_owned(),
             root: root.to_owned(),
             origin,
-            pending: true,
+            read: FolderRead::Unread,
         });
         if self.mission_folder_reads.len() > MISSION_FOLDER_READ_LIMIT {
             let folder = self.mission_folder_reads.remove(0);
@@ -6288,6 +6305,11 @@ impl Runtime {
                 self.github_projects_on(machine)
                     .find(|project| project.root_path == path)
                     .map(|project| project.root_path.as_str())
+            })
+            .or_else(|| {
+                self.spawn_folder(machine, path)
+                    .filter(|folder| matches!(folder.read, FolderRead::Id(_)))
+                    .map(|folder| folder.root.as_str())
             })
     }
 
