@@ -175,7 +175,11 @@ pub struct AnswerView {
     pub key: u64,
     pub text: String,
     pub option: Option<u8>,
-    pub state: AnswerState,
+    /// Where its delivery stands; absent for a Hide Bot thread Conductor's
+    /// answer, which its next turn takes and which has no delivery to say
+    /// (PRD bot-thread-conductor D-07).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<AnswerState>,
     /// What the answer waits for while it is `waiting`, so the banner says it
     /// and offers `지금 보내기` where pressing could help.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -213,11 +217,12 @@ pub struct ConductorView {
     /// types only into the agents it rings (PRD mission-plan-visibility
     /// B26), and the banner sends any other to the conversation.
     pub takes_answers: bool,
-    /// The Hide Bot thread that conducts, by its number, where a thread does
-    /// (PRD bot-thread-conductor D-02): `hide mission show` names it `#n`
-    /// rather than as a pane.
+    /// Where a press on the Conductor goes: the Hide Bot thread that
+    /// conducts, in its bot's room, whose face, name and `#n` the Conductor
+    /// wears, when a thread does (PRD bot-thread-conductor D-02, D-15, D-23);
+    /// absent, the Conductor's pane (`pane_id`).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub thread: Option<u64>,
+    pub thread: Option<crate::model::BotThreadRef>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -2479,6 +2484,7 @@ impl Runtime {
         }
         self.missions.store = Some(store);
         self.missions.book_edit = self.missions.book_edit.wrapping_add(1);
+        self.desk_mission_inputs_changed();
         self.missions.finished = super::agent_sleep::missions::finished_nodes(&self.missions.book);
         self.mark_waiting_agents();
         self.follow_successors();
@@ -2553,7 +2559,7 @@ impl Runtime {
         let ended = if status == MissionStatus::MergeWait {
             Vec::new()
         } else {
-            super::mission_events::end_decision(target, now)
+            super::mission_events::end_decision(target, now, self.node.as_str())
         };
         target.closed_at_unix_ms = Some(now);
         target.reopened_on = None;
@@ -2561,6 +2567,7 @@ impl Runtime {
         if status == MissionStatus::Cancelled {
             // A cancelled mission wakes no one (D-51).
             target.wakes.clear();
+            target.turn_answers.clear();
         }
         super::mission_health::settle_refused_close(target, by);
         let changed = *target != before;
@@ -2632,7 +2639,7 @@ impl Runtime {
         mission.closed_at_unix_ms = Some(now);
         mission.reopened_on = None;
         mission.updated_at_unix_ms = now;
-        let events = super::mission_events::end_decision(mission, now);
+        let events = super::mission_events::end_decision(mission, now, self.node.as_str());
         crate::diagnostic!(json!({
             "component": "missions", "kind": "mission.closed_by_branches", "mission": id,
         }));
@@ -2733,6 +2740,7 @@ impl Runtime {
 
     pub(crate) fn save_missions(&mut self) {
         self.missions.book_edit = self.missions.book_edit.wrapping_add(1);
+        self.desk_mission_inputs_changed();
         // A reopened mission is held open until a node moves (B18); the
         // move is seen here, where every change is saved, so a node that
         // went back to work and finished again has moved even though it
@@ -3050,7 +3058,7 @@ impl Runtime {
                 // A Hide Bot thread names no checkout: its mission works in
                 // the project its spawns go to, kept from now on (PRD
                 // bot-thread-conductor D-20, B2).
-                let thread = actor.desk_thread_number().is_some();
+                let thread = self.conductor_thread(&actor).is_some();
                 let (context, place) = if thread {
                     match self.desk_mission_context(&actor) {
                         Some(context) => {
@@ -3108,6 +3116,7 @@ impl Runtime {
                     question_seq: 0,
                     conductor_views: Vec::new(),
                     answer: None,
+                    turn_answers: Vec::new(),
                     answer_failed: None,
                     delay: None,
                     delay_until_unix_ms: None,
@@ -3133,8 +3142,12 @@ impl Runtime {
                     "component": "missions", "kind": "mission.created",
                     "mission": id, "device": device, "pane": pane,
                 }));
+                let thread = self.conductor_thread(&mission.conductor.actor);
                 self.missions.book.missions.push(mission);
                 self.save_missions();
+                if let Some(number) = thread {
+                    self.desk_record_missions(vec![(number, id.clone())]);
+                }
                 Ok((
                     json!({"mission": self.mission_view_of(&id), "settings": self.settings_view(device)}),
                     true,
@@ -3472,7 +3485,7 @@ impl Runtime {
                     target.updated_at_unix_ms = now;
                     let nodes = crate::product_analytics::MissionSize::of(target.nodes.len());
                     let conductor = target.conductor.clone();
-                    let from = if self.bot_started_conductor(&conductor) {
+                    let from = if self.conductor_thread(&conductor.actor).is_some() {
                         crate::product_analytics::MissionFrom::Bot
                     } else {
                         crate::product_analytics::MissionFrom::Other
@@ -3635,6 +3648,7 @@ impl Runtime {
                     .book
                     .get_mut(&mission)
                     .ok_or("mission_unknown")?;
+                target.turn_answers.clear();
                 target.conductor = conductor;
                 target.handover = None;
                 // The new Conductor reads every cell standing for the
@@ -4392,6 +4406,7 @@ impl Runtime {
             let conductor =
                 self.conductor_of(&record.machine, &record.actor.pane_id, record.actor.clone());
             if let Some(mission) = self.missions.book.get_mut(id) {
+                mission.turn_answers.clear();
                 mission.conductor = conductor;
                 mission.updated_at_unix_ms = now;
                 moved = true;
@@ -4464,8 +4479,7 @@ impl Runtime {
     fn refuse_thread_session(&self, actor: &Actor) -> Result<(), String> {
         let kept = self
             .agent_row(&actor.pane_id)
-            .and_then(|row| row.bot_owner.as_ref())
-            .filter(|owner| owner.thread_answers());
+            .and_then(|row| row.bot_owner.as_ref());
         match kept {
             Some(owner) => Err(crate::coordination::refusal(
                 "mission_thread_session",
@@ -4530,7 +4544,7 @@ impl Runtime {
         // A Hide Bot thread conducts as itself: its registration, made
         // before the create (hided's `RegisterSelf`), and its line's session
         // and profile (PRD bot-thread-conductor D-20).
-        if let Some(thread) = actor.desk_thread_number() {
+        if let Some(thread) = self.conductor_thread(&actor) {
             let (session, profile, profile_unknown) = self.desk_thread_run(thread);
             return Conductor {
                 actor,
@@ -4664,10 +4678,28 @@ impl Runtime {
             .map(seen_of)
     }
 
+    /// Whether the Conductor `actor` names is there to take the mission's
+    /// input (PRD bot-thread-conductor D-02): a pane Conductor while its
+    /// pane runs the same identity, a Hide Bot thread while Hide Bot is on
+    /// and the thread stands, seat or none (`Runtime::desk_conducts`). The
+    /// one presence every reader asks (the safety net, take-over, the
+    /// answer's intake, the map's `Conductor 없음`).
     pub(crate) fn conductor_present(&self, actor: &Actor) -> bool {
+        if let Some(thread) = self.conductor_thread(actor) {
+            return self.desk_conducts(thread);
+        }
         self.delivery_observations
             .get(&actor.pane_id)
             .is_some_and(|observation| observation.actor.same_identity(actor))
+    }
+
+    /// Whether the Conductor `actor` names takes the operator's answer from
+    /// the map, a card or a phone (D-02, D-08): a thread always, as its next
+    /// turn's input; a pane only when its agent is one the doorbell types
+    /// into, the last step that writes into a pane.
+    pub(crate) fn conductor_takes_answers(&self, actor: &Actor) -> bool {
+        self.conductor_thread(actor).is_some()
+            || crate::delivery::doorbell::bell_target(&actor.kind)
     }
 
     /// An open mission whose Conductor's pane is gone and whose Conductor's
@@ -4772,6 +4804,7 @@ impl Runtime {
                 continue;
             }
             if let Some(mission) = self.missions.book.get_mut(&id) {
+                mission.turn_answers.clear();
                 record_wake(mission, String::new(), None, WakeEvent::Resumed, None, None);
             }
             self.note_conductor_arrived(&id, now);
@@ -5636,7 +5669,7 @@ impl Runtime {
                 mission.updated_at_unix_ms = now;
                 ended.push((
                     mission.id.clone(),
-                    super::mission_events::end_decision(mission, now),
+                    super::mission_events::end_decision(mission, now, self.node.as_str()),
                 ));
                 crate::diagnostic!(json!({
                     "component": "missions", "kind": "mission.closed_by_merge", "mission": mission.id,
@@ -5888,6 +5921,7 @@ impl Runtime {
         let project = self.mission_home(mission);
         let blocked = mission.blocked();
         let conductor_present = self.conductor_present(&mission.conductor.actor);
+        let thread_conducts = self.conductor_thread(&mission.conductor.actor).is_some();
         let operator_waits = self.operator_waits(mission);
         let lines = self.lines_now(mission);
         let pull_of = |number: u32| {
@@ -6210,10 +6244,10 @@ impl Runtime {
                 agent_kind: mission.conductor.actor.kind.clone(),
                 session: mission.conductor.session.clone(),
                 present: conductor_present,
-                takes_answers: crate::delivery::doorbell::bell_target(
-                    &mission.conductor.actor.kind,
-                ),
-                thread: mission.conductor.actor.desk_thread_number(),
+                takes_answers: self.conductor_takes_answers(&mission.conductor.actor),
+                thread: self
+                    .conductor_thread(&mission.conductor.actor)
+                    .map(|number| self.conductor_thread_ref(number)),
             },
             nodes,
             landing_order: landing_order(mission, |node| {
@@ -6242,24 +6276,31 @@ impl Runtime {
                 key: answer.key,
                 text: answer.text.clone(),
                 option: answer.option,
-                state: if self.missions.answers_typing.contains(&mission.id) {
-                    AnswerState::Sending
-                } else if answer.unconfirmed {
-                    AnswerState::Unconfirmed
-                } else if self.missions.answers_held.contains_key(&mission.id) {
-                    AnswerState::Waiting
-                } else {
-                    AnswerState::Sending
-                },
-                hold: (!answer.unconfirmed && !self.missions.answers_typing.contains(&mission.id))
-                    .then(|| {
-                        if self.missions.answers_forced.get(&mission.id) == Some(&answer.key) {
-                            Some(AnswerHold::Forced)
-                        } else {
-                            self.missions.answers_held.get(&mission.id).copied()
-                        }
-                    })
-                    .flatten(),
+                // A thread Conductor's answer is its next turn's input and
+                // settles when that turn ends done: nothing is typed, so
+                // there is no delivery to say (D-07, B17).
+                state: (!thread_conducts).then(|| {
+                    if self.missions.answers_typing.contains(&mission.id) {
+                        AnswerState::Sending
+                    } else if answer.unconfirmed {
+                        AnswerState::Unconfirmed
+                    } else if self.missions.answers_held.contains_key(&mission.id) {
+                        AnswerState::Waiting
+                    } else {
+                        AnswerState::Sending
+                    }
+                }),
+                hold: (!thread_conducts
+                    && !answer.unconfirmed
+                    && !self.missions.answers_typing.contains(&mission.id))
+                .then(|| {
+                    if self.missions.answers_forced.get(&mission.id) == Some(&answer.key) {
+                        Some(AnswerHold::Forced)
+                    } else {
+                        self.missions.answers_held.get(&mission.id).copied()
+                    }
+                })
+                .flatten(),
             }),
             // A reason holds only while its cause does: a Conductor that took
             // the mission over, or a device back, can be answered again (B39).
@@ -6270,6 +6311,9 @@ impl Runtime {
                         !self.conductor_present(&mission.conductor.actor)
                     }
                     AnswerFailure::DeviceDisconnected => self.mission_stale(mission),
+                    AnswerFailure::AnswersPending => self
+                        .conductor_thread(&mission.conductor.actor)
+                        .is_some_and(|thread| self.thread_answers_full(thread)),
                     AnswerFailure::SendFailed => true,
                     AnswerFailure::SessionUnreadable => false,
                 })

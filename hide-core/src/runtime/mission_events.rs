@@ -173,7 +173,11 @@ impl AnswerWork {
 
 /// The line the doorbell types for an answer: the question it answers, so
 /// the Conductor reads which decision it is (B26), then the answer.
-fn answer_line(question: &str, answer: &str, language: crate::model::InterfaceLanguage) -> String {
+pub(super) fn answer_line(
+    question: &str,
+    answer: &str,
+    language: crate::model::InterfaceLanguage,
+) -> String {
     let question = crate::display_text::one_line(question, 200).unwrap_or_default();
     match language {
         crate::model::InterfaceLanguage::Korean => format!("[판단 답] {question} → {answer}"),
@@ -388,7 +392,7 @@ impl Runtime {
             _ => Vec::new(),
         };
         let mission = self.missions.book.get(id).ok_or("mission_unknown")?;
-        let thread = mission.conductor.actor.desk_thread_number().is_some();
+        let thread = self.conductor_thread(&mission.conductor.actor).is_some();
         let mut events = Vec::new();
         let key_before = mission.question.as_ref().map_or(0, |question| question.key);
         let asked = mission
@@ -400,7 +404,7 @@ impl Runtime {
             .as_ref()
             .filter(|answer| answer.key == key_before)
         {
-            if !answer.unconfirmed {
+            if !thread && !answer.unconfirmed {
                 // The Conductor changed its question before reading this.
                 let mut event =
                     MissionEvent::new(now, EventKind::AnswerUndelivered).line(Some(&answer.text));
@@ -438,6 +442,7 @@ impl Runtime {
         if cleared_after_answer {
             super::mission_criteria::note_decided(target, key_before, asked.as_deref());
         }
+        target.keep_turn_answer(self.node.as_str());
         target.decision.clone_from(&line);
         target.answer = None;
         target.answer_failed = None;
@@ -466,6 +471,51 @@ impl Runtime {
         self.missions.answers_held.remove(id);
         self.record_mission_events(id, events);
         Ok(true)
+    }
+
+    /// Both a displaced answer and the one still on a question count.
+    /// Gate decisions have already taken effect and only owe a notice.
+    fn thread_answer_load(&self, thread: u64) -> (usize, Option<(usize, usize)>) {
+        let mut count = 0;
+        let mut oldest = None;
+        for (index, mission) in self.missions.book.missions.iter().enumerate() {
+            if self.conductor_thread(&mission.conductor.actor) != Some(thread) {
+                continue;
+            }
+            count += mission.turn_answers.len() + usize::from(mission.answer.is_some());
+            for (at, notice) in mission.turn_answers.iter().enumerate() {
+                if notice.gate {
+                    let candidate = (notice.answer.at_unix_ms, index, at);
+                    oldest =
+                        Some(oldest.map_or(candidate, |known| std::cmp::min(known, candidate)));
+                }
+            }
+        }
+        (count, oldest.map(|(_, index, at)| (index, at)))
+    }
+
+    pub(super) fn thread_answers_full(&self, thread: u64) -> bool {
+        let (count, settled) = self.thread_answer_load(thread);
+        count >= crate::missions::THREAD_ANSWER_LIMIT && settled.is_none()
+    }
+
+    /// Called only after validating the press. If all slots are ordinary
+    /// answers, refuse another one. A gate still settles and posts its cell.
+    pub(super) fn reserve_thread_answer(&mut self, thread: u64) -> bool {
+        let (count, settled) = self.thread_answer_load(thread);
+        if count < crate::missions::THREAD_ANSWER_LIMIT {
+            return true;
+        }
+        let Some((index, at)) = settled else {
+            return false;
+        };
+        let mission = &mut self.missions.book.missions[index];
+        mission.turn_answers.remove(at);
+        crate::diagnostic!(
+            json!({"component":"missions","kind":"mission.gate_notice_evicted",
+            "mission":mission.id,"thread":thread,"cap":crate::missions::THREAD_ANSWER_LIMIT})
+        );
+        true
     }
 
     /// The operator's answer from the banner (B26-B28): the choice it
@@ -517,31 +567,7 @@ impl Runtime {
             if self.mission_stale(mission) {
                 return Err("mission_device_disconnected".into());
             }
-            let given = match (option, text.as_deref()) {
-                (Some(choice), _) => mission
-                    .question
-                    .as_ref()
-                    .and_then(|question| question.options.get(usize::from(choice).checked_sub(1)?))
-                    .cloned(),
-                (None, Some(text)) => answer_text(text),
-                _ => None,
-            };
-            let question = mission.decision.clone().unwrap_or_default();
-            let answered = self.answer_gate(id, &node, (option, text), via);
-            if answered == Ok(true)
-                && let Some(given) = given
-            {
-                self.desk_note_mission_answer(answer_to_draw(
-                    id,
-                    &question,
-                    given,
-                    option,
-                    key,
-                    Some(node),
-                    now,
-                ));
-            }
-            return answered;
+            return self.answer_gate(id, &node, (option, text), via);
         }
         let answered = mission.answer.as_ref().filter(|answer| answer.key == key);
         // Sending again is the operator's own choice for an answer typed
@@ -560,9 +586,10 @@ impl Runtime {
         if answered.is_some() && !resend {
             return Ok(false);
         }
-        // The doorbell types only into an agent it rings; nothing would ever
-        // take this answer, and the banner offers none for it.
-        if !crate::delivery::doorbell::bell_target(&mission.conductor.actor.kind) {
+        // A pane's answer is typed by the doorbell, only into an agent it
+        // rings; nothing would ever take this one, and the banner offers
+        // none for it. A thread's is its next turn's input.
+        if !self.conductor_takes_answers(&mission.conductor.actor) {
             return Err("mission_answer_unsupported".into());
         }
         if !self.conductor_present(&mission.conductor.actor) {
@@ -599,6 +626,11 @@ impl Runtime {
             .as_ref()
             .and_then(|question| question.node.clone());
         let question = mission.decision.clone().unwrap_or_default();
+        if let Some(thread) = self.conductor_thread(&mission.conductor.actor)
+            && !self.reserve_thread_answer(thread)
+        {
+            return Err("mission_answers_pending".into());
+        }
         let target = self.missions.book.get_mut(id).ok_or("mission_unknown")?;
         super::mission_criteria::note_decided(target, key, node.as_deref());
         target.answer = Some(Answer {
@@ -707,6 +739,7 @@ impl Runtime {
                 }));
                 let shown = match code.as_str() {
                     "mission_conductor_gone" => Some(AnswerFailure::ConductorGone),
+                    "mission_answers_pending" => Some(AnswerFailure::AnswersPending),
                     "mission_device_disconnected" => Some(AnswerFailure::DeviceDisconnected),
                     _ => None,
                 };
@@ -797,6 +830,13 @@ impl Runtime {
                 gone.push((mission.id.clone(), answer.text.clone(), asked));
                 continue;
             }
+            // Turning Hide Bot off is reversible. Only deletion starts
+            // the absent grace for an answer waiting on a thread.
+            if let Some(number) = self.conductor_thread(&mission.conductor.actor)
+                && self.desk_thread_not_deleted(number)
+            {
+                continue;
+            }
             if !self.conductor_present(&mission.conductor.actor) {
                 let since = self
                     .missions
@@ -847,6 +887,58 @@ impl Runtime {
             self.announce_missions();
         }
         due
+    }
+
+    /// Hide Bot thread `thread`'s turn that took the operator's answer to
+    /// mission `id`'s question `key` ended done (PRD bot-thread-conductor
+    /// D-07, D-18): the answer is delivered and its question settled, as a
+    /// pane's typed answer is (`mission_answer_sent`), once: a key the book
+    /// no longer waits on, or a mission another session took over, changes
+    /// nothing, so a restart that handed it again makes no second event.
+    pub(crate) fn mission_answer_taken(&mut self, id: &str, key: u64, thread: u64) {
+        let now = super::memory::now_ms();
+        let Some(mission) = self.missions.book.get(id) else {
+            return;
+        };
+        if self.conductor_thread(&mission.conductor.actor) != Some(thread) {
+            return;
+        }
+        let Some(mission) = self.missions.book.get_mut(id) else {
+            return;
+        };
+        let (answer, node) = if let Some(index) = mission
+            .turn_answers
+            .iter()
+            .position(|a| a.answer.key == key)
+        {
+            let prior = mission.turn_answers.remove(index);
+            if prior.gate {
+                // Gate settlement and its history belong to settle_gate.
+                self.save_missions();
+                return;
+            }
+            (prior.answer, prior.node)
+        } else if mission.answer.as_ref().is_some_and(|a| a.key == key) {
+            let Some(answer) = mission.answer.take() else {
+                return;
+            };
+            let node = mission.question.as_ref().and_then(|q| q.node.clone());
+            settle_answered(mission, now);
+            (answer, node)
+        } else {
+            return;
+        };
+        let mut event = MissionEvent::new(now, EventKind::Answered).line(Some(&answer.text));
+        event.source = Some(AnswerSource::Banner);
+        event.node = node;
+        // The event writer can get ahead of the mission book on a restart.
+        event.id = Some(format!("thread-answer:{key}"));
+        crate::diagnostic!(json!({
+            "component": "missions", "kind": "mission.answer_taken",
+            "mission": id, "key": key, "thread": thread,
+        }));
+        self.record_mission_events(id, vec![event]);
+        self.announce_missions();
     }
 
     /// The final guard before the doorbell types an answer: the pane has not
@@ -1064,15 +1156,44 @@ pub(crate) fn close_events(before: &Mission, after: &Mission, now: u64) -> Vec<M
 /// again, or an engine reconnect.
 const ABSENT_GRACE_MS: u64 = 30_000;
 
+impl Mission {
+    /// A new question or a close can precede the end of the turn, or
+    /// even its start. Keep the old key until a successful turn takes it.
+    fn keep_turn_answer(&mut self, device: &str) {
+        if self.conductor.actor.desk_thread_on(device).is_some()
+            && let Some(answer) = self.answer.take()
+        {
+            self.turn_answers.push(crate::missions::TurnAnswer {
+                question: self.decision.take().unwrap_or_default(),
+                node: self.question.as_ref().and_then(|q| q.node.clone()),
+                answer,
+                gate: false,
+            });
+        }
+    }
+
+    pub(super) fn turn_answer(&self, key: u64) -> Option<(&str, &Answer, Option<&str>)> {
+        if let Some(a) = self.answer.as_ref().filter(|a| a.key == key) {
+            return Some((
+                self.decision.as_deref()?,
+                a,
+                self.question.as_ref().and_then(|q| q.node.as_deref()),
+            ));
+        }
+        let prior = self.turn_answers.iter().find(|a| a.answer.key == key)?;
+        Some((&prior.question, &prior.answer, prior.node.as_deref()))
+    }
+}
+
 /// Ends a mission's decision with the mission (B29, D-30): clears the
 /// question, the answer and why one failed, and records an answer not yet
 /// typed as not delivered.
-pub(crate) fn end_decision(mission: &mut Mission, now: u64) -> Vec<MissionEvent> {
+pub(crate) fn end_decision(mission: &mut Mission, now: u64, device: &str) -> Vec<MissionEvent> {
     let asked = mission
         .question
         .as_ref()
         .and_then(|question| question.node.clone());
-    // An unconfirmed answer is already in the history as such.
+    mission.keep_turn_answer(device);
     let undelivered = mission
         .answer
         .take()
@@ -1112,7 +1233,7 @@ pub(crate) fn merged_event(node: Node<'_>, number: u32, now: u64) -> MissionEven
 /// decision's line, cut as a conversation keeps it), as a thread's
 /// conversation keeps it (`DeskItem::MissionAnswer`); `option` is the one
 /// pressed, none for words of the operator's own.
-fn answer_to_draw(
+pub(super) fn answer_to_draw(
     mission: &str,
     question: &str,
     answer: String,

@@ -472,19 +472,6 @@ pub mod phone {
         /// it reads nothing new.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub tool: Option<String>,
-        /// What a press on the row opens instead of its own detail, the
-        /// desktop row's (`SidebarAgentSnapshot::opens`): the Hide Bot
-        /// thread, whose bot's face the row wears. Absent on every other
-        /// row, so a phone that predates it reads nothing new; a phone reads
-        /// an older Mac's `bot_conductor` as this (`rowOpens`).
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub opens: Option<crate::model::BotThreadRef>,
-        /// The Hide Bot thread that owns the row (`SidebarAgentSnapshot::bot_owner`),
-        /// read off the row by [`bot_owner_of`]: a row its thread's stands
-        /// for stands on no list and rides beside it (`WireGroups::folded`),
-        /// so the phone still opens it and answers what it asks.
-        #[serde(skip)]
-        pub bot_owner: Option<crate::model::BotOwner>,
         /// The row's mark (`RowMark`): `turn`, `going`, `waiting`, `done`, `unread`, `quiet` or `asleep`.
         pub mark: String,
         /// What an in-progress row waits on (`AgentWait`), which its line
@@ -962,14 +949,6 @@ pub mod phone {
     pub struct WireGroups<'a> {
         pub groups: Cow<'a, [Group]>,
         pub omitted: usize,
-        /// The sessions of the missions Hide Bot's threads started, each with
-        /// its children, which no group lists (`BotOwner::stood_for`):
-        /// sent beside the groups so a phone opens one from its thread's
-        /// 내 차례 line or its mission's page and answers what it asks
-        /// (mission-147), within a quarter of the frame's room (`fit_folded`):
-        /// past it the ones that ask stay first, children go before their
-        /// session, and what is left out is counted in `omitted`.
-        pub folded: Vec<PhoneAgent>,
     }
 
     impl Projection {
@@ -983,63 +962,8 @@ pub mod phone {
                 + wire_len(&self.color_theme)
                 + wire_len(&self.agent_copies);
             let room = LIST_BUDGET.saturating_sub(beside);
-            let roots: Vec<&PhoneAgent> = self
-                .off_list
-                .iter()
-                .filter(|agent| {
-                    agent
-                        .bot_owner
-                        .as_ref()
-                        .is_some_and(crate::model::BotOwner::stood_for)
-                })
-                .collect();
-            let (folded, left_out) = fit_folded(&roots, room / 4);
-            let mut wire = fit_groups(&self.groups, room.saturating_sub(wire_len(&folded)));
-            wire.omitted += left_out;
-            wire.folded = folded;
-            wire
+            fit_groups(&self.groups, room)
         }
-    }
-
-    /// The folded sessions that fit `room` bytes of JSON, and how many rows
-    /// were left out: all of them when they fit; past it a session that
-    /// asks the operator first, since its 내 차례 line opens it to be
-    /// answered, then the rest in their order, each whole while it fits and
-    /// else without its children, which its own page lists.
-    fn fit_folded(roots: &[&PhoneAgent], room: usize) -> (Vec<PhoneAgent>, usize) {
-        let mut all: Vec<PhoneAgent> = roots.iter().map(|agent| (*agent).clone()).collect();
-        if wire_len(&all) <= room {
-            return (all, 0);
-        }
-        let rows = |agent: &PhoneAgent| {
-            let mut seen = Vec::new();
-            agent.visit(&mut seen);
-            seen.len()
-        };
-        all.sort_by_key(|agent| !(agent.demand != "none" || agent.human_turn.is_some()));
-        let mut kept = Vec::new();
-        let mut used = 2;
-        let mut omitted = 0;
-        for agent in all {
-            let whole = wire_len(&agent) + 1;
-            if used + whole <= room {
-                used += whole;
-                kept.push(agent);
-                continue;
-            }
-            let mut alone = agent.clone();
-            alone.children.clear();
-            alone.more_children.clear();
-            let size = wire_len(&alone) + 1;
-            if used + size <= room {
-                used += size;
-                omitted += rows(&agent) - 1;
-                kept.push(alone);
-            } else {
-                omitted += rows(&agent);
-            }
-        }
-        (kept, omitted)
     }
 
     /// Keeps `groups` within `room` bytes of JSON. Every other group loses
@@ -1054,7 +978,6 @@ pub mod phone {
             return WireGroups {
                 groups: Cow::Borrowed(groups),
                 omitted: 0,
-                folded: Vec::new(),
             };
         }
         let mut groups = groups.to_vec();
@@ -1073,7 +996,6 @@ pub mod phone {
         WireGroups {
             groups: Cow::Owned(groups),
             omitted,
-            folded: Vec::new(),
         }
     }
 
@@ -1118,23 +1040,6 @@ pub mod phone {
             let comma = usize::from(!list.is_empty());
             *over = over.saturating_sub(wire_len(&item) + comma);
             *omitted += agents(&item);
-        }
-    }
-
-    /// The Hide Bot thread that owns a row, as the core laid it
-    /// (`SidebarAgentSnapshot::bot_owner`); a value it cannot read is
-    /// logged and read as none, as an invalid task card is.
-    fn bot_owner_of(agent: &Value) -> Option<crate::model::BotOwner> {
-        let owner = agent.get("bot_owner")?;
-        match crate::model::BotOwner::deserialize(owner) {
-            Ok(owner) => Some(owner),
-            Err(error) => {
-                crate::diagnostic!(serde_json::json!({
-                    "component": "mobile_phone", "kind": "agent.bot_owner_invalid",
-                    "pane_id": agent.get("pane_id"), "error": error.to_string(),
-                }));
-                None
-            }
         }
     }
 
@@ -1323,17 +1228,7 @@ pub mod phone {
             // The core's `listed_for_operator`, as the row publishes it: a row
             // Hide AI's home keeps is on the phone only while it is in Needs
             // You (PRD hide-ai-work-home B4); its detail stays reachable from there.
-            // A session of a mission a Hide Bot thread started stands on no
-            // list, its thread's row standing for it, but stays off the list
-            // (`Projection::off_list`), where it stood before the thread's
-            // row took its place (mission-147): its detail, and the answer to
-            // what it asks (`pane_ask`), still find it.
-            let bot_owner = bot_owner_of(agent);
-            if agent.get("unlisted").and_then(Value::as_bool) == Some(true)
-                && !bot_owner
-                    .as_ref()
-                    .is_some_and(crate::model::BotOwner::stood_for)
-            {
+            if agent.get("unlisted").and_then(Value::as_bool) == Some(true) {
                 continue;
             }
             let title = agent
@@ -1380,8 +1275,6 @@ pub mod phone {
                     .pointer("/tool/name")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
-                opens: bot_owner.as_ref().and_then(crate::model::BotOwner::opens),
-                bot_owner,
                 mark: str_of(agent, "mark").to_owned(),
                 wait: agent.get("wait").and_then(Value::as_str).map(str::to_owned),
                 descendants_working: agent

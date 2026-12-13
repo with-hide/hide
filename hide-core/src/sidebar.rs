@@ -1060,7 +1060,6 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         hide_ai: None,
         tool: None,
         bot_owner: None,
-        opens: None,
         unlisted: false,
         request: None,
         unseen_views: Vec::new(),

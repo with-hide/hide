@@ -81,14 +81,6 @@ pub struct PhoneThreadQuestion {
     pub id: String,
     pub since_unix_ms: u64,
     pub ask: PhoneBotAskKind,
-    /// The pane of the mission's session it asks for
-    /// (`DeskThreadAsk::mission_pane`, mission-147), which the phone opens to
-    /// answer it; absent for every other question.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pane_id: Option<String>,
-    /// The device of that pane in the phone projection's address.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub device_id: Option<String>,
 }
 
 /// The page's question as the core writes it (`DeskThreadPage::question`),
@@ -99,10 +91,6 @@ struct QuestionIn {
     id: String,
     since_unix_ms: u64,
     ask: DeskThreadAskKind,
-    #[serde(default)]
-    mission_pane: Option<String>,
-    #[serde(default)]
-    mission_device: Option<String>,
 }
 
 impl From<QuestionIn> for PhoneThreadQuestion {
@@ -111,8 +99,6 @@ impl From<QuestionIn> for PhoneThreadQuestion {
             id: question.id,
             since_unix_ms: question.since_unix_ms,
             ask: phone_ask_kind(&question.ask),
-            pane_id: question.mission_pane,
-            device_id: question.mission_device,
         }
     }
 }
@@ -1194,10 +1180,9 @@ mod tests {
         assert!(none.get("question").is_none());
     }
 
-    /// A mission session's question carries its exact projection address
-    /// through the thread tray, including a connected device's pane.
+    /// An older session address never grants the thread a pane on a new core.
     #[test]
-    fn a_page_carries_a_mission_questions_device_and_pane() {
+    fn a_threads_question_never_carries_a_conductor_pane() {
         let mut wire = page(json!([]));
         wire["question"] = json!({"id": "desk:4:9", "thread": 4, "bot": "b", "title": "t", "since_unix_ms": 9,
             "mission_device": "device-b", "mission_pane": "remote:device-b:pane:w1:p2",
@@ -1207,7 +1192,6 @@ mod tests {
         assert_eq!(
             sent["question"],
             json!({"id": "desk:4:9", "since_unix_ms": 9,
-            "device_id": "device-b", "pane_id": "remote:device-b:pane:w1:p2",
             "ask": {"kind": "session", "name": "conductor", "line": "Approve?"}})
         );
     }

@@ -295,7 +295,7 @@ export function missionItems(now: number): DeskItem[] {
   ];
 }
 
-/** Claude's own answers to a shell command (its ACP adapter's names), as a card under 에이전트대로 shows them. */
+/** Claude's own answers to a shell command (its ACP adapter's names), as a card under 매번 물어보기 shows them. */
 export const CLAUDE_OPTIONS: DeskOption[] = [
   { id: "allow-once", kind: "allow_once", name: "Yes" },
   { id: "allow-with-updates", kind: "allow_always", name: "Yes, and don't ask again for npm run commands" },
@@ -310,7 +310,7 @@ export const PLAN_EXIT_OPTIONS: DeskOption[] = [
   { id: "reject", kind: "reject_once", name: "No" },
 ];
 
-/** A waiting card under 에이전트대로 (D-92, frame A2 가): a shell command with Claude's own answers. */
+/** A waiting card under 매번 물어보기 (D-92, frame A2 가): a shell command with Claude's own answers. */
 export const WAITING_CARD: Extract<DeskItem, { kind: "approval" }> = {
   kind: "approval", id: 55, card: "command", command: "npm run build", folder: "~/projects/herdr-ide/web", reason: null, state: "waiting",
   options: CLAUDE_OPTIONS, chosen: null, refusal: null,

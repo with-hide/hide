@@ -25,6 +25,7 @@ fn reply(id: u64, text: &str, lines: Vec<DeskTurnLine>) -> DeskItem {
         lines,
         lines_cut: 0,
         compactions: Vec::new(),
+        mission_wake: false,
         steps: crate::model::OldSteps,
         mentions: Vec::new(),
         missions: Vec::new(),

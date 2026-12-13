@@ -196,7 +196,7 @@
     },
     {
       "kind": "thread_mission_ask",
-      "says": "A mission a Hide Bot thread's session conducts asks the operator",
+      "says": "A Hide Bot thread conducts a mission that asks the operator",
       "shows": {
         "sidebar": null,
         "tasks": null,

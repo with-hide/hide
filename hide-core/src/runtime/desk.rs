@@ -8,10 +8,10 @@
 //! `desk_live` sections, reads a thread by `desk_thread_call`, and
 //! dispatches the `desk_*` events.
 //!
-//! A permission request is answered here from the choice under Desk's box
-//! (D-92): under `다 허용` with the agent's allow-once option at once, under
-//! `에이전트대로` by a card of the agent's own options, which goes back to
-//! the agent as the one the operator pressed, but a line of `hide` commands,
+//! Each request uses the agent permission for this machine, like a pane.
+//! “Allow everything” selects allow-once. “Ask every time” and “Custom…”
+//! show the agent's own options, except for a line made up of Hide
+//! commands alone,
 //! which Hide allows once itself. A request that offers no allow-once
 //! option is a card under either. Hide picks no other option for the
 //! operator and keeps no allowance of its own. A restart or the process's
@@ -20,6 +20,7 @@
 mod ask;
 mod bot_files;
 pub(super) mod bots;
+mod conducting;
 mod connections;
 mod glance;
 pub(super) mod jobs;
@@ -61,8 +62,8 @@ use crate::handle::ChangeNotifier;
 use crate::model::{
     DESK_QUEUED_MAX, DESK_THREADS_CAP_MAX, DeskAgentSnapshot, DeskAgentState, DeskApprovalState,
     DeskAttachment, DeskCardKind, DeskChoiceSnapshot, DeskHostState, DeskItem, DeskLiveSnapshot,
-    DeskLiveTurn, DeskLocation, DeskMention, DeskNotice, DeskPermission, DeskQueuedMessage,
-    DeskReplyState, DeskSnapshot, DeskThreadCancelled, SessionEnd,
+    DeskLiveTurn, DeskLocation, DeskMention, DeskNotice, DeskQueuedMessage, DeskReplyState,
+    DeskSnapshot, DeskThreadCancelled, SessionEnd,
 };
 use hide_desk::permission;
 use hide_desk::session::{Choice, Choices, OpenError};
@@ -598,8 +599,6 @@ pub(super) struct SettingsPayload {
     /// (mission-135); absent leaves it.
     #[serde(default, deserialize_with = "present")]
     threads_cap: Option<Option<u16>>,
-    /// The choice under Desk's box (D-92).
-    permission: Option<DeskPermission>,
 }
 
 fn present<'de, D: serde::Deserializer<'de>>(
@@ -793,6 +792,7 @@ impl Runtime {
                 "error": error.to_string(),
             })),
         }
+        self.desk_mission_inputs_changed();
         self.compose_desk_sections();
     }
 
@@ -1110,7 +1110,7 @@ impl Runtime {
         let resting = self
             .desk_thread_ask(line, &facts)
             .and_then(|(_, reply)| reply);
-        let Some(reply) = resting.or(line.last_reply) else {
+        let Some(reply) = resting.or_else(|| line.newest_reply()) else {
             return false;
         };
         if !line.question_read(Some(reply)) {
@@ -1119,6 +1119,9 @@ impl Runtime {
         let Some(line) = self.desk.threads.line_mut(thread) else {
             return refused("thread_not_found");
         };
+        if resting.is_none() {
+            line.mark_for_reading(reply);
+        }
         line.seen = reply.saturating_sub(1);
         self.desk.threads.line_changed(thread);
         self.compose_desk_threads();
@@ -2926,9 +2929,9 @@ impl Runtime {
 
     /// Whether a row carries a Hide Bot thread's work or mission, which a
     /// switch of Hide Bot or a thread leaving lays again: its sessions
-    /// (`bot_work`) or a session it handed off (`bot_handoffs`).
+    /// (`bot_work`).
     pub(super) fn desk_lays_bot_rows(&self) -> bool {
-        !self.hide_started.bot_work.is_empty() || !self.hide_started.bot_handoffs.is_empty()
+        !self.hide_started.bot_work.is_empty()
     }
 
     /// Turns Desk on or off, as Settings › Bots does.
@@ -2937,7 +2940,6 @@ impl Runtime {
             enabled: Some(enabled),
             location: None,
             threads_cap: None,
-            permission: None,
         }))
     }
 
@@ -2956,20 +2958,15 @@ impl Runtime {
             }
             settings.threads_cap = threads_cap;
         }
-        // The next request is answered from it; a waiting card stays.
-        if let Some(permission) = payload.permission {
-            settings.permission = permission;
-        }
         if self.desk.stored.selection.agent.is_none() {
             self.desk.stored.selection.agent = self.desk_bot_own(DEFAULT_BOT).agent;
         }
         let enabled = self.desk.stored.settings.enabled;
         if enabled != before.enabled {
             self.compose_agent_commands();
-            // A thread's sessions are its work only while Hide Bot runs:
-            // off, their questions are the operator's (PRD Hide Bot 2 D-35),
-            // and a mission it handed off is the operator's own row again
-            // (mission-147).
+            self.desk_mission_inputs_changed();
+            // A thread's sessions are its work only while Hide Bot runs.
+            // Off, their questions are the operator's (PRD Hide Bot 2 D-35).
             if self.desk_lays_bot_rows() {
                 self.refresh_agent_lineage();
             }
@@ -3074,6 +3071,14 @@ impl Runtime {
             agent,
             detail,
         });
+        // The failure notice itself calls for attention even when a
+        // mission wake failed before the agent wrote its first word.
+        if notice == DeskNotice::TurnFailed
+            && self.desk_mission_running(thread)
+            && let Some(line) = self.desk.threads.line_mut(thread)
+        {
+            line.mark_for_reading(id);
+        }
         self.desk.threads.changed(thread);
     }
 
@@ -3097,10 +3102,11 @@ impl Runtime {
         };
         held.quiet_since_ms = crate::links::now_ms();
         let thread = turn.thread;
+        let conducting = self.desk_mission_running(thread);
         // The agent took the letters and end lines it was handed once its
         // turn ended done (`parent.rs`); a turn that failed leaves them for
         // the next.
-        if state == DeskReplyState::Done {
+        if state == DeskReplyState::Done && !turn.cut {
             self.desk_read_taken(thread, &turn.read);
         }
         if self.desk.ended.len() == ENDED_TURNS {
@@ -3169,6 +3175,7 @@ impl Runtime {
                 lines: std::sync::Arc::unwrap_or_clone(turn.lines.lines),
                 lines_cut: turn.lines.cut,
                 compactions: turn.lines.compactions,
+                mission_wake: turn.message.is_none() && conducting,
                 steps: crate::model::OldSteps,
                 mentions,
                 missions,
@@ -3872,10 +3879,19 @@ impl Runtime {
                 hide_line,
             } => {
                 let allow_once = permission::allow_once(&options).map(str::to_owned);
-                let answered = match self.desk.stored.settings.permission {
-                    DeskPermission::AllowAll => true,
-                    DeskPermission::Agent => hide_line,
+                let Some(thread) = self.desk_seat_thread(seat) else {
+                    return false;
                 };
+                let answered = hide_line
+                    || self
+                        .desk
+                        .threads
+                        .line(thread)
+                        .and_then(|line| line.agent)
+                        .is_some_and(|agent| {
+                            self.agent_permission(self.node.as_str(), agent.catalog().id)
+                                == crate::agent_permission::AgentPermission::Full
+                        });
                 if answered && let Some(allow_once) = allow_once {
                     self.order(Order::Seat(
                         seat,
@@ -3886,9 +3902,6 @@ impl Runtime {
                     ));
                     return false;
                 }
-                let Some(thread) = self.desk_seat_thread(seat) else {
-                    return false;
-                };
                 let Some(body) = self.desk.threads.body_mut(thread) else {
                     return false;
                 };
@@ -4623,6 +4636,11 @@ impl Runtime {
             .expect("a thread")
             .line_since_ms = Some(1);
         self.compose_desk_threads();
+    }
+
+    /// The next input handed to `thread`, if any.
+    pub(in crate::runtime) fn test_thread_input(&mut self, thread: u64) -> Option<String> {
+        self.desk_fold(thread).map(|fold| fold.text)
     }
 
     /// Whether `thread`'s row is published unread.
@@ -5379,17 +5397,15 @@ mod tests {
         runtime.desk.test_items().get(before).map(DeskItem::id)
     }
 
-    fn choose(runtime: &mut Runtime, permission: &str) {
-        assert!(event(
-            runtime,
-            "desk_settings_set",
-            json!({"permission": permission})
-        ));
+    pub(in crate::runtime::desk) fn ask_permission(runtime: &mut Runtime) {
+        runtime.snapshot.ui_state.agent_permissions.insert(
+            AdapterId::CLAUDE.catalog().id.into(),
+            crate::agent_permission::AgentPermission::Ask,
+        );
     }
 
-    /// A card: under `에이전트대로`, a line that is not only `hide`.
     fn ask(runtime: &mut Runtime) -> u64 {
-        choose(runtime, "agent");
+        ask_permission(runtime);
         request(runtime, "rm -rf /tmp/x").expect("the agent's own ask is a card")
     }
 
@@ -5425,7 +5441,7 @@ mod tests {
         (runtime, received, tag)
     }
 
-    /// D-92: `다 허용` by default, every request allowed once with no card
+    /// D-92: `전부 허용` by default, every request allowed once with no card
     /// and no exception, closing a working session and a force push
     /// included; a request that offers no allow-once option is the
     /// operator's to answer.
@@ -5433,9 +5449,11 @@ mod tests {
     fn allow_all_answers_every_request_once_with_no_card() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received, _) = talking(root.path());
-        assert_eq!(
-            runtime.snapshot.desk.as_ref().unwrap().settings.permission,
-            DeskPermission::AllowAll
+        // An older shell may still send the removed menu action.
+        event(
+            &mut runtime,
+            "desk_settings_set",
+            json!({"permission":"agent"}),
         );
         for line in [
             "touch notes.md",
@@ -5463,7 +5481,7 @@ mod tests {
         ));
     }
 
-    /// D-92: `에이전트대로` makes each request a card of the agent's own
+    /// D-92: `매번 물어보기` makes each request a card of the agent's own
     /// options as it names them, but a line of `hide` commands, which Hide
     /// allows once itself; the choice holds from the next request.
     /// Hide AI's read of a reply, as the analyzer hands it back.
@@ -5727,7 +5745,7 @@ mod tests {
     fn a_waiting_card_is_its_threads_needs_you_line_until_answered() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _received, _) = talking(root.path());
-        choose(&mut runtime, "agent");
+        ask_permission(&mut runtime);
         let needs_you = |runtime: &mut Runtime| {
             runtime.snapshot_delta_payload(0);
             let scope = &runtime.snapshot.navigator.agent_scope;
@@ -5856,14 +5874,11 @@ mod tests {
     fn as_the_agent_each_request_is_a_card_of_its_options_but_a_hide_line() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received, _) = talking(root.path());
-        choose(&mut runtime, "agent");
-        assert_eq!(
-            runtime.snapshot.desk.as_ref().unwrap().settings.permission,
-            DeskPermission::Agent
-        );
-        // A word this build does not know is refused, not read as a choice.
-        assert!(
-            DeskEvent::decode("desk_settings_set", json!({"permission": "ask_more"})).is_none()
+        ask_permission(&mut runtime);
+        event(
+            &mut runtime,
+            "desk_settings_set",
+            json!({"permission":"allow_all"}),
         );
         for line in [
             "hide agent list",
@@ -5896,9 +5911,9 @@ mod tests {
             }
         );
 
-        // Back to `다 허용`: the card waits for its answer, and the next
+        // Back to `전부 허용`: the card waits for its answer, and the next
         // request runs.
-        choose(&mut runtime, "allow_all");
+        runtime.snapshot.ui_state.agent_permissions.clear();
         assert_eq!(request(&mut runtime, "touch other.md"), None);
         assert!(matches!(
             card(&runtime, waiting),
@@ -5968,7 +5983,7 @@ mod tests {
     fn a_card_with_no_rejecting_option_is_ended_by_refusing_it_as_cancelled() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received, _) = talking(root.path());
-        choose(&mut runtime, "agent");
+        ask_permission(&mut runtime);
         let plan: Vec<hide_desk::permission::Choice> = serde_json::from_value(json!([
             {"id": "plan", "kind": "other", "name": "Keep planning"},
             {"id": "go", "kind": "allow_once", "name": "Yes, start"},
