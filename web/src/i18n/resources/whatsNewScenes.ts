@@ -8,7 +8,7 @@ export const whatsNewScenesEnglish = {
   "whatsNewScene.missionRepos.title": "Show payment failures",
   "whatsNewScene.missionRepos.api": "Return the failure code",
   "whatsNewScene.missionRepos.apiNow": "Adding the error code",
-  "whatsNewScene.missionRepos.screen": "Show the message under the button",
+  "whatsNewScene.missionRepos.screen": "Show the message on screen",
   "whatsNewScene.missionRepos.screenNow": "Drawing the message",
   "whatsNewScene.missionRepos.check": "Check it in the real app",
   "whatsNewScene.missionRepos.checkNow": "Paying with a declined card",
