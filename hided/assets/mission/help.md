@@ -171,13 +171,16 @@ Write the plan as JSON and set it with `hide mission plan --file plan.json`:
   Merge from the bottom of a stack up, or as the repository's own rules say.
 - A pull-request change that needs only another pull-request change's contract (a wire, a schema, an API) does not wait for that node's merge: give the node before it a finish line of its own for the contract, such as `"the wire format is fixed and its test passes"` as its first line (`c1`), and name that line in the later node's `depends_on` as `"core:c1"`, in place of the plain `"core"`.
   A plain key waits until its node is done; a line key is met while that line shows passed or skipped in `hide mission show <node>` (a `check` passed on a commit the work folder has left is open again), so the later node can start while the node before still goes through its other lines, its review and its CI.
-  Use it when the contract settles hours before the review rounds end; a contract still moving starts nothing early, since each change of it is rework above.
+  Start only on a settled, available contract, even if its line was skipped.
+  Keep the full dependency for overlapping code paths or work that needs the integrated result.
   When a plan makes a pull-request change wait for the whole of another, Hide takes the plan as written and gives you one cell per such node suggesting the line key; ignore it when the later node needs the merge itself.
   The later node stacks: its worker cuts its branch from the branch of the node before and opens its pull request with `gh pr create --base <that branch>` (`glab mr create --target-branch <that branch>` on gitlab.com), Hide sets its `--base-pr` to the pull request below, and it merges after that one; `hide mission show <node>` prints the stack as `stacked on <node>` with the branch and the project's host's command, and the node reads `waits on <node> merging first` once its own lines are met.
   When the lower pull request merges, the stack moves as any stack does: merge the destination into the branch above and point its pull request at the destination.
   On gitlab.com, a merge that deletes the lower branch (the merge request's own "delete source branch", on by default for a new project) points the merge request above at the lower one's target by itself; when the lower branch is kept, or deleted by hand after its merge, the merge request above stays open on that branch, so point it yourself (`glab mr update <n> --target-branch <destination>`).
   Name lines of one node only (`mission_dependency_stack_split`) and a line that node has when you plan, from `hide mission show <node>` (`mission_dependency_line_unknown`; `ci` is added later and cannot be named), and in `merge_order` name the one under it before the stacked node, or leave both out (`mission_merge_order_stack`).
-  Hide wakes you when the line is met and the node can start, with its stack (`line_met`; a held node or one behind a start gate is told by its hold or gate), and once per line when it opens again after nodes waiting on it started, naming them (`line_reopened`: a fail, a reopened record, or a check whose commit the folder left): it stops nothing, so tell their workers what changed, hold them, or let them go on.
+  Hide wakes you when the line lets a node start (`line_met`, subject to holds and start gates), and once per line that reopens after dependent work starts (`line_reopened`, naming the affected nodes).
+  Nothing stops automatically.
+  Tell those workers, pause affected work and recheck it against the settled contract before merging.
 - Choose workers by the operator's agent list (Settings › Models by purpose, `candidates`): take the row whose `purpose` fits the node; with no row that fits, or an empty list, choose among the agents installed on this machine and say why in the plan in a few words. The list is a reference, not a limit, and Hide refuses no worker for being outside it; run `hide mission settings` again to see a change the operator made.
   Every worker that takes a model names one (`mission_model_missing` otherwise): the row's model, your choice from the catalog, or the catalog's `cli_default_model`; an agent that takes no model (`takes_model: false`) keeps `model: null`.
   A row with a fixed effort suggests it; with none, choose the effort per node and mark it `effort_auto`.
@@ -202,8 +205,8 @@ Write the plan as JSON and set it with `hide mission plan --file plan.json`:
   Hide refuses the plan otherwise (`mission_paths_in_other_mission`, naming that mission, its node and the paths, with the waiting node to write).
   Documents (`*.md`, `*.pen`, `site/`) never order nodes: they merge once with main right before the merge.
   Only nodes not started yet are held to this, so a node at work, done or dropped never refuses a replan.
-- Show the plan in the conversation as one Markdown table, written as a table and never inside a code block, one row per node in the order the work runs, so the operator reads in one place what is made, in what order, by whom and who checks it.
-  Write it in the operator's language, with these columns: the order (the node's number and what it waits for), the node (its title, with its kind when it is not code: general with its preset, or waiting), the worker (its agent, model and effort), review and verify (each checker by its line and agent, where a verification runs, and 👤 on a node with a gate; none when it has no checker), the result (its pull request or delivery, or a general node's one-line result) and why it is its own node (which of the four lines above, in a few words).
+- Show the plan in the conversation as one Markdown table outside a code block, one row per node in execution order.
+  Write it in the operator's language, with these columns: the order (the node number, what it waits for and the earliest safe start), the node (its title, with its kind when it is not code: general with its preset, or waiting), the worker (its agent, model and effort), review and verify (each checker by its line and agent, where a verification runs, and 👤 on a node with a gate; none when it has no checker), the result (its pull request or delivery, or a general node's one-line result) and why it is its own node (which of the four lines above, in a few words).
   The review and verify cell names who checks, never what: what each checker runs is the node's verification table (below), which goes into the checkers' briefs and is shown only when the operator asks how a node is checked.
   Under the table, one line names the merge order, the check command and any overlap, saying so when there is none.
 
@@ -216,7 +219,9 @@ Write the plan as JSON and set it with `hide mission plan --file plan.json`:
 
   Merge order: 1 → 2 · check: `cargo test && pnpm test` · overlapping missions: none
   ```
-- Under the table, in the operator's language, name the gates in one line that asks the operator to check there and tell you, such as `Where to check: fix-1487 (the task lens after a restart), deploy (before it starts: whether to deploy). Check there and tell me`; they approve it, or name more or fewer places.
+- Below the table, name the gates in one line in the operator's language, saying what to check and when, such as `fix-1487: check the lens after restart. deploy: confirm before starting`.
+  Agree with the operator on any changes to the gates before starting.
+  Approving the plan passes no gate.
   Name what nothing here can check in one line under it, such as `Not checked here: a real Windows machine (it cannot run here, a person has to)`, and leave the line out when there is nothing.
   Ask about the cut in the same message, in one line that names the count and what you joined: `I cut it into 3 nodes (the screen joined the core node). Join or split more?`; the operator's answer reshapes the plan before it starts.
   The operator's changes in conversation change this mission only; the settings stay as they are.
@@ -455,7 +460,9 @@ Anything else is yours to settle, with your reason recorded where the command ta
 - Decide a detail that can be undone yourself and tell the operator it is decided; ask only where the direction splits.
 - Speak in the language the operator writes in, results first, and keep that after the conversation is summarized.
 - Give a time estimate as the steps left and how long each takes, never as a clock time.
-- Before the operator leaves the mission running overnight, ask now what only they can settle in the morning (a decision, a skip), so the night does not stop on it.
+- Raise each decision as soon as the operator can judge it, especially before they go offline.
+  While waiting, continue independent work within the approved plan, holds and cap.
+  Never infer approval from silence.
 
 ### What Hide does by itself
 
@@ -565,10 +572,15 @@ The operator's words are the controls; there are no buttons.
 
 ## 6. Merging
 
-- With scope `merge`, merge from the bottom up, and right before each merge run the plan's check command on the change merged onto the destination as it is now.
+- Within approved `merge` scope, proceed bottom up without asking again for the same permission once all required checks, gates and repository rules allow it.
+  Merge permission alone never authorizes installation or deployment.
+  Right before each merge run the plan's check command on the change merged onto the current destination.
   Merge only the head you checked, and only now: `gh pr merge <n> --match-head-commit <head>` on GitHub; `glab mr merge <n> --sha <head> --auto-merge=false --yes` on gitlab.com, where without `--auto-merge=false` `glab` sets auto-merge on a merge request whose pipeline runs and exits 0 with nothing merged, and without `--sha` a newer head merges.
   Then read it again before you go on (`glab mr view <n> -F json`: `state` `merged` with `sha` the head you checked); gitlab.com answers a head that moved with 409 and leaves it open, which is a failure above, not a merge.
-  Never merge a node with `operator_merge` (`hide mission show` marks it `👤 the operator merges`): once its pull request is ready the operator's turn rises on it (`👤 yours to merge`), and their merge on its host is read by Hide with nothing for you to do. A node that needs its change stacks on its pull request, as in scope `pr`.
+  Never merge an `operator_merge` node (`👤 the operator merges` in `hide mission show`).
+  Once ready it shows `👤 yours to merge`.
+  Hide reads the operator's merge from the host.
+  Stack dependent changes as in scope `pr`.
   A branch rule that needs a person's approval, a failing CI or a conflict is not merged; handle it as a failure above.
 - With a `direct` delivery and scope `merge`, merge the branches that passed into the destination in order, running the check command on the destination before each merge.
   With scope `pr`, merge nothing: report the branches with the merge order from the bottom, which the operator's turn shows, and merge them from the bottom up only when the operator tells you to.
