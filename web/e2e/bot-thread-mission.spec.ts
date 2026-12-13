@@ -4,6 +4,7 @@ import path from "node:path";
 import { toPage } from "../../desktop/src/main/wirePath";
 import { listedWorkspaces, type DeskMentions, type DeskSection, type DeskThreadsSection, type Workspace } from "../src/snapshot";
 import { installAgentRunner } from "./agent-pane";
+import { bundledExecutable } from "./bundled-app";
 import { startFixture } from "./engine-fixture";
 import { deskStore } from "./hide-bot-stack";
 import { connectControl, useControl } from "./hided-control.mjs";
@@ -26,8 +27,13 @@ test("a bot thread runs hide mission in its own folder unless a project is selec
     const version = JSON.parse(fs.readFileSync("../contracts/desk-adapters/claude/package.json", "utf8")).dependencies[name];
     const dir = path.join(daemon.home, ".hide", "desk-adapters", "claude-" + version);
     const pkg = path.join(dir, "node_modules", name);
-    fs.mkdirSync(path.join(pkg, "dist"), { recursive: true });
-    fs.copyFileSync("../web/e2e/bot-mission-seat.cjs", path.join(pkg, "dist", "index.js"));
+    // Desk starts the seat with the account environment. On Windows its
+    // USERPROFILE can differ from daemon.home. Exchange files beside the
+    // temporary adapter so neither process has to guess the other's home.
+    const seat = path.join(pkg, "dist");
+    fs.mkdirSync(seat, { recursive: true });
+    fs.copyFileSync("../web/e2e/bot-mission-seat.cjs", path.join(seat, "index.js"));
+    fs.writeFileSync(path.join(seat, "fixture.json"), JSON.stringify({ cli: bundledExecutable("hide"), repo }));
     fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name, version }));
     fs.writeFileSync(path.join(dir, ".hide-installed"), "");
     fs.copyFileSync(process.execPath, path.join(engine.root, "bin", fixtureExecutable("node")));
@@ -50,10 +56,12 @@ test("a bot thread runs hide mission in its own folder unless a project is selec
       }, "bot seat ready");
       const folder = path.join(daemon.stateDir, "desk", "bots", "b1");
       const run = async (step: string, mentions: object[] = []) => {
-        const file = path.join(daemon.home, step + ".json");
+        const file = path.join(seat, step + ".json");
         call({ send: { bot: "b1", text: "exercise " + step, intent: "test-" + step, mentions } });
         await expect.poll(() => fs.existsSync(file), { timeout: 60_000 }).toBe(true); // wait-ok: seat starts a real worker and returns the CLI answers
-        return JSON.parse(fs.readFileSync(file, "utf8"));
+        const answer = JSON.parse(fs.readFileSync(file, "utf8"));
+        expect(answer.failure).toBeUndefined();
+        return answer;
       };
       const asWorker = installAgentRunner(engine, daemon.stateDir);
       const result = await run("folder");
@@ -94,7 +102,6 @@ test("a bot thread runs hide mission in its own folder unless a project is selec
       fs.mkdirSync(nested);
       git(nested, ["init"]);
       git(nested, ["commit", "--allow-empty", "-m", "inside Desk"]);
-      fs.writeFileSync(path.join(daemon.home, "repo.txt"), repo);
       const scoped = await run("scoped");
       expect(scoped.created.value.mission.project).toBe(target);
       expect(scoped.nested).toMatchObject({ ok: false, error: { code: "mission_repo_unknown" } });
