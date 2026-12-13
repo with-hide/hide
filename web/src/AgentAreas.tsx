@@ -9,7 +9,7 @@ import { noteAreaFrame } from "./areaFrames";
 import { Button } from "./components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuShortcut, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
 import { Hint } from "./components/ui/tooltip";
-import { BotIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, SquareTerminalIcon } from "lucide-react";
+import { BotIcon, ChevronDownIcon, SquareTerminalIcon } from "lucide-react";
 import { PaneCanvas } from "./PaneGrid";
 import { commandLabel } from "./shortcutLabels";
 import { localDeviceId, type Checkout } from "./snapshot";
@@ -26,8 +26,7 @@ import { numberOf, numberedTabs } from "./numbering";
 import { useUiStore } from "./ui";
 import { useInterfaceTranslation } from "./i18n/client";
 import { groupSymbol } from "./components/group-mark";
-import { threadTabOf, useThreadTab, useThreadTabNames } from "./threadTabs";
-import { BotFace, HideBotFace } from "./components/bot-mark";
+import { threadTabOf, useThreadTabNames } from "./threadTabs";
 import { deskOn } from "./desk";
 
 const SharedAgentTree = createAreaTree<AgentItem>("agent");
@@ -93,7 +92,6 @@ export function AgentAreas({ checkout, actions, deviceId, remoteBody }: { checko
     // and the tab's status (`WorkspaceNotices`), never a form over the terminal.
     body: (item, area) => isDraft(item.id) ? startForm(item.id, area.id) : <div className="relative flex min-h-0 flex-1 flex-col">
       <PaneMovePreview areaId={area.id} />
-      {!remote && deskShown && threadTabOf(checkout, item.id) ? <ThreadTabCrumb checkout={checkout} tabId={item.id} actions={actions} /> : null}
       {remote ? remoteBody?.(single ? null : item.id) : <PaneCanvas key={item.id} tab={checkout.tabs.find((tab) => tab.id === item.id) ?? null} actions={actions} />}
     </div>,
     empty: (area) => layout.groups ? startForm(null, area.id) : <AreaEmpty state="no-agent-tab" text={t("panes.agent.noTab")}><Button variant="secondary" onClick={() => actions.createTab(area.id)} data-empty-new-tab="true">{t("panes.area.newTab")}</Button></AreaEmpty>,
@@ -145,26 +143,6 @@ export function AgentAreas({ checkout, actions, deviceId, remoteBody }: { checko
     onDraw: (frame) => noteAreaFrame("agent", frame ? { ...frame, layout, workspace, remote: single } : null),
   };
   return <PaneMoveProvider key={`${device}\0${checkout.path}\0${layout.group_id ?? ""}`} checkout={checkout} layout={layout} deviceId={device} actions={actions}><SharedAgentTree layout={layout} adapter={adapter} /></PaneMoveProvider>;
-}
-
-/**
- * The way back from a thread tab to its thread: `<bot> › #n` above its panes, a ‹ showing while it is pointed at,
- * opening the thread in its bot's room (Doop 'Bot group tab 12-04'). A bot this window does not know yet draws Hide
- * Bot's face and the thread's number alone.
- */
-function ThreadTabCrumb({ checkout, tabId, actions }: { checkout: Checkout; tabId: string; actions: Actions }) {
-  const { t } = useInterfaceTranslation();
-  const thread = useThreadTab(checkout, tabId);
-  if (!thread) return null;
-  const number = thread.tab.thread;
-  return <div className="flex h-(--size-tab-strip) shrink-0 items-center border-b border-border px-xs" data-thread-tab-crumb={number}>
-    <Button variant="row-action" size="sm" aria-label={`${t("deskBots.row.open")}: #${number}`} onClick={() => actions.openDeskThread(number, thread.tab.bot ?? undefined)} className="group min-w-0 gap-xs px-xs text-caption">
-      <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" />
-      {thread.bot ? <BotFace bot={thread.bot} size="mark" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />}
-      {thread.bot ? <><span className="truncate">{thread.bot.name}</span><ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" /></> : null}
-      <span className="shrink-0 tabular-nums">#{number}</span>
-    </Button>
-  </div>;
 }
 
 /**

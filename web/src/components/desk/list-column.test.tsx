@@ -59,7 +59,7 @@ async function draw(lane: DeskLane) {
   return { host, calls, changes, doubleClick };
 }
 
-it("folded, draws each group as one line, its number beside its mark and its most urgent session's dot on the corner, pressed as its group's head (operator 2026-12-12, mission-148 mockup v2)", async () => {
+it("folded, draws each group as one line, its number beside its mark and its most urgent session's dot on the corner, 볼 것 and 작업 unfolding the column and a mission opening its map (operator 2026-12-12, mission-148 mockup v2; 2026-12-13)", async () => {
   const { host, calls } = await draw({ view_width: null, session_width: null, list_width: 300, list_folded: true });
   expect(host.querySelector("[data-desk-list-column]")?.getAttribute("data-desk-list-column")).toBe("rail");
   expect(host.querySelector("[data-thread-list]"), "the list waits for the column to unfold").toBeNull();
@@ -82,7 +82,8 @@ it("folded, draws each group as one line, its number beside its mark and its mos
   await act(async () => views.click());
   await act(async () => mission.click());
   await act(async () => work.click());
-  expect(calls).toEqual(["views", "mission:mission-141", "unfold"]);
+  // 볼 것 unfolds the column rather than showing them all, so a thread whose rail has no 작업 line still unfolds (2026-12-13).
+  expect(calls).toEqual(["unfold", "mission:mission-141", "unfold"]);
 });
 
 it("rail's 작업 line overlaps the marks of the two kinds its most urgent sessions run, by the core's rank, and dims once every session ended", async () => {
