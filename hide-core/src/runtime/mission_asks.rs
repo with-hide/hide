@@ -162,10 +162,9 @@ pub(super) fn asks_of(
     // Answered, the decision leaves the row at once while the answer is on
     // its way (`보냄 · 전달 대기` on the map); one that did not arrive asks
     // again.
-    let answered =
-        view.answer.as_ref().is_some_and(|answer| {
-            answer.key == question && answer.state != AnswerState::Unconfirmed
-        }) && view.answer_failed.is_none();
+    let answered = view.answer.as_ref().is_some_and(|answer| {
+        answer.key == question && answer.state != Some(AnswerState::Unconfirmed)
+    }) && view.answer_failed.is_none();
     let deciding = open && view.decision.is_some() && !answered;
     if deciding {
         // A decision from before questions carried their time is dated by

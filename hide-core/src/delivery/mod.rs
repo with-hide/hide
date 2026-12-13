@@ -160,6 +160,11 @@ impl Actor {
         (number.to_string() == digits).then_some(number)
     }
 
+    /// A thread number is local to the device holding its seat.
+    pub(crate) fn desk_thread_on(&self, node: &str) -> Option<u64> {
+        self.desk_thread_number().filter(|_| self.device_id == node)
+    }
+
     /// Whether this is Hide Bot's own: its one shared identity or a
     /// thread's (D-33). What either started is Hide Bot's work, never
     /// Hide AI's.

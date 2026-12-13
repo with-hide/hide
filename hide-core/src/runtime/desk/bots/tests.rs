@@ -1,3 +1,4 @@
+use crate::coordination::{AgentRecord, ParentSeat};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -1214,13 +1215,12 @@ fn a_deleted_bot_s_sessions_become_the_operator_s_and_its_threads_go_with_every_
     runtime.compose_desk_sections();
     assert_eq!(bots(runtime)[1]["running"], 1);
     assert_eq!(bots(runtime)[1]["threads"], 1);
-    // The session takes a mission: the operator's from then (D-39), and
-    // still one of the sessions the delete says keep running (B28).
+    // Conducting a mission changes neither the parent nor its work count.
     let mut mission = crate::missions::tests::mission();
     mission.conductor.agent_id = Some(child);
     runtime.missions.book.missions.push(mission);
     runtime.compose_desk_sections();
-    assert!(runtime.bot_work_kept().is_empty());
+    assert_eq!(runtime.bot_work_kept().len(), 1);
     assert_eq!(bots(runtime)[1]["running"], 1);
     runtime.missions.book.missions.clear();
     // Hide's thread names the bot's: its chip reads as gone once the bot is (B15).
@@ -1277,12 +1277,9 @@ fn a_deleted_bot_s_sessions_become_the_operator_s_and_its_threads_go_with_every_
     );
 }
 
-/// B28, B52, D-39: a mission's Conductor a thread handed off with no
-/// parent stays the operator's, and still counts as running for its bot
-/// with the worker it delegated, and is the bot's for a mission's `from`.
+/// An older parentless start has no place in a bot's count.
 #[test]
-fn a_conductor_a_thread_handed_off_counts_for_its_bot_and_stays_the_operator_s() {
-    use crate::coordination::{AgentRecord, ParentSeat};
+fn a_legacy_handoff_does_not_count_for_the_bot() {
     let root = tempfile::tempdir().unwrap();
     let mut fixture = Fixture::new(root.path());
     let thread = fixture
@@ -1321,11 +1318,7 @@ fn a_conductor_a_thread_handed_off_counts_for_its_bot_and_stays_the_operator_s()
     make(runtime, json!({"name": "Planner"})).unwrap();
     runtime.desk.threads.parts_mut(1).unwrap().0.bot = Some("b1".into());
     runtime.compose_desk_sections();
-    assert_eq!(
-        bots(runtime)[1]["running"],
-        3,
-        "its child, the Conductor and its worker"
-    );
+    assert_eq!(bots(runtime)[1]["running"], 1, "just its child");
     assert_eq!(
         runtime.bot_work_kept().len(),
         1,
@@ -1333,7 +1326,7 @@ fn a_conductor_a_thread_handed_off_counts_for_its_bot_and_stays_the_operator_s()
     );
     let mut mission = crate::missions::tests::mission();
     mission.conductor.agent_id = Some("conductor".into());
-    assert!(runtime.bot_started_conductor(&mission.conductor));
+    assert!(runtime.conductor_thread(&mission.conductor.actor).is_none());
 }
 
 /// B28, review round 1: a delete is steps that each wait for the disk, and

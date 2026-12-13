@@ -71,7 +71,7 @@ listed! {
         MissionAsk = "mission_ask", "An open mission asks the operator";
         FinishedMissionAsk = "finished_mission_ask", "A finished mission still asks the operator";
         PutAwayMissionAsk = "put_away_mission_ask", "A mission that asks, put away by the operator";
-        ThreadMissionAsk = "thread_mission_ask", "A mission a Hide Bot thread's session conducts asks the operator";
+        ThreadMissionAsk = "thread_mission_ask", "A Hide Bot thread conducts a mission that asks the operator";
         AutomationPaused = "automation_paused", "An automation stopped for a person to fix";
         AutomationPausedByOperator = "automation_paused_by_operator", "An automation the operator paused";
         AutomationLook = "automation_look", "A once automation's ended run, not opened yet";
@@ -478,7 +478,8 @@ pub fn row(kind: NoticeKind) -> Row {
         // A thread is a session whose parent is its bot: its finished reply
         // not read stands where a session's finished turn does (mission-132
         // bot-reads, operator decision 2026-12-05), a bot automation's
-        // posted run among them.
+        // posted run among them. A successful mission wake while the mission
+        // runs stays read unless the operator explicitly marks it unread.
         BotThreadUnreadReply => Row {
             sidebar: DONE,
             tasks: DONE,

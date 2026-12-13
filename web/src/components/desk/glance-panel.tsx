@@ -1,11 +1,12 @@
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon, PanelRightIcon, SettingsIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { missionCounts } from "../../missions";
 import type { DeskJob } from "../../desk";
 import { roomProjects, startedBy, type RoomProject } from "../../deskBots";
 import { oneRowPerShown } from "../../deskThreads";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
-import type { DeskBotFilter, DeskBotPart, DeskGlance, DeskGlanceFile, DeskMission } from "../../snapshot";
+import type { DeskBotFilter, DeskBotPart, DeskGlance, DeskGlanceFile, DeskMission, Mission, BotThreadRef } from "../../snapshot";
 import { Elapsed } from "../elapsed";
 import { MissionRowFace } from "../mission-chip";
 import { Button } from "../ui/button";
@@ -24,21 +25,26 @@ export const GLANCE_FILE_ROWS = 3;
 /** A mission that ended: listed behind `› 끝남 n`. */
 const MISSION_ENDED: ReadonlySet<DeskMission["status"]> = new Set(["done", "cancelled"]);
 
-/** What 개요 gathers for one bot (PRD Hide Bot 2 D-47): the missions its threads started, its files, and each pane's session name. */
-export type BotGlance = { missions: DeskJob[]; files: DeskGlanceFile[]; names: ReadonlyMap<string, string> };
+/** A mission belongs to the bot whose thread conducts it, independent of
+ * the jobs window. Scene previews carry just the mission row's counts. */
+type GlanceSource = Mission | (DeskMission & { conductor: { thread?: BotThreadRef }; workspace_id: string; project: string });
+type GlanceMission = { thread: number; mission: DeskMission; project: DeskJob["project"] };
+export type BotGlance = { missions: GlanceMission[]; files: DeskGlanceFile[]; names: ReadonlyMap<string, string> };
 
-/**
- * 개요's rows for bot `bot`: each mission a Conductor its threads started leads (once), and the Views its threads and
- * the sessions they started opened, newest first after the ones not looked at (the core's order).
- */
-export function botGlance(glance: Pick<DeskGlance, "files">, cards: readonly DeskJob[], bot: string): BotGlance {
-  const missions: DeskJob[] = [];
-  for (const card of cards) {
-    if (card.mission && startedBy(card) === bot && !missions.some((one) => one.mission?.id === card.mission?.id)) missions.push(card);
+export function botGlance(glance: Pick<DeskGlance, "files">, cards: readonly DeskJob[], bot: string, records: readonly GlanceSource[] = []): BotGlance {
+  const missions: GlanceMission[] = [];
+  for (const record of records) {
+    const owner = record.conductor.thread;
+    if (!owner || startedBy(owner) !== bot) continue;
+    // MissionRowFace reads the live turn from the notice list.
+    const mission = "nodes" in record
+      ? { id: record.id, title: record.title, status: record.status, ...missionCounts(record), turn: null, delay: record.delay }
+      : record;
+    missions.push({ thread: owner.thread, mission, project: { workspace_id: record.workspace_id, label: record.project } });
   }
   // The core keeps a file once per thread that opened it, for each thread's chips; the room lists it once.
   const files = oneRowPerShown(glance.files.filter((file) => startedBy(file) === bot));
-  // A file names the session that opened it, a mission's Conductor among them.
+  // A file names the session that opened it.
   const names = new Map(cards.flatMap((card) => (card.pane_id ? [[card.pane_id, card.title] as const] : [])));
   return { missions, files, names };
 }
@@ -92,8 +98,8 @@ export function GlancePanel({ now = null, week, projects, start = null, automati
   threadLabel: (thread: number) => string;
   /** `⚙`: the press that stands the bot's settings at the right; null on a core before many bots. */
   settings?: (() => void) | null;
-  /** A mission row: its Conductor's card, whose thread opens with that tab in front and the map beside it (B50). */
-  onMission: (conductor: DeskJob, mission: string) => void;
+  /** The mission row opens its conducting thread with the map beside it (B50). */
+  onMission: (thread: number, mission: string) => void;
   onFile: (file: DeskGlanceFile) => void;
   onFold: () => void;
 }) {
@@ -127,8 +133,8 @@ export function GlancePanel({ now = null, week, projects, start = null, automati
         {connections}
         {missions.length > 0 ? (
           <Part head={<PartHead icon={<KindIcon kind="mission" />} label={<CountedName phrase={(options) => t("desk.glance.missions", options)} count={missions.length} />} />} label={t("desk.glance.missions", { count: missions.length })} kind="missions">
-            <Folded rows={missions} ended={(card) => MISSION_ENDED.has(card.mission!.status)} more={(count) => t("desk.glance.ended", { count })} data="missions">
-              {(card) => <MissionRow key={card.mission!.id} card={card} thread={card.thread == null ? null : threadLabel(card.thread)} onOpen={(mission) => onMission(card, mission)} />}
+            <Folded rows={missions} ended={(card) => MISSION_ENDED.has(card.mission.status)} more={(count) => t("desk.glance.ended", { count })} data="missions">
+              {(card) => <MissionRow key={card.mission.id} card={card} thread={threadLabel(card.thread)} onOpen={(mission) => onMission(card.thread, mission)} />}
             </Folded>
           </Part>
         ) : null}
@@ -268,8 +274,8 @@ function MoreLine({ label, open, onToggle, data }: { label: string; open: boolea
  * A mission the bot's thread started (B50, Doop ⑬): a plain row, the whole row opening its map, the thread it came
  * from at its end.
  */
-function MissionRow({ card, thread, onOpen }: { card: DeskJob; thread: string | null; onOpen: (mission: string) => void }) {
-  const mission = card.mission!;
+function MissionRow({ card, thread, onOpen }: { card: GlanceMission; thread: string | null; onOpen: (mission: string) => void }) {
+  const mission = card.mission;
   return (
     <RowButton className={cn(GLANCE_ROW, "items-start py-xs")} aria-label={mission.title} data-desk-glance-mission={mission.id} onClick={() => onOpen(mission.id)}>
       <MissionRowFace mission={mission} end={thread ? <span className="max-w-[45%] shrink-0 truncate text-caption text-muted-foreground" data-desk-glance-thread={thread}>{thread}</span> : null} />

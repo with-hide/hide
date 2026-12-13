@@ -4289,7 +4289,10 @@ fn a_banner_answer_waits_for_its_question_and_is_kept_once() {
     let view = runtime.snapshot.missions.items[0].answer.clone().unwrap();
     assert_eq!(
         (view.text.as_str(), view.state),
-        ("#1503", crate::runtime::missions::AnswerState::Sending)
+        (
+            "#1503",
+            Some(crate::runtime::missions::AnswerState::Sending)
+        )
     );
     let due = runtime.mission_answers_due();
     assert_eq!(due.len(), 1);
@@ -4302,7 +4305,7 @@ fn a_banner_answer_waits_for_its_question_and_is_kept_once() {
             .as_ref()
             .unwrap()
             .state,
-        crate::runtime::missions::AnswerState::Waiting
+        Some(crate::runtime::missions::AnswerState::Waiting)
     );
     runtime.mission_answer_typing("mission-1", 1);
     runtime.mission_answer_sent("mission-1", 1, Ok(()));
@@ -4579,7 +4582,7 @@ fn an_answer_the_engine_may_have_typed_is_typed_again_only_when_the_operator_sen
             .as_ref()
             .unwrap()
             .state,
-        AnswerState::Sending
+        Some(AnswerState::Sending)
     );
     assert!(
         runtime.missions.book.missions[0]
@@ -4612,7 +4615,7 @@ fn an_answer_the_engine_may_have_typed_is_typed_again_only_when_the_operator_sen
     let view = &runtime.snapshot.missions.items[0];
     assert_eq!(
         (view.answer.as_ref().unwrap().state, view.answer_failed),
-        (AnswerState::Unconfirmed, None)
+        (Some(AnswerState::Unconfirmed), None)
     );
     // Another answer to the same question is still the first one.
     assert!(!runtime.mission_answer_event("mission-1", 1, None, Some("other".into()), false));

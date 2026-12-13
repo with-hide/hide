@@ -629,11 +629,7 @@ mod tests {
         assert_eq!(answer.author, hermes(&id));
 
         assert!(!bot.sends().is_empty(), "the answer went");
-        assert!(super::super::tests::event(
-            &mut bot.runtime,
-            "desk_settings_set",
-            json!({"permission": "agent"})
-        ));
+        crate::runtime::desk::tests::ask_permission(&mut bot.runtime);
         let grant = bot.runtime.desk.test_seat().grant.expect("the seat");
         bot.runtime
             .test_seat_report(permission_with(grant, "rm -rf build", claude_options()));

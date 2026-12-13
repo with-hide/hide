@@ -1,7 +1,7 @@
-import { ArrowUpIcon, ChevronDownIcon, CircleAlertIcon, HandIcon, LoaderCircleIcon, PaperclipIcon, ShieldIcon, SquareIcon, XIcon, type LucideIcon } from "lucide-react";
+import { ArrowUpIcon, ChevronDownIcon, CircleAlertIcon, LoaderCircleIcon, PaperclipIcon, SquareIcon, XIcon } from "lucide-react";
 import { useContext, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref, type UIEvent } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES } from "../../attachments";
-import type { DeskAgent, DeskAgentId, DeskAgentWord, DeskChoice, DeskPermission, DeskSelection } from "../../desk";
+import type { DeskAgent, DeskAgentId, DeskAgentWord, DeskChoice, DeskSelection } from "../../desk";
 import { agentPickable, deskAgentLines, deskAgentWord, deskLineKey } from "../../desk";
 import { itemName } from "../../agentProfiles";
 import type { AgentUsage } from "../../generated/hided-ws";
@@ -22,7 +22,7 @@ import { FileMark } from "../file-mark";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Kbd } from "../ui/kbd";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import type { DeskMenuIds } from "./desk-menu";
 import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover";
 import { Textarea } from "../ui/textarea";
@@ -33,7 +33,7 @@ import { composingKey } from "../../keys";
 import { useNoticeFloor } from "../../noticeFloor";
 import type { DeskDraft } from "../../ui";
 import type { DeskContextUsage } from "../../snapshot";
-import { DESK_MENU_DROPDOWN, DESK_MENU_GAP, DESK_MENU_HEADING, DESK_MENU_PANEL } from "./desk-menu";
+import { DESK_MENU_DROPDOWN, DESK_MENU_GAP, DESK_MENU_PANEL } from "./desk-menu";
 import { ContextMeter } from "./context-meter";
 import { useFileDropOver } from "./file-drop";
 import { caretOnEdgeLine } from "./caret-line";
@@ -395,7 +395,7 @@ function AgentWord({ word, ...data }: { word: DeskAgentWord } & Record<`data-${s
 }
 
 /** One of the bar's three menus: its trigger names the value, and pressing it opens the choices. */
-function BarMenu({ name, hint, value, open, onOpenChange, highlight = false, wide = false, picker = false, disabled = false, whole = false, first = false, touch = false, children, ...data }: { name: string; /** The trigger's hint, its name by default. */ hint?: string; value: ReactNode; open?: boolean; onOpenChange?: (open: boolean) => void; highlight?: boolean; /** A menu whose choices carry a line under their name. */ wide?: boolean; /** The start panel's menu surface rather than the composer's: the agent menu, drawn as the new-agent menu (operator 2026-12-06). */ picker?: boolean; disabled?: boolean; /** Never cut: the permission menu keeps its words whole while the menus after it give way (mission-132). */ whole?: boolean; /** Gives way before the others: the model and effort, so the agent's mark stays. */ first?: boolean; /** The phone's size: a finger's height. */ touch?: boolean; children: ReactNode } & Record<`data-${string}`, string>) {
+function BarMenu({ name, hint, value, open, onOpenChange, highlight = false, wide = false, picker = false, disabled = false, whole = false, first = false, touch = false, children, ...data }: { name: string; /** The trigger's hint, its name by default. */ hint?: string; value: ReactNode; open?: boolean; onOpenChange?: (open: boolean) => void; highlight?: boolean; /** A menu whose choices carry a line under their name. */ wide?: boolean; /** The start panel's menu surface rather than the composer's: the agent menu, drawn as the new-agent menu (operator 2026-12-06). */ picker?: boolean; disabled?: boolean; /** Never cut: the effort keeps its words whole while the model gives way (mission-132). */ whole?: boolean; /** Gives way before the others: the model and effort, so the agent's mark stays. */ first?: boolean; /** The phone's size: a finger's height. */ touch?: boolean; children: ReactNode } & Record<`data-${string}`, string>) {
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange} modal={false}>
       <Hint label={hint ?? name}>
@@ -543,7 +543,7 @@ function BarValue({ name, hint, touch = false, first = false, children, ...data 
 
 /**
  * A model or effort menu's rows, a session's bar's and a bot box's alike: the one the slot shows is checked, a press on
- * it changes nothing, and the row the agent's default ran (`byDefault`) takes the permission menu's mark for its
+ * it changes nothing, and the row the agent's default ran (`byDefault`) takes a badge for its
  * default, `기본`.
  */
 function ChoiceRows({ choices, slot, onPick }: { choices: readonly DeskChoice[]; slot: ShownChoice; onPick: (value: string) => void }) {
@@ -640,61 +640,5 @@ export function SessionAgentBar({ agent, model, effort, switchHint, signIn = nul
       {slot("model", model, onModel)}
       {slot("effort", effort, onEffort)}
     </div>
-  );
-}
-
-const PERMISSIONS: readonly DeskPermission[] = ["allow_all", "agent"];
-
-const PERMISSION_NAME: Record<DeskPermission, MessageKey> = {
-  allow_all: "desk.permission.allow_all",
-  agent: "desk.permission.agent",
-};
-
-/** Each level's mark (feedback 1 frame P 가): a shield for `다 허용`, a raised hand for `에이전트대로`, which stops at each ask. */
-const PERMISSION_ICON: Record<DeskPermission, LucideIcon> = {
-  allow_all: ShieldIcon,
-  agent: HandIcon,
-};
-
-/**
- * Under Desk's composer, before the agent (D-92, feedback 1 frame A2): how
- * Desk answers what its agent asks to run, the same for every agent. `다
- * 허용`, the default, runs every request without asking; `에이전트대로` asks
- * as the operator set the agent up, as in the terminal, naming the agent
- * chosen beside it. A choice sends one event; the core holds it.
- */
-export function DeskPermissionMenu({ permission, agent, open, onPermission }: {
-  permission: DeskPermission;
-  /** The chosen agent's name, which `에이전트대로`'s line names; null before one is chosen. */
-  agent: string | null;
-  /** Opens the menu, for review. */
-  open?: boolean;
-  onPermission: (permission: DeskPermission) => void;
-}) {
-  const { t } = useInterfaceTranslation();
-  const Chosen = PERMISSION_ICON[permission];
-  return (
-    <BarMenu name={t("desk.permission.name")} whole value={<><Chosen aria-hidden="true" className="size-(--size-icon-sm)" />{t(PERMISSION_NAME[permission])}</>} open={open} highlight={open} wide data-desk-bar="permissions" data-desk-permission={permission}>
-      <DropdownMenuLabel className={DESK_MENU_HEADING}>{t("desk.permission.heading")}</DropdownMenuLabel>
-      <DropdownMenuRadioGroup value={permission} onValueChange={(value) => value !== permission && onPermission(value as DeskPermission)}>
-        {PERMISSIONS.map((one) => {
-          const Icon = PERMISSION_ICON[one];
-          return (
-          <DropdownMenuRadioItem key={one} value={one} className="items-start gap-sm" data-desk-permission-choice={one}>
-            <Icon aria-hidden="true" className="mt-xxs size-(--size-icon) text-foreground" data-desk-permission-icon={one} />
-            <span className="flex min-w-0 flex-col gap-xxs">
-              <span className="flex items-center gap-xs text-foreground">
-                {t(PERMISSION_NAME[one])}
-                {one === "allow_all" ? <Badge variant="outline">{t("desk.permission.default")}</Badge> : null}
-              </span>
-              <span className="whitespace-normal break-keep text-caption text-subtle-foreground">
-                {one === "allow_all" ? t("desk.permission.allow_allDetail") : t("desk.permission.agentDetail", { agent: agent ?? t("desk.bar.agent") })}
-              </span>
-            </span>
-          </DropdownMenuRadioItem>
-          );
-        })}
-      </DropdownMenuRadioGroup>
-    </BarMenu>
   );
 }

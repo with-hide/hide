@@ -122,7 +122,8 @@ fn a_thread_makes_its_mission_in_its_project_and_conducts_it_as_itself() {
             .mission_view_of("mission-1")
             .unwrap()
             .conductor
-            .thread,
+            .thread
+            .map(|opens| opens.thread),
         Some(thread)
     );
     by_thread(&mut runtime, criteria_plan()).unwrap();
@@ -616,8 +617,7 @@ fn a_seat_commands_no_node_of_another_mission_it_was_bound_to() {
 
 /// Review round 1, S5 (D-11, B24): the refusal reads the row's owner the
 /// core lays once: a session below one the thread started, kept by the
-/// thread, makes no mission, and one whose row the thread does not answer
-/// (a mission's session the thread only stands for) is not refused here.
+/// thread, makes no mission. A session with no parent may create one.
 #[test]
 fn a_session_the_thread_keeps_by_its_row_makes_no_mission() {
     let fixture = conducting();
@@ -627,7 +627,7 @@ fn a_session_the_thread_keeps_by_its_row_makes_no_mission() {
         &mut runtime,
         &[
             ("reviewer", Some(crate::model::BotOwner::kept(thread))),
-            ("sender", Some(crate::model::BotOwner::mission(thread))),
+            ("sender", None),
         ],
     );
     assert_eq!(
@@ -670,5 +670,415 @@ fn a_thread_records_its_own_check_in_its_missions_folder() {
     assert_eq!(
         line_state(&runtime, "check"),
         crate::mission_criteria::CriterionState::Pass
+    );
+}
+
+/// PRD bot-thread-conductor D-07, D-15, B4, B17 (c1): the mission screens'
+/// Conductor of a thread's mission names the thread a press goes to, which
+/// takes the operator's answer, and that answer carries no delivery state;
+/// no row names a thread to open in its own place any more.
+#[test]
+fn a_thread_conductors_view_names_its_thread_and_its_answer_has_no_delivery_state() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let thread = thread_seat(&mut runtime);
+    by_thread(
+        &mut runtime,
+        json!({"op": "create", "title": "Fix the bug"}),
+    )
+    .unwrap();
+    by_thread(&mut runtime, criteria_plan()).unwrap();
+    by_thread(
+        &mut runtime,
+        json!({"op": "decide", "line": "Which base?", "options": ["main", "next"]}),
+    )
+    .unwrap();
+    assert_eq!(
+        runtime.answer_mission("mission-1", 1, Some(1), None, false),
+        Ok(true)
+    );
+    assert!(
+        runtime.mission_answers_due().is_empty(),
+        "a thread's answer never goes to the doorbell"
+    );
+    let view = serde_json::to_value(runtime.mission_view_of("mission-1").unwrap()).unwrap();
+    assert_eq!(view["conductor"]["thread"], json!({"thread": thread}));
+    assert_eq!(view["conductor"]["takes_answers"], true);
+    assert_eq!(
+        view["answer"],
+        json!({"key": 1, "text": "main", "option": 1}),
+        "no delivery state, nothing to send again"
+    );
+
+    rows_owned(
+        &mut runtime,
+        &[("w1:p9", Some(crate::model::BotOwner::kept(thread)))],
+    );
+    let row = serde_json::to_value(&runtime.snapshot.navigator.agents[0]).unwrap();
+    assert!(row.get("bot_owner").is_some() && row.get("opens").is_none());
+}
+
+#[test]
+fn binding_a_worker_does_not_reparent_it_or_grant_the_thread_input() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    thread_seat(&mut runtime);
+    let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+    let outside = ledger
+        .agents
+        .iter_mut()
+        .find(|a| a.id == "agent-2")
+        .unwrap();
+    outside.parent = Some("agent-1".into());
+    runtime.hide_started = crate::coordination::started::hide_started(&ledger);
+    runtime.delivery_ledger = Ok(Arc::new(ledger));
+    by_thread(
+        &mut runtime,
+        json!({"op":"create","title":"Test an outside registration"}),
+    )
+    .unwrap();
+    by_thread(&mut runtime, criteria_plan()).unwrap();
+    by_thread(&mut runtime, json!({"op":"start"})).unwrap();
+    by_thread(
+        &mut runtime,
+        json!({"op":"node","node":"fix","patch":{"status":"working","agent_id":"agent-2"}}),
+    )
+    .unwrap();
+    let ledger = runtime.delivery_state().unwrap();
+    assert_eq!(
+        ledger
+            .agents
+            .iter()
+            .find(|a| a.id == "agent-2")
+            .unwrap()
+            .parent
+            .as_deref(),
+        Some("agent-1")
+    );
+    assert!(
+        !runtime
+            .bot_work_kept()
+            .iter()
+            .any(|w| w.agent_id.as_deref() == Some("agent-2"))
+    );
+}
+
+#[test]
+fn a_resting_thread_raises_one_card_after_twenty_minutes_without_a_parent() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    net_standing(&mut runtime, Starter::Operator);
+    runtime.open_test_desk();
+    let thread = runtime.test_thread();
+    let m = runtime.missions.book.get_mut("mission-1").unwrap();
+    m.conductor.actor = Actor::desk_thread(thread, crate::node::TEST_NODE);
+    m.conductor.agent_id = None;
+    let now = crate::runtime::unix_milliseconds();
+    runtime.drive_mission_health(now);
+    rested_minutes_ago(&mut runtime, 19);
+    assert!(net_view(&runtime).is_none());
+    rested_minutes_ago(&mut runtime, 21);
+    runtime.drive_safety_net_parents(now);
+    assert!(net_parent(&runtime).is_none());
+    let card = net_view(&runtime).expect("the operator's card");
+    assert!(card.parent_told.is_none());
+    assert!(net_asks(&runtime));
+}
+
+#[test]
+fn an_older_threads_conductor_still_gets_its_question_resend_and_parent_letter_on_both_starts() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    net_standing(&mut runtime, Starter::Thread);
+    let now = crate::runtime::unix_milliseconds();
+    assert!(runtime.drive_safety_net_parents(now));
+    let told = net_parent(&runtime).unwrap();
+    assert_eq!(told.letter, crate::missions::NetLetter::Owed);
+    let thread = told.thread.unwrap();
+    runtime.test_thread_mission(thread, "mission-1");
+    runtime
+        .decide_mission(
+            "mission-1",
+            Some("Which base?".into()),
+            (None, vec![], None, None, vec![]),
+            None,
+            now,
+        )
+        .unwrap();
+    let key = runtime.missions.book.missions[0]
+        .question
+        .as_ref()
+        .unwrap()
+        .key;
+    assert_eq!(
+        runtime.answer_mission("mission-1", key, None, Some("Use main".into()), false),
+        Ok(true)
+    );
+    runtime.missions.book.missions[0]
+        .answer
+        .as_mut()
+        .unwrap()
+        .unconfirmed = true;
+    for _ in 0..2 {
+        net_restart(&mut runtime);
+        runtime.snapshot_delta_payload(0);
+        let mission = &runtime.missions.book.missions[0];
+        assert_eq!(mission.decision.as_deref(), Some("Which base?"));
+        assert!(mission.answer.as_ref().unwrap().unconfirmed);
+        assert_eq!(net_parent(&runtime).as_ref(), Some(&told));
+        assert!(
+            runtime
+                .mission_view_of("mission-1")
+                .unwrap()
+                .conductor
+                .thread
+                .is_none()
+        );
+        assert!(runtime.test_seat_turn().is_none());
+        assert!(runtime.mission_answers_due().is_empty());
+    }
+    assert_eq!(
+        runtime.answer_mission("mission-1", key, None, None, true),
+        Ok(true)
+    );
+    assert_eq!(runtime.mission_answers_due().len(), 1);
+    assert!(runtime.settle_net_letter("mission-1", now, Ok("letter-7".into()), now));
+    assert!(matches!(
+        net_parent(&runtime).unwrap().letter,
+        crate::missions::NetLetter::Sent { .. }
+    ));
+}
+
+#[test]
+fn a_merge_wait_transition_marks_the_thread_once_even_if_a_report_follows() {
+    for by in ["hide", "conductor"] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        for step in [
+            json!({"op":"create","title":"Stack"}),
+            json!({"op":"plan","plan":{"nodes":[{"key":"api","title":"API","kind":"change","criteria":["it works"],"delivery":"pr"}]}}),
+            json!({"op":"start"}),
+        ] {
+            command(&mut runtime, "sender", step).unwrap();
+        }
+        without_gate(&mut runtime);
+        command(
+            &mut runtime,
+            "sender",
+            json!({"op":"node","node":"api","patch":{"pr":7,"status":"done"}}),
+        )
+        .unwrap();
+        runtime.note_mission_pulls(
+            crate::node::TEST_NODE,
+            &github(vec![pull(7, "a1", PullRequestBadge::Open, None)], false),
+        );
+        runtime.open_test_desk();
+        let thread = runtime.test_thread();
+        runtime.test_thread_mission(thread, "mission-1");
+        let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+        mission.conductor.actor = Actor::desk_thread(thread, crate::node::TEST_NODE);
+        mission.conductor.agent_id = None;
+        let now = crate::runtime::unix_milliseconds();
+        mission.wakes.clear();
+        if by == "hide" {
+            runtime.tick_desk_mission_inputs();
+            assert!(runtime.hide_close("mission-1", now));
+            runtime.save_missions();
+            // No client pulls a snapshot. The local coordinator alone
+            // has to wake the closed seat, just once.
+            assert!(runtime.tick_desk_mission_inputs());
+            assert!(!runtime.tick_desk_mission_inputs());
+            let text = runtime
+                .test_thread_input(thread)
+                .expect("Hide's close wakes the thread");
+            assert!(text.contains("Hide closed mission mission-1"), "{text}");
+        } else {
+            runtime
+                .close_mission(
+                    "mission-1",
+                    crate::missions::MissionEnd::MergeWait,
+                    None,
+                    by,
+                    now,
+                )
+                .unwrap();
+            assert!(
+                runtime.test_thread_input(thread).is_none(),
+                "its own close needs no turn"
+            );
+        }
+        runtime.snapshot_delta_payload(0);
+        assert_eq!(
+            runtime.missions.book.missions[0].status,
+            crate::missions::MissionStatus::MergeWait
+        );
+        assert!(runtime.test_thread_unread(thread));
+        assert!(
+            runtime.desk_event(
+                crate::runtime::desk::DeskEvent::decode(
+                    "desk_thread_seen",
+                    json!({"thread":thread,"through":1})
+                )
+                .unwrap()
+            )
+        );
+        runtime
+            .close_mission(
+                "mission-1",
+                crate::missions::MissionEnd::MergeWait,
+                Some("Merge #7".into()),
+                "conductor",
+                now + 1,
+            )
+            .unwrap();
+        runtime.snapshot_delta_payload(0);
+        assert!(!runtime.test_thread_unread(thread));
+    }
+}
+
+#[test]
+fn a_gate_choice_reaches_the_thread_without_passing_the_gate_twice() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let key = reached_gate(&mut runtime);
+    let number = thread_seat(&mut runtime);
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    mission.conductor.actor = Actor::desk_thread(number, crate::node::TEST_NODE);
+    mission.conductor.agent_id = Some("agent-9".into());
+    assert_eq!(
+        runtime.answer_mission("mission-1", key, Some(1), None, false),
+        Ok(true)
+    );
+    let saved =
+        crate::missions::encode_mission(runtime.missions.book.get("mission-1").unwrap()).unwrap();
+    runtime.missions.book = crate::missions::decode(&saved).unwrap().book;
+    let mission = runtime.missions.book.get("mission-1").unwrap();
+    assert!(mission.question.is_none());
+    assert_eq!(mission.turn_answers.len(), 1);
+    assert_eq!(mission.turn_answers[0].answer.text, "Go on");
+    assert!(runtime.mission_answers_due().is_empty());
+    let count = runtime.missions.events["mission-1"].events.len();
+    runtime.mission_answer_taken("mission-1", key, number);
+    runtime.mission_answer_taken("mission-1", key, number);
+    assert!(
+        runtime
+            .missions
+            .book
+            .get("mission-1")
+            .unwrap()
+            .turn_answers
+            .is_empty()
+    );
+    assert_eq!(runtime.missions.events["mission-1"].events.len(), count);
+}
+
+/// The limit belongs to the thread, including work it still owes from an
+/// earlier mission. Seed the earlier book as it would load after restart.
+fn pending_in_another_mission(runtime: &mut Runtime, thread: u64, gate: bool) {
+    let mut old = crate::missions::tests::planned_mission();
+    old.id = "mission-99".into();
+    old.status = crate::missions::MissionStatus::Done;
+    old.conductor.actor = Actor::desk_thread(thread, crate::node::TEST_NODE);
+    old.turn_answers = (1..=32)
+        .map(|key| crate::missions::TurnAnswer {
+            question: format!("Question {key}"),
+            node: None,
+            gate,
+            answer: crate::missions::Answer {
+                key,
+                text: format!("Answer {key}"),
+                option: None,
+                at_unix_ms: key,
+                delivered: false,
+                unconfirmed: false,
+            },
+        })
+        .collect();
+    runtime.missions.book.missions.push(old);
+}
+
+#[test]
+fn a_full_thread_keeps_its_answers_and_still_accepts_a_gate() {
+    for settled in [false, true] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        let key = reached_gate(&mut runtime);
+        let number = thread_seat(&mut runtime);
+        let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+        mission.conductor.actor = Actor::desk_thread(number, crate::node::TEST_NODE);
+        mission.conductor.agent_id = Some("agent-9".into());
+        pending_in_another_mission(&mut runtime, number, settled);
+        assert_eq!(
+            runtime.answer_mission("mission-1", key, Some(1), None, false),
+            Ok(true)
+        );
+        let mission = runtime.missions.book.get("mission-1").unwrap();
+        assert!(mission.question.is_none());
+        assert!(
+            mission
+                .wakes
+                .iter()
+                .any(|wake| wake.to.is_none()
+                    && wake.event == crate::missions::WakeEvent::GatePassed)
+        );
+        let old = &runtime
+            .missions
+            .book
+            .get("mission-99")
+            .unwrap()
+            .turn_answers;
+        assert_eq!(old.len() + mission.turn_answers.len(), 32);
+        assert_eq!(old[0].answer.key, if settled { 2 } else { 1 });
+    }
+}
+
+#[test]
+fn a_full_thread_refuses_the_next_ordinary_answer_on_the_question_until_there_is_room() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op":"create","title":"Full"}),
+    )
+    .unwrap();
+    let thread = thread_seat(&mut runtime);
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    mission.conductor.actor = Actor::desk_thread(thread, crate::node::TEST_NODE);
+    mission.conductor.agent_id = Some("agent-9".into());
+    runtime
+        .decide_mission(
+            "mission-1",
+            Some("Next?".into()),
+            (None, vec![], None, None, vec![]),
+            None,
+            10,
+        )
+        .unwrap();
+    let key = runtime
+        .missions
+        .book
+        .get("mission-1")
+        .unwrap()
+        .question
+        .as_ref()
+        .unwrap()
+        .key;
+    pending_in_another_mission(&mut runtime, thread, false);
+    assert!(runtime.mission_answer_event("mission-1", key, None, Some("Go".into()), false));
+    let view = runtime.mission_view_of("mission-1").unwrap();
+    assert_eq!(
+        view.answer_failed,
+        Some(crate::missions::AnswerFailure::AnswersPending)
+    );
+    assert!(view.answer.is_none());
+    runtime.mission_answer_taken("mission-99", 1, thread);
+    assert_eq!(
+        runtime.mission_view_of("mission-1").unwrap().answer_failed,
+        None
+    );
+    assert_eq!(
+        runtime.answer_mission("mission-1", key, None, Some("Go".into()), false),
+        Ok(true)
     );
 }

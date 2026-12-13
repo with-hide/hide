@@ -7,9 +7,8 @@
 //! ([`Runtime::desk_thread_own_sessions`]): the row's `ending` lists them
 //! and the delete ends them, so the question names exactly what goes.
 //!
-//! A mission the thread handed off is never ended with it: its Conductor and
-//! workers run on, and the question says so. What a listed session
-//! delegated follows `hide agent end`'s rule and runs on as well.
+//! Deleting a Conductor leaves the mission without one. A session outside
+//! its direct children, including an older independent Conductor, runs on.
 
 use serde_json::json;
 
@@ -20,10 +19,7 @@ use crate::coordination::Command as AgentCommand;
 use crate::coordination::started::BotWork;
 use crate::delivery::worker::Prepared;
 use crate::delivery::{Actor, Command, HIDE_THREAD_ROLE};
-use crate::model::{
-    DeskThreadEnding, DeskThreadEndingSession, DeskThreadKeptMission, DeskThreadKeptSession,
-    SidebarAgentSnapshot,
-};
+use crate::model::{DeskThreadEnding, DeskThreadEndingSession, SidebarAgentSnapshot};
 
 /// How long one session's end may take before its delete answers that it
 /// did not end: its registration ends, then its pane closes on its machine.
@@ -85,10 +81,8 @@ impl SessionsEnd {
 impl Runtime {
     /// The sessions thread `thread` started itself that run now and that it
     /// still keeps, each with the sidebar row that shows it, in the order the
-    /// ledger keeps them: what `세션도 끝내기` ends. One that conducts a
-    /// mission is the operator's from then (`bot_work_kept`), as is a
-    /// session it handed off; neither is among them, nor what its sessions
-    /// delegated, nor a start that has not registered yet, which has no row.
+    /// ledger keeps them: what `세션도 끝내기` ends. This excludes starts
+    /// without a parent, grandchildren and starts with no registered row.
     fn desk_thread_own_sessions(&self, thread: u64) -> Vec<(&BotWork, &SidebarAgentSnapshot)> {
         self.bot_work_kept()
             .into_iter()
@@ -120,59 +114,7 @@ impl Runtime {
                     || crate::agent_state::axes::progressing(row),
             })
             .collect();
-        // What it leaves running: the sessions at or below one that conducts
-        // a mission, and the ones it handed off with what they delegated.
-        let kept: Vec<&BotWork> = self.bot_work_kept();
-        let started = &self.hide_started;
-        let missions_work: Vec<&BotWork> = started
-            .bot_work
-            .iter()
-            .filter(|work| {
-                work.thread == thread && !kept.iter().any(|own| std::ptr::eq(*own, *work))
-            })
-            .chain(
-                started
-                    .bot_handoffs
-                    .iter()
-                    .filter(|work| work.thread == thread),
-            )
-            .collect();
-        if sessions.is_empty() && missions_work.is_empty() {
-            return None;
-        }
-        let mut missions: Vec<DeskThreadKeptMission> = Vec::new();
-        for mission in self.missions.book.missions.iter().filter(|mission| {
-            mission.status.open()
-                && missions_work
-                    .iter()
-                    .any(|work| super::parent::work_conducts(work, &mission.conductor))
-        }) {
-            if !missions.iter().any(|kept| kept.id == mission.id) {
-                missions.push(DeskThreadKeptMission {
-                    id: mission.id.clone(),
-                    title: mission.title().to_owned(),
-                });
-            }
-        }
-        // The row each one of them shows, found as `desk_thread_own_sessions`
-        // finds a row, so an agent that took the pane later is not named.
-        let kept = missions_work
-            .iter()
-            .filter_map(|work| {
-                self.agent_rows()
-                    .find(|row| row.pane_id == work.pane_id && row.lineage_session == work.session)
-            })
-            .map(|row| DeskThreadKeptSession {
-                pane_id: row.pane_id.clone(),
-                title: row.identity_label.clone(),
-            })
-            .collect();
-        Some(DeskThreadEnding {
-            sessions,
-            missions,
-            mission_sessions: u32::try_from(missions_work.len()).unwrap_or(u32::MAX),
-            kept,
-        })
+        (!sessions.is_empty()).then_some(DeskThreadEnding { sessions })
     }
 
     /// [`Self::desk_thread_ending`], read only while the thread's facts say
@@ -343,9 +285,8 @@ mod tests {
 
     /// Thread 1 with two sessions of its own, the first at work and the
     /// second at rest, and a session it handed off; `conductor` names the
-    /// one a mission's Conductor is, by its pane. Its row and the mission's
-    /// title.
-    fn thread_with_a_mission(fixture: &mut Bot, conductor: &str) -> (serde_json::Value, String) {
+    /// one a mission's Conductor is, by its pane. Returns the thread row.
+    fn thread_with_a_mission(fixture: &mut Bot, conductor: &str) -> serde_json::Value {
         let child = fixture.child.clone();
         let second = fixture.second("w1:p3");
         let origin = fixture
@@ -372,6 +313,15 @@ mod tests {
         )
         .unwrap();
         fixture.install();
+        fixture.runtime.desk_thread_spawned(1, "intent-plan");
+        assert!(
+            !fixture
+                .runtime
+                .desk_spawns()
+                .iter()
+                .any(|spawn| spawn.intent == "intent-plan"),
+            "a former handoff no longer counts or gets a watch"
+        );
         let id = fixture
             .ledger
             .agents
@@ -382,7 +332,6 @@ mod tests {
             .clone();
         let mut mission = crate::missions::tests::mission();
         mission.conductor.agent_id = Some(id);
-        let title = mission.title().to_owned();
         fixture.runtime.missions.book.missions.push(mission);
         let handed = pane_on(NODE, "w1:p4", "w1:p4");
         fixture.lay(&[
@@ -395,26 +344,8 @@ mod tests {
             .into_iter()
             .find(|row| row["number"] == 1)
             .expect("thread 1's row");
-        assert_eq!(row["running"], 3, "its two sessions and the handed one run");
-        (row, title)
-    }
-
-    /// The panes of the sessions the question names as running on, sorted.
-    fn kept_panes(ending: &serde_json::Value) -> Vec<&str> {
-        let mut panes: Vec<&str> = ending["kept"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|session| {
-                assert!(
-                    !session["title"].as_str().unwrap().is_empty(),
-                    "a kept session is named by its row's label"
-                );
-                session["pane_id"].as_str().unwrap()
-            })
-            .collect();
-        panes.sort_unstable();
-        panes
+        assert_eq!(row["running"], 2, "only the two delegated sessions count");
+        row
     }
 
     fn panes(ending: &serde_json::Value) -> Vec<&str> {
@@ -428,12 +359,12 @@ mod tests {
 
     /// The question names what `세션도 끝내기` ends: the thread's own
     /// sessions with the marks their rows wear and whether each works, never
-    /// the Conductor of the mission it handed off, which it names as staying.
+    /// a parentless Conductor left over from a handoff.
     #[test]
-    fn a_thread_s_row_lists_its_own_sessions_and_the_mission_it_leaves() {
+    fn a_threads_row_lists_its_children_and_leaves_out_a_parentless_conductor() {
         let root = tempfile::tempdir().unwrap();
         let mut fixture = Bot::new(root.path());
-        let (row, title) = thread_with_a_mission(&mut fixture, "w1:p4");
+        let row = thread_with_a_mission(&mut fixture, "w1:p4");
         let marks: Vec<_> = fixture
             .runtime
             .snapshot
@@ -452,49 +383,9 @@ mod tests {
         assert_eq!(ending["sessions"][1]["mark"], marks[1]);
         assert_eq!(ending["sessions"][0]["working"], true, "the first works");
         assert_eq!(ending["sessions"][1]["working"], false, "the second rests");
-        assert_eq!(
-            ending["missions"],
-            json!([{"id": "mission-1", "title": title}])
-        );
-        assert_eq!(ending["mission_sessions"], 1);
-        assert_eq!(
-            kept_panes(ending),
-            ["w1:p4"],
-            "the handed one is named, from its row"
-        );
-    }
-
-    /// A session the thread started under itself that came to conduct a
-    /// mission is the operator's from then (review round 1, R1): it is
-    /// neither listed to end nor ended, and the question names its mission.
-    #[test]
-    fn a_session_of_the_thread_that_conducts_a_mission_is_left_with_its_mission() {
-        let root = tempfile::tempdir().unwrap();
-        let mut fixture = Bot::new(root.path());
-        let (row, title) = thread_with_a_mission(&mut fixture, "w1:p3");
-        let ending = &row["ending"];
-        assert_eq!(panes(ending), [CHILD_PANE], "the Conductor is not listed");
-        assert_eq!(
-            ending["missions"],
-            json!([{"id": "mission-1", "title": title}])
-        );
-        assert_eq!(
-            ending["mission_sessions"], 2,
-            "the Conductor and the handed one"
-        );
-        assert_eq!(kept_panes(ending), ["w1:p3", "w1:p4"]);
-        assert_eq!(
-            fixture.runtime.desk_thread_session_ids(1, true),
-            [fixture
-                .ledger
-                .agents
-                .iter()
-                .find(|agent| agent.actor.pane_id == CHILD_PANE)
-                .unwrap()
-                .id
-                .clone()],
-            "the delete ends only the session it listed"
-        );
+        for field in ["kept", "mission_sessions", "missions"] {
+            assert!(ending.get(field).is_none(), "retired field {field}");
+        }
     }
 
     /// A runtime with a delivery worker over a ledger where thread 1 started

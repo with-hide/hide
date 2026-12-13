@@ -100,7 +100,7 @@ const startStep = (way: "terminal" | "bot" | null = null, desk: unknown = DESK) 
   return Object.assign(next, { desk });
 };
 
-const DESK = { selection: { agent: null, model: null, effort: null }, agents: [{ id: "claude", label: "Claude Code", state: "ready" }], settings: { enabled: true, location: "desk", threads_cap: null, permission: "allow_all" }, lane: {} };
+const DESK = { selection: { agent: null, model: null, effort: null }, agents: [{ id: "claude", label: "Claude Code", state: "ready" }], settings: { enabled: true, location: "desk", threads_cap: null }, lane: {} };
 const card = (way: "terminal" | "bot") => document.querySelector<HTMLButtonElement>(`[data-first-run-way-card="${way}"]`)!;
 const way = (id: "practice" | "project" | "bot") => document.querySelector<HTMLButtonElement>(`[data-first-run-way="${id}"]`)!;
 const navigation = (events: Parameters<DispatchFn>[0][]) => events.filter((event) => event.kind === "first_run_advance").map((event) => event.payload);
