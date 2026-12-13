@@ -5,6 +5,22 @@ import type { Catalog, Catalogs } from "../schema";
 // shares with the screen it shows (the automation screen's title, an example
 // automation) come from that screen's own catalog.
 export const whatsNewScenesEnglish = {
+  "whatsNewScene.missionRepos.title": "Show payment failures",
+  "whatsNewScene.missionRepos.api": "Return the failure code",
+  "whatsNewScene.missionRepos.apiNow": "Adding the error code",
+  "whatsNewScene.missionRepos.screen": "Show the message on screen",
+  "whatsNewScene.missionRepos.screenNow": "Drawing the message",
+  "whatsNewScene.missionRepos.check": "Check it in the real app",
+  "whatsNewScene.missionRepos.checkNow": "Paying with a declined card",
+  "whatsNewScene.botMission.title": "Payment failure message",
+  "whatsNewScene.botMission.post": "When a payment fails, no message shows. Fix the screen and the API together.",
+  "whatsNewScene.botMission.mission": "Show payment failures",
+  "whatsNewScene.botMission.started": "I'll run this as a mission: the screen and the API each get a step, and I'll ask you here when there is something to decide.",
+  "whatsNewScene.botMission.question": "Where should the failure message show?",
+  "whatsNewScene.botMission.choice1": "Right under the pay button",
+  "whatsNewScene.botMission.choice2": "As a banner at the top",
+  "whatsNewScene.botMission.resumed": "Got your answer. Putting the message under the pay button and matching the API's error.",
+
   "whatsNewScene.conversation.title": "Fix the sign-in error",
   "whatsNewScene.conversation.prompt": "Look at the sign-in error.",
   "whatsNewScene.conversation.reply": "The cause was the **session expiry**.\n- `SESSION_TTL` was set to 5 minutes\n- I raised it to 30 and started the tests in the background",
@@ -130,6 +146,22 @@ export const whatsNewScenesEnglish = {
 };
 
 const ko: Catalog<typeof whatsNewScenesEnglish> = {
+  "whatsNewScene.missionRepos.title": "결제 실패 안내 보이기",
+  "whatsNewScene.missionRepos.api": "API 실패 코드 내려 주기",
+  "whatsNewScene.missionRepos.apiNow": "오류 코드 추가하는 중",
+  "whatsNewScene.missionRepos.screen": "버튼 아래 안내 띄우기",
+  "whatsNewScene.missionRepos.screenNow": "안내 문구 그리는 중",
+  "whatsNewScene.missionRepos.check": "실제 앱에서 확인하기",
+  "whatsNewScene.missionRepos.checkNow": "거절되는 카드로 결제해 보는 중",
+  "whatsNewScene.botMission.title": "결제 실패 안내",
+  "whatsNewScene.botMission.post": "결제가 실패하면 안내가 안 보여. 화면이랑 API 같이 고쳐 줘",
+  "whatsNewScene.botMission.mission": "결제 실패 안내 보이기",
+  "whatsNewScene.botMission.started": "미션으로 진행할게요. 화면과 API를 단계로 나눠 맡기고, 정할 게 생기면 여기서 여쭐게요.",
+  "whatsNewScene.botMission.question": "실패 안내를 어디에 보여 줄까요?",
+  "whatsNewScene.botMission.choice1": "결제 버튼 바로 아래",
+  "whatsNewScene.botMission.choice2": "화면 맨 위 알림",
+  "whatsNewScene.botMission.resumed": "답을 받았어요. 결제 버튼 아래에 안내를 붙이고 API 오류도 맞추는 중이에요.",
+
   "whatsNewScene.conversation.title": "로그인 오류 고치기",
   "whatsNewScene.conversation.prompt": "로그인 오류 좀 봐 줘.",
   "whatsNewScene.conversation.reply": "원인은 **세션 만료 시간**이었어요.\n- `SESSION_TTL`이 5분으로 들어가 있었어요\n- 30분으로 바꾸고 테스트를 백그라운드로 돌렸어요",
@@ -255,6 +287,22 @@ const ko: Catalog<typeof whatsNewScenesEnglish> = {
 };
 
 const zh: Catalog<typeof whatsNewScenesEnglish> = {
+  "whatsNewScene.missionRepos.title": "显示支付失败提示",
+  "whatsNewScene.missionRepos.api": "API 返回失败代码",
+  "whatsNewScene.missionRepos.apiNow": "正在添加错误代码",
+  "whatsNewScene.missionRepos.screen": "在按钮下方显示提示",
+  "whatsNewScene.missionRepos.screenNow": "正在绘制提示",
+  "whatsNewScene.missionRepos.check": "在真实应用中确认",
+  "whatsNewScene.missionRepos.checkNow": "正在用被拒的卡试付款",
+  "whatsNewScene.botMission.title": "支付失败提示",
+  "whatsNewScene.botMission.post": "支付失败时没有提示。把界面和 API 一起修好。",
+  "whatsNewScene.botMission.mission": "显示支付失败提示",
+  "whatsNewScene.botMission.started": "我会用任务来推进：界面和 API 各成一步，需要你决定时就在这里问你。",
+  "whatsNewScene.botMission.question": "失败提示显示在哪里？",
+  "whatsNewScene.botMission.choice1": "支付按钮正下方",
+  "whatsNewScene.botMission.choice2": "页面顶部的通知",
+  "whatsNewScene.botMission.resumed": "收到你的回答了。正在把提示放到支付按钮下方，并对齐 API 的错误。",
+
   "whatsNewScene.conversation.title": "修复登录错误",
   "whatsNewScene.conversation.prompt": "看一下登录错误。",
   "whatsNewScene.conversation.reply": "原因是**会话过期时间**。\n- `SESSION_TTL` 被设成了 5 分钟\n- 已改为 30 分钟，测试在后台运行",
@@ -380,6 +428,22 @@ const zh: Catalog<typeof whatsNewScenesEnglish> = {
 };
 
 const ja: Catalog<typeof whatsNewScenesEnglish> = {
+  "whatsNewScene.missionRepos.title": "決済失敗の案内を表示",
+  "whatsNewScene.missionRepos.api": "API で失敗コードを返す",
+  "whatsNewScene.missionRepos.apiNow": "エラーコードを追加中",
+  "whatsNewScene.missionRepos.screen": "ボタンの下に案内を出す",
+  "whatsNewScene.missionRepos.screenNow": "案内を描画中",
+  "whatsNewScene.missionRepos.check": "実際のアプリで確認",
+  "whatsNewScene.missionRepos.checkNow": "拒否されるカードで決済を試し中",
+  "whatsNewScene.botMission.title": "決済失敗の案内",
+  "whatsNewScene.botMission.post": "決済に失敗しても案内が出ません。画面と API を一緒に直して。",
+  "whatsNewScene.botMission.mission": "決済失敗の案内を表示",
+  "whatsNewScene.botMission.started": "ミッションで進めます。画面と API をステップに分けて任せ、決めることがあればここでお聞きします。",
+  "whatsNewScene.botMission.question": "失敗の案内をどこに表示しますか？",
+  "whatsNewScene.botMission.choice1": "決済ボタンのすぐ下",
+  "whatsNewScene.botMission.choice2": "画面上部のお知らせ",
+  "whatsNewScene.botMission.resumed": "答えを受け取りました。決済ボタンの下に案内を付け、API のエラーも合わせています。",
+
   "whatsNewScene.conversation.title": "ログインエラーを直す",
   "whatsNewScene.conversation.prompt": "ログインエラーを見て。",
   "whatsNewScene.conversation.reply": "原因は**セッションの有効期限**でした。\n- `SESSION_TTL` が 5 分になっていました\n- 30 分に変えて、テストをバックグラウンドで回しました",

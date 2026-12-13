@@ -207,3 +207,55 @@ describe("the phone scene", () => {
     ]);
   });
 });
+
+describe("the bot mission scene", () => {
+  it("has Hide take the post as a mission, its chip filling in the thread's head, asks over the box, keeps the answer as a line and ends in the thread", async () => {
+    layOutConversation();
+    const beats = [];
+    for (const at of [0, 1_500, 4_700, 5_500, 6_500, SCENES["bot-mission"].stillAt]) {
+      const scene = await draw("bot-mission", at);
+      beats.push([
+        scene.dataset.sceneBeat,
+        scene.querySelector<HTMLElement>("[data-scene-chip]")?.dataset.sceneChip ?? null,
+        scene.querySelector('[data-thread-mission-option="1"][data-thread-mission-recommended]') !== null,
+        scene.querySelector<HTMLElement>("[data-scene-items]")!.dataset.sceneItems,
+        scene.querySelector<HTMLElement>("[data-thread-mission-end]")?.dataset.threadMissionEnd ?? null,
+      ]);
+    }
+    expect(beats).toEqual([
+      ["posted", null, false, "", null],
+      ["started", "0/4", false, "reply", null],
+      ["asks", "1/4", true, "reply", null],
+      ["answered", "1/4", false, "reply,mission_answer", null],
+      ["resumed", "2/4", false, "reply,mission_answer,reply", null],
+      ["done", "4/4", false, "reply,mission_answer,reply", "done"],
+    ]);
+  });
+});
+
+describe("the mission repositories scene", () => {
+  it("names each repository's destination, starts a step in each, opens #12 in both told apart by repository, merges both and runs the check that waits on them", async () => {
+    // The map measures its cards to draw its edges, and jsdom has no `CSS.escape`.
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    const beats = [];
+    for (const at of [0, 1_500, 3_500, SCENES["mission-repos"].stillAt, 7_000, 9_000]) {
+      const scene = await draw("mission-repos", at);
+      beats.push([
+        scene.dataset.sceneBeat,
+        scene.querySelector<HTMLElement>("[data-scene-pulls]")!.dataset.scenePulls,
+        [...scene.querySelectorAll<HTMLElement>("[data-line-repo]")].map((repo) => repo.dataset.lineRepo).sort().join(","),
+        scene.querySelector<HTMLElement>("[data-mission-report]")!.dataset.missionReport,
+      ]);
+    }
+    expect(beats).toEqual([
+      ["planned", "", "be-a,fe-a", "running"],
+      ["working", "", "be-a,fe-a", "running"],
+      ["back-pull", "be-a#12", "be-a,fe-a", "running"],
+      ["both-pulls", "be-a#12,fe-a#12", "be-a,fe-a", "running"],
+      ["merged", "be-a#12,fe-a#12", "be-a,fe-a", "running"],
+      ["checked", "be-a#12,fe-a#12", "be-a,fe-a", "done"],
+    ]);
+    const head = await draw("mission-repos", 0);
+    expect([...head.querySelectorAll<HTMLElement>("[data-mission-destination]")].map((tag) => tag.textContent)).toEqual(["be-a→main", "fe-a→main"]);
+  });
+});
