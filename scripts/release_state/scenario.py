@@ -572,6 +572,8 @@ class Scenario:
         self.send("create_workspace", {"path": str(SHOP), "label": "shop", "initialize_git": False})
         pane = self.wait(lambda rest: next((row["id"] for tab in self.tabs(rest, False, str(SHOP))
                                             for row in tab["panes"]), None), "the plain folder's first pane")
+        # The new pane's shell draws its prompt after the pane is listed and
+        # drops keys typed before it, as the other steps' new panes do.
         time.sleep(2)
         self.start_agent(pane, "core-c", str(STATE / "engine"), pane)
         created = self.checked("core-c", "hide mission create --title 'Two repositories'")
@@ -582,8 +584,14 @@ class Scenario:
             {"key": "login", "title": "Login", "kind": "change", "delivery": "pr", "repos": ["fe-a"],
              "depends_on": ["api:c1"], "criteria": ["it logs in"]}]}
         planned = self.run("core-c", f"hide mission plan --inline '{json.dumps(plan)}'")
+        # A release before repositories refuses the plan as one it cannot
+        # read (a node's `repos`, or a code node in a plain folder); any other
+        # failure is the scenario's, and stops it.
         if (planned.get("json") or {}).get("ok") is not True:
-            raise NotInRelease(f"rc={planned['rc']} {(planned['err'] or planned['out'])[-300:]}")
+            code = refused_code(planned.get("json"))
+            if code in ("mission_plan_invalid", "mission_needs_git", "invalid_json"):
+                raise NotInRelease(f"refused {code}")
+            raise Stop(f"the plan failed: rc={planned['rc']} {(planned['err'] or planned['out'])[-300:]}")
         self.checked("core-c", "hide mission start")
         self.checked("core-c", "hide mission node api --status working --pr be-a#12 --branch feat/api")
         self.checked("core-c", "hide mission node login --status working --pr fe-a#12 --branch feat/login")
@@ -972,9 +980,15 @@ NODE_FIELDS = ("key", "kind", "preset", "delivery", "status", "depends_on", "bra
 def published_mission(mission):
     cut = {field: mission.get(field) for field in MISSION_FIELDS}
     cut["nodes"] = []
+    # Each pull request with its repository once the mission works in two or
+    # more (the build's own rule for naming them), so two repositories' #12
+    # that traded places would not read the same; a mission in one, and any
+    # a release before repositories wrote, cut by number as before.
+    named = sum(1 for repo in mission.get("repos") or [] if repo.get("worked")) > 1
     for node in mission.get("nodes") or []:
         row = {field: node.get(field) for field in NODE_FIELDS}
-        row["prs"] = [pull.get("number") for pull in node.get("prs") or []]
+        row["prs"] = [[pull.get("repo"), pull.get("number")] if named else pull.get("number")
+                      for pull in node.get("prs") or []]
         row["criteria"] = [[line.get("key"), line.get("kind"), line.get("state")] for line in node.get("criteria") or []]
         row["gate"] = (node.get("gate") or {}).get("state")
         row["hold"] = (node.get("hold") or {}).get("why")
