@@ -72,7 +72,7 @@ The connection reads the card's question and waits; only the operator answers it
 
 ## Settings › 봇
 
-Settings › 봇 holds what every Hide bot shares (B43): one line, `Hide의 봇이 함께 쓰는 설정이에요. 봇마다의 설정은 그 봇 개요의 ⚙에 있어요.`, then `봇 사용`, on from the start, `일 위치` and `동시 대화 상한`, with no heading (mission-135); each bot's agent is its ⚙'s.
+Settings › 봇 holds what every Hide bot shares (B43): one line, `Hide의 봇이 함께 쓰는 설정이에요. 봇마다의 설정은 그 봇 화면 위쪽의 ⚙에 있어요.`, then `봇 사용`, on from the start, `일 위치` and `동시 대화 상한`, with no heading (mission-135); each bot's agent is its ⚙'s.
 Off, the sidebar's bot section goes and bot connections rest, which the switch's line says.
 Labs is gone: every way in that opened it opens 봇.
 

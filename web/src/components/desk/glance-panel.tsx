@@ -1,4 +1,4 @@
-import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon, PanelRightIcon, SettingsIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon, PanelRightIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { missionCounts } from "../../missions";
 import type { DeskJob } from "../../desk";
@@ -77,14 +77,14 @@ export function sceneProjects(glance: Pick<BotGlance, "missions">, parts: readon
 
 /**
  * 개요, a bot room's right side while no thread or session is open there (PRD Hide Bot 2 D-28, D-47, B21, B50, B51;
- * mission-134, drawing `2MhprVVwTe`): its head with `⚙` (the bot's settings) and `▯|`, which folds the whole panel so
- * the room's list takes the room; then, while a thread of the bot stands in one, its 내 차례, 읽을 것 and 작업 중 line
+ * mission-134, drawing `2MhprVVwTe`): its head with `▯|`, which folds the whole panel so the room's list takes the room
+ * (the bot's `⚙` is the room head's, operator 2026-12-13); then, while a thread of the bot stands in one, its 내 차례, 읽을 것 and 작업 중 line
  * (`GlanceNowLine`, operator decision 2026-12-10, thread #85), the bot's `최근 7일` line, its projects one row each, its automations, its external
  * connections, its missions with the ended ones behind `› 끝남 n`, and its files, each name after its kind's icon. A part
  * with something to start (`＋`) stands with nothing and says one quiet line; the missions and files, which offer
  * nothing to do while empty, stand only once they list something (operator 2026-12-06).
  */
-export function GlancePanel({ now = null, week, projects, start = null, automations, connections = null, glance, threadLabel, settings = null, onMission, onFile, onFold }: {
+export function GlancePanel({ now = null, week, projects, start = null, automations, connections = null, glance, threadLabel, onMission, onFile, onFold }: {
   /** The bot's threads in 내 차례, 읽을 것 and 작업 중 (`GlanceNowLine`), which opens `개요 › 지금`. */
   now?: ReactNode;
   /** The `최근 7일` line (`BotWeekLine`). */
@@ -99,8 +99,6 @@ export function GlancePanel({ now = null, week, projects, start = null, automati
   glance: BotGlance;
   /** A thread as a row names it, `#9 1.3.1 릴리스 준비됐어?`. */
   threadLabel: (thread: number) => string;
-  /** `⚙`: the press that stands the bot's settings at the right; null on a core before many bots. */
-  settings?: (() => void) | null;
   /** The mission row opens its conducting thread with the map beside it (B50). */
   onMission: (thread: number, mission: string) => void;
   onFile: (file: DeskGlanceFile) => void;
@@ -112,11 +110,6 @@ export function GlancePanel({ now = null, week, projects, start = null, automati
     <section className="flex min-h-0 flex-1 flex-col" aria-label={t("desk.glance.title")} data-desk-glance="true">
       <div className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border pl-lg pr-xs">
         <h2 className="min-w-0 flex-1 truncate text-caption font-semibold text-foreground">{t("desk.glance.title")}</h2>
-        {settings ? (
-          <Hint label={t("deskBots.menu.settings")}>
-            <Button variant="ghost" size="icon-sm" className="text-subtle-foreground" aria-label={t("deskBots.menu.settings")} data-desk-glance-settings="true" onClick={settings}><SettingsIcon /></Button>
-          </Hint>
-        ) : null}
         <Hint label={t("desk.glance.fold")}>
           <Button variant="ghost" size="icon-sm" className="text-subtle-foreground" aria-label={t("desk.glance.fold")} data-desk-glance-fold="true" onClick={onFold}><PanelRightIcon /></Button>
         </Hint>
