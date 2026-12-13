@@ -469,6 +469,47 @@ function destinationFixture(shown: string, now: number): { mission: Mission; res
   return null;
 }
 
+/**
+ * A mission whose nodes work in their own repositories (PRD mission-multi-repo D-18, B-27), `repos`: it lives in a plain folder,
+ * `shop`, whose repositories `be-a` and `fe-a` go to `main` and `be-b` to `develop`; the API node's `be-a #12` waits for its merge,
+ * the login screen's `fe-a #12` is merged, the token node's `be-a #13` stacks on `be-a #12` and takes its state, the payment API
+ * works towards `develop` before a pull request, and the payment screen is planned in `fe-a`. Each card's line, the head's
+ * destinations and every pull request name their repository. Every other state is a mission in one repository, which names none.
+ */
+function reposFixture(now: number): { mission: Mission; rest: SnapshotRest } {
+  const fixture = missionFixture("running", now);
+  const at = (repo: string, extra: Partial<MissionNode>): Partial<MissionNode> => ({
+    ...extra,
+    repos: [{ key: repo, destination: repo === "be-b" ? "develop" : "main", landing: extra.landing ?? null }],
+    prs: extra.pr != null ? [{ number: extra.pr, repo, state: extra.pr_state ?? null, url: `https://github.com/acme/${repo}/pull/${extra.pr}`, base: extra.base_pr != null ? "m160/api" : repo === "be-b" ? "develop" : "main" }] : [],
+    pr_url: extra.pr != null ? `https://github.com/acme/${repo}/pull/${extra.pr}` : null,
+  });
+  fixture.mission.title = "로그인 개편";
+  fixture.mission.project = "/work/shop";
+  fixture.mission.checkout_path = "/work/shop";
+  fixture.mission.repos = [
+    { key: "shop", label: "shop", root: "/work/shop", git: false, worked: false },
+    { key: "be-a", label: "be-a", root: "/work/shop/be-a", git: true, destination: "main", worked: true },
+    { key: "fe-a", label: "fe-a", root: "/work/shop/fe-a", git: true, destination: "main", worked: true },
+    { key: "be-b", label: "be-b", root: "/work/shop/be-b", git: true, destination: "develop", worked: true },
+  ];
+  fixture.mission.merge_order = ["api", "token"];
+  fixture.mission.landing_order = ["api"];
+  fixture.mission.stack_waiting = 1;
+  fixture.mission.decision = null;
+  fixture.mission.question = null;
+  fixture.mission.nodes = [
+    node("api", "API 추가 · 로그인 토큰 발급", at("be-a", { worker: astra("high"), branch: "m160/api", status: "done", started_at_unix_ms: now - 90 * MINUTE, finished_at_unix_ms: now - 20 * MINUTE, pr: 12, pr_state: "mergeable", landing: MERGE_LEFT, stage: 3 })),
+    node("login", "로그인 화면 · 새 토큰으로 로그인", at("fe-a", { depends_on: ["api:c1"], worker: opus("high"), branch: "m160/login", status: "done", started_at_unix_ms: now - 60 * MINUTE, finished_at_unix_ms: now - 10 * MINUTE, pr: 12, pr_state: "merged", landing: MERGED, stage: 4 })),
+    node("token", "토큰 갱신", at("be-a", { depends_on: ["api"], worker: sonnet, branch: "m160/token", status: "working", started_at_unix_ms: now - 15 * MINUTE, pr: 13, pr_state: "pending", base_pr: 12, stage: 2 })),
+    node("pay", "결제 연동 · API", at("be-b", { worker: astra("medium"), branch: "m160/pay-api", status: "working", started_at_unix_ms: now - 30 * MINUTE, stage: 1 })),
+    node("pay-screen", "결제 연동 · 화면", at("fe-a", { depends_on: ["pay:c1"] })),
+  ];
+  withMerges(fixture.mission);
+  fixture.rest = { ...fixture.rest, missions: { items: [fixture.mission] }, mission_events: { mission: fixture.mission.id, events: history(fixture.mission, now), dropped: 0 } };
+  return fixture;
+}
+
 /** A gallery mission with what the core would ask of the operator for it laid on (`fixtureAsks`), in the published missions too. */
 export function missionFixture(shown: string, now: number): { mission: Mission; rest: SnapshotRest } {
   const fixture = fixtureOf(shown, now);
@@ -503,6 +544,7 @@ export function fixtureAsks(mission: Mission): NonNullable<Mission["asks"]> {
 function fixtureOf(shown: string, now: number): { mission: Mission; rest: SnapshotRest } {
   const destination = destinationFixture(shown, now);
   if (destination) return destination;
+  if (shown === "repos") return reposFixture(now);
   // A still-open PR remains the merge target after the most recently held PR merged.
   if (shown === "operator-merge" || shown === "pr-ready") {
     const fixture = missionFixture("running", now);

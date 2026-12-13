@@ -1090,6 +1090,34 @@ it("draws the desktop's v4 rows from the Mac's fields, without the branch name t
   } finally { await unmount(); }
 });
 
+// PRD mission-multi-repo D-18, B-7, B-27: a mission whose steps work in two repositories names each step's repository on its card's
+// line, its list row's pull request and the head's destinations, and keeps the two `#12`s apart: a step stacked on `#12` takes the
+// state of its own repository's `#12`. One whose steps work in one repository names none (the card tests above).
+it("names each step's repository on a mission that works in two, and keeps two repositories' #12 apart", async () => {
+  const page = mission("m-repos", { destination: "main", repos: [{ key: "be-a", label: "be-a" }, { key: "fe-a", label: "fe-a" }], nodes: [
+    node("login", "working", { repos: ["fe-a"], pr: 12, pr_state: "pending", pr_base: "main" }),
+    node("api", "done", { repos: ["be-a"], pr: 12, pr_state: "merged", pr_base: "main", landing: { state: "landed", proof: { by: "merged" } } }),
+    node("token", "working", { repos: ["be-a"], pr: 13, pr_state: "failed", base_pr: 12, pr_base: "m160/api" }),
+  ] });
+  const { container, click, unmount } = await connect([page]);
+  try {
+    await click('[data-phone-tab="missions"]');
+    await click('[data-phone-mission="m-repos"]');
+    const chip = (key: string) => container.querySelector(`[data-phone-step="${key}"] [data-phone-step-pr]`)?.textContent;
+    expect([chip("login"), chip("api"), chip("token")]).toEqual(["fe-a #12", "be-a #12", "be-a #13"]);
+    // A finished step's line names where it went; its repository is its pull request's.
+    expect(container.querySelector('[data-phone-step="api"] [data-phone-step-line]')?.textContent).toBe("Merged → main");
+    // The head names the home's destination by its repository; another repository's comes with the frame's table.
+    expect([...container.querySelectorAll<HTMLElement>("[data-mission-destination]")].map((tag) => [tag.dataset.missionDestinationRepo, tag.textContent])).toEqual([["be-a", "be-a→main"]]);
+    await click("[data-phone-mission-map-toggle]");
+    expect(cardOf(container, "api")).toMatchObject({ text: "be-a#12→main", mark: "merged" });
+    expect(cardOf(container, "login")).toMatchObject({ text: "fe-a#12→main", mark: "pending" });
+    expect(cardOf(container, "login").name).toContain("Where it goes: fe-a #12 → main");
+    // Stacked on be-a's #12, merged, not on fe-a's #12, still pending (B-27).
+    expect(cardOf(container, "token")).toMatchObject({ to: "→12", toMark: "merged" });
+  } finally { await unmount(); }
+});
+
 // D1: a gitlab.com step names each merge request as its host does, from the references the Mac carries: its own, the one it is stacked
 // on and the one a waiting step waits on or whose CI it waits on; a GitHub step's words are the card test's above, and a Mac before
 // references reads `#n` (the test below).

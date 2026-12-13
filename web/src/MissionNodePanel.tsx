@@ -470,7 +470,7 @@ function Made({ mission, node, events, actions }: { mission: Mission; node: Miss
           const repo = "repo" in pr && pr.repo ? pr.repo : nodeRepo(node);
           return <MissionPrMark key={pullKey(repo, pr.number)} number={pr.number} reference={pr.reference} state={pr.state} repo={repoName(mission, repo)} stale={mission.github_stale} />;
         })}
-        {node.base_pr != null ? <span className="text-caption text-muted-foreground" data-panel-base={node.base_pr}>{t("mission.panel.base", { label: pullLabel({ number: node.base_pr, reference: node.base_reference ?? missionPull(node.base_pr, pullRefs(mission.nodes), nodeRepo(node)).reference }) })}</span> : null}
+        {node.base_pr != null ? <span className="text-caption text-muted-foreground" data-panel-base={node.base_pr}>{t("mission.panel.base", { label: [nodeRepoName(mission, node), pullLabel({ number: node.base_pr, reference: node.base_reference ?? missionPull(node.base_pr, pullRefs(mission.nodes), nodeRepo(node)).reference })].filter(Boolean).join(" ") })}</span> : null}
       </span>,
     ]);
   }
