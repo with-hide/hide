@@ -1179,6 +1179,28 @@ describe("Hide Bot's room", () => {
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
   });
 
+  // PRD mission-multi-repo B-27: a finished mission whose nodes work in be-a and fe-a lists each repository's #12 by its name,
+  // and each opens in its own repository's project, never the home's #12.
+  it("opens each repository's #12 a finished thread mission lists in that repository's project", async () => {
+    const ref = (repo: string) => ({ repository: { host: "github", authority: "github.com", path: `acme/${repo}` }, number: 12, key: `github.com/acme/${repo}#12`, label: "#12", url: `https://github.com/acme/${repo}/pull/12`, checks_url: "", files_url: "" });
+    const at = (key: string, repo: string) => ({ key, title: key, kind: "change", depends_on: [], status: "done", pr: 12, pr_state: "merged", repos: [{ key: repo }], prs: [{ number: 12, repo, state: "merged", url: ref(repo).url, reference: ref(repo) }] }) as unknown as Mission["nodes"][number];
+    const project = (id: string, repo: string) => ({ id, label: repo, path: `/work/shop/${repo}`, device_id: "local", agent_scope: emptyScope(), pull_requests: [{ number: 12, url: ref(repo).url, reference: ref(repo), state: "merged" }], checkouts: [{ id: `c-${repo}`, workspace_id: id, path: `/work/shop/${repo}`, label: "main", is_primary: true, tabs: [], active_tab_id: null, strip: [] }] });
+    const ended = missionOf("mission-9", { status: "done", closed_at_unix_ms: 2, nodes: [at("api", "be-a"), at("login", "fe-a")], repos: [
+      { key: "shop", label: "shop", root: "/work/shop", git: false, worked: false },
+      { key: "be-a", label: "be-a", root: "/work/shop/be-a", git: true, workspace_id: "w-be", worked: true },
+      { key: "fe-a", label: "fe-a", root: "/work/shop/fe-a", git: true, workspace_id: "w-fe", worked: true },
+    ] });
+    const navigator = { ...rest.navigator!, workspaces: [...rest.navigator!.workspaces!, project("w-be", "be-a"), project("w-fe", "fe-a")] };
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread([], { row: { missions: ["mission-9"], made: { outputs: [], pulls: [], missions: [] } } }));
+    await act(async () => useShellStore.setState({ rest: { ...rest, navigator, missions: { items: [ended] } } as unknown as SnapshotRest }));
+    await act(async () => document.body.querySelector<HTMLElement>(`${OPEN} [data-thread-mission-id='mission-9'] [data-thread-mission-pulls]`)!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })));
+    const items = [...document.body.querySelectorAll<HTMLElement>("[data-thread-mission-pull='12']")];
+    expect(items.map((item) => item.querySelector("[data-pr-mark]")?.textContent?.trim())).toEqual(["be-a #12", "fe-a #12"]);
+    await act(async () => items[1]!.click());
+    expect(sent("desk_view_open").at(-1)).toMatchObject({ kind: "card", card: { kind: "pull_request", workspace_id: "w-fe", number: 12 } });
+  });
+
   // mission-149, the operator's thread 105: an answer to the mission stood at the conversation's foot below every later
   // reply. It is the core's item now, drawn as one line where it was given; the bot's reply after it stands after it, and a
   // press opens the mission's map at the thread's left, at the question's node.

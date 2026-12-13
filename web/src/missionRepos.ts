@@ -16,9 +16,15 @@ type RepoNode = Parameters<typeof nodeRepo>[0];
 /** A mission's repositories, its home first (`MissionView.repos`, `PhoneMission.repos`); absent from a core before them. */
 type RepoTable = readonly { key: string; label: string; destination?: string }[] | undefined;
 
-/** The name a screen gives repository `key`: its folder's name as the mission's table writes it, else its key. */
+/**
+ * The name a screen gives repository `key`: its folder's name as the mission's table writes it (D-19), or its key where
+ * another repository of the table has the same folder name (`/a/service` and `/b/service`), so two never read alike, and
+ * where the table does not hold it.
+ */
 export function repoLabel(repos: RepoTable, key: string): string {
-  return repos?.find((repo) => repo.key === key)?.label ?? key;
+  const label = repos?.find((repo) => repo.key === key)?.label;
+  if (label === undefined) return key;
+  return repos!.some((repo) => repo.key !== key && repo.label === label) ? key : label;
 }
 
 /** The name repository `key` is drawn with beside a branch or a pull request: its label once the mission names repositories, else none. */
@@ -44,18 +50,16 @@ export function repoDestination(mission: { destination?: string | null; repos?: 
 }
 
 /**
- * Where a mission's results go, as its head names it (PRD mission-destination D-18, B48): only where a change node's result
- * lands, since research, verification and outside nodes land in no branch of the mission's; one branch while it names no
- * repositories, and once it does, the branch of each repository a change node works in, by that repository's name. Only a
- * repository whose branch is known is named.
+ * Where a mission's results go, as its head names it (PRD mission-destination D-18, B48): the branch of each repository a
+ * change node works in, since research, verification and outside nodes land in no branch of the mission's, by that
+ * repository's name once the mission names repositories. A mission whose changes all work in one repository draws that
+ * repository's branch alone, whichever repository it is. Only a branch that is known is drawn. `key` is the repository's key.
  */
-export function headDestinations(mission: { destination?: string | null; nodes: readonly (RepoNode & { kind: string })[]; repos?: RepoTable }): { repo: string | null; branch: string }[] {
-  const named = namesRepositories(mission.nodes);
+export function headDestinations(mission: { destination?: string | null; nodes: readonly (RepoNode & { kind: string })[]; repos?: RepoTable }): { key: string; repo: string | null; branch: string }[] {
   const keys = [...new Set(mission.nodes.filter((node) => node.kind === "change").map(nodeRepo))];
-  if (!named) return keys.length > 0 && mission.destination ? [{ repo: null, branch: mission.destination }] : [];
   return keys.flatMap((key) => {
     const branch = repoDestination(mission, key);
-    return branch ? [{ repo: repoLabel(mission.repos, key), branch }] : [];
+    return branch ? [{ key, repo: repoName(mission, key), branch }] : [];
   });
 }
 

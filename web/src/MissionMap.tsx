@@ -272,7 +272,7 @@ function Head({ mission, actions }: { mission: Mission; actions: Actions }) {
         </>
       ) : null}
       {/* Where the results go and what the mission applies (PRD mission-destination D-18, D-50): a tag only while a node lands in the destination, the options in grey. */}
-      {headDestinations(mission).map((to) => <MissionDestinationTag key={to.repo ?? ""} branch={to.branch} repo={to.repo} />)}
+      {headDestinations(mission).map((to) => <MissionDestinationTag key={to.key} branch={to.branch} repo={to.repo} />)}
       {/* The external tool whose agent conducts it (PRD hide-external-control B30, D-15), wherever the map is drawn: the mission screen, a detail panel, the Desk. */}
       <ToolMark tool={mission.tool} className="max-w-2/5" />
       {/* The head stays one line (B24): the options take what room is left and truncate, moving to a line of their own only when less than their least width is left. */}

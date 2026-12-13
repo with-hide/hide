@@ -5,12 +5,13 @@ import { useInterfaceTranslation } from "../../i18n/client";
 import { composingKey } from "../../keys";
 import { cn } from "../../lib/utils";
 import { ANSWER_LIMIT, answerView, NO_ANSWER_SOURCE, reasonKey, usePressedAnswer, writtenAnswer, type AnswerView, type PressedAnswer } from "../../missionAnswer";
-import { missionNumber, missionPulls, turnItems, type TurnItem } from "../../missions";
+import { missionNumber, missionPulls, nodeRepo, pullKey, repoWorkspace, turnItems, type TurnItem } from "../../missions";
+import { repoName } from "../../missionRepos";
 import { useWorkerEscalation } from "../../missionWorkers";
 import { MissionTurnItem } from "../../MissionTurn";
 import { PR_LOOK } from "../../prMark";
 import { machineName } from "../../screenMachine";
-import type { DeskItem, LinkedView, Mission } from "../../snapshot";
+import type { DeskItem, LinkedView, Mission, MissionNode, MissionNodePr } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { answerLineSent, pendingAnswer, threadMissions, threadMissionView, type ThreadMissionView } from "../../threadMission";
 import { useUiStore } from "../../ui";
@@ -111,7 +112,12 @@ export function useThreadMission(thread: number, asking: readonly string[], reco
     <div className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col gap-sm pb-sm" data-thread-mission-foot={ended.map((one) => one.id).join(" ")}>
       {ended.map((one) => {
         const over = (one === mission && shown ? shown : threadMissionView(one, answerView(one, null, null), [])).ended;
-        return over ? <div key={one.id} className="px-lg"><ThreadMissionEnd mission={one} ended={over} onReport={() => actions.openMission(one.id)} onPull={(number) => actions.openPrCard(one.workspace_id, number)} /></div> : null;
+        return over ? <div key={one.id} className="px-lg"><ThreadMissionEnd mission={one} ended={over} onReport={() => actions.openMission(one.id)} onPull={(node, pr) => {
+          // A pull request opens in the project of its own repository, as the node panel's does: two repositories' `#12` never open one card (PRD mission-multi-repo B-27).
+          const repo = pr.repo ?? nodeRepo(node);
+          if (pr.url) actions.openSessionPullRequest({ workspace_id: repoWorkspace(one, repo), url: pr.url, number: pr.number, reference: pr.reference });
+          else { const workspace = repoWorkspace(one, repo); if (workspace) actions.openPrCard(workspace, pr.number); }
+        }} /></div> : null;
       })}
       {pending && mission ? (
         <div className="px-lg py-xs" data-thread-mission-pending={mission.id}>
@@ -248,7 +254,7 @@ function DecisionPart({ mission, view, device, onSend, onView }: { mission: Miss
 }
 
 /** ② The mission's end: its mark, `미션 완료 · 13/13`, what it left waiting, and its report and pull requests. */
-export function ThreadMissionEnd({ mission, ended, onReport, onPull }: { mission: Mission; ended: NonNullable<ThreadMissionView["ended"]>; onReport: () => void; onPull: (number: number) => void }) {
+export function ThreadMissionEnd({ mission, ended, onReport, onPull }: { mission: Mission; ended: NonNullable<ThreadMissionView["ended"]>; onReport: () => void; onPull: (node: MissionNode, pr: MissionNodePr) => void }) {
   const { t } = useInterfaceTranslation();
   const pulls = missionPulls(mission);
   return (
@@ -269,8 +275,8 @@ export function ThreadMissionEnd({ mission, ended, onReport, onPull }: { mission
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-(--size-pr-popover)" aria-label={t("mission.prs")}>
               {pulls.map(({ node, pr }) => (
-                <DropdownMenuItem key={pr.number} onSelect={() => onPull(pr.number)} title={node.title} data-thread-mission-pull={pr.number}>
-                  <MissionPrMark number={pr.number} reference={pr.reference} state={pr.state} stale={mission.github_stale} />
+                <DropdownMenuItem key={pullKey(pr.repo ?? nodeRepo(node), pr.number)} onSelect={() => onPull(node, pr)} title={node.title} data-thread-mission-pull={pr.number}>
+                  <MissionPrMark number={pr.number} reference={pr.reference} state={pr.state} repo={repoName(mission, pr.repo ?? nodeRepo(node))} stale={mission.github_stale} />
                   <span className="min-w-0 flex-1 truncate">{node.title}</span>
                   {pr.state ? <span className={cn("shrink-0 text-caption", PR_LOOK[pr.state].tone)}>{t(PR_LOOK[pr.state].word)}</span> : null}
                 </DropdownMenuItem>

@@ -67,7 +67,7 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
             </span>
             {stepsOmitted > 0 ? null : <span className="shrink-0">· {t("mobile.mission.progress", { done, total })}</span>}
             {/* Where the results go as the desktop's head names it, in the line's own text (Doop 14), only while a step lands there and the Mac sent the branch (PRD mission-destination D-18, D-38, B17). */}
-            {headDestinations(mission).map((to) => <MissionDestinationTag key={to.repo ?? ""} branch={to.branch} repo={to.repo} touch className="shrink-[10] border-none px-none text-body" />)}
+            {headDestinations(mission).map((to) => <MissionDestinationTag key={to.key} branch={to.branch} repo={to.repo} touch className="shrink-[10] border-none px-none text-body" />)}
           </span>
         }
         action={
