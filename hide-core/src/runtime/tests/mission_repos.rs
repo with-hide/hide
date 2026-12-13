@@ -1427,19 +1427,27 @@ fn a_device_folder_is_judged_by_its_repositorys_id_once_its_device_read_it() {
             )
             .map(|admission| admission.map(|admission| (admission.mission, admission.repository)))
     };
-    let checker = |runtime: &mut crate::runtime::Runtime, id: &str, project: &str| {
+    let bind = |runtime: &mut crate::runtime::Runtime, id: &str, project: &str, worker: bool| {
         let mut ledger = (*runtime.delivery_state().unwrap()).clone();
-        let mut record = ledger.agents[2].clone();
+        let mut record = ledger.agents[if worker { 1 } else { 2 }].clone();
         record.id = id.into();
         record.machine = DEVICE.into();
         record.project = Some(project.into());
         ledger.agents.push(record);
         runtime.delivery_ledger = Ok(Arc::new(ledger));
+        let patch = if worker {
+            json!({"agent_id": id})
+        } else {
+            json!({"reviewer": id})
+        };
         command(
             runtime,
             "sender",
-            json!({"op": "node", "node": "fix", "patch": {"reviewer": id}}),
+            json!({"op": "node", "node": "fix", "patch": patch}),
         )
+    };
+    let checker = |runtime: &mut crate::runtime::Runtime, id: &str, project: &str| {
+        bind(runtime, id, project, false)
     };
     // A listed Git folder with neither a named link nor a usable origin
     // will never produce a host answer. A named link makes a read possible.
@@ -1573,7 +1581,41 @@ fn a_device_folder_is_judged_by_its_repositorys_id_once_its_device_read_it() {
         runtime.mission_folder_read(DEVICE, FOLDER),
         FolderRead::Id("R_3".into())
     );
+    // Neither folder is a registered project on the device. The admission
+    // and the actual bind must agree even when the two clones look alike.
+    assert!(
+        !runtime.device_worktrees[DEVICE]
+            .projects
+            .contains_key(FOLDER)
+    );
+    assert!(!runtime.device_worktrees[DEVICE].projects.contains_key(FORK));
+    let wrong = bind(&mut runtime, "agent-12", FORK, true).unwrap_err();
+    assert_eq!(
+        crate::coordination::split_refusal(&wrong).0,
+        "mission_machine_no_repository"
+    );
+    assert!(
+        runtime
+            .missions
+            .book
+            .get("mission-1")
+            .unwrap()
+            .node("fix")
+            .unwrap()
+            .agent_id
+            .is_none()
+    );
     checker(&mut runtime, "agent-8", FOLDER).unwrap();
+    bind(&mut runtime, "agent-13", FOLDER, true).unwrap();
+    let fix = runtime
+        .missions
+        .book
+        .get("mission-1")
+        .unwrap()
+        .node("fix")
+        .unwrap();
+    assert_eq!(fix.agent_id.as_deref(), Some("agent-13"));
+    assert!(fix.checker_agents().any(|id| id == "agent-8"));
     assert_eq!(
         spawn(&runtime, FOLDER).unwrap().map(|(mission, _)| mission),
         Some("mission-1".to_owned())
