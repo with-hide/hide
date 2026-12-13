@@ -52,14 +52,19 @@ pub(crate) struct HealthMadeFrom {
     made: bool,
 }
 
-impl PartialEq for HealthMadeFrom {
-    fn eq(&self, other: &Self) -> bool {
-        let ledger = match (&self.ledger, &other.ledger) {
+impl HealthMadeFrom {
+    fn same_ledger(&self, other: &Self) -> bool {
+        match (&self.ledger, &other.ledger) {
             (Some(left), Some(right)) => Arc::ptr_eq(left, right),
             (None, None) => true,
             _ => false,
-        };
-        ledger
+        }
+    }
+}
+
+impl PartialEq for HealthMadeFrom {
+    fn eq(&self, other: &Self) -> bool {
+        self.same_ledger(other)
             && self.book_edit == other.book_edit
             && self.github_edit == other.github_edit
             && self.sleeping == other.sleeping
@@ -785,6 +790,9 @@ impl Runtime {
         if made == self.missions.health_made {
             self.drive_mission_cleanup(false);
             return rest_moved;
+        }
+        if !self.missions.health_made.same_ledger(&made) {
+            self.worker_repository_inputs_changed();
         }
         self.missions.health_made = made;
         // A worker's repository a plain folder's node waits for is bound

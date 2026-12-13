@@ -62,7 +62,8 @@ With `--json` it prints the record itself instead, `{"mission":…}`, or for one
   Git is the floor for code: a code node's result is a git branch, and a GitHub remote with a `gh` sign-in, or a gitlab.com remote with a `glab` sign-in, adds pull requests (merge requests on gitlab.com, which this guide also calls pull requests) and CI on top.
   In a plain folder, including a bot's own working folder, plan general nodes for research, documents or reports.
   Their workers leave results in that folder and finish by their own lines, checkers and gates.
-  A general node with no `repos` whose worker you start in a Git repository instead (`--repo <that repository>`) works there: Hide records that repository as the node's when the worker is bound, and reads the pull request it opens and its CI there.
+  If a general node has no `repos` and you start its worker in a Git repository with `--repo`, Hide records that repository at binding and reads its pull requests and CI there.
+  If a later binding fails, `hide mission show <node>` and the Conductor notice say why, including the 16-repository limit.
   A plain folder refuses a destination, code nodes and waits on pull requests, CI or branches (`mission_needs_git`).
   A wait on another mission or its node (`wait.mission`) works there.
   For code or a Git wait, name a separate Git repository on the node with `repos`.
@@ -148,7 +149,8 @@ Write the plan as JSON and set it with `hide mission plan --file plan.json`:
   Hide reads each path on the mission's machine before it takes the plan.
   A missing Git repository, a submodule's folder or a repository inside Hide Bot's Desk folder is refused with the key, path and reason (`mission_repo_unknown`).
   Move a repository inside a bot folder outside Desk and register it as a project before naming its new path.
-  Two keys naming the same repository are refused (`mission_repo_twice`). A mission holds at most 16 repositories with its home.
+  Two keys naming the same repository are refused (`mission_repo_twice`).
+  A mission holds at most 16 repositories including home.
   A repository with a node's work in it stays: a started node keeps its repository, and a key whose repository holds a node's pull request or evidence keeps its path (`mission_repo_in_use`); a node left out of `repos` in a later plan keeps the one it has.
   Paths, issues and overlaps are each repository's: a node's `paths` are below its repository, `12` or `#12` in `issues` is an issue of its repository, and two nodes of different repositories never change the same file.
   A node on a finish line of a node in another repository (`"depends_on": ["api:c1"]`) starts once that line passes, from its own repository's destination, and merges after it; it stacks only on a node of its own repository, since a host takes no branch of another repository as a base.

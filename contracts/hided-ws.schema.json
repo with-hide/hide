@@ -1273,7 +1273,7 @@
       }
     },
     "missionPrRef": {
-      "description": "A mission's pull request with the key of its repository (`PrRef`, PRD mission-multi-repo D-7): two repositories of one mission may each have a `#12`. A node's `prs[]` carry `repo` beside `number`, a raise's `attention` carries `repo` with `pr`, and an operator's merge turn (`merge`) lists `pulls` as these, its number list `prs` a summary for an older phone.",
+      "description": "A mission's pull request with the key of its repository (`RepoPr`, PRD mission-multi-repo D-7): two repositories of one mission may each have a `#12`. A node's `prs[]` carry `repo` beside `number`, a raise's `attention` carries `repo` with `pr`, and an operator's merge turn (`merge`) lists `pulls` as these, its number list `prs` a summary for an older phone.",
       "type": "object",
       "additionalProperties": false,
       "required": ["repo", "number"],

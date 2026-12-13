@@ -646,6 +646,7 @@ impl Runtime {
         // A local merge can bring a mission's outside branch into main (B19).
         let mut followed = false;
         if changed {
+            self.worker_repository_inputs_changed();
             let device = self.node.as_str().to_owned();
             for project in self.outside_projects(&device) {
                 followed |= self.follow_outside_stored(&device, &project);
