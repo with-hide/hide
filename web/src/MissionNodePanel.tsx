@@ -303,7 +303,7 @@ function Gate({ mission, node }: { mission: Mission; node: MissionNode }) {
  */
 function Attention({ mission, node, actions }: { mission: Mission; node: MissionNode; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const words = attentionWords(node, t);
+  const words = attentionWords(node, t, pullRefs(mission.nodes));
   // A reached gate is said by the gate card above, and its choices by the mission's 내 차례 (D-25).
   if (!words || !node.attention || !openAttention(mission, node) || node.attention.reason === "human_gate") return null;
   return (

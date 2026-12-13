@@ -119,11 +119,16 @@ pub struct PhoneMission {
     pub stale: bool,
 }
 
-/// One repository of a mission as the phone names it (`MissionRepoView`).
+/// One repository of a mission as the phone names it (`MissionRepoView`):
+/// its key, its folder's name and the branch its results go to, so a step
+/// in it reads `be-b → develop` (PRD mission-multi-repo B-5, D-18); no
+/// destination when the Mac reads none, as the mission's own `destination`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PhoneRepo {
     pub key: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination: Option<String>,
 }
 
 /// How many letters, and how many of Hide's notices, wait for the
@@ -2436,14 +2441,15 @@ mod tests {
         both["repos"] = json!([
             {"key": "shop", "label": "shop", "root": "/private/never-send/shop", "git": false, "worked": false},
             {"key": "be-a", "label": "be-a", "root": "/private/never-send/shop/be-a", "git": true, "worked": true},
-            {"key": "fe-a", "label": "FE A", "root": "/private/never-send/shop/fe-a", "git": true, "worked": true},
+            {"key": "fe-a", "label": "FE A", "root": "/private/never-send/shop/fe-a", "git": true,
+             "destination": "develop", "worked": true},
         ]);
         let sent = serde_json::to_value(projected(&rest(vec![both], json!({})))).unwrap();
         let mission = &sent["items"][0];
         assert_eq!(
             mission["repos"],
             json!([{"key": "shop", "label": "shop"}, {"key": "be-a", "label": "be-a"},
-                   {"key": "fe-a", "label": "FE A"}])
+                   {"key": "fe-a", "label": "FE A", "destination": "develop"}])
         );
         let [api, login] = [&mission["nodes"][0], &mission["nodes"][1]];
         assert_eq!((&api["repos"], &api["pr"]), (&json!(["be-a"]), &json!(12)));

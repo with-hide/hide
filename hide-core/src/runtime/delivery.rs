@@ -1920,7 +1920,7 @@ impl Runtime {
             return Ok(None);
         };
         let Some(repository) = mission
-            .intent_node(intent)
+            .worker_intent_node(intent)
             .and_then(|node| mission.node_repository(node))
             .filter(|repository| repository.git)
         else {

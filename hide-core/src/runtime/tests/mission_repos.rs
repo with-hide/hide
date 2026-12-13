@@ -477,13 +477,22 @@ fn a_nodes_worker_on_another_device_starts_where_its_own_repository_is_cloned() 
             .as_deref(),
         Some(CLONE)
     );
-    // On the mission's own machine it works in the node's repository.
-    assert_eq!(
-        runtime
-            .node_worker_place(&conductor, None, "mission-1:fix")
-            .unwrap(),
-        Some(lib.clone())
-    );
+    // On the mission's own machine it works in the node's repository, a
+    // fresh worker's attempt (`:2`) too; a checker's intent names no node.
+    for intent in ["mission-1:fix", "mission-1:fix:2"] {
+        assert_eq!(
+            runtime.node_worker_place(&conductor, None, intent).unwrap(),
+            Some(lib.clone()),
+            "{intent}"
+        );
+    }
+    for intent in ["mission-1:review-fix", "mission-1:fix:x", "mission-1:fix:"] {
+        assert_eq!(
+            runtime.node_worker_place(&conductor, None, intent).unwrap(),
+            None,
+            "{intent}"
+        );
+    }
     // Two clones of it there: which one is asked, never guessed.
     let mut two = repository_read(CLONE, Some("R_3"));
     two.projects

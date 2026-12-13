@@ -2588,6 +2588,19 @@ impl Mission {
             .and_then(|key| self.node(key))
     }
 
+    /// The node a worker's spawn intent names: `<mission>:<node>`, or a
+    /// fresh worker's `<mission>:<node>:<n>`, the guide's hand-over to a new
+    /// attempt in the same place (PRD mission-multi-repo P-27).
+    pub(crate) fn worker_intent_node(&self, intent: &str) -> Option<Node<'_>> {
+        self.intent_node(intent).or_else(|| {
+            let (named, attempt) = intent.rsplit_once(':')?;
+            if attempt.is_empty() || !attempt.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            self.intent_node(named)
+        })
+    }
+
     /// Why each node cannot start, from a dropped node anywhere upstream of
     /// it.
     pub(crate) fn blocked(&self) -> BTreeMap<String, Blocked> {
