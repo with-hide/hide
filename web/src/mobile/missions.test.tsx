@@ -173,6 +173,22 @@ it("lists missions in the desktop's four groups, and folds 끝남 to the last th
   }
 });
 
+it("distinguishes a thread answer from an older computer's waiting answer in the phone list", async () => {
+  const answer = { key: 4, text: "Wait", option: 2 };
+  const thread = deciding({ id: "thread", answer });
+  thread.conductor.thread = { thread: 7 };
+  const pane = deciding({ id: "pane", answer: { ...answer, state: "waiting" } });
+  const { container, click, unmount } = await connect([thread, pane]);
+  try {
+    await click('[data-phone-tab="missions"]');
+    const line = (id: string) => container.querySelector(`[data-phone-mission="${id}"] [data-phone-mission-line]`)?.textContent;
+    expect(line("thread")).toBe("Answered");
+    expect(line("pane")).toBe("Answer sent · waiting to deliver");
+  } finally {
+    await unmount();
+  }
+});
+
 it("draws a 내 차례 row as the desktop's, the turn mark and the line in the operator's colour with no pill and no `!`, says no Conductor holds a mission, and still opens a row on a press (list-tidy option 가)", async () => {
   const items = [
     deciding(),
