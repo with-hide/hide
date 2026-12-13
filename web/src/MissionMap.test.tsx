@@ -1966,16 +1966,21 @@ it("lists the Views linked to the decision, seen or not, each bringing its View 
   } finally { await none.unmount(); }
 });
 
+const requestRef = (host: "gitlab" | "github", number: number) => host === "gitlab"
+  ? { repository: { host, authority: "gitlab.com", path: "acme/app" }, number, key: `gitlab.com/acme/app#${number}`, label: `!${number}`, url: `https://gitlab.com/acme/app/-/merge_requests/${number}`, checks_url: "", files_url: "" }
+  : { repository: { host, authority: "github.com", path: "acme/app" }, number, key: `github.com/acme/app#${number}`, label: `#${number}`, url: `https://github.com/acme/app/pull/${number}`, checks_url: "", files_url: "" };
+
 // F1: the last held PR may be settled while an earlier one still needs a merge.
-it("names the latest open PR and the additional open count in the merge turn", async () => {
+it.each(["#", "!"])("names the latest open %s request and the additional open count in the merge turn", async (prefix) => {
+  const pr_reference = prefix === "!" ? requestRef("gitlab", 37) : null;
   for (const open of [[31, 33], [31]]) {
     const map = await mount({ items: [mission({ status: "running", landing_order: ["db"], nodes: [node("db", {
-      title: "DB", status: "done", pr: 37, pr_state: "merged", prs: [{ number: 31, state: "mergeable", url: null }, { number: 33, state: "mergeable", url: null }, { number: 37, state: "merged", url: null }],
+      title: "DB", status: "done", pr: 37, pr_reference, pr_state: "merged", prs: [{ number: 31, state: "mergeable", url: null }, { number: 33, state: "mergeable", url: null }, { number: 37, state: "merged", url: null }],
       landing: { state: "left", action: "merge" }, merge: { by: "operator", state: "due", why: "DB review", prs: open },
     })] })] });
     try {
       const chip = map.q('[data-mission-turn-item="merge"] [data-mission-turn-node="db"]')!;
-      expect(chip.textContent).toBe(open.length === 2 ? "DB#33+1" : "DB#31");
+      expect(chip.textContent).toBe(open.length === 2 ? `DB${prefix}33+1` : `DB${prefix}31`);
       expect(chip.querySelector('[data-pr-mark]')?.getAttribute("data-pr-mark")).toBe("mergeable");
     } finally { await map.unmount(); }
   }
@@ -1983,15 +1988,12 @@ it("names the latest open PR and the additional open count in the merge turn", a
 
 it("writes each change request a mission names as its host does: `!n` on gitlab.com, `#n` on GitHub and from a core that sent no reference (D1)", async () => {
   // The references a core's host unit makes; the expected labels are written by hand below.
-  const ref = (host: "gitlab" | "github", number: number) => host === "gitlab"
-    ? { repository: { host, authority: "gitlab.com", path: "acme/app" }, number, key: `gitlab.com/acme/app#${number}`, label: `!${number}`, url: `https://gitlab.com/acme/app/-/merge_requests/${number}`, checks_url: "", files_url: "" }
-    : { repository: { host, authority: "github.com", path: "acme/app" }, number, key: `github.com/acme/app#${number}`, label: `#${number}`, url: `https://github.com/acme/app/pull/${number}`, checks_url: "", files_url: "" };
   const nodes = (host: "gitlab" | "github" | null) => {
-    const at = (number: number) => (host ? ref(host, number) : null);
+    const at = (number: number) => (host ? requestRef(host, number) : null);
     return [
       node("guard", { status: "working", pr: 45, pr_state: "pending", pr_reference: at(45), prs: [{ number: 45, state: "pending", url: null, base: "main", reference: at(45) }], base_pr: 40, ...(host ? { base_reference: at(40) } : {}) }),
-      node("moved", { kind: "wait", delivery: null, status: "working", wait_target: { pr: 44 }, external: { pr: 44 }, outside: { base: "main", state: "pending", ...(host ? { reference: ref(host, 44) } : {}) } }),
-      node("checks", { kind: "wait", delivery: null, status: "working", wait_target: { ci: 46 }, ...(host ? { outside: { reference: ref(host, 46) } } : {}) }),
+      node("moved", { kind: "wait", delivery: null, status: "working", wait_target: { pr: 44 }, external: { pr: 44 }, outside: { base: "main", state: "pending", ...(host ? { reference: requestRef(host, 44) } : {}) } }),
+      node("checks", { kind: "wait", delivery: null, status: "working", wait_target: { ci: 46 }, ...(host ? { outside: { reference: requestRef(host, 46) } } : {}) }),
     ];
   };
   for (const [host, own, waited, checked, base, stack] of [

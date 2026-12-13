@@ -6,6 +6,7 @@
 ## The mission screen
 
 A merge turn names the most recently held PR still open in the last GitHub read, with `+N` for the other open PRs; merged or closed PRs stay in the node history and never replace an open merge target.
+If only the latest request carries a reference, its host still determines how the earlier open numbers on that step are written.
 The turn card, sidebar, mission list and phone read the same open PR list (`node.merge.prs`); the closing report names all of them.
 
 Web owner: `web/src/MissionScreen.tsx`, `web/src/missionList.ts`, `web/src/components/sidebar-header.tsx`; core owner for which mission's events are sent: `hide-core/src/runtime/mission_events.rs` (`mission_shown`).

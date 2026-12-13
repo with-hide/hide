@@ -236,7 +236,12 @@ export function rowLineText<N extends MissionNodeBrief>(line: RowLine<N>, t: TFu
       return `${look ? `${line.node.title} · ${look}` : line.node.title} · ${attentionReasonText(line.attention.reason, line.attention.pr, t, line.attention.unmet_nodes, pullsByNumber([line.node]))}`;
     }
     case "landing":
-      return `${t(line.join ? "mission.turn.join" : "mission.turn.mergeDue")} · ${line.nodes.map((node) => { const pr = line.join ? { number: node.pr, reference: node.pr_reference ?? null, more: 0 } : mergePull(node); return pr.number != null ? `${pullLabel({ number: pr.number, reference: pr.reference })}${pr.more > 0 ? ` +${pr.more}` : ""}` : node.title; }).join(" → ")}`;
+      return `${t(line.join ? "mission.turn.join" : "mission.turn.mergeDue")} · ${line.nodes.map((node) => {
+        const pr = line.join ? { number: node.pr, reference: node.pr_reference, more: 0 } : mergePull(node);
+        if (pr.number == null) return node.title;
+        const label = pullLabel({ number: pr.number, reference: pr.reference }, node.pr_reference?.repository.host);
+        return pr.more > 0 ? `${label} +${pr.more}` : label;
+      }).join(" → ")}`;
     case "planning":
       return t("mission.planning");
     case "now":

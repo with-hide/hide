@@ -215,7 +215,7 @@ function NodeChip({ node, onSelect, merging = false }: { node: MissionNode; onSe
   return (
     <button type="button" onClick={() => onSelect(node.key)} title={node.title} className="flex min-w-0 max-w-(--size-flow-title) shrink items-center gap-xxs rounded-xs bg-muted px-xs text-caption outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring" data-mission-turn-node={node.key}>
       <span className="min-w-0 truncate">{node.title}</span>
-      {pull.number != null ? <MissionPrMark number={pull.number} reference={pull.reference} state={pull.state} /> : null}
+      {pull.number != null ? <MissionPrMark number={pull.number} reference={pull.reference} host={node.pr_reference?.repository.host} state={pull.state} /> : null}
       {pull.more > 0 ? <span>+{pull.more}</span> : null}
     </button>
   );
