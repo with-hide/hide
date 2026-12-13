@@ -1,3 +1,4 @@
+import { conductorLink } from "./missionParts";
 import { MailIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { Actions } from "./actions";
@@ -54,11 +55,7 @@ export function MissionTurn({ mission, device, actions, onSelect }: { mission: M
  */
 export function MissionTurnItem({ item, mission, device, actions, onSelect }: { item: TurnItem; mission: Mission; device: string | null; actions: Actions; onSelect: (key: string) => void }) {
   const { t } = useInterfaceTranslation();
-  const conversation = (
-    <Button size="sm" variant="ghost" onClick={() => actions.openAgent(mission.conductor.pane_id)} data-mission-conversation="true">
-      {t("mission.toTerminal")}
-    </Button>
-  );
+  const conversation = <ConductorButton mission={mission} actions={actions} />;
   switch (item.kind) {
     case "decision":
       // A new question is a new banner: nothing written for the one before carries over to it (B26).
@@ -159,7 +156,7 @@ function SafetyNetCard({ mission, net, actions, onSelect }: { mission: Mission; 
         ) : way === "hand_back" ? (
           <NetHandBack disabled={off} onPress={() => settle("", "hand_back", net.since_unix_ms)} />
         ) : (
-          <Button size="sm" variant="ghost" onClick={() => actions.openAgent(mission.conductor.pane_id)} data-mission-conversation="true">{t("mission.toTerminal")}</Button>
+          <ConductorButton mission={mission} actions={actions} />
         )}
       </div>
       <ul className="flex min-w-0 flex-col gap-xxs" data-mission-safety-net-nodes={count}>
@@ -222,4 +219,10 @@ function NodeChip({ node, onSelect, merging = false }: { node: MissionNode; onSe
       {pull.more > 0 ? <span>+{pull.more}</span> : null}
     </button>
   );
+}
+
+function ConductorButton({ mission, actions }: { mission: Mission; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const link = conductorLink(mission, actions, t);
+  return <Button size="sm" variant="ghost" onClick={link.open} data-mission-conversation="true">{link.label}</Button>;
 }

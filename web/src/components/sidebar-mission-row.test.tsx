@@ -72,6 +72,14 @@ it("offers no take over while a Conductor holds the mission, and from an older c
   try {
     const buttons = [...container.querySelectorAll<HTMLButtonElement>("[data-mission-ask-choices] button")].map((button) => button.textContent);
     expect(buttons).toEqual(["터미널로 이동", "확인하기"]);
+    const openDeskThread = vi.fn();
+    const thread = { ...held, conductor: { ...held.conductor, thread: { bot: "b3", thread: 7 } } };
+    const actions = { ...createActions(() => true), openDeskThread };
+    await act(async () => root.render(<TooltipProvider><SidebarMissionRow ask={{ ...ask!, mission: thread }} inset="0" actions={actions} /></TooltipProvider>));
+    const destination = container.querySelector<HTMLButtonElement>("[data-mission-ask-conductor]")!;
+    expect(destination.textContent).toBe("스레드 열기");
+    await act(async () => destination.click());
+    expect(openDeskThread).toHaveBeenCalledWith(7, "b3");
     expect(container.querySelector("[data-mission-ask-net]")?.textContent).toContain("걸린 일 1건 · Conductor가 아직 풀지 못했어요");
   } finally {
     await act(async () => root.unmount());

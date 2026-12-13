@@ -64,7 +64,7 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
             <span className="flex min-w-0 shrink items-center gap-xs" data-phone-mission-conductor={mission.conductor.present ? "present" : "none"}>
               {bot ? <BotFace bot={bot} size="mark" /> : open && mission.conductor.present && conductorRow ? <AgentStatusMark agent={conductorRow} /> : null}
               {onConductor ? (
-                <Button variant="text" size="inline" className="-my-sm min-h-(--size-touch-target) min-w-0 gap-0 text-body" data-phone-mission-chat="true" onClick={onConductor}>
+                <Button variant="text" size="inline" className="-my-sm min-h-(--size-touch-target) min-w-0 gap-xs text-body" data-phone-mission-chat="true" onClick={onConductor}>
                   <span className="min-w-0 truncate">{stateWord}</span>
                   <span className="shrink-0">{thread && bot ? ` #${thread.thread}` : ` ${t("mobile.mission.chat")}`}</span>
                   <ChevronRightIcon aria-hidden="true" className="size-(--size-icon)" />

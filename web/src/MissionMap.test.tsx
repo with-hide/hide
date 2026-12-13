@@ -2012,7 +2012,7 @@ it("opens the conducting thread in its own room from the map, even without a pan
     const row = map.q("[data-mission-conductor]")!;
     expect(row.querySelector("[data-bot-face='fox:teal']")).not.toBeNull();
     expect(row.textContent).toContain("지킬");
-    expect(row.textContent).toContain("#109");
+    expect(row.textContent).toContain(`#${one.conductor.thread!.thread}`);
     expect(map.q("[data-mission-conductor-terminal]")).toBeNull();
     await act(async () => row.querySelector("button")!.click());
     expect(useUiStore.getState()).toMatchObject({ screen: { kind: "desk" }, deskRoom: { bot: "b3", thread: 109 } });

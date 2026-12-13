@@ -269,3 +269,15 @@ it("shows just the remaining pulls in landing order on a merge wait, each openin
   await act(async () => pulls[1]!.click());
   expect(open).toHaveBeenCalledWith("w", 14);
 });
+
+it.each([{ stale: true }, { answer_failed: "send_failed" as const }])("restores the card and tells a failed press there ($stale, $answer_failed)", async (failure) => {
+  const { host } = await mount(asking);
+  await act(async () => host.querySelector<HTMLButtonElement>("[data-thread-mission-option]")!.click());
+  expect(host.querySelector("[data-thread-mission-pending]")).not.toBeNull();
+  await act(async () => {
+    useShellStore.setState({ rest: { missions: { items: [{ ...asking, ...failure }] } } as unknown as SnapshotRest });
+  });
+  expect(host.querySelector("[data-thread-mission-pending]")).toBeNull();
+  expect(host.querySelector("[data-thread-mission-ask] [role=alert]")?.textContent).toBeTruthy();
+  expect(host.querySelector<HTMLInputElement>("[data-mission-answer-input]")?.disabled).toBe("stale" in failure);
+});

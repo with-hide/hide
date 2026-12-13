@@ -997,6 +997,8 @@ it("draws the operator's answer to a mission as the desktop's one line, where it
     expect(text.indexOf("실시간으로 따라오게")).toBeLessThan(text.indexOf("답을 받았어요"));
     await click("[data-desk-item='mission_answer'] [data-mission-answer-open]");
     expect(store.usePhone.getState()).toMatchObject({ tab: "missions", missionOpen: "mission-148" });
+    expect(q("[data-phone-answer-sent]")?.textContent?.trim()).toBe(answered.answer);
+    expect(q("[data-phone-resend], [data-phone-now]")).toBeNull();
   } finally {
     await unmount();
   }

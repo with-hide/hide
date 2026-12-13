@@ -54,9 +54,9 @@ export function MissionAnswerLine({ answer, look, size = "compact" }: { answer: 
       <span className="pointer-events-none relative flex min-w-0 flex-1 basis-(--size-flow-title) flex-wrap items-center gap-xs">
         <KindIcon kind="mission" className="size-(--size-icon-sm)" />
         <span className="shrink-0 whitespace-nowrap text-muted-foreground">{t("desk.thread.mission.asked", { mission })}</span>
-        <span className="min-w-0 break-keep wrap-anywhere text-muted-foreground" data-mission-answer-question="true">{answer.question}</span>
+        <span className="min-w-0 break-keep text-muted-foreground" data-mission-answer-question="true">{answer.question}</span>
         <span className="shrink-0 whitespace-nowrap text-muted-foreground">{t("desk.thread.mission.me")}</span>
-        <span className="min-w-0 break-keep wrap-anywhere font-medium text-foreground" data-mission-answer-text="true">{answer.answer}</span>
+        <span className="min-w-0 break-keep font-medium text-foreground" data-mission-answer-text="true">{answer.answer}</span>
       </span>
       {look?.onOpen && !sent?.line ? <span className="pointer-events-none relative shrink-0 text-muted-foreground underline">{t("desk.thread.mission.map")}</span> : null}
       {sent?.line ? (

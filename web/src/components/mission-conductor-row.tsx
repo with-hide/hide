@@ -2,13 +2,13 @@ import { MissionTakeOver } from "../MissionTakeOver";
 import { useMemo } from "react";
 import type { Actions } from "../actions";
 import type { MessageKey } from "../i18n/catalogs";
-import { rowBot, rowBotFace } from "../deskBots";
+import { rowBotFace } from "../deskBots";
 import { BotFace } from "./bot-mark";
 import { RowButton } from "./ui/row-button";
 import { AgentMark } from "../AgentMark";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
-import { RunText, useRunWords } from "../missionParts";
+import { conductorLink, RunText, useRunWords } from "../missionParts";
 import { conductorState, decisionAnswered, type ConductorState } from "../missions";
 import { allAgents, agentsByPane } from "../paneAgents";
 import type { Mission } from "../snapshot";
@@ -44,13 +44,14 @@ export function ConductorRow({ mission, actions }: { mission: Mission; actions: 
   const thread = mission.conductor.thread;
   const bot = useShellStore((s) => thread ? rowBotFace(thread, s.desk) : null);
   if (thread && bot && mission.conductor.present) {
+    const link = conductorLink(mission, actions, t);
     return (
       <div className={OWNER_ROW} data-mission-conductor="thread">
-        <RowButton className="gap-sm px-none" onClick={() => actions.openDeskThread(thread.thread, rowBot(thread))}>
+        <RowButton className="gap-sm px-none" onClick={link.open}>
           <BotFace bot={bot} size="mark" />
           <span className="min-w-0 truncate font-semibold" title={bot.name}>{bot.name}</span>
           <span className="shrink-0 text-caption text-muted-foreground">#{thread.thread}</span>
-          <span className="ml-auto shrink-0 text-caption">{t("deskBots.row.open")} →</span>
+          <span className="ml-auto shrink-0 text-caption">{link.label} →</span>
         </RowButton>
       </div>
     );
