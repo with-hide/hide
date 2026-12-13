@@ -67,7 +67,8 @@ A piece that another open change is still building is marked as pending with the
    - What the fixture can read from the real systems: the bytes in a pane's input log, an engine answer, a file the core wrote.
    - What the daemon published or logged, through `web/e2e/daemon-actions.ts`: `withControl(daemon, (control) => control.until(read, what, ms))` waits for a snapshot field and returns it (`tabsOf`, `corePaneFocus` and `agentIn` are the reads), and `untilLogged(daemon, match, count, what)` waits for the core's own structured log (`loggedCount` counts it) to hold `count` records with the fields of `match`.
      The log is the signal for a decision whose outcome is that nothing happens: the daemon logs `push.skipped` with its `reason` for a notice it does not push, so `pushSkippedByMode` in `web/e2e/mobile.spec.ts` takes `loggedCount` before the action, waits for one more record, and then asserts the push list, instead of sleeping three seconds and hoping a push would have arrived by then.
-     Take the count before the action and wait for it to grow; a count taken after can already include the record you wait for.
+     Take the baseline before the action and match new records to that action.
+     If another source can emit the same record, [a count alone cannot establish order](strategy.md#wait-for-state-not-time).
    - That every event a fixture connection sent has been applied, before the next step sends on a connection of its own: `withControl` and `useControl` (`web/e2e/hided-control.mjs`) return only once the daemon has closed the connection, which hided does after applying every frame read before the close (`close` returns that wait, and `web/e2e/hided-control.unit.ts` holds it).
      Every connection that sends an event and then goes on to another step closes through `useControl`; only one that sends nothing, or one closed as its daemon stops, closes without the wait.
      The wait has the connection's bound, and a daemon that does not close within it fails the step, naming the connection and the latest events sent on it.
@@ -87,7 +88,8 @@ A piece that another open change is still building is marked as pending with the
    A timer the page owns (a toast timeout, a debounce, a hover delay) is advanced with `page.clock.install()` and `page.clock.fastForward()`.
    Why: waiting out a 3-second timer costs 3 seconds on every run and still races a slow runner.
    `page.clock` also controls the shell's own timers (reconnect, debounces), so install it only in a test that is about a timer, and advance it by the amount the timer needs.
-   No spec uses it yet, so the first one that does becomes the reference and is named here.
+   See `terminal-webgl.spec.ts` for advancing timers with `pauseAt` and `runFor`.
+   To hold just the displayed time while timers keep running, use `setFixedTime` as in `weekly-usage.spec.ts`.
    The timers of `hided` and the core are not the page's; those are injected in Rust (see [Writing a Rust test](rust-tests.md#writing-a-rust-test)).
 5. **Keep the size of a test bounded.**
    One representative journey per user-visible flow, and one small spec per independent contract.

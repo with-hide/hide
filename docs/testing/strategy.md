@@ -119,6 +119,9 @@ Keep one representative journey per user-visible flow; when a long spec carries 
 - A row the snapshot shows is not a state the core has acted on.
   A pane is drawn before the engine confirms its split or close, so `splitPane` and `closePane` return once the tab's geometry line is empty (`tabGeometrySettled`), or an operation sent next starts beside it and is never answered (with-hide/hide-private#537).
   An agent's row names its session before a session pass has laid the delivery observation that lets the pane call `hide agent spawn`, so the family fixture polls the read-only `hide agent show here`, which resolves its caller the same way, before the parent spawns its child (#130).
+- To prove that something stayed unchanged, wait for the action that could change it to finish.
+  For example, a file can still hold its original text while a save is in flight.
+  Wait for the refusal before checking both the text on disk and the unsaved edit in the tab.
 - A poll only observes (`hide-e2e/no-action-in-poll` in the e2e lint).
   A click, focus, creation or resend is one explicit action outside the poll; an action repeated inside `toPass` or `expect.poll` turns one intent into several and can satisfy the assertion with the wrong one.
 - Prefer subject IDs, request identity and generation or revision numbers over wall-clock comparisons and the last diagnostic string.
@@ -135,7 +138,9 @@ Keep one representative journey per user-visible flow; when a long spec carries 
   The hook it replaced ran under vitest's 10 s default for a hook and ran past it on a Windows runner.
 - A barrier on what the page sent is not a barrier on what the daemon accepted.
   After a burst of clicks, `terminal_mouse` release frames counted at the page say the page sent them; hided may still hold a dozen on its socket, and the last `pane.focus` diagnostic the page has seen can be an earlier request's confirmation.
-  Count the diagnostics the daemon sent back against the changes the page sent, with a cumulative count (`observeDiagnostics(...).added` in `web/e2e/pane-focus-ordering.spec.ts`): the list is capped and drops from its front, so the number of entries of one kind in it falls while a burst appends.
+  Count replies only when each request produces exactly one matching reply and nothing else can produce one.
+  In `pane-focus-ordering.spec.ts`, the core can also request focus to correct a late result, so the total of `pane.focus.requested` records cannot prove that the last click was processed.
+  Match the operation to its own completion, then check where the typed text went.
   Playwright's `framereceived` fires before the page's handler runs, so before reading what the page shows, poll `window.__hideProbe.arrivals()` up to the frames Playwright has seen.
 - A test's own waiting must not compete with a deadline the product enforces.
   A hook fixture that tests a decision with a finite payload prepares that payload and EOF before starting the hook; `agy_hooks` preloads at most `PIPE_BUF` bytes into an empty pipe and preserves stderr and guard diagnostics on a refusal mismatch, while a separate open-input case tests the actual payload cutoff.
@@ -191,8 +196,10 @@ When the behavior depends on the order of two events, the test fixes that order;
 - [ ] The expected answer comes from a requirement or contract outside the implementation; a changed expectation names that source.
 - [ ] It sits at the cheapest layer that can observe the result; an e2e spec covers a flow that crosses a boundary.
 - [ ] An e2e spec names the user flow it protects and why a unit or core test cannot observe it; without both, the spec belongs at a lower layer.
-- [ ] The pull request's folded `Tests` block shows the repeat result for each new or changed test (the tests, the number of runs, a link to the repeat job), and every run passed.
-  A test the `repeat` lane does not select, such as one whose `src` file declares it nowhere the lane can name, says so in that block with the local repeated run instead, and why no job could show it ([The repeat lane](flaky.md#the-repeat-lane)).
+- [ ] The folded `Tests` block links to the repeat job and names the changed tests, how many times each actually ran and the result.
+  Verify that every requested run passed for each name, including on the affected system for a platform-specific flake.
+  A listed, skipped or filtered test supplies no passing run.
+  For a test outside automatic selection, link a [targeted repeat](flaky.md#the-repeat-lane) or give the local repeat result and explain why no job can run it.
 - [ ] No fixed waits; every wait names the state it waits for, and polls only observe.
 - [ ] No new `sleep`, fixed delay or `timeout:` override appears without the state it waits for, and the `Tests` block's `Waits` line lists each one ([Wait for state, not time](#wait-for-state-not-time)).
 - [ ] Nothing slow runs while the test holds a request the product will time out, and polls in that window set `intervals`.
