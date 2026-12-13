@@ -57,7 +57,7 @@ With `--json` it prints the record itself instead, `{"mission":…}`, or for one
   Name such an agent's model from its list row's model, or from `cli_default_model`.
 - The mission lives in its home, the folder of your pane (a Git repository or a plain folder), and each node works in a repository: its worktree, branch, pull requests, CI and destination are that repository's.
   A node works in the home unless its `repos` names another Git repository by a key (below, The plan): one that is a folder of that name below the home, or one the plan's top `repos` table gives a path, relative to the home or absolute, inside the home or outside it.
-  A repository needs no project row in the sidebar: Hide reads it on this machine when the plan names it and keeps reading its worktrees, pull requests and CI while the mission is open, and makes no row for it.
+  A repository needs no project row in the sidebar: Hide reads it on this machine when the plan names it and keeps reading its worktrees, pull requests and CI while the mission is open, and reading it adds no row; while a worker works in it, it shows as a temporary project row, as any folder an agent opens does, which leaves once no agent works there.
   Git is the floor for code: a code node's result is a git branch, and a GitHub remote with a `gh` sign-in, or a gitlab.com remote with a `glab` sign-in, adds pull requests (merge requests on gitlab.com, which this guide also calls pull requests) and CI on top.
   A node in a plain folder is a general node: its worker works in the folder itself and leaves its results there (documents, images), and the node finishes by its own lines, its checkers and a gate, with no branch, pull request or merge.
   A general node with no `repos` whose worker you start in a Git repository instead (`--repo <that repository>`) works there: Hide records that repository as the node's when the worker is bound, and reads the pull request it opens and its CI there.
@@ -342,7 +342,7 @@ Every worker's brief, code or general, says in its first line what the node is, 
 
 - Start nothing before the operator approves the plan; then run `hide mission start`.
   Hide refuses a worker before that (`mission_not_started`).
-- Start each worker with `hide agent spawn --parent here --intent <mission-id>:<node-key> --brief-file <path> …`, a `change` node in its own worktree (`--branch` a new branch, `--path` beside the repository), a `general` node in its repository's checkout.
+- Start each worker with `hide agent spawn --parent here --intent <mission-id>:<node-key> --brief-file <path> …`, a `change` node in its own worktree (`--branch` a new branch, `--path` beside the repository), a `general` node in its repository's checkout: in a Git repository, `--branch` the branch that checkout has out, which opens that checkout rather than a new worktree.
   A node's worker works in its node's repository: `--repo` may be left out, and its worktree starts from that repository's destination; a `--repo` naming another repository is refused with both folders named (`mission_other_repository`). `hide mission show <node>` names the repository and its destination.
   In a plain-folder home, leave out `--repo` and `--branch` for a node that works in the folder: the worker starts in the folder itself, where you are.
   The brief is the worker's first prompt: Hide submits it once the agent takes input and keeps it as a delivered letter under the node's intent, so the worker starts on it without anyone typing and a wake later finds it.
