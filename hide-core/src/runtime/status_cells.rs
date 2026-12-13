@@ -203,21 +203,55 @@ pub(crate) fn repo_subject(mission: &str, node: &str) -> String {
 /// the one kind given while no ledger has read (`StatusCells::unread_seen`).
 const UNREAD_SUBJECT: &str = "repo:";
 
+/// Keep the last reason in the low three bits of the existing read mark.
+/// Reuse the mark for the same reason. If the tag goes backwards (e.g.
+/// full -> unknown folder), advance to its next occurrence. Thus updates
+/// keep one subject and one bell, including after a restart.
+fn repo_revision(previous: u64, reason: u64) -> u64 {
+    const CYCLE: u64 = 8;
+    let next = previous - previous % CYCLE + reason % CYCLE;
+    if next < previous {
+        next.saturating_add(CYCLE)
+    } else {
+        next
+    }
+}
+
 /// A pending repository has its own subject, independent of the node's
 /// other news. Put the reason before the list of pull requests, which
 /// can be cut to fit the cell.
 fn repo_cells<'a>(
     runtime: &'a Runtime,
     mission: &'a crate::missions::Mission,
+    ledger: Option<&'a Ledger>,
 ) -> impl Iterator<Item = Cell> + 'a {
     mission.nodes().filter_map(move |node| {
-        let (revision, notice) = runtime.worker_repository_notice(mission, node)?;
+        let (reason, notice) = runtime.worker_repository_notice(mission, node)?;
+        let subject = repo_subject(&mission.id, &node.key);
+        let recipient = conductor_recipient(mission, ledger);
+        let status = &runtime.status_cells;
+        let mut previous = status
+            .seen
+            .as_ref()
+            .or_else(|| ledger.map(|ledger| &ledger.status_seen))
+            .and_then(|seen| seen.get(&recipient)?.get(&subject))
+            .copied()
+            .unwrap_or_default();
+        // A thread can read before status_seen joins these two records.
+        if let Some(unread) = status
+            .unread_seen
+            .get(&recipient)
+            .and_then(|seen| seen.get(&subject))
+        {
+            previous = repo_revision(previous, *unread);
+        }
+        let revision = repo_revision(previous, reason);
         let mut line = format!("Node {} of mission {}: {notice}", node.key, mission.id);
         for pr in &node.state.prs {
             line.push_str(&format!(" #{pr}"));
         }
         Some(Cell {
-            subject: repo_subject(&mission.id, &node.key),
+            subject,
             line: cut(&line),
             news: false,
             revision,
@@ -418,7 +452,7 @@ impl Runtime {
                     cell: self.wake_cell(mission, wake),
                 });
             }
-            for cell in repo_cells(self, mission) {
+            for cell in repo_cells(self, mission, ledger) {
                 out.push(Addressed {
                     recipient: conductor_recipient(mission, ledger),
                     actor: mission
@@ -466,7 +500,9 @@ impl Runtime {
                 let kept = seen.entry(recipient).or_default();
                 for (subject, revision) in subjects {
                     let at = kept.entry(subject).or_default();
-                    *at = (*at).max(revision);
+                    // The notice given during the outage came after the
+                    // persisted reason, regardless of its numeric tag.
+                    *at = repo_revision(*at, revision);
                 }
             }
             self.status_cells.seen = Some(seen);
@@ -653,7 +689,7 @@ impl Runtime {
                 }
                 // A thread Conductor is told of an undecided repository as
                 // a pane's is (review S8).
-                for cell in repo_cells(self, mission) {
+                for cell in repo_cells(self, mission, ledger) {
                     put(number, &recipient, Some(&mission.id), cell);
                 }
             }
@@ -1004,7 +1040,7 @@ impl Runtime {
                 .book
                 .missions
                 .iter()
-                .all(|mission| mission.wakes.is_empty())
+                .all(|mission| mission.wakes.is_empty() && !Self::may_have_repo_notice(mission))
             && self
                 .snapshot
                 .ui_state

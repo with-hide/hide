@@ -2644,8 +2644,8 @@ fn settle_closed_refusals(book: &mut crate::missions::MissionBook) {
     }
 }
 
-/// Why automatic binding must wait. A more specific fact after the ledger
-/// opens must reach a Conductor who already saw the unread-ledger notice.
+/// Why automatic binding must wait. Stable tags in the low three bits of
+/// a repository notice revision (status_cells::repo_revision).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WorkerRepoIssue {
     Ledger = 1,
@@ -6288,6 +6288,28 @@ impl Runtime {
 
     fn repository_table_full(mission: &Mission) -> bool {
         mission.blueprint.repos.len() + 1 >= crate::mission_repos::MISSION_REPO_LIMIT
+    }
+
+    /// A pending repository can have a notice even when there are no
+    /// recorded wakes. Check the plan before looking up any registrations.
+    pub(super) fn may_have_repo_notice(mission: &Mission) -> bool {
+        mission.plain_folder
+            && mission.nodes().any(|node| {
+                node.plan.repos.is_empty()
+                    && (!node.prs.is_empty()
+                        || (node.agent_id.is_some() && Self::repository_table_full(mission)))
+            })
+    }
+
+    /// A catalog or registration change alone can change a thread's next
+    /// input without editing the mission or posting a wake.
+    pub(super) fn worker_repository_inputs_changed(&mut self) {
+        if self.missions.book.missions.iter().any(|mission| {
+            self.conductor_thread(&mission.conductor.actor).is_some()
+                && Self::may_have_repo_notice(mission)
+        }) {
+            self.desk_mission_inputs_changed();
+        }
     }
 
     /// The same decision for admission, a later automatic bind and the
