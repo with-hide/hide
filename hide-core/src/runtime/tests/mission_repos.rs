@@ -1730,7 +1730,11 @@ fn a_device_folder_is_judged_by_its_repositorys_id_once_its_device_read_it() {
     );
     // It asks that read: the device's next read of its projects reads the
     // folder by its origin's name.
-    runtime.ask_mission_folder_read(DEVICE, FOLDER, "acme/lib");
+    runtime.read_spawn_folder(
+        DEVICE,
+        FOLDER,
+        Some("https://github.com/acme/lib.git".into()),
+    );
     assert!(runtime.mission_folder_asked(DEVICE, FOLDER));
     let request = runtime.device_github_request(DEVICE, std::time::Instant::now());
     assert!(

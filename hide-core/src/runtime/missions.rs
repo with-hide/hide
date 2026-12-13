@@ -919,6 +919,15 @@ pub(crate) struct PlanRepositoryAsk {
 /// (`Runtime::mission_folder_reads`); past it the oldest asked goes.
 const MISSION_FOLDER_READ_LIMIT: usize = 64;
 
+/// The catalog supplies a listed clone's name. Only an unlisted one needs
+/// to keep its observed origin after the host answers, for the later bind.
+pub(super) struct SpawnFolder {
+    pub device: String,
+    pub root: String,
+    pub origin: Option<String>,
+    pub pending: bool,
+}
+
 const NO_DEVICE_REPOSITORY_NAME: &str =
     "no named repository link and no origin that identifies a repository on a supported code host";
 
@@ -6144,8 +6153,8 @@ impl Runtime {
     fn mission_folder_name(&self, machine: &str, root: &str) -> Option<&str> {
         self.mission_folder_reads
             .iter()
-            .find(|(device, folder, _)| device == machine && folder == root)
-            .map(|(_, _, name)| name.as_str())
+            .find(|folder| folder.device == machine && folder.root == root)
+            .and_then(|folder| folder.origin.as_deref())
     }
 
     pub(crate) fn mission_folder_asked(&self, machine: &str, root: &str) -> bool {
@@ -6172,14 +6181,18 @@ impl Runtime {
             // older worktree answer cannot restore the previous origin.
             if project.repository != name {
                 project.origin_url = origin;
-                project.repository = name;
+                project.repository = name.clone();
                 entry.discard_answer |= entry.in_flight.is_some();
             }
         }
         if !readable {
             return FolderRead::Failed(NO_DEVICE_REPOSITORY_NAME.into());
         }
-        self.mission_folder_read(machine, root)
+        let read = self.mission_folder_read(machine, root);
+        if !matches!(read, FolderRead::Id(_)) {
+            self.ask_mission_folder_read(machine, root, if listed { None } else { name });
+        }
+        read
     }
 
     /// Both the device catalog and a spawn can see a replacement clone
@@ -6211,28 +6224,47 @@ impl Runtime {
         {
             self.reset_device_repository(machine, root);
         }
+        // Registration transfers ownership of the name, not the pending
+        // request. A removed or unreadable project leaves no fallback name.
         if listed || changed {
-            self.mission_folder_reads
-                .retain(|(device, folder, _)| device != machine || folder != root);
-        }
-        if !listed
-            && changed
-            && let Some(name) = origin
-        {
-            self.ask_mission_folder_read(machine, root, name);
+            self.mission_folder_reads.retain_mut(|folder| {
+                if folder.device != machine || folder.root != root {
+                    return true;
+                }
+                folder.origin = None;
+                listed && readable && folder.pending
+            });
         }
         readable
     }
 
-    /// Add a new unlisted root to the device poll, oldest asked first.
-    pub(crate) fn ask_mission_folder_read(&mut self, machine: &str, root: &str, name: &str) {
-        self.mission_folder_reads
-            .push((machine.to_owned(), root.to_owned(), name.to_owned()));
+    /// A new command can ask again after a failed answer. It does not
+    /// advance the host's clock or change an in-flight generation.
+    pub(super) fn ask_mission_folder_read(
+        &mut self,
+        device: &str,
+        root: &str,
+        origin: Option<String>,
+    ) {
+        if let Some(folder) = self
+            .mission_folder_reads
+            .iter_mut()
+            .find(|folder| folder.device == device && folder.root == root)
+        {
+            folder.pending = true;
+            return;
+        }
+        self.mission_folder_reads.push(SpawnFolder {
+            device: device.to_owned(),
+            root: root.to_owned(),
+            origin,
+            pending: true,
+        });
         if self.mission_folder_reads.len() > MISSION_FOLDER_READ_LIMIT {
-            let (device, folder, _) = self.mission_folder_reads.remove(0);
+            let folder = self.mission_folder_reads.remove(0);
             crate::diagnostic!(json!({
                 "component": "missions", "kind": "mission.folder_read_dropped",
-                "device": device, "folder": folder,
+                "device": folder.device, "folder": folder.root,
             }));
         }
     }

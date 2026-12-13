@@ -1915,6 +1915,64 @@ impl Runtime {
         Ok(folder)
     }
 
+    /// A listed device clone needs its identity before admission, or even
+    /// before choosing a folder when the command omitted `--repo`. Unlisted
+    /// folders have their origin read on the device by the executor.
+    fn prepare_worker_place(
+        &mut self,
+        actor: &crate::delivery::Actor,
+        machine: Option<&str>,
+        intent: &str,
+        repo: Option<String>,
+    ) -> Result<Option<String>, String> {
+        let device = machine.unwrap_or(&actor.device_id);
+        if let Some(mission) = self.missions.book.conducted_open(actor)
+            && device != mission.device_id
+            && let Some(node) = mission.intent_node(intent)
+            && node.runs_elsewhere()
+            && let Some(listed) = self.device_worktrees.get(device)
+        {
+            // Resolve an explicit path before applying the host cap. For
+            // automatic selection consider the device's normal bounded set.
+            let candidates: Vec<String> = match repo.as_deref() {
+                Some(path) => self
+                    .device_root_of(device, path)
+                    .filter(|root| {
+                        listed.projects.get(*root).is_some_and(|project| {
+                            self.device_repository_name(device, root, project.repository.as_deref())
+                                .is_some()
+                        })
+                    })
+                    .map(str::to_owned)
+                    .into_iter()
+                    .collect(),
+                None => self
+                    .node_github_repositories(device)
+                    .0
+                    .into_iter()
+                    .filter(|(root, _)| listed.projects.contains_key(root))
+                    .map(|(root, _)| root)
+                    .collect(),
+            };
+            let mut unread = false;
+            for root in candidates {
+                match self.mission_folder_read(device, &root) {
+                    super::missions::FolderRead::Id(_) => continue,
+                    super::missions::FolderRead::Unread => unread = true,
+                    super::missions::FolderRead::Failed(_) => {}
+                }
+                self.ask_mission_folder_read(device, &root, None);
+            }
+            if repo.is_none() && unread {
+                return Err("mission_projects_loading".into());
+            }
+        }
+        match repo {
+            Some(_) => Ok(repo),
+            None => self.node_worker_place(actor, machine, intent),
+        }
+    }
+
     /// Where the worker of the mission node `intent` names works when its
     /// spawn names no `--repo` (PRD mission-multi-repo B-6, D-13): its node's
     /// repository on the mission's machine; on another machine the one
@@ -2307,8 +2365,8 @@ impl Runtime {
             // A retry keeps its admitted folder. For a new start, the
             // node's repository comes before any thread default.
             let asked = match (admitted.as_ref(), repo.take()) {
-                (None, None) => self
-                    .node_worker_place(&actor, machine.as_deref(), intent)?
+                (None, asked) => self
+                    .prepare_worker_place(&actor, machine.as_deref(), intent, asked)?
                     .or_else(|| self.desk_bot_place(&actor, machine.as_deref())),
                 (_, asked) => asked,
             };

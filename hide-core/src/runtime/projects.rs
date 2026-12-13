@@ -1987,6 +1987,17 @@ impl Runtime {
         self.ingest_github_read(github, asked, &requested)
     }
 
+    fn background_roots(&self, device: &str) -> std::collections::BTreeSet<String> {
+        let mut needed = self.code_host_projects(device, |mission| mission.status.open());
+        needed.extend(
+            self.mission_folder_reads
+                .iter()
+                .filter(|folder| folder.device == device && folder.pending)
+                .map(|folder| folder.root.clone()),
+        );
+        needed
+    }
+
     /// With no window, keep the normal host clocks and limits, but only
     /// request what an open mission or wait needs. A spawn also needs the
     /// identity of its clone on the worker's device until the host answers.
@@ -1996,14 +2007,7 @@ impl Runtime {
         now: std::time::Instant,
     ) -> Option<crate::code_host::read::GithubRequest> {
         let device = target.unwrap_or_else(|| self.node.as_str());
-        let mut needed = self.code_host_projects(device, |mission| mission.status.open());
-        for (machine, root, _) in &self.mission_folder_reads {
-            if machine == device
-                && self.mission_folder_read(device, root) == super::missions::FolderRead::Unread
-            {
-                needed.insert(root.clone());
-            }
-        }
+        let needed = self.background_roots(device);
         if needed.is_empty() {
             return None;
         }
@@ -3779,8 +3783,8 @@ impl Runtime {
     /// The repositories of node `device_id` read for GitHub, as (root,
     /// `owner/name`) in path order, so the request does not move with the
     /// focus: those whose `origin` names one, at most each host's
-    /// `project_limit` of its own, the one in front of the Overview first past
-    /// it. The second value is how many the node names in all.
+    /// `project_limit` of its own, missions and waits first and then the
+    /// Overview. The second value is how many the node names in all.
     pub(super) fn node_github_repositories(
         &self,
         device_id: &str,
@@ -3799,13 +3803,12 @@ impl Runtime {
             .collect();
         // A folder a mission's spawn named there, which it lists no project
         // of, is read by its origin's name too (`mission_folder_reads`).
-        for (_, root, name) in self
-            .mission_folder_reads
-            .iter()
-            .filter(|(device, ..)| device == device_id)
-        {
-            if !listed.projects.contains_key(root) {
-                repositories.push((root.clone(), name.clone()));
+        for folder in &self.mission_folder_reads {
+            if folder.device == device_id
+                && let Some(name) = &folder.origin
+                && !listed.projects.contains_key(&folder.root)
+            {
+                repositories.push((folder.root.clone(), name.clone()));
             }
         }
         let total = repositories.len();
@@ -3813,9 +3816,13 @@ impl Runtime {
             .focused_node_checkout()
             .filter(|(node, _, _)| *node == device_id)
             .map(|(_, workspace, _)| workspace.path.as_str());
+        // Admission and answer validation must choose the same bounded
+        // set. Reserve slots before cutting the list, even without a UI.
+        let needed = self.background_roots(device_id);
         repositories.sort_by(|left, right| {
-            (Some(left.0.as_str()) != in_front)
-                .cmp(&(Some(right.0.as_str()) != in_front))
+            let priority = |root: &str| (!needed.contains(root), Some(root) != in_front);
+            priority(&left.0)
+                .cmp(&priority(&right.0))
                 .then_with(|| left.cmp(right))
         });
         let mut repositories = self
@@ -3830,7 +3837,7 @@ impl Runtime {
     /// The repositories of a node that dials this core whose `origin` names
     /// a GitHub repository, read with this machine's login by that name
     /// (D-16): each once, then again every five minutes, as this machine's
-    /// are. Past the limit the one in front of the Overview is read first.
+    /// are. `node_github_repositories` applies the host limits.
     pub(crate) fn device_github_request(
         &mut self,
         device_id: &str,
@@ -4142,13 +4149,25 @@ impl Runtime {
             return false;
         }
         for project in &request.projects {
-            self.device_github_read_generation.insert(
-                (
-                    device_id.to_owned(),
-                    project.root.to_string_lossy().into_owned(),
-                ),
-                project.generation,
-            );
+            let root = project.root.to_string_lossy();
+            let previous = self
+                .device_github_read_generation
+                .insert((device_id.to_owned(), root.to_string()), project.generation);
+            // A cached failure returned with another project does not
+            // consume a new request for the next retry.
+            if previous != Some(project.generation)
+                && github.project(&root).is_some_and(|answer| {
+                    answer.repository_id().is_some() || answer.status.failure_category.is_some()
+                })
+            {
+                self.mission_folder_reads.retain_mut(|folder| {
+                    if folder.device != device_id || folder.root != root {
+                        return true;
+                    }
+                    folder.pending = false;
+                    folder.origin.is_some()
+                });
+            }
         }
         // Each project's own outcome, before a failed part is filled in from
         // the previous answer below: the device's clock retries by it.
