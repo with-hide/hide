@@ -11,7 +11,7 @@ import { requireInterfaceLanguage } from "./i18n/locale";
 import { cn } from "./lib/utils";
 import { markdownPlainText } from "./markdownPlain";
 import { MissionNumber, useWorkerRow, ResultTail } from "./missionParts";
-import { nodeRepoName } from "./missionRepos";
+import { nodeDestination, nodeRepoName } from "./missionRepos";
 import { allAgents } from "./paneAgents";
 import { heldBy, useDelayWords } from "./components/mission-hold";
 import { liveNodes, missionCells, missionNumber, missionOfPane, missionOpen, missionResults, missionTally, missionTone, nodeMark, paneChipWords, stageWord, TURN_WORDS, type PaneChipState } from "./missions";
@@ -286,7 +286,7 @@ function EndedBody({ mission }: { mission: Mission }) {
         <ul className="flex min-w-0 flex-col gap-xxs px-sm" data-mission-mini-results={results.length}>
           {shown.map(({ node, result }) => (
             <li key={node.key} className="flex min-w-0 items-center gap-xs" data-mission-mini-result={node.key}>
-              <ResultTail result={result} stale={mission.github_stale} repo={nodeRepoName(mission, node)} />
+              <ResultTail result={result} stale={mission.github_stale} repo={nodeRepoName(mission, node)} into={nodeDestination(mission, node)} />
               <span className="min-w-0 flex-1 truncate text-muted-foreground" title={node.title}>{node.title}</span>
             </li>
           ))}

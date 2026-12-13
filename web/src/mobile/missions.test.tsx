@@ -1094,21 +1094,27 @@ it("draws the desktop's v4 rows from the Mac's fields, without the branch name t
 // line, its list row's pull request and the head's destinations, and keeps the two `#12`s apart: a step stacked on `#12` takes the
 // state of its own repository's `#12`. One whose steps work in one repository names none (the card tests above).
 it("names each step's repository on a mission that works in two, and keeps two repositories' #12 apart", async () => {
-  const page = mission("m-repos", { destination: "main", repos: [{ key: "shop", label: "shop" }, { key: "be-a", label: "be-a", destination: "main" }, { key: "fe-a", label: "fe-a", destination: "develop" }], nodes: [
+  const page = mission("m-repos", { destination: "main", repos: [{ key: "shop", label: "shop" }, { key: "be-a", label: "be-a", destination: "main" }, { key: "fe-a", label: "fe-a", destination: "develop" }, { key: "be-b", label: "be-b", destination: "develop" }], nodes: [
     node("login", "working", { repos: ["fe-a"], pr: 12, pr_state: "pending" }),
     node("api", "done", { repos: ["be-a"], pr: 12, pr_state: "merged", pr_base: "main", landing: { state: "landed", proof: { by: "merged" } } }),
-    node("token", "working", { repos: ["be-a"], pr: 13, pr_state: "failed", base_pr: 12, pr_base: "m160/api" }),
-  ] });
+    // Stacked on be-a's #12 and waiting on fe-a's login too: only the edge from be-a's #12 is the stack (B-27).
+    node("token", "working", { repos: ["be-a"], depends_on: ["api", "login"], pr: 13, pr_state: "failed", base_pr: 12, pr_base: "m160/api" }),
+    // A waiting step on fe-a's #12 names its repository (B-7).
+    node("watch", "working", { kind: "wait", delivery: null, worker_agent: null, repos: ["fe-a"], wait_target: { pr: 12 }, external_pr: 12, external_base: "develop", external_state: "pending" }),
+    // be-b's #12 is the operator's to merge: the list's merge turn names its repository.
+    node("pay", "done", { repos: ["be-b"], pr: 12, pr_state: "mergeable", merge: { by: "operator", state: "due", prs: [12], pulls: [{ repo: "be-b", number: 12 }] }, landing: { state: "left", action: "merge" } }),
+  ], landing_order: ["pay"] });
   const { container, click, unmount } = await connect([page]);
   try {
     await click('[data-phone-tab="missions"]');
+    expect(container.querySelector('[data-phone-mission="m-repos"] [data-phone-mission-line]')?.textContent).toBe("Yours to merge · be-b #12");
     await click('[data-phone-mission="m-repos"]');
     const chip = (key: string) => container.querySelector(`[data-phone-step="${key}"] [data-phone-step-pr]`)?.textContent;
     expect([chip("login"), chip("api"), chip("token")]).toEqual(["fe-a #12", "be-a #12", "be-a #13"]);
     // A finished step's line names where it went; its repository is its pull request's.
     expect(container.querySelector('[data-phone-step="api"] [data-phone-step-line]')?.textContent).toBe("Merged → main");
     // The head names each repository's destination by its name, as the frame's table carries it.
-    expect([...container.querySelectorAll<HTMLElement>("[data-mission-destination]")].map((tag) => [tag.dataset.missionDestinationRepo, tag.textContent])).toEqual([["fe-a", "fe-a→develop"], ["be-a", "be-a→main"]]);
+    expect([...container.querySelectorAll<HTMLElement>("[data-mission-destination]")].map((tag) => [tag.dataset.missionDestinationRepo, tag.textContent])).toEqual([["fe-a", "fe-a→develop"], ["be-a", "be-a→main"], ["be-b", "be-b→develop"]]);
     await click("[data-phone-mission-map-toggle]");
     expect(cardOf(container, "api")).toMatchObject({ text: "be-a#12→main", mark: "merged" });
     // Before GitHub names its base, its line goes to its own repository's destination.
@@ -1116,6 +1122,8 @@ it("names each step's repository on a mission that works in two, and keeps two r
     expect(cardOf(container, "login").name).toContain("Where it goes: fe-a #12 → develop");
     // Stacked on be-a's #12, merged, not on fe-a's #12, still pending (B-27).
     expect(cardOf(container, "token")).toMatchObject({ to: "→12", toMark: "merged" });
+    expect([container.querySelector('[data-dependency-edge="api>token"]')?.hasAttribute("data-edge-dashed"), container.querySelector('[data-dependency-edge="login>token"]')?.hasAttribute("data-edge-dashed")]).toEqual([true, false]);
+    expect(waitOf(container, "watch")).toMatchObject({ kind: "pr", condition: "if fe-a #12 merges" });
   } finally { await unmount(); }
 });
 

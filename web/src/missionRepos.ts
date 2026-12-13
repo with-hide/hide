@@ -17,14 +17,14 @@ type RepoNode = Parameters<typeof nodeRepo>[0];
 type RepoTable = readonly { key: string; label: string; destination?: string }[] | undefined;
 
 /**
- * The name a screen gives repository `key`: its folder's name as the mission's table writes it (D-19), or its key where
- * another repository of the table has the same folder name (`/a/service` and `/b/service`), so two never read alike, and
- * where the table does not hold it.
+ * The name a screen gives repository `key`: its folder's name as the mission's table writes it (D-19), followed by its key
+ * where another repository of the table has the same folder name (`/a/service` and `/b/service` read `service (service)`
+ * and `service (service-2)`), so two never read alike; its key where the table does not hold it.
  */
 export function repoLabel(repos: RepoTable, key: string): string {
   const label = repos?.find((repo) => repo.key === key)?.label;
   if (label === undefined) return key;
-  return repos!.some((repo) => repo.key !== key && repo.label === label) ? key : label;
+  return repos!.some((repo) => repo.key !== key && repo.label === label) ? `${label} (${key})` : label;
 }
 
 /** The name repository `key` is drawn with beside a branch or a pull request: its label once the mission names repositories, else none. */
@@ -47,6 +47,11 @@ export function repoDestination(mission: { destination?: string | null; repos?: 
   const repos = mission.repos;
   if (!repos?.length || repos[0]!.key === key) return mission.destination ?? null;
   return repos.find((repo) => repo.key === key)?.destination ?? null;
+}
+
+/** The branch node `node`'s result goes to (`repoDestination` of its repository); null while it is not known, so none is named (B60). */
+export function nodeDestination(mission: { destination?: string | null; repos?: RepoTable }, node: RepoNode): string | null {
+  return repoDestination(mission, nodeRepo(node));
 }
 
 /**

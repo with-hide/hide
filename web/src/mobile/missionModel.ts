@@ -77,10 +77,11 @@ export function phoneLineNode(node: PhoneMissionNode, nodes: readonly Pick<Phone
  * led by the repository's name once the mission works in several (PRD mission-multi-repo D-18). A Mac that sends no
  * other repository's destination names none for it, so that line stops before `→` (B60).
  */
-export function usePhoneBranchLine(mission: PhoneMission, node: PhoneMissionNode): { line: LineNode; branch: BranchLine | null } {
+export function usePhoneBranchLine(mission: PhoneMission, node: PhoneMissionNode): { line: LineNode; branch: BranchLine | null; repo: string | null } {
   return useMemo(() => {
     const line = phoneLineNode(node, sameRepoNodes(mission.nodes, node));
-    return { line, branch: branchLine(line, repoDestination(mission, nodeRepo(node)), nodeRepoName(mission, node)) };
+    const repo = nodeRepoName(mission, node);
+    return { line, branch: branchLine(line, repoDestination(mission, nodeRepo(node)), repo), repo };
   }, [mission, node]);
 }
 

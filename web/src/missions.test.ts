@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { STRENGTHS } from "./conductorSettings";
 import { english } from "./i18n/catalogs";
 import { initializeInterfaceI18n } from "./i18n/instance";
-import { heldLettersText, namesRepositories, heldNodes, heldRowChoices, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, missionDelay, missionTurn, nodeWait, missionNumber, nodeWork, nodeWorkWords, nodeSteps, holdReason, attentionPr, attentionWords, missionAsks, cardLine, checkerState, eventWords, hideWords, lineOutrun, nodeResumable, summaryGroups, liveNodes, conductorState, missionResultCounts, reportLine, chipWords, conductedBy, criteriaTally, itemNames, launchSession, runWords, criterionName, missionHeadCells, criterionNote, defectEdges, firstPlans, landingLeft, mainCommit, nodeLanded, missionCells, missionOfPane, missionWorkedIn, missionResults, missionStalled, missionTally, missionTone, missionWorkLine, neighbours, nodeLook, nodeResult, nodeSpans, nodeTook, nodeTone, paneChipWords, missionCounts, nodeLine, nodeMark, nodePace, pacedSteps, workerAsleep, conductorResume, stackWaiting, stageWord, takeOverPrompt, takeOverProvider, turnItems, warningWords, workerEscalation, escalationWhy, attentionReasonText, pullRefs, missionPull, mergePull, nodeRepo, repoWorkspace, type EscalationCause } from "./missions";
+import { heldLettersText, namesRepositories, heldNodes, heldRowChoices, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, missionDelay, missionTurn, nodeWait, missionNumber, nodeWork, nodeWorkWords, nodeSteps, holdReason, attentionPr, attentionRepo, attentionWords, missionAsks, cardLine, checkerState, eventWords, hideWords, lineOutrun, nodeResumable, summaryGroups, liveNodes, conductorState, missionResultCounts, reportLine, chipWords, conductedBy, criteriaTally, itemNames, launchSession, runWords, criterionName, missionHeadCells, criterionNote, defectEdges, firstPlans, landingLeft, mainCommit, nodeLanded, missionCells, missionOfPane, missionWorkedIn, missionResults, missionStalled, missionTally, missionTone, missionWorkLine, neighbours, nodeLook, nodeResult, nodeSpans, nodeTook, nodeTone, paneChipWords, missionCounts, nodeLine, nodeMark, nodePace, pacedSteps, workerAsleep, conductorResume, stackWaiting, stageWord, takeOverPrompt, takeOverProvider, turnItems, warningWords, workerEscalation, escalationWhy, attentionReasonText, pullRefs, missionPull, mergePull, nodeRepo, repoWorkspace, type EscalationCause } from "./missions";
 import { HEAD_FILL, TONE_FILL } from "./components/mission-tone";
 import { kindWord } from "./missionLine";
 import { missionAskMore, missionAskText, missionEntry, missionPillKey, rowActionKey, rowLine, rowLineText, rowMark } from "./missionList";
@@ -683,7 +683,9 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
     expect(mergePull(login)).toEqual({ number: 12, repo: "fe-a", state: "mergeable", reference: ref("acme/fe-a", 12), more: 0 });
     expect(mergePull(api)).toMatchObject({ number: null, more: 0 });
     // A raise reads its pull request in its own repository's reference.
-    expect(attentionPr(login, login.attention!, null)).toEqual({ number: 12, state: "mergeable", reference: ref("acme/fe-a", 12) });
+    expect(attentionPr(login, login.attention!, null)).toEqual({ number: 12, repo: "fe-a", state: "mergeable", reference: ref("acme/fe-a", 12) });
+    // A raise naming no pull request of its own is about its node's, in its node's repository.
+    expect([attentionRepo(login, login.attention!), attentionRepo(login, { pr: null, repo: "be-a" })]).toEqual(["fe-a", "fe-a"]);
     // An event names its node's repository's pull request.
     expect(eventWords({ at_unix_ms: 1, kind: "pr_merged", node: "api", pr: 12 }, t, pulls).what).toContain("#12");
     // A card opens in the project of its repository, and none for a repository no project row holds; an older core's in the home's.
@@ -717,7 +719,7 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
     const ref = (number: number) => ({ repository: { host: "gitlab", authority: "gitlab.com", path: "acme/app" }, number, key: `gitlab.com/acme/app#${number}`, label: `!${number}`, url: "", checks_url: "", files_url: "" });
     const outside = node("n", { kind: "wait", delivery: null, wait_target: { pr: 44 }, external: { pr: 44 }, outside: { reference: ref(44) }, attention: raised("conductor", "pr_closed", 44) });
     expect(attentionWords(outside, t)?.why).toBe("MR !44 closed without a merge");
-    expect(attentionPr(outside, outside.attention!, null)).toEqual({ number: 44, state: null, reference: ref(44) });
+    expect(attentionPr(outside, outside.attention!, null)).toEqual({ number: 44, repo: "", state: null, reference: ref(44) });
     // A failed CI wait names the merge request whose CI it waited on (PRD core-wait D-17).
     const checks = node("n", { kind: "wait", delivery: null, wait_target: { ci: 46 }, outside: { reference: ref(46) }, attention: raised("conductor", "ci_failed", 46) });
     expect(attentionWords(checks, t)?.why).toBe("CI failed on MR !46");
@@ -852,10 +854,10 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
     const ended = raised("operator", "worker_ended");
     const at = node("n", { pr: 7, pr_state: "pending" });
     expect(attentionPr(node("n"), ended, [])).toBeNull();
-    expect(attentionPr(at, ended, [pull(7, "failed")])).toEqual({ number: 7, state: "failed", reference: null });
-    expect(attentionPr(at, ended, null)).toEqual({ number: 7, state: "pending", reference: null });
+    expect(attentionPr(at, ended, [pull(7, "failed")])).toEqual({ number: 7, repo: "", state: "failed", reference: null });
+    expect(attentionPr(at, ended, null)).toEqual({ number: 7, repo: "", state: "pending", reference: null });
     // A raise about another pull request names it, with no state the node's would lend it.
-    expect(attentionPr(at, raised("operator", "unplanned_pr", 12), null)).toEqual({ number: 12, state: null, reference: null });
+    expect(attentionPr(at, raised("operator", "unplanned_pr", 12), null)).toEqual({ number: 12, repo: "", state: null, reference: null });
     expect(attentionPr(node("o", { kind: "wait", external: { pr: 1232 } }), ended, null)?.number).toBe(1232);
   });
 

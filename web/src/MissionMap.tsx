@@ -33,7 +33,7 @@ import { MissionTurn } from "./MissionTurn";
 import { markWord, MissionNumber, useMissionDeviceName, useNodeRun } from "./missionParts";
 import { branchLine, lineNode, resultLine, waitCard } from "./missionLine";
 import { missionOptions } from "./missionOptions";
-import { headDestinations, nodeRepoName, repoDestination, sameRepoNodes } from "./missionRepos";
+import { headDestinations, nodeRepoName, repoDestination, repoName, sameRepoNodes } from "./missionRepos";
 import { DEFAULT_CONDUCTOR } from "./conductorSettings";
 import { STATE_PILL } from "./missionList";
 import { planCount } from "./plans";
@@ -371,7 +371,7 @@ function NodeCard({ mission, node, end, selected, dimmed, onSelect, onRename, ac
   // Its line names its repository's branch and, once the mission works in several repositories, the repository (PRD mission-multi-repo D-18).
   const branch = useMemo(() => branchLine(lineNode(node, sameRepoNodes(mission.nodes, node)), repoDestination(mission, nodeRepo(node)), nodeRepoName(mission, node)), [node, mission]);
   // A waiting node says what it waits for and how that stands instead (option A, operator decision on with-hide/hide pull request 2848; PRD core-wait D-15-D-17).
-  const waits = useMemo(() => waitCard(lineNode(node), look, minute), [node, look, minute]);
+  const waits = useMemo(() => waitCard(lineNode(node), look, minute, nodeRepoName(mission, node)), [node, look, minute, mission]);
   const result = branch || waits ? null : resultLine(lineNode(node));
   const failed = failedVerdict(node);
   // The foot's right-end marks, one group: a warning, then the operator's turn or who a raised reason waits on. Short of
@@ -423,7 +423,7 @@ function NodeCard({ mission, node, end, selected, dimmed, onSelect, onRename, ac
         ...(device ? [device] : []),
         ...(took ? [took.text] : []),
         ...(work ? [node.plan ? t("plan.chip", { progress: planCount(node.plan) }) : t("mission.steps.planned", { count: work.steps.length })] : []),
-        ...node.prs.map((pr) => t("mission.attention.pr", { pull: pullName(pr) })),
+        ...node.prs.map((pr) => t("mission.attention.pr", { pull: [repoName(mission, pr.repo ?? nodeRepo(node)), pullName(pr)].filter(Boolean).join(" ") })),
         ...footWords({ branch, waits, result }, t),
         ...(attention ? [`${t("mission.attention")} · ${attention.who} · ${attention.why}`] : []),
         ...(gate ? [gateWords(gate, long, t)] : []),

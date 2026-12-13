@@ -60,10 +60,10 @@ function StepRow({ mission, node }: { mission: PhoneMission; node: PhoneMissionN
   const agent = usePhone((s) => (node.agent ? agentOf(s.groups, node.agent, s.folded) : null));
   // How long its worker has worked counts only while it works: a stopped or sleeping step's start says nothing of now.
   const elapsed = useElapsed(working ? node.worked_at_unix_ms : null);
-  const { line, branch } = usePhoneBranchLine(mission, node);
+  const { line, branch, repo } = usePhoneBranchLine(mission, node);
   // A waiting step says what it waits for, or once it failed how and whose turn that is, as its map card does (option A, operator decision on with-hide/hide pull request 2848; PRD core-wait D-15-D-17).
   const minute = useMinuteClock();
-  const waits = useMemo(() => waitCard(line, look, minute), [line, look, minute]);
+  const waits = useMemo(() => waitCard(line, look, minute, repo), [line, look, minute, repo]);
   const result = branch || waits || line.kind === "wait" ? null : resultLine(line);
   // The list's row counts a merge that is the operator's now as their turn too: it has no band to draw it in.
   const turn = owed || mergeDue;
@@ -73,7 +73,8 @@ function StepRow({ mission, node }: { mission: PhoneMission; node: PhoneMissionN
   const text = turn
     ? [why ?? word, t("agents.mark.turn")].join(" · ")
     : look === "waiting" && !asleep ? null
-      : look === "working" ? [agent?.title, word, elapsed].filter(Boolean).join(" · ")
+      // A change at work leads with its repository while no pull request names it, as the card's line does (PRD mission-multi-repo D-18).
+      : look === "working" ? [branch && !branch.pr ? branch.repo : null, agent?.title, word, elapsed].filter(Boolean).join(" · ")
         // Once failed, how and whose turn, as the card's foot says it; else the condition and what its foot has.
         : waits ? (waits.state === "failed" ? waitFootWords(waits, t).join(" · ") : waitCardWords(waits, t))
         // Once the mission works in several repositories its repository leads the line, or names the pull request where it has one (PRD mission-multi-repo D-18).

@@ -1487,12 +1487,17 @@ export function lineOutrun(node: MissionNode, events: readonly MissionEvent[] | 
  * raise's own, else the node's current one or the outside one it follows,
  * with its state as the project's list reads it, else as the node keeps it.
  */
-export function attentionPr(node: MissionNode, attention: MissionAttention, pulls: readonly PullRequest[] | null | undefined): { number: number; state: PrState | null; reference: ChangeRequestRef | null } | null {
+export function attentionPr(node: MissionNode, attention: MissionAttention, pulls: readonly PullRequest[] | null | undefined): { number: number; repo: string; state: PrState | null; reference: ChangeRequestRef | null } | null {
   const number = attention.pr ?? node.pr ?? (node.external && "pr" in node.external ? node.external.pr : null);
   if (number == null) return null;
   const pull = pulls?.find((row) => row.number === number) ?? null;
-  const repo = attention.pr != null ? (attention.repo ?? nodeRepo(node)) : nodeRepo(node);
-  return { number, state: pull?.state ?? (number === node.pr ? (node.pr_state ?? null) : null), reference: pull?.reference ?? missionPull(number, pullRefs([node]), repo).reference };
+  const repo = attentionRepo(node, attention);
+  return { number, repo, state: pull?.state ?? (number === node.pr ? (node.pr_state ?? null) : null), reference: pull?.reference ?? missionPull(number, pullRefs([node]), repo).reference };
+}
+
+/** The repository of the pull request a raise is about (`attentionPr`): its own when it names one, else its node's; read once for the project its pull request list is asked of, its reference and its mark. */
+export function attentionRepo(node: Pick<MissionNode, "repos">, attention: Pick<MissionAttention, "pr" | "repo">): string {
+  return attention.pr != null ? (attention.repo ?? nodeRepo(node)) : nodeRepo(node);
 }
 
 /** Whether the operator can set a done or dropped node to work again (B16): not in a cancelled mission, which does not reopen. */

@@ -194,9 +194,9 @@ const HOUR_MS = 60 * 60 * 1000;
  * that card is its look's, struck or cancelled, with no live state. Past that
  * line its raise is open (`openAttention`'s rule), so its turn is the raise's.
  */
-export function waitCard(node: LineNode, look: NodeLook, now: number): WaitCard | null {
+export function waitCard(node: LineNode, look: NodeLook, now: number, repo: string | null = null): WaitCard | null {
   if (node.kind !== "wait" || look === "dropped" || look === "cancelled") return null;
-  const found = waitAim(node);
+  const found = waitAim(node, repo);
   if (!found) return null;
   const seen = node.wait_last_run ?? null;
   const aim: WaitAim = found.kind === "run" && seen ? { ...found, last: { seen, agoMs: Math.max(0, now - seen.at_unix_ms) } } : found;
@@ -216,11 +216,15 @@ export function waitCard(node: LineNode, look: NodeLook, now: number): WaitCard 
   };
 }
 
-/** What it waits on; a waiting node from a core before waits names only its pull request or branch (`external`), and a target this build does not know names nothing. */
-function waitAim(node: LineNode): WaitAim | null {
+/**
+ * What it waits on; a waiting node from a core before waits names only its pull request or branch (`external`), and a target
+ * this build does not know names nothing. A pull request is named by its repository too (`be-a #12`) where `repo`, the
+ * name of the node's repository while the mission names repositories, says one (PRD mission-multi-repo D-18).
+ */
+function waitAim(node: LineNode, repo: string | null): WaitAim | null {
   const target = node.wait_target ?? node.external ?? null;
   if (!target) return null;
-  const pr = (number: number) => pullLabel({ number, reference: node.outside?.reference ?? null });
+  const pr = (number: number) => [repo, pullLabel({ number, reference: node.outside?.reference ?? null })].filter(Boolean).join(" ");
   const mark: LineMark = node.status === "done" ? "merged" : (node.outside?.state ?? "pull");
   if ("pr" in target) return { kind: "pr", pr: pr(target.pr), mark };
   if ("ci" in target) return { kind: "ci", pr: pr(target.ci), mark };

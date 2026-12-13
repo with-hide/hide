@@ -13,7 +13,7 @@ import { NodeIssueLinks } from "./components/mission-issues";
 import { MissionTitleField, useMissionRenaming } from "./components/mission-title-field";
 import { MissionNodeMark } from "./components/mission-node-mark";
 import { MissionPrMark } from "./components/mission-pr";
-import { nodeRepoName, repoName } from "./missionRepos";
+import { nodeDestination, nodeRepoName, repoName } from "./missionRepos";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
@@ -478,8 +478,11 @@ function Made({ mission, node, events, actions }: { mission: Mission; node: Miss
   const commit = mainCommit(node);
   // What a finished change still waits on before main, as the core decides it (B27): the card leaves it to the panel (D-07).
   const left = landingLeft(node);
-  if (commit) rows.push(["main", <span key="commit" className="font-mono text-caption" title={commit} data-panel-commit={commit}>{t("mission.result.main", { commit: shortCommit(commit) })}</span>]);
-  else if (left) rows.push(["main", <span key="left" className="font-semibold text-mission-hold" data-panel-landing={left}>{t(left === "merge" ? "mission.landing.merge" : "mission.landing.join")}</span>]);
+  // The branch its repository's results go to names the row; while none is known the row says where it goes and names no branch (PRD mission-multi-repo B-5; PRD mission-destination B60).
+  const into = nodeDestination(mission, node);
+  const label = into ?? t("mission.popover.into");
+  if (commit) rows.push([label, <span key="commit" className="font-mono text-caption" title={commit} data-panel-commit={commit}>{into ? t("mission.result.main", { branch: into, commit: shortCommit(commit) }) : t("mission.result.commit", { commit: shortCommit(commit) })}</span>]);
+  else if (left) rows.push([label, <span key="left" className="font-semibold text-mission-hold" data-panel-landing={left}>{t(left === "merge" ? "mission.landing.merge" : "mission.landing.join")}</span>]);
   // A done general node's verdict as its card's result line reads it, whatever its preset or plan (PRD node-presets D-08); its line is the conclusion above.
   const result = node.kind === "general" ? resultLine(lineNode(node)) : null;
   if (result && result.shows === "verdict") {

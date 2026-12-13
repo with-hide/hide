@@ -35,17 +35,19 @@ export function MissionDevice({ name, className }: { name: string | null; classN
 /**
  * What a node left, by its kind, as the Conductor pane's popover lists it
  * (PRD mission-plan-visibility B11): `⑂ #n` in its pull request's state
- * colour, a direct change's branch or its commit on main, or a general
- * node's verdict or result line; a pull request by its repository too once
- * the mission works in several (`repo`, PRD mission-multi-repo D-18).
+ * colour, a direct change's branch or its commit in the branch its
+ * repository's results go to (`into`), or a general node's verdict or result
+ * line; a pull request, a branch or a commit by its repository too once the
+ * mission works in several (`repo`, PRD mission-multi-repo D-18).
  */
-export function ResultTail({ result, stale, repo = null, full = false }: { result: NodeResult; stale: boolean; repo?: string | null; full?: boolean }) {
+export function ResultTail({ result, stale, repo = null, into = null, full = false }: { result: NodeResult; stale: boolean; repo?: string | null; into?: string | null; full?: boolean }) {
   const { t } = useInterfaceTranslation();
+  const named = repo ? <span className="min-w-0 max-w-(--size-mission-repo-name) shrink-0 truncate text-caption font-semibold text-foreground" data-node-result-repo={repo}>{repo}</span> : null;
   switch (result.kind) {
     case "pr":
       return <MissionPrMark number={result.number} reference={result.reference} state={result.state} repo={repo} stale={stale} data-node-pr={result.number} />;
     case "commit":
-      return <span className="shrink-0 font-mono text-caption text-mission-done" title={result.commit} data-node-commit={result.commit}>{t("mission.result.main", { commit: shortCommit(result.commit) })}</span>;
+      return <span className="flex shrink-0 items-center gap-xxs">{named}<span className="shrink-0 font-mono text-caption text-mission-done" title={result.commit} data-node-commit={result.commit}>{into ? t("mission.result.main", { branch: into, commit: shortCommit(result.commit) }) : t("mission.result.commit", { commit: shortCommit(result.commit) })}</span></span>;
     case "verdict":
       return (
         <span className={cn("shrink-0 font-mono text-caption font-semibold", result.verdict === "pass" ? "text-mission-done" : "text-mission-failed")} data-node-verdict={result.verdict}>
@@ -56,6 +58,7 @@ export function ResultTail({ result, stale, repo = null, full = false }: { resul
     case "branch":
       return (
         <span className="flex min-w-0 items-center gap-xxs text-caption text-subtle-foreground" data-node-branch={result.branch}>
+          {named}
           <GitBranchIcon aria-hidden="true" className="size-(--size-pr-icon) shrink-0" />
           <span className="truncate font-mono" title={result.branch}>{result.branch}</span>
         </span>

@@ -9,9 +9,10 @@
 import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
 import { humanTurnText } from "./humanTurn";
-import { attentionReasonText, awaitsOperator, type EscalationCause, heldLettersText, liveNodes, mergePull, missionCounts, missionOpen, namesRepositories, pullRefs, safetyNetLine, type TurnItem, turnItems, type WorkerEscalation, type WorkerHuman } from "./missions";
+import { attentionReasonText, awaitsOperator, type EscalationCause, heldLettersText, liveNodes, mergePull, missionCounts, missionOpen, namesRepositories, nodeRepo, pullRefs, safetyNetLine, type TurnItem, turnItems, type WorkerEscalation, type WorkerHuman } from "./missions";
 import type { Mission, MissionHeldLetters, MissionBrief, MissionNodeBrief, MissionSafetyNet, MissionStatus, RowMark, Workspace } from "./snapshot";
 import { pullLabel } from "./codeHost";
+import { repoName } from "./missionRepos";
 import { missionListed, type Notices } from "./notices";
 
 /** The list's groups, top down (B5); a group with no mission is not drawn. */
@@ -169,7 +170,8 @@ export type RowLine<N extends MissionNodeBrief = MissionNodeBrief> =
   | { kind: "worker_blocked"; node: N; cause: EscalationCause; line: string | null }
   | { kind: "human_turn"; node: N; human: WorkerHuman }
   | { kind: "attention"; node: N; attention: NonNullable<N["attention"]>; named: boolean }
-  | { kind: "landing"; nodes: N[]; join: boolean }
+  /** `repos`: the repository name before each node's pull request, null while the mission names no repositories (PRD mission-multi-repo D-18). */
+  | { kind: "landing"; nodes: N[]; join: boolean; repos: (string | null)[] }
   | { kind: "planning" }
   | { kind: "now"; first: N; others: number };
 
@@ -195,7 +197,7 @@ export function rowLine<M extends MissionBrief>(mission: M, turn: TurnItem<M["no
       case "attention":
         return { kind: "attention", node: turn.node, attention: turn.attention, named: namesRepositories(mission.nodes) };
       case "landing":
-        return { kind: "landing", nodes: turn.nodes, join: turn.git };
+        return { kind: "landing", nodes: turn.nodes, join: turn.git, repos: turn.nodes.map((node) => repoName(mission as Parameters<typeof repoName>[0], turn.git ? nodeRepo(node) : mergePull(node).repo)) };
     }
   }
   if (mission.status === "planning" && mission.nodes.length === 0) return { kind: "planning" };
@@ -232,7 +234,7 @@ export function rowLineText<N extends MissionNodeBrief>(line: RowLine<N>, t: TFu
       return `${look ? `${line.node.title} · ${look}` : line.node.title} · ${attentionReasonText(line.attention.reason, line.attention.pr, t, line.attention.unmet_nodes, pullRefs([line.node], line.named), line.attention.repo ?? "")}`;
     }
     case "landing":
-      return `${t(line.join ? "mission.turn.join" : "mission.turn.mergeDue")} · ${line.nodes.map((node) => { const pr = line.join ? { number: node.pr, reference: node.pr_reference ?? null, more: 0 } : mergePull(node); return pr.number != null ? `${pullLabel({ number: pr.number, reference: pr.reference })}${pr.more > 0 ? ` +${pr.more}` : ""}` : node.title; }).join(" → ")}`;
+      return `${t(line.join ? "mission.turn.join" : "mission.turn.mergeDue")} · ${line.nodes.map((node, at) => { const pr = line.join ? { number: node.pr, reference: node.pr_reference ?? null, more: 0 } : mergePull(node); return pr.number != null ? `${[line.repos[at], pullLabel({ number: pr.number, reference: pr.reference })].filter(Boolean).join(" ")}${pr.more > 0 ? ` +${pr.more}` : ""}` : node.title; }).join(" → ")}`;
     case "planning":
       return t("mission.planning");
     case "now":
