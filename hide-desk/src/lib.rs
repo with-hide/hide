@@ -622,4 +622,34 @@ mod tests {
             "last"
         );
     }
+
+    /// PRD bot-thread-conductor B26, D-24 (inventory R1): a thread conducts
+    /// its mission itself by the guidance a pane Conductor follows, whose
+    /// settings win over the general lines about asking the operator; it
+    /// hands no mission to a session started without a parent, and no
+    /// brief sentence overrides the mission's merge setting.
+    #[test]
+    fn the_instructions_have_a_thread_conduct_its_mission_by_the_missions_own_guidance() {
+        let mission = INSTRUCTIONS
+            .lines()
+            .skip_while(|line| !line.starts_with("- A mission, once the operator chose one"))
+            .take_while(|line| line.starts_with("- A mission") || line.starts_with("  "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for said in [
+            "this thread conducts it itself",
+            "`hide mission help`",
+            "`hide agent spawn --parent here`",
+            "a spawn without `--parent` is refused",
+            "merge as its plan's scope says",
+            "does not change the mission's settings",
+            "never an answer to a decision or a gate",
+            "as your next turn's input",
+        ] {
+            assert!(mission.contains(said), "{said}: {mission}");
+        }
+        for gone in ["without `--parent`, and", "Conductor, with a short summary", "hand it off"] {
+            assert!(!INSTRUCTIONS.contains(gone), "{gone}");
+        }
+    }
 }
