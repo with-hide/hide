@@ -222,6 +222,80 @@ fn an_unavailable_project_is_not_an_invitation_to_use_the_bot_folder() {
     }
 }
 
+/// The same repository check applies to a pane and a thread, including
+/// absolute paths into another bot's private folder.
+#[test]
+fn only_git_repositories_outside_desk_can_be_named_by_a_mission_node() {
+    use crate::runtime::tests::mission_repos::repository;
+
+    let dir = scratch_dir("mission-repositories");
+    let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
+    let state = tempfile::tempdir_in(&root).unwrap();
+    let other = repository(&state.path().join("desk/bots/b3/nested"));
+    let external = repository(&root.join("outside"));
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    runtime.own_node = Arc::new(hide_node::Local::new(Some(root)));
+    runtime.test_dirs.push(state);
+    runtime.test_make_bot("b3", "Reports");
+    let plan = |path: &str| {
+        json!({"op":"plan","plan":{
+            "repos":{"selected":{"path":path}},
+            "nodes":[{"key":"fix","title":"Fix","kind":"change","delivery":"direct",
+                      "repos":["selected"],"criteria":["Fixed"]}]
+        }})
+    };
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op":"create","title":"Pane"}),
+    )
+    .unwrap();
+    let error = command(&mut runtime, "sender", plan(&other)).unwrap_err();
+    assert_eq!(code(&error), "mission_repo_unknown");
+    assert!(error.contains("inside Hide Bot"));
+    thread_seat(&mut runtime);
+    runtime.test_bot_project(None);
+    by_thread(&mut runtime, json!({"op":"create","title":"Thread"})).unwrap();
+    let error = by_thread(&mut runtime, plan(&other)).unwrap_err();
+    assert_eq!(code(&error), "mission_repo_unknown");
+    assert!(error.contains("inside Hide Bot"));
+    by_thread(&mut runtime, plan(&external)).unwrap();
+    by_thread(&mut runtime, json!({"op":"start"})).unwrap();
+    let actor = &runtime
+        .missions
+        .book
+        .get("mission-2")
+        .unwrap()
+        .conductor
+        .actor;
+    let refused = runtime
+        .mission_spawn_admission_in(actor, None, "mission-2:fix", true, Some(&other))
+        .unwrap_err();
+    assert_eq!(code(&refused), "mission_repo_unknown");
+    let mut worker = spawn(None, "mission-2:fix", Some("Fix it."));
+    if let crate::delivery::Command::Agents {
+        command: crate::coordination::Command::Spawn { repo, .. },
+    } = &mut worker
+    {
+        *repo = None;
+    }
+    let node = crate::node::TEST_NODE;
+    let prepared = runtime
+        .prepare_delivery(
+            node,
+            &test_desk_caller(),
+            &crate::desk::desk_context(node),
+            None,
+            worker,
+        )
+        .unwrap();
+    assert_eq!(
+        prepared.spawn_place(),
+        Some((external.as_str(), Some("cause")))
+    );
+}
+
 /// A projectless thread works in its own seat folder with no project
 /// registration. The first worker can use it even before any pane exists.
 #[test]

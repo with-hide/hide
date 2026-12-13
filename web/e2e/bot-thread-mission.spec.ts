@@ -90,9 +90,14 @@ test("a bot thread runs hide mission in its own folder unless a project is selec
       expect(projected.thread.projects ?? []).toEqual([]);
       expect(result.created.value.mission.bot_folder_name).toBe("Reports");
       // The home stays plain. Only this change node names a Git repository.
+      const nested = path.join(folder, "nested");
+      fs.mkdirSync(nested);
+      git(nested, ["init"]);
+      git(nested, ["commit", "--allow-empty", "-m", "inside Desk"]);
       fs.writeFileSync(path.join(daemon.home, "repo.txt"), repo);
       const scoped = await run("scoped");
       expect(scoped.created.value.mission.project).toBe(target);
+      expect(scoped.nested).toMatchObject({ ok: false, error: { code: "mission_repo_unknown" } });
       expect(scoped.code).toMatchObject({ ok: true });
       const mentioned = await run("mentioned", [{ kind: "project", id: repo, name: "fixture" }]);
       expect(mentioned.created.value.mission.project).toBe(repo);

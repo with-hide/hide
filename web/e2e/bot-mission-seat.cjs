@@ -22,7 +22,9 @@ function exercise(step) {
   const plan = (node, extra = {}) => hide("mission", "plan", "--inline", JSON.stringify({ nodes: [node], ...extra }));
   if (step === "scoped") {
     const repo = fs.readFileSync(path.join(require("node:os").homedir(), "repo.txt"), "utf8");
-    return { created, code: plan({ ...change, repos: ["selected"] }, { repos: { selected: { path: repo } } }) };
+    const nested = plan({ ...change, repos: ["nested"] });
+    const code = plan({ ...change, repos: ["selected"] }, { repos: { selected: { path: repo } } });
+    return { created, nested, code };
   }
   const code = plan(change);
   if (step === "mentioned" || step === "default") return { created, code };

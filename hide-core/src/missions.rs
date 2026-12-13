@@ -5278,7 +5278,7 @@ pub fn next_action(code: &str) -> &'static str {
             "In a plain folder, including a bot's own folder, plan general nodes without a destination. You can wait on another mission or its node. For code or a wait on a pull request, CI or a branch, give the node a Git repository with \"repos\": [\"<key>\"]. Use a folder below the mission home or give the key a path in the plan's top \"repos\" table (see hide mission help)"
         }
         "mission_repo_unknown" => {
-            "The plan names a repository its machine did not read as one (the detail names its key, its path and why): give the key a path to a Git repository on the mission's machine in the plan's top \"repos\" table, {\"<key>\": {\"path\": \"../fe-a\"}}, relative to the mission's folder or absolute; for a submodule, name the repository that holds it"
+            "Check the key, path and reason in the detail. A repository inside a Hide Bot folder cannot be a mission repository. Move it outside Desk and register it as a project. Give the key a relative or absolute Git repository path on the mission's machine in the plan's top \"repos\" table, {\"<key>\": {\"path\": \"../fe-a\"}}. For a submodule, name the repository that holds it"
         }
         "mission_repo_key_invalid" => {
             "A repository key is one folder name every system keeps: lower-case letters, digits, '.', '_' and '-', starting with a letter or digit, ending in neither '.' nor '-', no Windows device name (con, nul, com1...), and no two keys alike in another case, none the mission's own folder's (the detail names it). Write a key that is, with the folder as its path: \"repos\": {\"web\": {\"path\": \"Web App\"}}"

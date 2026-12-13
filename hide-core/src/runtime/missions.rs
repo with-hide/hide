@@ -3482,6 +3482,11 @@ impl Runtime {
                         _ => code,
                     }
                 })?;
+                // Judge the main worktree the machine resolved, including
+                // linked checkouts and keys relative to the mission home.
+                for repo in &next.blueprint.repos {
+                    self.check_mission_repository(&next.device_id, &repo.key, &repo.root)?;
+                }
                 self.keep_operator_gates(&current, &next)?;
                 // A replan does not make a node an agent on another machine
                 // works or checks one only the project's machine runs. A node
@@ -5432,6 +5437,18 @@ impl Runtime {
             .or_else(|| listed.base_branch.clone())
     }
 
+    /// Desk is private to the core running it. A node can name a Git
+    /// repository in its plan or when starting its worker with `--repo`.
+    fn check_mission_repository(&self, device: &str, key: &str, root: &str) -> Result<(), String> {
+        if device == self.node.as_str() && self.desk_folder_holds(root) {
+            return Err(crate::coordination::refusal(
+                "mission_repo_unknown",
+                &format!("{key} ({root}): inside Hide Bot's folder"),
+            ));
+        }
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(crate) fn mission_spawn_admission(
         &self,
@@ -5474,6 +5491,13 @@ impl Runtime {
             return Err(refused);
         }
         let worker_machine = machine.unwrap_or(actor.device_id.as_str());
+        if let (Some(node), Some(path)) = (node, place)
+            && !(mission.plain_folder
+                && worker_machine == mission.device_id
+                && path == mission.checkout_path)
+        {
+            self.check_mission_repository(worker_machine, &node.key, path)?;
+        }
         if worker_machine != mission.device_id {
             self.admit_elsewhere(
                 mission,
