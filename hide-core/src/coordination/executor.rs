@@ -1507,8 +1507,12 @@ fn mission_folder(
         .and_then(|facts| facts.origin_url)
         .map(|url| hide_node_link::catalog::without_credentials(&url))
         .and_then(|origin| crate::worktrees::origin_repository(hosts, &origin));
-    let known = client.runtime.upgrade().ok_or("delivery_unavailable")?
-        .lock().map_err(|_| "delivery_unavailable")?
+    let known = client
+        .runtime
+        .upgrade()
+        .ok_or("delivery_unavailable")?
+        .lock()
+        .map_err(|_| "delivery_unavailable")?
         .read_spawn_folder(device, &main, origin.as_deref());
     expected.map_or(Ok(()), |expected| folder_verdict(folder, &known, expected))
 }

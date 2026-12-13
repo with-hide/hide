@@ -3767,10 +3767,13 @@ impl Runtime {
         root: &str,
         project: &'a crate::model::ProjectWorktreesSnapshot,
     ) -> Option<&'a str> {
-        let link = crate::project_settings::get(&self.snapshot.ui_state.project_settings, device, root)
-            .and_then(|record| record.repository.as_ref());
+        let link =
+            crate::project_settings::get(&self.snapshot.ui_state.project_settings, device, root)
+                .and_then(|record| record.repository.as_ref());
         match link {
-            Some(crate::project_settings::RepositoryConnection::Repository { repository }) => Some(repository),
+            Some(crate::project_settings::RepositoryConnection::Repository { repository }) => {
+                Some(repository)
+            }
             _ => project.repository.as_deref(),
         }
     }

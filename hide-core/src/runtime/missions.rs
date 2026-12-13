@@ -5948,7 +5948,8 @@ impl Runtime {
                 // A previous request for an unlisted folder may have read
                 // another clone. Check its current origin off the lock even
                 // when the earlier host read is pending or refused.
-                self.mission_folder_asked(machine, root) && self.project_worktrees_on(machine, root).is_none()
+                self.mission_folder_asked(machine, root)
+                    && self.project_worktrees_on(machine, root).is_none()
             })
             && repository.is_some()
         {
@@ -6080,7 +6081,8 @@ impl Runtime {
     }
 
     fn mission_folder_name(&self, machine: &str, root: &str) -> Option<&str> {
-        self.mission_folder_reads.iter()
+        self.mission_folder_reads
+            .iter()
             .find(|(device, folder, _)| device == machine && folder == root)
             .map(|(_, _, name)| name.as_str())
     }
@@ -6091,14 +6093,20 @@ impl Runtime {
 
     /// Only a name observed on this spawn may reuse an unlisted folder's
     /// answer. A missing origin also retires the previous poll and id.
-    pub(crate) fn read_spawn_folder(&mut self, machine: &str, root: &str, name: Option<&str>) -> FolderRead {
+    pub(crate) fn read_spawn_folder(
+        &mut self,
+        machine: &str,
+        root: &str,
+        name: Option<&str>,
+    ) -> FolderRead {
         if self.project_worktrees_on(machine, root).is_some() {
             return self.mission_folder_read(machine, root);
         }
         let previous = self.mission_folder_name(machine, root);
         if previous != name || (name.is_none() && self.github_project_on(machine, root).is_some()) {
             self.reset_device_repository(machine, root);
-            self.mission_folder_reads.retain(|(device, folder, _)| device != machine || folder != root);
+            self.mission_folder_reads
+                .retain(|(device, folder, _)| device != machine || folder != root);
             if let Some(name) = name {
                 self.ask_mission_folder_read(machine, root, name);
             }

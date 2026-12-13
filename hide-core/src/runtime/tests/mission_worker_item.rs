@@ -665,11 +665,12 @@ impl crate::node_access::NodeLink for RealGit {
         use crate::node_access::{LinkAnswer, LinkError};
         use hide_node_link::protocol::Call;
         match call {
-            Call::Repository { .. } | Call::Git { .. } | Call::PathFacts { .. } | Call::Worktrees { .. } => {
-                hide_host::serve::handle_in(call, &self.0)
-                    .map(LinkAnswer::Parsed)
-                    .map_err(LinkError::Refused)
-            }
+            Call::Repository { .. }
+            | Call::Git { .. }
+            | Call::PathFacts { .. }
+            | Call::Worktrees { .. } => hide_host::serve::handle_in(call, &self.0)
+                .map(LinkAnswer::Parsed)
+                .map_err(LinkError::Refused),
             Call::ShellIntegration => Ok(LinkAnswer::Parsed(
                 json!({"command": ["/bin/sh"], "readiness": "plain", "env": {}}),
             )),
@@ -721,15 +722,29 @@ fn a_node_worker_of_a_home_without_a_destination_refuses_an_uncatalogued_reposit
     }
     let mut worker = node_worker(&mission_id(&spawner), None);
     let Command::Agents {
-        command: crate::coordination::Command::Spawn { repo, branch, parent, beside, .. },
-    } = &mut worker else { unreachable!() };
+        command:
+            crate::coordination::Command::Spawn {
+                repo,
+                branch,
+                parent,
+                beside,
+                ..
+            },
+    } = &mut worker
+    else {
+        unreachable!()
+    };
     *repo = Some(other.clone());
     *branch = Some("fix".into());
     *parent = Some("here".into());
     *beside = false;
     let refusal = spawner.spawn_mission(worker, |_| {}).unwrap_err();
-    assert!(refusal.starts_with("mission_other_repository")
-        && refusal.contains(&home) && refusal.contains(&other), "{refusal}");
+    assert!(
+        refusal.starts_with("mission_other_repository")
+            && refusal.contains(&home)
+            && refusal.contains(&other),
+        "{refusal}"
+    );
     assert!(spawner.ledger().spawns.is_empty());
     assert_eq!(spawner.count("create_worktree"), 0);
 }
@@ -739,25 +754,48 @@ fn a_device_spawn_reads_the_new_origin_before_reusing_a_folders_host_id() {
     use super::missions::{DEVICE, repository_read};
     let dir = tempfile::tempdir().unwrap();
     let root = super::mission_repos::repository(dir.path());
-    git_in(dir.path(), &["remote", "add", "origin", "https://github.com/acme/project.git"]);
+    git_in(
+        dir.path(),
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/project.git",
+        ],
+    );
     let spawner = conduct(super::beside_spawn::caller_here_with_device());
     {
         let mut runtime = spawner.runtime.lock().unwrap();
-        runtime.device_hosts.insert(DEVICE.into(), hosts::DeviceHost::new(
-            hosts::HostPhase::Ready {
-                host: Arc::new(RealGit(hide_host::serve::Env::standalone(None))),
-                platform: "macos aarch64".into(),
-                helper_path: Some("/fake/hided".into()),
-                windows_drives: None,
-            }, 1));
+        runtime.device_hosts.insert(
+            DEVICE.into(),
+            hosts::DeviceHost::new(
+                hosts::HostPhase::Ready {
+                    host: Arc::new(RealGit(hide_host::serve::Env::standalone(None))),
+                    platform: "macos aarch64".into(),
+                    helper_path: Some("/fake/hided".into()),
+                    windows_drives: None,
+                },
+                1,
+            ),
+        );
         runtime.github = repository_read(LOCAL_CHECKOUT, Some("R_3"));
         runtime.device_worktrees.entry(DEVICE.into()).or_default();
     }
     let spawn = || {
         let mut worker = node_worker(&mission_id(&spawner), None);
         let Command::Agents {
-            command: crate::coordination::Command::Spawn { machine, repo, parent, beside, .. },
-        } = &mut worker else { unreachable!() };
+            command:
+                crate::coordination::Command::Spawn {
+                    machine,
+                    repo,
+                    parent,
+                    beside,
+                    ..
+                },
+        } = &mut worker
+        else {
+            unreachable!()
+        };
         *machine = Some(DEVICE.into());
         *repo = Some(root.clone());
         *parent = Some("here".into());
@@ -765,27 +803,58 @@ fn a_device_spawn_reads_the_new_origin_before_reusing_a_folders_host_id() {
         spawner.spawn_mission(worker, |_| {})
     };
     assert_eq!(spawn().unwrap_err(), "mission_projects_loading");
-    let request = || spawner.runtime.lock().unwrap().device_github_request(DEVICE, std::time::Instant::now());
+    let request = || {
+        spawner
+            .runtime
+            .lock()
+            .unwrap()
+            .device_github_request(DEVICE, std::time::Instant::now())
+    };
     let first = request();
     assert_eq!(first.projects.len(), 1);
     {
         let mut runtime = spawner.runtime.lock().unwrap();
         runtime.ingest_device_github(DEVICE, &first, repository_read(&root, Some("R_3")));
-        assert_eq!(runtime.mission_folder_read(DEVICE, &root), crate::runtime::missions::FolderRead::Id("R_3".into()));
+        assert_eq!(
+            runtime.mission_folder_read(DEVICE, &root),
+            crate::runtime::missions::FolderRead::Id("R_3".into())
+        );
     }
-    git_in(dir.path(), &["remote", "set-url", "origin", "https://github.com/fork/project.git"]);
+    git_in(
+        dir.path(),
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/fork/project.git",
+        ],
+    );
     assert_eq!(spawn().unwrap_err(), "mission_projects_loading");
     let next = request();
-    assert_eq!(next.projects[0].place.as_place().unwrap().stored_name().as_deref(), Some("fork/project"));
+    assert_eq!(
+        next.projects[0]
+            .place
+            .as_place()
+            .unwrap()
+            .stored_name()
+            .as_deref(),
+        Some("fork/project")
+    );
     {
         let mut runtime = spawner.runtime.lock().unwrap();
         // A late answer about the first origin cannot authorize a bind.
         runtime.ingest_device_github(DEVICE, &first, repository_read(&root, Some("R_3")));
-        assert_eq!(runtime.mission_folder_read(DEVICE, &root), crate::runtime::missions::FolderRead::Unread);
+        assert_eq!(
+            runtime.mission_folder_read(DEVICE, &root),
+            crate::runtime::missions::FolderRead::Unread
+        );
         runtime.ingest_device_github(DEVICE, &next, repository_read(&root, Some("R_9")));
     }
     let refusal = spawn().unwrap_err();
-    assert_eq!(crate::coordination::split_refusal(&refusal).0, "mission_machine_no_repository");
+    assert_eq!(
+        crate::coordination::split_refusal(&refusal).0,
+        "mission_machine_no_repository"
+    );
     git_in(dir.path(), &["remote", "remove", "origin"]);
     let refusal = spawn().unwrap_err();
     assert!(refusal.contains("origin"), "{refusal}");
