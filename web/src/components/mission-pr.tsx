@@ -14,8 +14,8 @@ import { PrMark } from "./pr-mark";
 // (`be-a #12`, `repo`, PRD mission-multi-repo D-18), since two repositories
 // may each have a `#12`; `nodeRepoName` says when.
 
-export function MissionPrMark({ number, reference, state, repo = null, stale = false, className, ...rest }: { number: number; reference?: ChangeRequestRef | null; state: PrState | null | undefined; repo?: string | null; stale?: boolean } & HTMLAttributes<HTMLSpanElement>) {
-  const label = [repo, pullLabel({ number, reference })].filter(Boolean).join(" ");
+export function MissionPrMark({ number, reference, host, state, repo = null, stale = false, className, ...rest }: { number: number; reference?: ChangeRequestRef | null; host?: string; state: PrState | null | undefined; repo?: string | null; stale?: boolean } & HTMLAttributes<HTMLSpanElement>) {
+  const label = [repo, pullLabel({ number, reference }, host)].filter(Boolean).join(" ");
   if (state) return <PrMark state={state} label={label} stale={stale} className={className} {...rest} />;
   return (
     <span data-pr-mark="unread" className={cn("inline-flex shrink-0 items-center gap-xxs font-mono text-caption", className)} {...rest}>

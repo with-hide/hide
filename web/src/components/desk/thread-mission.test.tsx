@@ -37,7 +37,7 @@ afterEach(async () => {
 });
 
 function mission(extra: Partial<Mission> = {}): Mission {
-  return { id: "mission-140", title: "Reports", workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, asks: [], created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
+  return { id: "mission-140", title: "Reports", workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { thread: { thread: 7 }, pane_id: "hide:thread:7", name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, asks: [], created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
 }
 
 const LONG = "에이전트가 연 파일만 보여 주고, 같은 폴더의 다른 파일은 운영자가 직접 열 때까지 감춰 두는 쪽으로 정해 주세요";
@@ -81,41 +81,60 @@ async function mount(one: Mission | Mission[], lists: { asking?: string[]; made?
 it("asks the mission's question over the box, and a pressed choice is the operator's answer to the mission", async () => {
   const { sent, host } = await mount(asking);
   const card = host.querySelector("[data-thread-mission-ask='mission-140']")!;
-  expect(card.textContent).toContain("미션이 묻는 것");
-  expect(card.textContent).toContain("M140");
+  expect(card.querySelector("[data-thread-mission-open]")?.textContent).toBe("M140 · 바깥 파일을 어디까지 보여 줄까요?");
   expect(card.querySelector("[data-thread-mission-recommended]")?.textContent).toContain("추천");
   expect(card.querySelector("[data-thread-mission-option='1']")?.textContent).toContain(LONG);
 
   await act(async () => (card.querySelector("[data-thread-mission-option='1']") as HTMLButtonElement).click());
   expect(sent).toEqual([{ schema_version: 2, kind: "mission_answer", payload: { mission: "mission-140", key: 3, option: 1 } }]);
   expect(host.querySelector("[data-thread-mission-ask]")).toBeNull();
-  // Shown as sending at once, as the conversation's newest line, before the core keeps it.
-  const pending = host.querySelector("[data-thread-mission-pending='mission-140'] [data-mission-answer-state='sending']")!;
+  // The pressed answer has no delivery state, even before the thread page updates.
+  const pending = host.querySelector("[data-thread-mission-pending='mission-140'] [data-mission-answer-state='settled']")!;
   expect(pending.textContent).toContain("M140 물음:");
   expect(pending.textContent).toContain("바깥 파일을 어디까지 보여 줄까요?");
-  expect(pending.textContent).toContain(`→ 나:${LONG}`);
+  expect(pending.textContent).toContain(`→ 나: ${LONG}`);
 });
 
-it("draws the answer once, on the core's item, which says where it is while the mission holds it", async () => {
-  const kept = { ...asking, answer: { key: 3, text: LONG, option: 1, state: "waiting" as const } };
+it("draws the answer once, on the core's item, without delivery controls while the thread holds it", async () => {
+  const kept = { ...asking, answer: { key: 3, text: LONG, option: 1 } };
   // The mission kept the answer before the thread's page brought its item: the line stands at the foot until it comes.
   const { host, root, actions } = await mount(kept);
-  expect(host.querySelector("[data-thread-mission-pending='mission-140'] [data-mission-answer-state='waiting']")).not.toBeNull();
+  expect(host.querySelector("[data-thread-mission-pending='mission-140'] [data-mission-answer-state='settled']")).not.toBeNull();
   await act(async () => root.render(<Harness actions={actions} items={[answerItem()]} />));
   expect(host.querySelector("[data-thread-mission-pending]")).toBeNull();
   const line = host.querySelector("[data-items] [data-mission-answer='mission-140']")!;
-  expect(line.getAttribute("data-mission-answer-state")).toBe("waiting");
-  expect(line.textContent).toContain("차례 기다림");
+  expect(line.getAttribute("data-mission-answer-state")).toBe("settled");
+  expect(line.textContent).toContain("지도에서 보기");
+  expect(line.querySelector("[data-mission-answer-sent]")).toBeNull();
 });
 
 it("offers 다시 보내기 on the answer's line while its delivery is unconfirmed, and sends the mission's resend", async () => {
-  const unconfirmed = { ...asking, answer: { key: 3, text: LONG, option: 1, state: "unconfirmed" as const } };
+  const unconfirmed = { ...asking, conductor: { ...asking.conductor, thread: undefined }, answer: { key: 3, text: LONG, option: 1, state: "unconfirmed" as const } };
   const { sent, host } = await mount(unconfirmed, { items: [answerItem()] });
   const line = host.querySelector("[data-items] [data-mission-answer='mission-140']")!;
   expect(line.textContent).toContain("전달 확인 안 됨");
   await act(async () => (line.querySelector("[data-mission-answer-resend]") as HTMLButtonElement).click());
   expect(sent).toEqual([{ schema_version: 2, kind: "mission_answer", payload: { mission: "mission-140", key: 3, resend: true } }]);
   expect(host.querySelector("[data-items] [data-mission-answer='mission-140']")?.getAttribute("data-mission-answer-state")).toBe("sending");
+});
+
+it.each(["resend", "now"] as const)("reports a refused %s on the pressed pane answer only, until a successful retry", async (action) => {
+  const delivery = action === "resend" ? { state: "unconfirmed" as const } : { state: "waiting" as const, hold: "typing" as const };
+  const pane = { ...asking, conductor: { ...asking.conductor, thread: undefined }, answer: { key: 3, text: LONG, option: 1, ...delivery } };
+  const items = [answerItem({ id: 8, key: 2 }), answerItem()];
+  const { host, root, actions } = await mount(pane, { items });
+  const presses: unknown[] = [];
+  const refused = createActions((event) => { presses.push(event); return false; });
+  await act(async () => root.render(<Harness actions={refused} items={items} />));
+  const [previous, current] = host.querySelectorAll("[data-mission-answer]");
+  const press = () => act(async () => current!.querySelector<HTMLButtonElement>(`[data-mission-answer-${action}]`)!.click());
+  await press();
+  expect(presses).toMatchObject([{ kind: "mission_answer", payload: { key: 3, [action]: true } }]);
+  expect(current!.querySelector("[role=alert]")?.textContent).toContain("보내지 못함");
+  expect(previous!.querySelector("[role=alert]")).toBeNull();
+  await act(async () => root.render(<Harness actions={actions} items={items} />));
+  await press();
+  expect(current!.querySelector("[role=alert]")).toBeNull();
 });
 
 it("opens the mission's map at the question's node when the answer's line is pressed", async () => {
@@ -127,10 +146,9 @@ it("opens the mission's map at the question's node when the answer's line is pre
   expect(useUiStore.getState().missionPick).toEqual({ mission: "mission-140", node: "rail" });
 });
 
-it("answers in words from the card's own field", async () => {
-  const { sent, host } = await mount(asking);
-  await act(async () => (host.querySelector("[data-thread-mission-write]") as HTMLButtonElement).click());
-  const field = host.querySelector("[data-thread-mission-input]") as HTMLInputElement;
+it.each([{ options: [] }, { options: ["계속 진행", "고칠 점 있음"] }])("offers the field at once and submits text as a written answer ($options)", async ({ options }) => {
+  const { sent, host } = await mount({ ...asking, question: { ...asking.question!, options } });
+  const field = host.querySelector("[data-mission-answer-input]") as HTMLInputElement;
   await act(async () => {
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
     set.call(field, "  둘 다 아니고 폴더 하나만  ");
@@ -163,8 +181,10 @@ it("shows a press only on the mission it was made on, never on the next one in t
   await act(async () => (host.querySelector("[data-thread-mission-option='2']") as HTMLButtonElement).click());
   expect(host.querySelector("[data-thread-mission-ask]")).toBeNull();
   const settled = { ...a, decision: null, question: null, asks: [] };
-  useShellStore.setState({ rest: { missions: { items: [settled, b] } } as unknown as SnapshotRest });
-  await act(async () => root.render(<Harness actions={actions} asking={["mission-2"]} made={["mission-1", "mission-2"]} />));
+  await act(async () => {
+    useShellStore.setState({ rest: { missions: { items: [settled, b] } } as unknown as SnapshotRest });
+    root.render(<Harness actions={actions} asking={["mission-2"]} made={["mission-1", "mission-2"]} />);
+  });
   expect(host.querySelector("[data-thread-mission-ask='mission-2']")?.textContent).toContain("다른 질문인가요?");
   expect(host.querySelector("[data-thread-mission-pending]")).toBeNull();
 });
@@ -176,10 +196,19 @@ it("keeps a finished mission's completion card while another mission runs in the
   expect(host.querySelector("[data-thread-mission-end='done'][data-thread-mission-id='mission-1']")).not.toBeNull();
 });
 
-it("asks to take the mission over when no Conductor holds it", async () => {
-  const lost = mission({ conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: false, takes_answers: true }, asks: [{ kind: "takeover", since_unix_ms: Date.now() }] });
-  const { host } = await mount(lost);
-  expect(host.querySelector("[data-thread-mission-ask='mission-140'] [data-thread-mission-takeover]")).not.toBeNull();
+it("leaves another Conductor's decision and takeover off this thread, even if the old chip still asks", async () => {
+  const pane = { ...asking, conductor: { ...asking.conductor, thread: undefined } };
+  const other = { ...asking, id: "mission-2", conductor: { ...asking.conductor, thread: { thread: 8 } } };
+  const { host } = await mount([pane, other], { asking: [pane.id, other.id], made: [pane.id, other.id] });
+  expect(host.querySelector("[data-thread-mission-ask]")).toBeNull();
+});
+
+it("reports a dropped press on the question without claiming an answer", async () => {
+  const { host, root } = await mount(asking);
+  await act(async () => root.render(<Harness actions={createActions(() => false)} />));
+  await act(async () => host.querySelector<HTMLButtonElement>("[data-thread-mission-option]")!.click());
+  expect(host.querySelector("[data-thread-mission-ask] [role=alert]")?.textContent).toBeTruthy();
+  expect(host.querySelector("[data-thread-mission-pending]")).toBeNull();
 });
 
 it("keeps a finished mission's report and pull requests past the head's eight chips", async () => {
@@ -230,39 +259,64 @@ it("holds the mission's safety net in the thread as the map draws it, and its ha
   expect(sent).toEqual([{ schema_version: 2, kind: "mission_attention", payload: { mission: "mission-140", node: "", action: "hand_back", since_unix_ms: since } }]);
 });
 
-// mission-144 E1: from an older core the net lists no choice, so the thread's card is today's card: the Conductor's terminal and no ⋯.
-it("keeps today's safety net card in the thread from an older core that lists no choice", async () => {
-  const since = Date.now() - 25 * 60_000;
-  const older = mission({
-    nodes: [{ key: "screen", title: "화면", status: "working" } as unknown as Mission["nodes"][number]],
-    safety_net: { conductor_present: true, since_unix_ms: since, nodes: [{ key: "screen", title: "화면", reason: "warning_stopped", pr: null, since_unix_ms: since }] },
-    asks: [{ kind: "safety_net", since_unix_ms: since }],
-  });
-  const { sent, host } = await mount(older);
-  const card = host.querySelector("[data-thread-mission-ask='mission-140'] [data-mission-turn-item='safety_net']")!;
-  expect(card.textContent).toContain("Conductor가 아직 풀지 못했어요");
-  expect(card.querySelector("[data-mission-net-choice]")).toBeNull();
-  expect(card.querySelector("[data-mission-held-more]")).toBeNull();
-  const terminal = card.querySelector<HTMLButtonElement>("[data-mission-conversation]")!;
-  expect(terminal.textContent).toBe("터미널로 이동");
-  await act(async () => terminal.click());
-  expect(sent).toEqual([{ schema_version: 2, kind: "focus_pane", payload: expect.objectContaining({ pane_id: "p1" }) }]);
-});
-
-// mission-144 E6 with E2: with no Conductor the thread's card keeps 지휘 다시 열기 and each held row's listed choices.
-it("keeps 지휘 다시 열기 in the thread's card with no Conductor and still offers each held row's listed choices", async () => {
-  const since = Date.now() - 25 * 60_000;
+// A former Conductor's safety net belongs on the map alone (B13).
+it("keeps a pane's takeover and safety net off the thread's card", async () => {
   const gone = mission({
     conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: false, takes_answers: false },
-    nodes: [{ key: "screen", title: "화면", status: "working" } as unknown as Mission["nodes"][number]],
-    safety_net: { conductor_present: false, since_unix_ms: since, nodes: [{ key: "screen", title: "화면", reason: "worker_ended", pr: null, since_unix_ms: since, choices: ["resume", "drop"] }], choices: [] },
-    asks: [{ kind: "takeover", since_unix_ms: since }],
+    safety_net: { conductor_present: false, since_unix_ms: 1, nodes: [] },
+    asks: [{ kind: "takeover", since_unix_ms: 1 }],
   });
-  const { sent, host } = await mount(gone);
-  const card = host.querySelector("[data-thread-mission-ask='mission-140'] [data-mission-turn-item='safety_net']")!;
-  expect(card.querySelector("[data-mission-takeover]")).not.toBeNull();
-  expect(card.querySelector("[data-mission-net-choice]")).toBeNull();
-  await act(async () => card.querySelector("[data-mission-held-more='screen']")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-  await act(async () => [...document.querySelectorAll<HTMLElement>("[role='menuitem']")][0]!.click());
-  expect(sent).toEqual([{ schema_version: 2, kind: "mission_attention", payload: { mission: "mission-140", node: "screen", action: "resume", since_unix_ms: since } }]);
+  const { host } = await mount(gone);
+  expect(host.querySelector("[data-thread-mission-ask]")).toBeNull();
+});
+
+it("shows just the remaining pulls in landing order on a merge wait, each opening its own card", async () => {
+  const node = (key: string, prs: number[], remaining?: number[]) => ({
+    key, title: key, kind: "change", depends_on: [], status: "done", pr: prs.at(-1), pr_state: "mergeable",
+    prs: prs.map((number) => ({ number, state: number === 10 ? "merged" : "mergeable", url: null })),
+    merge: remaining && { state: "due", prs: remaining },
+  }) as unknown as Mission["nodes"][number];
+  const { host, actions } = await mount(mission({
+    status: "merge_wait", landing_order: ["b", "a", "c"], asks: [],
+    nodes: [node("a", [10, 11]), node("b", [12, 13, 14], [12, 14]), node("c", [15], []), node("d", [16])],
+  }));
+  const open = vi.spyOn(actions, "openPrCard").mockImplementation(() => {});
+  const end = host.querySelector("[data-thread-mission-end='merge_wait']")!;
+  expect(end).not.toBeNull();
+  expect(host.querySelector("[data-thread-mission-ask]")).toBeNull();
+  const pulls = [...end.querySelectorAll<HTMLButtonElement>("[data-thread-mission-pull]")];
+  expect(pulls.map((pull) => pull.textContent)).toEqual(["#12", "#14", "#11"]);
+  await act(async () => pulls[1]!.click());
+  expect(open).toHaveBeenCalledWith("w", 14);
+});
+
+// PRD mission-multi-repo D-18: two repositories' #12 held on one merge wait are two buttons, each opening in its own
+// repository's project, by the pulls the core holds with their repositories.
+it("holds two repositories' #12 apart on a merge wait, each opening in its own repository's project", async () => {
+  const node = (key: string, repo: string) => ({
+    key, title: key, kind: "change", depends_on: [], status: "done", pr: 12, pr_state: "mergeable", repos: [{ key: repo }],
+    prs: [{ number: 12, repo, state: "mergeable", url: null }],
+    merge: { state: "due", prs: [12], pulls: [{ repo, number: 12 }] },
+  }) as unknown as Mission["nodes"][number];
+  const repos = [{ key: "repo", label: "repo", root: "/repo", git: true, workspace_id: "w", worked: true }, { key: "fe-a", label: "fe-a", root: "/repo/fe-a", git: true, workspace_id: "w-fe", worked: true }];
+  const { host, actions } = await mount(mission({ status: "merge_wait", landing_order: ["api", "login"], asks: [], repos, nodes: [node("api", "repo"), node("login", "fe-a")] }));
+  const open = vi.spyOn(actions, "openPrCard").mockImplementation(() => {});
+  const pulls = [...host.querySelectorAll<HTMLButtonElement>("[data-thread-mission-end='merge_wait'] [data-thread-mission-pull]")];
+  expect(pulls.map((pull) => pull.textContent)).toEqual(["#12", "#12"]);
+  await act(async () => pulls[1]!.click());
+  expect(open).toHaveBeenLastCalledWith("w-fe", 12);
+  await act(async () => pulls[0]!.click());
+  expect(open).toHaveBeenLastCalledWith("w", 12);
+});
+
+it.each([{ stale: true }, { answer_failed: "send_failed" as const }])("restores the card and tells a failed press there ($stale, $answer_failed)", async (failure) => {
+  const { host } = await mount(asking);
+  await act(async () => host.querySelector<HTMLButtonElement>("[data-thread-mission-option]")!.click());
+  expect(host.querySelector("[data-thread-mission-pending]")).not.toBeNull();
+  await act(async () => {
+    useShellStore.setState({ rest: { missions: { items: [{ ...asking, ...failure }] } } as unknown as SnapshotRest });
+  });
+  expect(host.querySelector("[data-thread-mission-pending]")).toBeNull();
+  expect(host.querySelector("[data-thread-mission-ask] [role=alert]")?.textContent).toBeTruthy();
+  expect(host.querySelector<HTMLInputElement>("[data-mission-answer-input]")?.disabled).toBe("stale" in failure);
 });

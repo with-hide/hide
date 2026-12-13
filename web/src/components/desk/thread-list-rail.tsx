@@ -25,15 +25,16 @@ const WORK_MARKS = 2;
 /**
  * The rail: 볼 것 as one line with its count and one 볼 것 dot while any View is not looked at, each mission as one line
  * with its progress, and 작업's sessions as one line with their count; a mission's and 작업's dot is its most urgent
- * session's. A press opens what the group's head opens: 볼 것 all, the mission's map, and for 작업 the column unfolds,
- * where each session has its line. The line of the session the left shows reads as picked. PR, 브라우저 and 파일 have
+ * session's. A press on 볼 것 or 작업 unfolds the column, where each View and session has its line, in a thread's list
+ * and a Workspace desk's alike (operator, 2026-12-13: a thread whose rail had no 작업 line had no press that unfolded
+ * it); a mission's opens its map. The line of the session the left shows reads as picked. PR, 브라우저 and 파일 have
  * no line: they wait for the column to unfold.
  */
-export function ThreadListRail({ model, views, picked, actions, onUnfold, label }: { model: ThreadListModel; views: ListViews | null; picked: ListPicked; actions: Pick<ListActions, "onMission">; /** Unfolds the column: 작업's line, and 볼 것's where the list has no page of them all. */ onUnfold: () => void; /** Its name for a reader, a thread's by default. */ label?: string }) {
+export function ThreadListRail({ model, views, picked, actions, onUnfold, label }: { model: ThreadListModel; views: ListViews | null; picked: ListPicked; actions: Pick<ListActions, "onMission">; /** Unfolds the column: 볼 것's line and 작업's. */ onUnfold: () => void; /** Its name for a reader, a thread's by default. */ label?: string }) {
   const { t } = useInterfaceTranslation();
   return (
     <nav aria-label={label ?? t("desk.opened.label")} className="flex min-h-0 min-w-0 flex-1 flex-col gap-xs overflow-y-auto px-none py-sm" data-thread-list-rail={model.count}>
-      {views ? <RailViews views={views} picked={picked.views} onOpen={views.onAll ?? onUnfold} /> : null}
+      {views ? <RailViews views={views} picked={picked.views} onOpen={onUnfold} /> : null}
       {model.missions.map((one) => <RailMission key={one.mission.id} entry={one} picked={picked} onOpen={actions.onMission} />)}
       {model.work.length > 0 ? <RailWork sessions={model.work} picked={picked.session !== null && model.work.some((one) => one.pane === picked.session)} onOpen={onUnfold} /> : null}
     </nav>
@@ -43,7 +44,7 @@ export function ThreadListRail({ model, views, picked, actions, onUnfold, label 
 /**
  * 볼 것 as one line (operator decisions 2026-12-10, 2026-12-12): the files mark and the View count beside it (`N+` while
  * the list holds more than it counts), the 볼 것 dot on the mark's corner while any View is not looked at, `볼 것 N` in its
- * hint, and a press showing them all in the content as the group's head does.
+ * hint, and a press unfolding the column, whose 볼 것 head shows them all where the list has that page (2026-12-13).
  */
 function RailViews({ views, picked, onOpen }: { views: ListViews; picked: boolean; onOpen: () => void }) {
   const { t } = useInterfaceTranslation();

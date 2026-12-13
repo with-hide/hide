@@ -282,6 +282,46 @@ impl Runtime {
         true
     }
 
+    /// `WorkspaceView::select_own_agent_group` for this machine's checkout
+    /// `checkout_id` of project `workspace_id`, as the operator chooses it;
+    /// answers whether its front moved.
+    pub(super) fn select_own_agent_group_of(
+        &mut self,
+        workspace_id: &str,
+        checkout_id: &str,
+    ) -> bool {
+        let Some(path) = self
+            .snapshot
+            .navigator
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.id == workspace_id)
+            .and_then(|workspace| {
+                workspace
+                    .checkouts
+                    .iter()
+                    .find(|checkout| checkout.id == checkout_id)
+            })
+            .map(|checkout| checkout.path.clone())
+        else {
+            return false;
+        };
+        let key = (self.node.as_str().to_owned(), path);
+        let Some(view) = self
+            .workspace_views
+            .as_mut()
+            .and_then(|store| store.views.get_mut(&key.0, &key.1))
+        else {
+            return false;
+        };
+        if !view.select_own_agent_group() {
+            return false;
+        }
+        self.prune_agent_group_canvases(&key);
+        self.persist_workspace_views();
+        true
+    }
+
     fn close_agent_draft(&mut self, key: &super::workspace_view::WorkspaceKey, id: &str) -> bool {
         let carried = self.carried_start(key);
         let Some(view) = self

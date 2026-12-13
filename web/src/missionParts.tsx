@@ -1,6 +1,8 @@
 import { GitBranchIcon } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useMemo, type ReactNode } from "react";
+import type { Actions } from "./actions";
+import { rowBot } from "./deskBots";
 import { AgentMark } from "./AgentMark";
 import { DeviceChip } from "./components/device-chip";
 import { formatSpan } from "./components/elapsed";
@@ -17,6 +19,14 @@ import { useShellStore } from "./store";
 // The parts a mission's map, its node panel and the Conductor pane's popover
 // draw alike: a node's result, its worker's live row, a look's word, a node's
 // times and one checker of a review or verification.
+
+/** Every way to visit the Conductor follows the address on the mission, even when no pane row exists. */
+export function conductorLink({ conductor }: Mission, actions: Actions, t: TFunction<"translation">) {
+  const thread = conductor.thread;
+  return thread
+    ? { icon: "desk" as const, label: t("deskBots.row.open"), open: () => actions.openDeskThread(thread.thread, rowBot(thread)) }
+    : { icon: "terminal" as const, label: t("mission.toTerminal"), open: () => actions.openAgent(conductor.pane_id) };
+}
 
 /** A worker's device, only when it is away from the window reading the mission. */
 export function useMissionDeviceName(machine: string | null | undefined): string | null {

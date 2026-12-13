@@ -173,6 +173,22 @@ it("lists missions in the desktop's four groups, and folds 끝남 to the last th
   }
 });
 
+it("distinguishes a thread answer from an older computer's waiting answer in the phone list", async () => {
+  const answer = { key: 4, text: "Wait", option: 2 };
+  const thread = deciding({ id: "thread", answer });
+  thread.conductor.thread = { thread: 7 };
+  const pane = deciding({ id: "pane", answer: { ...answer, state: "waiting" } });
+  const { container, click, unmount } = await connect([thread, pane]);
+  try {
+    await click('[data-phone-tab="missions"]');
+    const line = (id: string) => container.querySelector(`[data-phone-mission="${id}"] [data-phone-mission-line]`)?.textContent;
+    expect(line("thread")).toBe("Answered");
+    expect(line("pane")).toBe("Answer sent · waiting to deliver");
+  } finally {
+    await unmount();
+  }
+});
+
 it("draws a 내 차례 row as the desktop's, the turn mark and the line in the operator's colour with no pill and no `!`, says no Conductor holds a mission, and still opens a row on a press (list-tidy option 가)", async () => {
   const items = [
     deciding(),
@@ -902,17 +918,20 @@ it("keeps empty, completed and long missions readable without a rail fold", asyn
   } finally { await unmount(); }
 });
 
+const requestRef = (number: number) => ({ repository: { host: "gitlab", authority: "gitlab.com", path: "acme/app" }, number, key: `gitlab.com/acme/app#${number}`, label: `!${number}`, url: `https://gitlab.com/acme/app/-/merge_requests/${number}`, checks_url: "", files_url: "" });
+
 // F1: a settled most-recent PR must not replace an earlier open PR in the phone's merge turn. The list row names the open ones; the
 // card's band says it is the operator's to merge and its line names the step's newest pull request, as the desktop's does (PRD
 // mission-destination D-52, D-53).
-it("names only open PRs in the phone merge turn, newest first with the additional count", async () => {
-  const db = (prs: number[]) => node("db", "done", { pr: 37, pr_state: "merged", merge: { by: "operator", state: "due", why: "DB review", prs }, landing: { state: "left", action: "merge" } });
+it.each(["#", "!"])("names only open %s requests in the phone merge turn, newest first with the additional count", async (prefix) => {
+  const pr_reference = prefix === "!" ? requestRef(37) : null;
+  const db = (prs: number[]) => node("db", "done", { pr: 37, pr_reference, pr_state: "merged", merge: { by: "operator", state: "due", why: "DB review", prs }, landing: { state: "left", action: "merge" } });
   const items = [[31, 33], [31]].map((prs, index) => mission(`merge-${index}`, { nodes: [db(prs)], landing_order: ["db"] }));
   const { container, click, unmount } = await connect(items);
   try {
     await click('[data-phone-tab="missions"]');
-    expect(container.querySelector('[data-phone-mission="merge-0"] [data-phone-mission-line]')?.textContent).toBe("Yours to merge · #33 +1");
-    expect(container.querySelector('[data-phone-mission="merge-1"] [data-phone-mission-line]')?.textContent).toBe("Yours to merge · #31");
+    expect(container.querySelector('[data-phone-mission="merge-0"] [data-phone-mission-line]')?.textContent).toBe(`Yours to merge · ${prefix}33 +1`);
+    expect(container.querySelector('[data-phone-mission="merge-1"] [data-phone-mission-line]')?.textContent).toBe(`Yours to merge · ${prefix}31`);
     for (const index of [0, 1]) {
       await click(`[data-phone-mission="merge-${index}"]`);
       await click("[data-phone-mission-map-toggle]");
@@ -1131,11 +1150,10 @@ it("names each step's repository on a mission that works in two, and keeps two r
 // on and the one a waiting step waits on or whose CI it waits on; a GitHub step's words are the card test's above, and a Mac before
 // references reads `#n` (the test below).
 it("writes a gitlab.com step's merge requests `!n` from the references the Mac carries", async () => {
-  const ref = (number: number) => ({ repository: { host: "gitlab", authority: "gitlab.com", path: "acme/app" }, number, key: `gitlab.com/acme/app#${number}`, label: `!${number}`, url: `https://gitlab.com/acme/app/-/merge_requests/${number}`, checks_url: "", files_url: "" });
   const { container, click, unmount } = await connect([mission("m-gl", { destination: "main", nodes: [
-    node("guard", "working", { pr: 45, pr_state: "pending", pr_reference: ref(45), base_pr: 40, base_reference: ref(40) }),
-    node("moved", "working", { kind: "wait", delivery: null, worker_agent: null, wait_target: { pr: 44 }, external_pr: 44, external_reference: ref(44), external_base: "main", external_state: "pending" }),
-    node("checks", "working", { kind: "wait", delivery: null, worker_agent: null, wait_target: { ci: 46 }, external_reference: ref(46) }),
+    node("guard", "working", { pr: 45, pr_state: "pending", pr_reference: requestRef(45), base_pr: 40, base_reference: requestRef(40) }),
+    node("moved", "working", { kind: "wait", delivery: null, worker_agent: null, wait_target: { pr: 44 }, external_pr: 44, external_reference: requestRef(44), external_base: "main", external_state: "pending" }),
+    node("checks", "working", { kind: "wait", delivery: null, worker_agent: null, wait_target: { ci: 46 }, external_reference: requestRef(46) }),
   ] })]);
   try {
     await click('[data-phone-tab="missions"]');

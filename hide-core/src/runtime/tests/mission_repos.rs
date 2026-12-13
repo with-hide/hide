@@ -575,7 +575,7 @@ fn a_nodes_worker_on_another_device_starts_where_its_own_repository_is_cloned() 
         )
         .unwrap()
         .unwrap();
-    assert!(zero.repository.is_some(), "{zero:?}");
+    assert_eq!(zero.repository.as_deref(), Some("R_3"), "{zero:?}");
     // It holds the node's: its worker works in that clone.
     const CLONE: &str = "/Users/example/lib";
     runtime
@@ -671,6 +671,36 @@ fn a_nodes_worker_on_another_device_starts_where_its_own_repository_is_cloned() 
         .unwrap()
         .unwrap();
     assert_eq!(local.project.as_deref(), Some(lib.as_str()));
+    // With no destination recorded for it, a node's worker's folder is still
+    // judged against the node's repository (review S5).
+    let kept = runtime
+        .missions
+        .book
+        .get_mut("mission-1")
+        .unwrap()
+        .blueprint
+        .repos[0]
+        .destination
+        .take();
+    let undestined = runtime
+        .mission_spawn_admission_in(&conductor, None, "mission-1:fix", true, Some(&lib))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (
+            undestined.project.as_deref(),
+            undestined.destination.as_deref()
+        ),
+        (Some(lib.as_str()), None)
+    );
+    runtime
+        .missions
+        .book
+        .get_mut("mission-1")
+        .unwrap()
+        .blueprint
+        .repos[0]
+        .destination = kept;
     // On the mission's own machine it works in the node's repository, a
     // fresh worker's attempt (`:2`) too; a checker's intent names no node.
     for intent in ["mission-1:fix", "mission-1:fix:2"] {
@@ -755,9 +785,18 @@ fn a_repository_named_by_a_linked_worktree_goes_to_its_main_worktrees_branch() {
     let linked =
         hide_platform::path::to_wire(&hide_platform::fs::identity::canonical(&linked).unwrap())
             .unwrap();
+    // Its remote names it on GitHub before Hide reads it there (review S13).
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(&lib)
+        .args(["remote", "add", "origin", "https://github.com/acme/lib.git"])
+        .status()
+        .unwrap();
+    assert!(status.success());
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     runtime.own_node = Arc::new(hide_node::Local::new(Some(folder.path().to_owned())));
+    runtime.github = github(Vec::new(), false);
     runtime.worktree_catalog.projects.clear();
     runtime.catalog_paths = path_read(PROJECT, Some(hide_project::ProjectKind::Folder));
     command(
@@ -771,20 +810,23 @@ fn a_repository_named_by_a_linked_worktree_goes_to_its_main_worktrees_branch() {
         "sender",
         json!({"op": "plan", "plan": {"repos": {"lib": {"path": linked}}, "nodes": [
             {"key": "fix", "title": "Fix", "kind": "change", "delivery": "pr", "repos": ["lib"],
-             "criteria": ["it works"], "gate": null},
+             "issues": ["acme/lib#12"], "criteria": ["it works"], "gate": null},
         ]}}),
     )
     .unwrap();
-    let repo = &runtime
-        .missions
-        .book
-        .get("mission-1")
-        .unwrap()
-        .blueprint
-        .repos[0];
+    let blueprint = &runtime.missions.book.get("mission-1").unwrap().blueprint;
+    let repo = &blueprint.repos[0];
     assert_eq!(
         (repo.root.as_str(), repo.destination.as_deref()),
         (lib.as_str(), Some("main"))
+    );
+    // `acme/lib#12` is the node's own repository's, found by the linked
+    // worktree's path its plan writes, not refused as unplaced (review S13).
+    assert_eq!(
+        blueprint.nodes[0].issues,
+        [12],
+        "{:?}",
+        blueprint.nodes[0].issues
     );
 }
 
@@ -1102,4 +1144,277 @@ fn a_replan_names_an_undecided_nodes_repository_while_the_ledger_does_not_read()
         (&[17][..], Some("agent-2"))
     );
     assert!(repo_cells(&runtime).is_empty(), "named: the cell goes");
+}
+
+/// Review S5 (PRD mission-multi-repo D-13): a device folder no project there
+/// holds is judged by the id its code host gives the repository its
+/// `origin` names, read there by that name as the device's projects are.
+/// While that read has not answered, a checker bound there is told to try
+/// again (`mission_projects_loading`), never called another repository;
+/// once read with the node's repository's id the spawn and the bind take
+/// it; one read with another id (a fork whose origin is its own), or whose
+/// read failed, is refused with why, and one whose read is pending again is
+/// not.
+#[test]
+fn a_device_folder_is_judged_by_its_repositorys_id_once_its_device_read_it() {
+    use super::missions::{DEVICE, device_status, repository_read};
+    use crate::runtime::missions::FolderRead;
+    const FOLDER: &str = "/Users/example/lib";
+    const FORK: &str = "/Users/example/lib-fork";
+    let folder = tempfile::tempdir().unwrap();
+    let lib = repository(&folder.path().join("lib"));
+    let fixture = conducting();
+    let conductor = fixture.conductor.clone();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    runtime.own_node = Arc::new(hide_node::Local::new(Some(folder.path().to_owned())));
+    runtime.worktree_catalog.projects.clear();
+    runtime.catalog_paths = path_read(PROJECT, Some(hide_project::ProjectKind::Folder));
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "공유 라이브러리"}),
+    )
+    .unwrap();
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "plan", "plan": {"repos": {"lib": {"path": lib}}, "nodes": [
+            {"key": "fix", "title": "Fix it", "kind": "change", "delivery": "pr", "repos": ["lib"],
+             "criteria": ["it works"], "checks": [{"as": "review", "by": [{"agent": "codex", "model": "gpt-6-astra"}]}]},
+        ]}}),
+    )
+    .unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    with_worker_and_reviewer(&mut runtime);
+    let mut read = repository_read(PROJECT, Some("R_1"));
+    read.projects
+        .extend(repository_read(&lib, Some("R_3")).projects);
+    runtime.github = read;
+    runtime
+        .snapshot
+        .status
+        .remote
+        .push(device_status("connected", Vec::new()));
+    runtime
+        .device_worktrees
+        .insert(DEVICE.into(), Default::default());
+    runtime
+        .device_github
+        .insert(DEVICE.into(), GithubSnapshot::default());
+    let spawn = |runtime: &crate::runtime::Runtime, place: &str| {
+        runtime
+            .mission_spawn_admission_in(
+                &conductor,
+                Some(DEVICE),
+                "mission-1:fix",
+                true,
+                Some(place),
+            )
+            .map(|admission| admission.map(|admission| (admission.mission, admission.repository)))
+    };
+    let checker = |runtime: &mut crate::runtime::Runtime, id: &str, project: &str| {
+        let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+        let mut record = ledger.agents[2].clone();
+        record.id = id.into();
+        record.machine = DEVICE.into();
+        record.project = Some(project.into());
+        ledger.agents.push(record);
+        runtime.delivery_ledger = Ok(Arc::new(ledger));
+        command(
+            runtime,
+            "sender",
+            json!({"op": "node", "node": "fix", "patch": {"reviewer": id}}),
+        )
+    };
+    // The spawn into a folder the device lists no project of is admitted
+    // with the node's repository's id, which it compares with what the
+    // device reads there before anything is made.
+    assert_eq!(
+        spawn(&runtime, FOLDER).unwrap(),
+        Some(("mission-1".to_owned(), Some("R_3".to_owned())))
+    );
+    assert_eq!(
+        runtime.mission_folder_read(DEVICE, FOLDER),
+        FolderRead::Unread
+    );
+    // It asks that read: the device's next read of its projects reads the
+    // folder by its origin's name.
+    runtime.ask_mission_folder_read(DEVICE, FOLDER, "acme/lib");
+    assert!(runtime.mission_folder_asked(DEVICE, FOLDER));
+    let request = runtime.device_github_request(DEVICE, std::time::Instant::now());
+    assert!(
+        request
+            .projects
+            .iter()
+            .any(|project| project.root == Path::new(FOLDER)),
+        "{request:?}"
+    );
+    // A checker bound there meanwhile is told to try again; one in a folder
+    // no spawn asked a read of is refused.
+    assert_eq!(
+        checker(&mut runtime, "agent-7", FOLDER).unwrap_err(),
+        "mission_projects_loading"
+    );
+    let refused = checker(&mut runtime, "agent-9", "/Users/example/nowhere").unwrap_err();
+    assert!(
+        refused.contains("is no project Hide reads there"),
+        "{refused}"
+    );
+    // Read with the node's repository's id: the bind and the spawn take it.
+    let mut there = repository_read(FOLDER, Some("R_3"));
+    there
+        .projects
+        .extend(repository_read(FORK, Some("R_9")).projects);
+    runtime.device_github.insert(DEVICE.into(), there);
+    assert_eq!(
+        runtime.mission_folder_read(DEVICE, FOLDER),
+        FolderRead::Id("R_3".into())
+    );
+    checker(&mut runtime, "agent-8", FOLDER).unwrap();
+    assert_eq!(
+        spawn(&runtime, FOLDER).unwrap().map(|(mission, _)| mission),
+        Some("mission-1".to_owned())
+    );
+    // Read with another id, a fork whose origin is its own: refused at once,
+    // with the clone to give instead.
+    let refused = spawn(&runtime, FORK).unwrap_err();
+    assert_eq!(
+        crate::coordination::split_refusal(&refused),
+        (
+            "mission_machine_no_repository",
+            Some(
+                format!(
+                    "lib: {FORK} is a clone of another repository; give --repo one of {FOLDER}"
+                )
+                .as_str()
+            )
+        )
+    );
+    // Its read pending again is not known to be another repository; a read
+    // that failed says what to fix.
+    let fork = &mut runtime.device_github.get_mut(DEVICE).unwrap().projects[1];
+    fork.repository.as_mut().unwrap().id = None;
+    assert_eq!(
+        spawn(&runtime, FORK).unwrap_err(),
+        "mission_projects_loading"
+    );
+    runtime.device_github.get_mut(DEVICE).unwrap().projects[1]
+        .status
+        .failure_category = Some(hide_node_link::gh::GithubFailureCategory::Outdated);
+    assert!(matches!(
+        runtime.mission_folder_read(DEVICE, FORK),
+        FolderRead::Failed(_)
+    ));
+    let refused = spawn(&runtime, FORK).unwrap_err();
+    assert!(
+        refused.starts_with("mission_machine_no_repository") && refused.contains("older than"),
+        "{refused}"
+    );
+}
+
+/// Review S8 (PRD mission-multi-repo D-19): a Conductor whose core started
+/// while the agent ledger does not read, so nothing of what it saw is
+/// loaded, is still told at its turn that a node holding a pull request has
+/// no repository recorded, once; the notice goes once the ledger reads and
+/// binds the worker's repository, and what the record says it saw before
+/// is kept.
+#[test]
+fn a_conductor_is_told_of_an_undecided_repository_while_the_ledger_never_read() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let (mut ledger, read) = upgraded(&mut runtime, &[("deploy", "agent-2", "/work/Web App", 17)]);
+    let observed: crate::sidebar::SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
+        {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"idle","state_change_seq":1,"lineage_session":"sender-session"},
+    ]}))
+    .unwrap();
+    runtime.observe_delivery_laid(crate::node::TEST_NODE, &observed, None, None);
+    // The Conductor is registered, as its mission records it.
+    let registration = "agent-conductor";
+    runtime
+        .missions
+        .book
+        .get_mut("mission-1")
+        .unwrap()
+        .conductor
+        .agent_id = Some(registration.into());
+    ledger
+        .status_seen
+        .entry(registration.into())
+        .or_default()
+        .insert("node:mission-1:other".into(), 4);
+    runtime.forget_status_seen();
+    runtime.delivery_ledger = Err("ledger_unavailable".into());
+    runtime.note_mission_pulls(crate::node::TEST_NODE, &read);
+    let take = |runtime: &mut crate::runtime::Runtime| {
+        runtime
+            .take_status(crate::node::TEST_NODE, "sender", Some(4_096), false)
+            .unwrap()
+    };
+    let given = take(&mut runtime);
+    assert!(
+        given.len() == 1
+            && given[0].subject == "repo:mission-1:deploy"
+            && given[0].line.contains("\"repos\""),
+        "{given:?}"
+    );
+    assert!(take(&mut runtime).is_empty(), "given once");
+    // The ledger reading binds the worker's repository and the notice goes;
+    // what the record said the Conductor saw is kept beside what it was
+    // given meanwhile.
+    runtime.delivery_ledger = Ok(Arc::new(ledger));
+    runtime.drive_mission_health(crate::runtime::unix_milliseconds());
+    assert!(repo_cells(&runtime).is_empty(), "bound: the cell goes");
+    let seen = runtime.status_seen_of(registration);
+    assert_eq!(seen.get("node:mission-1:other"), Some(&4), "{seen:?}");
+}
+
+/// Review S8 (PRD mission-multi-repo D-19): a Hide Bot thread conducting the
+/// mission is handed the same notice as a pane's Conductor, while no
+/// ledger has read, once; it goes once the ledger reads and binds the
+/// worker's repository.
+#[test]
+fn a_thread_conductor_is_told_of_an_undecided_repository_until_it_is_bound() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let (ledger, read) = upgraded(&mut runtime, &[("deploy", "agent-2", "/work/Web App", 17)]);
+    runtime.open_test_desk();
+    let thread = runtime.test_thread();
+    runtime.test_thread_mission(thread, "mission-1");
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    mission.conductor.actor = crate::delivery::Actor::desk_thread(thread, crate::node::TEST_NODE);
+    mission.conductor.agent_id = None;
+    runtime.forget_status_seen();
+    runtime.delivery_ledger = Err("ledger_unavailable".into());
+    runtime.note_mission_pulls(crate::node::TEST_NODE, &read);
+    let owed = |runtime: &crate::runtime::Runtime| {
+        runtime
+            .thread_cells(None)
+            .remove(&thread)
+            .unwrap_or_default()
+    };
+    let given = owed(&runtime);
+    assert_eq!(
+        given
+            .iter()
+            .map(|(_, mission, cell)| (mission.as_deref(), cell.subject.as_str()))
+            .collect::<Vec<_>>(),
+        [(Some("mission-1"), "repo:mission-1:deploy")]
+    );
+    // The thread's turn that took it ended: not handed again.
+    let (recipient, _, cell) = given[0].clone();
+    runtime.cells_taken(&recipient, &[cell]);
+    assert!(owed(&runtime).is_empty());
+    // The ledger reading binds the worker's repository: nothing stands.
+    runtime.delivery_ledger = Ok(Arc::new(ledger));
+    runtime.drive_mission_health(crate::runtime::unix_milliseconds());
+    assert!(repo_cells(&runtime).is_empty(), "bound: the cell goes");
+    let ledger = runtime.delivery_ledger.clone().ok();
+    assert!(
+        runtime
+            .thread_cells(ledger.as_deref())
+            .remove(&thread)
+            .unwrap_or_default()
+            .iter()
+            .all(|(_, _, cell)| !cell.subject.starts_with("repo:"))
+    );
 }

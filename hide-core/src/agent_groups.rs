@@ -1,7 +1,7 @@
 //! Checkout-owned named collections. Every collection reuses the Agent area
 //! tree; moving between them never changes an engine tab or its processes.
 use crate::agent_layout::{Layout, Tab};
-use crate::split_tree::LayoutError;
+use crate::split_tree::{AreaItem, LayoutError};
 use crate::workspace_views::WorkspaceView;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -453,6 +453,43 @@ impl WorkspaceView {
         group.name = name;
         self.agent_groups.undo = None;
         Ok(())
+    }
+
+    /// A checkout the operator chose comes forward on their own collection,
+    /// never a bot's (operator decision 2026-12-13): with a bot's group in
+    /// front, the own collection whose tab was focused last takes the front,
+    /// the ungrouped one when none was. A bot's group comes forward only from
+    /// a press on one of its tabs or sessions. Answers whether the front moved.
+    pub fn select_own_agent_group(&mut self) -> bool {
+        let bot_in_front = self.agent_groups.selected.as_deref().is_some_and(|id| {
+            self.agent_groups
+                .items
+                .iter()
+                .any(|group| group.id == id && group.role.is_some())
+        });
+        if !bot_in_front {
+            return false;
+        }
+        let last_focused = |layout: &Layout| {
+            layout
+                .tree
+                .displays()
+                .map(|tab| tab.focus_stamp())
+                .max()
+                .unwrap_or(0)
+        };
+        let own = self
+            .agent_groups
+            .items
+            .iter()
+            .filter(|group| group.role.is_none())
+            .map(|group| (last_focused(&group.layout), Some(group.id.clone())))
+            .fold((last_focused(&self.agent_layout), None), |best, next| {
+                if next.0 > best.0 { next } else { best }
+            })
+            .1;
+        self.agent_groups.selected = own;
+        true
     }
 
     pub fn select_agent_group(&mut self, id: Option<&str>) -> Result<bool, GroupError> {
