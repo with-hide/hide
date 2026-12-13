@@ -9,7 +9,8 @@ A test is bought twice: once when it is written and again every time the impleme
 It earns its place when a plausible bug would make it fail and a change that keeps the behavior would not.
 
 - Assert what a caller observes: the returned state, the serialized output, the snapshot the shell receives, the bytes a pane receives, the error a caller can branch on.
-  An assertion that a function was called, or on internal call counts, stays green while the feature is broken and breaks when the code is rearranged.
+  Use internal events and call counts for diagnosis unless the count is itself a contract, such as one delivery per request.
+  Check that contract at the receiving end.
 - Take the expected answer from outside the implementation: the requirement or approved PRD, [UI_BEHAVIOR.md](../UI_BEHAVIOR.md), [status-model.md](../status-model.md) and `contracts/`.
   A test written by reading the code records what the code does, defects included.
 - Exercise private helpers through the owning module's stable behavior whenever that boundary can express the case; a helper exported only so a test can reach it means the test is on the wrong boundary.
@@ -21,7 +22,35 @@ It earns its place when a plausible bug would make it fail and a change that kee
   Copying the new implementation's result into the expectation is not a reason.
 - Before trusting a new test, predict which assertion fails for a realistic planted defect (a moved boundary, a dropped condition, a failure handled as success), make the change, and confirm the prediction; a test that stays green is thin.
 
-Pick the cheapest layer that can observe the result.
+### Choosing what to keep
+
+Name a plausible regression, who would notice it and which existing test would fail.
+Check the failing assertion before spending time repairing a flaky test.
+A test can protect a valuable outcome and still contain a redundant assertion.
+
+| Decision | When to use it | Evidence to keep |
+| --- | --- | --- |
+| Delete | The requirement is retired, the assertion only mirrors implementation, or another test catches the same fault at the same boundary. | Cite the retired requirement, explain why no caller relies on the detail, or point to the surviving test and show it catches the fault. |
+| Combine | Cases repeat the same setup and protect the same outcome. | Keep distinct inputs and failure messages, with independent state for each case. |
+| Move | A rule can fail independently of the UI or process that exercises it. | Prove the rule at the cheapest layer that observes it and retain the flow that proves the boundary works. |
+| Keep and fix | The test uniquely protects a user action, stored data, permissions, delivery, or an OS or device contract. | Reproduce the first failure, fix the product or the observation order, and repeat the affected check. |
+
+For example, after rapid pane switches, type once and verify that only the last pane receives the text.
+Use the focus trace to investigate an unexpected request before dismissing a count as incidental.
+A save refused for lack of permission and a save after file deletion both leave a dirty tab, but only the latter can prove that saving does not recreate the deleted file.
+
+For a replacement, make the surviving test fail on the original bug or a realistic planted fault and pass on the fix before removing the old check.
+Compare the covered systems, devices and failure paths.
+If the failing case could be a product defect, investigate it before dropping any assertion.
+Keep the existing required checks while coverage is uncertain.
+
+Moving a test to a cheaper layer and changing when it runs are separate decisions.
+Keep the checks needed to catch regressions in a pull request on that pull request.
+Consider broader combinations for nightly or release runs only when the remaining checks protect the affected paths and the destination actually runs those combinations.
+A schedule change goes through [the lane plan](lanes.md#which-lanes-a-pull-request-runs) and its tests.
+Compare time to the last required check separately from total runner time when claiming a speedup.
+
+### Pick the cheapest layer that can observe the result
 
 | Layer | Use it for | Where |
 | --- | --- | --- |
@@ -156,6 +185,8 @@ When the behavior depends on the order of two events, the test fixes that order;
 
 ## Reviewing a pull request that adds or changes a test
 
+- [ ] For a removal, consolidation or move, the `Tests` block explains [what remains protected](#choosing-what-to-keep) or why the requirement ended.
+  Apply the repeat and fixture checks below to the tests added or changed, including replacements.
 - [ ] The test asserts a result a caller observes, and the pull request names a plausible bug it would catch.
 - [ ] The expected answer comes from a requirement or contract outside the implementation; a changed expectation names that source.
 - [ ] It sits at the cheapest layer that can observe the result; an e2e spec covers a flow that crosses a boundary.

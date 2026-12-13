@@ -1,7 +1,8 @@
 # Testing
 
-This guide answers the question asked while a test is being written: which test to write, how to build its fixture, and how to keep it from becoming flaky.
-It owns the layer choice, fixture construction, the writing rules that keep a test deterministic, the order of work for a Playwright e2e test and a Rust test, the flaky policy, and the review checklist for a pull request that adds or changes a test.
+This guide covers test design and review.
+Start with [Choosing what to keep](testing/strategy.md#choosing-what-to-keep) when adding a test or deciding whether to fix, combine, move or delete one.
+The pieces below cover layers, fixtures, deterministic Playwright and Rust tests, flaky tests and the review checklist.
 Running a check is not here: [VERIFICATION.md](VERIFICATION.md) owns which check proves a claim, the traps before an e2e run, native QA and device checks, and [CONTRIBUTING.md](../CONTRIBUTING.md#ci-gates) lists the gates.
 Runtime isolation and its variables live in [PERFORMANCE_TESTING.md](PERFORMANCE_TESTING.md#3-isolate-runtime-state-before-making-fixtures).
 Where a test file goes inside a crate or package is in that directory's `AGENTS.md`.
