@@ -2899,6 +2899,7 @@ pub(super) mod tests {
             lines: Vec::new(),
             lines_cut: 0,
             compactions: Vec::new(),
+            mission_wake: false,
             steps: crate::model::OldSteps,
             mentions: vec![crate::model::DeskSessionChip {
                 pane_id: "p3".into(),
@@ -2983,6 +2984,7 @@ pub(super) mod tests {
             lines: Vec::new(),
             lines_cut: 0,
             compactions: Vec::new(),
+            mission_wake: false,
             steps: crate::model::OldSteps,
             mentions,
             missions: Vec::new(),
@@ -3544,6 +3546,7 @@ pub(super) mod tests {
             lines: Vec::new(),
             lines_cut: 0,
             compactions: Vec::new(),
+            mission_wake: false,
             steps: crate::model::OldSteps,
             mentions: vec![crate::model::DeskSessionChip {
                 pane_id: "p0".into(),

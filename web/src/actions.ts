@@ -73,7 +73,6 @@ import {
   type DeskAgentId,
   type DeskBotFilter,
   type DeskLocation,
-  type DeskPermission,
   type EditorDocumentSnapshot,
   type EditorTabSnapshot,
   type ForkPlacement,
@@ -3383,11 +3382,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /** Settings › 봇 (B4, B19, B21): its own fields, never the permission under Desk's box. */
     deskSettings({ enabled, location, threads_cap }: { enabled: boolean; location: DeskLocation; threads_cap: number | null }) {
       dispatch({ schema_version: 2, kind: "desk_settings_set", payload: { enabled, location, threads_cap } });
-    },
-
-    /** `다 허용` or `에이전트대로` under Desk's box (D-92), the other settings untouched. */
-    deskPermission(permission: DeskPermission) {
-      dispatch({ schema_version: 2, kind: "desk_settings_set", payload: { permission } });
     },
 
     /** `취소` on a waiting card (B21). */

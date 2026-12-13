@@ -617,8 +617,7 @@ fn a_seat_commands_no_node_of_another_mission_it_was_bound_to() {
 
 /// Review round 1, S5 (D-11, B24): the refusal reads the row's owner the
 /// core lays once: a session below one the thread started, kept by the
-/// thread, makes no mission, and one whose row the thread does not answer
-/// (a mission's session the thread only stands for) is not refused here.
+/// thread, makes no mission. A session with no parent may create one.
 #[test]
 fn a_session_the_thread_keeps_by_its_row_makes_no_mission() {
     let fixture = conducting();
@@ -628,7 +627,7 @@ fn a_session_the_thread_keeps_by_its_row_makes_no_mission() {
         &mut runtime,
         &[
             ("reviewer", Some(crate::model::BotOwner::kept(thread))),
-            ("sender", Some(crate::model::BotOwner::mission(thread))),
+            ("sender", None),
         ],
     );
     assert_eq!(
@@ -717,4 +716,49 @@ fn a_thread_conductors_view_names_its_thread_and_its_answer_has_no_delivery_stat
     );
     let row = serde_json::to_value(&runtime.snapshot.navigator.agents[0]).unwrap();
     assert!(row.get("bot_owner").is_some() && row.get("opens").is_none());
+}
+
+#[test]
+fn binding_a_worker_does_not_reparent_it_or_grant_the_thread_input() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    thread_seat(&mut runtime);
+    let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+    let outside = ledger
+        .agents
+        .iter_mut()
+        .find(|a| a.id == "agent-2")
+        .unwrap();
+    outside.parent = Some("agent-1".into());
+    runtime.hide_started = crate::coordination::started::hide_started(&ledger);
+    runtime.delivery_ledger = Ok(Arc::new(ledger));
+    by_thread(
+        &mut runtime,
+        json!({"op":"create","title":"Test an outside registration"}),
+    )
+    .unwrap();
+    by_thread(&mut runtime, criteria_plan()).unwrap();
+    by_thread(&mut runtime, json!({"op":"start"})).unwrap();
+    by_thread(
+        &mut runtime,
+        json!({"op":"node","node":"fix","patch":{"status":"working","agent_id":"agent-2"}}),
+    )
+    .unwrap();
+    let ledger = runtime.delivery_state().unwrap();
+    assert_eq!(
+        ledger
+            .agents
+            .iter()
+            .find(|a| a.id == "agent-2")
+            .unwrap()
+            .parent
+            .as_deref(),
+        Some("agent-1")
+    );
+    assert!(
+        !runtime
+            .bot_work_kept()
+            .iter()
+            .any(|w| w.agent_id.as_deref() == Some("agent-2"))
+    );
 }

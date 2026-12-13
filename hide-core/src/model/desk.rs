@@ -1206,6 +1206,10 @@ pub enum DeskItem {
         text: String,
         at_ms: u64,
         state: DeskReplyState,
+        /// An event, letter or answer opened this turn while the thread
+        /// conducted active work. It leaves the operator's read mark alone.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        mission_wake: bool,
         /// From the message to the reply's first words: `생각 8초`.
         #[serde(default)]
         thought_ms: Option<u64>,
@@ -1773,35 +1777,6 @@ pub type DeskOption = hide_desk::permission::Choice;
 /// The kind of an option (`hide_desk::permission::ChoiceKind`).
 pub type DeskOptionKind = hide_desk::permission::ChoiceKind;
 
-/// How Desk answers what its agent asks, chosen under Desk's box and the
-/// same for every agent (D-92).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DeskPermission {
-    /// `에이전트대로`: every request is a card of the agent's own options,
-    /// but a line of `hide` commands, which Hide allows once itself.
-    Agent,
-    /// `다 허용`: every request is answered with the agent's allow-once
-    /// option, with no card.
-    #[default]
-    AllowAll,
-}
-
-/// The stored choice: a word this build cannot read, written by a later
-/// Hide, restores as `에이전트대로`, the side that asks, never as `다 허용`.
-fn stored_permission<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<DeskPermission, D::Error> {
-    let word = serde_json::Value::deserialize(deserializer)?;
-    Ok(serde_json::from_value(word).unwrap_or_else(|_| {
-        crate::diagnostic!(serde_json::json!({
-            "component": "desk",
-            "kind": "desk.permission_unknown",
-        }));
-        DeskPermission::Agent
-    }))
-}
-
 /// What a Hide Bot thread's agent did in one of its sessions' prompts
 /// (`DeskItem::Answered`): typed words, picked with Enter, or refused with
 /// Esc or Ctrl-C. Which choice it picked is not named: nothing the core holds
@@ -1889,8 +1864,6 @@ pub struct DeskSettings {
     #[serde(skip_serializing)]
     pub default_agent: Option<AdapterId>,
     pub location: DeskLocation,
-    /// The choice under Desk's box (D-92).
-    pub permission: DeskPermission,
     /// Hide Bot's conversations answering at once, each in a seat of its
     /// own (PRD hide-bot-threads D-07): 1 to [`DESK_THREADS_CAP_MAX`], or
     /// none for no limit, the default (mission-135). With no limit only the
@@ -1914,7 +1887,6 @@ impl Default for DeskSettings {
             enabled: true,
             default_agent: None,
             location: DeskLocation::Desk,
-            permission: DeskPermission::AllowAll,
             threads_cap: None,
         }
     }
@@ -1931,7 +1903,7 @@ impl Default for DeskSettings {
 pub(crate) mod settings_file {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    use super::{AdapterId, DESK_THREADS_CAP_MAX, DeskLocation, DeskPermission, DeskSettings};
+    use super::{AdapterId, DESK_THREADS_CAP_MAX, DeskLocation, DeskSettings};
 
     /// An older Hide's most, and its default, for both of its caps.
     const OLDER_MOST: u8 = 8;
@@ -1945,8 +1917,8 @@ pub(crate) mod settings_file {
         /// Read by an older Hide only.
         #[serde(default = "older_most", skip_deserializing)]
         cap: u8,
-        #[serde(default, deserialize_with = "super::stored_permission")]
-        permission: DeskPermission,
+        // An old file may include "permission". Like any unknown field
+        // it is ignored on input and never written back.
         #[serde(default = "older_most")]
         threads_cap: u8,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1979,7 +1951,6 @@ pub(crate) mod settings_file {
             default_agent: settings.default_agent,
             location: settings.location,
             cap: OLDER_MOST,
-            permission: settings.permission,
             threads_cap: settings.threads_cap.map_or(OLDER_MOST, |cap| {
                 u8::try_from(cap).map_or(OLDER_MOST, |cap| cap.min(OLDER_MOST))
             }),
@@ -2007,7 +1978,6 @@ pub(crate) mod settings_file {
             enabled: file.enabled,
             default_agent: file.default_agent,
             location: file.location,
-            permission: file.permission,
             threads_cap,
         })
     }

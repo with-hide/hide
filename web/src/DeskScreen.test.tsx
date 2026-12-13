@@ -86,7 +86,7 @@ const claude = (state: DeskAgent["state"], signedIn: boolean | null): DeskAgent 
 const desk = (state: DeskAgent["state"] = "ready", signedIn: boolean | null = true): DeskSection => ({
   selection: { agent: "claude", model: null, effort: null },
   agents: [claude(state, signedIn)],
-  settings: { enabled: true, location: "worktree", threads_cap: null, permission: "allow_all" },
+  settings: { enabled: true, location: "worktree", threads_cap: null },
   lane: { view_width: null, session_width: null },
 }) as DeskSection;
 
@@ -3024,32 +3024,11 @@ describe("Hide Bot's room", () => {
       expect(sent("desk_approval")).toEqual([{ thread: 1, id: 7, option: "exit-plan-accept-edits" }]);
     });
 
-    it("chooses 다 허용 or 에이전트대로 under the box in one event, the second naming the chosen agent", async () => {
-      const open = async () => {
-        const trigger = document.body.querySelector<HTMLElement>("[data-desk-bar='permissions']")!;
-        await act(async () => { trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })); });
-      };
-      const choices = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-permission-choice]")].map((item) => [item.dataset.deskPermissionChoice, item.getAttribute("data-state"), item.textContent]);
-      await render(desk());
-      expect(document.body.querySelector("[data-desk-bar='permissions']")?.textContent).toBe("Allow all");
-      await open();
-      expect(document.body.textContent).toContain("How the bot asks while it works");
-      expect(choices()).toEqual([
-        ["allow_all", "checked", "Allow allDefaultDoes it right away without asking."],
-        ["agent", "unchecked", "As the agentAsks each time Claude Code asks, with its own answers."],
-      ]);
-      // Each row carries its level's mark, and only the chosen one the dot the composer's other menus mark theirs with.
-      const rows = [...document.body.querySelectorAll<HTMLElement>("[data-desk-permission-choice]")];
-      expect(rows.map((row) => [row.querySelector("[data-desk-permission-icon]") !== null, row.querySelector(".lucide-circle") !== null])).toEqual([[true, true], [true, false]]);
-      await press("[data-desk-permission-choice='agent']");
-      expect(sent("desk_settings_set")).toEqual([{ permission: "agent" }]);
-
-      await show({ ...desk(), settings: { ...desk().settings, permission: "agent" } });
-      expect(document.body.querySelector("[data-desk-bar='permissions']")?.textContent).toBe("As the agent");
-      await open();
-      // The chosen one pressed again sends nothing.
-      await press("[data-desk-permission-choice='agent']");
-      expect(sent("desk_settings_set")).toHaveLength(1);
+    it("leaves permissions to the agent setting and ignores an old host's box choice", async () => {
+      const old = { ...desk(), settings: { ...desk().settings, permission: "agent" } };
+      await render(old);
+      expect(document.body.querySelector("[data-desk-bar='permissions']")).toBeNull();
+      expect(sent("desk_settings_set")).toEqual([]);
     });
 
     it("sends a refusal's line to Hide Bot with the agent's reject on Enter, never mid-composition, and refuses plainly when the line is empty", async () => {

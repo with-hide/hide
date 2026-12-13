@@ -2303,12 +2303,7 @@ impl Runtime {
         let mut beside = None;
         for agent in &self.snapshot.navigator.agents {
             // A bot thread's own sessions are placed below, from its work.
-            if agent
-                .bot_owner
-                .as_ref()
-                .is_some_and(crate::model::BotOwner::thread_answers)
-                && agent.lineage_depth == 0
-            {
+            if agent.bot_owner.is_some() && agent.lineage_depth == 0 {
                 continue;
             }
             if !agent.delegated

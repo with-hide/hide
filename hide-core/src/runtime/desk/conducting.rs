@@ -56,8 +56,11 @@ impl Runtime {
     /// session. Before the threads' index is read, a thread is not taken for
     /// gone.
     pub(in crate::runtime) fn desk_conducts(&self, number: u64) -> bool {
-        self.desk.stored.settings.enabled
-            && (!self.desk.threads.known() || self.desk.threads.line(number).is_some())
+        self.desk.stored.settings.enabled && self.desk_thread_not_deleted(number)
+    }
+
+    pub(in crate::runtime) fn desk_thread_not_deleted(&self, number: u64) -> bool {
+        !self.desk.threads.known() || self.desk.threads.line(number).is_some()
     }
 
     /// Whether thread `number`, there to conduct, rests (D-13, B29): no turn
@@ -74,32 +77,22 @@ impl Runtime {
     }
 }
 
-/// One input a mission the thread conducts owes its next turn (D-03, D-18):
-/// a status cell of its Conductor's, by its recipient, subject and revision
-/// (newest of its node, as a pane's prompt pull gives it), or the
-/// operator's answer to a question, by mission and key. A turn is handed
-/// it; it is the thread's once that turn ends done (`desk_mission_taken`).
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+use super::super::status_cells::Cell;
+use std::collections::BTreeMap;
+
+/// The actual revision given to a turn, or the key of the answer. A later
+/// change to the same node or question must survive this turn's completion.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum MissionInput {
     Cell {
         recipient: String,
         mission: String,
-        cell: CellKey,
+        cell: Cell,
     },
     Answer {
         mission: String,
         key: u64,
     },
-}
-
-/// A cell as a turn is handed it: what marks it seen once the turn ends
-/// done (`Runtime::cells_taken`).
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) struct CellKey {
-    pub(super) subject: String,
-    pub(super) revision: u64,
-    pub(super) news: bool,
-    pub(super) episode: u64,
 }
 
 impl MissionInput {
@@ -118,101 +111,69 @@ impl MissionInput {
     }
 }
 
-/// The most text of mission cells one turn reads, as a pane's prompt pull
-/// takes (`status_cells::SHOWN_BYTES`): the rest wait for the next turn.
-const CELL_TEXT_BYTES: usize = 3 * 1_024;
-
 impl Runtime {
-    /// The missions thread `number` conducts now, cancelled ones aside,
-    /// which tell no one (D-14: a mission it no longer conducts is not its).
-    fn desk_conducted(&self, number: u64) -> impl Iterator<Item = &crate::missions::Mission> {
-        self.missions.book.missions.iter().filter(move |mission| {
-            mission.status != crate::missions::MissionStatus::Cancelled
-                && self.conductor_thread(&mission.conductor.actor) == Some(number)
-        })
-    }
-
-    /// What the missions thread `number` conducts owe its next turn, each
-    /// with the words that turn reads: the cells its Conductor has not seen,
-    /// newest first within the room a pane's prompt pull has, then each
-    /// operator's answer waiting for it, in the line the doorbell types for
-    /// a pane (D-03, D-18). None while Hide Bot is off or the thread left,
-    /// when it is no Conductor (D-13).
-    pub(super) fn desk_mission_owed(&self, number: u64) -> Vec<(MissionInput, String)> {
-        if !self.desk_conducts(number) || self.desk_conducted(number).next().is_none() {
-            return Vec::new();
+    /// Read once for all threads. Only a changed set of inputs moves a
+    /// thread. During a turn, the book remains the durable pending queue.
+    pub(super) fn desk_mission_inputs(&self) -> BTreeMap<u64, Vec<MissionInput>> {
+        let mut owed = BTreeMap::<u64, Vec<_>>::new();
+        if !self.desk.stored.settings.enabled {
+            return owed;
         }
-        let ledger = self.delivery_ledger.clone().ok();
-        let language = self.interface_language();
-        let mut owed = Vec::new();
-        let mut bytes = super::super::status_cells::HEADING.len();
-        for mission in self.desk_conducted(number) {
-            let (recipient, cells) = self.conductor_cells_unseen(mission, ledger.as_deref());
-            for cell in cells {
-                bytes += cell.line.len() + 4 * cell.line.lines().count().max(1);
-                if bytes > CELL_TEXT_BYTES {
-                    break;
-                }
-                let text = super::super::status_cells::render(std::slice::from_ref(&cell));
-                owed.push((
-                    MissionInput::Cell {
-                        recipient: recipient.clone(),
-                        mission: mission.id.clone(),
-                        cell: CellKey {
-                            subject: cell.subject,
-                            revision: cell.revision,
-                            news: cell.news,
-                            episode: cell.episode,
-                        },
-                    },
-                    text.trim_start_matches(super::super::status_cells::HEADING)
-                        .to_owned(),
-                ));
-            }
+        for (number, cells) in self.thread_cells(self.delivery_ledger.as_deref().ok()) {
+            owed.entry(number)
+                .or_default()
+                .extend(
+                    cells
+                        .into_iter()
+                        .map(|(recipient, mission, cell)| MissionInput::Cell {
+                            recipient,
+                            mission,
+                            cell,
+                        }),
+                );
         }
-        for mission in self.desk_conducted(number) {
-            let Some(answer) = mission.answer.as_ref().filter(|_| mission.status.open()) else {
-                continue;
-            };
-            owed.push((
-                MissionInput::Answer {
+        for mission in &self.missions.book.missions {
+            if let Some(answer) = &mission.answer
+                && mission.status.open()
+                && let Some(number) = self.conductor_thread(&mission.conductor.actor)
+                && self.desk_conducts(number)
+            {
+                owed.entry(number).or_default().push(MissionInput::Answer {
                     mission: mission.id.clone(),
                     key: answer.key,
-                },
-                super::super::mission_events::answer_line(
-                    mission.decision.as_deref().unwrap_or_default(),
-                    &answer.text,
-                    language,
-                ),
-            ));
+                });
+            }
         }
         owed
     }
 
-    /// The words a turn reads of `owed`: the cells under the heading a
-    /// pane's prompt reads them by, then the answers, each on its line.
-    pub(super) fn desk_mission_text(owed: &[(MissionInput, String)]) -> String {
-        let mut text = String::new();
-        let cells: Vec<&str> = owed
-            .iter()
-            .filter(|(input, _)| matches!(input, MissionInput::Cell { .. }))
-            .map(|(_, line)| line.as_str())
-            .collect();
-        if !cells.is_empty() {
-            text.push_str(super::super::status_cells::HEADING);
-            for line in cells {
-                text.push_str(line);
-            }
-        }
-        for (input, line) in owed {
-            if matches!(input, MissionInput::Answer { .. }) {
-                if !text.is_empty() && !text.ends_with('\n') {
-                    text.push('\n');
+    /// Re-read at dispatch: a session could have taken over or a newer
+    /// revision arrived since the pass that put this thread in line.
+    pub(super) fn desk_mission_text(&self, inputs: &[MissionInput]) -> String {
+        let mut cells = Vec::new();
+        let mut answers = String::new();
+        for input in inputs {
+            match input {
+                MissionInput::Cell { cell, .. } => cells.push(cell.clone()),
+                MissionInput::Answer { mission, .. } => {
+                    if let Some(mission) = self.missions.book.get(mission)
+                        && let Some(answer) = &mission.answer
+                    {
+                        answers.push_str(&super::super::mission_events::answer_line(
+                            mission.decision.as_deref().unwrap_or_default(),
+                            &answer.text,
+                            self.interface_language(),
+                        ));
+                        answers.push('\n');
+                    }
                 }
-                text.push_str(line);
-                text.push('\n');
             }
         }
+        if cells.is_empty() {
+            return answers;
+        }
+        let mut text = super::super::status_cells::render(&cells);
+        text.push_str(&answers);
         text
     }
 
@@ -244,16 +205,10 @@ impl Runtime {
                 recipient, cell, ..
             } = input
             {
-                cells.entry(recipient.as_str()).or_default().push(
-                    crate::runtime::status_cells::Cell {
-                        subject: cell.subject.clone(),
-                        line: String::new(),
-                        news: cell.news,
-                        revision: cell.revision,
-                        episode: cell.episode,
-                        mid_turn: false,
-                    },
-                );
+                cells
+                    .entry(recipient.as_str())
+                    .or_default()
+                    .push(cell.clone());
             }
         }
         for (recipient, given) in cells {

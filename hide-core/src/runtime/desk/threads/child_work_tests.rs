@@ -66,14 +66,14 @@ fn a_thread_lists_its_sessions_at_work_newest_first_and_not_one_asking_only_its_
 /// the open mission is listed at once, before the thread's line records
 /// it, and goes once it ends.
 #[test]
-fn a_session_that_conducts_a_mission_is_listed_as_its_open_mission() {
+fn the_threads_own_mission_is_listed_only_while_open() {
     let root = tempfile::tempdir().unwrap();
     let mut runtime = desk(root.path(), &["b0"]);
     runtime.start_test_desk();
     let thread = runtime.test_thread();
-    runtime.desk_thread_spawned(thread, "intent-b0");
-    runtime.snapshot.navigator.agents = vec![session_row("p0", "s0", false, true)];
     runtime.snapshot.missions.items = vec![mission("m-1", "p0", true, "agent-2")];
+    runtime.snapshot.missions.items[0].conductor.thread =
+        Some(crate::model::BotThreadRef { thread, bot: None });
     runtime.refresh_desk_jobs();
     let row = thread_row(&runtime, thread);
     assert_eq!(row.child_work.missions, ["m-1"]);
@@ -115,6 +115,9 @@ fn a_thread_lists_its_asking_mission_before_its_newest() {
         asks,
         mission("m-new", "elsewhere", true, "agent-2"),
     ];
+    for view in &mut runtime.snapshot.missions.items {
+        view.conductor.thread = Some(crate::model::BotThreadRef { thread, bot: None });
+    }
     runtime.refresh_desk_jobs();
     assert_eq!(
         thread_row(&runtime, thread).child_work.missions,

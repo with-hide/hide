@@ -3144,8 +3144,12 @@ impl Runtime {
                     "component": "missions", "kind": "mission.created",
                     "mission": id, "device": device, "pane": pane,
                 }));
+                let thread = self.conductor_thread(&mission.conductor.actor);
                 self.missions.book.missions.push(mission);
                 self.save_missions();
+                if let Some(number) = thread {
+                    self.desk_record_missions(vec![(number, id.clone())]);
+                }
                 Ok((
                     json!({"mission": self.mission_view_of(&id), "settings": self.settings_view(device)}),
                     true,
@@ -4475,8 +4479,7 @@ impl Runtime {
     fn refuse_thread_session(&self, actor: &Actor) -> Result<(), String> {
         let kept = self
             .agent_row(&actor.pane_id)
-            .and_then(|row| row.bot_owner.as_ref())
-            .filter(|owner| owner.thread_answers());
+            .and_then(|row| row.bot_owner.as_ref());
         match kept {
             Some(owner) => Err(crate::coordination::refusal(
                 "mission_thread_session",

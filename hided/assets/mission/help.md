@@ -329,6 +329,10 @@ Every worker's brief, code or general, says in its first line what the node is, 
 
 - Start nothing before the operator approves the plan; then run `hide mission start`.
   Hide refuses a worker before that (`mission_not_started`).
+- A Hide Bot thread is itself the Conductor of a mission it creates.
+  Follow this same guide and the mission's settings, including its merge scope, even if a brief says otherwise.
+  Start sessions with `--parent here`.
+  Mission updates, child letters and the operator's answers arrive with the next turn.
 - Start each worker with `hide agent spawn --parent here --intent <mission-id>:<node-key> --brief-file <path> …`, a `change` node in its own worktree (`--branch` a new branch, `--path` beside the project), a `general` node in the project's checkout.
   In a plain-folder project leave out `--repo` and `--branch`: the worker starts in the folder itself, where you are.
   The brief is the worker's first prompt: Hide submits it once the agent takes input and keeps it as a delivered letter under the node's intent, so the worker starts on it without anyone typing and a wake later finds it.
@@ -478,7 +482,7 @@ A letter settles nothing: Hide reads only these commands, so a wait you told a w
 Several nodes raised by one cause (a login that expired, a CI that is down on main) are one problem: settle it once for all of them.
 Nothing reaches the operator per node.
 When a raise, or the warning that a worker stopped (below), stands unsettled while you rest (your turn ended, you ask the operator nothing and wait on no task of your own; your workers at work do not count) and 20 minutes passed since the latest of it, your arrival and your rest, the safety net stands; a delay, a node's hold, an open decision and a gate waiting on the operator hold it off, as they hold off a stall; a gate that asks while its node still owes other lines (its own, CI, a review) holds off nothing, and its question holds the mission only while the gate is all its node owes.
-The agent that started you hears first: the one that spawned you with `--parent`, a Hide Bot thread that handed the mission to you, or the agent that started you with `--beside`; Hide sends it one report letter for the episode, naming the mission, you, each held node and why, and how to wake you (`hide letter send <your id> --kind request ...`).
+The agent that started you hears first: the one that spawned you with `--parent`, or the agent that started you with `--beside`; Hide sends it one report letter for the episode, naming the mission, you, each held node and why, and how to wake you (`hide letter send <your id> --kind request ...`).
 The operator gets one card for all of them only if the net still stands 20 minutes after that letter, or at once when no agent started you, it cannot be reached, or no Conductor holds the mission (then the card leads to Resume command).
 On that card the operator hands the nodes back to you: you get one letter naming them, every raise stays, and the 20 minutes start again from that moment; or they resume or drop one node themselves, and you get a letter saying so.
 A failed CI and a review asking for changes are the working worker's to answer and never reach the operator by themselves: only once the worker stops on one (its stopped warning) or ends (a raise), counted from then.

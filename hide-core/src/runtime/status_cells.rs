@@ -473,42 +473,16 @@ impl Runtime {
         room: Option<usize>,
         mid_turn: bool,
     ) -> Vec<Cell> {
-        let mut mine: Vec<Cell> = self
+        if self.status_seen().is_none() {
+            return Vec::new();
+        }
+        let mine = self
             .status_cells(ledger)
             .into_iter()
             .filter(|addressed| addressed.recipient == recipient)
             .filter(|addressed| !mid_turn || addressed.cell.mid_turn)
-            .map(|addressed| addressed.cell)
-            .collect();
-        // Newest first: what moved last is read first.
-        mine.sort_by_key(|cell| std::cmp::Reverse(cell.revision));
-        // With no ledger read, nothing can be marked seen: nothing is given.
-        let Some(seen) = self.status_seen() else {
-            return Vec::new();
-        };
-        let seen = seen.entry(recipient.to_owned()).or_default();
-        let mut given = Vec::new();
-        // The text's own heading and each cell's marks count too.
-        let mut bytes = HEADING.len();
-        for cell in mine {
-            if seen
-                .get(&cell.subject)
-                .is_some_and(|at| *at >= cell.revision)
-            {
-                continue;
-            }
-            match room {
-                None if given.len() >= INBOX_CELLS => break,
-                None => {}
-                Some(room) => {
-                    bytes += cell.line.len() + 4 * cell.line.lines().count().max(1);
-                    if bytes > room.min(SHOWN_BYTES) {
-                        break;
-                    }
-                }
-            }
-            given.push(cell);
-        }
+            .map(|addressed| addressed.cell);
+        let given = self.unseen_cells(recipient, ledger, mine, room);
         if !given.is_empty() {
             crate::diagnostic!(json!({
                 "component": "status", "kind": "status.taken", "recipient": recipient,
@@ -519,41 +493,93 @@ impl Runtime {
         given
     }
 
-    /// The cells of `mission`'s Conductor that it has not seen, newest
-    /// first, unmarked: what a Hide Bot thread Conductor's next turn reads,
-    /// marked seen only once that turn ended done ([`Self::cells_taken`],
-    /// PRD bot-thread-conductor D-03), as a pane's prompt pull marks them at
-    /// once. With its recipient's key; none until a ledger was read.
-    pub(in crate::runtime) fn conductor_cells_unseen(
+    /// The same newest-first selection and prompt budget for a pane and a
+    /// thread. Selection never consumes input. Only the caller knows when
+    /// the recipient actually took it.
+    fn unseen_cells(
         &self,
-        mission: &crate::missions::Mission,
+        recipient: &str,
         ledger: Option<&Ledger>,
-    ) -> (String, Vec<Cell>) {
-        let recipient = conductor_recipient(mission, ledger);
+        cells: impl Iterator<Item = Cell>,
+        room: Option<usize>,
+    ) -> Vec<Cell> {
         let Some(seen) = self
             .status_cells
             .seen
             .as_ref()
             .or(ledger.map(|ledger| &ledger.status_seen))
         else {
-            return (recipient, Vec::new());
+            return Vec::new();
         };
-        let seen = seen.get(&recipient);
-        let node = format!("node:{}:", mission.id);
-        let whole = node_subject(&mission.id, "");
-        let mut cells: Vec<Cell> = self
-            .status_cells(ledger)
-            .into_iter()
-            .filter(|addressed| addressed.recipient == recipient)
-            .map(|addressed| addressed.cell)
-            .filter(|cell| cell.subject.starts_with(&node) || cell.subject == whole)
+        let seen = seen.get(recipient);
+        let mut mine: Vec<_> = cells
             .filter(|cell| {
                 seen.and_then(|seen| seen.get(&cell.subject))
                     .is_none_or(|at| *at < cell.revision)
             })
             .collect();
-        cells.sort_by_key(|cell| std::cmp::Reverse(cell.revision));
-        (recipient, cells)
+        mine.sort_by_key(|cell| std::cmp::Reverse(cell.revision));
+        if let Some(room) = room {
+            let mut bytes = HEADING.len();
+            let count = mine
+                .iter()
+                .take_while(|cell| {
+                    bytes += cell.line.len() + 4 * cell.line.lines().count().max(1);
+                    bytes <= room.min(SHOWN_BYTES)
+                })
+                .count();
+            mine.truncate(count);
+        } else {
+            mine.truncate(INBOX_CELLS);
+        }
+        mine
+    }
+
+    /// Read the mission cells once per pass, keeping the worker's cells out
+    /// of its Conductor's input even when they name the same node.
+    pub(super) fn thread_cells(
+        &self,
+        ledger: Option<&Ledger>,
+    ) -> BTreeMap<u64, Vec<(String, String, Cell)>> {
+        let mut owners = BTreeMap::new();
+        for mission in &self.missions.book.missions {
+            if mission.status != MissionStatus::Cancelled
+                && !mission.wakes.is_empty()
+                && let Some(number) = self.conductor_thread(&mission.conductor.actor)
+                && self.desk_conducts(number)
+            {
+                let recipient = conductor_recipient(mission, ledger);
+                for wake in mission.wakes.iter().filter(|wake| wake.to.is_none()) {
+                    owners.insert(
+                        (recipient.clone(), node_subject(&mission.id, &wake.node)),
+                        (number, &mission.id),
+                    );
+                }
+            }
+        }
+        if owners.is_empty() {
+            return BTreeMap::new();
+        }
+        let mut by_recipient = BTreeMap::<String, Vec<Cell>>::new();
+        for addressed in self.status_cells(ledger) {
+            if owners.contains_key(&(addressed.recipient.clone(), addressed.cell.subject.clone())) {
+                by_recipient
+                    .entry(addressed.recipient)
+                    .or_default()
+                    .push(addressed.cell);
+            }
+        }
+        let mut out = BTreeMap::<u64, Vec<_>>::new();
+        for (recipient, cells) in by_recipient {
+            for cell in self.unseen_cells(&recipient, ledger, cells.into_iter(), Some(SHOWN_BYTES))
+            {
+                let (number, mission) = owners[&(recipient.clone(), cell.subject.clone())];
+                out.entry(number)
+                    .or_default()
+                    .push((recipient.clone(), mission.clone(), cell));
+            }
+        }
+        out
     }
 
     /// A Hide Bot thread's turn that was handed `given` of `recipient`'s

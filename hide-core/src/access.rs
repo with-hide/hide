@@ -1112,6 +1112,9 @@ pub enum Need {
     Agent,
     /// A spawn under a parent: a connection is never one (B23).
     Parent,
+    /// A parentless start is available to full connections and pane
+    /// agents. A thread must delegate under its own registration.
+    Handoff,
     /// Makes a mission or changes one its caller conducts: an agent in a
     /// Hide pane, or a Hide Bot seat's thread, which conducts the missions
     /// it makes itself (PRD bot-thread-conductor D-20, B23); a connection
@@ -1154,7 +1157,7 @@ pub const SPAWN_PARENT: &str = "access_spawn_parent";
 /// judged where it is read, against a bot connection's own bot.
 pub fn admit(mode: &Mode, need: Need) -> Result<(), &'static str> {
     match (mode, need) {
-        (_, Need::Talk) | (Mode::Full, Need::Full) => Ok(()),
+        (_, Need::Talk) | (Mode::Full, Need::Full | Need::Handoff) => Ok(()),
         (Mode::Bot { .. }, _) => Err(BOT_TALK_ONLY),
         (Mode::Full, Need::Operator) => Err(OPERATOR_ONLY),
         (Mode::Full, Need::Agent | Need::Project | Need::Conduct) => Err(NEEDS_AGENT),
@@ -1174,6 +1177,7 @@ pub fn admit(mode: &Mode, need: Need) -> Result<(), &'static str> {
 pub fn admit_seat(need: Need) -> Result<(), &'static str> {
     match need {
         Need::Parent | Need::Project | Need::Conduct => Ok(()),
+        Need::Handoff => Err("mission_spawn_parent_required"),
         need => admit(&Mode::Full, need),
     }
 }
@@ -1196,10 +1200,8 @@ pub fn delivery_need(command: &crate::delivery::Command) -> Need {
             Agents::Spawn {
                 beside, plan_node, ..
             } if *beside || plan_node.is_some() => Need::Agent,
-            Agents::List { .. }
-            | Agents::Show { .. }
-            | Agents::Spawn { .. }
-            | Agents::End { .. } => Need::Full,
+            Agents::Spawn { .. } => Need::Handoff,
+            Agents::List { .. } | Agents::Show { .. } | Agents::End { .. } => Need::Full,
             Agents::RegisterSelf { .. }
             | Agents::Register { .. }
             | Agents::Adopt { .. }
@@ -1903,6 +1905,7 @@ mod tests {
         assert_eq!(admit(&Mode::Full, Need::Agent), Err(NEEDS_AGENT));
         assert_eq!(admit(&Mode::Full, Need::Project), Err(NEEDS_AGENT));
         assert_eq!(admit(&Mode::Full, Need::Parent), Err(SPAWN_PARENT));
+        assert_eq!(admit(&Mode::Full, Need::Handoff), Ok(()));
         assert_eq!(admit(&Mode::Full, Need::Conduct), Err(NEEDS_AGENT));
         assert_eq!(admit(&bot(), Need::Talk), Ok(()));
         for need in [

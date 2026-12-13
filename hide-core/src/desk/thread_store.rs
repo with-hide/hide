@@ -313,6 +313,10 @@ pub(crate) struct ThreadLine {
     /// Hide Bot's last reply, by its item id in the thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply: Option<u64>,
+    /// Last reply that can make this thread unread. Zero when all were
+    /// mission wakes. An older index has only the last reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_reply_to_read: Option<u64>,
     /// The same reply's time, when known in the persisted index.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply_at_ms: Option<u64>,
@@ -609,6 +613,7 @@ impl ThreadLine {
             answers_to_draw: Vec::new(),
             ended_missions: Vec::new(),
             last_reply: None,
+            last_reply_to_read: None,
             last_reply_at_ms: None,
             last_reply_cut: false,
             seen: 0,
@@ -880,6 +885,29 @@ impl ThreadLine {
             _ => None,
         });
         self.last_reply = last.map(|(id, _, _)| id);
+        self.last_reply_to_read = last.and_then(|(_, _, item)| {
+            matches!(
+                item,
+                DeskItem::Reply {
+                    mission_wake: true,
+                    ..
+                }
+            )
+            .then(|| {
+                items
+                    .iter()
+                    .rev()
+                    .find_map(|item| match item {
+                        DeskItem::Reply {
+                            id,
+                            mission_wake: false,
+                            ..
+                        } if !item.holds_only_its_end() => Some(*id),
+                        _ => None,
+                    })
+                    .unwrap_or(0)
+            })
+        });
         self.last_reply_at_ms = last.map(|(_, at_ms, _)| at_ms);
         self.last_reply_cut = last.is_some_and(|(_, _, item)| {
             matches!(
@@ -967,7 +995,9 @@ impl ThreadLine {
 
     /// Whether its last reply stands unread, apart from a mission's end.
     pub(crate) fn reply_unread(&self) -> bool {
-        self.last_reply.is_some_and(|reply| reply > self.seen)
+        self.last_reply_to_read
+            .or(self.last_reply)
+            .is_some_and(|reply| reply > self.seen)
     }
 
     /// Whether the operator read the reply `reply` that a question Hide AI

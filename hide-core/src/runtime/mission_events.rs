@@ -811,6 +811,13 @@ impl Runtime {
                 gone.push((mission.id.clone(), answer.text.clone(), asked));
                 continue;
             }
+            // Turning Hide Bot off is reversible. Only deletion starts
+            // the absent grace for an answer waiting on a thread.
+            if let Some(number) = self.conductor_thread(&mission.conductor.actor)
+                && self.desk_thread_not_deleted(number)
+            {
+                continue;
+            }
             if !self.conductor_present(&mission.conductor.actor) {
                 let since = self
                     .missions
@@ -823,12 +830,6 @@ impl Runtime {
                 } else {
                     absent.push((mission.id.clone(), since));
                 }
-                continue;
-            }
-            // A thread Conductor's answer is its next turn's input, never the
-            // doorbell's (PRD bot-thread-conductor D-08): it waits in the book
-            // until a turn that took it ends done.
-            if self.conductor_thread(&mission.conductor.actor).is_some() {
                 continue;
             }
             due.push(AnswerWork {
@@ -898,12 +899,13 @@ impl Runtime {
             .question
             .as_ref()
             .and_then(|question| question.node.clone());
+        // The event writer can get ahead of the mission book on a restart.
+        event.id = Some(format!("thread-answer:{key}"));
         settle_answered(mission, now);
         crate::diagnostic!(json!({
             "component": "missions", "kind": "mission.answer_taken",
             "mission": id, "key": key, "thread": thread,
         }));
-        self.save_missions();
         self.record_mission_events(id, vec![event]);
         self.announce_missions();
     }
@@ -1179,7 +1181,7 @@ pub(crate) fn merged_event(node: Node<'_>, number: u32, now: u64) -> MissionEven
 /// decision's line, cut as a conversation keeps it), as a thread's
 /// conversation keeps it (`DeskItem::MissionAnswer`); `option` is the one
 /// pressed, none for words of the operator's own.
-fn answer_to_draw(
+pub(super) fn answer_to_draw(
     mission: &str,
     question: &str,
     answer: String,

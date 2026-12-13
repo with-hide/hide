@@ -3,10 +3,9 @@
 //! The agent runs in its own mode, so what it asks reaches Hide as
 //! `session/request_permission` ([`read_request`]): the options it offers,
 //! in its own words and order, and what would run, which the card shows
-//! ([`card`]). Hide reads no command to decide what asks; the operator's
-//! choice under Desk's box does. Under 다 허용 the core answers every
-//! request with the agent's allow-once option; under 에이전트대로 each
-//! becomes a card of the agent's own options, but a line of `hide` commands
+//! ([`card`]). The core reads the same agent setting as a pane.
+//! In full access it chooses allow-once when offered. Otherwise it
+//! presents the options except for lines made up of Hide commands
 //! ([`hide_line`]), which Hide answers once itself, unless it would have
 //! Hide run a command line of the agent's ([`hide_runs`], mission-151).
 
@@ -191,7 +190,7 @@ pub fn card(action: &Action, place: &Place<'_>) -> Card {
 }
 
 /// The card for `action`, and whether Hide answers it once itself under
-/// 에이전트대로 (D-92): a line of `hide` commands only ([`hide_line`]) that
+/// the asking mode: a line of `hide` commands only ([`hide_line`]) that
 /// would have Hide run no command line of the agent's and names no plan it
 /// cannot read ([`hide_runs`], operator decisions D2 and D3, mission-151).
 /// Any other line is the agent's own card, which shows each command line it
