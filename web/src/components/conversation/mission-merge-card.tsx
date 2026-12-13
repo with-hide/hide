@@ -21,7 +21,7 @@ export function MissionMergeCard({ mission, onOpen, onPull }: {
       </Button>
       <span className="break-keep text-body font-semibold">{t("mission.pill.mergeWait")}</span>
       {remainingPulls(mission).map((pr) => {
-        const mark = <MissionPrMark number={pr.number} reference={pr.reference} state={pr.state} stale={mission.github_stale} />;
+        const mark = <MissionPrMark number={pr.number} reference={pr.reference} host={pr.host} state={pr.state} stale={mission.github_stale} />;
         return onPull ? (
           <Button key={pr.number} variant="secondary" size="sm" onClick={() => onPull(pr.number)} data-thread-mission-pull={pr.number}>{mark}</Button>
         ) : <span key={pr.number}>{mark}</span>;

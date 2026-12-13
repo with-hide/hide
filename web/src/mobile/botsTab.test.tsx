@@ -1661,21 +1661,25 @@ it.each(["thread", "opens", "bot_conductor"] as const)("opens the mission from M
   } finally { await unmount(); }
 });
 
-it("shows the thread's merge wait and its remaining pull requests, and opens the mission from the end card", async () => {
+it.each(["#", "!"])("shows the thread's remaining %s requests in host notation and opens the mission from the end card", async (prefix) => {
   const { q, serve, click, answer, store, unmount } = await connect();
   try {
+    const pr_reference = prefix === "!" ? {
+      repository: { host: "gitlab", authority: "gitlab.com", path: "acme/app" },
+      number: 42, key: "gitlab.com/acme/app#42", label: "!42", url: "https://gitlab.com/acme/app/-/merge_requests/42", checks_url: "", files_url: "",
+    } : null;
     const mission: PhoneMission = {
       ...MADE_MISSION, status: "merge_wait", landing_order: ["screen"],
       conductor: { ...MADE_MISSION.conductor, thread: { bot: "deploy", thread: 12 } },
-      nodes: [{ key: "screen", title: "Layout", kind: "change", status: "done", depends_on: [], blocked: null, delivery: "pr", base_pr: null, stage: null, worker_agent: null, agent: null, escalation: null, attention: null, pr: 42, pr_state: "mergeable", landing: { state: "left", action: "merge" }, merge: { by: "operator", state: "due", prs: [41, 42] } }],
+      nodes: [{ key: "screen", title: "Layout", kind: "change", status: "done", depends_on: [], blocked: null, delivery: "pr", base_pr: null, stage: null, worker_agent: null, agent: null, escalation: null, attention: null, pr: 42, pr_reference, pr_state: "mergeable", landing: { state: "left", action: "merge" }, merge: { by: "operator", state: "due", prs: [41, 42] } }],
     };
     await serve({ type: "missions", items: [mission], failed: false });
     await serve({ ...BOTS, rows: [row(12, { made: { missions: [mission.id] } })] } as ServerFrame);
     await click("[data-phone-bot-ask] button");
     await answer({ ok: true, value: page() });
     const end = q('[data-thread-mission-end="merge_wait"]');
-    expect(end?.textContent).toContain("#41");
-    expect(end?.textContent).toContain("#42");
+    expect(end?.textContent).toContain(`${prefix}41`);
+    expect(end?.textContent).toContain(`${prefix}42`);
     await click("[data-thread-mission-end] button");
     expect(store.usePhone.getState().missionOpen).toBe(mission.id);
   } finally { await unmount(); }

@@ -16,11 +16,13 @@ import type { Mission, MissionBrief, MissionNodeBrief, MissionNodePr, PrState } 
 const OPEN_PR: ReadonlySet<PrState> = new Set<PrState>(["pending", "mergeable", "draft", "failed"]);
 
 /** Keep the core's landing order and the remaining pulls on each step, including an explicitly empty set. */
-export function remainingPulls(mission: MissionBrief<MissionNodeBrief & { prs?: MissionNodePr[] }>): MissionNodePr[] {
+export function remainingPulls(mission: MissionBrief<MissionNodeBrief & { prs?: MissionNodePr[] }>): (MissionNodePr & { host?: string })[] {
   return landingOrder(mission).flatMap((node) => {
     const pulls = node.prs?.length || node.pr == null ? node.prs ?? [] : [{ number: node.pr, state: node.pr_state, reference: node.pr_reference, url: null }];
     if (!node.merge?.prs) return pulls.filter((pr) => pr.state !== "merged" && pr.state !== "closed");
-    return node.merge.prs.map((number) => pulls.find((pr) => pr.number === number) ?? { number, state: null, url: null });
+    // A phone node can carry only the latest reference. Its host also labels the older numbers, without inventing links.
+    const host = node.pr_reference?.repository.host;
+    return node.merge.prs.map((number) => ({ host, ...(pulls.find((pr) => pr.number === number) ?? { number, state: null, url: null }) }));
   });
 }
 
