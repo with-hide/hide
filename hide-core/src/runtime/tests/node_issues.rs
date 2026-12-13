@@ -3109,3 +3109,264 @@ fn confirmed_override_names_remote_search_and_auto_source_before_a_provider_repl
     assert_eq!(targets.len(), 1);
     assert_eq!(targets[0].repository.as_deref(), Some("example/override"));
 }
+
+#[test]
+fn a_mission_spawn_reads_only_its_unlisted_device_folder_without_a_window() {
+    use crate::runtime::missions::FolderRead;
+    let repo = repo(Some("https://github.com/acme/app.git"), "feature");
+    let shared = node_runtime(
+        &repo,
+        FakeDevice::new(),
+        Recording::of(None),
+        Default::default(),
+    );
+    let mut runtime = shared.lock().unwrap();
+    ingest_node_pull_request(&mut runtime, &repo);
+    let now = std::time::Instant::now();
+    assert!(runtime.github_background_request(Some(NODE), now).is_none());
+    let folder = "/work/unlisted";
+    let origin = || Some("https://github.com/acme/project.git".to_owned());
+    assert_eq!(
+        runtime.read_spawn_folder(NODE, folder, origin()),
+        FolderRead::Unread
+    );
+    let request = runtime
+        .github_background_request(Some(NODE), now)
+        .expect("the spawn must reach the code host with no renderer");
+    assert_eq!(request.projects.len(), 1);
+    assert_eq!(request.projects[0].root, std::path::Path::new(folder));
+    assert_eq!(
+        request.projects[0]
+            .place
+            .as_place()
+            .and_then(crate::code_host::Place::stored_name)
+            .as_deref(),
+        Some("acme/project")
+    );
+    runtime.ingest_device_github(
+        NODE,
+        &request,
+        super::missions::repository_read(folder, Some("R_3")),
+    );
+    assert_eq!(
+        runtime.read_spawn_folder(NODE, folder, origin()),
+        FolderRead::Id("R_3".into())
+    );
+    // An unrelated listed project's last answer survives the partial read.
+    assert!(runtime.github_project_on(NODE, &repo.root).is_some());
+    assert!(runtime.github_background_request(Some(NODE), now).is_none());
+}
+
+#[test]
+fn a_windowless_device_spawn_retries_a_failed_read_at_the_host_clock() {
+    use crate::runtime::missions::FolderRead;
+    let repo = repo(None, "feature");
+    let shared = node_runtime(
+        &repo,
+        FakeDevice::new(),
+        Recording::of(None),
+        Default::default(),
+    );
+    let mut runtime = shared.lock().unwrap();
+    let root = "/work/unlisted";
+    let spawn = |runtime: &mut Runtime| {
+        runtime.read_spawn_folder(
+            NODE,
+            root,
+            Some("https://github.com/acme/project.git".into()),
+        )
+    };
+    assert_eq!(spawn(&mut runtime), FolderRead::Unread);
+    let now = std::time::Instant::now();
+    let first = runtime.github_background_request(Some(NODE), now).unwrap();
+    let mut failed = super::missions::repository_read(root, None);
+    failed.projects[0].pull_requests_read = false;
+    failed.projects[0].status.failure_category =
+        Some(hide_node_link::gh::GithubFailureCategory::NetworkOrRateLimit);
+    runtime.ingest_device_github(NODE, &first, failed);
+    assert!(matches!(spawn(&mut runtime), FolderRead::Failed(_)));
+    let after = |seconds| now + Duration::from_secs(seconds);
+    assert_eq!(
+        runtime
+            .github_background_request(Some(NODE), after(29))
+            .unwrap(),
+        first
+    );
+    let retry = runtime
+        .github_background_request(Some(NODE), after(30))
+        .unwrap();
+    assert_ne!(retry.projects[0].generation, first.projects[0].generation);
+    runtime.ingest_device_github(
+        NODE,
+        &retry,
+        super::missions::repository_read(root, Some("R_3")),
+    );
+    assert_eq!(spawn(&mut runtime), FolderRead::Id("R_3".into()));
+    assert!(
+        runtime
+            .github_background_request(Some(NODE), after(600))
+            .is_none()
+    );
+}
+
+/// Enough unrelated listed projects to fill the host's entire read before
+/// the requested clone in path order.
+pub(super) fn fill_device_project_limit(runtime: &mut Runtime, device: &str) {
+    for i in 0..64 {
+        let path = format!("/0{i:02}");
+        runtime
+            .device_worktrees
+            .get_mut(device)
+            .unwrap()
+            .projects
+            .insert(
+                path.clone(),
+                crate::model::ProjectWorktreesSnapshot {
+                    root_path: path,
+                    repository: Some(format!("acme/app{i}")),
+                    ..Default::default()
+                },
+            );
+    }
+}
+
+#[test]
+fn a_windowless_device_spawn_gets_a_slot_before_unrelated_projects_at_the_limit() {
+    use crate::runtime::missions::FolderRead;
+    let repo = repo(None, "feature");
+    let shared = node_runtime(
+        &repo,
+        FakeDevice::new(),
+        Recording::of(None),
+        Default::default(),
+    );
+    let mut runtime = shared.lock().unwrap();
+    fill_device_project_limit(&mut runtime, NODE);
+    let now = std::time::Instant::now();
+    let root = "/z";
+    runtime.read_spawn_folder(
+        NODE,
+        root,
+        Some("https://github.com/acme/project.git".into()),
+    );
+    let request = runtime
+        .github_background_request(Some(NODE), now)
+        .expect("the named clone gets a slot");
+    assert_eq!(request.projects.len(), 1);
+    assert_eq!(request.projects[0].root, Path::new(root));
+    assert_eq!(runtime.device_github_request(NODE, now).projects.len(), 64);
+    runtime.ingest_device_github(
+        NODE,
+        &request,
+        super::missions::repository_read(root, Some("R_3")),
+    );
+    assert_eq!(
+        runtime.mission_folder_read(NODE, root),
+        FolderRead::Id("R_3".into())
+    );
+
+    // A different partial answer lands before the caller can retry. The
+    // poll no longer needs /z, but the spawn and bind still need its id.
+    runtime.read_spawn_folder(NODE, "/y", Some("https://github.com/acme/other.git".into()));
+    let other = runtime.github_background_request(Some(NODE), now).unwrap();
+    assert_eq!(other.projects.len(), 1);
+    assert_eq!(other.projects[0].root, Path::new("/y"));
+    runtime.ingest_device_github(
+        NODE,
+        &other,
+        super::missions::repository_read("/y", Some("R_4")),
+    );
+    assert!(runtime.github_project_on(NODE, root).is_none());
+    assert_eq!(
+        runtime.read_spawn_folder(
+            NODE,
+            root,
+            Some("https://github.com/acme/project.git".into()),
+        ),
+        FolderRead::Id("R_3".into())
+    );
+    assert_eq!(runtime.device_root_of(NODE, root), Some(root));
+    assert!(runtime.github_background_request(Some(NODE), now).is_none());
+    assert_eq!(
+        runtime.read_spawn_folder(NODE, root, Some("https://github.com/acme/fork.git".into())),
+        FolderRead::Unread
+    );
+    assert_eq!(runtime.mission_folder_read(NODE, root), FolderRead::Unread);
+}
+
+#[test]
+fn a_windowless_device_spawn_is_answered_by_the_remote_coordinator() {
+    use crate::runtime::missions::FolderRead;
+    let repo = repo(None, "feature");
+    let login = Recording::of(None);
+    *login.gh_stdout.lock().unwrap() = Some("[]".into());
+    *login.gh_answers.lock().unwrap() = vec![
+        ("--version", "gh version 2.82.0 (2026-02-02)".into()),
+        ("auth status", "github.com\n  ✓ Logged in to github.com account example-user".into()),
+        ("api user", "example-user".into()),
+        ("repo view", r#"{"nameWithOwner":"acme/project","id":"R_3","visibility":"PRIVATE","defaultBranchRef":{"name":"main"}}"#.into()),
+    ];
+    let engine = FakeEngine::start(|method, _| match method {
+        "session" => reply(fake::session(serde_json::json!({}))),
+        _ => unanswered("no other session work"),
+    });
+    let shared = node_runtime_with(
+        &repo,
+        FakeDevice::new(),
+        login.clone(),
+        Default::default(),
+        engine.engine(),
+        vec![
+            engine_workspace(NODE, "w1", &repo.root, &[("t1", &repo.root)]),
+            engine_workspace(NODE, "w2", &repo.linked, &[("t2", &repo.linked)]),
+        ],
+    );
+    let root = "/work/unlisted";
+    let spawn = |runtime: &mut Runtime| {
+        runtime.read_spawn_folder(
+            NODE,
+            root,
+            Some("https://github.com/acme/project.git".into()),
+        )
+    };
+    {
+        let mut runtime = shared.lock().unwrap();
+        assert!(runtime.remote_coordinator_is_current(NODE, &engine.engine()));
+        runtime.ui_attached = false;
+        assert_eq!(spawn(&mut runtime), FolderRead::Unread);
+    }
+    let context = crate::session_sync::SessionSyncContext::remote(
+        NODE,
+        "device",
+        engine.engine(),
+        shared.weak(),
+        ChangeNotifier::noop(),
+        login.clone(),
+    );
+    let _coordinator = crate::session_sync::spawn(context, None).unwrap();
+    wait_for("a remote session read", || {
+        engine.methods().contains(&"session")
+    });
+    wait_for(
+        "the windowless remote coordinator to ask for the repository",
+        || !login.gh_calls().is_empty(),
+    );
+    wait(
+        &shared,
+        "the remote coordinator to publish the clone identity without a window",
+        |runtime| runtime.mission_folder_read(NODE, root) != FolderRead::Unread,
+    );
+    assert!(
+        login
+            .gh_calls()
+            .iter()
+            .any(|(_, name, args)| name.as_deref() == Some("acme/project")
+                && args.starts_with(&["repo".into(), "view".into()])),
+        "{:?}",
+        login.gh_calls()
+    );
+    assert_eq!(
+        spawn(&mut shared.lock().unwrap()),
+        FolderRead::Id("R_3".into())
+    );
+}

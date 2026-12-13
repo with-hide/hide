@@ -359,25 +359,27 @@ impl Runtime {
         mission: &Mission,
         node: Node<'_>,
     ) -> Vec<crate::mission_criteria::Criterion> {
-        let pulls = self.mission_pulls(mission).of(node);
-        let head = self.node_head(mission, &node, pulls);
-        let heads = crate::mission_criteria::Heads {
-            work: head.as_deref(),
-            pull: pull_head(node, pulls),
-            landed: landed(node, pulls),
-        };
-        node.criteria
-            .iter()
-            .map(|line| {
-                let mut line = line.clone();
+        // A completed mission no longer reads its worktrees or repositories.
+        // Show the lines its close accepted. Merge wait still judges live heads.
+        let mut lines = node.criteria.clone();
+        if !node.finished_in(mission.status) {
+            let pulls = self.mission_pulls(mission).of(node);
+            let head = self.node_head(mission, &node, pulls);
+            let heads = crate::mission_criteria::Heads {
+                work: head.as_deref(),
+                pull: pull_head(node, pulls),
+                landed: landed(node, pulls),
+            };
+            for line in &mut lines {
                 line.state = line.shown(heads);
-                // The Views shown for a gate reach the screen through its
-                // question (`Question::views`); the map and `hide mission
-                // show` carry no checkout path of them.
-                line.shown.clear();
-                line
-            })
-            .collect()
+            }
+        }
+        // Gate Views reach the screen through Question::views. Neither
+        // the map nor `hide mission show` carries their checkout paths.
+        for line in &mut lines {
+            line.shown.clear();
+        }
+        lines
     }
 
     /// Whether the gate holds `node` (D-12): a mission made before criteria
@@ -1196,6 +1198,15 @@ pub(super) fn read_mission_ci(
         let Some(project) = plans.get(at).and_then(|plan| reads.of_plan(plan)) else {
             continue;
         };
+        // Both a merge and a close end the merge wait. Later lists can
+        // omit the pull or its checks. A reopened pull still brings news.
+        if node.finished_in(mission.status)
+            && let Some(pr) = node.current_pr()
+            && node.seen(pr).is_some_and(|seen| seen.merged || seen.closed)
+            && pull_in(Some(project), pr).is_none_or(|pull| pull.badge.is_settled())
+        {
+            continue;
+        }
         let effect = read_node_ci(node, project, now);
         changed |= effect.changed;
         if effect.spent {

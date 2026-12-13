@@ -1506,13 +1506,9 @@ pub struct Runtime {
     /// How many of each device's projects the pull-request read left out at
     /// its cap, last logged.
     device_github_over_limit: HashMap<String, usize>,
-    /// The repositories of folders a mission's spawn named on a device that
-    /// it lists no project of, by (device, main worktree), each with the
-    /// stored name its `origin` gives: read there by that name as the
-    /// device's projects are, so a node's worker's folder is judged by the id
-    /// its host gives the repository (PRD mission-multi-repo D-13, review
-    /// S5). Oldest first, at most `MISSION_FOLDER_READ_LIMIT`.
-    mission_folder_reads: Vec<(String, String, String)>,
+    /// Clone identities requested by spawns, oldest first, at most
+    /// `MISSION_FOLDER_READ_LIMIT`. Unlisted folders supply their own origin.
+    mission_folder_reads: Vec<missions::SpawnFolder>,
     /// This machine's file host: the helper's dispatch, run in place.
     own_node: Arc<dyn crate::node_access::NodeLink>,
     /// Opens the transport to each registered device; the node that holds

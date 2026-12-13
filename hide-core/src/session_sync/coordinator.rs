@@ -346,14 +346,12 @@ fn run_coordinator(
             }
         }
 
-        // With no window attached only label work runs; these readers feed
-        // nothing else (PRD labels-in-hided B29). The usage reader also runs
-        // while background Memory analysis needs the weekly figure (PRD
-        // project-memory-v2 D-10 b).
+        // Only readers with a consumer in the daemon keep running without
+        // a window, including code-host reads for missions and open waits.
         let window_attached = window_reads(&context, worktree_reader.as_mut());
         let connected = pulled.is_some();
         let run_background_reads = connected && !defer_background_reads && window_attached;
-        // The worktree catalog is the one reader below that runs with no
+        // The worktree catalog also runs with no
         // window: a mission is made in a checkout the catalog lists, on a
         // machine nobody has a window open on too (PRD device-connect-iroh
         // D-72). Its Git watch still rests then (`window_reads`).
@@ -448,17 +446,6 @@ fn run_coordinator(
                 }
             }
 
-            if let Some(reader) = github_reader.as_mut() {
-                let Some(request) = read_github_request(&context) else {
-                    return;
-                };
-                if let Some(github) = reader.read_if_due(request)
-                    && !publish_github(&context, github)
-                {
-                    return;
-                }
-            }
-
             for (host, reader) in &mut watch_readers {
                 let Some(request) = read_github_poll_request(&context, *host) else {
                     return;
@@ -493,19 +480,13 @@ fn run_coordinator(
             }
         }
 
-        // With no window, the projects an open wait reads are read on their
-        // host's read clock, and only they (PRD core-wait D-12).
-        if read_worktrees
-            && !window_attached
-            && matches!(context.target, SessionSyncTarget::Local { .. })
-            && let Some(reader) = github_reader.as_mut()
-        {
-            let Some(request) = read_github_wait_request(&context) else {
+        if read_worktrees && let Some(reader) = github_reader.as_mut() {
+            let Some(request) = read_github_request(&context, window_attached) else {
                 return;
             };
             if let Some(request) = request
                 && let Some(github) = reader.read_if_due(request)
-                && !publish_github_part(&context, github)
+                && !publish_github(&context, github, window_attached)
             {
                 return;
             }
@@ -1425,59 +1406,28 @@ fn read_worktrees_request(
     Some(request)
 }
 
-/// The GitHub read due now.
+/// The code-host read due now. Without a window there may be no work
+/// for this machine. The outer none is a core that is gone.
 fn read_github_request(
     context: &SessionSyncContext,
-) -> Option<crate::code_host::read::GithubRequest> {
-    let runtime = context.runtime.upgrade()?;
-    let request = {
-        let mut guard = runtime.lock().ok()?;
-        let now = Instant::now();
-        match &context.target {
-            SessionSyncTarget::Local { .. } => {
-                guard.reread_pending_checks(now);
-                guard.reread_stale_github(now);
-                guard.ask_polled_changes(now);
-                guard.github_request()
-            }
-            SessionSyncTarget::Remote { target_id, .. } => {
-                guard.device_github_request(target_id, now)
-            }
-        }
-    };
-    drop(runtime);
-    Some(request)
-}
-
-/// The GitHub read due now with no window attached: the projects an open
-/// wait reads, or none. The outer none is a core that is gone.
-fn read_github_wait_request(
-    context: &SessionSyncContext,
+    window_attached: bool,
 ) -> Option<Option<crate::code_host::read::GithubRequest>> {
     let runtime = context.runtime.upgrade()?;
-    let request = runtime.lock().ok()?.github_wait_request(Instant::now());
-    drop(runtime);
-    Some(request)
-}
-
-/// Takes the answer to a read of some projects (`read_github_wait_request`).
-/// False when the core is gone.
-fn publish_github_part(
-    context: &SessionSyncContext,
-    answer: crate::code_host::read::GithubAnswer,
-) -> bool {
-    let Some(runtime) = context.runtime.upgrade() else {
-        return false;
-    };
-    let changed = match runtime.lock() {
-        Ok(mut guard) => guard.ingest_github_part(answer.snapshot, &answer.request),
-        Err(_) => return false,
-    };
-    drop(runtime);
-    if changed {
-        context.notifier.notify();
+    let mut guard = runtime.lock().ok()?;
+    let now = Instant::now();
+    let target = context.read_target();
+    if !window_attached {
+        return Some(guard.github_background_request(target, now));
     }
-    true
+    Some(Some(match target {
+        None => {
+            guard.reread_pending_checks(now);
+            guard.reread_stale_github(now);
+            guard.ask_polled_changes(now);
+            guard.github_request()
+        }
+        Some(device) => guard.device_github_request(device, now),
+    }))
 }
 
 /// What `host`'s watch reads now: this machine's projects on it with open
@@ -1697,12 +1647,16 @@ fn publish_worktrees(
 fn publish_github(
     context: &SessionSyncContext,
     answer: crate::code_host::read::GithubAnswer,
+    window_attached: bool,
 ) -> bool {
     let Some(runtime) = context.runtime.upgrade() else {
         return false;
     };
     let changed = match runtime.lock() {
         Ok(mut guard) => match &context.target {
+            SessionSyncTarget::Local { .. } if !window_attached => {
+                guard.ingest_github_part(answer.snapshot, &answer.request)
+            }
             SessionSyncTarget::Local { .. } => {
                 let current = guard.github_request() == answer.request;
                 guard.ingest_github_answer(answer.snapshot, current)

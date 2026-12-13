@@ -76,7 +76,6 @@ import {
   AGENTS, AGENTS_PREPARING, AGENTS_PROFILED, AGENTS_LONG_MODEL, cardSceneItems, LONG_CARD, PLAN_EXIT_OPTIONS, WAITING_CARD, CHIP_PROJECT, CHIP_SESSION, CHIP_TEXT, chipItems, chipsScene, endedScene, conductorThread, deskJob, enteredSessions, everyStateJobs, GALLERY_DONE_THREAD, galleryThread, handoffItems, turnLineItems, turnLineLive, MENU_PROJECTS, menuSessions,
   mentionItems, missionItems, missionLayoutScene, OUTPUTS, PICTURES, RECORD_THREAD, SESSION_VIEWS, SESSIONS, stateItems, statusItems, storyJobs, switchedItems, WORKER_THREAD,
 } from "./deskSceneData";
-import { missionScreenMissions } from "./missionScreenSceneData";
 
 /** Each scene, with the proposal-v2 scene it pairs with or the PRD behaviors it adds. */
 export const DESK_SCENES = [
@@ -944,7 +943,7 @@ const LIST_ACTIONS: ThreadListActions = { onView: noop, onViewClose: noop, onVie
  * all as picture cards.
  */
 function ThreadLeftStates() {
-  const conducted = missionScreenMissions("w1", "/repo", "w2", "/other", Date.now())[0]!;
+  const conducted = missionFixture("repos", Date.now()).mission;
   const mission = { ...conducted, conductor: { ...conducted.conductor, pane_id: "w1:cond" } };
   const sessions: ListSession[] = [
     { pane: "w1:cond", name: "hide 공개 이슈 6건 정리", mark: "asleep", read: false, words: "잠듦", ended: false, agent: "claude", rank: 3 },
@@ -954,7 +953,10 @@ function ThreadLeftStates() {
     { pane: "w1:d", name: "입력창 화살표", mark: null, read: false, words: "끝남", ended: true, agent: "codex", rank: null },
   ];
   const outputs = [OUTPUTS.compareLight, OUTPUTS.compareDark, OUTPUTS.notes, OUTPUTS.light1, OUTPUTS.light2, OUTPUTS.galleryPage];
-  const pulls: SessionPull[] = [1, 2, 3, 4].map((number) => ({ url: `https://github.com/o/r/pull/${3780 + number}`, number: 3780 + number, title: `PR ${number}`, state: number === 1 ? "pending" : "merged", own: true, holders: [], stale: false, last_read_at_unix_ms: null }));
+  const pulls: SessionPull[] = mission.nodes.flatMap((node) => node.prs.map((pr) => ({
+    url: pr.url!, number: pr.number, title: pr.number === 12 ? "로그인" : node.title, state: pr.state!, own: true, holders: [], stale: false, last_read_at_unix_ms: null,
+  })));
+  pulls.push({ ...pulls[0]!, url: "https://github.com/o/r/pull/1", number: 1, title: "PR 1" });
   // The desk's tabs: two pages, and two files the operator opened, one of them in two areas.
   const tabs = [
     display("page-1", { kind: "browser", label: "localhost:5173", url: "http://localhost:5173/gallery", title: "Hide gallery" }),

@@ -647,12 +647,21 @@ impl Runtime {
     /// The projects of `device` with a waiting node or agent wait on a pull
     /// request, its CI or a branch, or a branch a waiting mission waits on.
     pub(super) fn outside_projects(&self, device: &str) -> BTreeSet<String> {
+        self.code_host_projects(device, followed)
+    }
+
+    /// The repositories the selected missions and open code-host waits need.
+    pub(super) fn code_host_projects(
+        &self,
+        device: &str,
+        include: fn(&Mission) -> bool,
+    ) -> BTreeSet<String> {
         let mut projects: BTreeSet<String> = self
             .missions
             .book
             .missions
             .iter()
-            .filter(|mission| mission.device_id == device && followed(mission))
+            .filter(|mission| mission.device_id == device && include(mission))
             .flat_map(Mission::worked_roots)
             .collect();
         projects.extend(

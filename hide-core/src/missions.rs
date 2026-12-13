@@ -1710,6 +1710,12 @@ impl NodeState {
         }
     }
 
+    /// This node's evidence is settled history. A done node still in
+    /// merge wait can have its checks reopened by a new head.
+    pub(crate) fn finished_in(&self, mission: MissionStatus) -> bool {
+        mission == MissionStatus::Done && self.status == NodeStatus::Done
+    }
+
     /// The node's current pull request: the last one it holds.
     pub fn current_pr(&self) -> Option<u32> {
         self.prs.last().copied()

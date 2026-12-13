@@ -374,7 +374,7 @@ impl Runtime {
             .retain(|(device, _), _| device != device_id);
         self.device_github_over_limit.remove(device_id);
         self.mission_folder_reads
-            .retain(|(device, ..)| device != device_id);
+            .retain(|folder| folder.device != device_id);
         self.forget_device_host(device_id, why);
         if let Some(connection) = self.remote_connections.remove(device_id)
             && let Some(sync) = connection.sync

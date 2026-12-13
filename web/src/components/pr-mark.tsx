@@ -27,7 +27,7 @@ export function PrMark({
   compact = false,
   className,
   ...rest
-}: { state: PrState; label?: string; stale?: boolean; compact?: boolean } & HTMLAttributes<HTMLSpanElement>) {
+}: { state: PrState; label?: ReactNode; stale?: boolean; compact?: boolean } & HTMLAttributes<HTMLSpanElement>) {
   const { icon: Icon, tone } = PR_LOOK[state];
   return (
     <span
@@ -37,7 +37,7 @@ export function PrMark({
       {...rest}
     >
       <Icon aria-hidden="true" className={cn("size-(--size-pr-icon) shrink-0", tone)} />
-      {compact || label === undefined ? null : <span className="text-subtle-foreground">{label}</span>}
+      {compact || label === undefined ? null : <span className="min-w-0 text-subtle-foreground">{label}</span>}
     </span>
   );
 }
