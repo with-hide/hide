@@ -2394,13 +2394,18 @@ impl Runtime {
     /// carry the mission's nodes, not what the Conductor owes on a raise. A
     /// sleeping Conductor rests. False while its device does not answer; the
     /// row read is its pane's, which `conductor_present` holds to its
-    /// session.
+    /// session. A Hide Bot thread Conductor rests while no turn of its runs
+    /// (PRD bot-thread-conductor D-13): it has no row, and waiting for a
+    /// seat, a sign-in or the operator's stop is no turn.
     pub(super) fn conductor_rests(&self, mission: &Mission) -> bool {
         let actor = &mission.conductor.actor;
-        if !mission.status.open()
-            || !self.conductor_present(actor)
-            || !self.device_answers(&actor.device_id)
-        {
+        if !mission.status.open() || !self.conductor_present(actor) {
+            return false;
+        }
+        if let Some(thread) = self.conductor_thread(actor) {
+            return self.desk_conductor_rests(thread);
+        }
+        if !self.device_answers(&actor.device_id) {
             return false;
         }
         self.agent_row(&actor.pane_id).is_some_and(|row| {

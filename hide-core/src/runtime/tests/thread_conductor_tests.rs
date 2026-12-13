@@ -122,7 +122,8 @@ fn a_thread_makes_its_mission_in_its_project_and_conducts_it_as_itself() {
             .mission_view_of("mission-1")
             .unwrap()
             .conductor
-            .thread,
+            .thread
+            .map(|opens| opens.thread),
         Some(thread)
     );
     by_thread(&mut runtime, criteria_plan()).unwrap();
@@ -693,7 +694,14 @@ fn a_thread_conductors_view_names_its_thread_and_its_answer_has_no_delivery_stat
         json!({"op": "decide", "line": "Which base?", "options": ["main", "next"]}),
     )
     .unwrap();
-    assert!(runtime.mission_answer_event("mission-1", 1, Some(1), None, false));
+    assert_eq!(
+        runtime.answer_mission("mission-1", 1, Some(1), None, false),
+        Ok(true)
+    );
+    assert!(
+        runtime.mission_answers_due().is_empty(),
+        "a thread's answer never goes to the doorbell"
+    );
     let view = serde_json::to_value(runtime.mission_view_of("mission-1").unwrap()).unwrap();
     assert_eq!(view["conductor"]["thread"], json!({"thread": thread}));
     assert_eq!(view["conductor"]["takes_answers"], true);
@@ -703,8 +711,10 @@ fn a_thread_conductors_view_names_its_thread_and_its_answer_has_no_delivery_stat
         "no delivery state, nothing to send again"
     );
 
-    let mut row = runtime.snapshot.navigator.agents[0].clone();
-    row.bot_owner = Some(crate::model::BotOwner::kept(thread));
-    let row = serde_json::to_value(&row).unwrap();
+    rows_owned(
+        &mut runtime,
+        &[("w1:p9", Some(crate::model::BotOwner::kept(thread)))],
+    );
+    let row = serde_json::to_value(&runtime.snapshot.navigator.agents[0]).unwrap();
     assert!(row.get("bot_owner").is_some() && row.get("opens").is_none());
 }

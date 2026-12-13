@@ -560,9 +560,10 @@ impl Runtime {
         if answered.is_some() && !resend {
             return Ok(false);
         }
-        // The doorbell types only into an agent it rings; nothing would ever
-        // take this answer, and the banner offers none for it.
-        if !crate::delivery::doorbell::bell_target(&mission.conductor.actor.kind) {
+        // A pane's answer is typed by the doorbell, only into an agent it
+        // rings; nothing would ever take this one, and the banner offers
+        // none for it. A thread's is its next turn's input.
+        if !self.conductor_takes_answers(&mission.conductor.actor) {
             return Err("mission_answer_unsupported".into());
         }
         if !self.conductor_present(&mission.conductor.actor) {
@@ -809,6 +810,12 @@ impl Runtime {
                 } else {
                     absent.push((mission.id.clone(), since));
                 }
+                continue;
+            }
+            // A thread Conductor's answer is its next turn's input, never the
+            // doorbell's (PRD bot-thread-conductor D-08): it waits in the book
+            // until a turn that took it ends done.
+            if self.conductor_thread(&mission.conductor.actor).is_some() {
                 continue;
             }
             due.push(AnswerWork {
