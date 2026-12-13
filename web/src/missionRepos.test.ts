@@ -4,7 +4,8 @@
 import { expect, it } from "vitest";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { branchLine, branchLineWords, type LineNode } from "./missionLine";
-import { headDestinations, namesRepositories, nodeRepoName, repoDestination, repoName, sameRepoNodes } from "./missionRepos";
+import { namesRepositories } from "./missions";
+import { headDestinations, nodeRepoName, repoDestination, repoName, sameRepoNodes } from "./missionRepos";
 
 const repos = [
   { key: "shop", label: "shop", worked: false },

@@ -75,7 +75,7 @@ export function phoneLineNode(node: PhoneMissionNode, nodes: readonly Pick<Phone
  * A step's line as its card and its list row read it: the step put in the desktop node's shape (`phoneLineNode`), the pull
  * request it is stacked on found among the steps of its own repository, and its branch line to its repository's destination,
  * led by the repository's name once the mission works in several (PRD mission-multi-repo D-18). A Mac that sends no
- * repository's destination but its home's names none for another repository, so that line stops before `→` (B60).
+ * other repository's destination names none for it, so that line stops before `→` (B60).
  */
 export function usePhoneBranchLine(mission: PhoneMission, node: PhoneMissionNode): { line: LineNode; branch: BranchLine | null } {
   return useMemo(() => {

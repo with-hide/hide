@@ -3,25 +3,18 @@
 // and the phone read. A mission whose nodes work in two or more repositories
 // names each node's repository beside its branch line and its pull requests
 // (`be-a #12`); one whose nodes all work in one names none, so its screens are
-// the ones a mission before repositories drew. The core's texts follow the
-// same rule (`Mission::names_repositories`, and `hide mission show`'s
-// `names_repos`).
+// the ones a mission before repositories drew. The rule is
+// `namesRepositories` (`web/src/missions.ts`), which the mission texts, the
+// core's texts (`Mission::names_repositories`) and `hide mission show`
+// (`names_repos`) follow too.
 
-import { nodeRepo } from "./missions";
+import { namesRepositories, nodeRepo } from "./missions";
 
 /** A node as the rule reads it: the desktop's (`NodeView.repos`) or the phone's (`PhoneNode.repos`), its first repository first. */
 type RepoNode = Parameters<typeof nodeRepo>[0];
 
 /** A mission's repositories, its home first (`MissionView.repos`, `PhoneMission.repos`); absent from a core before them. */
 type RepoTable = readonly { key: string; label: string; destination?: string }[] | undefined;
-
-/**
- * Whether the mission's screens name repositories: its nodes work in more than one. A node names the repository it works in
- * by key; one from a core before repositories names none, which counts as the one repository it had.
- */
-export function namesRepositories(nodes: readonly RepoNode[]): boolean {
-  return new Set(nodes.map(nodeRepo)).size > 1;
-}
 
 /** The name a screen gives repository `key`: its folder's name as the mission's table writes it, else its key. */
 export function repoLabel(repos: RepoTable, key: string): string {
@@ -41,7 +34,8 @@ export function nodeRepoName(mission: { nodes: readonly RepoNode[]; repos?: Repo
 /**
  * The branch repository `key`'s results go to: the mission's destination for its home (the first of its table, or the one
  * repository of a mission from a core before repositories), else that repository's own as its table carries it; null while
- * it is not known, so a line names none (PRD mission-destination B60).
+ * it is not known, so a line names none (PRD mission-destination B60), as from a Mac whose phone frame names no
+ * repository's destination.
  */
 export function repoDestination(mission: { destination?: string | null; repos?: RepoTable }, key: string): string | null {
   const repos = mission.repos;
