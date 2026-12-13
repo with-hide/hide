@@ -50,7 +50,7 @@ export function ConductorRow({ mission, actions }: { mission: Mission; actions: 
         <RowButton className="gap-sm px-none" onClick={link.open}>
           <BotFace bot={bot} size="mark" />
           <span className="min-w-0 truncate font-semibold" title={bot.name}>{bot.name}</span>
-          <span className="shrink-0 text-caption text-muted-foreground">#{thread.thread}</span>
+          <span className="shrink-0 text-caption text-muted-foreground">{t("mission.threadNumber", { thread: thread.thread })}</span>
           <span className="ml-auto shrink-0 text-caption">{link.label} →</span>
         </RowButton>
       </div>

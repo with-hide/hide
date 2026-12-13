@@ -81,8 +81,7 @@ async function mount(one: Mission | Mission[], lists: { asking?: string[]; made?
 it("asks the mission's question over the box, and a pressed choice is the operator's answer to the mission", async () => {
   const { sent, host } = await mount(asking);
   const card = host.querySelector("[data-thread-mission-ask='mission-140']")!;
-  expect(card.textContent).toContain("미션이 묻는 것");
-  expect(card.textContent).toContain("M140");
+  expect(card.querySelector("[data-thread-mission-open]")?.textContent).toBe("M140 · 바깥 파일을 어디까지 보여 줄까요?");
   expect(card.querySelector("[data-thread-mission-recommended]")?.textContent).toContain("추천");
   expect(card.querySelector("[data-thread-mission-option='1']")?.textContent).toContain(LONG);
 

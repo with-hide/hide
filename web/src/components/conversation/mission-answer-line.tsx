@@ -44,7 +44,7 @@ export function MissionAnswerLine({ answer, look, size = "compact" }: { answer: 
   const text = size === "phone" ? "text-body" : "text-caption";
   return (
     <div
-      className={cn("relative flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs rounded-xs px-xs py-xxs", text, size === "phone" ? "min-h-(--size-touch-target)" : null)}
+      className={cn("relative flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs rounded-xs px-xs py-xxs", !sent?.line && "border-l-2 border-border bg-muted/30 px-sm py-xs", text, size === "phone" ? "min-h-(--size-touch-target)" : null)}
       title={whole}
       data-desk-item="mission_answer"
       data-mission-answer={answer.mission}

@@ -137,16 +137,22 @@ export function ThreadMissionAsk({ mission, thread, decision, others, device, ac
   onOpen: () => void;
 }) {
   const { t } = useInterfaceTranslation();
-  const since = decision ? (mission.question?.asked_at_unix_ms ?? null) : (mission.asks?.[0]?.since_unix_ms ?? null);
+  const since = mission.asks?.[0]?.since_unix_ms ?? null;
   return (
     <div role="group" aria-label={mission.decision ?? t("desk.thread.mission.asks")} className="tone-hold mb-xs flex min-w-0 flex-col gap-sm rounded-lg border border-mission-hold/30 bg-mission-hold/8 px-md py-sm" data-thread-mission-ask={mission.id}>
-      <div className="flex min-w-0 items-center gap-xs text-caption">
-        <StatusMark mark="turn" />
-        <span className="shrink-0 font-semibold text-mission-hold">{t("desk.thread.mission.asks")}</span>
-        <Button variant="text" size="inline" className="min-w-0 truncate text-muted-foreground" title={mission.title} onClick={onOpen} data-thread-mission-open="true">{missionName(mission)}</Button>
-        {/* While the mission's device does not answer, the wait is not counted on (B35). */}
-        {since !== null && !mission.stale ? <><span aria-hidden="true" className="text-muted-foreground">·</span><Elapsed since={since} className="shrink-0 text-muted-foreground tabular-nums" /></> : null}
-      </div>
+      {decision ? (
+        <Button variant="text-link" size="inline" className="max-w-full self-start whitespace-normal text-left text-body font-semibold text-foreground" title={mission.title} onClick={onOpen} data-thread-mission-open="true">
+          <span className="min-w-0 break-keep">{missionName(mission)} · <span data-thread-mission-question="true">{mission.decision}</span></span>
+        </Button>
+      ) : (
+        <div className="flex min-w-0 items-center gap-xs text-caption">
+          <StatusMark mark="turn" />
+          <span className="shrink-0 font-semibold text-mission-hold">{t("desk.thread.mission.asks")}</span>
+          <Button variant="text" size="inline" className="min-w-0 truncate text-muted-foreground" title={mission.title} onClick={onOpen} data-thread-mission-open="true">{missionName(mission)}</Button>
+          {/* While the mission's device does not answer, the wait is not counted on (B35). */}
+          {since !== null && !mission.stale ? <><span aria-hidden="true" className="text-muted-foreground">·</span><Elapsed since={since} className="shrink-0 text-muted-foreground tabular-nums" /></> : null}
+        </div>
+      )}
       {decision ? <DecisionPart mission={mission} view={decision} device={device} onSend={onSend} onView={(linked) => actions.openLinkedView(mission.id, { key: decision.key }, linked, thread)} /> : null}
       {others.length > 0 ? (
         <div className="flex min-w-0 flex-col gap-xs" data-thread-mission-others={others.map((item) => item.kind).join(" ")}>
@@ -170,7 +176,6 @@ function DecisionPart({ mission, view, device, onSend, onView }: { mission: Miss
   const reason = view.reason ? t(reasonKey(view.reason), { device }) : null;
   return (
     <>
-      <p className="min-w-0 break-keep text-body font-semibold text-foreground" data-thread-mission-question="true">{mission.decision}</p>
       {mission.question?.why ? <p className="min-w-0 break-keep text-caption text-muted-foreground">{mission.question.why}</p> : null}
       {mission.decision_views?.length ? <DecisionViews views={mission.decision_views} onOpen={onView} /> : null}
       {view.options.length > 0 ? (
