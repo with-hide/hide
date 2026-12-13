@@ -949,8 +949,6 @@ pub mod phone {
     pub struct WireGroups<'a> {
         pub groups: Cow<'a, [Group]>,
         pub omitted: usize,
-        /// Empty with direct thread Conductors. Older phones read the field.
-        pub folded: Vec<PhoneAgent>,
     }
 
     impl Projection {
@@ -980,7 +978,6 @@ pub mod phone {
             return WireGroups {
                 groups: Cow::Borrowed(groups),
                 omitted: 0,
-                folded: Vec::new(),
             };
         }
         let mut groups = groups.to_vec();
@@ -999,7 +996,6 @@ pub mod phone {
         WireGroups {
             groups: Cow::Owned(groups),
             omitted,
-            folded: Vec::new(),
         }
     }
 

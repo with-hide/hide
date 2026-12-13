@@ -4151,16 +4151,11 @@ export type DeskThreadOpener = { kind: "operator" } | { kind: "automation"; id: 
 /** One thread's row (PRD hide-bot-threads, structure 4.2); `rev` moves on every change of the thread, so a window holding it reads it again. */
 /**
  * What deleting a thread can end with it (`DeskThreadEnding`, issue 3784): the sessions it started itself,
- * which `세션도 끝내기` ends as `hide agent end` ends each, with their rows' marks; and the missions it handed off, which
- * run on either way, with how many sessions they run.
+ * which `세션도 끝내기` ends as `hide agent end` ends each, with their rows' marks.
  */
 export type DeskThreadEnding = {
   /** `working`: its work goes on now, which ending it stops, its own turn, what it started or a background task (the core's read). */
   sessions: { pane_id: string; title: string; mark: RowMark; project: string; working: boolean }[];
-  missions: { id: string; title: string }[];
-  mission_sessions: number;
-  /** The ones of `mission_sessions` that have a row, by its name; a session with no row yet has none, and an older core sends no list. */
-  kept?: { pane_id: string; title: string }[];
 };
 
 export type DeskThreadRow = {
