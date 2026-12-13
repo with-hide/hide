@@ -33,6 +33,7 @@ use serde_json::json;
 
 use super::super::Runtime;
 use super::super::child_ends::ChildEnd;
+use super::conducting::MissionInput;
 use super::threads::Facts;
 use crate::coordination::started::BotWork;
 use crate::delivery::Actor;
@@ -57,6 +58,10 @@ pub(super) struct Parent {
     asks: BTreeMap<u64, Vec<SessionAsk>>,
     /// What each thread's turns already read; memory only.
     told: BTreeMap<u64, Told>,
+    /// What the missions each thread conducts owed it at the last pass
+    /// (`desk_note_mission_inputs`), so a pass that moved nothing moves no
+    /// thread; memory only.
+    mission_owed: BTreeMap<u64, Vec<MissionInput>>,
     /// Threads whose body is being read off the lock for their letters.
     loading: BTreeSet<u64>,
     /// Threads that left whose registration's end is on its way, one each;
@@ -155,6 +160,11 @@ struct Told {
     /// thread no more; a turn that read them and ended done lets them go
     /// from the thread's record, and from here.
     ends: BTreeSet<(String, u64)>,
+    /// What the missions it conducts owed it, handed to a turn: their cells
+    /// and the operator's answers (PRD bot-thread-conductor D-03). They wake
+    /// it no more; a turn that ended done makes them the thread's, and a
+    /// failed one leaves them for the next turn to read again.
+    missions: BTreeSet<MissionInput>,
 }
 
 /// What a thread's next turn reads besides the operator's post: the words
@@ -172,6 +182,8 @@ pub(in crate::runtime) struct Read {
     pub(super) letters: Vec<String>,
     pub(super) ends: Vec<(String, u64)>,
     asks: Vec<(String, u64)>,
+    /// What the missions the thread conducts owed it (D-03, D-18).
+    missions: Vec<MissionInput>,
 }
 
 impl Runtime {
@@ -564,6 +576,34 @@ impl Runtime {
         true
     }
 
+    /// Reads again what the missions each thread conducts owe it (PRD
+    /// bot-thread-conductor D-03, D-18): a new cell, an update of one or the
+    /// operator's answer moves that thread, which a resting one then wakes
+    /// for and a working one reads with its next turn, as a letter moves it.
+    /// Run after the mission views, at every publish.
+    pub(in crate::runtime) fn desk_note_mission_inputs(&mut self) {
+        let owed: BTreeMap<u64, Vec<MissionInput>> = self
+            .desk
+            .threads
+            .lines()
+            .map(|line| line.number)
+            .filter_map(|number| {
+                let inputs: Vec<MissionInput> = self
+                    .desk_mission_owed(number)
+                    .into_iter()
+                    .map(|(input, _)| input)
+                    .collect();
+                (!inputs.is_empty()).then_some((number, inputs))
+            })
+            .collect();
+        let moved = moved_threads(&self.desk.parent.mission_owed, &owed);
+        if moved.is_empty() {
+            return;
+        }
+        self.desk.parent.mission_owed = owed;
+        self.desk_parent_moved(&moved);
+    }
+
     /// Ends, off the lock, the live registration of each Hide Bot thread
     /// of this machine that no line holds any more (swept past the cap, or
     /// deleted), read from the ledger at each install: an end that failed
@@ -861,7 +901,10 @@ impl Runtime {
                 })
             });
             threads.line(*number).is_some()
-                && !(told.letters.is_empty() && told.asks.is_empty() && told.ends.is_empty())
+                && !(told.letters.is_empty()
+                    && told.asks.is_empty()
+                    && told.ends.is_empty()
+                    && told.missions.is_empty())
         });
         self.desk_load_owed_bodies();
         if self.desk_dispatch() {
@@ -1092,6 +1135,10 @@ impl Runtime {
         let asked = line.ask.as_ref().and_then(|ask| ask.pane());
         letter
             || self.desk_ends_owed(line.number)
+            || self
+                .desk_mission_owed(line.number)
+                .iter()
+                .any(|(input, _)| told.is_none_or(|told| !told.missions.contains(input)))
             || parent.asks.get(&line.number).is_some_and(|asks| {
                 asks.iter().any(|ask| {
                     !ask.human
@@ -1132,7 +1179,9 @@ impl Runtime {
                     .threads
                     .lines()
                     .map(|line| line.number)
-                    .filter(|number| self.desk_ends_owed(*number)),
+                    .filter(|number| {
+                        self.desk_ends_owed(*number) || !self.desk_mission_owed(*number).is_empty()
+                    }),
             )
             .collect()
     }
@@ -1293,7 +1342,8 @@ impl Runtime {
             .line(number)
             .map(|line| line.ends.unread.clone())
             .unwrap_or_default();
-        if !letters_open && asks.is_empty() && ends.is_empty() {
+        let missions = self.desk_mission_owed(number);
+        if !letters_open && asks.is_empty() && ends.is_empty() && missions.is_empty() {
             return None;
         }
         let mut text = String::new();
@@ -1341,6 +1391,15 @@ impl Runtime {
             text.push_str(&super::super::child_ends::end_note(end));
             text.push('\n');
         }
+        // The missions it conducts: their changed cells, as a pane
+        // Conductor's prompt reads them, and the operator's answers, as the
+        // doorbell types them into a pane (PRD bot-thread-conductor D-03).
+        if !missions.is_empty() {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&Self::desk_mission_text(&missions));
+        }
         if text.is_empty() {
             return None;
         }
@@ -1353,6 +1412,7 @@ impl Runtime {
                     .map(|end| (end.agent_id, end.turn))
                     .collect(),
                 asks: asks.into_iter().map(|ask| ask.key).collect(),
+                missions: missions.into_iter().map(|(input, _)| input).collect(),
             },
         })
     }
@@ -1420,6 +1480,20 @@ impl Runtime {
         for key in &read.asks {
             told.asks.entry(key.clone()).or_insert(None);
         }
+        told.missions.extend(read.missions.iter().cloned());
+        self.desk_mission_handed(number, &read.missions);
+    }
+
+    /// Whether a turn of thread `number` was handed the operator's answer
+    /// `key` to mission `mission`: the Conductor read it, so a question it
+    /// changes in that turn was answered, never left undelivered.
+    pub(in crate::runtime) fn desk_answer_handed(&self, number: u64, mission: &str, key: u64) -> bool {
+        self.desk.parent.told.get(&number).is_some_and(|told| {
+            told.missions.contains(&MissionInput::Answer {
+                mission: mission.to_owned(),
+                key,
+            })
+        })
     }
 
     /// Only AI-read questions still standing and handed to this turn can be relayed by its reply.
@@ -1478,6 +1552,17 @@ impl Runtime {
     pub(in crate::runtime) fn desk_read_taken(&mut self, number: u64, read: &Read) {
         self.desk_letters_taken(number, &read.letters);
         self.desk_ends_read(number, &read.ends);
+        if !read.missions.is_empty() {
+            self.desk_mission_taken(number, &read.missions);
+            // What it was told and is no longer owed (taken now, or an older
+            // revision a failed turn left) is let go, so `told` stays within
+            // what the missions owe.
+            let owed = self.desk_mission_owed(number);
+            if let Some(told) = self.desk.parent.told.get_mut(&number) {
+                told.missions
+                    .retain(|input| owed.iter().any(|(still, _)| still == input));
+            }
+        }
     }
 
     /// A turn of thread `number` that was handed `letters` ended done: the

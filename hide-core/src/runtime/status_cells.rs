@@ -509,16 +509,77 @@ impl Runtime {
             }
             given.push(cell);
         }
-        for cell in &given {
-            seen.insert(cell.subject.clone(), cell.revision);
-        }
         if !given.is_empty() {
             crate::diagnostic!(json!({
                 "component": "status", "kind": "status.taken", "recipient": recipient,
                 "cells": given.len(), "inbox": room.is_none(),
             }));
         }
-        self.drop_seen_news(recipient, &given);
+        self.cells_seen(recipient, ledger, &given);
+        given
+    }
+
+    /// The cells of `mission`'s Conductor that it has not seen, newest
+    /// first, unmarked: what a Hide Bot thread Conductor's next turn reads,
+    /// marked seen only once that turn ended done ([`Self::cells_taken`],
+    /// PRD bot-thread-conductor D-03), as a pane's prompt pull marks them at
+    /// once. With its recipient's key; none until a ledger was read.
+    pub(in crate::runtime) fn conductor_cells_unseen(
+        &self,
+        mission: &crate::missions::Mission,
+        ledger: Option<&Ledger>,
+    ) -> (String, Vec<Cell>) {
+        let recipient = conductor_recipient(mission, ledger);
+        let Some(seen) = self
+            .status_cells
+            .seen
+            .as_ref()
+            .or(ledger.map(|ledger| &ledger.status_seen))
+        else {
+            return (recipient, Vec::new());
+        };
+        let seen = seen.get(&recipient);
+        let node = format!("node:{}:", mission.id);
+        let whole = node_subject(&mission.id, "");
+        let mut cells: Vec<Cell> = self
+            .status_cells(ledger)
+            .into_iter()
+            .filter(|addressed| addressed.recipient == recipient)
+            .map(|addressed| addressed.cell)
+            .filter(|cell| cell.subject.starts_with(&node) || cell.subject == whole)
+            .filter(|cell| {
+                seen.and_then(|seen| seen.get(&cell.subject))
+                    .is_none_or(|at| *at < cell.revision)
+            })
+            .collect();
+        cells.sort_by_key(|cell| std::cmp::Reverse(cell.revision));
+        (recipient, cells)
+    }
+
+    /// A Hide Bot thread's turn that was handed `given` of `recipient`'s
+    /// cells ended done: they are seen, as a pane's prompt pull marks what
+    /// it gave (PRD bot-thread-conductor D-03). A newer revision of a
+    /// subject that came meanwhile stays unseen.
+    pub(in crate::runtime) fn cells_taken(&mut self, recipient: &str, given: &[Cell]) {
+        if given.is_empty() {
+            return;
+        }
+        let ledger = self.delivery_ledger.clone().ok();
+        self.cells_seen(recipient, ledger.as_deref(), given);
+    }
+
+    /// Marks `given` seen by `recipient`, drops the news among them and
+    /// writes what it saw behind: the one end of every take.
+    fn cells_seen(&mut self, recipient: &str, ledger: Option<&Ledger>, given: &[Cell]) {
+        let Some(seen) = self.status_seen() else {
+            return;
+        };
+        let seen = seen.entry(recipient.to_owned()).or_default();
+        for cell in given {
+            let at = seen.entry(cell.subject.clone()).or_default();
+            *at = (*at).max(cell.revision);
+        }
+        self.drop_seen_news(recipient, given);
         // A news cell seen is gone, so its subject's record goes with it,
         // unless a standing cell of the subject still stands: what is kept
         // is bounded by the standing cells, never pushed out by news (B12).
@@ -540,7 +601,7 @@ impl Runtime {
             bound(rung, &live);
         }
         let Some(all) = self.status_seen() else {
-            return given;
+            return;
         };
         let seen = all.entry(recipient.to_owned()).or_default();
         for subject in &gone {
@@ -556,9 +617,8 @@ impl Runtime {
         // What it took is no longer a held notice, at once: the mark, the
         // counts and the safety net read the same holds.
         if !given.is_empty() {
-            self.delivery_holds_taken(recipient, &given);
+            self.delivery_holds_taken(recipient, given);
         }
-        given
     }
 
     /// Lets the news cells `recipient` was just given go: a posted one from
@@ -640,6 +700,11 @@ impl Runtime {
             let Some(actor) = addressed.actor else {
                 continue;
             };
+            // A Hide Bot thread is never rung: its cells are its next turn's
+            // input (`desk/conducting.rs`, PRD bot-thread-conductor D-08).
+            if self.conductor_thread(&actor).is_some() {
+                continue;
+            }
             // Seen or rung for this episode: an update rings nothing, a
             // recurrence (a later episode) rings again (B10, B12).
             if ring_known(

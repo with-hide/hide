@@ -173,7 +173,11 @@ impl AnswerWork {
 
 /// The line the doorbell types for an answer: the question it answers, so
 /// the Conductor reads which decision it is (B26), then the answer.
-fn answer_line(question: &str, answer: &str, language: crate::model::InterfaceLanguage) -> String {
+pub(super) fn answer_line(
+    question: &str,
+    answer: &str,
+    language: crate::model::InterfaceLanguage,
+) -> String {
     let question = crate::display_text::one_line(question, 200).unwrap_or_default();
     match language {
         crate::model::InterfaceLanguage::Korean => format!("[판단 답] {question} → {answer}"),
@@ -395,12 +399,20 @@ impl Runtime {
             .question
             .as_ref()
             .and_then(|question| question.node.clone());
+        // A thread Conductor whose running turn took the answer read it
+        // before it asked again (PRD bot-thread-conductor D-07).
+        let handed = self.mission_answer_handed(mission);
         if let Some(answer) = mission
             .answer
             .as_ref()
             .filter(|answer| answer.key == key_before)
         {
-            if !answer.unconfirmed {
+            if handed {
+                let mut event = MissionEvent::new(now, EventKind::Answered).line(Some(&answer.text));
+                event.source = Some(AnswerSource::Banner);
+                event.node.clone_from(&asked);
+                events.push(event);
+            } else if !answer.unconfirmed {
                 // The Conductor changed its question before reading this.
                 let mut event =
                     MissionEvent::new(now, EventKind::AnswerUndelivered).line(Some(&answer.text));
@@ -856,6 +868,42 @@ impl Runtime {
         due
     }
 
+    /// Hide Bot thread `thread`'s turn that took the operator's answer to
+    /// mission `id`'s question `key` ended done (PRD bot-thread-conductor
+    /// D-07, D-18): the answer is delivered and its question settled, as a
+    /// pane's typed answer is (`mission_answer_sent`), once: a key the book
+    /// no longer waits on, or a mission another session took over, changes
+    /// nothing, so a restart that handed it again makes no second event.
+    pub(crate) fn mission_answer_taken(&mut self, id: &str, key: u64, thread: u64) {
+        let now = super::memory::now_ms();
+        let Some(mission) = self.missions.book.get(id) else {
+            return;
+        };
+        if self.conductor_thread(&mission.conductor.actor) != Some(thread)
+            || mission.answer.as_ref().is_none_or(|answer| answer.key != key)
+        {
+            return;
+        }
+        let Some(mission) = self.missions.book.get_mut(id) else {
+            return;
+        };
+        let text = mission.answer.as_ref().map(|answer| answer.text.clone());
+        let mut event = MissionEvent::new(now, EventKind::Answered).line(text.as_deref());
+        event.source = Some(AnswerSource::Banner);
+        event.node = mission
+            .question
+            .as_ref()
+            .and_then(|question| question.node.clone());
+        settle_answered(mission, now);
+        crate::diagnostic!(json!({
+            "component": "missions", "kind": "mission.answer_taken",
+            "mission": id, "key": key, "thread": thread,
+        }));
+        self.save_missions();
+        self.record_mission_events(id, vec![event]);
+        self.announce_missions();
+    }
+
     /// The final guard before the doorbell types an answer: the pane has not
     /// moved since its verdict and the answer still waits (`delivery_bell_current`).
     pub(crate) fn mission_answer_current(
@@ -1074,19 +1122,26 @@ const ABSENT_GRACE_MS: u64 = 30_000;
 /// Ends a mission's decision with the mission (B29, D-30): clears the
 /// question, the answer and why one failed, and records an answer not yet
 /// typed as not delivered.
-pub(crate) fn end_decision(mission: &mut Mission, now: u64) -> Vec<MissionEvent> {
+pub(crate) fn end_decision(mission: &mut Mission, now: u64, handed: bool) -> Vec<MissionEvent> {
     let asked = mission
         .question
         .as_ref()
         .and_then(|question| question.node.clone());
-    // An unconfirmed answer is already in the history as such.
+    // An unconfirmed answer is already in the history as such; one a thread
+    // Conductor's running turn took was read (`handed`, PRD
+    // bot-thread-conductor D-07).
     let undelivered = mission
         .answer
         .take()
         .filter(|answer| !answer.unconfirmed)
         .map(|answer| {
-            let mut event =
-                MissionEvent::new(now, EventKind::AnswerUndelivered).line(Some(&answer.text));
+            let mut event = if handed {
+                let mut event = MissionEvent::new(now, EventKind::Answered).line(Some(&answer.text));
+                event.source = Some(AnswerSource::Banner);
+                event
+            } else {
+                MissionEvent::new(now, EventKind::AnswerUndelivered).line(Some(&answer.text))
+            };
             event.node = asked;
             event
         });

@@ -2313,21 +2313,25 @@ impl Runtime {
     }
 
     /// Writes the operator's answer to mission `answer.mission` into the
-    /// conversation of every thread that records the mission, at this
-    /// moment, so it stands in time order among the thread's items and its
-    /// agent reads it (mission-149). A thread whose body is away holds it on
-    /// its line, and the body is read in to draw it. It starts no turn and
-    /// makes nothing unread: the operator made it.
+    /// conversation of the thread that conducts it now, once, at this
+    /// moment, so it stands in time order among the thread's items
+    /// (mission-149); a thread that only records the mission, as one that
+    /// handed it off before (PRD bot-thread-conductor D-14), gets none. A
+    /// thread whose body is away holds it on its line, and the body is read
+    /// in to draw it. The line makes nothing unread, since the operator made
+    /// it; the answer is the thread's next turn's input
+    /// (`desk_mission_owed`, D-18).
     pub(in crate::runtime) fn desk_note_mission_answer(
         &mut self,
         answer: crate::desk::thread_store::MissionAnswerToDraw,
     ) {
         let numbers: Vec<u64> = self
-            .desk
-            .threads
-            .lines()
-            .filter(|line| line.missions.contains(&answer.mission))
-            .map(|line| line.number)
+            .missions
+            .book
+            .get(&answer.mission)
+            .and_then(|mission| self.conductor_thread(&mission.conductor.actor))
+            .filter(|number| self.desk.threads.line(*number).is_some())
+            .into_iter()
             .collect();
         if numbers.is_empty() {
             return;
@@ -2379,6 +2383,7 @@ impl Runtime {
             self.compose_desk_threads();
         }
         self.desk_lay_mission_conductors();
+        self.desk_note_mission_inputs();
     }
 
     /// Lays the rows again once who conducts the missions the threads
