@@ -157,15 +157,10 @@ test("a bot thread's sessions gather in its thread tab, drawn under the bot's gr
     await screenshot(page, `bot-group-tab-${theme}`);
   }
 
-  // Back to the thread: the crumb above the panes, and the first item of the tab's menu, in the bot room's words.
+  // Its panes stand right under the tab strip, as any tab's do (operator, 2026-12-13); the way back to the thread is
+  // the first item of the tab's menu, in the bot room's words.
   const opened = page.locator(`[data-desk-thread-open="${THREAD}"][aria-current="true"]`);
-  const crumb = page.locator(`[data-thread-tab-crumb="${THREAD}"]`);
-  await expect(crumb).toContainText("리뷰 봇");
-  await expect(crumb).toContainText(`#${THREAD}`);
-  await crumb.getByRole("button").click();
-  await expect(opened).toBeVisible();
-  // The sidebar's thread tab line brings the tab back to the front.
-  await line.locator("[data-sidebar-tab]").click();
+  await expect(page.locator("[data-thread-tab-crumb]")).toHaveCount(0);
   await page.locator(`[data-tab="${threadTab}"]`).click({ button: "right" });
   await expect(page.getByRole("menuitem").first()).toHaveText("스레드 열기");
   await expect(page.getByRole("menuitem", { name: "이름 바꾸기" })).toHaveCount(0);
@@ -178,17 +173,16 @@ test("a bot thread's sessions gather in its thread tab, drawn under the bot's gr
   // with no tab of its own, whose head leads back to the thread by its `#n` (final.html ⑤).
   await expect(page.locator("[data-desk-thread-workspace] [data-desk-thread-workspace-mark]")).toHaveCount(started.length);
   await page.locator("[data-desk-thread-workspace-open]").click();
-  await expect(crumb).toBeVisible();
   await expect(page.locator(`[data-tab="${threadTab}"][aria-selected="true"]`)).toHaveCount(1);
   const tabs = await page.locator("[data-tab-bar] [data-tab]").count();
-  await crumb.getByRole("button").click();
+  await page.locator(`[data-tab="${threadTab}"]`).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "스레드 열기", exact: true }).click();
   await expect(opened).toBeVisible();
   await page.locator("button[data-desk-session-chip]").last().click();
   await expect(page.locator(`[data-desk-tab-panel] [data-desk-left-session="${started[1]!.pane}"]`)).toBeVisible();
   await expect(opened).toBeVisible();
   await expect(page.locator(`[data-hide-bot-thread="${THREAD}"]`)).toBeVisible();
   await page.locator("[data-desk-tab-panel] [data-desk-session-own-tab]").click();
-  await expect(crumb).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.__hideProbe?.paneId() ?? null)).toBe(started[1]!.pane);
   await expect(page.locator(`[data-tab="${threadTab}"][aria-selected="true"]`)).toHaveCount(1);
   await expect(page.locator("[data-tab-bar] [data-tab]")).toHaveCount(tabs);
