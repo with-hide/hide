@@ -2853,6 +2853,11 @@ impl Runtime {
         self.note_reports(previous.as_deref(), &ledger);
         self.note_core_outbox(&ledger);
         self.delivery_ledger = Ok(Arc::clone(&ledger));
+        // A pass without a ledger could not tell which cells were unread.
+        // Include them even if a letter starts the turn before the next tick.
+        if previous.is_none() {
+            self.desk_mission_inputs_changed();
+        }
         // A Hide Bot thread's letters wake it, read with the ledger it is
         // to read them from (PRD Hide Bot 2 D-33).
         let desk_letters = self.desk_note_letters(&ledger);

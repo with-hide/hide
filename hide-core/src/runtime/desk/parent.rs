@@ -2585,6 +2585,49 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn thread_conductor_wakes_for_a_stored_close_when_the_ledger_becomes_available() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::stored(root.path());
+        conducting(&mut bot);
+        cell(&mut bot, 1, 40726, None);
+        let mission = &mut bot.runtime.missions.book.missions[0];
+        mission.status = crate::missions::MissionStatus::MergeWait;
+        mission.wake_seq = 2;
+        mission
+            .wakes
+            .push(serde_json::from_value(json!({"seq":2,"node":"","event":"closed"})).unwrap());
+        let saved = crate::missions::encode_mission(mission).unwrap();
+        let recipient = mission.conductor.agent_id.clone().unwrap();
+        bot.ledger
+            .status_seen
+            .entry(recipient)
+            .or_default()
+            .insert("node:mission-1:a".into(), 1);
+        bot = bot.restart(root.path());
+        bot.runtime.invalidate_delivery();
+        bot.runtime.install_mission_store(
+            crate::mission_store::MissionStore::new(root.path()),
+            crate::mission_store::Restored::Read(crate::missions::decode(&saved).unwrap().book),
+        );
+        bot.read_in();
+        bot.runtime.tick_desk_mission_inputs();
+        assert!(bot.sends().is_empty(), "wait for the ledger's read marks");
+
+        // Neither the book nor a window changes while delivery recovers.
+        bot.runtime
+            .publish_delivery(Arc::new(bot.ledger.clone()), false);
+        bot.runtime.tick_desk_mission_inputs();
+        let (tag, text) = bot.sends().pop().expect("the stored close woke the thread");
+        assert!(
+            text.contains("Hide closed mission mission-1") && !text.contains("40726"),
+            "{text}"
+        );
+        ended(&mut bot.runtime, 0, tag);
+        bot.runtime.tick_desk_mission_inputs();
+        assert!(bot.sends().is_empty(), "the close was already read");
+    }
+
+    #[test]
     fn thread_conductor_restart_replays_inputs_until_done_but_draws_the_answer_once() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::stored(root.path());
