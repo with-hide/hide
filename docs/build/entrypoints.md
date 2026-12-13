@@ -87,6 +87,8 @@ python3 scripts/verify-remote.py --host "$builder" --checkout "$checkout" --lock
 ```
 
 The helper reports the disk, waits up to an hour for the shared lock and runs one `scripts/verify-cargo.sh` command under it.
+The wait and run lines include the same job ID (UTC start and lock process ID), the commit and the relevant process ID.
+Save the output in the local run evidence when a later handoff needs it.
 It checks the commit and clean tree under the lock before and after the command.
 Keep the checkout exclusive throughout and clean up only your own outputs after the process ends.
 The host needs noninteractive SSH, macOS `lockf` and the pinned toolchain.
@@ -94,7 +96,8 @@ SSH probes a silent connection every 15 seconds and allows three missed replies.
 On disconnect the helper checks the host's boot session once.
 A different session means the builder restarted.
 An unchanged or unreadable session leaves the result unknown, even if the source looks unchanged.
-Check the remote process and lock holder before starting anything again.
+Check the remote process and lock holder against the job's start time and checkout before starting anything again.
+A process ID alone can be reused.
 The helper never retries a job or treats a missing result as success.
 
 ## Merging contracts/hide-cli.json

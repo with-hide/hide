@@ -21,7 +21,9 @@ head=$4
 shift 4
 test "$(sysctl -n kern.bootsessionuuid)" = "$boot" || { echo 'host restarted before lock' >&2; exit 1; }
 df -h .
-echo "waiting for verification lock at $head" >&2
+# exec keeps this PID while lockf waits and while it supervises the check.
+job="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+echo "job=$job state=waiting lock_pid=$$ commit=$head" >&2
 exec lockf -k -t 3600 "$lock" bash -eu -c '
     check_source() {
         actual=$(git rev-parse HEAD)
@@ -31,14 +33,15 @@ exec lockf -k -t 3600 "$lock" bash -eu -c '
             exit 1
         fi
     }
-    check_source "$1"
     head=$1
-    shift
-    echo "verification running at $head" >&2
+    job=$2
+    shift 2
+    check_source "$head"
+    echo "job=$job state=running pid=$$ commit=$head time=$(date -u +%FT%TZ)" >&2
     bash scripts/verify-cargo.sh "$@" </dev/null
     check_source "$head"
-    echo "verification passed at $head" >&2
-' verify "$head" "$@"
+    echo "job=$job state=passed commit=$head time=$(date -u +%FT%TZ)" >&2
+' verify "$head" "$job" "$@"
 '''
 
 
