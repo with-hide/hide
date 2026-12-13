@@ -1808,9 +1808,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "mission_cap_reached" => {
             "The mission's workers are at its cap; wait for one to finish and end it with hide agent end <id> (a start that has not registered by its spawn id), then run the same command again with the same intent"
         }
-        "mission_spawn_parent_required" => {
-            "Start the session as your child with --parent here and the same intent"
-        }
+        "mission_spawn_parent_required" => crate::pane_auth::refusal_next_action(code),
         "mission_brief_missing" => {
             "A mission node's worker starts on its brief: spawn again with --brief-file <path> (or --brief <text>) holding what the node is to do"
         }
@@ -2237,11 +2235,7 @@ fn admit_command(
     admitted.map_err(|reason| {
         (
             reason.to_owned(),
-            if reason == "mission_spawn_parent_required" {
-                delivery_next_action(reason)
-            } else {
-                crate::pane_auth::refusal_next_action(reason)
-            },
+            crate::pane_auth::refusal_next_action(reason),
         )
     })
 }
