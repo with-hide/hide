@@ -1530,7 +1530,7 @@ function currentDraft(thread: number | null, bot: string | null): DeskDraft {
  * 개요 at a bot room's right while no thread or session is open there (PRD Hide Bot 2 D-28, D-47, B21, B50, B51;
  * mission-134): its `⚙` stands the bot's settings at the right, its `최근 7일` line opens the week's detail in its
  * place until `‹ 개요`, a project row is the room's filter and its 📁 the room's own desk's Explorer, `시작 폴더 정하기`
- * saves the bot's start folder as its settings do, a mission row opens its thread with the Conductor's tab in front
+ * saves the bot's start folder as its settings do, a mission row opens its conducting thread
  * and the map on the room's desk, and a file row opens it in front of the desk and turns it seen; `▯|`, which folds
  * it whole, is the core's.
  */
@@ -1538,7 +1538,8 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
   const section = useShellStore((s) => s.deskJobs);
   const threads = useShellStore((s) => s.deskThreads);
   const cards = useMemo(() => laneCards(section), [section]);
-  const glance = useMemo(() => (section ? botGlance(section.glance, cards, bot) : null), [section, cards, bot]);
+  const records = useShellStore((s) => (s.rest?.missions?.failed ? undefined : s.rest?.missions?.items));
+  const glance = useMemo(() => (section ? botGlance(section.glance, cards, bot, records) : null), [section, cards, bot, records]);
   const automationSection = useShellStore((s) => s.automations);
   const automationItems = automationSection?.items;
   const automations = useMemo(() => botAutomations(automationItems, bot), [automationItems, bot]);
@@ -1644,14 +1645,9 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
       )}
       threadLabel={threadLabel}
       settings={named ? () => actions.openBotSettings({ id: bot }) : null}
-      onMission={(card, mission) => {
-        // A thread's mission opens with its thread at the right and its map at the left; any other, its Conductor at
-        // the left, which holds one thing at a time (operator decision 2026-12-09, thread #66), else its map there.
-        if (card.thread != null) {
-          actions.openDeskThread(card.thread, bot);
-          room.mission(mission);
-        } else if (card.pane_id) actions.openDeskSession(livePane(section?.moved, card.pane_id));
-        else room.mission(mission);
+      onMission={(thread, mission) => {
+        actions.openDeskThread(thread, bot);
+        room.mission(mission);
       }}
       onFile={(file) => actions.deskOpen({ kind: "output", output: file })}
       onFold={() => actions.deskGlanceFold(true)}
