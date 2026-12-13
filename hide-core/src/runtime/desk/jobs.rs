@@ -373,6 +373,7 @@ impl Runtime {
                     .flat_map(|checkout| &checkout.tabs)
                     .any(|tab| tab.panes.iter().any(|held| held.id == pane))
             })
+            .filter(|workspace| !workspace.unlisted)
             .map(|workspace| workspace.label.clone())
     }
 
@@ -1031,29 +1032,39 @@ impl Runtime {
     ) -> crate::model::DeskJobSnapshot {
         use crate::model::{DeskJobLocation, DeskJobLocationKind, DeskJobProject, DeskJobSnapshot};
         let device = machine.unwrap_or(self.node.as_str());
-        let project = self
-            .catalog_workspaces()
-            .find(|workspace| {
-                workspace.device_id == device
-                    && workspace.checkouts.iter().any(|checkout| {
-                        checkout.path == repo || Some(checkout.path.as_str()) == path
-                    })
-            })
-            .map(|workspace| DeskJobProject {
-                workspace_id: Some(workspace.id.clone()),
-                label: workspace.label.clone(),
-            })
-            .unwrap_or_else(|| DeskJobProject {
+        let thread = index.threads.get(intent).copied();
+        let bot = thread.and_then(|thread| self.desk_thread_bot(thread));
+        let project = if device == self.node.as_str() && self.desk_folder_holds(repo) {
+            DeskJobProject {
                 workspace_id: None,
-                label: repo.rsplit('/').next().unwrap_or(repo).to_owned(),
-            });
+                label: bot
+                    .as_deref()
+                    .and_then(|id| self.desk_bot_name(id))
+                    .unwrap_or_default(),
+            }
+        } else {
+            self.catalog_workspaces()
+                .find(|workspace| {
+                    workspace.device_id == device
+                        && workspace.checkouts.iter().any(|checkout| {
+                            checkout.path == repo || Some(checkout.path.as_str()) == path
+                        })
+                })
+                .map(|workspace| DeskJobProject {
+                    workspace_id: Some(workspace.id.clone()),
+                    label: workspace.label.clone(),
+                })
+                .unwrap_or_else(|| DeskJobProject {
+                    workspace_id: None,
+                    label: repo.rsplit('/').next().unwrap_or(repo).to_owned(),
+                })
+        };
         let worktree = path.is_some_and(|path| path != repo);
         let mark = self.desk_mark(intent);
-        let thread = index.threads.get(intent).copied();
         DeskJobSnapshot {
             id: intent.to_owned(),
             thread,
-            bot: thread.and_then(|thread| self.desk_thread_bot(thread)),
+            bot,
             agent_id: None,
             pane_id: None,
             title: name.to_owned(),
@@ -1390,7 +1401,7 @@ impl Runtime {
                 label: row.workspace_label.clone(),
             },
             |(workspace, _)| DeskJobProject {
-                workspace_id: Some(workspace.id.clone()),
+                workspace_id: (!workspace.unlisted).then(|| workspace.id.clone()),
                 label: workspace.label.clone(),
             },
         );
@@ -1520,26 +1531,21 @@ impl Runtime {
                 break;
             }
         }
-        let branches: HashMap<&str, Option<&str>> = self
-            .snapshot
-            .navigator
-            .workspaces
-            .iter()
-            .chain(
-                self.snapshot
-                    .status
-                    .remote
-                    .iter()
-                    .filter_map(|remote| remote.session.as_ref())
-                    .flat_map(|session| &session.workspaces),
-            )
-            .flat_map(|workspace| &workspace.checkouts)
-            .flat_map(|checkout| {
-                checkout
-                    .tabs
-                    .iter()
-                    .flat_map(|tab| &tab.panes)
-                    .map(move |pane| (pane.id.as_str(), checkout.branch.as_deref()))
+        let places: HashMap<_, _> = self
+            .catalog_workspaces()
+            .flat_map(|workspace| {
+                workspace.checkouts.iter().flat_map(move |checkout| {
+                    checkout
+                        .tabs
+                        .iter()
+                        .flat_map(|tab| &tab.panes)
+                        .map(move |pane| {
+                            (
+                                pane.id.as_str(),
+                                (workspace.unlisted, checkout.branch.as_deref()),
+                            )
+                        })
+                })
             })
             .collect();
         let sessions = kept
@@ -1551,18 +1557,24 @@ impl Runtime {
                 mark: row.mark,
                 detail: row.detail.clone(),
                 parent: mention_parent(row, &listed).map(str::to_owned),
-                project: row.workspace_label.clone(),
-                branch: branches
+                project: if places
                     .get(row.pane_id.as_str())
-                    .copied()
-                    .flatten()
-                    .map(str::to_owned),
+                    .is_some_and(|(hidden, _)| *hidden)
+                {
+                    String::new()
+                } else {
+                    row.workspace_label.clone()
+                },
+                branch: places
+                    .get(row.pane_id.as_str())
+                    .and_then(|(_, branch)| branch.map(str::to_owned)),
                 last_prompt_at_unix_ms: row.last_prompt_at_unix_ms,
             })
             .collect();
         let with_rows: HashSet<&str> = self.agent_rows().map(|row| row.pane_id.as_str()).collect();
         let projects = self
             .catalog_workspaces()
+            .filter(|workspace| !workspace.unlisted)
             // A project is named by a path, as `@project(<path> <name>)`
             // promises Desk's agent, which hands it to `--repo`: its primary
             // checkout's, or the project's own for a folder with none.

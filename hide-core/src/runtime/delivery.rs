@@ -2258,7 +2258,7 @@ impl Runtime {
                 &actor,
                 machine.as_deref(),
                 admitted.as_deref().or(asked.as_deref()),
-            );
+            )?;
             let place = match admitted {
                 Some(folder) => folder,
                 None => self.spawn_place(

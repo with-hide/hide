@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { toPage } from "../../desktop/src/main/wirePath";
-import { listedWorkspaces, type DeskSection, type Workspace } from "../src/snapshot";
+import { listedWorkspaces, type DeskMentions, type DeskSection, type DeskThreadsSection, type Workspace } from "../src/snapshot";
 import { installAgentRunner } from "./agent-pane";
 import { startFixture } from "./engine-fixture";
 import { deskStore } from "./hide-bot-stack";
@@ -11,6 +11,8 @@ import { startHided } from "./hided-fixture";
 import { fixtureExecutable } from "./platform-fixture";
 import { git } from "./work-prs-fixture";
 
+// Only a real seat, daemon and child pane together prove that a worker
+// receives the thread's authority and writes relative to the chosen folder.
 test("a bot thread runs hide mission in its own folder unless a project is selected @platform", async () => {
   test.setTimeout(150_000);
   const engine = await startFixture({ agents: false });
@@ -41,7 +43,7 @@ test("a bot thread runs hide mission in its own folder unless a project is selec
       control.send("agent_onboarding_apply", { agents: ["claude-code"], finish: true });
       await control.until((rest) => onboarding(rest) === "done", "onboarding");
       call({ bot_create: { name: "Reports", agent: "claude" } });
-      await control.until((_, section) => {
+      await control.until((_, { desk: section }) => {
         const desk = section as DeskSection | null;
         return desk?.bots?.some((bot) => bot.id === "b1")
           && desk.agents.some((agent) => agent.id === "claude" && agent.state === "ready");
@@ -76,12 +78,23 @@ test("a bot thread runs hide mission in its own folder unless a project is selec
       expect(navigator.agents.find((row) => row.pane_id === pane)?.bot_owner).toEqual({ bot: "b1", thread: 1 });
       expect(navigator.workspaces.find((row) => row.path === target)).toMatchObject({ registered: false, unlisted: true });
       expect(listedWorkspaces(navigator.workspaces).some((row) => row.path === target)).toBe(false);
+      const projected = await control.until((_, sections) => {
+        const mentions = sections.desk_mentions as DeskMentions | undefined;
+        const thread = (sections.desk_threads as DeskThreadsSection | undefined)?.rows.find((row) => row.number === 1);
+        const session = mentions?.sessions.find((row) => row.id === pane);
+        return mentions && session && thread?.sessions && { mentions, session, thread };
+      }, "the worker in mentions and its thread");
+      expect(projected.mentions.projects.map((row) => row.id)).toContain(repo);
+      expect(projected.mentions.projects.map((row) => row.id)).not.toContain(target);
+      expect(projected.session.project).toBe("");
+      expect(projected.thread.projects ?? []).toEqual([]);
+      expect(result.created.value.mission.bot_folder_name).toBe("Reports");
       const mentioned = await run("mentioned", [{ kind: "project", id: repo, name: "fixture" }]);
       expect(mentioned.created.value.mission.project).toBe(repo);
       expect(mentioned.code).toMatchObject({ ok: true });
       const id = mentioned.created.value.mission.workspace_id;
       call({ bot_edit: { id: "b1", project: id } });
-      await control.until((_, section) => (section as DeskSection | null)?.bots?.some((bot) => bot.id === "b1" && bot.project?.id === id), "default project");
+      await control.until((_, { desk: section }) => (section as DeskSection | null)?.bots?.some((bot) => bot.id === "b1" && bot.project?.id === id), "default project");
       const fallback = await run("default");
       expect(fallback.created.value.mission.project).toBe(repo);
       expect(fallback.code).toMatchObject({ ok: true });

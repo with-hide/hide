@@ -1994,6 +1994,8 @@ export type Mission = {
   planned_title?: string | null;
   /** The external tool whose agent conducts it (PRD hide-external-control B30, D-15): listed and answered as any mission, its row and map head name the tool. */
   tool?: ToolWork;
+  /** The bot's name in place of a project when the mission uses its own folder. */
+  bot_folder_name?: string;
   workspace_id: string;
   project: string;
   checkout_path: string;

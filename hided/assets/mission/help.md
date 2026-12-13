@@ -335,6 +335,7 @@ Every worker's brief, code or general, says in its first line what the node is, 
 - A Hide Bot thread is itself the Conductor of a mission it creates.
   Follow this same guide and the mission's settings, including its merge scope, even if a brief says otherwise.
   At creation Hide uses the registered project named with `@` in the latest message, then the bot's default project.
+  If a chosen project is missing or registered only on another machine, ask the operator to name one on the bot's machine or clear the selection and any missing default.
   With neither, it uses the bot's own working folder on the machine running the bot, without adding a project.
   Start sessions with `--parent here`.
   Mission updates, child letters and the operator's answers arrive with the next turn.

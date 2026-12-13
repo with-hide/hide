@@ -217,6 +217,8 @@ pub(crate) struct StoredMission {
     checkout_path: String,
     #[serde(default)]
     plain_folder: bool,
+    #[serde(default)]
+    bot_folder: Option<String>,
     device_id: String,
     conductor: Conductor,
     status: MissionStatus,
@@ -400,6 +402,8 @@ struct MissionOut<'a> {
     checkout_path: &'a String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     plain_folder: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bot_folder: &'a Option<String>,
     device_id: &'a String,
     conductor: &'a Conductor,
     status: &'a MissionStatus,
@@ -602,6 +606,7 @@ impl<'a> MissionOut<'a> {
             workspace_id,
             checkout_path,
             plain_folder,
+            bot_folder,
             device_id,
             conductor,
             status,
@@ -655,6 +660,7 @@ impl<'a> MissionOut<'a> {
             workspace_id,
             checkout_path,
             plain_folder: *plain_folder,
+            bot_folder,
             device_id,
             conductor,
             status,
@@ -783,6 +789,7 @@ impl From<StoredMission> for Mission {
             workspace_id: stored.workspace_id,
             checkout_path: stored.checkout_path,
             plain_folder: stored.plain_folder,
+            bot_folder: stored.bot_folder,
             device_id: stored.device_id,
             conductor: stored.conductor,
             status: stored.status,

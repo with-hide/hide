@@ -62,6 +62,9 @@ pub struct MissionView {
     /// Hide AI's missions (B37).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool: Option<crate::model::ConnectionStarter>,
+    /// The bot's name in place of a project for its own folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_folder_name: Option<String>,
     pub workspace_id: String,
     pub project: String,
     pub checkout_path: String,
@@ -3062,20 +3065,20 @@ impl Runtime {
                 // the project its spawns go to, kept from now on (PRD
                 // bot-thread-conductor D-20, B2).
                 let thread = self.conductor_thread(&actor).is_some();
-                let (context, place) = if thread {
+                let (context, place, bot_folder) = if thread {
                     match self.desk_mission_context(&actor) {
                         Some((context, own_folder)) => {
-                            let place = if own_folder {
+                            let place = if own_folder.is_some() {
                                 Some((context.checkout_path.clone(), true))
                             } else {
                                 self.mission_project_of(device, &context.checkout_path)
                             };
-                            (context, place)
+                            (context, place, own_folder)
                         }
-                        None => (context, None),
+                        None => (context, None, None),
                     }
                 } else {
-                    (context, place)
+                    (context, place, None)
                 };
                 let (project, plain_folder) = match place {
                     Some(place) => place,
@@ -3103,6 +3106,7 @@ impl Runtime {
                     workspace_id: context.workspace_id.clone(),
                     checkout_path: context.checkout_path.clone(),
                     plain_folder,
+                    bot_folder,
                     device_id: device.to_owned(),
                     conductor: self.conductor_of(device, &pane, actor),
                     status: MissionStatus::Planning,
@@ -6238,6 +6242,10 @@ impl Runtime {
                 .is_some()
                 .then(|| mission.blueprint.title.clone()),
             tool: self.mission_tool(mission),
+            bot_folder_name: mission
+                .bot_folder
+                .as_deref()
+                .map(|id| self.desk_bot_name(id).unwrap_or_else(|| "Hide Bot".into())),
             workspace_id: mission.workspace_id.clone(),
             project: mission.project.clone(),
             checkout_path: mission.checkout_path.clone(),

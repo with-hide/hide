@@ -247,7 +247,7 @@ pub(crate) fn bot_folder(
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WorkFolder {
     desk: PathBuf,
-    bot: String,
+    pub(crate) bot: String,
 }
 
 impl WorkFolder {
@@ -264,7 +264,18 @@ impl WorkFolder {
     pub(crate) fn check(&self) -> Result<(), String> {
         match work_names(&self.bot).and_then(|names| owned_folder(&self.desk, &names, false)) {
             Ok(Some(_)) => Ok(()),
-            _ => Err(crate::coordination::FOLDER_GONE.into()),
+            failure => {
+                let reason = match failure {
+                    Err(FolderRefused::NotOwn(_)) => "not_owned",
+                    Err(FolderRefused::Failed(_)) => "unreadable",
+                    _ => "missing",
+                };
+                crate::diagnostic!(serde_json::json!({
+                    "component": "desk", "kind": "desk.work_folder_refused",
+                    "bot": self.bot, "reason": reason,
+                }));
+                Err(crate::coordination::FOLDER_GONE.into())
+            }
         }
     }
 }

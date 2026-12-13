@@ -1688,6 +1688,9 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "spawn_project_loading" => {
             "Hide is still reading that project's folder; run the same command again in a few seconds"
         }
+        "spawn_bot_folder_unavailable" => {
+            "This mission no longer has its original bot folder. Tell the operator and start a new mission from a live bot thread"
+        }
         "spawn_folder_unreadable" => {
             "Hide could not read the folder. For a bot's own folder check that the original folder is available on the bot's machine, then retry without --repo or --branch. For a Git repository pass --repo and --branch. If a plain-folder project moved, add it again at its new path"
         }

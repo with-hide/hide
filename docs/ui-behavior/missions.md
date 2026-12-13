@@ -25,6 +25,9 @@ Every `터미널로 이동` on the screen (the Conductor's row, a row of 내 차
 While it is on its way a quiet `여는 중…` line stands at the top of the screen, and when the pane does not come (its terminal closed, which reads `그 터미널은 이제 열려 있지 않아요.`, its device or the core refused it, or no answer within 15 seconds) the screen stays and that line says why with Dismiss; it is the same line All projects, the Overview page and Desk draw for an open pressed there (`web/src/OpeningStatus.tsx`, drawn by `CenterScreen` in `web/src/App.tsx`; with-hide/hide#2505).
 A node's or a checker's button is off only while no pane is named: a named pane whose agent row is gone is still asked for, so the press answers instead of doing nothing.
 
+A mission working in a bot's own folder stays in the table under all projects.
+It shows the bot's name in the project column and detail, and adds no filter chip.
+When such a mission and one project share the list, the filter still offers that project.
 The table's head reads `미션 · <device> · N개`, then the project chips, `모든 프로젝트` chosen first; a chip narrows the rows to that project and the count to its missions, a chip whose project lost its last mission reads as every project again, and a chip that leaves out the mission the detail shows returns to its table (B3).
 The rows are grouped 내 차례, 진행 중 (plans included), 머지 기다림 and 끝남, top down, each head with its count and a group with none not drawn; an open mission with anything in its 내 차례 stands there whatever its state, so that group's count is the sidebar row's number; 끝남 shows the last three to close and `모두 ›` opens the rest in place (`접기` folds them) (B4).
 A mission in 내 차례 is one row whatever it asks: its line is the first ask the core lists (`MissionView.asks`, the first asked first) and the rest are counted with the next named, `외 N건 (<next>)`, the same row the sidebar, the Overview and the phone draw (`missionAskText`, `missionAskMore`, `web/src/missionList.ts`; mission-126 A1).

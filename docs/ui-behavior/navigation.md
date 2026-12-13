@@ -102,6 +102,7 @@ Every group shows its first four results, so each kind that matched is on the fi
 The count is every match the window holds: no cap cuts the ranked list before it is grouped, since folding keeps what is drawn short and only the operator's ↵ draws a whole group.
 ↵ on that row unfolds the rest below it in place and the row reads `접기`, which folds them again; a group stays unfolded while the palette is open.
 A result a pane id or a number names exactly leads its group, a GitHub result too, and is never folded however many there are; `명령` is never folded.
+For a mission in a bot's own folder, search, its detail and the recent list show the bot's name in place of a project or path.
 A mission is found by its title or its project, with its progress and project under it and its device's chip when that device is not in front; ↵ opens it as a mission chip does (`openMission`), its map as a card with its checkout brought forward, on the mission screen when no list holds that checkout, and as a card on Desk's desk over Desk.
 An automation of this window's core is found by its name or its schedule, with its mark, its schedule under it and why it is paused at its end, and opens on the automation screen.
 Search covers every connected device; a result not on the device in front carries that device's chip after its title, and choosing it brings that device forward with it.

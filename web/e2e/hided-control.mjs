@@ -29,7 +29,7 @@ export async function connectControl({ origin, token, clientKind }, ms = 15_000,
   const sentKinds = [];
   let sentCount = 0;
   let rest = null;
-  let desk = null;
+  const sections = {};
   let closed = null;
   // Each `path_refused` frame the daemon answered, oldest first.
   const refusals = [];
@@ -53,7 +53,13 @@ export async function connectControl({ origin, token, clientKind }, ms = 15_000,
     ws.onmessage = (event) => {
       if (typeof event.data !== "string") return;
       const frame = JSON.parse(event.data);
-      if (frame.payload?.desk) desk = frame.payload.desk;
+      let changed = false;
+      for (const key of ["desk", "desk_mentions", "desk_threads"]) {
+        if (frame.payload?.[key]) {
+          sections[key] = frame.payload[key];
+          changed = true;
+        }
+      }
       if (terminalEvidence && frame.payload?.chunks) terminalEvidence(frame.payload.chunks);
       if (frame.type === "path_refused") {
         refusals.push(frame.payload);
@@ -63,7 +69,7 @@ export async function connectControl({ origin, token, clientKind }, ms = 15_000,
       // A snapshot carries the whole `rest`, a delta its changed top-level fields whole.
       if (frame.type === "snapshot" && frame.payload?.rest) rest = frame.payload.rest;
       else if (frame.type === "delta" && frame.payload?.rest && rest) rest = { ...rest, ...frame.payload.rest };
-      else if (!frame.payload?.desk || !rest) return;
+      else if (!changed || !rest) return;
       resolve();
       settle();
     };
@@ -88,7 +94,7 @@ export async function connectControl({ origin, token, clientKind }, ms = 15_000,
           let value;
           // A read that throws ends its wait with that error.
           try {
-            value = read(now, desk);
+            value = read(now, sections);
           } catch (error) {
             clearTimeout(timer);
             reject(error);

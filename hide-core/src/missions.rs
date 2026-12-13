@@ -2086,6 +2086,9 @@ pub struct Mission {
     /// general nodes only (`mission_needs_git`). A build before it drops the
     /// field and takes the mission as a Git project's.
     pub plain_folder: bool,
+    /// The owner of an unregistered seat folder. Keep it through a
+    /// restart or a deleted thread, even with no worker in the catalog.
+    pub bot_folder: Option<String>,
     pub device_id: String,
     pub conductor: Conductor,
     pub status: MissionStatus,
@@ -4464,7 +4467,7 @@ pub fn next_action(code: &str) -> &'static str {
             "You conduct one open mission at a time, and the refusal names the one you conduct now: finish it first (one waiting for its merges ends once the operator merges what hide mission show lists, so tell them what to merge), or close or cancel it with hide mission close, then create the next"
         }
         "mission_thread_project_unknown" => {
-            "Hide could not resolve this thread's project or bot folder. Ask the operator to check that the folder is available on the machine running the bot or name an available project with @ and retry creation"
+            "Check that the selected project is registered and available on the machine running the bot. Ask the operator to name a project there with @ or clear the selection and any missing default project, then retry when the bot folder is available"
         }
         "mission_thread_session" => {
             "A Hide Bot thread conducts the missions it starts itself, so a session it started neither makes nor takes one: report what you found to the thread the refusal names with hide letter send <it> --kind report, and it makes the mission"
@@ -5246,6 +5249,7 @@ pub(crate) mod tests {
             workspace_id: "ws-1".into(),
             checkout_path: "/repo".into(),
             plain_folder: false,
+            bot_folder: None,
             device_id: "node-a".into(),
             conductor: Conductor {
                 actor: actor("w1:p1"),

@@ -178,6 +178,50 @@ fn a_thread_makes_its_mission_in_its_project_and_conducts_it_as_itself() {
     );
 }
 
+#[test]
+fn an_unavailable_project_is_not_an_invitation_to_use_the_bot_folder() {
+    for choice in ["temporary", "another device", "missing default"] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        runtime.test_dirs.push(scratch_dir("selected-mission"));
+        runtime.test_make_bot("b3", "Reports");
+        let thread = thread_seat(&mut runtime);
+        if choice == "missing default" {
+            runtime.test_bot_project(Some(("gone", "/gone")));
+        } else {
+            runtime.test_bot_project(None);
+            let row = &mut runtime.snapshot.navigator.workspaces[0];
+            if choice == "temporary" {
+                row.registered = false;
+            } else {
+                row.device_id = "another-machine".into();
+            }
+            let path = row.path.clone();
+            let conversation = runtime.test_conversation_of(thread);
+            let id = conversation.next_id();
+            conversation.push(crate::model::DeskItem::User {
+                id,
+                text: "Investigate".into(),
+                at_ms: 2,
+                mentions: vec![crate::model::DeskMention {
+                    kind: crate::model::DeskMentionKind::Project,
+                    id: path,
+                    name: "selected".into(),
+                }],
+                attachments: Vec::new(),
+                author: Default::default(),
+                intent: None,
+            });
+        }
+        assert_eq!(
+            by_thread(&mut runtime, json!({"op":"create","title":"Report"})).unwrap_err(),
+            "mission_thread_project_unknown",
+            "{choice}"
+        );
+        assert!(runtime.missions.book.missions.is_empty());
+    }
+}
+
 /// A projectless thread works in its own seat folder with no project
 /// registration. The first worker can use it even before any pane exists.
 #[test]
@@ -201,6 +245,7 @@ fn a_projectless_thread_starts_a_plain_folder_mission_in_its_bot_folder() {
         by_thread(&mut runtime, create).unwrap();
         let mission = runtime.missions.book.get("mission-1").unwrap();
         assert!(mission.plain_folder);
+        assert_eq!(mission.bot_folder.as_deref(), Some(bot.unwrap_or("hide")));
         assert_eq!(mission.project, expected);
         assert_eq!(mission.checkout_path, expected);
         assert_eq!(mission.blueprint.destination, None);
@@ -240,6 +285,22 @@ fn a_projectless_thread_starts_a_plain_folder_mission_in_its_bot_folder() {
             )
             .unwrap();
         assert_eq!(prepared.spawn_place(), Some((expected.as_str(), None)));
+        if let Some(bot) = bot {
+            runtime.test_bot_leaving(bot);
+            let actor = &runtime
+                .missions
+                .book
+                .get("mission-1")
+                .unwrap()
+                .conductor
+                .actor;
+            assert_eq!(
+                runtime
+                    .desk_worker_folder(actor, None, Some(&expected))
+                    .unwrap_err(),
+                "spawn_bot_folder_unavailable"
+            );
+        }
     }
 }
 
