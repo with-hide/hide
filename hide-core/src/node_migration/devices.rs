@@ -964,6 +964,7 @@ mod tests {
         mission.set_node_records(vec![json!({
             "key": "a", "title": "node a", "kind": "change", "status": "planned",
             "remote_folder": [device, "/srv/p-review"],
+            "more": [{"repo": "lib", "remote_folder": [device, "/srv/lib-review"]}],
         })]);
         mission.handover = Some(crate::missions::Handover {
             token: "0123456789abcdef0123".into(),
@@ -1484,6 +1485,11 @@ mod tests {
             assert_eq!(mission["conductor"]["actor"]["device_id"], MACHINE);
             assert_eq!(mission["conductor"]["session"]["device_id"], MACHINE);
         }
+        // A node's check folder follows in its first repository and in each
+        // after it (PRD mission-multi-repo B-30).
+        let record = &read(&folder, "mission-1.json")["missions"][0]["nodes"][0];
+        assert_eq!(record["remote_folder"][0], MACHINE);
+        assert_eq!(record["more"][0]["remote_folder"][0], MACHINE);
         assert_eq!(
             name_devices(state, &node()).unwrap(),
             DeviceNames::default()

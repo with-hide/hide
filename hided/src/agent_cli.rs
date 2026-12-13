@@ -38,7 +38,8 @@ Hand a step of your own plan to the agent with --parent here --plan-node <key> i
 
 Choose where the agent works with --repo and --branch:
   In a Git project the agent works in its own worktree: --repo names the repository and --branch the branch
-  it has out there (a new branch makes a new worktree, at --path when given). They are required there.
+  it has out there (a new branch makes a new worktree, at --path when given). They are required there, but a
+  mission node's worker may leave out --repo: it works in the repository its node names.
   In a project that is a plain folder, not a Git repository, the agent works in the folder itself, on no branch:
   leave out both to start it in your own folder, or give --repo alone to name a plain-folder project
   (of the --device device too). A Git project asked without them is refused with spawn_repo_required.
@@ -239,11 +240,12 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Parsed, S
             let kind = take("--kind")?;
             // A plain folder's agent works in the folder, on no branch: both
             // left out name the caller's own (with-hide/hide#2479).
+            // A mission node's worker may leave out --repo: its node names
+            // its repository (PRD mission-multi-repo B-6); any other spawn on
+            // a branch without one is refused by the core
+            // (spawn_repo_required).
             let repo = take("--repo").ok();
             let branch = take("--branch").ok();
-            if branch.is_some() && repo.is_none() {
-                return Err("--branch names a branch of the repository --repo names; give --repo too".into());
-            }
             if branch.is_none() && flags.contains_key("--path") {
                 return Err("--path names the folder of a new worktree on --branch; give --repo and --branch too".into());
             }
@@ -671,10 +673,11 @@ mod tests {
             place(&["--repo", "/repo", "--branch", "topic"]),
             Ok((Some("/repo".to_owned()), Some("topic".to_owned())))
         );
-        assert!(
-            place(&["--branch", "topic"])
-                .unwrap_err()
-                .contains("give --repo too")
+        // A mission node's worker may leave out --repo; the core refuses any
+        // other spawn on a branch without one (spawn_repo_required).
+        assert_eq!(
+            place(&["--branch", "topic"]),
+            Ok((None, Some("topic".to_owned())))
         );
         assert!(
             place(&["--repo", "/repo", "--path", "/repo.worktrees/topic"])

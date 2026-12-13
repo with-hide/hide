@@ -3,12 +3,12 @@ import type { Actions } from "../../actions";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { answerView, reasonKey, useMissionAnswer, type AnswerView } from "../../missionAnswer";
-import { missionNumber, missionPulls, turnItems, type TurnItem } from "../../missions";
+import { missionNumber, missionPullCard, missionPulls, nodeRepo, pullKey, turnItems, type TurnItem } from "../../missions";
 import { useWorkerEscalation } from "../../missionWorkers";
 import { MissionTurnItem } from "../../MissionTurn";
 import { PR_LOOK } from "../../prMark";
 import { machineName } from "../../screenMachine";
-import type { DeskItem, LinkedView, Mission } from "../../snapshot";
+import type { DeskItem, LinkedView, Mission, MissionNode, MissionNodePr } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { answerLineSent, pendingAnswer, threadMissions, threadMissionView, type ThreadMissionView } from "../../threadMission";
 import { useUiStore } from "../../ui";
@@ -99,12 +99,18 @@ export function useThreadMission(thread: number, asking: readonly string[], reco
       onOpen={() => open(mission.id)}
     />
   ) : null;
+  // A pull request opens in its own repository's project, by the address the core carries for it: two repositories' #12 are two cards (PRD mission-multi-repo D-18, review S2).
+  const openPull = (one: Mission, node: MissionNode, pr: MissionNodePr) => {
+    const card = missionPullCard(one, node, pr);
+    if (card && "url" in card) actions.openSessionPullRequest(card.url, "here");
+    else if (card) actions.openPrCard(card.number.workspace_id, card.number.number);
+  };
   const pending = mission ? pendingAnswer(view, items, mission.id) : null;
   const foot = ended.length > 0 || pending ? (
     <div className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col gap-sm pb-sm" data-thread-mission-foot={ended.map((one) => one.id).join(" ")}>
       {ended.map((one) => {
         const over = (one === mission && shown ? shown : threadMissionView(one, answerView(one, null, null), [])).ended;
-        return over ? <div key={one.id} className="px-lg"><ThreadMissionEnd mission={one} ended={over} onReport={() => actions.openMission(one.id)} onPull={(number) => actions.openPrCard(one.workspace_id, number)} /></div> : null;
+        return over ? <div key={one.id} className="px-lg"><ThreadMissionEnd mission={one} ended={over} onReport={() => actions.openMission(one.id)} onPull={(node, pr) => openPull(one, node, pr)} /></div> : null;
       })}
       {pending && mission ? (
         <div className="px-lg py-xs" data-thread-mission-pending={mission.id}>
@@ -209,7 +215,7 @@ function DecisionPart({ mission, view, device, onSend, onView }: { mission: Miss
 }
 
 /** ② The mission's end: its mark, `미션 완료 · 13/13`, what it left waiting, and its report and pull requests. */
-export function ThreadMissionEnd({ mission, ended, onReport, onPull }: { mission: Mission; ended: NonNullable<ThreadMissionView["ended"]>; onReport: () => void; onPull: (number: number) => void }) {
+export function ThreadMissionEnd({ mission, ended, onReport, onPull }: { mission: Mission; ended: NonNullable<ThreadMissionView["ended"]>; onReport: () => void; onPull: (node: MissionNode, pr: MissionNodePr) => void }) {
   const { t } = useInterfaceTranslation();
   if (ended.status === "merge_wait") return <MissionMergeCard mission={mission} onOpen={onReport} onPull={onPull} />;
   const pulls = missionPulls(mission);
@@ -231,7 +237,7 @@ export function ThreadMissionEnd({ mission, ended, onReport, onPull }: { mission
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-(--size-pr-popover)" aria-label={t("mission.prs")}>
               {pulls.map(({ node, pr }) => (
-                <DropdownMenuItem key={pr.number} onSelect={() => onPull(pr.number)} title={node.title} data-thread-mission-pull={pr.number}>
+                <DropdownMenuItem key={pullKey(pr.repo ?? nodeRepo(node), pr.number)} onSelect={() => onPull(node, pr)} title={node.title} data-thread-mission-pull={pr.number}>
                   <MissionPrMark number={pr.number} reference={pr.reference} state={pr.state} stale={mission.github_stale} />
                   <span className="min-w-0 flex-1 truncate">{node.title}</span>
                   {pr.state ? <span className={cn("shrink-0 text-caption", PR_LOOK[pr.state].tone)}>{t(PR_LOOK[pr.state].word)}</span> : null}

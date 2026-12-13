@@ -1381,18 +1381,18 @@ fn check_target(
     device: &str,
     kind: &str,
     intent: &str,
-    repository: Option<&str>,
+    // The repository folder still to judge there, and the mission's spawn
+    // it is, whose folder's repository is read there by its host's id.
+    repository: Option<(&str, Option<&crate::runtime::missions::MissionAdmission>)>,
     agent: bool,
 ) -> Result<(), String> {
     use crate::node_access::{LinkError, call_as};
     use hide_node_link::{cleanup::RepositoryDirs, protocol::Call};
-    let (link, engine) = client
-        .runtime
-        .upgrade()
-        .ok_or("delivery_unavailable")?
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
-        .spawn_target(&actor.device_id, device)?;
+    let (link, engine) = {
+        let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+        let mut runtime = runtime.lock().map_err(|_| "delivery_unavailable")?;
+        runtime.spawn_target(&actor.device_id, device)?
+    };
     // A node that did not answer says nothing about the repository or the
     // CLI, so it is the device that is unavailable; only its own answer can
     // refuse them.
@@ -1407,7 +1407,7 @@ fn check_target(
             _ => Some("machine_unavailable".to_owned()),
         }
     };
-    if let Some(repository) = repository {
+    if let Some((repository, admission)) = repository {
         match call_as::<Option<RepositoryDirs>>(
             link.as_ref(),
             Call::Repository {
@@ -1415,7 +1415,18 @@ fn check_target(
             },
             TARGET_CHECK_TIMEOUT,
         ) {
-            Ok(Some(_)) => {}
+            Ok(Some(_)) => {
+                if let Some(admission) = admission {
+                    let read = |call: Call| {
+                        call_as::<serde_json::Value>(link.as_ref(), call, TARGET_CHECK_TIMEOUT)
+                            .map_err(|error| {
+                                unavailable("repository", error)
+                                    .unwrap_or("repository_unavailable".into())
+                            })
+                    };
+                    mission_folder(client, device, repository, admission, read)?;
+                }
+            }
             Ok(None) => return Err("repository_unavailable".into()),
             Err(error) => {
                 return Err(
@@ -1440,6 +1451,86 @@ fn check_target(
         Err(error) => {
             Err(unavailable("agent_installed", error).unwrap_or("agent_not_installed".into()))
         }
+    }
+}
+
+/// A mission's spawn into `folder` on the device `device` (PRD
+/// mission-multi-repo D-13, review S5): the repository the folder is in is
+/// read by the id its code host gives it, by the name its `origin` gives,
+/// as the device's projects are read (`Runtime::mission_folder_reads`). A
+/// node's worker starts only once that id is its node's repository's; it is
+/// told to try the same intent again while the id is not read yet
+/// (`mission_projects_loading`), and refused in a clone of another
+/// repository or where the read failed. Any other spawn of the mission's,
+/// a checker's, only asks that read, for the node it is bound to later.
+fn mission_folder(
+    client: &Client,
+    device: &str,
+    folder: &str,
+    admission: &crate::runtime::missions::MissionAdmission,
+    read: impl Fn(hide_node_link::protocol::Call) -> Result<Value, String>,
+) -> Result<(), String> {
+    use hide_node_link::protocol::Call;
+    let expected = admission
+        .repository
+        .as_deref()
+        .filter(|_| admission.node_worker);
+    let facts: hide_node_link::catalog::PathFacts =
+        serde_json::from_value(read(Call::PathFacts {
+            paths: vec![folder.to_owned()],
+        })?)
+        .map_err(|_| "repository_unavailable")?;
+    let Some(main) = facts
+        .paths
+        .get(folder)
+        .and_then(|fact| fact.repository.as_ref())
+        .map(|place| place.main_root.clone())
+    else {
+        return Err("repository_unavailable".into());
+    };
+    // PathFacts identifies the main worktree, not which clone occupies
+    // that path now. Read the current origin before using any previous id.
+    let worktrees: Option<hide_node_link::worktrees::RepositoryWorktrees> =
+        serde_json::from_value(read(Call::Worktrees {
+            path: main.clone(),
+            bases: Default::default(),
+            base_override: None,
+            remote_default: None,
+            reuse_unchanged: false,
+        })?)
+        .map_err(|_| "repository_unavailable")?;
+    let origin = worktrees
+        .and_then(|facts| facts.origin_url)
+        .map(|url| hide_node_link::catalog::without_credentials(&url));
+    let known = client
+        .runtime
+        .upgrade()
+        .ok_or("delivery_unavailable")?
+        .lock()
+        .map_err(|_| "delivery_unavailable")?
+        .read_spawn_folder(device, &main, origin);
+    expected.map_or(Ok(()), |expected| folder_verdict(folder, &known, expected))
+}
+
+/// Whether a node's worker may start in `folder`, whose repository Hide read
+/// there as `known`, for a node whose repository's id is `expected`.
+fn folder_verdict(
+    folder: &str,
+    known: &crate::runtime::missions::FolderRead,
+    expected: &str,
+) -> Result<(), String> {
+    use crate::runtime::missions::FolderRead;
+    match known {
+        FolderRead::Id(id) if id == expected => Ok(()),
+        FolderRead::Id(_) => Err(super::refusal(
+            "mission_machine_no_repository",
+            &format!("{folder} is a clone of another repository"),
+        )),
+        FolderRead::Failed(why) => Err(super::refusal(
+            "mission_machine_no_repository",
+            &format!("{folder}: {why}"),
+        )),
+        FolderRead::Unread => Err("mission_projects_loading".into()),
     }
 }
 
@@ -1721,7 +1812,7 @@ fn spawn(
                 // reachable: the repository and the agent were already used.
                 // A plain folder is no repository; its project is judged
                 // below and by the core (`Runtime::spawn_place`).
-                (!started && branch.is_some()).then_some(repo.as_str()),
+                (!started && branch.is_some()).then_some((repo.as_str(), mission.as_deref())),
                 !started,
             )?;
         }
@@ -3326,6 +3417,33 @@ fn overridden_later(kind: &str, name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// A node's worker on a device starts only in a folder whose repository
+    /// Hide read there with the id of its node's repository; one with
+    /// another id or whose read failed is refused, and one not read yet is
+    /// told to try again (review S5).
+    #[test]
+    fn a_device_folder_is_judged_by_the_id_its_host_gives_its_repository() {
+        use crate::runtime::missions::FolderRead;
+        let verdict = |known: FolderRead| super::folder_verdict("/srv/lib", &known, "R_3");
+        assert_eq!(verdict(FolderRead::Id("R_3".into())), Ok(()));
+        let other = verdict(FolderRead::Id("R_9".into())).unwrap_err();
+        assert_eq!(
+            super::super::split_refusal(&other),
+            (
+                "mission_machine_no_repository",
+                Some("/srv/lib is a clone of another repository")
+            )
+        );
+        let failed = verdict(FolderRead::Failed("gh is not signed in".into())).unwrap_err();
+        assert_eq!(
+            super::super::split_refusal(&failed).1,
+            Some("/srv/lib: gh is not signed in")
+        );
+        assert_eq!(
+            verdict(FolderRead::Unread),
+            Err("mission_projects_loading".to_owned())
+        );
+    }
     /// The host's own git answering for real repositories on this machine.
     struct OwnHost(hide_host::serve::Env);
     impl crate::node_access::NodeLink for OwnHost {
@@ -3430,6 +3548,16 @@ mod tests {
         assert!(refused.contains(&wire(&other)), "{refused}");
         assert!(refused.contains(&wire(&project)), "{refused}");
         assert_eq!(destination(&wire(&other), &admission(false)), Ok(None));
+        // A node's repository that records no destination is judged the
+        // same way (review S5): another repository is refused, its own
+        // starts from the branch its folder has out.
+        let undestined = MissionAdmission {
+            destination: None,
+            ..admission(true)
+        };
+        let refused = destination(&wire(&other), &undestined).unwrap_err();
+        assert!(refused.starts_with("mission_other_repository"), "{refused}");
+        assert_eq!(destination(&wire(&project), &undestined), Ok(None));
         let elsewhere = MissionAdmission {
             project: None,
             ..admission(true)

@@ -107,6 +107,10 @@ pub struct MissionEvent {
     pub count: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr: Option<u32>,
+    /// The repository of `pr` by key, when it is not its node's first
+    /// (`missions::Attention::repo`, PRD mission-multi-repo D-14).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
     /// Where an `answered` event's answer came from. Every answer names it,
     /// from the first build that kept events, so an `answered` event with
     /// none is a withdrawal: no one answered, a Hide Bot thread Conductor
@@ -149,6 +153,7 @@ impl MissionEvent {
             options: Vec::new(),
             count: None,
             pr: None,
+            repo: None,
             source: None,
             criterion: None,
             strength: None,

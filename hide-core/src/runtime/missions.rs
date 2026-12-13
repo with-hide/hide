@@ -4,7 +4,7 @@
 //! admitted against; the wake a mission's pull request change sends its
 //! Conductor; and the record going with its Conductor's archived session.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -81,6 +81,9 @@ pub struct MissionView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub destination: Option<String>,
     pub cap: u8,
+    /// The mission's repositories, its home first (PRD mission-multi-repo
+    /// D-1): `project`, `workspace_id` and `destination` stay the home's.
+    pub repos: Vec<MissionRepoView>,
     /// Made before node criteria: its nodes show their sentence only and
     /// nothing is gated (PRD mission-map-git-criteria B23).
     pub exempt: bool,
@@ -272,6 +275,11 @@ pub struct NodeView {
     /// Every pull request the node holds, the current one last (PRD
     /// mission-node-simple D-10): the card draws one PR mark each.
     pub prs: Vec<NodePrView>,
+    /// The repositories the node works in, its first one first (PRD
+    /// mission-multi-repo D-1, D-18), each with where its work there goes;
+    /// the node's own `pr`, `base_pr`, `stack` and `landing` stay a summary
+    /// of them all, which a phone app from before them reads.
+    pub repos: Vec<NodeRepoView>,
     pub base_pr: Option<u32>,
     /// `base_pr` as its host's unit names it (`!12` on gitlab.com); absent
     /// with no base, while the project's repository is not read, and from a
@@ -614,10 +622,16 @@ fn waiting_on(
                 Some(CriterionKind::Own | CriterionKind::Check | CriterionKind::Defect) => {
                     WaitingOn::Worker
                 }
+                // A node stacked on another, or on a line of one of another
+                // repository's, waits on that one's merge first (PRD
+                // mission-multi-repo D-8).
                 None if view.pr_state.is_some_and(|state| state != PrState::Merged) => {
-                    match &view.stack {
-                        Some(stack) => WaitingOn::Below {
-                            node: stack.on.clone(),
+                    match mission
+                        .node(&view.key)
+                        .and_then(|node| super::mission_landing::merges_after_below(mission, node))
+                    {
+                        Some(below) => WaitingOn::Below {
+                            node: below.key.clone(),
                         },
                         None => WaitingOn::Merge,
                     }
@@ -689,6 +703,9 @@ fn newest_letters(
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct NodePrView {
     pub number: u32,
+    /// The key of the repository it is in (`MissionView::repos`): two
+    /// repositories of a mission may each hold a `#12` (D-7).
+    pub repo: String,
     pub state: Option<PrState>,
     pub url: Option<String>,
     /// As its host's unit names it, as `NodeView::pr_reference` is made;
@@ -700,6 +717,45 @@ pub struct NodePrView {
     /// has not answered for it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+}
+
+/// One repository of a mission (`Mission::repositories`) as every screen
+/// reads it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct MissionRepoView {
+    pub key: String,
+    /// Its folder's name as it is written (`Web App`), which a screen
+    /// shows: the key is Hide's own spelling of it.
+    pub label: String,
+    /// Its main worktree, or a plain home folder, on the mission's machine.
+    pub root: String,
+    /// A Git repository; false for a home that is a plain folder.
+    pub git: bool,
+    /// The branch its results go to: the one it records, else its default
+    /// branch as Hide last read it; absent while neither is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destination: Option<String>,
+    /// The catalog project of its root, where its pull request cards open;
+    /// absent for a repository no project row holds (D-3).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
+    /// A node of the mission works in it.
+    pub worked: bool,
+}
+
+/// One repository a node works in (`NodeView::repos`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct NodeRepoView {
+    pub key: String,
+    /// The branch its work there goes to, as `MissionRepoView::destination`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destination: Option<String>,
+    /// Where its work there stands in that branch (`NodeView::landing`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub landing: Option<NodeLanding>,
+    /// The node it stacks on there (`NodeView::stack`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stack: Option<NodeStack>,
 }
 
 /// Where an outside node's work goes (`NodeView::outside`).
@@ -829,6 +885,9 @@ pub(crate) fn skipped_alone(mission: &Mission) -> Vec<SkippedAloneView> {
 pub struct AttentionView {
     pub reason: crate::missions::AttentionReason,
     pub pr: Option<u32>,
+    /// The key of the repository `pr` is in, with `pr` (D-7).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
     /// `pr` as its host's unit names it, as `NodeView::pr_reference` is
     /// made, so an unplanned change request no node holds reads `!12` on
     /// gitlab.com; absent with none, while the project's repository is not
@@ -849,28 +908,125 @@ pub struct AttentionView {
     pub unmet_nodes: u32,
 }
 
+/// The paths of the repositories a plan names, to be read on the mission's
+/// machine off the runtime's lock (`Runtime::plan_repository_asks`).
+pub(crate) struct PlanRepositoryAsk {
+    node: std::sync::Arc<dyn crate::node_access::NodeLink>,
+    paths: Vec<String>,
+}
+
+/// The folders on devices a mission's spawns ask to read
+/// (`Runtime::mission_folder_reads`); past it the oldest asked goes.
+const MISSION_FOLDER_READ_LIMIT: usize = 64;
+
+const NO_DEVICE_REPOSITORY_NAME: &str =
+    "no named repository link and no origin that identifies a repository on a supported code host";
+
+/// What Hide read of a device folder's repository
+/// (`Runtime::mission_folder_read`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum FolderRead {
+    /// The id its code host gives it, which a rename keeps.
+    Id(String),
+    /// Its read failed: what to fix, in words the Conductor acts on.
+    Failed(String),
+    /// No read has answered yet.
+    Unread,
+}
+
+/// How long a plan waits for its machine to read the paths it names.
+const PLAN_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+impl PlanRepositoryAsk {
+    /// What the machine says of each path (`mission_repos::read_of`); each
+    /// is refused as unread when the machine does not answer.
+    pub(crate) fn read(self) -> crate::mission_repos::RepoReads {
+        let ask = |paths: Vec<String>| {
+            let count = paths.len();
+            let answer = crate::node_access::call_as::<hide_node_link::catalog::PathFacts>(
+                self.node.as_ref(),
+                hide_node_link::protocol::Call::PathFacts { paths },
+                PLAN_READ_TIMEOUT,
+            );
+            if let Err(error) = &answer {
+                crate::diagnostic!(json!({
+                    "component": "missions", "kind": "mission.plan_repos_unread",
+                    "paths": count, "cause": error.to_string(),
+                }));
+            }
+            answer.ok()
+        };
+        let answer = ask(self.paths.clone());
+        let fact = |path: &str| answer.as_ref().and_then(|facts| facts.paths.get(path));
+        // A path in a linked worktree names its repository, whose branch is
+        // the one its main worktree has out (PRD mission-multi-repo D-6):
+        // that folder is asked too when the plan did not name it.
+        let linked = |path: &str| {
+            fact(path)
+                .and_then(|fact| fact.repository.as_ref())
+                .filter(|place| place.root != place.main_root)
+        };
+        let mains: Vec<String> = self
+            .paths
+            .iter()
+            .filter_map(|path| linked(path))
+            .map(|place| place.main_root.clone())
+            .filter(|main| fact(main).is_none())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let more = (!mains.is_empty()).then(|| ask(mains)).flatten();
+        let main_branch = |main: &str| {
+            fact(main)
+                .or_else(|| more.as_ref().and_then(|facts| facts.paths.get(main)))
+                .and_then(|fact| fact.repository.as_ref())
+                .and_then(|place| place.branch.clone())
+        };
+        self.paths
+            .iter()
+            .map(|path| {
+                let mut read = crate::mission_repos::read_of(fact(path));
+                if let crate::mission_repos::RepoRead::Repository {
+                    root,
+                    branch,
+                    remotes,
+                } = &mut read
+                {
+                    if linked(path).is_some() {
+                        *branch = main_branch(root);
+                    }
+                    *remotes = answer
+                        .as_ref()
+                        .and_then(|facts| facts.remote_addresses.get(root.as_str()))
+                        .cloned()
+                        .unwrap_or_default();
+                }
+                (path.clone(), read)
+            })
+            .collect()
+    }
+}
+
 /// A spawn admitted as one of a mission's workers: its cap is checked in
 /// the ledger, with the workers it already has.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct MissionAdmission {
     pub mission: String,
     pub cap: u8,
-    /// The mission's destination, where a new worktree of its starts (PRD
-    /// mission-destination D-04); none for a mission that records none,
-    /// which starts from the branch the repository's own folder has out.
+    /// The destination of the repository the spawn works in, where a new
+    /// worktree of its starts (PRD mission-destination D-04): a node's
+    /// worker's node's repository (PRD mission-multi-repo D-9), any other
+    /// spawn's the home; none for a repository that records none, which
+    /// starts from the branch its own folder has out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub destination: Option<String>,
-    /// The mission's project folder, when the destination is a branch of it
-    /// only if the spawn's repository is that one: a spawn on the mission's
-    /// own machine. The spawn reads both repositories there, off the lock,
-    /// and compares them by the Git directory they share, so any spelling of
-    /// the folder, a link to it or one of its worktrees is the project
-    /// (with-hide/hide#2634). None for a worker on another machine, admitted
-    /// above as the same GitHub repository, and for a mission with no
-    /// destination.
+    /// On the mission's machine, the main worktree every node worker must
+    /// match, or the home whose destination another spawn may inherit.
+    /// The executor compares shared Git directories off the lock, so links
+    /// and other worktrees match too (with-hide/hide#2634).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
-    /// The spawn is a node's worker, which works in the mission's project
+    /// The spawn is a node's worker, which works in its node's repository
     /// only: one sent to another repository is refused
     /// (`mission_other_repository`) rather than started without the
     /// destination.
@@ -879,6 +1035,13 @@ pub struct MissionAdmission {
     /// Only an own-folder start needs the seat's folder check off the lock.
     #[serde(skip)]
     pub(crate) bot_folder: Option<crate::desk::bots::WorkFolder>,
+    /// The id the code host gives the node's repository, for a node's
+    /// worker on another machine: the spawn starts it only in a folder whose
+    /// repository Hide read there with this id, and asks that read first for
+    /// a folder no project there holds (PRD mission-multi-repo D-13, review
+    /// S5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
     /// The registrations closed now, which Reopen closed holds and which
     /// hold no place under the cap (`closed_registrations.rs`).
     #[serde(default)]
@@ -1257,11 +1420,15 @@ fn tell_ci(mission: &mut Mission, node: &str, number: u32, result: CiResult) {
 /// it holds; whether anything moved.
 fn refresh_seen(
     mission: &mut Mission,
-    project: &crate::model::GithubProjectSnapshot,
+    reads: &crate::mission_repos::RepoPulls<'_>,
     now: u64,
 ) -> bool {
     let mut moved = false;
-    for node in &mut mission.nodes {
+    let plans = &mission.blueprint.nodes;
+    for (at, node) in mission.nodes.iter_mut().enumerate() {
+        let Some(project) = plans.get(at).and_then(|plan| reads.of_plan(plan)) else {
+            continue;
+        };
         for number in node.prs.clone() {
             let Some(pull) = project
                 .pull_requests
@@ -1280,24 +1447,55 @@ fn refresh_seen(
 /// mission test of this module reads.
 #[cfg(test)]
 pub(super) fn wake_body(mission: &Mission, wake: &PendingWake) -> String {
-    wake_words(mission, wake, &crate::github::host::GITHUB)
+    wake_words(mission, wake, &|_| &crate::github::host::GITHUB)
 }
 
-/// The letter one recorded wake sends, naming a change request and its
-/// create command as `unit`, the host of the mission's project, does.
-pub(super) fn wake_words(
+/// The host whose words name the change requests of the node of a key
+/// (`Runtime::node_unit`): each node's repository's.
+pub(super) type UnitFor<'a> = dyn (Fn(&str) -> &'static dyn crate::code_host::CodeHost) + 'a;
+
+/// Change request `number` of repository `repo` in its host's words, after
+/// the repository's key once the mission works in more than one (PRD
+/// mission-multi-repo D-18, review S3): `PR #12`, `be-a #12`, `lab !7`.
+pub(super) fn pull_words(
     mission: &Mission,
-    wake: &PendingWake,
     unit: &dyn crate::code_host::CodeHost,
+    repo: &str,
+    number: u32,
 ) -> String {
+    if mission.names_repositories() {
+        format!("{repo} {}", unit.number_label(number))
+    } else {
+        unit.change_request_name(number)
+    }
+}
+
+/// The letter one recorded wake sends, naming each change request and its
+/// create command as the host of the repository its node works in does
+/// (`units`), by its repository too once the mission works in more than one.
+pub(super) fn wake_words(mission: &Mission, wake: &PendingWake, units: &UnitFor<'_>) -> String {
+    let unit = units(&wake.node);
+    let node = mission.nodes().find(|node| node.key == wake.node);
+    let repo = wake.repo.clone().unwrap_or_else(|| {
+        node.map(|node| super::mission_landing::node_repo_key(mission, node))
+            .unwrap_or_default()
+    });
     let pr = wake.pr.map_or_else(
         || "The PR".to_owned(),
-        |number| unit.change_request_name(number),
+        |number| pull_words(mission, unit, &repo, number),
     );
-    let node = mission.nodes().find(|node| node.key == wake.node);
     let met = || match node.and_then(|node| node.plan.wait_target.as_ref()) {
         Some(crate::waits::WaitTarget::Branch(branch)) => format!("Branch {branch} is in main"),
-        Some(crate::waits::WaitTarget::Pr(number)) => format!("PR #{number} is in main"),
+        Some(crate::waits::WaitTarget::Pr(number)) => {
+            format!("{} is in main", pull_words(mission, unit, &repo, *number))
+        }
+        // A CI wait names its change request in its host's words by its
+        // repository once the mission names them (review S3); a mission in
+        // one repository reads as it did.
+        Some(crate::waits::WaitTarget::Ci(number)) if mission.names_repositories() => format!(
+            "The wait for {} CI is met",
+            pull_words(mission, unit, &repo, *number)
+        ),
         Some(target) => format!("The wait for {} is met", target.words()),
         None => format!("{pr} is in main"),
     };
@@ -1313,7 +1511,7 @@ pub(super) fn wake_words(
     // A wake about a node's review round or the plan rides `new_head`,
     // which a build before it words as news (`RoundWake`).
     if let Some(round) = wake.round {
-        return round_body(mission, wake, node, round, unit, &news);
+        return round_body(mission, wake, node, round, units, &news);
     }
     let body = match wake.event {
         WakeEvent::Merged => news(format!("{pr} was merged"), PR_ACT),
@@ -1810,7 +2008,7 @@ fn round_body(
     wake: &PendingWake,
     node: Option<Node<'_>>,
     round: RoundWake,
-    unit: &dyn crate::code_host::CodeHost,
+    units: &UnitFor<'_>,
     news: &dyn Fn(String, &str) -> String,
 ) -> String {
     let short = |commit: &str| commit.get(..7).unwrap_or(commit).to_owned();
@@ -1940,12 +2138,16 @@ fn round_body(
             )
         }
         (RoundWake::Ready, Some(node)) => {
-            let name = |number: Option<u32>| {
+            // Each pull request in its own node's host's words, by its
+            // repository once the mission works in more than one (S3).
+            let name_of = |of: Node<'_>, number: Option<u32>| {
+                let repo = super::mission_landing::node_repo_key(mission, of);
                 number.map_or_else(
                     || "The PR".to_owned(),
-                    |number| unit.change_request_name(number),
+                    |number| pull_words(mission, units(&of.key), &repo, number),
                 )
             };
+            let name = |number: Option<u32>| name_of(node, number);
             let commit = wake.head.as_deref().map_or_else(|| "-".to_owned(), short);
             // What a person still owes, and how the Conductor gets it.
             let (owes, gets): (Vec<&str>, Vec<&str>) = wake
@@ -1966,8 +2168,9 @@ fn round_body(
             if !owes.is_empty() {
                 what = format!("{what}, but {}", owes.join(" and "));
             }
-            // A stacked pull request merges after the one below it.
-            let below = mission.stacks_on(node).filter(|below| {
+            // A stacked pull request merges after the one below it, and so
+            // does one on a line of another repository's (D-8).
+            let below = mission.merges_after(node).filter(|below| {
                 below
                     .current_pr()
                     .and_then(|number| below.seen(number))
@@ -1986,7 +2189,7 @@ fn round_body(
                 }
                 Some(below) => format!(
                     "{} of node {} below it merges first, then merge this one",
-                    name(below.current_pr()),
+                    name_of(below, below.current_pr()),
                     below.key
                 ),
                 None => "merge it".to_owned(),
@@ -2118,6 +2321,7 @@ pub(super) fn wake_about(
         seq: 0,
         node,
         pr,
+        repo: None,
         event,
         head,
         to: None,
@@ -2325,9 +2529,13 @@ fn wake_key(wake: &PendingWake) -> String {
         .head
         .as_deref()
         .map_or("-", |head| head.get(..12).unwrap_or(head));
-    let pr = wake
-        .pr
-        .map_or_else(|| "-".to_owned(), |number| number.to_string());
+    // A pull request of a repository the wake names is that repository's:
+    // two repositories' #12 are two facts (review O1). A wake of a node's
+    // first repository names none and keeps the key it had.
+    let pr = wake.pr.map_or_else(
+        || "-".to_owned(),
+        |number| crate::missions::pr_key(wake.repo.as_deref(), number),
+    );
     let fact = format!("{}:{}:{pr}:{head}", wake.event.as_str(), wake.node);
     match wake.event {
         // One result on one head is one letter, whichever read found it.
@@ -2441,6 +2649,11 @@ fn settle_closed_refusals(book: &mut crate::missions::MissionBook) {
         }
     }
 }
+
+/// Why a plain-folder mission's node reads no pull request yet: Hide records
+/// the repository its worker started in once the delivery ledger reads
+/// (`bind_worker_repository`), and a plan can name it now.
+const REPO_UNDECIDED: &str = "repo undecided: Hide records the repository the node's worker started in once the agent ledger reads; to decide it now, name it in the node's \"repos\" in the plan";
 
 impl Runtime {
     pub(crate) fn install_mission_store(
@@ -2631,7 +2844,7 @@ impl Runtime {
         if mission.status != MissionStatus::MergeWait
             || !stack_settled(mission)
             || self
-                .close_held(mission, self.mission_pulls(mission))
+                .close_held(mission, &self.mission_pulls(mission))
                 .is_some()
         {
             return false;
@@ -2899,8 +3112,10 @@ impl Runtime {
         self.mission_command_with(device, caller, expected, command, None)
     }
 
-    /// `mission_command`, with the shelved mission the command names read
-    /// back off the lock (`Core::mission_command`), or why it could not be.
+    /// `mission_command_read`, with the paths a plan names read here, under
+    /// the lock, which only a test does: a start reads them off the lock
+    /// (`Core::mission_command`).
+    #[cfg(test)]
     pub(crate) fn mission_command_with(
         &mut self,
         device: &str,
@@ -2909,6 +3124,66 @@ impl Runtime {
         command: MissionCommand,
         visiting: Option<Result<Visiting, String>>,
     ) -> Result<(Value, bool), String> {
+        let reads = self
+            .plan_repository_asks(device, caller, &command)
+            .map(PlanRepositoryAsk::read)
+            .unwrap_or_default();
+        self.mission_command_read(device, caller, expected, command, visiting, reads)
+    }
+
+    /// The repositories a plan names that the mission's machine should read
+    /// before it is judged (PRD mission-multi-repo D-3), with that machine's
+    /// link, taken under the lock and asked after it is released; none for
+    /// any other command, a caller who conducts no mission it could plan, a
+    /// plan that names no repository besides the home, or a machine Hide
+    /// cannot reach now (the plan is refused as not read then).
+    pub(crate) fn plan_repository_asks(
+        &mut self,
+        device: &str,
+        caller: &str,
+        command: &MissionCommand,
+    ) -> Option<PlanRepositoryAsk> {
+        let MissionCommand::Plan { mission, plan } = command else {
+            return None;
+        };
+        let actor = match Caller::parse(caller) {
+            broad @ (Caller::Access { .. } | Caller::Desk { .. }) => {
+                self.broad_authority(device, broad, crate::access::mission_need(command))
+                    .ok()?
+                    .0
+            }
+            Caller::Pane(pane) => {
+                let pane = crate::address::named_pane_id(self.node.as_str(), device, pane);
+                self.delivery_observations.get(&pane)?.actor.clone()
+            }
+            _ => return None,
+        };
+        let id = self
+            .conducted_mission(&actor, mission.as_deref(), true)
+            .ok()?;
+        let mission = self.missions.book.get(&id)?;
+        let paths = crate::missions::plan_paths(mission, plan);
+        if paths.is_empty() {
+            return None;
+        }
+        let machine = mission.device_id.clone();
+        let node = self.node_link(&machine).ok()?;
+        Some(PlanRepositoryAsk { node, paths })
+    }
+
+    /// `mission_command`, with the shelved mission the command names read
+    /// back off the lock (`Core::mission_command`), or why it could not be,
+    /// and the paths a plan names read on the mission's machine
+    /// (`plan_repository_asks`).
+    pub(crate) fn mission_command_read(
+        &mut self,
+        device: &str,
+        caller: &str,
+        expected: &Context,
+        command: MissionCommand,
+        visiting: Option<Result<Visiting, String>>,
+        reads: crate::mission_repos::RepoReads,
+    ) -> Result<(Value, bool), String> {
         // Only a command that can change the record is measured, and only
         // it pays for the copy a refusal puts back.
         let before = command.mutates().then(|| self.missions.book.clone());
@@ -2916,7 +3191,8 @@ impl Runtime {
             MissionCommand::Take { mission, .. } => Some(mission.clone()),
             _ => None,
         };
-        let answer = self.apply_mission_command(device, caller, expected, command, visiting)?;
+        let answer =
+            self.apply_mission_command(device, caller, expected, command, visiting, &reads)?;
         let Some(before) = before.filter(|_| answer.1) else {
             return Ok(answer);
         };
@@ -2970,6 +3246,7 @@ impl Runtime {
         expected: &Context,
         mut command: MissionCommand,
         visiting: Option<Result<Visiting, String>>,
+        reads: &crate::mission_repos::RepoReads,
     ) -> Result<(Value, bool), String> {
         if !command.valid() {
             return Err("mission_text_invalid".into());
@@ -3122,6 +3399,7 @@ impl Runtime {
                         github,
                         check: None,
                         merge_order: Vec::new(),
+                        repos: Vec::new(),
                         nodes: Vec::new(),
                     },
                     nodes: Vec::new(),
@@ -3137,6 +3415,7 @@ impl Runtime {
                     put_away_unix_ms: None,
                     report: None,
                     folder_line: None,
+                    folder_lines: Vec::new(),
                     origin_report: None,
                     net_parent: None,
                     created_at_unix_ms: now,
@@ -3176,7 +3455,7 @@ impl Runtime {
                     .cloned()
                     .ok_or("mission_unknown")?;
                 self.plan_profiles(&current, &mut plan)?;
-                self.plan_issues(&current, &mut plan)?;
+                self.plan_issues(&current, &mut plan, reads)?;
                 // A plan opens nothing in the lane: the map opens only from
                 // the operator's press, and the shell shows a first plan on
                 // the Conductor pane's own chip (PRD mission-pane-chip D-02).
@@ -3184,22 +3463,39 @@ impl Runtime {
                 // (D-19): the plan's own refusal of a change to it (a start
                 // gate on a started node, any change on a done one) answers
                 // as theirs, with the way to give the work up.
-                let mut next =
-                    crate::missions::apply_plan(&current, &plan, now, self.interface_language())
-                        .map_err(|code| match crate::coordination::split_refusal(&code) {
-                            ("mission_gate_node_started" | "mission_gate_node_done", Some(key))
-                                if current
-                                    .node(key)
-                                    .is_some_and(|node| self.gate_held(&current, node)) =>
-                            {
-                                crate::coordination::refusal("mission_gate_operator_only", key)
-                            }
-                            _ => code,
-                        })?;
+                let mut next = crate::missions::apply_plan_read(
+                    &current,
+                    &plan,
+                    now,
+                    self.interface_language(),
+                    reads,
+                )
+                .map_err(|code| {
+                    match crate::coordination::split_refusal(&code) {
+                        ("mission_gate_node_started" | "mission_gate_node_done", Some(key))
+                            if current
+                                .node(key)
+                                .is_some_and(|node| self.gate_held(&current, node)) =>
+                        {
+                            crate::coordination::refusal("mission_gate_operator_only", key)
+                        }
+                        _ => code,
+                    }
+                })?;
                 self.keep_operator_gates(&current, &next)?;
                 // A replan does not make a node an agent on another machine
-                // works or checks one only the project's machine runs.
-                for node in next.nodes().filter(|node| !node.runs_elsewhere()) {
+                // works or checks one only the project's machine runs. A node
+                // that ran on the project's machine alone before bound its
+                // agents there already, so only a node this plan takes off
+                // another machine is read against the ledger: a replan that
+                // names a node's repository works while the ledger does not
+                // read (review S8).
+                for node in next.nodes().filter(|node| {
+                    !node.runs_elsewhere()
+                        && current
+                            .node(&node.key)
+                            .is_none_or(|was| was.runs_elsewhere())
+                }) {
                     let checkers = node
                         .criteria
                         .iter()
@@ -3317,15 +3613,33 @@ impl Runtime {
                     .position(|row| row.key == node)
                     .ok_or("mission_node_unknown")?;
                 // A change request written with its host's label or address
-                // is the mission project's, or nothing is attached.
-                let repository = self
-                    .github_project_on(&current.device_id, &current.project)
+                // is the node's repository's, and one written with a
+                // repository's key (`be-a#12`) names the node's, or nothing
+                // is attached (PRD mission-multi-repo D-7, B-8).
+                let node_repo = current.node_repository(current.node_at(index));
+                let repo_key = node_repo
+                    .as_ref()
+                    .map_or_else(|| current.home_key(), |repository| repository.key.clone());
+                let repository = node_repo
+                    .as_ref()
+                    .and_then(|repository| {
+                        self.github_project_on(&current.device_id, &repository.root)
+                    })
                     .and_then(|project| project.repository.as_ref()?.repository.as_ref());
                 for place in [&patch.pr_place, &patch.base_pr_place]
                     .into_iter()
                     .flatten()
                 {
-                    self.code_hosts.admit_place(place, repository)?;
+                    match &place.repo {
+                        Some(key) if *key != repo_key => {
+                            return Err(crate::coordination::refusal(
+                                "change_request_other_repository",
+                                &repo_key,
+                            ));
+                        }
+                        Some(_) => {}
+                        None => self.code_hosts.admit_place(place, repository)?,
+                    }
                 }
                 // A new binding is the live registration in the named one's
                 // place, found by the lookup that hands every role on
@@ -3336,6 +3650,13 @@ impl Runtime {
                 // history, remain valid. Another machine is admitted only
                 // where a spawn for this node would start it.
                 let mut patch = patch;
+                // A direct change's commit written with its repository's key
+                // is that repository's commit (D-16).
+                if let Some(Some(written)) = &patch.commit {
+                    patch.commit = Some(Some(crate::mission_repos::node_commit(
+                        written, &node, &repo_key,
+                    )?));
+                }
                 let held = current.node_at(index);
                 // `--worker` and `--change` are the plan's: they change the
                 // run's copy of the blueprint (D-19), the rest the run.
@@ -3359,9 +3680,20 @@ impl Runtime {
                         None => return Err("agent_unavailable".into()),
                     };
                     if record.machine != current.device_id {
-                        self.admit_elsewhere(current, &record.machine, Some(held))?;
+                        self.admit_elsewhere(
+                            current,
+                            &record.machine,
+                            Some(held),
+                            record.project.as_deref(),
+                            false,
+                        )?;
                     }
                     id.clone_from(&record.id);
+                }
+                if let Some(Some(agent)) = &patch.agent_id
+                    && held.agent_id.as_ref() != Some(agent)
+                {
+                    self.check_worker_repository_room(current, held, agent)?;
                 }
                 let mut bound = current.nodes[index].clone();
                 for (kind, checker) in [
@@ -3405,7 +3737,7 @@ impl Runtime {
                 // says of it now, so its first change after this one wakes.
                 for number in next.prs.clone() {
                     if !current.nodes[index].prs.contains(&number)
-                        && let Some(seen) = self.pull_seen(current, number)
+                        && let Some(seen) = self.pull_seen(current, current.node_at(index), number)
                     {
                         note_seen(&mut next, seen, now);
                     }
@@ -3462,6 +3794,10 @@ impl Runtime {
                         self.follow_mission_outside(&id);
                     }
                 }
+                // A node of a plain folder that names no repository works
+                // in its worker's (PRD mission-multi-repo D-19).
+                let bound = self.bind_worker_repository(&id, &node, now);
+                let changed = changed || bound;
                 // A node that stopped or went to work again has its gates
                 // brought to where it stands now, not at the next health
                 // pass: a gate's question of work that was dropped goes with
@@ -3727,6 +4063,7 @@ impl Runtime {
                 };
                 let sleeping = self.sleeping_registrations(agents.values().copied());
                 let view = self.view_mission(mission, &agents, &sleeping, ledger.as_deref());
+                let repos = view.repos.clone();
                 let Some(key) = node else {
                     let mut shown = json!(view);
                     for (node, view) in shown["nodes"]
@@ -3762,16 +4099,23 @@ impl Runtime {
                         .map(|ledger| node_checker_letters(ledger, &agents, mission, node)),
                 });
                 // Where the node's change goes, which its worker reads here
-                // for its pull request's base; a mission that records none
+                // for its pull request's base: its repository's (PRD
+                // mission-multi-repo D-6); a repository that records none
                 // answers as it did.
-                if let Some(destination) = &mission.blueprint.destination {
+                if let Some(destination) = mission
+                    .node_repository(node)
+                    .and_then(|repository| repository.destination)
+                {
                     answer["destination"] = json!(destination);
                 }
+                // The mission's repositories, which name the node's pull
+                // requests once it works in more than one (D-18).
+                answer["repos"] = json!(repos);
                 // A stacked node's hand-off in its project's host's words:
                 // the change request below and the command that opens its
                 // own on that branch.
                 if let Some(stack) = super::mission_landing::node_stack(mission, node) {
-                    let unit = self.mission_unit(mission);
+                    let unit = self.node_unit(mission, &node.key);
                     if let Some(pr) = stack.pr {
                         answer["stack_pr"] = json!(unit.change_request_name(pr));
                     }
@@ -3784,6 +4128,14 @@ impl Runtime {
                 // that it is unread.
                 if let Some(reason) = self.missions.outside.unread_reason(&id, &key) {
                     answer["unread_reason"] = json!(reason);
+                } else if mission.repo_undecided(node) {
+                    // A node of a plain-folder mission holding a pull
+                    // request whose worker's repository is not recorded yet,
+                    // because the ledger did not read: its pull requests and
+                    // lines stay as they are until it does (PRD
+                    // mission-multi-repo B-36); a worker at work in the folder
+                    // itself holds none and is not undecided (review S8).
+                    answer["unread_reason"] = json!(REPO_UNDECIDED);
                 }
                 Ok((answer, false))
             }
@@ -3804,7 +4156,9 @@ impl Runtime {
                     )
                     .filter(|(line, _)| {
                         every_project
-                            || (line.device_id == device && Some(&line.project) == project.as_ref())
+                            || project
+                                .as_deref()
+                                .is_some_and(|project| line.in_project(device, project))
                     })
                     .collect();
                 lines.sort_by_key(|(line, _)| crate::missions::mission_number(&line.id));
@@ -3874,13 +4228,13 @@ impl Runtime {
             {
                 continue;
             }
-            let refused = self.wait_refusal(
-                target,
-                Some(&next.id),
-                &next.device_id,
-                Some(&next.project),
-                &extra,
-            );
+            // A code-host target is read in the waiting node's repository
+            // (PRD mission-multi-repo D-10).
+            let root = next
+                .node_repository(node)
+                .map_or_else(|| next.project.clone(), |repository| repository.root);
+            let refused =
+                self.wait_refusal(target, Some(&next.id), &next.device_id, Some(&root), &extra);
             let code = match refused {
                 None => continue,
                 Some("wait_mission_unknown") => "mission_wait_unknown",
@@ -4673,19 +5027,83 @@ impl Runtime {
     /// The unit of the host `mission`'s project is read from, whose words
     /// its letters take (`MR !12`, `glab mr create`); GitHub's while no host
     /// has answered for the project.
+    #[cfg(test)]
     pub(super) fn mission_unit(
         &self,
         mission: &Mission,
     ) -> &'static dyn crate::code_host::CodeHost {
-        self.github_project_on(&mission.device_id, self.mission_pull_root(mission))
-            .map_or(
-                &crate::github::host::GITHUB as &dyn crate::code_host::CodeHost,
-                |project| project.status.unit(),
-            )
+        self.repo_unit(mission, &mission.project)
     }
 
-    pub(super) fn pull_seen(&self, mission: &Mission, number: u32) -> Option<PrSeen> {
-        self.mission_pulls(mission)?
+    /// The unit of the host of the repository at `root` of `mission`'s
+    /// (PRD mission-multi-repo D-20); GitHub's while no host has answered
+    /// for it.
+    pub(super) fn repo_unit(
+        &self,
+        mission: &Mission,
+        root: &str,
+    ) -> &'static dyn crate::code_host::CodeHost {
+        self.github_project_on(&mission.device_id, root).map_or(
+            &crate::github::host::GITHUB as &dyn crate::code_host::CodeHost,
+            |project| project.status.unit(),
+        )
+    }
+
+    /// The unit of the host of the repository node `key` of `mission` works
+    /// in, whose words its letters take; the home's for a key it does not
+    /// hold.
+    pub(super) fn node_unit(
+        &self,
+        mission: &Mission,
+        key: &str,
+    ) -> &'static dyn crate::code_host::CodeHost {
+        let root = mission
+            .node(key)
+            .and_then(|node| mission.node_repository(node))
+            .map_or_else(|| mission.project.clone(), |repository| repository.root);
+        self.repo_unit(mission, &root)
+    }
+
+    /// Pull request `number` of the repository `node` works in as its host's
+    /// unit names it: the read's own reference, else the one the unit makes
+    /// from the repository the read named (`!12` on gitlab.com).
+    pub(super) fn node_reference(
+        &self,
+        mission: &Mission,
+        node: Node<'_>,
+        number: u32,
+    ) -> Option<crate::code_host::ChangeRequestRef> {
+        self.mission_reads(mission)
+            .of(node)
+            .and_then(|read| {
+                read.pull_requests
+                    .iter()
+                    .find(|pull| pull.number == number)?
+                    .reference
+                    .clone()
+            })
+            .or_else(|| {
+                let root = mission.node_repository(node)?.root;
+                let (host, repository) = self.repo_home(mission, &root)?;
+                Some(crate::code_host::change_request(
+                    host.unit(),
+                    repository.clone(),
+                    number,
+                ))
+            })
+    }
+
+    /// What the code host says now of pull request `number` of the
+    /// repository `node` works in, as a node remembers it; none before a
+    /// current read holds it.
+    pub(super) fn pull_seen(
+        &self,
+        mission: &Mission,
+        node: Node<'_>,
+        number: u32,
+    ) -> Option<PrSeen> {
+        self.mission_pulls(mission)
+            .of(node)?
             .pull_requests
             .iter()
             .find(|pull| pull.number == number)
@@ -5014,12 +5432,27 @@ impl Runtime {
             .or_else(|| listed.base_branch.clone())
     }
 
+    #[cfg(test)]
     pub(crate) fn mission_spawn_admission(
         &self,
         actor: &Actor,
         machine: Option<&str>,
         intent: &str,
         briefed: bool,
+    ) -> Result<Option<MissionAdmission>, String> {
+        self.mission_spawn_admission_in(actor, machine, intent, briefed, None)
+    }
+
+    /// `mission_spawn_admission` of a spawn into `place`, the folder it
+    /// names or Hide chose for it: on another machine, a node's worker's
+    /// must be a clone of its node's repository (review S5).
+    pub(crate) fn mission_spawn_admission_in(
+        &self,
+        actor: &Actor,
+        machine: Option<&str>,
+        intent: &str,
+        briefed: bool,
+        place: Option<&str>,
     ) -> Result<Option<MissionAdmission>, String> {
         let Some(mission) = self.missions.book.conducted_open(actor) else {
             return Ok(None);
@@ -5042,22 +5475,74 @@ impl Runtime {
         }
         let worker_machine = machine.unwrap_or(actor.device_id.as_str());
         if worker_machine != mission.device_id {
-            self.admit_elsewhere(mission, worker_machine, node)?;
+            self.admit_elsewhere(
+                mission,
+                worker_machine,
+                node,
+                place.filter(|_| node.is_some()),
+                true,
+            )?;
         }
-        // The destination is a branch of the mission's project. A worker on
+        // A node's worker starts in its node's repository, from that
+        // repository's destination (PRD mission-multi-repo D-9, B-6); any
+        // other spawn of the Conductor's from the home's. A worker on
         // another machine was admitted above as the same GitHub repository;
         // one on the mission's machine is judged by the spawn against the
-        // project itself (`project`), which a path's text cannot answer.
-        let project = (worker_machine == mission.device_id
-            && mission.blueprint.destination.is_some())
-        .then(|| mission.project.clone());
+        // repository itself (`project`), which a path's text cannot answer.
+        // A node in a plain folder names no repository yet; its worker's is
+        // recorded when it is bound (D-19).
+        let repository = match node {
+            Some(node) => mission.node_repository(node),
+            None => mission.repositories().into_iter().next(),
+        }
+        .filter(|repository| repository.git);
+        // A node's worker's folder on the mission's machine is its node's
+        // repository's, whatever the mission: a folder Hide reads as a
+        // checkout of another repository is refused here, and one it does not
+        // read is judged by the spawn by its Git directory.
+        if let (Some(repository), Some(place), Some(node)) = (repository.as_ref(), place, node)
+            && worker_machine == mission.device_id
+            && match self.folder_repository(&mission.device_id, place) {
+                Some(root) => root != repository.root,
+                // A plain folder is no checkout of any repository.
+                None => {
+                    self.checkout_kind(&mission.device_id, place)
+                        == Some(super::CheckoutKind::Folder)
+                }
+            }
+        {
+            return Err(crate::coordination::refusal(
+                "mission_other_repository",
+                &format!(
+                    "{place} is not a checkout of node {}'s repository {}",
+                    node.key, repository.root
+                ),
+            ));
+        }
+        // Every node worker must prove its repository before reservation.
+        // Other spawns need the comparison only to choose a starting branch.
+        let project = repository
+            .as_ref()
+            .filter(|repository| {
+                worker_machine == mission.device_id
+                    && (node.is_some() || repository.destination.is_some())
+            })
+            .map(|repository| repository.root.clone());
         Ok(Some(MissionAdmission {
             mission: mission.id.clone(),
             cap: mission.blueprint.cap,
-            destination: mission.blueprint.destination.clone(),
+            destination: repository.and_then(|repository| repository.destination),
             project,
             node_worker: node.is_some(),
             bot_folder: None,
+            repository: node
+                .filter(|_| worker_machine != mission.device_id)
+                .and_then(|node| mission.node_repository(node))
+                .and_then(|repository| {
+                    self.github_project_on(&mission.device_id, &repository.root)?
+                        .repository_id()
+                        .map(str::to_owned)
+                }),
             closed: self.closed_registration_ids().into_iter().collect(),
         }))
     }
@@ -5138,15 +5623,41 @@ impl Runtime {
             .map(Some)
     }
 
-    /// The repository `mission`'s project read named and its host: where a
-    /// node's `#12` is, and the host and server its `group/repo#12` is on;
-    /// `None` while Hide has not read the project's repository.
-    pub(super) fn mission_home<'a>(
+    /// The repository the read of `root`, a repository of `mission`'s,
+    /// named and its host (PRD mission-multi-repo D-10, D-20): where a
+    /// node's `#12` there is.
+    /// The code host and repository a folder's remote addresses name, when
+    /// they name one (`CodeHosts::placement_of_checkout`).
+    fn place_by_remotes(
+        &self,
+        root: &str,
+        remotes: &[String],
+    ) -> Option<(crate::code_host::Host, crate::code_host::RepositoryRef)> {
+        use crate::code_host::{CheckoutRemotes, Place, Placement};
+        if remotes.is_empty() {
+            return None;
+        }
+        match self.code_hosts.placement_of_checkout(
+            std::path::Path::new(root),
+            CheckoutRemotes::Addresses(remotes),
+        ) {
+            Placement::At(Place::Repository {
+                host, repository, ..
+            }) => Some((host, repository)),
+            Placement::At(Place::Checkout { host, remotes, .. }) if remotes.len() == 1 => {
+                Some((host, remotes.into_iter().next()?))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn repo_home<'a>(
         &'a self,
-        mission: &'a Mission,
+        mission: &Mission,
+        root: &str,
     ) -> Option<(crate::code_host::Host, &'a crate::code_host::RepositoryRef)> {
         let repository = self
-            .github_project_on(&mission.device_id, self.mission_pull_root(mission))?
+            .github_project_on(&mission.device_id, root)?
             .repository
             .as_ref()?
             .repository
@@ -5162,11 +5673,64 @@ impl Runtime {
         &self,
         mission: &Mission,
         plan: &mut crate::missions::PlanInput,
+        reads: &crate::mission_repos::RepoReads,
     ) -> Result<(), String> {
-        let home = self
-            .mission_home(mission)
-            .map(|(host, repository)| crate::mission_issues::Home { host, repository });
+        let table = &mission.blueprint;
+        let inputs = plan.repos.clone();
         for node in &mut plan.nodes {
+            // A node's `#12` and `group/repo#12` are placed on the host of
+            // the repository it works in by this plan (PRD
+            // mission-multi-repo D-10, review S13): its path as this plan
+            // writes it, else the table's, else a folder of its key below
+            // the home; the home's host never places another repository's.
+            let key = crate::workflow::planned_repos(table, node).first().cloned();
+            // The path as this plan writes it is the one its read is kept by
+            // (`missions::plan_paths`), a linked worktree's included.
+            let (path, kept) = match &key {
+                None => (None, Some(mission.project.clone())),
+                Some(key) if *key == mission.home_key() => (None, Some(mission.project.clone())),
+                Some(key) => {
+                    let written = inputs.get(key).and_then(|input| input.path.clone());
+                    // A path this plan writes is the repository's, else the
+                    // table's, else a folder of its key below the home.
+                    let kept = written
+                        .is_none()
+                        .then(|| table.repo(key).map(|repo| repo.root.clone()))
+                        .flatten();
+                    let path = written
+                        .or_else(|| table.repo(key).map(|repo| repo.path.clone()))
+                        .unwrap_or_else(|| key.clone());
+                    (
+                        crate::mission_repos::resolve_path(&mission.project, &path),
+                        kept,
+                    )
+                }
+            };
+            // That read names the repository by its main worktree, and its
+            // remotes place it on its host before any read of the
+            // repository has (review S13).
+            let read = path.as_deref().and_then(|path| match reads.get(path) {
+                Some(crate::mission_repos::RepoRead::Repository { root, remotes, .. }) => {
+                    Some((root.clone(), self.place_by_remotes(root, remotes)))
+                }
+                _ => None,
+            });
+            let root = read
+                .as_ref()
+                .map(|(root, _)| root.clone())
+                .or(kept)
+                .or(path);
+            let home = root
+                .as_deref()
+                .and_then(|root| self.repo_home(mission, root))
+                .map(|(host, repository)| (host, repository.clone()))
+                .or_else(|| read.and_then(|(_, placed)| placed));
+            let home = home
+                .as_ref()
+                .map(|(host, repository)| crate::mission_issues::Home {
+                    host: *host,
+                    repository,
+                });
             for issue in &mut node.issues {
                 *issue = crate::mission_issues::admissible(issue, home, self.code_hosts)
                     .ok_or_else(|| {
@@ -5361,6 +5925,8 @@ impl Runtime {
         mission: &Mission,
         machine: &str,
         node: Option<Node<'_>>,
+        place: Option<&str>,
+        spawn: bool,
     ) -> Result<(), String> {
         if let Some(node) = node.filter(|node| !node.runs_elsewhere()) {
             return Err(crate::coordination::refusal(
@@ -5374,19 +5940,48 @@ impl Runtime {
         if self.projects_loading(machine) {
             return Err("mission_projects_loading".into());
         }
+        // A spawn whose intent names no node, a checker's, is judged by its
+        // machine alone here, and by the repository of the node it is bound
+        // to when it is (D-13).
+        let Some(root) = node
+            .and_then(|node| mission.node_repository(node))
+            .map(|repository| repository.root)
+        else {
+            return Ok(());
+        };
         let repository = self
-            .github_project_on(&mission.device_id, &mission.project)
+            .github_project_on(&mission.device_id, &root)
             .and_then(crate::model::GithubProjectSnapshot::repository_id);
+        // A spawn into a folder no project read there holds is judged by the
+        // id its host gives the repository of that folder's origin there,
+        // read before anything is made (`MissionAdmission::repository`,
+        // `Runtime::mission_folder_read`), whatever the device lists or could
+        // read of its own clones, none included (review S5).
+        if spawn
+            && let Some(place) = place
+            && self.device_root_of(machine, place).is_none_or(|root| {
+                // A previous request for an unlisted folder may have read
+                // another clone. Check its current origin off the lock even
+                // when the earlier host read is pending or refused.
+                self.mission_folder_asked(machine, root)
+                    && self.project_worktrees_on(machine, root).is_none()
+            })
+            && repository.is_some()
+        {
+            return Ok(());
+        }
         let held = repository.is_some_and(|id| {
             self.github_projects_on(machine)
                 .any(|project| project.repository_id() == Some(id))
         });
-        if !held {
+        // A named folder is judged by its own read below, whatever else the
+        // machine holds (review S5).
+        if !held && (repository.is_none() || place.is_none()) {
             // A host read that failed says why the repository is unknown,
             // so the agent can tell the operator what to fix rather than
             // wait for a read that keeps failing.
             let unread = self
-                .github_project_on(&mission.device_id, &mission.project)
+                .github_project_on(&mission.device_id, &root)
                 .into_iter()
                 .chain(self.github_projects_on(machine))
                 .filter(|project| project.repository_id().is_none())
@@ -5403,7 +5998,221 @@ impl Runtime {
                 None => "mission_machine_no_repository".into(),
             });
         }
+        // The folder the worker runs in, when one is named (a spawn's
+        // `--repo`, a checker's registration): a clone of the node's
+        // repository there by the id its host gives it, never another
+        // repository's, and never a folder Hide reads nothing of there
+        // (D-13, review S5).
+        let clones: Vec<&str> = self
+            .github_projects_on(machine)
+            .filter(|project| project.repository_id() == repository)
+            .map(|project| project.root_path.as_str())
+            .collect();
+        let key = node
+            .map(|node| super::mission_landing::node_repo_key(mission, node))
+            .unwrap_or_default();
+        let choices = if clones.is_empty() {
+            String::new()
+        } else {
+            format!("; give --repo one of {}", clones.join(", "))
+        };
+        let refused = |why: String| {
+            Err(crate::coordination::refusal(
+                "mission_machine_no_repository",
+                &format!("{key}: {why}{choices}"),
+            ))
+        };
+        match place {
+            Some(place) => match self.device_root_of(machine, place) {
+                // A project there whose repository has another id; one whose
+                // id is not read yet is not known to be another (review S5).
+                Some(root) => match self.mission_folder_read(machine, root) {
+                    FolderRead::Id(id) if Some(id.as_str()) == repository => {}
+                    FolderRead::Id(_) => {
+                        return refused(format!("{place} is a clone of another repository"));
+                    }
+                    FolderRead::Failed(why) => return refused(format!("{place}: {why}")),
+                    FolderRead::Unread => return Err("mission_projects_loading".into()),
+                },
+                // A folder no project read there holds: a spawn reads its
+                // repository's id there before anything is made
+                // (`MissionAdmission::repository`); a bound registration's
+                // whose read a spawn asked waits for it, and any other is
+                // refused (S5).
+                None if spawn => {}
+                None if self.mission_folder_asked(machine, place) => {
+                    return Err("mission_projects_loading".into());
+                }
+                None => return refused(format!("{place} is no project Hide reads there")),
+            },
+            // No folder named (a checker whose registration names none):
+            // its node's one clone there, never one of several.
+            None if clones.len() > 1 => return refused("which clone is not named".to_owned()),
+            None => {}
+        }
         Ok(())
+    }
+
+    /// The repository, by its main worktree, that Hide reads the folder
+    /// `path` of `device` as a checkout of: its catalog project, else its
+    /// path's read; none for a folder it reads nothing of.
+    fn folder_repository(&self, device: &str, path: &str) -> Option<String> {
+        self.catalog_project_of(device, path)
+            .map(|project| project.root_path.clone())
+            .or_else(|| {
+                (device == self.node.as_str())
+                    .then(|| self.catalog_paths.place(path))
+                    .flatten()
+                    .map(|place| place.main_root.clone())
+            })
+    }
+
+    /// What Hide read of the repository at `root` on `machine` by its host's
+    /// id (PRD mission-multi-repo D-13): the id, a read that failed with
+    /// what to fix, or nothing yet (a read pending, or none asked).
+    pub(crate) fn mission_folder_read(&self, machine: &str, root: &str) -> FolderRead {
+        if let Some(listed) = self.project_worktrees_on(machine, root)
+            && self
+                .device_repository_name(machine, root, listed.repository.as_deref())
+                .is_none()
+        {
+            return FolderRead::Failed(NO_DEVICE_REPOSITORY_NAME.into());
+        }
+        let Some(project) = self
+            .github_projects_on(machine)
+            .find(|project| project.root_path == root)
+        else {
+            return FolderRead::Unread;
+        };
+        if let Some(id) = project.repository_id() {
+            return FolderRead::Id(id.to_owned());
+        }
+        match project.status.failure_category {
+            Some(category) => FolderRead::Failed(
+                crate::code_host::unread_action(project.status.unit(), category).unwrap_or_else(
+                    || "Hide could not read its repository on its code host".to_owned(),
+                ),
+            ),
+            None => FolderRead::Unread,
+        }
+    }
+
+    fn mission_folder_name(&self, machine: &str, root: &str) -> Option<&str> {
+        self.mission_folder_reads
+            .iter()
+            .find(|(device, folder, _)| device == machine && folder == root)
+            .map(|(_, _, name)| name.as_str())
+    }
+
+    pub(crate) fn mission_folder_asked(&self, machine: &str, root: &str) -> bool {
+        self.mission_folder_name(machine, root).is_some()
+    }
+
+    /// Reuse an answer only for the name this spawn observed. A project
+    /// may have appeared since the last spawn opened a worktree here.
+    pub(crate) fn read_spawn_folder(
+        &mut self,
+        machine: &str,
+        root: &str,
+        origin: Option<String>,
+    ) -> FolderRead {
+        let name = origin
+            .as_deref()
+            .and_then(|url| crate::worktrees::origin_repository(self.code_hosts, url));
+        let listed = self.project_worktrees_on(machine, root).is_some();
+        let readable = self.observe_device_repository(machine, root, name.as_deref(), listed);
+        if let Some(entry) = self.device_worktrees.get_mut(machine)
+            && let Some(project) = entry.projects.get_mut(root)
+        {
+            // The list owns the poll once a worktree has appeared. An
+            // older worktree answer cannot restore the previous origin.
+            if project.repository != name {
+                project.origin_url = origin;
+                project.repository = name;
+                entry.discard_answer |= entry.in_flight.is_some();
+            }
+        }
+        if !readable {
+            return FolderRead::Failed(NO_DEVICE_REPOSITORY_NAME.into());
+        }
+        self.mission_folder_read(machine, root)
+    }
+
+    /// Both the device catalog and a spawn can see a replacement clone
+    /// first. Retire its predecessor's id before either publishes the new
+    /// origin, so a bind never sees the new name beside the old id.
+    /// Returns whether the folder has a name the host can read.
+    pub(super) fn observe_device_repository(
+        &mut self,
+        machine: &str,
+        root: &str,
+        origin: Option<&str>,
+        listed: bool,
+    ) -> bool {
+        let asked = self.mission_folder_name(machine, root);
+        let previous = self
+            .project_worktrees_on(machine, root)
+            .map_or(asked, |project| {
+                self.device_repository_name(machine, root, project.repository.as_deref())
+            });
+        let current = if listed {
+            self.device_repository_name(machine, root, origin)
+        } else {
+            origin
+        };
+        let changed = previous != current || asked.is_some_and(|old| Some(old) != current);
+        let readable = current.is_some();
+        if (changed || !readable)
+            && (previous.is_some() || self.github_project_on(machine, root).is_some())
+        {
+            self.reset_device_repository(machine, root);
+        }
+        if listed || changed {
+            self.mission_folder_reads
+                .retain(|(device, folder, _)| device != machine || folder != root);
+        }
+        if !listed
+            && changed
+            && let Some(name) = origin
+        {
+            self.ask_mission_folder_read(machine, root, name);
+        }
+        readable
+    }
+
+    /// Add a new unlisted root to the device poll, oldest asked first.
+    pub(crate) fn ask_mission_folder_read(&mut self, machine: &str, root: &str, name: &str) {
+        self.mission_folder_reads
+            .push((machine.to_owned(), root.to_owned(), name.to_owned()));
+        if self.mission_folder_reads.len() > MISSION_FOLDER_READ_LIMIT {
+            let (device, folder, _) = self.mission_folder_reads.remove(0);
+            crate::diagnostic!(json!({
+                "component": "missions", "kind": "mission.folder_read_dropped",
+                "device": device, "folder": folder,
+            }));
+        }
+    }
+
+    /// The project of `machine` that `path` is: its main worktree, or one of
+    /// its worktrees as that machine lists them.
+    pub(super) fn device_root_of(&self, machine: &str, path: &str) -> Option<&str> {
+        let listed = self.device_worktrees.get(machine)?;
+        listed
+            .projects
+            .iter()
+            .find(|(root, project)| {
+                root.as_str() == path
+                    || project
+                        .worktrees
+                        .iter()
+                        .any(|worktree| worktree.path == path)
+            })
+            .map(|(root, _)| root.as_str())
+            .or_else(|| {
+                self.github_projects_on(machine)
+                    .find(|project| project.root_path == path)
+                    .map(|project| project.root_path.as_str())
+            })
     }
 
     /// The machine registration `id` runs on, when the ledger has it on
@@ -5483,12 +6292,171 @@ impl Runtime {
     /// read wakes nothing.
     /// Returns the intents of the wakes it records; each is sent as soon as
     /// the Conductor is there and stays recorded until it is.
+    /// Records the Git repository the worker of node `key` of mission `id`
+    /// works in as the node's repository, once (PRD mission-multi-repo
+    /// D-19): only for a node of a mission in a plain folder whose plan
+    /// names none, where the node's pull requests can only be its worker's
+    /// repository's. The repository is found from the worker's registration
+    /// on the mission's machine and the catalog; the table keeps one key per
+    /// root, and a root it does not hold gets a key Hide makes from its
+    /// folder's name (`mission_repos::auto_key`), so a retry or a reload
+    /// finds the same. What the node holds becomes that repository's. A
+    /// worker whose registration or repository cannot be read yet leaves
+    /// the node as it is, for the next read; one written stays, whoever
+    /// works the node next. Whether the book changed.
+    /// The Git repository a worker registration of `mission`'s machine
+    /// started in, by its main worktree; none while the ledger does not read,
+    /// and none for a worker in the plain folder itself, which the catalog
+    /// of Git projects does not hold.
+    fn worker_repository_root(&self, mission: &Mission, agent: &str) -> Option<String> {
+        let ledger = self.delivery_state().ok()?;
+        let path = ledger
+            .agents
+            .iter()
+            .rev()
+            .find(|row| row.id == agent)
+            .filter(|row| row.machine == mission.device_id)
+            .and_then(|row| row.project.clone())?;
+        self.catalog_project_of(&mission.device_id, &path)
+            .map(|project| project.root_path.clone())
+            .filter(|root| *root != mission.project)
+    }
+
+    /// A worker bound to a plain folder's node that names no repository
+    /// would add its repository to a table already at its limit: refused
+    /// before anything is bound (review O2).
+    fn check_worker_repository_room(
+        &self,
+        mission: &Mission,
+        node: Node<'_>,
+        agent: &str,
+    ) -> Result<(), String> {
+        if !mission.plain_folder || !node.plan.repos.is_empty() {
+            return Ok(());
+        }
+        let Some(root) = self.worker_repository_root(mission, agent) else {
+            return Ok(());
+        };
+        let known = mission.blueprint.repos.iter().any(|repo| repo.root == root);
+        if !known && mission.blueprint.repos.len() + 1 >= crate::mission_repos::MISSION_REPO_LIMIT {
+            return Err(crate::coordination::refusal(
+                "mission_repos_too_many",
+                &format!(
+                    "{}: the mission: at most {}",
+                    node.key,
+                    crate::mission_repos::MISSION_REPO_LIMIT
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn bind_worker_repository(&mut self, id: &str, key: &str, now: u64) -> bool {
+        let Some(mission) = self.missions.book.get(id) else {
+            return false;
+        };
+        let Some(at) = mission.nodes().position(|node| node.key == key) else {
+            return false;
+        };
+        let node = mission.node_at(at);
+        if !mission.plain_folder || !node.plan.repos.is_empty() {
+            return false;
+        }
+        let Some(agent) = node.agent_id.as_deref() else {
+            return false;
+        };
+        let Some(root) = self.worker_repository_root(mission, agent) else {
+            return false;
+        };
+        let destination = self.checkout_destination(&mission.device_id, &root, &root);
+        let Some(mission) = self.missions.book.get_mut(id) else {
+            return false;
+        };
+        let known = mission
+            .blueprint
+            .repos
+            .iter()
+            .find(|repo| repo.root == root)
+            .map(|repo| repo.key.clone());
+        let repo = match known {
+            Some(repo) => repo,
+            None => {
+                if mission.blueprint.repos.len() + 1 >= crate::mission_repos::MISSION_REPO_LIMIT {
+                    crate::diagnostic!(json!({
+                        "component": "missions", "kind": "mission.worker_repository_full",
+                        "mission": id, "node": key,
+                    }));
+                    return false;
+                }
+                let taken: Vec<String> = mission
+                    .repositories()
+                    .into_iter()
+                    .map(|repository| repository.key)
+                    .collect();
+                let repo = crate::mission_repos::auto_key(
+                    hide_platform::path::wire_name(&root),
+                    taken.iter().map(String::as_str),
+                );
+                mission
+                    .blueprint
+                    .repos
+                    .push(crate::mission_repos::RepoPlan {
+                        key: repo.clone(),
+                        path: root.clone(),
+                        root,
+                        destination,
+                        check: None,
+                    });
+                repo
+            }
+        };
+        mission.blueprint.nodes[at].repos = vec![repo.clone()];
+        mission.updated_at_unix_ms = now;
+        crate::diagnostic!(json!({
+            "component": "missions", "kind": "mission.worker_repository",
+            "mission": id, "node": key, "repo": repo,
+        }));
+        let mut event = crate::mission_events::MissionEvent::new(
+            now,
+            crate::mission_events::EventKind::Replanned,
+        )
+        .node(key)
+        .line(Some(&format!("{key}: {repo}")));
+        event.count = Some(1);
+        self.record_mission_events(id, vec![event]);
+        true
+    }
+
+    /// `bind_worker_repository` for every node of the missions on `device`
+    /// that waits for it: a node bound before the repository was recorded,
+    /// read once (D-19), and one whose registration or repository was not
+    /// read when it was bound.
+    pub(super) fn bind_worker_repositories(&mut self, device: &str, now: u64) {
+        let waiting: Vec<(String, String)> = self
+            .missions
+            .book
+            .missions
+            .iter()
+            .filter(|mission| mission.device_id == device && mission.plain_folder)
+            .flat_map(|mission| {
+                mission
+                    .nodes()
+                    .filter(|node| node.plan.repos.is_empty() && node.agent_id.is_some())
+                    .map(|node| (mission.id.clone(), node.key.clone()))
+            })
+            .collect();
+        for (id, key) in waiting {
+            self.bind_worker_repository(&id, &key, now);
+        }
+    }
+
     pub(crate) fn note_mission_pulls(
         &mut self,
         device: &str,
         github: &crate::model::GithubSnapshot,
     ) -> Vec<String> {
         self.mission_pulls_moved();
+        self.bind_worker_repositories(device, super::memory::now_ms());
         let now = super::memory::now_ms();
         let mut recorded = Vec::new();
         let mut reopened = Vec::new();
@@ -5500,10 +6468,15 @@ impl Runtime {
             if mission.device_id != device {
                 continue;
             }
-            let Some(project) = github.project(self.mission_pull_root(mission)) else {
-                continue;
-            };
-            if !project.pulls_current() {
+            // Each node's pull requests are read in the repository it works
+            // in (PRD mission-multi-repo D-9); a mission none of whose
+            // repositories this read answers for has nothing new.
+            let reads = crate::mission_repos::RepoPulls::new(mission, |root| {
+                github
+                    .project(root)
+                    .filter(|project| project.pulls_current())
+            });
+            if !reads.any() {
                 continue;
             }
             // `pr_seen` is the record every landing reads (`mission_landing`),
@@ -5511,12 +6484,12 @@ impl Runtime {
             // too; a cancelled mission is woken, read for CI and closed by
             // nothing (D-51).
             if mission.status == MissionStatus::Cancelled {
-                changed |= refresh_seen(&mut self.missions.book.missions[index], project, now);
+                changed |= refresh_seen(&mut self.missions.book.missions[index], &reads, now);
                 continue;
             }
             let (ci_changed, spent) = super::mission_criteria::read_mission_ci(
                 &mut self.missions.book.missions[index],
-                project,
+                &reads,
                 now,
             );
             if ci_changed {
@@ -5548,6 +6521,9 @@ impl Runtime {
             let mut merged = Vec::new();
             let mut seen_updates = Vec::new();
             for (node_index, node) in mission.nodes().enumerate() {
+                let Some(project) = reads.of(node) else {
+                    continue;
+                };
                 for &number in &node.prs {
                     let Some(pull) = project
                         .pull_requests
@@ -5588,8 +6564,9 @@ impl Runtime {
                                 // news again: GitHub's time of the pull
                                 // request tells the asks apart.
                                 let key = format!(
-                                    "changes_requested:{}:{number}:{}:{}",
+                                    "changes_requested:{}:{}:{}:{}",
                                     node.key,
+                                    crate::missions::pr_key(None, number),
                                     now_seen
                                         .head
                                         .as_deref()
@@ -5637,7 +6614,7 @@ impl Runtime {
             let closes = |runtime: &Self, mission: &Mission| {
                 mission.status == MissionStatus::MergeWait
                     && stack_settled(mission)
-                    && runtime.close_held(mission, Some(project)).is_none()
+                    && runtime.close_held(mission, &reads).is_none()
             };
             if seen_updates.is_empty() && events.is_empty() && !closes(self, mission) {
                 continue;
@@ -5932,40 +6909,62 @@ impl Runtime {
         ledger: Option<&crate::delivery::ledger::Ledger>,
         now: u64,
     ) -> MissionView {
-        let github = self.github_project_on(&mission.device_id, self.mission_pull_root(mission));
-        let project = self.mission_home(mission);
+        // Each node's pull requests are drawn from the read of the
+        // repository it works in (PRD mission-multi-repo D-9), stale ones
+        // dimmed (B16).
+        let reads = self.mission_reads(mission);
+        let pulls = self.mission_pulls(mission);
         let blocked = mission.blocked();
         let conductor_present = self.conductor_present(&mission.conductor.actor);
         let thread_conducts = self.conductor_thread(&mission.conductor.actor).is_some();
         let operator_waits = self.operator_waits(mission);
         let lines = self.lines_now(mission);
-        let pull_of = |number: u32| {
-            github?
-                .pull_requests
-                .iter()
-                .find(|pull| pull.number == number)
+        let repositories = mission.repositories();
+        // Each repository's destination as the map names it: the one it
+        // records, else its default branch as Hide last read it.
+        let destination_of = |repo: &crate::mission_repos::Repository| {
+            repo.destination
+                .clone()
+                .or_else(|| self.project_default_branch(&mission.device_id, &repo.root))
         };
-        // A number of the mission's project as its host's unit names it: the
-        // read's own reference, else the one the unit makes from the
-        // repository the read named, so a change request the list does not
-        // hold (one no longer listed, an outside one, a stack's base, an
-        // unplanned one) reads `!12` on gitlab.com too.
-        let reference_of = |number: u32| {
-            pull_of(number)
-                .and_then(|pull| pull.reference.clone())
-                .or_else(|| {
-                    let (host, repository) = project?;
-                    Some(crate::code_host::change_request(
-                        host.unit(),
-                        repository.clone(),
-                        number,
-                    ))
-                })
-        };
-        let nodes = mission
+        let nodes: Vec<NodeView> = mission
             .nodes()
             .map(|node| {
                 let record = node.agent_id.as_deref().and_then(|id| agents.get(id));
+                let repo = super::mission_landing::node_repo_key(mission, node);
+                let landing = node_landing(
+                    mission,
+                    node,
+                    self.missions.outside.unread(&mission.id, &node.key),
+                );
+                let stack = node_stack(mission, node);
+                let read = reads.of(node);
+                let project = mission
+                    .node_repository(node)
+                    .and_then(|repository| self.repo_home(mission, &repository.root));
+                let pull_of = |number: u32| {
+                    read?
+                        .pull_requests
+                        .iter()
+                        .find(|pull| pull.number == number)
+                };
+                // A number of the node's repository as its host's unit names
+                // it: the read's own reference, else the one the unit makes
+                // from the repository the read named, so a change request the
+                // list does not hold (one no longer listed, an outside one, a
+                // stack's base, an unplanned one) reads `!12` on gitlab.com too.
+                let reference_of = |number: u32| {
+                    pull_of(number)
+                        .and_then(|pull| pull.reference.clone())
+                        .or_else(|| {
+                            let (host, repository) = project?;
+                            Some(crate::code_host::change_request(
+                                host.unit(),
+                                repository.clone(),
+                                number,
+                            ))
+                        })
+                };
                 let pull = node.current_pr().and_then(pull_of);
                 let pr_state = pull
                     .map(|pull| PrState::of(pull.badge, pull.is_draft, pull.checks, pull.review));
@@ -5976,6 +6975,7 @@ impl Runtime {
                         let pull = pull_of(number);
                         NodePrView {
                             number,
+                            repo: repo.clone(),
                             state: pull.map(|pull| {
                                 PrState::of(pull.badge, pull.is_draft, pull.checks, pull.review)
                             }),
@@ -6043,9 +7043,18 @@ impl Runtime {
                     machine: record.map(|record| record.machine.clone()),
                     pr: node.current_pr(),
                     prs,
+                    repos: vec![NodeRepoView {
+                        destination: repositories
+                            .iter()
+                            .find(|known| known.key == repo)
+                            .and_then(destination_of),
+                        key: repo.clone(),
+                        landing: landing.clone(),
+                        stack: stack.clone(),
+                    }],
                     base_pr: node.base_pr,
                     base_reference: node.base_pr.and_then(reference_of),
-                    stack: node_stack(mission, node),
+                    stack,
                     branch: node.branch.clone(),
                     pr_state,
                     pr_url: pull.map(|pull| pull.url.clone()),
@@ -6112,8 +7121,12 @@ impl Runtime {
                                 })
                             }
                             crate::waits::WaitTarget::Branch(_) => Some(OutsideView {
-                                base: self
-                                    .project_default_branch(&mission.device_id, &mission.project),
+                                base: mission.node_repository(node).and_then(|repository| {
+                                    self.project_default_branch(
+                                        &mission.device_id,
+                                        &repository.root,
+                                    )
+                                }),
                                 state: None,
                                 reference: None,
                             }),
@@ -6135,11 +7148,7 @@ impl Runtime {
                     started_at_unix_ms: node.started_at_unix_ms,
                     finished_at_unix_ms: node.finished_at_unix_ms,
                     commit: node.commit.clone(),
-                    landing: node_landing(
-                        mission,
-                        node,
-                        self.missions.outside.unread(&mission.id, &node.key),
-                    ),
+                    landing,
                     verdict: node.verdict,
                     checks: node.checks,
                     plan: record.and_then(|record| self.worker_plan(record)),
@@ -6148,6 +7157,9 @@ impl Runtime {
                         AttentionView {
                             reason: attention.reason,
                             pr: attention.pr,
+                            repo: attention
+                                .pr
+                                .map(|_| attention.repo.clone().unwrap_or_else(|| repo.clone())),
                             reference: attention.pr.and_then(reference_of),
                             to: if operator {
                                 AttentionTo::Operator
@@ -6186,7 +7198,7 @@ impl Runtime {
                     merge: super::mission_landing::node_merge(
                         mission,
                         node,
-                        github.is_some_and(|pulls| crate::mission_health::merge_ready(node, pulls)),
+                        read.is_some_and(|pulls| crate::mission_health::merge_ready(node, pulls)),
                     ),
                 };
                 view.gate = self.gate_view(mission, node, view.plan.as_ref());
@@ -6218,7 +7230,7 @@ impl Runtime {
                     mission,
                     node,
                     &fact,
-                    self.mission_pulls(mission),
+                    pulls.of(node),
                     &operator_waits,
                 );
                 view.work = node_work(mission, &view, activity, stopped, clock);
@@ -6253,6 +7265,32 @@ impl Runtime {
             scope: mission.blueprint.scope,
             destination: mission.blueprint.destination.clone(),
             cap: mission.blueprint.cap,
+            repos: repositories
+                .iter()
+                .map(|repo| MissionRepoView {
+                    key: repo.key.clone(),
+                    label: hide_platform::path::wire_name(&repo.root).to_owned(),
+                    root: repo.root.clone(),
+                    git: repo.git,
+                    destination: destination_of(repo),
+                    workspace_id: if repo.home {
+                        Some(mission.workspace_id.clone()).filter(|id| !id.is_empty())
+                    } else {
+                        self.snapshot
+                            .navigator
+                            .workspaces
+                            .iter()
+                            .find(|workspace| {
+                                workspace.device_id == mission.device_id
+                                    && workspace.path == repo.root
+                            })
+                            .map(|workspace| workspace.id.clone())
+                    },
+                    worked: nodes
+                        .iter()
+                        .any(|node| node.repos.iter().any(|worked| worked.key == repo.key)),
+                })
+                .collect(),
             exempt: mission.exempt,
             strength: mission.blueprint.strength,
             checkers: mission.checkers.clone(),
@@ -6379,7 +7417,7 @@ impl Runtime {
                                 title: node.title().to_owned(),
                                 reason,
                                 pr,
-                                reference: pr.and_then(reference_of),
+                                reference: pr.and_then(|pr| self.node_reference(mission, node, pr)),
                                 since_unix_ms,
                                 choices: super::mission_net::held_choices(
                                     reason,
@@ -6395,8 +7433,13 @@ impl Runtime {
             closed_at_unix_ms: mission.closed_at_unix_ms,
             running: u32::try_from(running).unwrap_or(u32::MAX),
             stale: self.mission_stale(mission),
-            github_stale: github.is_some_and(|github| github.status.stale),
-            github_read_at_unix_ms: github.and_then(|github| github.status.last_success_at_unix_ms),
+            // The oldest of the mission's repositories' reads: one stale
+            // read dims the marks it drew (B16).
+            github_stale: reads.all().any(|github| github.status.stale),
+            github_read_at_unix_ms: reads
+                .all()
+                .filter_map(|github| github.status.last_success_at_unix_ms)
+                .min(),
             asks: Vec::new(),
         };
         view.asks = super::mission_asks::asks_of(&view, |node| {

@@ -89,6 +89,11 @@ test("a bot thread runs hide mission in its own folder unless a project is selec
       expect(projected.session.project).toBe("");
       expect(projected.thread.projects ?? []).toEqual([]);
       expect(result.created.value.mission.bot_folder_name).toBe("Reports");
+      // The home stays plain. Only this change node names a Git repository.
+      fs.writeFileSync(path.join(daemon.home, "repo.txt"), repo);
+      const scoped = await run("scoped");
+      expect(scoped.created.value.mission.project).toBe(target);
+      expect(scoped.code).toMatchObject({ ok: true });
       const mentioned = await run("mentioned", [{ kind: "project", id: repo, name: "fixture" }]);
       expect(mentioned.created.value.mission.project).toBe(repo);
       expect(mentioned.code).toMatchObject({ ok: true });

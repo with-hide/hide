@@ -528,33 +528,40 @@ impl Runtime {
     }
 
     pub fn worktrees_request(&self) -> crate::worktrees::WorktreeRequest {
+        // The repositories open missions name that no project row holds are
+        // listed beside the rows' (PRD mission-multi-repo D-3): their
+        // worktrees and default branch, and their remotes through the paths
+        // the catalog reads of every listed root, which no row is made of.
+        let missions = self.mission_read_roots();
         let projects = self
             .snapshot
             .navigator
             .workspaces
             .iter()
             .filter(|workspace| workspace.remote_target_id.is_none() && workspace.is_git)
-            .map(|workspace| crate::worktrees::WorktreeProjectRequest {
-                root_path: PathBuf::from(&workspace.path),
+            .map(|workspace| workspace.path.as_str())
+            .chain(missions.iter().map(String::as_str))
+            .map(|path| crate::worktrees::WorktreeProjectRequest {
+                root_path: PathBuf::from(path),
                 generation: self
                     .worktree_project_generations
-                    .get(&workspace.path)
+                    .get(path)
                     .copied()
                     .unwrap_or(0),
                 base_override: crate::project_settings::base_choice(
                     &self.snapshot.ui_state.project_settings,
                     &self.snapshot.ui_state.project_base_branches,
                     self.node.as_str(),
-                    &workspace.path,
+                    path,
                 )
                 .map(str::to_owned),
                 remote_default: self
                     .github
-                    .project(&workspace.path)
+                    .project(path)
                     .and_then(|project| project.default_branch().map(str::to_owned)),
                 bases: self
                     .github
-                    .project(&workspace.path)
+                    .project(path)
                     .map(|project| {
                         crate::github::preferred_per_branch(&project.pull_requests)
                             .into_iter()
@@ -1312,37 +1319,103 @@ impl Runtime {
     /// The chosen are returned in path order so the request does not move
     /// when the projects' activity order does; the second value is how many
     /// local Git projects there are in all.
-    pub(super) fn github_projects(&self) -> (Vec<&WorkspaceSnapshot>, usize) {
+    ///
+    /// The repositories open missions name besides their homes that no
+    /// project row holds are read beside them (`mission_read_roots`, PRD
+    /// mission-multi-repo D-3), after the project in front, within the same
+    /// limits.
+    pub(super) fn github_projects(&self) -> (Vec<&str>, usize) {
         let in_front = self
             .focused_local_checkout()
             .map(|(workspace, _)| workspace.path.as_str());
-        let mut projects: Vec<&WorkspaceSnapshot> = self
+        let missions = self.mission_read_roots();
+        let mut projects: Vec<&str> = self
             .snapshot
             .navigator
             .workspaces
             .iter()
             .filter(|workspace| workspace.remote_target_id.is_none() && workspace.is_git)
+            .map(|workspace| workspace.path.as_str())
+            .chain(missions.iter().map(String::as_str))
             .collect();
         let total = projects.len();
         projects.sort_by(|left, right| {
-            let rank = |workspace: &WorkspaceSnapshot| {
-                if Some(workspace.path.as_str()) == in_front {
+            let rank = |path: &str| {
+                if Some(path) == in_front {
                     0
-                } else if self.github_wanted.contains(&workspace.path) {
+                } else if self.github_wanted.contains(path)
+                    || missions.iter().any(|root| root == path)
+                {
                     1
                 } else {
                     2
                 }
             };
-            (rank(left), &left.path).cmp(&(rank(right), &right.path))
+            (rank(left), *left).cmp(&(rank(right), *right))
         });
-        let mut projects = self.code_hosts.within_limits(projects, |workspace| {
-            self.github_place(None, &workspace.path)
+        let mut projects = self.code_hosts.within_limits(projects, |path| {
+            self.github_place(None, path)
                 .ok()
                 .map(|place| *place.host())
         });
-        projects.sort_by(|left, right| left.path.cmp(&right.path));
+        projects.sort();
+        // The roots `missions` names are its own Strings; the answer borrows
+        // the ones the book holds.
+        let projects = projects
+            .into_iter()
+            .filter_map(|path| self.read_root(path))
+            .collect();
         (projects, total)
+    }
+
+    /// `path`, a project row's or a repository an open mission names, as a
+    /// string the runtime holds.
+    fn read_root(&self, path: &str) -> Option<&str> {
+        self.snapshot
+            .navigator
+            .workspaces
+            .iter()
+            .map(|workspace| workspace.path.as_str())
+            .chain(
+                self.missions
+                    .book
+                    .missions
+                    .iter()
+                    .flat_map(|mission| &mission.blueprint.repos)
+                    .map(|repo| repo.root.as_str()),
+            )
+            .find(|known| *known == path)
+    }
+
+    /// The main worktrees of the repositories the open missions of this
+    /// machine name besides their homes that no project row of it holds
+    /// (PRD mission-multi-repo D-3, D-23): Hide reads each as it reads a
+    /// project, its worktrees, its repository's facts and its code host's
+    /// pull requests and CI, while its mission is open or waits for its
+    /// merges, and while its close's pull of the operator's folders is owed
+    /// (D-12), and makes no project row for it. At most
+    /// `MISSION_REPO_LIMIT` for each open mission, each root once.
+    pub(super) fn mission_read_roots(&self) -> Vec<String> {
+        let mut roots: Vec<String> = self
+            .missions
+            .book
+            .missions
+            .iter()
+            .filter(|mission| {
+                (mission.status.open() || self.missions.pulls.owes(&mission.id))
+                    && mission.device_id == self.node.as_str()
+            })
+            .flat_map(|mission| &mission.blueprint.repos)
+            .map(|repo| repo.root.clone())
+            .filter(|root| {
+                !self.snapshot.navigator.workspaces.iter().any(|workspace| {
+                    workspace.remote_target_id.is_none() && workspace.path == *root
+                })
+            })
+            .collect();
+        roots.sort();
+        roots.dedup();
+        roots
     }
 
     /// The diagnostic component of a line about the project at `path` on
@@ -1368,31 +1441,45 @@ impl Runtime {
                 .github_projects()
                 .0
                 .into_iter()
-                .map(|workspace| crate::code_host::read::GithubProjectRequest {
-                    links: workspace
-                        .checkouts
+                .map(|path| {
+                    // A repository a mission names that no project row holds
+                    // has no issue links of its own.
+                    let workspace = self
+                        .snapshot
+                        .navigator
+                        .workspaces
                         .iter()
-                        .filter_map(|checkout| self.issue_candidates.get(&checkout.id))
-                        .map(|candidate| candidate.reference.clone())
-                        .chain(
-                            self.snapshot
-                                .link_summaries
-                                .as_ref()
-                                .and_then(|summaries| summaries.projects.get(&workspace.id))
-                                .into_iter()
-                                .flat_map(|summary| summary.record_issues.iter().cloned()),
-                        )
-                        .collect::<BTreeSet<_>>()
-                        .into_iter()
-                        .take(crate::issues::ISSUE_LIMIT)
-                        .collect(),
-                    root: PathBuf::from(&workspace.path),
-                    place: self.github_placement(None, &workspace.path),
-                    generation: self
-                        .github_generations
-                        .get(&workspace.path)
-                        .copied()
-                        .unwrap_or(0),
+                        .find(|workspace| workspace.path == path);
+                    crate::code_host::read::GithubProjectRequest {
+                        links: workspace
+                            .into_iter()
+                            .flat_map(|workspace| {
+                                workspace
+                                    .checkouts
+                                    .iter()
+                                    .filter_map(|checkout| self.issue_candidates.get(&checkout.id))
+                                    .map(|candidate| candidate.reference.clone())
+                                    .chain(
+                                        self.snapshot
+                                            .link_summaries
+                                            .as_ref()
+                                            .and_then(|summaries| {
+                                                summaries.projects.get(&workspace.id)
+                                            })
+                                            .into_iter()
+                                            .flat_map(|summary| {
+                                                summary.record_issues.iter().cloned()
+                                            }),
+                                    )
+                            })
+                            .collect::<BTreeSet<_>>()
+                            .into_iter()
+                            .take(crate::issues::ISSUE_LIMIT)
+                            .collect(),
+                        root: PathBuf::from(path),
+                        place: self.github_placement(None, path),
+                        generation: self.github_generations.get(path).copied().unwrap_or(0),
+                    }
                 })
                 .collect(),
         }
@@ -1408,10 +1495,7 @@ impl Runtime {
     /// no answer for it, so its first read is already due.
     pub(crate) fn reread_stale_github(&mut self, now: std::time::Instant) {
         let (projects, total) = self.github_projects();
-        let paths: Vec<String> = projects
-            .into_iter()
-            .map(|workspace| workspace.path.clone())
-            .collect();
+        let paths: Vec<String> = projects.into_iter().map(str::to_owned).collect();
         let over_limit = total.saturating_sub(paths.len());
         if over_limit != self.github_over_limit {
             self.github_over_limit = over_limit;
@@ -1616,15 +1700,15 @@ impl Runtime {
         self.github_projects()
             .0
             .into_iter()
-            .map(|workspace| {
-                let repository = self.github.project(&workspace.path).and_then(|project| {
+            .map(|path| {
+                let repository = self.github.project(path).and_then(|project| {
                     project
                         .pull_requests
                         .iter()
                         .find_map(|pull_request| pull_request.sighting_key(self.code_hosts))
                         .map(|(repository, _)| repository)
                 });
-                (workspace.path.clone(), repository)
+                (path.to_owned(), repository)
             })
             .collect()
     }
@@ -1818,12 +1902,7 @@ impl Runtime {
 
     /// Whether `path` is read for GitHub and no read has answered for it yet.
     fn github_awaiting(&self, path: &str) -> bool {
-        !self.github_settled.contains(path)
-            && self
-                .github_projects()
-                .0
-                .iter()
-                .any(|workspace| workspace.path == path)
+        !self.github_settled.contains(path) && self.github_projects().0.contains(&path)
     }
 
     /// Restores what the last run saved, as stale until a read replaces it,
@@ -3680,6 +3759,25 @@ impl Runtime {
         }
     }
 
+    /// The name a device project can be read by. A named connection
+    /// takes precedence over the repository its origin identifies.
+    pub(super) fn device_repository_name<'a>(
+        &'a self,
+        device: &str,
+        root: &str,
+        origin: Option<&'a str>,
+    ) -> Option<&'a str> {
+        let link =
+            crate::project_settings::get(&self.snapshot.ui_state.project_settings, device, root)
+                .and_then(|record| record.repository.as_ref());
+        match link {
+            Some(crate::project_settings::RepositoryConnection::Repository { repository }) => {
+                Some(repository)
+            }
+            _ => origin,
+        }
+    }
+
     /// The repositories of node `device_id` read for GitHub, as (root,
     /// `owner/name`) in path order, so the request does not move with the
     /// focus: those whose `origin` names one, at most each host's
@@ -3696,23 +3794,22 @@ impl Runtime {
             .projects
             .iter()
             .filter_map(|(root, project)| {
-                let explicit = crate::project_settings::get(
-                    &self.snapshot.ui_state.project_settings,
-                    device_id,
-                    root,
-                )
-                .and_then(|record| match record.repository.as_ref() {
-                    Some(crate::project_settings::RepositoryConnection::Repository {
-                        repository,
-                    }) => Some(repository.clone()),
-                    _ => None,
-                });
-                Some((
-                    root.clone(),
-                    explicit.or_else(|| project.repository.clone())?,
-                ))
+                let name =
+                    self.device_repository_name(device_id, root, project.repository.as_deref())?;
+                Some((root.clone(), name.to_owned()))
             })
             .collect();
+        // A folder a mission's spawn named there, which it lists no project
+        // of, is read by its origin's name too (`mission_folder_reads`).
+        for (_, root, name) in self
+            .mission_folder_reads
+            .iter()
+            .filter(|(device, ..)| device == device_id)
+        {
+            if !listed.projects.contains_key(root) {
+                repositories.push((root.clone(), name.clone()));
+            }
+        }
         let total = repositories.len();
         let in_front = self
             .focused_node_checkout()
@@ -3844,6 +3941,20 @@ impl Runtime {
             })
             .collect();
         crate::code_host::read::GithubRequest { projects }
+    }
+
+    /// Forget an answer for the previous repository and advance its read
+    /// generation so an outstanding answer cannot put that id back.
+    pub(super) fn reset_device_repository(&mut self, device: &str, root: &str) {
+        if let Some(github) = self.device_github.get_mut(device) {
+            github.projects.retain(|project| project.root_path != root);
+        }
+        let key = (device.to_owned(), root.to_owned());
+        self.device_github_read_generation.remove(&key);
+        self.refresh_device_pull_requests(device, root);
+        if let Some(read) = self.device_github_reads.get_mut(&key) {
+            read.answered = None;
+        }
     }
 
     /// Asks a node's repository at `root` on the next read, whatever its
@@ -4211,7 +4322,7 @@ impl Runtime {
             .github_projects()
             .0
             .into_iter()
-            .map(|workspace| workspace.path.clone())
+            .map(str::to_owned)
             .filter(|path| !self.github_settled.contains(path))
             .collect();
         let link_summaries = self

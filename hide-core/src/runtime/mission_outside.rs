@@ -127,9 +127,11 @@ pub(crate) struct Outside {
     reopens: BTreeMap<String, u64>,
     /// The missions whose destination the last read of a branch of theirs
     /// could not find, locally or as last fetched (PRD mission-destination
-    /// D-33): Hide does not close one by itself. Memory only: a restart
-    /// reads again.
-    lost: BTreeSet<String>,
+    /// D-33), by mission and repository root: Hide does not close one by
+    /// itself while any of its repositories' is lost, and another
+    /// repository's answer finds none of them again (PRD mission-multi-repo
+    /// D-6, review S11). Memory only: a restart reads again.
+    lost: BTreeSet<(String, String)>,
     /// When each project with something followed was last looked at, which
     /// the tick's level look counts from; one entry per followed project,
     /// the rest let go each tick.
@@ -216,7 +218,7 @@ impl Outside {
 
     /// Whether the last read could not find `mission`'s destination.
     pub(super) fn destination_lost(&self, mission: &str) -> bool {
-        self.lost.contains(mission)
+        self.lost.iter().any(|(lost, _)| lost == mission)
     }
 
     /// Why the last read could not answer for `node` of `mission`.
@@ -487,12 +489,19 @@ fn outside_asks(
         Some(answer) => found.push((ask, answer)),
         None => asks.push(ask),
     };
+    // A node is read in the repository it works in (PRD mission-multi-repo
+    // D-9, B-12).
+    let in_project = |mission: &Mission, node: Node<'_>| {
+        mission
+            .node_repository(node)
+            .is_some_and(|repository| repository.root == project)
+    };
     for mission in &book.missions {
-        if !mission.status.open() || mission.device_id != device || mission.project != project {
+        if !mission.status.open() || mission.device_id != device {
             continue;
         }
         for node in mission.nodes() {
-            if !judged(node) {
+            if !judged(node) || !in_project(mission, node) {
                 continue;
             }
             let Some(target) = node.plan.wait_target.clone().filter(WaitTarget::code_host) else {
@@ -525,15 +534,21 @@ fn outside_asks(
         });
     }
     for mission in &book.missions {
-        if !mission.status.open() || mission.device_id != device || mission.project != project {
+        if !mission.status.open() || mission.device_id != device {
             continue;
         }
         for node in landing(mission) {
+            let Some(repository) = mission
+                .node_repository(node)
+                .filter(|repository| repository.root == project)
+            else {
+                continue;
+            };
             let ask = Ask {
                 owner: Owner::node(&mission.id, &node.key),
                 watch: Watch::Landing {
                     branch: node.branch.clone(),
-                    base: mission.blueprint.destination.clone(),
+                    base: repository.destination,
                     reopens: outside.reopens_of(&mission.id),
                     done: node.finished_at_unix_ms,
                 },
@@ -638,7 +653,7 @@ impl Runtime {
             .missions
             .iter()
             .filter(|mission| mission.device_id == device && followed(mission))
-            .map(|mission| mission.project.clone())
+            .flat_map(Mission::worked_roots)
             .collect();
         projects.extend(
             self.snapshot
@@ -659,7 +674,12 @@ impl Runtime {
             .missions
             .iter()
             .filter(|mission| followed(mission))
-            .map(|mission| (mission.device_id.clone(), mission.project.clone()))
+            .flat_map(|mission| {
+                mission
+                    .worked_roots()
+                    .into_iter()
+                    .map(|root| (mission.device_id.clone(), root))
+            })
             .collect();
         places.extend(
             self.snapshot
@@ -794,11 +814,10 @@ impl Runtime {
             .collect();
         let missions = &mut self.missions;
         let book = &missions.book;
-        missions.outside.lost.retain(|id| {
+        missions.outside.lost.retain(|(id, root)| {
             read.contains(id.as_str())
-                || book
-                    .get(id)
-                    .is_some_and(|kept| kept.device_id != device || kept.project != project)
+                || root != project
+                || book.get(id).is_some_and(|kept| kept.device_id != device)
         });
         let mut changed = self.settle_outside(found);
         if asks.is_empty() {
@@ -1059,6 +1078,12 @@ impl Runtime {
                 continue;
             };
             let reopens = self.missions.outside.reopens_of(&mission_id);
+            // The repository the node's branch is read in, whose destination
+            // an answer finds or loses.
+            let root = mission
+                .node(&node_key)
+                .and_then(|node| mission.node_repository(node))
+                .map_or_else(|| mission.project.clone(), |repository| repository.root);
             let current = match &ask.watch {
                 Watch::Outside {
                     target,
@@ -1083,7 +1108,9 @@ impl Runtime {
                     .position(|node| {
                         node.key == node_key
                             && node.branch == *branch
-                            && mission.blueprint.destination == *base
+                            && mission
+                                .node_repository(node)
+                                .is_some_and(|repository| repository.destination == *base)
                             && node.finished_at_unix_ms == *done
                             && reopens == *asked
                     })
@@ -1102,11 +1129,17 @@ impl Runtime {
                 // nothing of it.
                 match &found {
                     Found::BaseUnread(_) => {
-                        self.missions.outside.lost.insert(mission_id.clone());
+                        self.missions
+                            .outside
+                            .lost
+                            .insert((mission_id.clone(), root.clone()));
                     }
                     Found::Unread(_) => {}
                     _ => {
-                        self.missions.outside.lost.remove(&mission_id);
+                        self.missions
+                            .outside
+                            .lost
+                            .remove(&(mission_id.clone(), root.clone()));
                     }
                 }
             }

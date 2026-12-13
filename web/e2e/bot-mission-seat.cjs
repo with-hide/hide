@@ -20,6 +20,10 @@ function exercise(step) {
   const notes = { key: "notes", title: "Notes", kind: "general", criteria: ["Report saved"] };
   const change = { key: "fix", title: "Fix", kind: "change", delivery: "direct", criteria: ["Fixed"] };
   const plan = (node, extra = {}) => hide("mission", "plan", "--inline", JSON.stringify({ nodes: [node], ...extra }));
+  if (step === "scoped") {
+    const repo = fs.readFileSync(path.join(require("node:os").homedir(), "repo.txt"), "utf8");
+    return { created, code: plan({ ...change, repos: ["selected"] }, { repos: { selected: { path: repo } } }) };
+  }
   const code = plan(change);
   if (step === "mentioned" || step === "default") return { created, code };
   const wait = plan({ key: "wait", title: "Wait", kind: "wait", wait: { pr: 7 } });
@@ -38,7 +42,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "session/new") return send({ id, result: { sessionId: "seat-" + process.pid } });
   if (method === "session/prompt") {
     const text = params.prompt.map((part) => part.text).join(" ");
-    const step = [...text.matchAll(/exercise (folder|mentioned|default)/g)].at(-1)?.[1];
+    const step = [...text.matchAll(/exercise (folder|scoped|mentioned|default)/g)].at(-1)?.[1];
     if (step) {
       const out = path.join(require("node:os").homedir(), step + ".json");
       fs.writeFileSync(out + ".tmp", JSON.stringify(exercise(step)));

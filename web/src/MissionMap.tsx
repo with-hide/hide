@@ -59,6 +59,7 @@ import {
   nodeWork,
   nodeWorkWords,
   plannedWait,
+  pullRefs,
   stopCauseWords,
   stoppedSince,
   reportLine,
@@ -331,7 +332,7 @@ function NodeCard({ mission, node, end, selected, dimmed, onSelect, onRename, ac
   const renameAsked = useRef(false);
   const { t } = useInterfaceTranslation();
   const look = nodeLook(mission, node);
-  const attention = openAttention(mission, node) ? attentionWords(node, t) : null;
+  const attention = openAttention(mission, node) ? attentionWords(node, t, pullRefs(mission.nodes)) : null;
   // A place the plan has the operator look (PRD mission-human-gate D-06): ahead it is a tinted strip, reached it is the operator's turn, looked at it is grey with a check; a start gate once passed is the panel's alone (PRD node-presets D-09).
   const gate = cardGate(node.gate);
   // A merge the core says is the operator's now is the band's too (PRD mission-destination D-53); one ahead or done is the person on the branch line.

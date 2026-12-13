@@ -21,7 +21,20 @@ pub struct Blueprint {
     pub check: Option<String>,
     /// The order the plan merges in, by node key.
     pub merge_order: Vec<String>,
+    /// The repositories its nodes name besides the home
+    /// (`mission_repos`, PRD mission-multi-repo D-1), each with the main
+    /// worktree its path named; empty for a mission working in its home
+    /// alone.
+    pub repos: Vec<crate::mission_repos::RepoPlan>,
     pub nodes: Vec<NodePlan>,
+}
+
+impl NodePlan {
+    /// The key of the repository the node works in: its first, else the
+    /// home's, which an empty list stands for (PRD mission-multi-repo D-7).
+    pub fn repo_key<'a>(&'a self, home: &'a str) -> &'a str {
+        self.repos.first().map_or(home, String::as_str)
+    }
 }
 
 impl Blueprint {
@@ -29,11 +42,9 @@ impl Blueprint {
         self.nodes.iter().find(|node| node.key == key)
     }
 
-    /// Whether a change node gets a `check` line: the plan names a check
-    /// command, in a mission made after finish lines (`exempt` is one made
-    /// before them).
-    pub(crate) fn runs_check(&self, exempt: bool) -> bool {
-        self.check.is_some() && !exempt
+    /// The repository of the table named `key`; none for the home's key.
+    pub(crate) fn repo(&self, key: &str) -> Option<&crate::mission_repos::RepoPlan> {
+        self.repos.iter().find(|repo| repo.key == key)
     }
 }
 
@@ -48,6 +59,9 @@ pub struct NodePlan {
     pub depends_on: Vec<Dependency>,
     pub delivery: Option<Delivery>,
     pub worker: Option<Worker>,
+    /// The keys of the repositories it works in, its first one first
+    /// (`mission_repos`); empty for the mission's home.
+    pub repos: Vec<String>,
     /// The words of the node's own finish lines, `c1` first.
     pub criteria: Vec<String>,
     /// The reviews and verifications other agents give.

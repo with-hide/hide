@@ -37,6 +37,9 @@ STATE = HOME / ".hide/state"
 ALIAS = "mini"
 CORE_REPO = HOME / "core-proj"
 DEVICE_REPO = "/home/remote/dev-proj"
+# A plain folder holding two repositories no project row holds, whose
+# mission's nodes work in them (PRD mission-multi-repo).
+SHOP = HOME / "shop"
 ORIGIN = "https://github.com/example/release-state.git"
 WAIT = 60
 COMMAND = 90
@@ -554,6 +557,46 @@ class Scenario:
               "the waiting branch read as left to join")
         return {"done": done, "running": running, "waiting": waiting, "not_in_release": skipped}
 
+    def mission_in_repositories(self):
+        """A mission made in a plain folder whose nodes work in two Git
+        repositories below it that no project row holds, each with a pull
+        request numbered 12: a later build reads it with each node's pull
+        request in its own repository (PRD mission-multi-repo). A release
+        before repositories refuses the plan, and the step is not in it."""
+        git = ["git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid"]
+        for name in ("be-a", "fe-a"):
+            script = (f"set -e; mkdir -p {{0}} && cd {{0}} && git init -q -b main && git remote add origin "
+                      f"https://github.com/example/{name}.git && printf '{name}\\n' > README.md && git add ."
+                      f" && {' '.join(git)} commit -q -m init")
+            subprocess.run(["bash", "-c", script.format(SHOP / name)], check=True)
+        self.send("create_workspace", {"path": str(SHOP), "label": "shop", "initialize_git": False})
+        pane = self.wait(lambda rest: next((row["id"] for tab in self.tabs(rest, False, str(SHOP))
+                                            for row in tab["panes"]), None), "the plain folder's first pane")
+        # The new pane's shell draws its prompt after the pane is listed and
+        # drops keys typed before it, as the other steps' new panes do.
+        time.sleep(2)
+        self.start_agent(pane, "core-c", str(STATE / "engine"), pane)
+        created = self.checked("core-c", "hide mission create --title 'Two repositories'")
+        mission = answered(created).get("mission", {}).get("id")
+        plan = {"nodes": [
+            {"key": "api", "title": "API", "kind": "change", "delivery": "pr", "repos": ["be-a"],
+             "criteria": ["the contract test passes"]},
+            {"key": "login", "title": "Login", "kind": "change", "delivery": "pr", "repos": ["fe-a"],
+             "depends_on": ["api:c1"], "criteria": ["it logs in"]}]}
+        planned = self.run("core-c", f"hide mission plan --inline '{json.dumps(plan)}'")
+        # A release whose mission guide does not teach a node's `repos` has
+        # no repositories, and refuses the plan; a release that does and
+        # still refuses it is a failed scenario, which stops the run.
+        if (planned.get("json") or {}).get("ok") is not True:
+            guide = self.run("core-c", "hide mission help")
+            if '"repos"' not in (guide.get("out") or ""):
+                raise NotInRelease(f"no repositories: refused {refused_code(planned.get('json'))}")
+            raise Stop(f"the plan failed: rc={planned['rc']} {(planned['err'] or planned['out'])[-300:]}")
+        self.checked("core-c", "hide mission start")
+        self.checked("core-c", "hide mission node api --status working --pr be-a#12 --branch feat/api")
+        self.checked("core-c", "hide mission node login --status working --pr fe-a#12 --branch feat/login")
+        return mission
+
     def published(self):
         """Each mission as the release publishes it to the shell, cut to
         what its record alone decides: the upgrade test compares a later
@@ -902,6 +945,7 @@ class Scenario:
             self.step("decision View opened by a device agent and closed", self.decision_view)
             self.step("gate shown behind that decision", self.shown_gate)
             self.step("missions in each state a later build reads", self.mission_states)
+            self.step("a mission whose nodes work in two repositories", self.mission_in_repositories)
             self.step("remains card beside a device agent", self.remains)
             self.step("pair view of a device agent's tab", self.pair)
             self.step("a Hide Bot thread's desk with a device page", self.thread_desk)
@@ -936,9 +980,15 @@ NODE_FIELDS = ("key", "kind", "preset", "delivery", "status", "depends_on", "bra
 def published_mission(mission):
     cut = {field: mission.get(field) for field in MISSION_FIELDS}
     cut["nodes"] = []
+    # Each pull request with its repository once the mission works in two or
+    # more (the build's own rule for naming them), so two repositories' #12
+    # that traded places would not read the same; a mission in one, and any
+    # a release before repositories wrote, cut by number as before.
+    named = sum(1 for repo in mission.get("repos") or [] if repo.get("worked")) > 1
     for node in mission.get("nodes") or []:
         row = {field: node.get(field) for field in NODE_FIELDS}
-        row["prs"] = [pull.get("number") for pull in node.get("prs") or []]
+        row["prs"] = [[pull.get("repo"), pull.get("number")] if named else pull.get("number")
+                      for pull in node.get("prs") or []]
         row["criteria"] = [[line.get("key"), line.get("kind"), line.get("state")] for line in node.get("criteria") or []]
         row["gate"] = (node.get("gate") or {}).get("state")
         row["hold"] = (node.get("hold") or {}).get("why")

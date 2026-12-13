@@ -1121,6 +1121,14 @@ pub const KEYS: &[(&str, &str, Mechanism, Moves)] = &[
         Mechanism::Rewritten,
         Moves::Device,
     ),
+    // A node's check folder on another machine in a repository after its
+    // first (PRD mission-multi-repo D-14).
+    (
+        MISSIONS,
+        "/missions/*/nodes/*/more/*/remote_folder/0",
+        Mechanism::Rewritten,
+        Moves::Device,
+    ),
     (
         MISSIONS,
         "/missions/*/handover/from/device_id",
@@ -2403,7 +2411,8 @@ mod tests {
                     "actor": {"pane_id": "w1:p1", "name": "conductor", "kind": "claude", "device_id": NODE},
                     "session": {"device_id": NODE, "agent": "claude", "session_id": "s"},
                 },
-                "nodes": [{"key": "a", "remote_folder": ["mini", "/srv/p"]}],
+                "nodes": [{"key": "a", "remote_folder": ["mini", "/srv/p"],
+                           "more": [{"repo": "lib", "remote_folder": ["mini", "/srv/lib"]}]}],
                 "handover": {"token": "0123456789abcdef", "at_unix_ms": 1, "from": {
                     "pane_id": "w1:p1", "name": "conductor", "kind": "claude", "device_id": NODE,
                 }},

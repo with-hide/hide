@@ -8,6 +8,7 @@ use super::paths::check_paths_ordered;
 use super::{Blueprint, NodePlan};
 use crate::code_host::CodeHosts;
 use crate::mission_criteria::{CheckKind, Criterion, CriterionKind};
+use crate::mission_repos::{NODE_REPO_STAGE_LIMIT, RepoPlan, Repository};
 use crate::missions::{
     CAP_LIMIT, DEPENDENCY_LIMIT, Delivery, GateInput, GateWhen, LINE_LIMIT, MissionScope,
     NODE_LIMIT, NodeInput, NodeKind, OPERATOR_MERGE_CHARS, PlanInput, Preset, STEP_CHARS,
@@ -85,13 +86,16 @@ impl RunSummary {
 }
 
 /// What a plan is judged in besides the blueprint and the run: the mission's
-/// project and its kind, whether it predates finish lines, the language a
+/// repositories after it, whether it predates finish lines, the language a
 /// preset's gate is written in, and the time a wait is counted from.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PlanContext<'a> {
-    pub project: &'a str,
-    /// A plain folder, not a Git repository: general nodes only.
-    pub plain_folder: bool,
+    /// The home first, then the table the plan keeps
+    /// (`Mission::repositories_with`), each path already read on the
+    /// mission's machine: the module reads their keys and kinds only.
+    pub repositories: &'a [Repository],
+    /// The table the plan keeps besides the home (`Blueprint::repos`).
+    pub table: &'a [RepoPlan],
     /// Made before node finish lines: none needed, and no gate.
     pub exempt: bool,
     pub language: InterfaceLanguage,
@@ -107,15 +111,69 @@ pub(crate) struct Planned {
 
 /// What a replan changed, which the run it replans resets: the nodes it
 /// left out, the nodes whose gate it set anew (a new node's gate included),
-/// the waits it starts over, and whether the destination or the check
-/// command moved.
+/// the waits it starts over, and the repositories whose destination or
+/// check command moved, by key (D-6, D-11).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Changes {
     pub removed: BTreeSet<String>,
     pub gates: BTreeSet<String>,
     pub waits: BTreeSet<String>,
-    pub destination: bool,
-    pub check: bool,
+    pub destinations: BTreeSet<String>,
+    pub checks: BTreeSet<String>,
+}
+
+/// The repository a node of the plan works in, its first one: the one its
+/// `repos` names first, else the home (D-4, D-19).
+pub(crate) fn node_repository<'a>(
+    repositories: &'a [Repository],
+    keys: &[String],
+) -> Option<&'a Repository> {
+    match keys.first() {
+        Some(key) => repositories.iter().find(|repo| repo.key == *key),
+        None => repositories.first(),
+    }
+}
+
+/// The repositories a node of the plan works in: the ones its entry names,
+/// else the ones it had (D-19: one Hide recorded for its worker stands).
+pub(crate) fn planned_repos(before: &Blueprint, node: &NodeInput) -> Vec<String> {
+    match &node.repos {
+        Some(repos) => repos.clone(),
+        None => before
+            .node(&node.key)
+            .map(|was| was.repos.clone())
+            .unwrap_or_default(),
+    }
+}
+
+/// A node's repositories as the plan names them: within its kind's limit
+/// (D-5, D-23), each once (D-13) and each one the mission read (D-3).
+fn check_node_repos<'a>(
+    node: &NodeInput,
+    repos: &[String],
+    repositories: &'a [Repository],
+) -> Result<&'a Repository, String> {
+    if repos.len() > NODE_REPO_STAGE_LIMIT {
+        return Err(crate::coordination::refusal(
+            "mission_repos_too_many",
+            &format!("{}: at most {NODE_REPO_STAGE_LIMIT}", node.key),
+        ));
+    }
+    for (index, key) in repos.iter().enumerate() {
+        if repos[..index].contains(key) {
+            return Err(crate::coordination::refusal(
+                "mission_repo_twice",
+                &format!("{}: {key} twice", node.key),
+            ));
+        }
+        if !repositories.iter().any(|repo| repo.key == *key) {
+            return Err(crate::coordination::refusal(
+                "mission_repo_unknown",
+                &format!("{key}: not read"),
+            ));
+        }
+    }
+    node_repository(repositories, repos).ok_or_else(|| "mission_repo_unknown".to_owned())
 }
 
 /// The blueprint `input` makes of `before`, the blueprint of a run that
@@ -147,8 +205,24 @@ pub(crate) fn plan(
         return Err("mission_destination_invalid".into());
     }
     // A plain folder has no branch to send results to (with-hide/hide#2478).
-    if context.plain_folder && input.destination.is_some() {
+    let home = context.repositories.first().ok_or("mission_repo_unknown")?;
+    if !home.git && input.destination.is_some() {
         return Err("mission_needs_git".into());
+    }
+    if input
+        .repos
+        .values()
+        .filter_map(|repo| repo.destination.as_deref())
+        .any(|branch| !valid_destination(branch))
+    {
+        return Err("mission_destination_invalid".into());
+    }
+    if input
+        .repos
+        .values()
+        .any(|repo| !valid_line(&repo.check, LINE_LIMIT) || !valid_line(&repo.path, LINE_LIMIT))
+    {
+        return Err("mission_text_invalid".into());
     }
     if input.cap.is_some_and(|cap| !(1..=CAP_LIMIT).contains(&cap)) {
         return Err("mission_cap_out_of_range".into());
@@ -172,16 +246,19 @@ pub(crate) fn plan(
             return Err("mission_text_invalid".into());
         }
         check_node_kind(node)?;
+        let repository =
+            check_node_repos(node, &planned_repos(before, node), context.repositories)?;
         // A code node works on a branch and a waiting node waits on a pull
-        // request or a branch; a plain folder has neither, so its mission
-        // runs general nodes only, in the folder itself (with-hide/hide#2478).
+        // request or a branch; a plain folder has neither, so a node there
+        // is a general node, working in the folder itself
+        // (with-hide/hide#2478), unless its `repos` names a repository (D-4).
         // A wait on another mission or its node needs no branch.
         let book_wait = node.kind() == NodeKind::Wait
             && node
                 .wait
                 .as_ref()
                 .is_some_and(|wait| wait.mission.is_some());
-        if context.plain_folder && node.kind() != NodeKind::General && !book_wait {
+        if !repository.git && node.kind() != NodeKind::General && !book_wait {
             return Err(crate::coordination::refusal("mission_needs_git", &node.key));
         }
         if node.criteria.len() > crate::mission_criteria::OWN_LIMIT {
@@ -298,8 +375,25 @@ pub(crate) fn plan(
     }
     let mut changes = Changes::default();
     let check = input.check.clone().or_else(|| before.check.clone());
-    changes.check = check != before.check;
-    let same_check = !changes.check;
+    // Each repository's check command, before and after: its own, else the
+    // mission's (D-11). A repository new to the table had none before.
+    let check_of = |table: &[RepoPlan], mission: &Option<String>, key: &str| {
+        if key == home.key {
+            return mission.clone();
+        }
+        table
+            .iter()
+            .find(|repo| repo.key == key)
+            .and_then(|repo| repo.check.clone())
+            .or_else(|| mission.clone())
+    };
+    for repo in context.repositories {
+        if check_of(context.table, &check, &repo.key)
+            != check_of(&before.repos, &before.check, &repo.key)
+        {
+            changes.checks.insert(repo.key.clone());
+        }
+    }
     let nodes: Vec<NodePlan> = input
         .nodes
         .iter()
@@ -336,6 +430,7 @@ pub(crate) fn plan(
                 depends_on: node.depends_on.clone(),
                 delivery: node.delivery,
                 worker: node.worker.clone(),
+                repos: planned_repos(before, node),
                 criteria: node.criteria.clone(),
                 // In the order the node's lines hold them, review first, so
                 // the blueprint is the one its record reads back.
@@ -371,7 +466,17 @@ pub(crate) fn plan(
         .filter(|node| !keys.contains(node.key.as_str()))
         .map(|node| node.key.clone())
         .collect();
-    changes.destination = input.destination.is_some() && input.destination != before.destination;
+    if input.destination.is_some() && input.destination != before.destination {
+        changes.destinations.insert(home.key.clone());
+    }
+    for repo in context.table {
+        if before
+            .repo(&repo.key)
+            .is_some_and(|was| was.root == repo.root && was.destination != repo.destination)
+        {
+            changes.destinations.insert(repo.key.clone());
+        }
+    }
     let after = Blueprint {
         title: input.title.clone().unwrap_or_else(|| before.title.clone()),
         scope: input.scope.unwrap_or(before.scope),
@@ -384,12 +489,12 @@ pub(crate) fn plan(
         github: input.github.clone().or_else(|| before.github.clone()),
         check,
         merge_order: input.merge_order.clone(),
+        repos: context.table.to_vec(),
         nodes,
     };
     // A finish line a node waits on is one its node has after this plan.
     // Each lower node's lines are worked out once, however many nodes wait
     // on them.
-    let with_check = after.runs_check(context.exempt);
     let mut held: BTreeMap<&str, Option<Vec<String>>> = BTreeMap::new();
     for node in &after.nodes {
         for dependency in &node.depends_on {
@@ -398,10 +503,14 @@ pub(crate) fn plan(
             };
             let keys = held.entry(dependency.node.as_str()).or_insert_with(|| {
                 after.node(&dependency.node).map(|lower| {
+                    let repo = node_repository(context.repositories, &lower.repos);
+                    let runs = repo.is_some_and(|repo| {
+                        check_of(context.table, &after.check, &repo.key).is_some()
+                    });
                     run.line_keys(
                         lower,
-                        with_check,
-                        same_check,
+                        runs && !context.exempt,
+                        repo.is_none_or(|repo| !changes.checks.contains(&repo.key)),
                         changes.gates.contains(&lower.key),
                     )
                 })
@@ -414,7 +523,7 @@ pub(crate) fn plan(
             }
         }
     }
-    check_paths_ordered(&after, run, context.project)?;
+    check_paths_ordered(&after, run, context.repositories)?;
     Ok(Planned {
         blueprint: after,
         changes,
@@ -744,14 +853,25 @@ mod tests {
             github: None,
             check: None,
             merge_order: Vec::new(),
+            repos: Vec::new(),
             nodes: Vec::new(),
         }
     }
 
     fn context(now: u64) -> PlanContext<'static> {
+        static HOME: std::sync::LazyLock<Vec<Repository>> = std::sync::LazyLock::new(|| {
+            vec![Repository {
+                key: "repo".into(),
+                root: "/repo".into(),
+                git: true,
+                home: true,
+                destination: None,
+                check: None,
+            }]
+        });
         PlanContext {
-            project: "/repo",
-            plain_folder: false,
+            repositories: &HOME,
+            table: &[],
             exempt: false,
             language: InterfaceLanguage::English,
             now,
@@ -804,7 +924,11 @@ mod tests {
         // Off `deploy`, the node loses its gate.
         assert_eq!(next.changes.gates, BTreeSet::from(["d".to_owned()]));
         assert_eq!(next.blueprint.node("d").unwrap().gate, None);
-        assert!(next.changes.destination && next.changes.check);
+        assert_eq!(
+            next.changes.destinations,
+            BTreeSet::from(["repo".to_owned()])
+        );
+        assert_eq!(next.changes.checks, BTreeSet::from(["repo".to_owned()]));
         assert_eq!(next.blueprint.destination.as_deref(), Some("release"));
     }
 

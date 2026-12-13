@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Actions } from "../actions";
 import { useInterfaceTranslation } from "../i18n/client";
-import { attentionPr, criterionName } from "../missions";
+import { attentionPr, criterionName, nodeRepo, repoWorkspace } from "../missions";
 import { ReasonLine } from "../prReason";
 import { catalogWorkspaces, type Mission, type MissionAttention, type MissionCriterion, type MissionNode } from "../snapshot";
 import { useShellStore } from "../store";
@@ -76,7 +76,9 @@ export function AttentionChoices({ mission, node, attention, actions, facts = tr
 /** The pull request a raise is about with why it stands where it does, and the node's failed lines in a few words, the full lines on hover. */
 export function AttentionFacts({ mission, node, attention }: { mission: Mission; node: MissionNode; attention: MissionAttention }) {
   const { t } = useInterfaceTranslation();
-  const project = useShellStore((s) => catalogWorkspaces(s.rest).find((row) => row.id === mission.workspace_id) ?? null);
+  // The pull request is read in the project of its repository (PRD mission-multi-repo D-9).
+  const workspace = repoWorkspace(mission, attention.repo ?? nodeRepo(node));
+  const project = useShellStore((s) => catalogWorkspaces(s.rest).find((row) => row.id === workspace) ?? null);
   const pr = attentionPr(node, attention, project?.pull_requests);
   const row = pr ? (project?.agent_scope.prs.rows.find((candidate) => candidate.number === pr.number) ?? null) : null;
   // The pull request's own words already say a failed CI; the node's own finish lines are counted, their sentences on hover.
