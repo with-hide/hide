@@ -186,14 +186,14 @@ it("puts every line's mark in one left column but a pull request's, which never 
 
 it("names only the pulls of a multi-repository mission, even with the same title and number", async () => {
   const repos = ["back", "front"].map((key) => ({ key, label: key === "back" ? "be" : "fe", root: "/" + key, git: true, worked: true }));
-  const pulls = ["back", "front", "other"].map((key) => ({ ...pull(1), url: `https://github.com/o/${key}/pull/1`, title: "Login" }));
+  const pulls = ["back", "front", "other"].map((key) => ({ ...pull(1), url: `https://github.com/o/${key}/pull/1`, title: "Login", stale: key === "back" }));
   const nodes = mission.nodes.map((node, i) => ({ ...node, repos: [{ key: repos[i]!.key }], prs: [pulls[i]!] }));
   const rows = async (members: MissionNode[]) => {
     const { host } = await draw({ model: model({ missions: [{ ...mission, repos, nodes: members }], pulls }) });
-    return [...host.querySelectorAll("[data-thread-list-pull]")].map((row) => row.textContent);
+    return [...host.querySelectorAll("[data-thread-list-pull] [data-pr-mark]")].map((mark) => [mark.textContent, mark.getAttribute("data-stale")]);
   };
-  expect(await rows(nodes)).toEqual(["be#1Login", "fe#1Login", "#1Login"]);
-  expect(await rows(nodes.slice(0, 1))).toEqual(["#1Login", "#1Login", "#1Login"]);
+  expect(await rows(nodes)).toEqual([["be #1", "true"], ["fe #1", null], ["#1", null]]);
+  expect(await rows(nodes.slice(0, 1))).toEqual([["#1", "true"], ["#1", null], ["#1", null]]);
 });
 
 it("keeps the host's number and matches by reference when two mission pulls have different addresses in the list", async () => {
@@ -205,5 +205,5 @@ it("keeps the host's number and matches by reference when two mission pulls have
   const nodes = mission.nodes.map((node, i) => ({ ...node, repos: [{ key: repos[i]!.key }], prs: [{ ...pull(1), url: null, reference: reference(repos[i]!.key) }] }));
   const pulls = [...repos].reverse().map(({ key }) => ({ ...pull(1), reference: reference(key), url: reference(key).url }));
   const { host } = await draw({ model: model({ missions: [{ ...mission, repos, nodes }], pulls }) });
-  expect([...host.querySelectorAll("[data-thread-list-pull]")].map((row) => row.textContent)).toEqual(["service (site)!1PR 1", "service (api)!1PR 1"]);
+  expect([...host.querySelectorAll("[data-thread-list-pull]")].map((row) => row.textContent)).toEqual(["service (site) !1PR 1", "service (api) !1PR 1"]);
 });
