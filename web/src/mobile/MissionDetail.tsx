@@ -83,7 +83,7 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
         {/* Several repositories' branches wrap on a row of their own under the line, each tag whole on a narrow phone, its name and branch cut with `…` only past their own widths (PRD mission-multi-repo D-18). */}
         {named ? (
           <div className="mt-xxs flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs text-body" data-phone-mission-destinations={destinations.length}>
-            {destinations.map((to) => <MissionDestinationTag key={to.key} branch={to.branch} repo={to.repo} touch className="border-none px-none text-body" />)}
+            {destinations.map((to) => <MissionDestinationTag key={to.key} branch={to.branch} repo={to.repo} touch wide className="border-none px-none text-body" />)}
           </div>
         ) : null}
         {mission.nodes.length > 0 ? <div className="mt-sm"><ProgressCells tones={missionCells(mission)} size="head" /></div> : null}
