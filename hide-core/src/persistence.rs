@@ -1474,6 +1474,7 @@ mod tests {
                         .collect(),
                 ),
                 views_opened: Some(1_788_871_000_000),
+                operator_asked: Some(1_788_870_000_000),
             },
         );
         state.pane_completions.insert(
@@ -1517,6 +1518,8 @@ mod tests {
         assert_eq!(state.pane_read_records["w1:p1"].session_id, None);
         // Nor the core's questions it read, which is judged as before.
         assert_eq!(state.pane_read_records["w1:p1"].read_asks, None);
+        // Nor the operator's request it read, which takes any as not read.
+        assert_eq!(state.pane_read_records["w1:p1"].operator_asked, None);
     }
 
     /// AC4. A store written before Hide owned the read axis still loads. Its

@@ -1925,6 +1925,7 @@ mod row_tests {
 
         // The finished turn, not read yet, is to read; its line counts them.
         rows[0].own_unread = true;
+        rows[0].answer_unread = true;
         rows[0].unread = true;
         derive_from_axes(&mut rows[0]);
         assert_eq!(
@@ -1934,6 +1935,7 @@ mod row_tests {
 
         // Read, it waits on them again.
         rows[0].own_unread = false;
+        rows[0].answer_unread = false;
         rows[0].unread = false;
         derive_from_axes(&mut rows[0]);
         assert_eq!(rows[0].wait, Some(AgentWait::Subagents));
