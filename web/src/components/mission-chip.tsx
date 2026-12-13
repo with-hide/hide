@@ -46,7 +46,7 @@ export type ChipSize = "phone";
  * its cells on a fixed track so a table's rows line them up, and the
  * operator's turn as the warning edge and `!` alone, its words in the hint.
  */
-function MissionChipCard({ id, title, status, done, total, cells, tone, turn, delay, lines = 2, size, onOpen }: { id: string; title: string; status: Mission["status"]; done: number; total: number; cells: readonly CellTone[]; tone: CellTone; turn: MissionTurn | null; delay: MissionDelay | null; lines?: ChipLines; size?: ChipSize; onOpen: (missionId: string) => void }) {
+export function MissionChipCard({ id, title, status, done, total, cells, tone, turn, delay, lines = 2, size, onOpen }: { id: string; title: string; status: Mission["status"]; done: number; total: number; cells: readonly CellTone[]; tone: CellTone; turn: MissionTurn | null; delay: MissionDelay | null; lines?: ChipLines; size?: ChipSize; onOpen: (missionId: string) => void }) {
   const { t } = useInterfaceTranslation();
   const held = useDelayWords(delay);
   const left = useRemaining(delay?.until);
