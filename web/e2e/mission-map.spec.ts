@@ -330,8 +330,74 @@ test("a narrow window keeps every card's words inside it, a long title ending in
     await expect(map.locator('[data-mission-node="api"] [data-node-run] [data-node-model]')).toHaveText("opus");
     // The head names the branch and, merge first, what the mission applies; the scope `pr` mission leaves the merges to the operator.
     await expect(map.locator("[data-mission-destination]")).toHaveAttribute("data-mission-destination", "main");
+    // A mission in one repository names none: not on a line, not in the head (PRD mission-multi-repo B-16).
+    await expect(map.locator("[data-line-repo], [data-mission-destination-repo]")).toHaveCount(0);
     await expect(map.locator('[data-mission-options] [data-mission-head-option="merge"]')).toHaveText(/PR까지 · 머지는 전부 내가|Up to PRs · you merge them all/);
     await screenshot(page, "mission-map-narrow");
+  } finally {
+    daemon?.stop();
+    fixture.stop();
+  }
+});
+
+/** A mission whose nodes work in two repositories below its home, each with a pull request numbered 12 (PRD mission-multi-repo D-18, B-27). */
+const REPOS = {
+  scope: "pr",
+  check: "true",
+  repos: { "fe-a": { destination: "develop" } },
+  nodes: [
+    { key: "api", title: "API 추가", kind: "change", delivery: "pr", repos: ["be-a"], criteria: ["토큰을 발급한다"] },
+    { key: "login", title: "로그인 화면", kind: "change", delivery: "pr", repos: ["fe-a"], criteria: ["새 토큰으로 로그인한다"] },
+  ],
+};
+
+test("a mission whose nodes work in two repositories names each node's repository on its card, its panel and the head, and keeps their two #12 apart, while a one-repository mission names none (PRD mission-multi-repo D-18, B-7, B-16, B-27)", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const fixture = await startFixture({ family: true });
+  let daemon: Daemon | null = null;
+  try {
+    // The home is the fixture's repository, with two repositories of its own below it that no project row holds.
+    const home = path.join(fixture.root, "fixture");
+    fs.mkdirSync(home, { recursive: true });
+    git(home, ["init", "-q", "-b", "main"]);
+    for (const [key, branch] of [["be-a", "main"], ["fe-a", "develop"]]) {
+      const repo = path.join(home, key!);
+      fs.mkdirSync(repo);
+      git(repo, ["init", "-q", "-b", branch!]);
+      git(repo, ["commit", "-q", "--allow-empty", "-m", "start"]);
+    }
+    const opened = await conductorRepo(page, fixture, "mission-map-repos");
+    daemon = opened.daemon;
+    const { conductor } = opened;
+    await createMission(conductor);
+    await mission(conductor, ["mission", "plan", "--json", JSON.stringify(REPOS)]);
+    await mission(conductor, ["mission", "start"]);
+    await mission(conductor, ["mission", "node", "api", "--status", "working", "--pr", "12", "--branch", "m160/api"]);
+    await mission(conductor, ["mission", "node", "login", "--status", "working", "--pr", "fe-a#12", "--branch", "m160/login"]);
+    await page.locator("[data-pane-mission-chip]").click();
+    const map = page.locator('[data-card="mission"]');
+    await expect(map.locator("[data-mission-node]")).toHaveCount(2);
+    // Each card's line leads with its repository and goes to that repository's destination; the two #12 are each their own.
+    for (const [key, repo, branch, to] of [["api", "be-a", "m160/api", "main"], ["login", "fe-a", "m160/login", "develop"]] as const) {
+      const card = map.locator(`[data-mission-node="${key}"]`);
+      const line = card.locator("[data-node-foot] [data-node-line]");
+      await expect(line.locator("[data-line-repo]")).toHaveText(repo);
+      await expect(line.locator("[data-line-pr]")).toHaveText("#12");
+      await expect(line.locator("[data-line-branch]")).toHaveText(branch);
+      await expect(line.locator("[data-line-to]")).toHaveText(`→${to}`);
+      await expect(card).toHaveAttribute("aria-label", new RegExp(`(Where it goes|어디로 들어가나): ${repo} #12 ${branch} → ${to}`));
+    }
+    // The head names where each repository's results go, by its name, in place of the one destination.
+    await expect(map.locator("[data-mission-destination]")).toHaveCount(2);
+    await expect(map.locator('[data-mission-destination-repo="be-a"]')).toHaveAttribute("data-mission-destination", "main");
+    await expect(map.locator('[data-mission-destination-repo="fe-a"]')).toHaveAttribute("data-mission-destination", "develop");
+    // A node's panel names its repository before its branch, and its pull request by it.
+    await map.locator('[data-mission-node="login"]').click();
+    const panel = page.locator('[data-panel-part="head"]');
+    await expect(panel.locator("[data-panel-repo]")).toHaveText("fe-a");
+    await expect(panel.locator("[data-panel-branch]")).toHaveText("m160/login");
+    await expect(panel.locator("[data-node-pr-card]")).toHaveAttribute("aria-label", /fe-a #12/);
+    await screenshot(page, "mission-map-repos");
   } finally {
     daemon?.stop();
     fixture.stop();

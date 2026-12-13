@@ -15,19 +15,26 @@ import { Hint, Tooltip, TooltipContent, TooltipTrigger, useHintOpen } from "./ui
 /**
  * The branch the mission's results go to, cut with `…` when long and whole on
  * hover (B30). On the phone (`touch`), which has no hover and no popover
- * (D-38), the tag names itself to a screen reader instead of hinting.
+ * (D-38), the tag names itself to a screen reader instead of hinting. A
+ * mission that works in several repositories draws one tag per repository,
+ * each led by its repository's name (`repo`, PRD mission-multi-repo D-18);
+ * `wide`, on a row of their own, lets a tag take the row, its name giving way
+ * before its branch.
  */
-export function MissionDestinationTag({ branch, touch = false, className }: { branch: string; touch?: boolean; className?: string }) {
+export function MissionDestinationTag({ branch, repo = null, touch = false, wide = false, className }: { branch: string; repo?: string | null; touch?: boolean; wide?: boolean; className?: string }) {
   const { t } = useInterfaceTranslation();
-  const label = t("mission.head.destination", { branch });
+  const label = [repo, t("mission.head.destination", { branch })].filter(Boolean).join(" · ");
   const tag = (
     <span
-      className={cn("flex min-w-0 max-w-(--size-flow-title) shrink items-center gap-xxs rounded-xs border border-mission-land/40 px-xs font-mono text-caption text-mission-land", className)}
+      className={cn("flex min-w-0 shrink items-center gap-xxs rounded-xs border border-mission-land/40 px-xs font-mono text-caption text-mission-land", wide ? "max-w-full" : "max-w-(--size-flow-title)", className)}
       data-mission-destination={branch}
+      data-mission-destination-repo={repo ?? undefined}
       {...(touch ? { role: "note", "aria-label": label } : {})}
     >
+      {/* On a row of its own the name gives way and the branch keeps its whole name up to two thirds of the row. */}
+      {repo ? <span className={cn("min-w-0 truncate font-semibold", wide ? "shrink-[10]" : "max-w-(--size-mission-repo-name) shrink-0")}>{repo}</span> : null}
       <span aria-hidden="true" className="shrink-0">→</span>
-      <span className="min-w-0 truncate">{branch}</span>
+      <span className={cn("truncate", wide ? "max-w-2/3 shrink-0" : "min-w-0")}>{branch}</span>
     </span>
   );
   return touch ? tag : <Hint label={label}>{tag}</Hint>;

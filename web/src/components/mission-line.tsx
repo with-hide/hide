@@ -84,10 +84,13 @@ export function BranchLineView({ line, end, whole = false, className }: { line: 
   );
   const data = { "data-node-line": "branch", "data-line-mark": line.mark, "data-line-person": line.person ?? undefined };
   const number = line.pr ? <span className="text-foreground tabular-nums" data-line-pr={line.pr.number}>{linePrLabel(line.pr)}</span> : null;
+  // The repository's name leads the line while the mission works in several (PRD mission-multi-repo D-18), cut at its own width so the number keeps its row.
+  const repo = line.repo ? <span className={cn("font-semibold text-foreground", whole ? "break-all" : "min-w-0 max-w-(--size-mission-repo-name) shrink-0 truncate")} title={whole ? undefined : line.repo} data-line-repo={line.repo}>{line.repo}</span> : null;
   if (whole) {
     return (
       <span className={cn("flex min-w-0 flex-wrap items-center gap-x-xxs text-caption text-muted-foreground", className)} {...data}>
         <span className="flex items-center gap-xxs" data-line-head="true">
+          {repo}
           {icon}
           {number}
         </span>
@@ -110,7 +113,8 @@ export function BranchLineView({ line, end, whole = false, className }: { line: 
   if (line.pr && end) {
     return (
       <span className={cn("grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-xs text-caption text-muted-foreground", className)} {...data}>
-        <span aria-hidden="true" className="flex h-lh items-center gap-xxs" data-line-head="true">
+        <span aria-hidden="true" className="flex h-lh min-w-0 items-center gap-xxs" data-line-head="true">
+          {repo}
           {icon}
           {number}
         </span>
@@ -121,7 +125,8 @@ export function BranchLineView({ line, end, whole = false, className }: { line: 
   }
   return inline ? (
     <span className={cn("flow-root min-w-0 text-caption text-muted-foreground", className)} {...data}>
-      <span aria-hidden="true" className="mr-xs inline-flex h-lh items-center gap-xxs align-top" data-line-head="true">
+      <span aria-hidden="true" className="mr-xs inline-flex h-lh max-w-full items-center gap-xxs align-top" data-line-head="true">
+        {repo}
         {icon}
         {number}
       </span>
@@ -130,7 +135,7 @@ export function BranchLineView({ line, end, whole = false, className }: { line: 
     </span>
   ) : (
     <span className={cn("flex min-w-0 items-center gap-x-xs text-caption text-muted-foreground", className)} {...data}>
-      <span aria-hidden="true" className="flex h-lh shrink-0 items-center" data-line-head="true">{icon}</span>
+      <span aria-hidden="true" className="flex h-lh shrink-0 items-center gap-xxs" data-line-head="true">{repo}{icon}</span>
       {path}
     </span>
   );
