@@ -81,7 +81,8 @@ The failure alone starts no retry loop.
 Completion confirms only the revisions and answer keys that turn took.
 A worker's cell stays addressed to that worker.
 The local coordinator wakes the thread even with every window closed.
-After the book, a posted cell or the Hide Bot switch changes, `desk_mission_inputs` scans the mission book for cells and answer keys, and the posted cells once for notices such as a held letter.
+When the delivery ledger becomes available, the coordinator checks again so a mission restored first can wake its thread.
+On that pass and after the book, a posted cell or the Hide Bot switch changes, `desk_mission_inputs` scans the mission book for cells and answer keys, and the posted cells once for notices such as a held letter.
 A quiet pass checks a single flag.
 It builds only cells addressed to live thread Conductors, up to 32 standing Conductor subjects per mission and 1,024 posted notices across the core, with at most 3 KiB of cell text per recipient.
 The book has a 7 MiB write budget.
