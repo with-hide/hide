@@ -272,9 +272,9 @@ function DecisionCard({ mission, connected }: { mission: PhoneMission; connected
           <span className="min-w-0 break-keep"><span className="font-semibold">{view.sent.text}</span> <span className="text-mission-failed">· {t(view.sent.word)}</span></span>
         </p>
       ) : view.sent ? (
-        <p className="flex min-w-0 items-start gap-xs text-body" data-phone-answer-sent={view.sent.state}>
+        <p className="flex min-w-0 items-start gap-xs text-body" data-phone-answer-sent={view.sent.state ?? "answered"}>
           <CheckIcon aria-hidden="true" className="mt-xxs size-(--size-icon) shrink-0 text-mission-done" />
-          <span className="min-w-0 break-keep"><span className="font-semibold text-mission-done">{view.sent.text}</span> <span className="text-muted-foreground">· {t(view.sent.word)}</span></span>
+          <span className="min-w-0 break-keep"><span className="font-semibold text-mission-done">{view.sent.text}</span> {view.sent.word ? <span className="text-muted-foreground">· {t(view.sent.word)}</span> : null}</span>
         </p>
       ) : (
         <div className="flex min-w-0 flex-col gap-sm">

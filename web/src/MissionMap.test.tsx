@@ -200,7 +200,7 @@ it("shows the decision with why, the node it stopped, its wait and the choices a
     expect(map.q("[data-mission-banner-sent]")).toBeNull();
     expect(map.q("[data-mission-question]")?.textContent).toBe("Merge order?");
     expect(map.q("[data-mission-option]")).toBeNull();
-    expect(map.q("[data-mission-write]")).not.toBeNull();
+    expect(map.q("[data-mission-answer-input]")).not.toBeNull();
     // A cleared decision takes the banner away.
     await map.rerender(asked({ decision: null, question: null }));
     expect(map.q("[data-mission-banner]")).toBeNull();
@@ -451,7 +451,7 @@ it("answers a decision without choices by writing, as one from before choices is
   try {
     expect(map.q("[data-mission-option]")).toBeNull();
     expect(map.q("[data-mission-banner-node]")).toBeNull();
-    await act(async () => map.q("[data-mission-write]")!.click());
+    expect(map.q("[data-mission-write]")).toBeNull();
     const field = map.q("[data-mission-answer-input]") as HTMLInputElement;
     await type(field, "Stack it");
     await press(field, "Enter");
@@ -2019,5 +2019,14 @@ it("opens the conducting thread in its own room from the map, even without a pan
     await map.rerender({ ...one, conductor: { ...one.conductor, thread: { thread: 5 } } });
     await act(async () => map.q("[data-mission-conductor] button")!.click());
     expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "hide", thread: 5 });
+  } finally { await map.unmount(); }
+});
+
+it("shows the thread's answer in the map without a delivery message", async () => {
+  const one = asked();
+  const map = await mount({ items: [{ ...one, conductor: { ...one.conductor, thread: { thread: 7 } }, answer: { key: 3, text: "Use blue", option: null } }] });
+  try {
+    expect(map.q("[data-mission-banner-sent]")?.textContent).toBe("Use blue");
+    expect(map.q("[data-mission-write], [data-mission-answer-input], [data-mission-resend], [data-mission-now]")).toBeNull();
   } finally { await map.unmount(); }
 });

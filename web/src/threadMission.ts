@@ -28,11 +28,13 @@ function ended(mission: Mission): boolean {
  * card whatever the slot holds. None the store does not hold is drawn, so nothing is drawn that the core's record does
  * not say.
  */
-export function threadMissions(asking: readonly string[], recorded: readonly string[], kept: readonly Mission[] | null | undefined): { slot: Mission | null; ended: Mission[] } {
+export function threadMissions(thread: number, asking: readonly string[], recorded: readonly string[], kept: readonly Mission[] | null | undefined): { slot: Mission | null; ended: Mission[] } {
   if (!kept) return { slot: null, ended: [] };
   const of = (id: string) => kept.find((one) => one.id === id) ?? [];
   const named = recorded.flatMap(of);
-  const slot = asking.flatMap(of)[0] ?? [...named].reverse().find((one) => !ended(one)) ?? null;
+  // The index also records old missions the thread handed off or another session has since taken over.
+  const conducts = (one: Mission) => one.conductor.thread?.thread === thread && !ended(one);
+  const slot = asking.flatMap(of).find(conducts) ?? named.findLast(conducts) ?? null;
   return { slot, ended: named.filter(ended) };
 }
 

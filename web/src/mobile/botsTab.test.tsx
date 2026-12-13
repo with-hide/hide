@@ -991,6 +991,8 @@ it("draws the operator's answer to a mission as the desktop's one line, where it
     expect(line.textContent).toContain("실시간으로 따라오게");
     expect(line.getAttribute("data-mission-answer-state")).toBe("unconfirmed");
     expect(line.querySelector("[data-mission-answer-resend]")).not.toBeNull();
+    await serve({ type: "missions", items: [{ ...mission, conductor: { ...mission.conductor, thread: { bot: "deploy", thread: 12 } }, answer: { key: 2, text: answered.answer, option: 1 } }], failed: false });
+    expect(q("[data-desk-item='mission_answer'] [data-mission-answer-sent]")).toBeNull();
     const text = q("[data-desk-chat]")!.textContent ?? "";
     expect(text.indexOf("실시간으로 따라오게")).toBeLessThan(text.indexOf("답을 받았어요"));
     await click("[data-desk-item='mission_answer'] [data-mission-answer-open]");

@@ -1,10 +1,8 @@
-import { PencilIcon } from "lucide-react";
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { Actions } from "../../actions";
 import { useInterfaceTranslation } from "../../i18n/client";
-import { composingKey } from "../../keys";
 import { cn } from "../../lib/utils";
-import { ANSWER_LIMIT, answerView, NO_ANSWER_SOURCE, reasonKey, usePressedAnswer, writtenAnswer, type AnswerView, type PressedAnswer } from "../../missionAnswer";
+import { answerView, reasonKey, useMissionAnswer, type AnswerView } from "../../missionAnswer";
 import { missionNumber, missionPulls, turnItems, type TurnItem } from "../../missions";
 import { useWorkerEscalation } from "../../missionWorkers";
 import { MissionTurnItem } from "../../MissionTurn";
@@ -23,13 +21,13 @@ import { MissionPrMark } from "../mission-pr";
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
-import { Input } from "../ui/input";
+import { MissionAnswerInput } from "../mission-answer-input";
 import { RowButton } from "../ui/row-button";
 
 // A Hide Bot thread's mission, in the thread (with-hide/hide issue 3802, the
 // approved drawing ① ②): what the mission asks, over the thread's box, its
 // decision's choices as rows with the recommended one marked, a press the
-// operator's own answer to the mission, `직접 답하기` the one way to answer it
+// operator's own answer to the mission, a field to answer it
 // in words (the box's words always go to the bot, operator 2026-12-09), and
 // every other thing it asks as the map's 내 차례 row; the answer, a line of the
 // conversation the core writes where it was given (mission-149), whose state
@@ -48,37 +46,31 @@ import { RowButton } from "../ui/row-button";
 export function useThreadMission(thread: number, asking: readonly string[], recorded: readonly string[], items: readonly DeskItem[], actions: Actions): { ask: ReactNode; foot: ReactNode; missionAnswer: (item: MissionAnswerItem) => MissionAnswerLook | null } {
   const { t } = useInterfaceTranslation();
   const kept = useShellStore((s) => (s.rest?.missions?.failed ? null : s.rest?.missions?.items));
-  const { slot: mission, ended } = threadMissions(asking, recorded, kept);
+  const { slot: mission, ended } = threadMissions(thread, asking, recorded, kept);
   const device = useShellStore((s) => (mission?.stale ? machineName(s.rest?.navigator?.devices, mission.device_id, t) : null));
   const escalationOf = useWorkerEscalation();
-  const [press, setPress] = useState<{ mission: string; press: PressedAnswer } | null>(null);
-  // A press belongs to the mission it was made on: another mission taking the slot never shows it as its own answer.
-  const pressed = press !== null && press.mission === mission?.id ? press.press : null;
-  const slotId = mission?.id ?? null;
-  useEffect(() => {
-    if (press !== null && press.mission !== slotId) setPress(null);
-  }, [press, slotId]);
-  const view = answerView(mission ?? NO_ANSWER_SOURCE, device, pressed);
-  // What was pressed shows until the core answers for it, refuses it, or asks something else (B26).
-  usePressedAnswer(mission ?? NO_ANSWER_SOURCE, pressed, view, () => setPress(null));
+  const { view, send } = useMissionAnswer(mission, device, actions);
+  // Old pane answers can still be resent from history without giving that pane the thread's question card.
+  const [retryId, setRetryId] = useState<string | null>(null);
+  const retry = kept?.find((one) => one.id === retryId) ?? null;
+  const resend = useMissionAnswer(retry, null, actions);
   // A press on an answer's line opens the mission's map at the question's node, the history of what it asked and
   // what the operator answered, or the map itself for a question about no node.
   const openAt = (id: string, node: string | null) => {
     useUiStore.getState().setMissionPick(node === null ? null : { mission: id, node });
     actions.openMission(id);
   };
-  const resend = (one: Mission, key: number, text: string) => {
-    actions.answerMission(one.id, key, { resend: true });
-    if (one === mission) setPress({ mission: one.id, press: { key, text, failed: one.answer_failed, resend: true } });
-  };
   const lookOf = (one: Mission, key: number, node: string | null): MissionAnswerLook => {
-    const shown = one === mission ? view : answerView(one, null, null);
+    const shown = one === mission ? view : one === retry ? resend.view : answerView(one, null, null);
     const sent = answerLineSent(key, shown);
     return {
       sent,
       unreachable: shown.unreachable,
       onOpen: () => openAt(one.id, node),
-      onResend: () => resend(one, key, sent?.text ?? ""),
+      onResend: () => {
+        setRetryId(one.id);
+        resend.send({ resend: true }, sent!.text, one);
+      },
       onNow: () => actions.answerMission(one.id, key, { now: true }),
     };
   };
@@ -99,10 +91,7 @@ export function useThreadMission(thread: number, asking: readonly string[], reco
       others={shown.others}
       device={device}
       actions={actions}
-      onSend={(answer, text) => {
-        actions.answerMission(mission.id, view.key, answer);
-        setPress({ mission: mission.id, press: { key: view.key, text, failed: mission.answer_failed, resend: false } });
-      }}
+      onSend={send}
       onOpen={() => open(mission.id)}
     />
   ) : null;
@@ -126,7 +115,6 @@ export function useThreadMission(thread: number, asking: readonly string[], reco
 /** An answer line of the thread's conversation (`DeskItem` `mission_answer`). */
 type MissionAnswerItem = Extract<DeskItem, { kind: "mission_answer" }>;
 
-
 /** The mission's name in the thread: `M140`, or its title for a mission with no number. */
 function missionName(mission: Mission): string {
   return missionNumber(mission.id) ?? mission.title;
@@ -134,7 +122,7 @@ function missionName(mission: Mission): string {
 
 /**
  * ① The card over the thread's box: `미션이 묻는 것 · M140 · 방금`, the decision with the files and pages it shows
- * (opened beside the thread, operator decision 2026-12-09), its choices (a press sends one) and `직접 답하기`, then
+ * (opened beside the thread, operator decision 2026-12-09), its choices (a press sends one) and the written answer field, then
  * each other thing the mission asks as the map draws it.
  */
 export function ThreadMissionAsk({ mission, thread, decision, others, device, actions, onSend, onOpen }: {
@@ -175,27 +163,10 @@ export function ThreadMissionAsk({ mission, thread, decision, others, device, ac
   );
 }
 
-/** The decision: its question, why, what it shows to look at, the choices as rows (the recommended one marked `추천`), and `직접 답하기`. */
+/** The decision: its question, why, what it shows to look at, the choices as rows (the recommended one marked `추천`), and the written answer field. */
 function DecisionPart({ mission, view, device, onSend, onView }: { mission: Mission; view: AnswerView; device: string | null; onSend: (answer: { option: number } | { text: string }, text: string) => void; onView: (linked: LinkedView) => void }) {
   const { t } = useInterfaceTranslation();
-  const [writing, setWriting] = useState(false);
-  const [draft, setDraft] = useState("");
   const reason = view.reason ? t(reasonKey(view.reason), { device }) : null;
-  const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (composingKey(event)) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      setWriting(false);
-    } else if (event.key === "Enter") {
-      event.preventDefault();
-      const text = writtenAnswer(draft);
-      if (!text) return;
-      onSend({ text }, text);
-      setDraft("");
-      setWriting(false);
-    }
-  };
   return (
     <>
       <p className="min-w-0 break-keep text-body text-foreground" data-thread-mission-question="true">{mission.decision}</p>
@@ -222,27 +193,8 @@ function DecisionPart({ mission, view, device, onSend, onView }: { mission: Miss
           })}
         </ul>
       ) : null}
-      {writing ? (
-        <span className="flex min-w-0 items-center gap-xs">
-          <Input
-            autoFocus
-            aria-label={t("mission.banner.input")}
-            maxLength={ANSWER_LIMIT}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={onKey}
-            className="h-(--size-control-sm)"
-            data-thread-mission-input="true"
-          />
-          <span className="shrink-0 text-caption text-muted-foreground tabular-nums">{t("mission.banner.left", { count: ANSWER_LIMIT - draft.length })}</span>
-        </span>
-      ) : (
-        <Button variant="text" size="inline" className="self-start text-caption text-muted-foreground" disabled={view.closed} onClick={() => setWriting(true)} data-thread-mission-write="true">
-          <PencilIcon aria-hidden="true" />
-          {t("desk.thread.mission.write")}
-        </Button>
-      )}
-      {reason ? <p className={cn("min-w-0 break-keep text-caption", view.refused ? "text-mission-failed" : "text-muted-foreground")} data-thread-mission-reason={view.reason?.kind}>{reason}</p> : null}
+      <MissionAnswerInput disabled={view.closed} onSend={(text) => onSend({ text }, text)} />
+      {reason ? <p role="alert" className={cn("min-w-0 break-keep text-caption", view.refused ? "text-mission-failed" : "text-muted-foreground")} data-thread-mission-reason={view.reason?.kind}>{reason}</p> : null}
     </>
   );
 }

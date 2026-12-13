@@ -1161,7 +1161,7 @@ describe("Hide Bot's room", () => {
   // the mission's map and its pull requests in the Workspace, leaving the thread. They open at the thread's left, as the
   // head's chips and the list's lines do.
   it("opens the map and the pull requests the thread's mission card and its end name at the thread's left, never leaving the room", async () => {
-    const asks = missionOf("mission-7", { decision: "어느 쪽으로 갈까요?", question: { key: 1, why: null, options: ["A", "B"], recommend: null, node: null, asked_at_unix_ms: 1 }, asks: [{ kind: "decision", since_unix_ms: 1 }] });
+    const asks = missionOf("mission-7", { conductor: { ...missionOf("mission-7").conductor, thread: { thread: 1 } }, decision: "어느 쪽으로 갈까요?", question: { key: 1, why: null, options: ["A", "B"], recommend: null, node: null, asked_at_unix_ms: 1 }, asks: [{ kind: "decision", since_unix_ms: 1 }] });
     const node = { key: "a", title: "a", kind: "change", depends_on: [], status: "done", pr: 11, pr_state: "mergeable", prs: [{ number: 11, state: "mergeable", url: null }] } as unknown as Mission["nodes"][number];
     const ended = missionOf("mission-8", { status: "done", closed_at_unix_ms: 2, nodes: [node] });
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
@@ -1195,7 +1195,7 @@ describe("Hide Bot's room", () => {
     const text = chat.textContent ?? "";
     expect([text.indexOf("미션이 물어요"), text.indexOf("M148 asked:"), text.indexOf("답을 받았어요")].every((at, index, all) => at >= 0 && (index === 0 || at > all[index - 1]!)), text).toBe(true);
     const line = chat.querySelector("[data-desk-item='mission_answer']")!;
-    expect(line.textContent).toBe("M148 asked:목록 열이 끌 때 어떻게 따라올까요?→ Me:실시간으로 따라오게");
+    expect(line.textContent).toBe("M148 asked:목록 열이 끌 때 어떻게 따라올까요?→ Me:실시간으로 따라오게View map");
     expect(line.getAttribute("data-mission-answer-state"), "the mission no longer holds it").toBe("settled");
     expect(document.body.querySelector("[data-thread-mission-foot]"), "nothing stands apart at the foot").toBeNull();
     await press(`${OPEN} [data-desk-item='mission_answer'] [data-mission-answer-open]`);

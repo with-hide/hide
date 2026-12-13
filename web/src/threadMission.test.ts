@@ -13,7 +13,7 @@ function node(key: string, extra: Partial<MissionNode> = {}): MissionNode {
 }
 
 function mission(id: string, extra: Partial<Mission> = {}): Mission {
-  return { id, title: `Mission ${id}`, workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, asks: [], created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
+  return { id, title: `Mission ${id}`, workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { thread: { thread: 7 }, pane_id: "hide:thread:7", name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, asks: [], created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
 }
 
 const asking = (id: string) => mission(id, {
@@ -29,21 +29,21 @@ describe("the missions a thread shows", () => {
     // Review R1: A asked first, B later; the core's choice (`asking_missions`) is A, which its 내 차례 line names too.
     const a = asking("mission-1");
     const b = asking("mission-2");
-    expect(threadMissions(["mission-1", "mission-2"], ["mission-1", "mission-2"], [a, b]).slot?.id).toBe("mission-1");
+    expect(threadMissions(7, ["mission-1", "mission-2"], ["mission-1", "mission-2"], [a, b]).slot?.id).toBe("mission-1");
     // B answered and its asks empty while its decision still stands: B no longer asks, so it is not chosen over A.
     const answered = { ...b, asks: [], answer: { key: 3, text: "x", option: 1, state: "waiting" as const } };
-    expect(threadMissions(["mission-1"], ["mission-1", "mission-2"], [a, answered]).slot?.id).toBe("mission-1");
+    expect(threadMissions(7, ["mission-1"], ["mission-1", "mission-2"], [a, answered]).slot?.id).toBe("mission-1");
     // The oldest of nine asks and the row's chips keep the newest eight: the slot still holds it.
     const nine = Array.from({ length: 9 }, (_, index) => mission(`mission-${index + 1}`));
     const oldest = { ...asking("mission-1") };
-    expect(threadMissions(["mission-1"], nine.map((one) => one.id), [oldest, ...nine.slice(1)]).slot?.id).toBe("mission-1");
+    expect(threadMissions(7, ["mission-1"], nine.map((one) => one.id), [oldest, ...nine.slice(1)]).slot?.id).toBe("mission-1");
   });
 
   it("holds the newest open mission when none asks, and none the store does not hold", () => {
     const quiet = mission("mission-1");
-    expect(threadMissions([], ["mission-9", "mission-1"], [quiet]).slot?.id).toBe("mission-1");
-    expect(threadMissions(["mission-9"], ["mission-9"], [quiet])).toEqual({ slot: null, ended: [] });
-    expect(threadMissions(["mission-1"], ["mission-1"], null)).toEqual({ slot: null, ended: [] });
+    expect(threadMissions(7, [], ["mission-9", "mission-1"], [quiet]).slot?.id).toBe("mission-1");
+    expect(threadMissions(7, ["mission-9"], ["mission-9"], [quiet])).toEqual({ slot: null, ended: [] });
+    expect(threadMissions(7, ["mission-1"], ["mission-1"], null)).toEqual({ slot: null, ended: [] });
   });
 
   it("keeps every finished mission's end whatever the slot holds, oldest first", () => {
@@ -51,12 +51,12 @@ describe("the missions a thread shows", () => {
     const first = mission("mission-1", { status: "done", closed_at_unix_ms: 5 });
     const second = mission("mission-2", { status: "cancelled", closed_at_unix_ms: 9 });
     const running = mission("mission-3");
-    const held = threadMissions([], ["mission-1", "mission-2", "mission-3"], [first, second, running]);
+    const held = threadMissions(7, [], ["mission-1", "mission-2", "mission-3"], [first, second, running]);
     expect(held.slot?.id).toBe("mission-3");
     expect(held.ended.map((one) => one.id)).toEqual(["mission-1", "mission-2"]);
     // Review round 1, R3: one finished and eight open, past the head's eight chips: the finished one keeps its card.
     const open = Array.from({ length: 8 }, (_, index) => mission(`mission-${index + 2}`));
-    const many = threadMissions([], ["mission-1", ...open.map((one) => one.id)], [first, ...open]);
+    const many = threadMissions(7, [], ["mission-1", ...open.map((one) => one.id)], [first, ...open]);
     expect(many.ended.map((one) => one.id)).toEqual(["mission-1"]);
     expect(many.slot?.id).toBe("mission-9");
   });
@@ -74,7 +74,7 @@ describe("what the thread draws of it", () => {
 });
 
 describe("the answer's line in the conversation (mission-149)", () => {
-  const one = asking("mission-140");
+  const one = { ...asking("mission-140"), conductor: { ...mission("mission-140").conductor, thread: undefined } };
   const item = { kind: "mission_answer", mission: "mission-140", key: 3 };
 
   it("shows a press as sending at once, at the conversation's end, until the core's item for it reaches the page", () => {
