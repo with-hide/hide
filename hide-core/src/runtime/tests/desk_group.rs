@@ -372,6 +372,67 @@ fn a_thread_s_first_session_in_the_tab_in_front_stays_on_screen_in_its_bot_s_gro
     );
 }
 
+/// Operator decision 2026-12-13: a checkout the operator chooses comes
+/// forward on their own collection, the one they focused a tab of last, even
+/// while a bot's group took the front with its tab; only a press on one of a
+/// bot group's tabs or sessions brings that group forward.
+#[test]
+fn a_checkout_the_operator_chooses_comes_forward_on_their_own_collection_never_a_bot_s() {
+    let mut runtime = setup_in(&[TABS[0]]);
+    place(&mut runtime);
+    runtime.ingest_session(Ok(tab_order_payload(PATH, &TABS, &TABS, TABS[0])));
+    runtime.sync_workspace_view();
+    let selected = |runtime: &Runtime| groups(runtime).0;
+    let bot = bot_group(&runtime, "hide")
+        .expect("the bot's group was made")
+        .id;
+    assert_eq!(
+        selected(&runtime),
+        bot,
+        "the bot's tab in front took its group to the front"
+    );
+    let checkout =
+        crate::workspace::checkout_id_for_path("workspace:order", std::path::Path::new(PATH));
+    let choose = |runtime: &mut Runtime| {
+        let event = serde_json::to_vec(&json!({"schema_version": 2, "kind": "focus_checkout",
+            "payload": {"workspace_id": "workspace:order", "checkout_id": checkout}}))
+        .unwrap();
+        assert!(runtime.dispatch_json(&event));
+        runtime.sync_workspace_view();
+    };
+    choose(&mut runtime);
+    assert_eq!(
+        selected(&runtime),
+        None,
+        "the operator's ungrouped tabs, not the bot's"
+    );
+    assert_eq!(
+        bot_group(&runtime, "hide").unwrap().tabs,
+        [TABS[0]],
+        "the bot's tab stays in its group"
+    );
+
+    // A group of the operator's own whose tab they focused last is the one
+    // the checkout comes forward on.
+    let view = runtime
+        .workspace_views
+        .as_mut()
+        .unwrap()
+        .views
+        .get_mut(crate::node::TEST_NODE, PATH)
+        .unwrap();
+    let own = view.create_agent_group("mine").unwrap();
+    view.move_agent_to_group(
+        TABS[2],
+        Some(&own),
+        crate::runtime::unix_milliseconds() + 60_000,
+    )
+    .unwrap();
+    view.select_agent_group(bot.as_deref()).unwrap();
+    choose(&mut runtime);
+    assert_eq!(selected(&runtime), Some(own));
+}
+
 /// Operator decision 2026-12-04: every later session of the thread is split
 /// into its tab, one at a time, halving the largest pane, the newest of
 /// equal ones (drawing 3-b); a tab no window measured reads at a window's

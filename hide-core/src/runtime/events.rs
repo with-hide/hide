@@ -3330,7 +3330,12 @@ impl Runtime {
                         ids.sort();
                     }
                 }
-                let mut changed = self.focus_checkout(&payload.workspace_id, &payload.checkout_id);
+                // The operator chose the checkout, not a tab or session in it:
+                // it comes forward on their own collection, never a bot's.
+                let own =
+                    self.select_own_agent_group_of(&payload.workspace_id, &payload.checkout_id);
+                let mut changed =
+                    own | self.focus_checkout(&payload.workspace_id, &payload.checkout_id);
                 // The display follows whenever the checkout came forward: a
                 // later failure inside the checkout focus (a pane projection
                 // worker) must not leave the checkout moved without it.
