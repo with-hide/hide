@@ -304,8 +304,8 @@ export type PhoneMission = MissionBrief<PhoneMissionNode> & {
   destination?: string;
   /** The device a mission away from the paired Mac runs on; null on the Mac. */
   device_label: string | null;
-  /** The mission's repositories, its home first (`PhoneMission::repos`): each step names its own by key. Absent from a Mac before them. */
-  repos?: { key: string; label: string }[];
+  /** The mission's repositories, its home first (`PhoneMission::repos`): each step names its own by key; `destination` is where its results go, absent when the Mac reads none. Absent from a Mac before them. */
+  repos?: { key: string; label: string; destination?: string }[];
   answer: MissionAnswer | null;
   answer_failed: MissionAnswerFailure | null;
   /** The Views linked to the open decision; absent when none. Each opens the 볼 것 of the agent that opened it. */
