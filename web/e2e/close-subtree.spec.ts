@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { startFixture, type AgentFixture } from "./engine-fixture";
 import { connectControl } from "./hided-control.mjs";
-import { closePane, focusTab, openProject, openWorktree, showTabOf, tabOfPane, viewPane, withControl } from "./daemon-actions";
+import { closePane, coreRecords, focusTab, openProject, openWorktree, showTabOf, tabOfPane, viewPane, withControl } from "./daemon-actions";
 import { agentReading, finishUnseenTurn, setAgentAsking, setAgentState, spawnChild, spawnRoot, startAgentInProject } from "./fixture-agents";
 import { claudeProjects, writeFixtureTranscript, type FixtureLabel } from "./pane-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
@@ -31,18 +31,6 @@ async function listed(daemon: Daemon, pane: string): Promise<boolean> {
   return withControl(daemon, async (control) => (await control.until((rest) => ({ live: tabOfPane(rest, pane) !== undefined }), `the layouts naming ${pane}`)).live);
 }
 
-/** Existing diagnostics in FIFO order, in the daemon's two bounded files. */
-function closeRecords(daemon: Daemon): CloseRecord[] {
-  return ["core.previous.jsonl", "core.jsonl"].flatMap((name) => {
-    const file = path.join(daemon.stateDir, "Logs", name);
-    if (!fs.existsSync(file)) return [];
-    // The writer may be appending the last record. Only complete lines count;
-    // malformed complete records fail instead of silently losing evidence.
-    return fs.readFileSync(file, "utf8").split("\n").slice(0, -1)
-      .map((line) => JSON.parse(line));
-  });
-}
-
 function closeTimings(records: CloseRecord[]): CloseTiming[] {
   return records.filter((record) => record.kind === "pane_op.timing" && record.op === "pane.close") as CloseTiming[];
 }
@@ -55,7 +43,7 @@ function closeTimings(records: CloseRecord[]): CloseTiming[] {
  * and operation IDs exclude old records; exact pane IDs exclude other closes.
  */
 async function watchCloseOrder(daemon: Daemon, watched: string[]): Promise<{ order: Promise<string[]>; close: () => void }> {
-  const before = new Set(closeTimings(closeRecords(daemon)).map((record) => record.op_id));
+  const before = new Set(closeTimings(coreRecords(daemon)).map((record) => record.op_id));
   const started = Date.now();
   const control = await connectControl(daemon);
   const current = (records: CloseRecord[]) => closeTimings(records).filter((record) => !before.has(record.op_id)
@@ -64,8 +52,8 @@ async function watchCloseOrder(daemon: Daemon, watched: string[]): Promise<{ ord
   const done = (async () => {
     await control.until((rest) => watched.every((pane) => tabOfPane(rest, pane) === undefined) ? true : undefined, "every watched pane closed", 60_000);
     // The diagnostic writer is independent of snapshot publication.
-    await expect.poll(() => current(closeRecords(daemon)).length, { timeout: 10_000, message: "every watched close has a timing record" }).toBe(watched.length);
-    const records = closeRecords(daemon);
+    await expect.poll(() => current(coreRecords(daemon)).length, { timeout: 10_000, message: "every watched close has a timing record" }).toBe(watched.length);
+    const records = coreRecords(daemon);
     return completedCloseOrder(records, current(records), watched);
   })();
   // A failure before the caller awaits `done` still reaches it; this only
