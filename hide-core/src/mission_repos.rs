@@ -744,8 +744,7 @@ mod tests {
     }
 
     /// B-4, B-29: a node names one repository in this build and a mission
-    /// sixteen with its home; the refusal says the limit, and the mission
-    /// it would have changed stands.
+    /// sixteen with its home; the refusal says the limit.
     #[test]
     fn a_node_names_one_repository_and_a_mission_sixteen() {
         let reads = read(&[("/work/shop/be-a", None), ("/work/shop/fe-a", None)]);
@@ -773,7 +772,7 @@ mod tests {
                     .collect(),
             )
         };
-        let mut full = apply_plan_read(
+        let full = apply_plan_read(
             &shop(),
             &nodes(MISSION_REPO_LIMIT - 1),
             2,
@@ -781,9 +780,6 @@ mod tests {
             &reads,
         )
         .unwrap();
-        full.nodes[0].status = NodeStatus::Working;
-        full.nodes[0].prs = vec![42];
-        full.nodes[0].criteria[0].evidence = Some("parser accepts v1".into());
         assert_eq!(full.repositories().len(), MISSION_REPO_LIMIT);
         assert_eq!(
             refused(&full, &nodes(MISSION_REPO_LIMIT), &reads),
@@ -793,13 +789,6 @@ mod tests {
             )
         );
         assert_eq!(full.repositories().len(), MISSION_REPO_LIMIT);
-        let kept = full.node("n-r0").unwrap();
-        assert_eq!(kept.plan.repos, ["r0"]);
-        assert_eq!(kept.prs, [42]);
-        assert_eq!(
-            kept.criteria[0].evidence.as_deref(),
-            Some("parser accepts v1")
-        );
         // A `repos` entry no node works in takes no room: it leaves the
         // table, and the plan is taken at the limit (review O2).
         let mut spare = nodes(MISSION_REPO_LIMIT - 1);

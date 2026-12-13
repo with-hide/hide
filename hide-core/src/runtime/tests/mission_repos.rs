@@ -272,42 +272,208 @@ fn upgraded(
     (ledger, read)
 }
 
+fn full_mission(
+    runtime: &mut crate::runtime::Runtime,
+    has_pull: bool,
+) -> crate::delivery::ledger::Ledger {
+    let (ledger, _) = upgraded(runtime, &[("deploy", "agent-2", "/work/Web App", 17)]);
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    mission.conductor.agent_id = Some("agent-1".into());
+    if !has_pull {
+        mission.nodes[0].prs.clear();
+    }
+    // The home and fifteen repositories already named by working nodes.
+    for i in 1..16 {
+        let key = format!("lib-{i}");
+        let root = format!("/work/{key}");
+        mission
+            .blueprint
+            .repos
+            .push(crate::mission_repos::RepoPlan {
+                key: key.clone(),
+                path: root.clone(),
+                root,
+                destination: None,
+                check: None,
+            });
+        let mut plan = mission.blueprint.nodes[0].clone();
+        plan.key = key.clone();
+        plan.repos = vec![key.clone()];
+        mission.blueprint.nodes.push(plan);
+        let mut state = mission.nodes[0].clone();
+        state.key = key;
+        state.agent_id = None;
+        state.prs = vec![i];
+        state.criteria[0].evidence = Some(format!("deployed {i}"));
+        mission.nodes.push(state);
+    }
+    ledger
+}
+
+#[test]
+fn a_refused_plan_keeps_the_work_in_the_missions_existing_repositories() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    full_mission(&mut runtime, true);
+    let mut nodes = vec![
+        json!({"key":"deploy","title":"deploy","kind":"general","preset":"deploy",
+        "criteria":["it is deployed"],"gate":null}),
+    ];
+    for i in 1..=16 {
+        let key = format!("lib-{i}");
+        nodes.push(
+            json!({"key":key,"title":key,"kind":"general","preset":"deploy","repos":[key],
+            "criteria":["it is deployed"],"gate":null}),
+        );
+    }
+    let error = command(
+        &mut runtime,
+        "sender",
+        json!({"op":"plan","plan":{"nodes":nodes}}),
+    )
+    .unwrap_err();
+    assert_eq!(
+        crate::coordination::split_refusal(&error),
+        ("mission_repos_too_many", Some("the mission: at most 16"))
+    );
+    let saved = runtime.missions.book.get("mission-1").unwrap();
+    assert!(saved.node("lib-16").is_none());
+    let kept = saved.node("lib-1").unwrap();
+    assert_eq!(kept.plan.repos, ["lib-1"]);
+    assert_eq!(kept.prs, [1]);
+    assert_eq!(kept.criteria[0].evidence.as_deref(), Some("deployed 1"));
+}
+
+#[test]
+fn a_late_worker_repository_refusal_alone_rings_an_idle_conductor_once() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let ledger = full_mission(&mut runtime, false);
+    runtime.forget_status_seen();
+    assert!(runtime.status_seen_of("agent-1").is_empty());
+    assert!(runtime.status_rings_due().is_empty());
+    runtime.delivery_ledger = Ok(Arc::new(ledger));
+    runtime.drive_mission_health(crate::runtime::unix_milliseconds());
+    assert!(
+        runtime
+            .missions
+            .book
+            .get("mission-1")
+            .unwrap()
+            .wakes
+            .is_empty()
+    );
+    let due = runtime.status_rings_due();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].recipient, "agent-1");
+    assert_eq!(due[0].subjects, ["repo:mission-1:deploy"]);
+    assert!(due[0].line.contains("16"));
+    runtime.status_rung(&due[0]);
+    assert!(runtime.status_rings_due().is_empty());
+}
+
+#[test]
+fn a_late_worker_repository_notice_follows_each_change_of_reason_in_a_pane() {
+    changing_reason(false);
+}
+
+#[test]
+fn a_late_worker_repository_notice_follows_each_change_of_reason_in_a_thread() {
+    changing_reason(true);
+}
+
+fn changing_reason(in_thread: bool) {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let mut ledger = full_mission(&mut runtime, true);
+    let thread = in_thread.then(|| {
+        runtime.open_test_desk();
+        let thread = runtime.test_thread();
+        runtime.test_thread_mission(thread, "mission-1");
+        let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+        mission.conductor.actor =
+            crate::delivery::Actor::desk_thread(thread, crate::node::TEST_NODE);
+        ledger.agents[0].actor = mission.conductor.actor.clone();
+        thread
+    });
+    let take = |runtime: &mut crate::runtime::Runtime| {
+        let subject = "repo:mission-1:deploy";
+        if let Some(thread) = thread {
+            let (recipient, _, cell) = runtime
+                .thread_cells(runtime.delivery_ledger.as_deref().ok())
+                .remove(&thread)?
+                .into_iter()
+                .find(|(_, _, cell)| cell.subject == subject)?;
+            runtime.cells_taken(&recipient, std::slice::from_ref(&cell));
+            Some(cell.line)
+        } else {
+            runtime
+                .take_conductor_cells("mission-1")
+                .into_iter()
+                .find(|cell| cell.subject == subject)
+                .map(|cell| cell.line)
+        }
+    };
+    runtime.delivery_ledger = Ok(Arc::new(ledger));
+    let catalog = runtime.worktree_catalog.clone();
+    for (listed, reason) in [
+        (true, "limit of 16"),
+        (false, "Git repository"),
+        (true, "limit of 16"),
+    ] {
+        let next = if listed {
+            catalog.clone()
+        } else {
+            Default::default()
+        };
+        runtime.ingest_worktrees(next, 0);
+        runtime.drive_mission_health(crate::runtime::unix_milliseconds());
+        let moved = runtime.tick_desk_mission_inputs();
+        let line = take(&mut runtime);
+        assert!(
+            line.as_deref().is_some_and(|text| text.contains(reason)),
+            "expected {reason}, got {line:?}"
+        );
+        if in_thread {
+            assert!(moved, "the new reason must reach the thread scheduler");
+        }
+        assert!(take(&mut runtime).is_none());
+        assert!(runtime.status_rings_due().is_empty());
+        assert!(take(&mut runtime).is_none());
+    }
+}
+
+#[test]
+fn a_late_worker_repository_reason_seen_before_restart_returns_after_a_ledger_outage() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let mut ledger = full_mission(&mut runtime, true);
+    runtime.delivery_ledger = Ok(Arc::new(ledger.clone()));
+    let take = |runtime: &mut crate::runtime::Runtime| {
+        runtime
+            .take_conductor_cells("mission-1")
+            .into_iter()
+            .find(|cell| cell.subject == "repo:mission-1:deploy")
+            .map(|cell| cell.line)
+    };
+    assert!(take(&mut runtime).unwrap().contains("limit of 16"));
+    ledger
+        .status_seen
+        .insert("agent-1".into(), runtime.status_seen_of("agent-1"));
+    runtime.forget_status_seen();
+    runtime.delivery_ledger = Err("ledger_unavailable".into());
+    assert!(take(&mut runtime).unwrap().contains("ledger"));
+    runtime.delivery_ledger = Ok(Arc::new(ledger));
+    assert!(take(&mut runtime).unwrap().contains("limit of 16"));
+    assert!(take(&mut runtime).is_none());
+}
+
 #[test]
 fn a_late_worker_repository_refusal_reaches_the_conductor_even_before_a_pull_request() {
     for has_pull in [true, false] {
         let fixture = conducting();
         let mut runtime = fixture.runtime.lock().unwrap();
-        let (ledger, _) = upgraded(&mut runtime, &[("deploy", "agent-2", "/work/Web App", 17)]);
-        let mission = runtime.missions.book.get_mut("mission-1").unwrap();
-        mission.conductor.agent_id = Some("agent-1".into());
-        if !has_pull {
-            mission.nodes[0].prs.clear();
-        }
-        // The home and fifteen repositories already named by working nodes.
-        for i in 1..16 {
-            let key = format!("lib-{i}");
-            let root = format!("/work/{key}");
-            mission
-                .blueprint
-                .repos
-                .push(crate::mission_repos::RepoPlan {
-                    key: key.clone(),
-                    path: root.clone(),
-                    root,
-                    destination: None,
-                    check: None,
-                });
-            let mut plan = mission.blueprint.nodes[0].clone();
-            plan.key = key.clone();
-            plan.repos = vec![key.clone()];
-            mission.blueprint.nodes.push(plan);
-            let mut state = mission.nodes[0].clone();
-            state.key = key;
-            state.agent_id = None;
-            state.prs = vec![i];
-            state.criteria[0].evidence = Some(format!("deployed {i}"));
-            mission.nodes.push(state);
-        }
+        let ledger = full_mission(&mut runtime, has_pull);
         runtime.forget_status_seen();
         runtime.delivery_ledger = Err("ledger_unavailable".into());
         let notice = |runtime: &mut crate::runtime::Runtime| {
