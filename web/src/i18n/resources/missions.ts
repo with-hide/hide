@@ -715,7 +715,7 @@ const ko: Catalog<typeof missionsEnglish> = {
   "mission.banner.offline": "{{device}} 응답 없음 · 돌아오면 답할 수 있어요",
   "mission.banner.failed.conductor_gone": "보내기 전 · Conductor 없음",
   "mission.banner.failed.device_disconnected": "보내지 못함 · 기기 응답 없음",
-  "mission.banner.failed.answers_pending": "스레드가 이전 답을 처리 중입니다. 다음 턴이 끝나면 다시 답해 주세요.",
+  "mission.banner.failed.answers_pending": "스레드에 처리할 답이 쌓였어요. 다음 턴이 끝나면 다시 답해 주세요.",
   "mission.banner.failed.send_failed": "보내지 못함 · 다시 답할 수 있어요",
   "mission.banner.failed.session_unreadable": "기다리는 중 · Hide가 Conductor 세션을 읽지 못해요",
   "mission.banner.unconfirmed": "전달 확인 안 됨",
