@@ -18,27 +18,35 @@ cd "$1"
 lock=$2
 boot=$3
 head=$4
-shift 4
+wait=$5
+shift 5
 test "$(sysctl -n kern.bootsessionuuid)" = "$boot" || { echo 'host restarted before lock' >&2; exit 1; }
 df -h .
-# exec keeps this PID while lockf waits and while it supervises the check.
+check_source() {
+    actual=$(git rev-parse HEAD)
+    changes=$(git status --porcelain)
+    if [ "$actual" != "$1" ] || [ -n "$changes" ]; then
+        echo "remote checkout changed or dirty, expected $1" >&2
+        exit 1
+    fi
+}
+# Refuse stale work before queueing. Recheck inside the lock in case it changed while waiting.
+check_source "$head"
 job="$(date -u +%Y%m%dT%H%M%SZ)-$$"
-echo "job=$job state=waiting lock_pid=$$ commit=$head" >&2
-exec lockf -k -t 3600 "$lock" bash -eu -c '
-    check_source() {
-        actual=$(git rev-parse HEAD)
-        changes=$(git status --porcelain)
-        if [ "$actual" != "$1" ] || [ -n "$changes" ]; then
-            echo "remote checkout changed or dirty, expected $1" >&2
-            exit 1
-        fi
-    }
+echo "job=$job state=waiting lock_pid=$$ commit=$head wait_seconds=$wait" >&2
+# exec keeps this PID while lockf waits and while it supervises the check.
+exec lockf -k -t "$wait" "$lock" bash -eu -c "$(declare -f check_source)"'
     head=$1
     job=$2
     shift 2
     check_source "$head"
     echo "job=$job state=running pid=$$ commit=$head time=$(date -u +%FT%TZ)" >&2
-    bash scripts/verify-cargo.sh "$@" </dev/null
+    bash scripts/verify-cargo.sh "$@" </dev/null || {
+        status=$?
+        # Reserve EX_TEMPFAIL for lockf so a failed command cannot look unstarted.
+        if [ "$status" = 75 ]; then echo "job=$job state=failed exit=75" >&2; exit 1; fi
+        exit "$status"
+    }
     check_source "$head"
     echo "job=$job state=passed commit=$head time=$(date -u +%FT%TZ)" >&2
 ' verify "$head" "$job" "$@"
@@ -61,9 +69,16 @@ def main():
     parser.add_argument("--checkout", required=True, help="absolute path of a private, clean Git checkout")
     parser.add_argument("--lock", required=True, help="absolute path of the builder's existing shared lock")
     parser.add_argument("--commit", required=True, help="full commit ID to verify")
+    parser.add_argument("--wait-seconds", type=int,
+                        help="seconds to wait for the lock (0 to 3600, default 15 for fmt-check and 3600 otherwise)")
     parser.add_argument("lane", choices=["check", "clippy", "fmt-check", "lint", "test", "test-scoped", "nextest", "build", "cli"])
     parser.add_argument("args", nargs=argparse.REMAINDER)
     opts = parser.parse_args()
+    wait = opts.wait_seconds
+    if wait is None:
+        wait = 15 if opts.lane == "fmt-check" else 3600
+    if not 0 <= wait <= 3600:
+        parser.error("--wait-seconds must be between 0 and 3600")
     if not all(PurePosixPath(path).is_absolute() for path in (opts.checkout, opts.lock)):
         parser.error("use absolute remote paths for the checkout and shared lock")
     if not re.fullmatch("[0-9a-f]{40}", opts.commit):
@@ -74,10 +89,14 @@ def main():
     try:
         before = boot_session(ssh)
         command = shlex.join(["bash", "-s", "--", opts.checkout, opts.lock, before,
-                             opts.commit, opts.lane, *opts.args])
+                             opts.commit, str(wait), opts.lane, *opts.args])
         status = subprocess.run([*ssh, command], input=REMOTE, text=True).returncode
         if status == 0:
             return 0
+        if status == 75:
+            print(f"shared lock unavailable after {wait}s. Check not run. Continue independent work "
+                  "or set --wait-seconds before the lane to queue longer.", file=sys.stderr)
+            return status
         if status != 255 and status > 0:
             print(f"remote verification did not pass (exit {status})", file=sys.stderr)
             return status

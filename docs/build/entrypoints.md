@@ -86,7 +86,12 @@ Keep the SSH command attached and let your runtime notify you when it exits, inc
 python3 scripts/verify-remote.py --host "$builder" --checkout "$checkout" --lock "$lock" --commit "$(git rev-parse HEAD)" fmt-check
 ```
 
-The helper reports the disk, waits up to an hour for the shared lock and runs one `scripts/verify-cargo.sh` command under it.
+The helper reports the disk and refuses a dirty checkout or wrong commit before entering the queue.
+Every lane runs under the same shared lock.
+A format-only check waits up to 15 seconds for it. Builds and tests wait up to an hour.
+Set `--wait-seconds 0` before the lane to try once, or choose up to 3600 seconds to wait longer.
+This bounds queueing only. It never stops a running check.
+A busy lock (exit 75) means the check did not run. Keep independent work moving and run the outstanding check before claiming a pass.
 The wait and run lines include the same job ID (UTC start and lock process ID), the commit and the relevant process ID.
 Save the output in the local run evidence when a later handoff needs it.
 It checks the commit and clean tree under the lock before and after the command.
