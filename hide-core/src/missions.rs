@@ -50,6 +50,9 @@ const SCHEMA_BEFORE_WAIT: u32 = 4;
 /// Answered decisions a mission keeps for a skip of a protected line; past
 /// this the oldest goes and is logged.
 pub const DECIDED_LIMIT: usize = 32;
+
+/// Pending turn inputs across all missions of one thread.
+pub(crate) const THREAD_ANSWER_LIMIT: usize = 32;
 /// Nodes in one mission's plan, the cap every dependency graph shares.
 pub use crate::dag::NODE_LIMIT;
 /// The highest concurrency cap a mission or the settings may name.
@@ -1336,6 +1339,8 @@ pub enum AnswerFailure {
     ConductorGone,
     /// The device the mission's project is on does not answer.
     DeviceDisconnected,
+    /// The thread must finish a turn before taking another answer.
+    AnswersPending,
     /// Typing it into the conversation failed.
     SendFailed,
     /// The answer waits on the Conductor's session, which Hide cannot read,
@@ -2111,7 +2116,8 @@ pub struct Mission {
     /// The operator's answer from the banner to the current question.
     pub answer: Option<Answer>,
     /// Answers whose questions changed before their turn finished.
-    /// Together with the current answer, bounded by DECIDED_LIMIT.
+    /// Together with all current answers to the same thread, bounded by
+    /// THREAD_ANSWER_LIMIT. A gate notice has already been settled.
     pub(crate) turn_answers: Vec<TurnAnswer>,
     /// Why the last answer from the banner did not reach the Conductor,
     /// shown once beside the question until the next answer (B28).

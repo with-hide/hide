@@ -3030,24 +3030,6 @@ pub struct DeskThreadStopped {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeskThreadEnding {
     pub sessions: Vec<DeskThreadEndingSession>,
-    /// Only older snapshots list independent missions and their sessions.
-    pub missions: Vec<DeskThreadKeptMission>,
-    /// The sessions those missions run, their Conductors included, which keep
-    /// running either way.
-    pub mission_sessions: u32,
-    /// The ones of those sessions that have a row, by the name the row shows,
-    /// so the question can name what keeps running; a session with no row yet
-    /// is counted in `mission_sessions` and has no name here. An older core
-    /// sends none.
-    #[serde(default)]
-    pub kept: Vec<DeskThreadKeptSession>,
-}
-
-/// A session deleting the thread leaves running, as its row names it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct DeskThreadKeptSession {
-    pub pane_id: String,
-    pub title: String,
 }
 
 /// A session `세션도 끝내기` ends, as its sidebar row shows it.
@@ -3061,13 +3043,6 @@ pub struct DeskThreadEndingSession {
     /// started, or a background task or checks it waits on
     /// (`has_work_in_progress`, `progressing`).
     pub working: bool,
-}
-
-/// A mission a thread handed off, which deleting the thread leaves running.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct DeskThreadKeptMission {
-    pub id: String,
-    pub title: String,
 }
 
 /// A thread deleted from its row's right-click (`스레드 지우기…`).

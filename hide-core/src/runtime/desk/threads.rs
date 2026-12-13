@@ -228,7 +228,6 @@ impl Default for Threads {
             made: BTreeMap::new(),
             child_work: BTreeMap::new(),
             mission_calls: Vec::new(),
-
             context: HashMap::new(),
             choice: HashMap::new(),
             over_cap: false,
@@ -1092,6 +1091,10 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
         DeskThreadState::Thinking
     } else if facts.loading || line.line_since_ms.is_some() || line.can_go() || facts.owes {
         DeskThreadState::Waiting
+    } else if line.stopped == Some(crate::desk::thread_store::ThreadStopped::Failed)
+        && line.reply_unread()
+    {
+        DeskThreadState::Stopped
     } else if facts.mission_running {
         // Its row stands for the mission on the lists (mission-147), which
         // runs on whatever stopped the thread's own agent.
@@ -1280,10 +1283,8 @@ impl Runtime {
             .unwrap_or_default()
     }
 
-    /// Every live session each thread started, a mission's Conductor one of
-    /// them became or one they handed off, and its workers among them,
-    /// which keep running when the thread or its bot is deleted (PRD Hide
-    /// Bot 2 B28): the one count a thread's row and its bot's card read.
+    /// Count live descendants by parent for both the thread row and bot
+    /// card. They keep running when the thread or bot is deleted.
     pub(super) fn desk_running_by_thread(&self) -> HashMap<u64, u32> {
         let mut running = HashMap::<u64, u32>::new();
         let started = &self.hide_started;
@@ -2306,7 +2307,7 @@ impl Runtime {
     /// thread whose body is away holds it on its line, and the body is read
     /// in to draw it. The line makes nothing unread, since the operator made
     /// it; the answer is the thread's next turn's input
-    /// (`desk_mission_owed`, D-18).
+    /// (`desk_mission_inputs`, D-18).
     pub(in crate::runtime) fn desk_note_mission_answer(
         &mut self,
         answer: crate::desk::thread_store::MissionAnswerToDraw,
@@ -2369,8 +2370,6 @@ impl Runtime {
             self.desk.threads.mission_calls = calls;
             self.compose_desk_threads();
         }
-
-        self.desk_note_mission_inputs();
     }
 
     /// The question thread `line` holds for the operator, read or not, and

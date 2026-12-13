@@ -2484,6 +2484,7 @@ impl Runtime {
         }
         self.missions.store = Some(store);
         self.missions.book_edit = self.missions.book_edit.wrapping_add(1);
+        self.desk_mission_inputs_changed();
         self.missions.finished = super::agent_sleep::missions::finished_nodes(&self.missions.book);
         self.mark_waiting_agents();
         self.follow_successors();
@@ -2558,7 +2559,7 @@ impl Runtime {
         let ended = if status == MissionStatus::MergeWait {
             Vec::new()
         } else {
-            super::mission_events::end_decision(target, now)
+            super::mission_events::end_decision(target, now, self.node.as_str())
         };
         target.closed_at_unix_ms = Some(now);
         target.reopened_on = None;
@@ -2566,6 +2567,7 @@ impl Runtime {
         if status == MissionStatus::Cancelled {
             // A cancelled mission wakes no one (D-51).
             target.wakes.clear();
+            target.turn_answers.clear();
         }
         super::mission_health::settle_refused_close(target, by);
         let changed = *target != before;
@@ -2637,7 +2639,7 @@ impl Runtime {
         mission.closed_at_unix_ms = Some(now);
         mission.reopened_on = None;
         mission.updated_at_unix_ms = now;
-        let events = super::mission_events::end_decision(mission, now);
+        let events = super::mission_events::end_decision(mission, now, self.node.as_str());
         crate::diagnostic!(json!({
             "component": "missions", "kind": "mission.closed_by_branches", "mission": id,
         }));
@@ -2738,6 +2740,7 @@ impl Runtime {
 
     pub(crate) fn save_missions(&mut self) {
         self.missions.book_edit = self.missions.book_edit.wrapping_add(1);
+        self.desk_mission_inputs_changed();
         // A reopened mission is held open until a node moves (B18); the
         // move is seen here, where every change is saved, so a node that
         // went back to work and finished again has moved even though it
@@ -3055,7 +3058,7 @@ impl Runtime {
                 // A Hide Bot thread names no checkout: its mission works in
                 // the project its spawns go to, kept from now on (PRD
                 // bot-thread-conductor D-20, B2).
-                let thread = actor.desk_thread_number().is_some();
+                let thread = self.conductor_thread(&actor).is_some();
                 let (context, place) = if thread {
                     match self.desk_mission_context(&actor) {
                         Some(context) => {
@@ -3482,7 +3485,7 @@ impl Runtime {
                     target.updated_at_unix_ms = now;
                     let nodes = crate::product_analytics::MissionSize::of(target.nodes.len());
                     let conductor = target.conductor.clone();
-                    let from = if self.bot_started_conductor(&conductor) {
+                    let from = if self.conductor_thread(&conductor.actor).is_some() {
                         crate::product_analytics::MissionFrom::Bot
                     } else {
                         crate::product_analytics::MissionFrom::Other
@@ -4403,6 +4406,7 @@ impl Runtime {
             let conductor =
                 self.conductor_of(&record.machine, &record.actor.pane_id, record.actor.clone());
             if let Some(mission) = self.missions.book.get_mut(id) {
+                mission.turn_answers.clear();
                 mission.conductor = conductor;
                 mission.updated_at_unix_ms = now;
                 moved = true;
@@ -4540,7 +4544,7 @@ impl Runtime {
         // A Hide Bot thread conducts as itself: its registration, made
         // before the create (hided's `RegisterSelf`), and its line's session
         // and profile (PRD bot-thread-conductor D-20).
-        if let Some(thread) = actor.desk_thread_number() {
+        if let Some(thread) = self.conductor_thread(&actor) {
             let (session, profile, profile_unknown) = self.desk_thread_run(thread);
             return Conductor {
                 actor,
@@ -4800,6 +4804,7 @@ impl Runtime {
                 continue;
             }
             if let Some(mission) = self.missions.book.get_mut(&id) {
+                mission.turn_answers.clear();
                 record_wake(mission, String::new(), None, WakeEvent::Resumed, None, None);
             }
             self.note_conductor_arrived(&id, now);
@@ -5664,7 +5669,7 @@ impl Runtime {
                 mission.updated_at_unix_ms = now;
                 ended.push((
                     mission.id.clone(),
-                    super::mission_events::end_decision(mission, now),
+                    super::mission_events::end_decision(mission, now, self.node.as_str()),
                 ));
                 crate::diagnostic!(json!({
                     "component": "missions", "kind": "mission.closed_by_merge", "mission": mission.id,
@@ -6306,6 +6311,9 @@ impl Runtime {
                         !self.conductor_present(&mission.conductor.actor)
                     }
                     AnswerFailure::DeviceDisconnected => self.mission_stale(mission),
+                    AnswerFailure::AnswersPending => self
+                        .conductor_thread(&mission.conductor.actor)
+                        .is_some_and(|thread| self.thread_answers_full(thread)),
                     AnswerFailure::SendFailed => true,
                     AnswerFailure::SessionUnreadable => false,
                 })

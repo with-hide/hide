@@ -1745,7 +1745,7 @@ export type MissionAnswerState = "sending" | "waiting" | "unconfirmed";
 export type MissionAnswerHold = "working" | "typing" | "recent" | "approval" | "other" | "forced";
 export type MissionAnswer = { key: number; text: string; option: number | null; /** Absent for a Hide Bot thread Conductor's answer, which its next turn takes: nothing is typed, so there is no delivery to say (PRD bot-thread-conductor D-07). */ state?: MissionAnswerState; /** Absent from an older core and from the phone's relay. */ hold?: MissionAnswerHold };
 /** Why the last answer did not reach the Conductor, or why one still waits (`session_unreadable`) (`mission_answer_failure`, B28, B39). */
-export type MissionAnswerFailure = "conductor_gone" | "device_disconnected" | "send_failed" | "session_unreadable";
+export type MissionAnswerFailure = "conductor_gone" | "device_disconnected" | "answers_pending" | "send_failed" | "session_unreadable";
 
 /** What a mission event records (`mission_event_kind`, B31). */
 export type MissionEventKind = "planned" | "replanned" | "node" | "retried" | "pr_opened" | "pr_merged" | "landed" | "asked" | "answered" | "answer_undelivered" | "answer_unconfirmed" | "reported" | "cancelled" | "skipped" | "reopened" | "strength" | "hide" | "hide_closed" | "raised" | "raised_to_operator" | "resolved";
@@ -4151,16 +4151,11 @@ export type DeskThreadOpener = { kind: "operator" } | { kind: "automation"; id: 
 /** One thread's row (PRD hide-bot-threads, structure 4.2); `rev` moves on every change of the thread, so a window holding it reads it again. */
 /**
  * What deleting a thread can end with it (`DeskThreadEnding`, issue 3784): the sessions it started itself,
- * which `세션도 끝내기` ends as `hide agent end` ends each, with their rows' marks; and the missions it handed off, which
- * run on either way, with how many sessions they run.
+ * which `세션도 끝내기` ends as `hide agent end` ends each, with their rows' marks.
  */
 export type DeskThreadEnding = {
   /** `working`: its work goes on now, which ending it stops, its own turn, what it started or a background task (the core's read). */
   sessions: { pane_id: string; title: string; mark: RowMark; project: string; working: boolean }[];
-  missions: { id: string; title: string }[];
-  mission_sessions: number;
-  /** The ones of `mission_sessions` that have a row, by its name; a session with no row yet has none, and an older core sends no list. */
-  kept?: { pane_id: string; title: string }[];
 };
 
 export type DeskThreadRow = {

@@ -1326,7 +1326,7 @@ fn a_legacy_handoff_does_not_count_for_the_bot() {
     );
     let mut mission = crate::missions::tests::mission();
     mission.conductor.agent_id = Some("conductor".into());
-    assert!(!runtime.bot_started_conductor(&mission.conductor));
+    assert!(runtime.conductor_thread(&mission.conductor.actor).is_none());
 }
 
 /// B28, review round 1: a delete is steps that each wait for the disk, and

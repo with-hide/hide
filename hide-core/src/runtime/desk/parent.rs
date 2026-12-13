@@ -58,6 +58,8 @@ pub(super) struct Parent {
     asks: BTreeMap<u64, Vec<SessionAsk>>,
     /// What each thread's turns already read; memory only.
     told: BTreeMap<u64, Told>,
+    /// The book or a posted cell moved since the last coordinator pass.
+    mission_inputs_dirty: bool,
     /// What the missions each thread conducts owed it at the last pass
     /// (`desk_note_mission_inputs`), so a pass that moved nothing moves no
     /// thread; memory only.
@@ -207,31 +209,6 @@ impl Runtime {
     /// can still meet.
     pub(in crate::runtime) fn desk_thread_hears(&self, thread: u64) -> bool {
         self.desk.stored.settings.enabled && self.desk.threads.line(thread).is_some()
-    }
-
-    /// Whether a Hide Bot thread conducts the mission itself (PRD
-    /// bot-thread-conductor D-01) or started `conductor`'s session, by its
-    /// registration or, before it has one, its pane and session (PRD Hide
-    /// Bot 2 D-48: a mission's `from`).
-    pub(in crate::runtime) fn bot_started_conductor(
-        &self,
-        conductor: &crate::missions::Conductor,
-    ) -> bool {
-        if conductor.actor.desk_thread_number().is_some() {
-            return true;
-        }
-        let started = &self.hide_started;
-        started
-            .bot_work
-            .iter()
-            .any(|work| match conductor.agent_id.as_deref() {
-                Some(id) => work.agent_id.as_deref() == Some(id),
-                None => {
-                    conductor.actor.pane_id == work.pane_id
-                        && work.session.is_some()
-                        && work.session == conductor.actor.session
-                }
-            })
     }
 
     /// A row belongs to a thread only while its pane still hosts that
@@ -451,16 +428,26 @@ impl Runtime {
         true
     }
 
+    /// Fold changes together until the coordinator next runs, including
+    /// while no desktop or phone is reading snapshots.
+    pub(in crate::runtime) fn desk_mission_inputs_changed(&mut self) {
+        self.desk.parent.mission_inputs_dirty = true;
+    }
+
+    pub(crate) fn tick_desk_mission_inputs(&mut self) -> bool {
+        std::mem::take(&mut self.desk.parent.mission_inputs_dirty)
+            && self.desk_note_mission_inputs()
+    }
+
     /// Reads again what the missions each thread conducts owe it (PRD
     /// bot-thread-conductor D-03, D-18): a new cell, an update of one or the
     /// operator's answer moves that thread, which a resting one then wakes
     /// for and a working one reads with its next turn, as a letter moves it.
-    /// Run after the mission views, at every publish.
-    pub(in crate::runtime) fn desk_note_mission_inputs(&mut self) {
+    fn desk_note_mission_inputs(&mut self) -> bool {
         let owed = self.desk_mission_inputs();
         let moved = moved_threads(&self.desk.parent.mission_owed, &owed);
         if moved.is_empty() {
-            return;
+            return false;
         }
         // The book and the conversation have separate writers. Repair
         // a missing record before dispatch, including after a restart.
@@ -489,6 +476,7 @@ impl Runtime {
             self.desk_note_mission_answer(answer);
         }
         self.desk_parent_moved(&moved);
+        true
     }
 
     /// Ends, off the lock, the live registration of each Hide Bot thread
@@ -1222,7 +1210,9 @@ impl Runtime {
             .line(number)
             .map(|line| line.ends.unread.clone())
             .unwrap_or_default();
-        let missions = if parent.mission_owed.contains_key(&number) {
+        // A letter or the operator can start the turn before the next
+        // coordinator pass. Include a just-stored answer on that turn too.
+        let missions = if parent.mission_inputs_dirty || parent.mission_owed.contains_key(&number) {
             self.desk_mission_inputs()
                 .remove(&number)
                 .unwrap_or_default()
@@ -2227,7 +2217,8 @@ pub(super) mod tests {
         cell(&mut bot, 2, 81237, None);
         cell(&mut bot, 3, 81238, None);
         let before = bot.items().len();
-        bot.runtime.desk_note_mission_inputs();
+        bot.runtime.save_missions();
+        assert!(bot.runtime.tick_desk_mission_inputs());
         let (tag, text) = bot.sends().pop().expect("the node woke its thread");
         assert!(
             text.contains("81238") && !text.contains("81237") && !text.contains("81236"),
@@ -2276,6 +2267,61 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn thread_conductor_does_not_wake_for_an_answer_after_the_mission_was_cancelled() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        conducting(&mut bot);
+        answer(&mut bot);
+        bot.runtime
+            .close_mission(
+                "mission-1",
+                crate::missions::MissionEnd::Cancelled,
+                None,
+                "operator",
+                30,
+            )
+            .unwrap();
+        bot.runtime.desk_note_mission_inputs();
+        assert!(bot.sends().is_empty());
+        assert!(
+            bot.runtime.missions.book.missions[0]
+                .turn_answers
+                .is_empty()
+        );
+        assert!(
+            bot.items()
+                .iter()
+                .any(|item| matches!(item, DeskItem::MissionAnswer { .. }))
+        );
+    }
+
+    #[test]
+    fn thread_conductor_takes_the_answer_even_if_a_letter_starts_the_turn_before_the_tick() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        conducting(&mut bot);
+        answer(&mut bot);
+        bot.letter("report", "ready for directions");
+        let (tag, text) = bot.sends().pop().expect("the report woke the thread");
+        assert!(
+            text.contains("ready for directions") && text.contains("Turn left"),
+            "{text}"
+        );
+        bot.runtime.tick_desk_mission_inputs();
+        ended(&mut bot.runtime, 0, tag);
+        assert!(bot.sends().is_empty(), "both were read by the same turn");
+        assert!(
+            bot.runtime
+                .missions
+                .book
+                .get("mission-1")
+                .unwrap()
+                .answer
+                .is_none()
+        );
+    }
+
+    #[test]
     fn thread_conductor_retries_an_answer_after_failure_and_keeps_one_record() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
@@ -2301,6 +2347,12 @@ pub(super) mod tests {
                 .answer
                 .is_some()
         );
+        assert_eq!(
+            bot.state(),
+            DeskThreadState::Stopped,
+            "a failed wake needs attention even without closing words"
+        );
+        assert!(bot.runtime.test_thread_unread(1));
         assert!(send(&mut bot.runtime, Some(1), json!({"text":"go on"})));
         let (tag, text) = bot.sends().pop().unwrap();
         assert!(text.contains("Turn left"), "{text}");
@@ -2334,6 +2386,13 @@ pub(super) mod tests {
         reply(&mut bot, "Checking it");
         assert!(!bot.runtime.test_thread_unread(1));
         assert_eq!(bot.state(), DeskThreadState::Working);
+        bot.runtime.desk_read_through_newest([1]);
+        assert!(bot.runtime.desk_thread_unseen(1));
+        assert!(
+            bot.runtime.test_thread_unread(1),
+            "mark unread also works on a quiet reply"
+        );
+        bot.runtime.desk_read_through_newest([1]);
         assert!(send(&mut bot.runtime, Some(1), json!({"text":"how far?"})));
         reply(&mut bot, "Halfway");
         assert!(bot.runtime.test_thread_unread(1));
@@ -2347,6 +2406,102 @@ pub(super) mod tests {
         bot.runtime.desk_read_through_newest([1]);
         bot.runtime.compose_desk_threads();
         assert!(!bot.runtime.test_thread_unread(1));
+        assert!(bot.runtime.desk_thread_unseen(1));
+        assert!(
+            bot.runtime.test_thread_unread(1),
+            "mark unread reaches the latest quiet reply"
+        );
+    }
+
+    #[test]
+    fn thread_conductor_explicit_unread_survives_another_wake_and_a_restart_on_both_lists() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::stored(root.path());
+        conducting(&mut bot);
+        let on_both = |bot: &Bot| {
+            let section = bot.runtime.snapshot.desk_threads.as_ref().unwrap();
+            let row = section.rows.iter().find(|row| row.number == 1).unwrap();
+            (
+                row.unread,
+                crate::agent_state::phone::PhoneThreadRow::of(row).unread,
+            )
+        };
+        bot.runtime.desk_read_through_newest([1]);
+        bot.letter("report", "ready");
+        let last = reply(&mut bot, "Which build?");
+        relay(&mut bot, last, &[], true);
+        bot.runtime.desk_read_through_newest([1]);
+        bot.runtime.compose_desk_threads();
+        assert!(!bot.resting().is_empty());
+        assert!(bot.runtime.desk_thread_unseen(1));
+        assert!(!bot.asks().is_empty(), "the resting question calls again");
+        bot.runtime.desk_read_through_newest([1]);
+        cell(&mut bot, 1, 7320, None);
+        bot.runtime.desk_note_mission_inputs();
+        reply(&mut bot, "Continuing");
+        bot.runtime.desk_read_through_newest([1]);
+        assert!(bot.runtime.desk_thread_unseen(1));
+        assert_eq!(on_both(&bot), (true, true));
+        cell(&mut bot, 2, 7321, None);
+        bot.runtime.desk_note_mission_inputs();
+        reply(&mut bot, "Checked");
+        assert_eq!(on_both(&bot), (true, true));
+        let mut bot = bot.restart(root.path());
+        conducting(&mut bot);
+        bot.read_in();
+        bot.runtime.compose_desk_threads();
+        assert_eq!(on_both(&bot), (true, true));
+        bot.runtime.desk_read_through_newest([1]);
+        bot.runtime.compose_desk_threads();
+        assert_eq!(on_both(&bot), (false, false));
+    }
+
+    #[test]
+    fn thread_conductor_stopping_a_wake_does_not_mark_its_words_unread() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        conducting(&mut bot);
+        bot.runtime.desk_read_through_newest([1]);
+        bot.letter("report", "ready");
+        let (tag, _) = bot.sends().pop().unwrap();
+        bot.runtime.test_seat_report(SeatReport::Text {
+            tag,
+            text: "Looking".into(),
+        });
+        bot.runtime.test_seat_report(SeatReport::TurnEnded {
+            tag,
+            outcome: TurnOutcome::Cancelled,
+        });
+        assert!(!bot.runtime.test_thread_unread(1));
+    }
+
+    #[test]
+    fn thread_conductor_takes_posted_cells_addressed_to_its_session() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        conducting(&mut bot);
+        for (subject, line) in [
+            ("mission-report:mission-1", "report refused"),
+            ("letter:letter-1", "letter held"),
+        ] {
+            assert!(
+                bot.runtime
+                    .post_status(&bot.thread, subject.into(), line.into(), true, 3)
+                    .is_ok()
+            );
+        }
+        assert!(bot.runtime.tick_desk_mission_inputs());
+        let (tag, text) = bot
+            .sends()
+            .pop()
+            .expect("the posted cells woke their recipient");
+        assert!(
+            text.contains("letter held") && text.contains("report refused"),
+            "{text}"
+        );
+        ended(&mut bot.runtime, 0, tag);
+        bot.runtime.desk_note_mission_inputs();
+        assert!(bot.sends().is_empty());
     }
 
     #[test]

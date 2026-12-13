@@ -126,6 +126,9 @@ pub fn next_action(reason: &str) -> Option<&'static str> {
         "access_needs_agent" => {
             "Only an agent in a Hide pane runs this; start one with hide agent spawn and ask it with hide letter send"
         }
+        "mission_spawn_parent_required" => {
+            "Start the session as your child with --parent here and the same intent"
+        }
         "access_spawn_parent" => {
             "A tool is no agent's parent; run hide agent spawn without --parent and follow the agent with hide agent show and hide inbox"
         }

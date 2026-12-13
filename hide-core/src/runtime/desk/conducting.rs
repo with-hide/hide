@@ -14,9 +14,7 @@ impl Runtime {
     /// The Hide Bot thread of this machine that `actor` is, by its number:
     /// a mission it conducts is that thread's (D-02).
     pub(in crate::runtime) fn conductor_thread(&self, actor: &Actor) -> Option<u64> {
-        actor
-            .desk_thread_number()
-            .filter(|_| actor.device_id == self.node.as_str())
+        actor.desk_thread_on(self.node.as_str())
     }
 
     /// Where a press on a thread Conductor goes: the thread, in its bot's
@@ -50,9 +48,15 @@ impl Runtime {
 
     /// Whether thread `number`, there to conduct, rests (D-13, B29): no turn
     /// of its runs, whether it waits for a seat, for its agent's sign-in or
-    /// behind a stop the operator pressed.
+    /// behind a stop the operator pressed. As on a pane, while its own
+    /// question waits for the operator it has already asked for help.
     pub(in crate::runtime) fn desk_conductor_rests(&self, number: u64) -> bool {
         self.desk_conducts(number)
+            && self
+                .desk
+                .threads
+                .line(number)
+                .is_none_or(|line| line.open_ask().is_none())
             && self.desk.seats.of(number).is_none_or(|seat| {
                 self.desk
                     .seats
@@ -71,7 +75,7 @@ use std::collections::BTreeMap;
 pub(super) enum MissionInput {
     Cell {
         recipient: String,
-        mission: String,
+        mission: Option<String>,
         cell: Cell,
     },
     Answer {
@@ -81,9 +85,10 @@ pub(super) enum MissionInput {
 }
 
 impl MissionInput {
-    fn mission(&self) -> &str {
+    fn mission(&self) -> Option<&str> {
         match self {
-            Self::Cell { mission, .. } | Self::Answer { mission, .. } => mission,
+            Self::Cell { mission, .. } => mission.as_deref(),
+            Self::Answer { mission, .. } => Some(mission),
         }
     }
 
@@ -118,7 +123,8 @@ impl Runtime {
                 );
         }
         for mission in &self.missions.book.missions {
-            if let Some(number) = self.conductor_thread(&mission.conductor.actor)
+            if mission.status != crate::missions::MissionStatus::Cancelled
+                && let Some(number) = self.conductor_thread(&mission.conductor.actor)
                 && self.desk_conducts(number)
             {
                 let keys = mission

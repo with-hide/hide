@@ -9,7 +9,8 @@ While Hide Bot is on, only a mission the thread currently conducts calls through
 
 ## The thread keeps its missions
 
-The core records the mission id on the thread at creation for the chip and end card.
+The core records each mission id once at creation in the thread index (`ThreadLine::missions`), oldest first.
+The record keeps the chip and end card across a restart or takeover, while Hide still holds the mission.
 After a takeover, questions and answers follow the new Conductor.
 A pane mission handed off by an earlier version has its own row and keeps its pane delivery controls.
 At 64 (`MAX_THREAD_MISSIONS`) the oldest finished mission makes room; with none finished the new one is left out and `desk.thread_missions_full` is logged.
@@ -28,7 +29,8 @@ Otherwise the thread takes its newest open mission from the snapshot, even if ab
 A mission handed off or taken over stays in history without taking that place.
 A decision card above the box opens its map from the heading `M140 · <question>`.
 Other asks keep the heading `미션이 묻는 것 · M140 · <how long ago>` and open the map from the mission number.
-The map opens at the thread's left, as the head's mission chip does; a session its `터미널로 이동` names, the Conductor or a node's worker, opens at the thread's left too, never in the Workspace (operator, thread #94, 2026-12-11).
+The map opens at the thread's left, as the head's mission chip does.
+A worker named by `터미널로 이동` opens at the thread's left too, with the thread still in view (operator, thread #94, 2026-12-11).
 Its decision is its question, the reason under it, the files and pages it shows (`decision_views`) as the mission screen's own `볼 자료` list (`DecisionViews`), each choice a row with the recommended one marked `추천` in the accent, the rows wrapping long words; a press sends that choice as the operator's own answer through the mission's one answer path (`answerView`, `mission_answer`), never through the bot.
 The card always shows the map banner's `MissionAnswerInput`, including when there are no choices.
 Enter sends a written answer, which asks for a fix at a gate.
@@ -37,16 +39,26 @@ Everything else it asks (a gate, a merge, a held raise, held letters, a person's
 A press belongs to the mission it was made on: another mission taking the place never shows it as its own answer.
 Words written in the thread's box always go to its bot (operator decision 2026-12-09).
 A press on one of those files or pages, open or closed, opens it on the thread's own desk beside the thread and the screen stays on the thread (operator decision 2026-12-09), a narrow window's thread giving way down to its 360px floor so the desk's 360px floor fits beside it over the sidebar, as in a 720px window, before the desk covers it (`roomWidths` in `web/src/deskRoom.ts`): the one press event (`mission_view_reopen`) names the thread, and the core resolves the link as for every press and opens it there as the desk opens a session's View (`desk_open_linked`), a closed one from what its link kept; a diff shows its file, since a desk has no diff tab, and an HTML file its page; the same press on the mission screen, the map or the phone still opens it in its own checkout.
-Pressing a choice or sending a written answer records it once at that point in the conversation.
+A press on a choice takes the card away at once.
+The core records the operator's answer from any screen once at that point in the conversation (`DeskItem::MissionAnswer`, `mission_answer` on the wire).
+It keeps the mission, the question cut at 512 bytes, the answer, the option pressed, the question key and its node.
+The line makes nothing unread.
+When the thread body is out of memory, its index holds up to 16 answers in `ThreadLine::answers_to_draw`.
+On load, `desk_draw_held` draws those answers and held session ends in the order they happened, once even after a stop between writing the body and the index.
 The answer wakes the thread and becomes input to its next turn.
 It settles when a turn that took it finishes successfully.
 A failed or stopped turn leaves the answer for the next one, even if the question changed.
-A gate acts on the operator's answer once and shares the answer with the thread on the same terms.
-The desktop, phone and `hide thread read` read that same conversation item.
+A gate acts on the operator's answer at once.
+The thread holds up to 32 pending answers across all its missions, making room by dropping the oldest notice of an already settled gate.
+When every place holds an unsettled answer, a new ordinary answer leaves the question open and shows the operator where they pressed to try again after the next turn.
+A gate still takes the answer and records the line even without room for another notice.
+The desktop, phone and `hide thread read` (`operator answered <mission>`, then the question and answer) read that same conversation item.
 The desktop and phone draw the question, the answer and a map link together (`MissionAnswerLine`).
-A press opens the map at the question's node if it names one, or the mission page on the phone.
-A thread Conductor takes its own answers without a delivery step.
-A pane answer, including one from an older Mac, keeps its delivery state, `다시 보내기` and `지금 보내기` as long as the same question holds it.
+A press opens the mission map at the thread's left and picks the question's node when it names one, or opens the mission page on the phone.
+A thread answer carries no delivery state or resend controls.
+For pane missions and a phone reading an older computer, the line still shows delivery while the mission holds the answer under that key.
+It shows `보냄 · 차례 기다림`, `Conductor가 읽는 중` or `전달 확인 안 됨` with `다시 보내기` and `지금 보내기` where available.
+A phone resend (`answer_mission` with `resend` or `now`) shows as sending until the core replies (`usePressedAnswer`).
 If a resend or Send now press fails to reach the core, the pressed line keeps the answer and shows the failure there.
 The desktop uses the banner's `useMissionAnswer` and the phone its mission page's `missionAnswerError`, including when an older computer refuses Send now.
 A press shows the answer at once: until the conversation holds the core's item for it, the answer stands as the conversation's newest line with the same part (`pendingAnswer`).
@@ -73,6 +85,8 @@ Check: `web/src/components/desk/thread-mission.test.tsx`, `leaves the completion
 ## 내 차례
 
 The thread's 내 차례 line represents only the missions it conducts now, taking the earliest question first.
+That one line (`DeskThreadAskKind::Mission`) reads `M140 · <its decision>` or `M140 · 미션이 묻는 것` for anything else (operator decision 2026-12-09).
+It counts once, with no second line from `mission_asks`.
 Desktop and phone read the missions on the thread's line (`DeskThreadAsk::missions`), which no row cap drops, so a thread past the rows calls the same.
 The notice list keeps the mission as `thread_mission_ask`, counted nowhere, so the Missions list, the mission's mark and the phone's 미션 tab still stand it in 내 차례 to be answered there; the phone's thread line opens the mission's page.
 Off, Hide Bot calls no one, and the mission's own line stands again; a mission the operator put away calls from neither until a newer ask.

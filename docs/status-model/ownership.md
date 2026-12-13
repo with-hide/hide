@@ -47,8 +47,8 @@ The ledger's parent chain determines `HideStarted::bot_work`.
 Binding a node to a session changes neither its parent nor who may type into its prompt.
 A start whose agent has not shown a session yet is the thread's by its pane while the ledger still owes its registration (`identity_wait`), because an agent can stop at a prompt before its first session, as Claude does at a folder's trust, and that prompt is the thread's, never an operator's row.
 Turning Hide Bot off returns the sessions to the operator's rows, and their letters wait in the ledger until it is on again.
-A deleted thread also gives its work back to the operator.
-The core ends that thread's own registration and retries a failed end at the next ledger install.
+A thread deleted or swept past the cap gives its work back to the operator.
+Once no line holds the thread, the core ends only that thread's own registration and retries a failed end at the next ledger install (`desk_end_left_threads`, `desk_left_thread_ends_itself`).
 A root the thread keeps is the fifth ownership value, `Bot`: it is Seen, its own ask draws `waiting`, it calls no one, not even for a person's turn (`turn.rs::raise_calls`), and `kept_elsewhere` keeps it and its delegated rows off every list, count, badge, notice, the revisit group and the phone, while ⌘K, links and the tab strip still find it (B20).
 The one exception is its checkout's sidebar tree: a session in a tab of one of the checkout's bot groups, its thread's tab or one the operator moved it to there, is drawn there under its tab (operator 2026-12-04), which `tally/scope.rs` `tree_rows` decides from the bot groups' tabs (`bot_tab_rows`); every other list, the phone included, still leaves it out.
 The thread stands for them instead: while its agent thinks or one of them works, the thread itself is one row of the 태스크 list's and the phone's 작업 중, the notice list's `bot_thread_working`, which its bot's tile reads too, and a press opens it in its bot's room, never a session's pane (operator decision 2026-12-11, [Bots, settings and notices](../ui-behavior/hide-bot/bots-and-notices.md#the-sidebars-bots-and-내-차례)); while Hide Bot is off it has none, its sessions being the operator's own rows again.
@@ -69,15 +69,27 @@ Only the current Conductor represents a mission in the thread's card, 내 차례
 A recorded mission id keeps its chip and end card after takeover.
 A parentless Conductor from an earlier version and its workers remain ordinary pane work with their own questions, delivery and reads.
 A thread is present while Hide Bot is on and the thread exists, even with its seat closed.
-It rests whenever no turn runs.
+It rests when no turn runs, including a wait for a seat, sign-in or a pause.
+While the thread's own question (`line.open_ask()`) waits for the operator, the safety net holds off as on a pane.
 Turning Hide Bot off leaves the queued inputs intact while the mission shows its own no-Conductor line.
 Deletion starts the ordinary absence grace.
 A thread has no starting parent, so the safety net calls the operator directly.
 The thread reads the latest Conductor cell per subject, child letters and operator answers with the next turn.
-A failed or stopped turn confirms nothing.
+A failed or stopped turn confirms nothing and keeps those inputs for the next turn opened by an operator post or another event.
+A failed wake leaves a visible, unread stopped row even if the agent wrote no words.
+The failure alone starts no retry loop.
 Completion confirms only the revisions and answer keys that turn took.
 A worker's cell stays addressed to that worker.
-A reply to a wake during planning or running leaves the read mark alone.
+The local coordinator wakes the thread even with every window closed.
+After the book, a posted cell or the Hide Bot switch changes, `desk_mission_inputs` scans the mission book for cells and answer keys, and the posted cells once for notices such as a held letter.
+A quiet pass checks a single flag.
+It builds only cells addressed to live thread Conductors, up to 32 standing Conductor subjects per mission and 1,024 posted notices across the core, with at most 3 KiB of cell text per recipient.
+The book has a 7 MiB write budget.
+A report follows its current owner and cancelled missions contribute no input.
+A successful reply to a wake during planning or running leaves the read mark alone.
+A wake the operator stops stays quiet too.
+An explicit mark-unread still brings back the last reply or resting question.
+That mark survives a later quiet wake and a restart on both desktop and phone until the operator reads it.
 An operator message still produces an ordinary reply.
 The transition out of active work marks the thread unread once, including a close into merge wait without a reply.
 Regression owners include `only_the_threads_delegated_work_stays_off_the_desktop_and_phone_lists`, `binding_a_worker_does_not_reparent_it_or_grant_the_thread_input` and `thread_conductor_gets_the_latest_own_cell_and_only_confirms_the_revision_it_read`.

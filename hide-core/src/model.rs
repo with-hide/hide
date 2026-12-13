@@ -2996,9 +2996,7 @@ pub struct SidebarAgentSnapshot {
     /// The operator's own lists leave this row out
     /// (`agent_state::listed_for_operator`): work Hide AI's home, an
     /// external tool or a Hide Bot thread keeps, while it asks nothing of
-    /// the operator, and a row its thread's stands for
-    /// (`BotOwner::stood_for`), always. Written
-    /// with the group, so a wire reader (the phone) follows the core's one
+    /// the operator. Written with the group, so a wire reader (the phone) follows the core's one
     /// decision instead of making its own; absent while the row is listed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unlisted: bool,
@@ -12247,6 +12245,7 @@ mod wire_enum_tests {
             let failures = [
                 AnswerFailure::ConductorGone,
                 AnswerFailure::DeviceDisconnected,
+                AnswerFailure::AnswersPending,
                 AnswerFailure::SendFailed,
                 AnswerFailure::SessionUnreadable,
             ];
@@ -12254,6 +12253,7 @@ mod wire_enum_tests {
                 match variant {
                     AnswerFailure::ConductorGone
                     | AnswerFailure::DeviceDisconnected
+                    | AnswerFailure::AnswersPending
                     | AnswerFailure::SendFailed
                     | AnswerFailure::SessionUnreadable => {}
                 }

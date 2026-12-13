@@ -1738,7 +1738,7 @@ impl Runtime {
     /// the Conductor's close meets: waiting for the operator's merges while
     /// a pull request or branch is not in main, done otherwise. A refusal
     /// is raised on the node it names (B19).
-    fn hide_close(&mut self, id: &str, now: u64) -> bool {
+    pub(super) fn hide_close(&mut self, id: &str, now: u64) -> bool {
         let Some(mission) = self.missions.book.get(id) else {
             return false;
         };

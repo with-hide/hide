@@ -80,8 +80,7 @@ pub(crate) struct ToolWork {
 /// One session a Hide Bot thread's work holds (PRD Hide Bot 2 D-26, D-33):
 /// a session the thread started under itself, whose parent seat is the
 /// thread (`ParentSeat::Thread`), or one started under such a session with
-/// `--parent`, however deep. A session the thread only handed off (a
-/// Conductor, D-39) has no parent and is never here. Ended ones are left
+/// `--parent`, however deep. A legacy handoff has no parent and is never here. Ended ones are left
 /// out: an ended registration keeps no row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BotWork {
@@ -101,8 +100,7 @@ pub(crate) struct BotWork {
     pub(crate) machine: String,
     /// The intent of the spawn the thread made for it, which keys Desk's
     /// mark of the job (`desk::JobMark`) and places it in the thread's tab:
-    /// a session under the thread or one it handed off (a Conductor); none
-    /// for what either of those delegated.
+    /// none for a descendant started by the thread's child.
     pub(crate) intent: Option<String>,
 }
 
@@ -137,7 +135,6 @@ pub(crate) struct HideStarted {
 pub(crate) fn hide_started(ledger: &Ledger) -> HideStarted {
     let mut started = HideStarted {
         bot_work: bot_work(ledger),
-
         ..HideStarted::default()
     };
     // Hide's own identities are a few records, found once; the ledger's
@@ -557,8 +554,7 @@ pub(crate) mod tests {
     }
 
     /// PRD Hide Bot 2 D-33, B33: a session a thread started is the thread's
-    /// child, with the thread's registration for its parent, and neither it
-    /// nor a Conductor the thread handed off is Hide AI's work.
+    /// child, with the thread's registration for its parent, and is not Hide AI's work.
     #[test]
     fn a_session_a_desk_thread_started_is_its_child_and_not_hide_ai_work() {
         let mut ledger = Ledger::default();
@@ -708,7 +704,7 @@ pub(crate) mod tests {
     /// PRD Hide Bot 2 B17, B18: a session the thread started is its work
     /// from the moment its pane exists, before its agent shows a session
     /// (Claude's folder-trust screen comes first), so the prompt it stops
-    /// at is the thread's; a Conductor's start, a handoff, never is.
+    /// at is the thread's.
     #[test]
     fn a_threads_start_is_its_work_before_the_agent_shows_a_session() {
         let mut ledger = Ledger::default();

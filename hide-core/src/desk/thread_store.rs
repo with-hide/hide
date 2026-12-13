@@ -313,8 +313,9 @@ pub(crate) struct ThreadLine {
     /// Hide Bot's last reply, by its item id in the thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply: Option<u64>,
-    /// Last reply that can make this thread unread. Zero when all were
-    /// mission wakes. An older index has only the last reply.
+    /// Last reply to read, including an explicit mark-unread or the notice
+    /// of a failed mission turn with no reply. Zero when all replies were
+    /// quiet. An older index has only the last reply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply_to_read: Option<u64>,
     /// The same reply's time, when known in the persisted index.
@@ -695,7 +696,25 @@ impl ThreadLine {
     /// or one that asked and wrote nothing after), so the operator who reads
     /// the thread has read the question it shows.
     pub(crate) fn newest_read(&self) -> Option<u64> {
-        self.last_reply.max(self.ask.as_ref().map(|ask| ask.item))
+        self.newest_reply()
+            .max(self.ask.as_ref().map(|ask| ask.item))
+    }
+
+    pub(crate) fn newest_reply(&self) -> Option<u64> {
+        self.last_reply
+            .max(self.last_reply_to_read)
+            .filter(|id| *id != 0)
+    }
+
+    /// Explicit attention wins over a quiet automatic reply. Keep the
+    /// selected id when a later turn refreshes the index from the body.
+    pub(crate) fn mark_for_reading(&mut self, item: u64) {
+        self.last_reply_to_read = Some(
+            self.last_reply_to_read
+                .or(self.last_reply)
+                .unwrap_or(0)
+                .max(item),
+        );
     }
 
     /// A session the thread started joins its line once (D-28); past
@@ -884,30 +903,20 @@ impl ThreadLine {
             }
             _ => None,
         });
+        let previous = self.last_reply_to_read.or(self.last_reply);
         self.last_reply = last.map(|(id, _, _)| id);
-        self.last_reply_to_read = last.and_then(|(_, _, item)| {
-            matches!(
-                item,
-                DeskItem::Reply {
-                    mission_wake: true,
-                    ..
-                }
-            )
-            .then(|| {
-                items
-                    .iter()
-                    .rev()
-                    .find_map(|item| match item {
-                        DeskItem::Reply {
-                            id,
-                            mission_wake: false,
-                            ..
-                        } if !item.holds_only_its_end() => Some(*id),
-                        _ => None,
-                    })
-                    .unwrap_or(0)
-            })
+        let ordinary = items.iter().rev().find_map(|item| match item {
+            DeskItem::Reply {
+                id,
+                mission_wake: false,
+                ..
+            } if !item.holds_only_its_end() => Some(*id),
+            _ => None,
         });
+        // A quiet wake, including one the operator stopped, must not
+        // displace an explicit mark, a failure or an earlier unread reply.
+        let to_read = previous.max(ordinary);
+        self.last_reply_to_read = (to_read != self.last_reply).then_some(to_read.unwrap_or(0));
         self.last_reply_at_ms = last.map(|(_, at_ms, _)| at_ms);
         self.last_reply_cut = last.is_some_and(|(_, _, item)| {
             matches!(
