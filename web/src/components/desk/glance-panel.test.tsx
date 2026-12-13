@@ -75,6 +75,15 @@ async function render(node: React.ReactNode) {
 const all = (selector: string) => [...document.body.querySelectorAll<HTMLElement>(selector)];
 const parts = () => all("[data-desk-glance] [data-desk-glance-part]").map((part) => part.dataset.deskGlancePart);
 
+it("lists a bot folder mission under no project without showing its working path", async () => {
+  const own = { ...led("mission-1", 1, "running"), project: "/desk/bots/b2", bot_folder_name: "Reports" };
+  const gathered = botGlance({ files: [] }, [], "b2", [own]);
+  await render(panel(gathered));
+  expect(all("[data-desk-glance-project]").map((row) => row.dataset.deskGlanceProject)).toEqual(["none"]);
+  expect(document.querySelector("[data-mission-row='mission-1']")).not.toBeNull();
+  expect(document.body.textContent).not.toContain(own.project);
+});
+
 it("stands the week line, projects, the bot's automations, its connections, missions and files in that order, with no sessions or recent threads (decisions 1, 5, 6)", async () => {
   const cards = [card("c1", "Session", "working", { bot: "b2", thread: 9 })];
   const files = [file("a", "c1", false, { bot: "b2" })];
