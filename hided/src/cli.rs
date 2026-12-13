@@ -4640,7 +4640,9 @@ mod tests {
         }
         assert_eq!(
             parse(&["hide", "mission", "help"]).unwrap(),
-            CommandKind::Mission(crate::mission_cli::MissionCli::Help(crate::mission_help::INDEX))
+            CommandKind::Mission(crate::mission_cli::MissionCli::Help(
+                crate::mission_help::INDEX
+            ))
         );
         assert!(matches!(
             parse(&["hide", "mission", "help", "worker"]).unwrap(),

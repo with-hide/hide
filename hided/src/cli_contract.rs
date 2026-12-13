@@ -5057,7 +5057,10 @@ mod tests {
         }
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut documents = vec![("usage".to_owned(), crate::mission_cli::USAGE.to_owned())];
-        documents.push(("mission help all".to_owned(), crate::mission_cli::HELP.to_owned()));
+        documents.push((
+            "mission help all".to_owned(),
+            crate::mission_cli::HELP.to_owned(),
+        ));
         let mut paths = vec!["assets/guide.md".to_owned()];
         // A split document is its table of contents and the pieces in its folder.
         for document in ["delivery", "agent-hooks"] {

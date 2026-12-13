@@ -39,7 +39,9 @@ pub(crate) fn page<'a>(mut args: impl Iterator<Item = &'a str>) -> Result<&'stat
         return Ok(INDEX);
     };
     if args.next().is_some() {
-        return Err("Give one topic from `hide mission help` or use `hide mission help all`.".into());
+        return Err(
+            "Give one topic from `hide mission help` or use `hide mission help all`.".into(),
+        );
     }
     if topic == "all" {
         return Ok(HELP);
