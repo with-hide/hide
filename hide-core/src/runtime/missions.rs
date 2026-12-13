@@ -1014,14 +1014,10 @@ pub struct MissionAdmission {
     /// starts from the branch its own folder has out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub destination: Option<String>,
-    /// That repository's main worktree, when the destination is a branch of
-    /// it only if the spawn's repository is that one: a spawn on the
-    /// mission's own machine. The spawn reads both repositories there, off
-    /// the lock, and compares them by the Git directory they share, so any
-    /// spelling of the folder, a link to it or one of its worktrees is the
-    /// repository (with-hide/hide#2634). None for a worker on another
-    /// machine, admitted above as the same GitHub repository, and for a
-    /// repository with no destination.
+    /// On the mission's machine, the main worktree every node worker must
+    /// match, or the home whose destination another spawn may inherit.
+    /// The executor compares shared Git directories off the lock, so links
+    /// and other worktrees match too (with-hide/hide#2634).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
     /// The spawn is a node's worker, which works in its node's repository
@@ -5486,8 +5482,7 @@ impl Runtime {
         // A node's worker's folder on the mission's machine is its node's
         // repository's, whatever the mission: a folder Hide reads as a
         // checkout of another repository is refused here, and one it does not
-        // read is judged by the spawn by its Git directory when the
-        // repository records a destination (review S5).
+        // read is judged by the spawn by its Git directory.
         if let (Some(repository), Some(place), Some(node)) = (repository.as_ref(), place, node)
             && worker_machine == mission.device_id
             && match self.folder_repository(&mission.device_id, place) {
@@ -5507,17 +5502,13 @@ impl Runtime {
                 ),
             ));
         }
-        // A spawn is judged against its repository by the Git directory there
-        // where that repository records a destination, as on main; a node's
-        // worker in a repository the plan names besides the home is judged
-        // whether or not it records one (review S5), while the home keeps
-        // that rule unchanged for a mission of one repository.
+        // Every node worker must prove its repository before reservation.
+        // Other spawns need the comparison only to choose a starting branch.
         let project = repository
             .as_ref()
             .filter(|repository| {
                 worker_machine == mission.device_id
-                    && (repository.destination.is_some()
-                        || (node.is_some() && repository.root != mission.project))
+                    && (node.is_some() || repository.destination.is_some())
             })
             .map(|repository| repository.root.clone());
         Ok(Some(MissionAdmission {

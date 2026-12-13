@@ -90,13 +90,16 @@ impl NodeLink for Node {
             }
             // Whether a spawn's folder is a linked worktree, as Git reads
             // it: one under `/srv/repo.worktrees/` is, the repository's own
-            // folder is its main checkout, and any other is in no repository.
+            // folder and the local fixture are main checkouts.
             Call::Repository { path } => match path.strip_prefix("/srv/repo.worktrees/") {
                 Some(name) => json!({"root": path,
                     "git_dir": format!("/srv/repo/.git/worktrees/{name}"),
                     "common_dir": "/srv/repo/.git"}),
                 None if path.trim_end_matches('/') == "/srv/repo" => json!({"root": "/srv/repo",
                     "git_dir": "/srv/repo/.git", "common_dir": "/srv/repo/.git"}),
+                None if path == LOCAL_CHECKOUT => json!({"root": path,
+                    "git_dir": format!("{LOCAL_CHECKOUT}/.git"),
+                    "common_dir": format!("{LOCAL_CHECKOUT}/.git")}),
                 None => Value::Null,
             },
             // Codex's trust of the worktree a spawn made.

@@ -701,6 +701,36 @@ fn repository(dir: &std::path::Path) -> String {
     git_in(dir, &["rev-parse", "HEAD"])
 }
 
+#[test]
+fn a_node_worker_of_a_home_without_a_destination_refuses_an_uncatalogued_repository() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = super::mission_repos::repository(&folder.path().join("home"));
+    let other = super::mission_repos::repository(&folder.path().join("other"));
+    let spawner = conducting();
+    {
+        let mut runtime = spawner.runtime.lock().unwrap();
+        let node = Arc::new(RealGit(hide_host::serve::Env::standalone(None)));
+        runtime.live.as_mut().unwrap().node = node.clone();
+        runtime.own_node = node;
+        let mission = &mut runtime.missions.book.missions[0];
+        mission.project.clone_from(&home);
+        mission.blueprint.destination = None;
+    }
+    let mut worker = node_worker(&mission_id(&spawner), None);
+    let Command::Agents {
+        command: crate::coordination::Command::Spawn { repo, branch, parent, beside, .. },
+    } = &mut worker else { unreachable!() };
+    *repo = Some(other.clone());
+    *branch = Some("fix".into());
+    *parent = Some("here".into());
+    *beside = false;
+    let refusal = spawner.spawn_mission(worker, |_| {}).unwrap_err();
+    assert!(refusal.starts_with("mission_other_repository")
+        && refusal.contains(&home) && refusal.contains(&other), "{refusal}");
+    assert!(spawner.ledger().spawns.is_empty());
+    assert_eq!(spawner.count("create_worktree"), 0);
+}
+
 /// with-hide/hide#2634, as reported: the mission's destination is a branch
 /// only the project's folder has, and that folder has another branch out at
 /// another commit. A node's worker named another repository is refused with
