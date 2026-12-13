@@ -773,7 +773,7 @@ mod tests {
                     .collect(),
             )
         };
-        let full = apply_plan_read(
+        let mut full = apply_plan_read(
             &shop(),
             &nodes(MISSION_REPO_LIMIT - 1),
             2,
@@ -781,6 +781,9 @@ mod tests {
             &reads,
         )
         .unwrap();
+        full.nodes[0].status = NodeStatus::Working;
+        full.nodes[0].prs = vec![42];
+        full.nodes[0].criteria[0].evidence = Some("parser accepts v1".into());
         assert_eq!(full.repositories().len(), MISSION_REPO_LIMIT);
         assert_eq!(
             refused(&full, &nodes(MISSION_REPO_LIMIT), &reads),
@@ -790,6 +793,13 @@ mod tests {
             )
         );
         assert_eq!(full.repositories().len(), MISSION_REPO_LIMIT);
+        let kept = full.node("n-r0").unwrap();
+        assert_eq!(kept.plan.repos, ["r0"]);
+        assert_eq!(kept.prs, [42]);
+        assert_eq!(
+            kept.criteria[0].evidence.as_deref(),
+            Some("parser accepts v1")
+        );
         // A `repos` entry no node works in takes no room: it leaves the
         // table, and the plan is taken at the limit (review O2).
         let mut spare = nodes(MISSION_REPO_LIMIT - 1);
@@ -803,6 +813,51 @@ mod tests {
         let taken =
             apply_plan_read(&shop(), &spare, 2, InterfaceLanguage::English, &reads).unwrap();
         assert_eq!(taken.repositories().len(), MISSION_REPO_LIMIT);
+    }
+
+    #[test]
+    fn a_replan_in_reverse_order_keeps_both_checks_with_their_repositories() {
+        use crate::mission_criteria::CriterionState;
+        let reads = read(&[("/work/shop/be-a", None), ("/work/shop/fe-a", None)]);
+        let mut input = plan(vec![
+            in_repos("api", NodeKind::Change, &["be-a"]),
+            in_repos("ui", NodeKind::Change, &["fe-a"]),
+        ]);
+        input.check = Some("run checks".into());
+        let mut planned =
+            apply_plan_read(&shop(), &input, 2, InterfaceLanguage::English, &reads).unwrap();
+        let cases = [
+            ("api", "be-a", "a".repeat(40), "API passed"),
+            ("ui", "fe-a", "b".repeat(40), "UI passed"),
+        ];
+        for (node, (_, repo, head, evidence)) in planned.nodes.iter_mut().zip(&cases) {
+            node.folder = Some(format!("/work/shop/{repo}"));
+            let check = node
+                .criteria
+                .iter_mut()
+                .find(|line| line.key == "check")
+                .unwrap();
+            check.state = CriterionState::Pass;
+            check.commit = Some(head.clone());
+            check.evidence = Some((*evidence).into());
+        }
+        input.nodes.reverse();
+        let again =
+            apply_plan_read(&planned, &input, 3, InterfaceLanguage::English, &reads).unwrap();
+        assert_eq!(again.blueprint.repos[0].key, "fe-a");
+        for (key, repo, head, evidence) in cases {
+            let node = again.node(key).unwrap();
+            assert_eq!(node.plan.repos, [repo]);
+            assert_eq!(node.folder.as_ref().unwrap(), &format!("/work/shop/{repo}"));
+            let check = node
+                .criteria
+                .iter()
+                .find(|line| line.key == "check")
+                .unwrap();
+            assert_eq!(check.state, CriterionState::Pass);
+            assert_eq!(check.commit.as_deref(), Some(head.as_str()));
+            assert_eq!(check.evidence.as_deref(), Some(evidence));
+        }
     }
 
     /// B-28, D-22: the order of the table moves nothing, a key with work

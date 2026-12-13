@@ -368,6 +368,69 @@ fn a_late_worker_repository_missing_from_the_catalog_is_explained_after_the_ledg
     }
 }
 
+/// An old state folder has no repository table. Neither an unread ledger
+/// nor the later binding may discard its per-head CI history or check.
+#[test]
+fn an_upgrade_keeps_the_pull_requests_ci_and_the_checked_commit_in_its_repository() {
+    use crate::mission_criteria::{Criterion, CriterionKind, CriterionState};
+    use crate::missions::{CiResult, PrSeen};
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let (ledger, _) = upgraded(&mut runtime, &[("deploy", "agent-2", "/work/Web App", 17)]);
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    let head = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+    let seen = PrSeen {
+        number: 17,
+        head: Some(head.into()),
+        ci_told: vec![CiResult::Failed, CiResult::Passed],
+        ..Default::default()
+    };
+    let mut check = Criterion::new("check", CriterionKind::Check);
+    check.state = CriterionState::Pass;
+    check.commit = Some(head.into());
+    check.evidence = Some("deployment smoke test passed".into());
+    let checkout = "/work/Web App.worktrees/agent-2";
+    mission.nodes[0].pr_seen.push(seen.clone());
+    mission.nodes[0].criteria.push(check.clone());
+    mission.nodes[0].folder = Some(checkout.into());
+    let state = tempfile::tempdir().unwrap();
+    let store = crate::mission_store::MissionStore::new(state.path());
+    std::fs::create_dir_all(store.dir()).unwrap();
+    let file = hide_kit::layout::mission_file(store.dir(), "mission-1");
+    assert_eq!(crate::missions::schema_of(mission), 5);
+    std::fs::write(&file, crate::missions::encode_mission(mission).unwrap()).unwrap();
+    *mission = crate::mission_store::read_mission(store.dir(), "mission-1")
+        .unwrap()
+        .unwrap();
+    for ledger in [Err("ledger_unavailable".into()), Ok(Arc::new(ledger))] {
+        let bound = ledger.is_ok();
+        runtime.delivery_ledger = ledger;
+        runtime.drive_mission_health(crate::runtime::unix_milliseconds());
+        let mission = runtime.missions.book.get("mission-1").unwrap();
+        std::fs::write(&file, crate::missions::encode_mission(mission).unwrap()).unwrap();
+        let saved = crate::mission_store::read_mission(store.dir(), "mission-1")
+            .unwrap()
+            .unwrap();
+        let deploy = saved.node("deploy").unwrap();
+        if bound {
+            assert_eq!(deploy.plan.repos, ["web-app"]);
+            assert_eq!(
+                saved.blueprint.repo("web-app").unwrap().root,
+                "/work/Web App"
+            );
+        } else {
+            assert!(deploy.plan.repos.is_empty());
+        }
+        assert_eq!(deploy.prs, [17]);
+        assert_eq!(deploy.seen(17), Some(&seen));
+        assert_eq!(deploy.folder.as_deref(), Some(checkout));
+        assert_eq!(
+            deploy.criteria.iter().find(|line| line.key == "check"),
+            Some(&check)
+        );
+    }
+}
+
 /// Verification row 1, the upgrade fixture (PRD mission-multi-repo B-26,
 /// B-36, D-19): a plain folder's general node a build before kept with its
 /// worker's pull request and no repository is given its worker's
@@ -559,9 +622,16 @@ fn an_upgraded_nodes_key_is_made_from_any_folder_name_and_kept() {
 /// folder but whose plan names this project's repository is listed here
 /// once it is shelved, and one that names neither is not.
 #[test]
-fn a_shelved_mission_is_listed_in_the_project_of_a_repository_it_names() {
+fn a_shelved_mission_is_listed_shown_and_reopened_from_a_repository_outside_home() {
+    use crate::mission_store::{MissionStore, Restored};
+    use crate::runtime::delivery::tests::authority;
+    let state = tempfile::tempdir().unwrap();
+    let store = MissionStore::new(state.path());
+    std::fs::create_dir_all(store.dir()).unwrap();
+    let file = hide_kit::layout::mission_file(store.dir(), "mission-1");
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
+    runtime.install_mission_store(store, Restored::Fresh);
     command(
         &mut runtime,
         "sender",
@@ -575,6 +645,8 @@ fn a_shelved_mission_is_listed_in_the_project_of_a_repository_it_names() {
     missions.push(other);
     for mission in &mut missions {
         mission.project = format!("/work/{}", mission.id);
+        mission.checkout_path.clone_from(&mission.project);
+        mission.status = crate::missions::MissionStatus::Done;
     }
     missions[0].blueprint.repos = vec![crate::mission_repos::RepoPlan {
         key: "fixture".into(),
@@ -583,6 +655,7 @@ fn a_shelved_mission_is_listed_in_the_project_of_a_repository_it_names() {
         destination: None,
         check: None,
     }];
+    std::fs::write(file, crate::missions::encode_mission(&missions[0]).unwrap()).unwrap();
     book.shelved = missions
         .iter()
         .map(crate::missions::MissionLine::of)
@@ -595,6 +668,52 @@ fn a_shelved_mission_is_listed_in_the_project_of_a_repository_it_names() {
         .map(|item| (item["id"].as_str().unwrap(), item["shelved"] == true))
         .collect();
     assert_eq!(items, [("mission-1", true)]);
+    drop(runtime);
+    let execute = |op: &str| {
+        let cmd = serde_json::from_value(json!({"op":op, "mission":"mission-1"})).unwrap();
+        let read = fixture.runtime.lock().unwrap().shelved_files(&cmd).unwrap();
+        let visiting = read.read().unwrap();
+        fixture
+            .runtime
+            .lock()
+            .unwrap()
+            .mission_command_with(
+                crate::node::TEST_NODE,
+                "sender",
+                &authority(&fixture.conductor).context,
+                cmd,
+                Some(Ok(visiting)),
+            )
+            .unwrap()
+            .0
+    };
+    let shown = execute("show");
+    assert_eq!(shown["mission"]["project"], "/work/mission-1");
+    assert_eq!(shown["mission"]["status"], "done");
+    assert!(
+        fixture
+            .runtime
+            .lock()
+            .unwrap()
+            .missions
+            .book
+            .get("mission-1")
+            .is_none()
+    );
+    let reopened = execute("reopen");
+    assert_eq!(reopened["mission"]["status"], "running");
+    let runtime = fixture.runtime.lock().unwrap();
+    let book = &runtime.missions.book;
+    assert!(book.shelf("mission-1").is_none());
+    assert_eq!(
+        book.get("mission-1")
+            .unwrap()
+            .blueprint
+            .repo("fixture")
+            .unwrap()
+            .root,
+        PROJECT
+    );
 }
 
 /// A node working in a repository besides its mission's home starts its
