@@ -848,7 +848,15 @@ fn a_device_spawn_reads_the_new_origin_before_reusing_a_folders_host_id() {
             runtime.mission_folder_read(DEVICE, &root),
             crate::runtime::missions::FolderRead::Unread
         );
-        runtime.ingest_device_github(DEVICE, &next, repository_read(&root, Some("R_9")));
+        let mut fork = repository_read(&root, Some("R_9"));
+        let (host, repository) = crate::code_host::CodeHosts::STANDARD
+            .repository("fork/project")
+            .unwrap();
+        fork.projects[0].repository = Some(crate::model::RepositoryIdentity {
+            id: Some("R_9".into()),
+            ..crate::model::RepositoryIdentity::named(host.unit(), repository)
+        });
+        runtime.ingest_device_github(DEVICE, &next, fork);
     }
     let refusal = spawn().unwrap_err();
     assert_eq!(
@@ -859,6 +867,47 @@ fn a_device_spawn_reads_the_new_origin_before_reusing_a_folders_host_id() {
     let refusal = spawn().unwrap_err();
     assert!(refusal.contains("origin"), "{refusal}");
     assert!(request().projects.is_empty());
+
+    // The folder can become a listed project between requests. A listed
+    // row from the previous checkout cannot vouch for a replacement either.
+    git_in(
+        dir.path(),
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/fork/project.git",
+        ],
+    );
+    {
+        let mut runtime = spawner.runtime.lock().unwrap();
+        runtime
+            .device_worktrees
+            .get_mut(DEVICE)
+            .unwrap()
+            .projects
+            .insert(
+                root.clone(),
+                crate::model::ProjectWorktreesSnapshot {
+                    root_path: root.clone(),
+                    repository: Some("acme/project".into()),
+                    ..Default::default()
+                },
+            );
+        runtime
+            .device_github
+            .insert(DEVICE.into(), repository_read(&root, Some("R_3")));
+    }
+    assert_eq!(spawn().unwrap_err(), "mission_projects_loading");
+    assert_eq!(
+        request().projects[0]
+            .place
+            .as_place()
+            .unwrap()
+            .stored_name()
+            .as_deref(),
+        Some("fork/project")
+    );
     assert!(spawner.ledger().spawns.is_empty());
 }
 

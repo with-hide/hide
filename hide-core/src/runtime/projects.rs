@@ -3765,7 +3765,7 @@ impl Runtime {
         &'a self,
         device: &str,
         root: &str,
-        project: &'a crate::model::ProjectWorktreesSnapshot,
+        origin: Option<&'a str>,
     ) -> Option<&'a str> {
         let link =
             crate::project_settings::get(&self.snapshot.ui_state.project_settings, device, root)
@@ -3774,7 +3774,7 @@ impl Runtime {
             Some(crate::project_settings::RepositoryConnection::Repository { repository }) => {
                 Some(repository)
             }
-            _ => project.repository.as_deref(),
+            _ => origin,
         }
     }
 
@@ -3794,7 +3794,8 @@ impl Runtime {
             .projects
             .iter()
             .filter_map(|(root, project)| {
-                let name = self.device_repository_name(device_id, root, project)?;
+                let name =
+                    self.device_repository_name(device_id, root, project.repository.as_deref())?;
                 Some((root.clone(), name.to_owned()))
             })
             .collect();

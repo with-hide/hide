@@ -1388,13 +1388,10 @@ fn check_target(
 ) -> Result<(), String> {
     use crate::node_access::{LinkError, call_as};
     use hide_node_link::{cleanup::RepositoryDirs, protocol::Call};
-    let ((link, engine), hosts) = {
+    let (link, engine) = {
         let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
         let mut runtime = runtime.lock().map_err(|_| "delivery_unavailable")?;
-        (
-            runtime.spawn_target(&actor.device_id, device)?,
-            runtime.code_hosts,
-        )
+        runtime.spawn_target(&actor.device_id, device)?
     };
     // A node that did not answer says nothing about the repository or the
     // CLI, so it is the device that is unavailable; only its own answer can
@@ -1427,7 +1424,7 @@ fn check_target(
                                     .unwrap_or("repository_unavailable".into())
                             })
                     };
-                    mission_folder(client, device, repository, admission, hosts, read)?;
+                    mission_folder(client, device, repository, admission, read)?;
                 }
             }
             Ok(None) => return Err("repository_unavailable".into()),
@@ -1471,7 +1468,6 @@ fn mission_folder(
     device: &str,
     folder: &str,
     admission: &crate::runtime::missions::MissionAdmission,
-    hosts: crate::code_host::CodeHosts,
     read: impl Fn(hide_node_link::protocol::Call) -> Result<Value, String>,
 ) -> Result<(), String> {
     use hide_node_link::protocol::Call;
@@ -1505,15 +1501,14 @@ fn mission_folder(
         .map_err(|_| "repository_unavailable")?;
     let origin = worktrees
         .and_then(|facts| facts.origin_url)
-        .map(|url| hide_node_link::catalog::without_credentials(&url))
-        .and_then(|origin| crate::worktrees::origin_repository(hosts, &origin));
+        .map(|url| hide_node_link::catalog::without_credentials(&url));
     let known = client
         .runtime
         .upgrade()
         .ok_or("delivery_unavailable")?
         .lock()
         .map_err(|_| "delivery_unavailable")?
-        .read_spawn_folder(device, &main, origin.as_deref());
+        .read_spawn_folder(device, &main, origin);
     expected.map_or(Ok(()), |expected| folder_verdict(folder, &known, expected))
 }
 

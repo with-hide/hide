@@ -6057,7 +6057,9 @@ impl Runtime {
     /// what to fix, or nothing yet (a read pending, or none asked).
     pub(crate) fn mission_folder_read(&self, machine: &str, root: &str) -> FolderRead {
         if let Some(listed) = self.project_worktrees_on(machine, root)
-            && self.device_repository_name(machine, root, listed).is_none()
+            && self
+                .device_repository_name(machine, root, listed.repository.as_deref())
+                .is_none()
         {
             return FolderRead::Failed(NO_DEVICE_REPOSITORY_NAME.into());
         }
@@ -6091,30 +6093,55 @@ impl Runtime {
         self.mission_folder_name(machine, root).is_some()
     }
 
-    /// Only a name observed on this spawn may reuse an unlisted folder's
-    /// answer. A missing origin also retires the previous poll and id.
+    /// Reuse an answer only for the name this spawn observed. A project
+    /// may have appeared since the last spawn opened a worktree here.
     pub(crate) fn read_spawn_folder(
         &mut self,
         machine: &str,
         root: &str,
-        name: Option<&str>,
+        origin: Option<String>,
     ) -> FolderRead {
-        if self.project_worktrees_on(machine, root).is_some() {
-            return self.mission_folder_read(machine, root);
-        }
-        let previous = self.mission_folder_name(machine, root);
-        if previous != name || (name.is_none() && self.github_project_on(machine, root).is_some()) {
+        let name = origin
+            .as_deref()
+            .and_then(|url| crate::worktrees::origin_repository(self.code_hosts, url));
+        let asked = self.mission_folder_name(machine, root);
+        let listed = self.project_worktrees_on(machine, root);
+        let (old, current) = match listed {
+            Some(project) => (
+                self.device_repository_name(machine, root, project.repository.as_deref()),
+                self.device_repository_name(machine, root, name.as_deref()),
+            ),
+            None => (asked, name.as_deref()),
+        };
+        let changed = old != current || asked.is_some_and(|previous| Some(previous) != current);
+        let unreadable = current.is_none();
+        let listed = listed.is_some();
+        if (changed || unreadable)
+            && (old.is_some() || self.github_project_on(machine, root).is_some())
+        {
             self.reset_device_repository(machine, root);
+        }
+        if listed || changed {
             self.mission_folder_reads
                 .retain(|(device, folder, _)| device != machine || folder != root);
-            if let Some(name) = name {
-                self.ask_mission_folder_read(machine, root, name);
+        }
+        if let Some(entry) = self.device_worktrees.get_mut(machine)
+            && let Some(project) = entry.projects.get_mut(root)
+        {
+            // The list owns the poll once a worktree has appeared. An
+            // older worktree answer cannot restore the previous origin.
+            if project.repository != name {
+                project.origin_url = origin;
+                project.repository = name;
+                entry.discard_answer |= entry.in_flight.is_some();
             }
+        } else if changed && let Some(name) = name {
+            self.ask_mission_folder_read(machine, root, &name);
         }
-        match name {
-            Some(_) => self.mission_folder_read(machine, root),
-            None => FolderRead::Failed(NO_DEVICE_REPOSITORY_NAME.into()),
+        if unreadable {
+            return FolderRead::Failed(NO_DEVICE_REPOSITORY_NAME.into());
         }
+        self.mission_folder_read(machine, root)
     }
 
     /// Add a new unlisted root to the device poll, oldest asked first.
