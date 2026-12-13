@@ -17,7 +17,6 @@ SPEC = importlib.util.spec_from_file_location("check_docs", SCRIPTS / "check-doc
 CHECK = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CHECK)
 LIMIT = CHECK.LIMIT
-LISTED = sorted(CHECK.EXCEPTIONS)[0]
 
 
 class DocsSizeHookTest(unittest.TestCase):
@@ -107,7 +106,10 @@ class DocsSizeHookTest(unittest.TestCase):
         big = "x" * (LIMIT + 1)
         self.write_file(".gitignore", "scratch/\n")
         guide = self.write_file("docs/GUIDE.md", "x" * LIMIT + "\nold\n")
-        for path in (self.repo / LISTED, self.repo / "scratch/BIG.md", self.repo / "docs/big.txt",
+        # The real repository may have no oversized documents left.
+        with (self.repo / "scripts" / "check-docs.py").open("a", encoding="utf-8") as checker:
+            checker.write('\nEXCEPTIONS = {"docs/LISTED.md"}\n')
+        for path in (self.repo / "docs/LISTED.md", self.repo / "scratch/BIG.md", self.repo / "docs/big.txt",
                      self.other / "docs/BIG.md"):
             with self.subTest(path=path):
                 self.assertEqual(self.call("Write", {"file_path": str(path), "content": big}).returncode, 0)
