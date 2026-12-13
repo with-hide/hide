@@ -771,7 +771,16 @@ impl Runtime {
         let seen = seen.entry(recipient.to_owned()).or_default();
         for cell in given {
             let at = seen.entry(cell.subject.clone()).or_default();
-            *at = (*at).max(cell.revision);
+            // A thread may finish after the first ledger read. Its outage
+            // notice had no saved mark to advance from at handover. Join
+            // it just as status_seen joins a turn finished before recovery.
+            *at = if cell.subject.starts_with(UNREAD_SUBJECT)
+                && cell.revision == super::missions::WorkerRepoIssue::Ledger as u64
+            {
+                repo_revision(*at, cell.revision)
+            } else {
+                (*at).max(cell.revision)
+            };
         }
         self.drop_seen_news(recipient, given);
         // A news cell seen is gone, so its subject's record goes with it,

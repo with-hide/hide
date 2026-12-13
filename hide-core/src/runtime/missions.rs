@@ -2647,7 +2647,7 @@ fn settle_closed_refusals(book: &mut crate::missions::MissionBook) {
 /// Why automatic binding must wait. Stable tags in the low three bits of
 /// a repository notice revision (status_cells::repo_revision).
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum WorkerRepoIssue {
+pub(super) enum WorkerRepoIssue {
     Ledger = 1,
     Registration = 2,
     Device = 3,

@@ -382,20 +382,24 @@ fn a_late_worker_repository_notice_follows_each_change_of_reason_in_a_thread() {
     changing_reason(true);
 }
 
+fn registered_thread(
+    runtime: &mut crate::runtime::Runtime,
+    ledger: &mut crate::delivery::ledger::Ledger,
+) -> u64 {
+    runtime.open_test_desk();
+    let thread = runtime.test_thread();
+    runtime.test_thread_mission(thread, "mission-1");
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    mission.conductor.actor = crate::delivery::Actor::desk_thread(thread, crate::node::TEST_NODE);
+    ledger.agents[0].actor = mission.conductor.actor.clone();
+    thread
+}
+
 fn changing_reason(in_thread: bool) {
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     let mut ledger = full_mission(&mut runtime, true);
-    let thread = in_thread.then(|| {
-        runtime.open_test_desk();
-        let thread = runtime.test_thread();
-        runtime.test_thread_mission(thread, "mission-1");
-        let mission = runtime.missions.book.get_mut("mission-1").unwrap();
-        mission.conductor.actor =
-            crate::delivery::Actor::desk_thread(thread, crate::node::TEST_NODE);
-        ledger.agents[0].actor = mission.conductor.actor.clone();
-        thread
-    });
+    let thread = in_thread.then(|| registered_thread(&mut runtime, &mut ledger));
     let take = |runtime: &mut crate::runtime::Runtime| {
         let subject = "repo:mission-1:deploy";
         if let Some(thread) = thread {
@@ -466,6 +470,53 @@ fn a_late_worker_repository_reason_seen_before_restart_returns_after_a_ledger_ou
     runtime.delivery_ledger = Ok(Arc::new(ledger));
     assert!(take(&mut runtime).unwrap().contains("limit of 16"));
     assert!(take(&mut runtime).is_none());
+}
+
+/// A thread confirms its input only when its turn succeeds. The ledger
+/// can reopen between handing the notice over and that confirmation.
+#[test]
+fn a_late_worker_repository_notice_survives_ledger_recovery_during_a_thread_turn() {
+    for read_marks_loaded in [false, true] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        let mut ledger = full_mission(&mut runtime, true);
+        let thread = registered_thread(&mut runtime, &mut ledger);
+        let pending = |runtime: &crate::runtime::Runtime| {
+            runtime
+                .thread_cells(runtime.delivery_ledger.as_deref().ok())
+                .remove(&thread)?
+                .into_iter()
+                .find(|(_, _, cell)| cell.subject == "repo:mission-1:deploy")
+        };
+        runtime.delivery_ledger = Ok(Arc::new(ledger.clone()));
+        let (recipient, _, full) = pending(&runtime).unwrap();
+        assert_eq!(recipient, "agent-1");
+        assert!(full.line.contains("limit of 16"));
+        runtime.cells_taken(&recipient, &[full]);
+        ledger
+            .status_seen
+            .insert(recipient.clone(), runtime.status_seen_of(&recipient));
+        runtime.forget_status_seen();
+        runtime.invalidate_delivery();
+        let (to, _, outage) = pending(&runtime).unwrap();
+        assert_eq!(to, recipient);
+        assert!(outage.line.contains("ledger"));
+
+        runtime.delivery_ledger = Ok(Arc::new(ledger));
+        if read_marks_loaded {
+            assert!(!runtime.status_seen_of(&recipient).is_empty());
+        }
+        assert!(
+            pending(&runtime).is_none(),
+            "the outage turn has not finished"
+        );
+        runtime.cells_taken(&to, &[outage]);
+        let (to, _, recovered) = pending(&runtime).expect("the next turn gets the limit again");
+        assert_eq!(to, recipient);
+        assert!(recovered.line.contains("limit of 16"));
+        runtime.cells_taken(&to, &[recovered]);
+        assert!(pending(&runtime).is_none());
+    }
 }
 
 #[test]
