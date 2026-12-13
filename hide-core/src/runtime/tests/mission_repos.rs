@@ -172,7 +172,7 @@ fn a_plain_folder_missions_nodes_work_in_two_unregistered_repositories_apart() {
         merge("login"),
         Some((
             vec![12],
-            vec![crate::mission_repos::PrRef {
+            vec![crate::mission_repos::RepoPr {
                 repo: "fe-a".into(),
                 number: 12
             }]

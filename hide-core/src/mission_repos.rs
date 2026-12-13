@@ -85,7 +85,7 @@ pub struct Repository {
 /// A pull request with the repository it is in (D-7): two repositories of
 /// one mission may each have a `#12`.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
-pub struct PrRef {
+pub struct RepoPr {
     pub repo: String,
     pub number: u32,
 }
@@ -1100,7 +1100,7 @@ mod tests {
         );
         fits(
             "missionPrRef",
-            serde_json::to_value(PrRef {
+            serde_json::to_value(RepoPr {
                 repo: "fe-a".into(),
                 number: 12,
             })
