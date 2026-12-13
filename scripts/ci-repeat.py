@@ -263,6 +263,11 @@ def web_plan(listing, table):
     total = listed_tests(listing)
     if len(tests) != total:
         raise ValueError(f"the Playwright list totals {total} tests but names {len(tests)}")
+    # A repeat can send all ten runs to one worker before the shard jobs
+    # report drift. Surface the missing measurement at the decision itself.
+    missing = e2e_shard.missing_duration_note(tests, table, "the web duration table")
+    if missing:
+        print(f"::warning::{missing}", file=sys.stderr)
     one_pass = sum(e2e_shard.weights(tests, table).values())
     if one_pass > 0:
         times = max(MIN_REPEAT, min(MAX_REPEAT, math.floor(WEB_BUDGET_SECONDS / one_pass)))

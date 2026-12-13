@@ -1047,6 +1047,25 @@ class Command(unittest.TestCase):
                     self.assertEqual((outputs["run-web"], outputs["run-rust"], outputs["repeat"], outputs["web-repeat"],
                                       outputs["web-shards"], outputs["web-parts"]), expected)
 
+    def test_new_title_warns_in_the_repeat_plan_without_borrowing_the_old_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            table = Path(directory) / "times.json"
+            table.write_text(json.dumps({"slow.spec.ts › old": 204, "b.spec.ts › b": 6, "c.spec.ts › c": 6}))
+            selected = Path(directory) / "selected.txt"
+            selected.write_text(listing("slow.spec.ts › new"), encoding="utf-8")
+            args = ("choose", "--event", "pull_request", "--web", "web/e2e/slow.spec.ts",
+                    "--rust", "[]", "--web-list", str(selected), "--table", str(table))
+            result, outputs = self.run_script(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("::warning::", result.stderr)
+            self.assertIn("slow.spec.ts", result.stderr)
+            self.assertEqual((outputs["web-repeat"], outputs["web-shards"]), ("10", "1"))
+            table.write_text(json.dumps({"slow.spec.ts › new": 204}))
+            result, outputs = self.run_script(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("::warning::", result.stderr)
+            self.assertEqual((outputs["web-repeat"], outputs["web-shards"]), ("10", "4"))
+
     def test_a_pr_selection_needs_a_real_positive_count(self):
         with tempfile.TemporaryDirectory() as directory:
             empty = Path(directory) / "list.txt"

@@ -113,15 +113,20 @@ def shard_tests(tests, table, current, total):
     return [test for test in tests if assigned[test] == current - 1], load
 
 
+def missing_duration_note(tests, table, name):
+    missing = [test for test in tests if test not in table]
+    if not missing:
+        return None
+    return (
+        f"{len(missing)} of {len(tests)} listed tests are not in {name} and weigh its median "
+        f"({', '.join(missing[:3])}{', ...' if len(missing) > 3 else ''}); refresh it"
+    )
+
+
 def drift(tests, table, load, name, budget=None):
     """What a reader of the plan should know: tests the table `name` lacks, a heavy shard, a suite past its budget."""
-    notes = []
-    missing = [test for test in tests if test not in table]
-    if missing:
-        notes.append(
-            f"{len(missing)} of {len(tests)} listed tests are not in {name} and weigh its median "
-            f"({', '.join(missing[:3])}{', ...' if len(missing) > 3 else ''}); refresh it"
-        )
+    missing = missing_duration_note(tests, table, name)
+    notes = [missing] if missing else []
     mean = sum(load) / len(load)
     if mean and max(load) > mean * SPREAD_WARNING:
         notes.append(f"the heaviest shard plans {max(load):.0f} s against a mean of {mean:.0f} s; refresh {name}")
