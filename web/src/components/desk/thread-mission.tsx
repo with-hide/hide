@@ -54,7 +54,7 @@ export function useThreadMission(thread: number, asking: readonly string[], reco
   // Old pane answers can still be resent from history without giving that pane the thread's question card.
   const [retryId, setRetryId] = useState<string | null>(null);
   const retry = kept?.find((one) => one.id === retryId) ?? null;
-  const resend = useMissionAnswer(retry, null, actions);
+  const retryAnswer = useMissionAnswer(retry, null, actions);
   // A press on an answer's line opens the mission's map at the question's node, the history of what it asked and
   // what the operator answered, or the map itself for a question about no node.
   const openAt = (id: string, node: string | null) => {
@@ -62,17 +62,20 @@ export function useThreadMission(thread: number, asking: readonly string[], reco
     actions.openMission(id);
   };
   const lookOf = (one: Mission, key: number, node: string | null): MissionAnswerLook => {
-    const shown = one === mission ? view : one === retry ? resend.view : answerView(one, null, null);
+    const shown = one === mission ? view : one === retry ? retryAnswer.view : answerView(one, null, null);
     const sent = answerLineSent(key, shown);
+    const retryWith = (action: { resend: true } | { now: true }) => {
+      if (!sent) return;
+      setRetryId(one.id);
+      retryAnswer.send(action, sent.text, one);
+    };
     return {
       sent,
+      failure: sent?.line && shown.refused && shown.reason ? t(reasonKey(shown.reason)) : null,
       unreachable: shown.unreachable,
       onOpen: () => openAt(one.id, node),
-      onResend: () => {
-        setRetryId(one.id);
-        resend.send({ resend: true }, sent!.text, one);
-      },
-      onNow: () => actions.answerMission(one.id, key, { now: true }),
+      onResend: () => retryWith({ resend: true }),
+      onNow: () => retryWith({ now: true }),
     };
   };
   const missionAnswer = (item: MissionAnswerItem): MissionAnswerLook | null => {

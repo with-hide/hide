@@ -47,7 +47,8 @@ The desktop and phone draw the question, the answer and a map link together (`Mi
 A press opens the map at the question's node if it names one, or the mission page on the phone.
 A thread Conductor takes its own answers without a delivery step.
 A pane answer, including one from an older Mac, keeps its delivery state, `다시 보내기` and `지금 보내기` as long as the same question holds it.
-A press there that does not reach the core, refused by the computer's hided (a Mac before `now` refuses it) or sent while offline, says so on that line in the mission page's words (`missionAnswerError`).
+If a resend or Send now press fails to reach the core, the pressed line keeps the answer and shows the failure there.
+The desktop uses the banner's `useMissionAnswer` and the phone its mission page's `missionAnswerError`, including when an older computer refuses Send now.
 A press shows the answer at once: until the conversation holds the core's item for it, the answer stands as the conversation's newest line with the same part (`pendingAnswer`).
 An answer an older build kept on the thread's line (`mission_answers`) is read past, not folded into the conversation, since it cannot be placed in time order; the mission map's history keeps every answer.
 

@@ -58,7 +58,7 @@ async function mount(missions: { items: Mission[]; failed?: string }, remote: un
   await act(async () => root.render(<TooltipProvider><CardOnDesk.Provider value={onDesk}><MissionMap missionId="mission-1" actions={actions} /></CardOnDesk.Provider></TooltipProvider>));
   const q = (selector: string) => container.querySelector<HTMLElement>(selector);
   const rerender = async (next: Mission) => { await act(async () => useShellStore.setState((state) => ({ rest: { ...state.rest!, missions: { items: [next] } } }))); };
-  return { container, events, q, rerender, unmount: async () => { await act(async () => root.unmount()); } };
+  return { container, events, actions, q, rerender, unmount: async () => { await act(async () => root.unmount()); } };
 }
 
 /** Types into a field as a person does, through React's own value tracking. */
@@ -213,6 +213,19 @@ it("keeps a put-away mission's decision to answer with no 내 차례 head, as th
     expect(map.q('[data-mission-banner="decision"] [data-mission-question]')?.textContent).toBe("Which base for the screen PR?");
     expect(map.q("[data-mission-option]")).not.toBeNull();
     expect(map.q("[data-mission-turn-head]")).toBeNull();
+  } finally { await map.unmount(); }
+});
+
+it.each(["resend", "now"] as const)("keeps the pane answer and explains a refused %s on its banner", async (action) => {
+  const delivery = action === "resend" ? { state: "unconfirmed" as const } : { state: "waiting" as const, hold: "typing" as const };
+  const map = await mount({ items: [asked({ answer: { key: 3, text: "Stack it", option: 1, ...delivery } })] });
+  try {
+    vi.spyOn(map.actions, "answerMission").mockReturnValueOnce(false);
+    await act(async () => map.q(`[data-mission-${action}]`)!.click());
+    expect(map.q("[data-mission-banner-sent]")?.textContent).toContain("Stack it");
+    expect(map.q("[data-mission-banner-reason]")?.textContent).toContain("Could not send");
+    await map.rerender(asked({ answer: { key: 3, text: "Stack it", option: 1, state: "sending" } }));
+    expect(map.q("[data-mission-banner-reason]")).toBeNull();
   } finally { await map.unmount(); }
 });
 

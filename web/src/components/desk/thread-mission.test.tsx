@@ -118,6 +118,25 @@ it("offers 다시 보내기 on the answer's line while its delivery is unconfirm
   expect(host.querySelector("[data-items] [data-mission-answer='mission-140']")?.getAttribute("data-mission-answer-state")).toBe("sending");
 });
 
+it.each(["resend", "now"] as const)("reports a refused %s on the pressed pane answer only, until a successful retry", async (action) => {
+  const delivery = action === "resend" ? { state: "unconfirmed" as const } : { state: "waiting" as const, hold: "typing" as const };
+  const pane = { ...asking, conductor: { ...asking.conductor, thread: undefined }, answer: { key: 3, text: LONG, option: 1, ...delivery } };
+  const items = [answerItem({ id: 8, key: 2 }), answerItem()];
+  const { host, root, actions } = await mount(pane, { items });
+  const presses: unknown[] = [];
+  const refused = createActions((event) => { presses.push(event); return false; });
+  await act(async () => root.render(<Harness actions={refused} items={items} />));
+  const [previous, current] = host.querySelectorAll("[data-mission-answer]");
+  const press = () => act(async () => current!.querySelector<HTMLButtonElement>(`[data-mission-answer-${action}]`)!.click());
+  await press();
+  expect(presses).toMatchObject([{ kind: "mission_answer", payload: { key: 3, [action]: true } }]);
+  expect(current!.querySelector("[role=alert]")?.textContent).toContain("보내지 못함");
+  expect(previous!.querySelector("[role=alert]")).toBeNull();
+  await act(async () => root.render(<Harness actions={actions} items={items} />));
+  await press();
+  expect(current!.querySelector("[role=alert]")).toBeNull();
+});
+
 it("opens the mission's map at the question's node when the answer's line is pressed", async () => {
   const settled = mission({ nodes: [{ key: "rail", title: "목록 열" } as unknown as Mission["nodes"][number]] });
   const { host } = await mount(settled, { asking: [], items: [answerItem({ node: "rail" })] });

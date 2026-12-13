@@ -143,24 +143,34 @@ export function writtenAnswer(draft: string): string {
 
 /** Keep feedback where the desktop answer was pressed. A refused dispatch never becomes an optimistic answer. */
 export function useMissionAnswer(mission: Mission | null, device: string | null, actions: Actions) {
-  const [press, setPress] = useState<{ mission: string; key: number; answer: PressedAnswer | null } | null>(null);
+  type Press = { mission: string; key: number } & (
+    | { answer: PressedAnswer }
+    | { answer: null; refused: "answer" | "resend" | "now" }
+  );
+  const [press, setPress] = useState<Press | null>(null);
   const key = mission?.question?.key ?? 0;
   const current = press && press.mission === mission?.id && press.key === key ? press : null;
   const source = mission ?? NO_ANSWER_SOURCE;
   const view = answerView(source, device, current?.answer ?? null);
   usePressedAnswer(source, current?.answer ?? null, view, () => setPress(null));
+  // A retry acts on an existing answer. Keep its refusal only while the same action is available.
+  const refused = current?.answer === null ? current.refused : null;
+  const stillApplies = refused === "resend" ? view.sent?.line === "unconfirmed" : refused === "now" ? view.sent?.canNow : !view.sent;
   useEffect(() => {
-    if (press && !current) setPress(null);
-  }, [press, current]);
-  if (current && !current.answer && !view.sent) {
+    if (press && (!current || (refused && !stillApplies))) setPress(null);
+  }, [press, current, refused, stillApplies]);
+  if (refused && stillApplies && !source.stale) {
     view.reason = { kind: "failed", failure: "send_failed" };
     view.refused = true;
   }
-  function send(answer: { option: number } | { text: string } | { resend: true }, text: string, target = mission) {
+  function send(answer: Parameters<Actions["answerMission"]>[2], text: string, target = mission) {
     if (!target) return;
     const key = target.question?.key ?? 0;
     const sent = actions.answerMission(target.id, key, answer);
-    setPress({ mission: target.id, key, answer: sent ? { key, text, failed: target.answer_failed, resend: "resend" in answer } : null });
+    const subject = { mission: target.id, key };
+    if (!sent) setPress({ ...subject, answer: null, refused: "now" in answer ? "now" : "resend" in answer ? "resend" : "answer" });
+    else if ("now" in answer) setPress(null);
+    else setPress({ ...subject, answer: { key, text, failed: target.answer_failed, resend: "resend" in answer } });
   }
   return { view, send };
 }
