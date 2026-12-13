@@ -42,8 +42,16 @@ describe("the missions a thread shows", () => {
   it("holds the newest open mission when none asks, and none the store does not hold", () => {
     const quiet = mission("mission-1");
     expect(threadMissions(7, [], ["mission-9", "mission-1"], [quiet]).slot?.id).toBe("mission-1");
-    expect(threadMissions(7, ["mission-9"], ["mission-9"], [quiet])).toEqual({ slot: null, ended: [] });
+    expect(threadMissions(7, ["mission-9"], ["mission-9"], [])).toEqual({ slot: null, ended: [] });
     expect(threadMissions(7, ["mission-1"], ["mission-1"], null)).toEqual({ slot: null, ended: [] });
+  });
+
+  it("follows the Conductor even when the mission is absent from the thread's capped history", () => {
+    const old = asking("mission-1");
+    const taken = { ...old, conductor: { ...old.conductor, thread: { thread: 8 } } };
+    const own = asking("mission-2");
+    expect(threadMissions(7, [], [taken.id], [own, taken]).slot).toBe(own);
+    expect(threadMissions(7, [taken.id], [taken.id], [taken]).slot).toBeNull();
   });
 
   it("keeps every finished mission's end whatever the slot holds, oldest first", () => {

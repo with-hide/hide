@@ -38,7 +38,9 @@ export function threadMissions(thread: number, asking: readonly string[], record
   const named = recorded.flatMap(of);
   // The index also records old missions the thread handed off or another session has since taken over.
   const conducts = (one: Mission) => one.conductor.thread?.thread === thread && missionOpen(one);
-  const slot = asking.flatMap(of).find(conducts) ?? named.findLast(conducts) ?? null;
+  // History is capped, so even a mission missing from it may be this thread's current work.
+  const slot = asking.flatMap(of).find(conducts) ?? kept.reduce<Mission | null>((latest, one) =>
+    conducts(one) && (!latest || one.created_at_unix_ms >= latest.created_at_unix_ms) ? one : latest, null);
   return { slot, ended: named.filter((one) => !missionOpen(one) || one.status === "merge_wait") };
 }
 

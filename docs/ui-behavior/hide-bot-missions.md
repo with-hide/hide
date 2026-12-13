@@ -22,7 +22,7 @@ Check: `a_thread_keeps_the_mission_its_session_led_after_another_session_takes_i
 ## What the mission asks, over the thread's box
 
 Rule: the card above the box belongs only to the mission whose Conductor names this thread (`conductor.thread.thread`).
-Of its own missions the thread takes the first asking on the row, otherwise the newest open one (`threadMissions`).
+Of its own missions the thread takes the first asking on the row, otherwise the newest open one in the snapshot, even if absent from the capped history (`threadMissions`).
 A mission handed off or taken over stays in history without taking that place.
 While it asks anything, a card stands over the thread's box: `미션이 묻는 것 · M140 · <how long ago>`, the mission's number opening its map at the thread's left, as the head's mission chip does; a session its `터미널로 이동` names, the Conductor or a node's worker, opens at the thread's left too, never in the Workspace (operator, thread #94, 2026-12-11).
 Its decision is its question, the reason under it, the files and pages it shows (`decision_views`) as the mission screen's own `볼 자료` list (`DecisionViews`), each choice a row with the recommended one marked `추천` in the accent, the rows wrapping long words; a press sends that choice as the operator's own answer through the mission's one answer path (`answerView`, `mission_answer`), never through the bot.
