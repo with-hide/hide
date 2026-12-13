@@ -1179,6 +1179,30 @@ describe("Hide Bot's room", () => {
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
   });
 
+  it("keeps a message to the bot separate from the written answer to a gate above it", async () => {
+    const one = missionOf("mission-7");
+    const gate = {
+      ...one, conductor: { ...one.conductor, thread: { thread: 1 } }, decision: "배치를 확인해 주세요",
+      question: { key: 4, why: null, options: ["Go on", "Something to fix"], recommend: null, node: "screen", asked_at_unix_ms: 1 },
+      nodes: [{ key: "screen", title: "Layout", gate: { state: "open", ask: 4 } } as Mission["nodes"][number]],
+      asks: [{ kind: "decision" as const, since_unix_ms: 1 }],
+    };
+    setReplyDraft("기다려 줘");
+    await render(desk(), undefined, thread([], { row: { asking_missions: [gate.id], missions: [gate.id] } }));
+    await act(async () => useShellStore.setState({ rest: { ...rest, missions: { items: [gate] } } as unknown as SnapshotRest }));
+    await press(`${OPEN} [data-desk-composer-send]`);
+    expect(posts().at(-1)).toMatchObject({ thread: 1, text: "기다려 줘" });
+    expect(sent("mission_answer")).toEqual([]);
+    const input = document.body.querySelector<HTMLInputElement>(`${OPEN} [data-thread-mission-ask] [data-mission-answer-input]`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "버튼 위치 고쳐 주세요");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(sent("mission_answer")).toEqual([{ mission: gate.id, key: 4, text: "버튼 위치 고쳐 주세요" }]);
+    expect(posts()).toHaveLength(1);
+  });
+
   // mission-149, the operator's thread 105: an answer to the mission stood at the conversation's foot below every later
   // reply. It is the core's item now, drawn as one line where it was given; the bot's reply after it stands after it, and a
   // press opens the mission's map at the thread's left, at the question's node.
