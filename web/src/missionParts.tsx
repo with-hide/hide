@@ -36,13 +36,14 @@ export function MissionDevice({ name, className }: { name: string | null; classN
  * What a node left, by its kind, as the Conductor pane's popover lists it
  * (PRD mission-plan-visibility B11): `⑂ #n` in its pull request's state
  * colour, a direct change's branch or its commit on main, or a general
- * node's verdict or result line.
+ * node's verdict or result line; a pull request by its repository too once
+ * the mission works in several (`repo`, PRD mission-multi-repo D-18).
  */
-export function ResultTail({ result, stale, full = false }: { result: NodeResult; stale: boolean; full?: boolean }) {
+export function ResultTail({ result, stale, repo = null, full = false }: { result: NodeResult; stale: boolean; repo?: string | null; full?: boolean }) {
   const { t } = useInterfaceTranslation();
   switch (result.kind) {
     case "pr":
-      return <MissionPrMark number={result.number} reference={result.reference} state={result.state} stale={stale} data-node-pr={result.number} />;
+      return <MissionPrMark number={result.number} reference={result.reference} state={result.state} repo={repo} stale={stale} data-node-pr={result.number} />;
     case "commit":
       return <span className="shrink-0 font-mono text-caption text-mission-done" title={result.commit} data-node-commit={result.commit}>{t("mission.result.main", { commit: shortCommit(result.commit) })}</span>;
     case "verdict":
