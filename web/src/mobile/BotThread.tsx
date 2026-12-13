@@ -124,27 +124,33 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
     });
   }, [made?.outputs, thread]);
   const tray = <ThreadAsks tucked={false} asks={trayLines.asks} onGo={trayLines.onGo} lit={trayLines.lit} gone={trayLines.gone} views={views} running={trayLines.running} />;
+  const back = { label: t("common.back"), onClick: () => goBack(closeThread), tag: "thread" };
+  if (page?.state === "gone") {
+    return (
+      <main data-phone-bot-thread={thread}>
+        <PageHead back={back} title={<span className="break-keep whitespace-normal" data-phone-bot-page="gone">{t("desk.panel.gone")}</span>} />
+      </main>
+    );
+  }
   if (looksUp) return <ThreadLooksPage thread={thread} title={title} opener={bot.name} />;
   return (
     <main className="flex h-full flex-col" data-phone-bot-thread={thread}>
-      <ThreadHead
+      {row ? <ThreadHead
         size="phone"
         thread={thread}
         title={title}
         face={face}
-        replies={row?.replies ?? 0}
-        at={row?.last_reply_at_unix_ms ?? row?.last_at_unix_ms ?? row?.at_unix_ms ?? 0}
+        replies={row.replies}
+        at={row.last_reply_at_unix_ms ?? row.last_at_unix_ms ?? row.at_unix_ms}
         workspace={null}
         made={made ? <ThreadMadeChips thread={thread} made={made} /> : null}
         files={null}
-        onClose={() => goBack(closeThread)}
-      />
+        onClose={back.onClick}
+      /> : <PageHead back={back} lead={face} title={threadTabName(thread, title)} />}
       <ConnectionLine dim={dim} waiting={false} />
       <div ref={scroller} className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {!page || page.state === "reading" ? (
           <p role="status" className="px-lg py-lg text-body text-muted-foreground" data-phone-bot-page="reading">{t("desk.panel.reading")}</p>
-        ) : page.state === "gone" ? (
-          <p className="px-lg py-lg text-body text-muted-foreground" data-phone-bot-page="gone">{t("desk.panel.gone")}</p>
         ) : page.state === "failed" || !page.page ? (
           <ReadFailed text={t("desk.panel.readFailed")} tag="failed" thread={thread} />
         ) : (

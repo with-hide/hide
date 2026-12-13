@@ -15,6 +15,8 @@ After a takeover, questions and answers follow the new Conductor.
 A pane mission handed off by an earlier version has its own row and keeps its pane delivery controls.
 At 64 (`MAX_THREAD_MISSIONS`) the oldest finished mission makes room; with none finished the new one is left out and `desk.thread_missions_full` is logged.
 Deleting the thread leaves its missions running, as every session it started runs on ([hide-bot.md](hide-bot.md)).
+A mission it conducted has no Conductor and no thread destination on the map, on the phone or in `hide mission show` until someone takes over.
+A phone opening the deleted thread by an old address shows only the missing-thread message and a way back.
 
 Why: the chip came from the Conductor's card alone, so a mission taken over by another session or whose Conductor closed left its thread silent.
 

@@ -220,7 +220,7 @@ pub struct ConductorView {
     /// Where a press on the Conductor goes: the Hide Bot thread that
     /// conducts, in its bot's room, whose face, name and `#n` the Conductor
     /// wears, when a thread does (PRD bot-thread-conductor D-02, D-15, D-23);
-    /// absent, the Conductor's pane (`pane_id`).
+    /// a present Conductor without a thread opens its pane (`pane_id`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<crate::model::BotThreadRef>,
 }
@@ -6247,7 +6247,7 @@ impl Runtime {
                 takes_answers: self.conductor_takes_answers(&mission.conductor.actor),
                 thread: self
                     .conductor_thread(&mission.conductor.actor)
-                    .map(|number| self.conductor_thread_ref(number)),
+                    .and_then(|number| self.conductor_thread_ref(number)),
             },
             nodes,
             landing_order: landing_order(mission, |node| {
