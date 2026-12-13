@@ -556,11 +556,12 @@ test("editing a document marks it dirty, saves it, and a disk change asks how to
     expect(sent.get("file_conflict.reload")).toBe(1);
 
     // A tab with nothing of the operator's follows the file when something
-    // else writes it, as an agent does (file_changed).
-    const follows = sent.get("file_conflict.follow") ?? 0;
+    // else writes it, as an agent does (file_changed). The text on screen is
+    // the proof: a follow asked for an earlier change may be the one that
+    // reads this write, so the count of follow requests at that moment says
+    // nothing about it (with-hide/hide#3313).
     fs.writeFileSync(file, "export const answer = 7;\n");
     await expect(content).toContainText("export const answer = 7;");
-    expect(sent.get("file_conflict.follow")).toBeGreaterThan(follows);
     await expect(page.locator('[data-editor-dirty="true"]')).toHaveCount(0);
     await expect(page.locator("[data-editor-conflict]")).toHaveCount(0);
   } finally {
