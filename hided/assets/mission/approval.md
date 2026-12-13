@@ -1,7 +1,7 @@
 ### Showing the plan for approval
 
 - Show the plan in the conversation as one Markdown table outside a code block, one row per node in execution order.
-  Write it in the operator's language, with these columns: the order (the node number, what it waits for and the earliest safe start), the node (its title, with its kind when it is not code: general with its preset, or waiting), the worker (its agent, model and effort), review and verify (each checker by its line and agent, where a verification runs, and 👤 on a node with a gate; none when it has no checker), the result (its pull request or delivery, or a general node's one-line result) and why it is its own node (which of the four lines above, in a few words).
+  Write it in the operator's language, with these columns: the order (the node number, what it waits for and the earliest safe start), the node (its title, with its kind when it is not code: general with its preset, or waiting), the worker (its agent, model and effort), review and verify (each checker by its line and agent, where a verification runs, and 👤 on a node with a gate; none when it has no checker), the result (its pull request or delivery, or a general node's one-line result) and why it is its own node (which of the four reasons in `hide mission help brief`, in a few words).
   The review and verify cell names who checks, never what: what each checker runs is the node's verification table (below), which goes into the checkers' briefs and is shown only when the operator asks how a node is checked.
   Under the table, one line names the merge order, the check command and any overlap, saying so when there is none.
 
@@ -23,7 +23,7 @@
 - Write each node's verification table as you plan it: one line for each finish line of the node (its `criteria`), so its checkers run what the plan meant and a gap in the checking shows before anything starts.
   It is yours and its checkers', not the operator's: it goes into the checkers' briefs (Cutting the mission and briefing a worker), and the plan in the conversation shows only its gates and the lines nothing here can check.
   The columns are what to check (the behaviour or cell by its name), the evidence (the check that proves it, named as `docs/VERIFICATION.md`, Pick the check by the claim, names it: a unit test, a web or desktop e2e, a real CLI journey, an isolated candidate app, the screen) and who (a checker's agent kind, the worker, or a person); group the rows under their node's key and leave out the `check` and `ci` lines, which Hide adds and judges itself.
-  Name the cheapest check that can observe the claim: a flow a user performs is never proved by a unit test alone, and a node that changes what a user runs has a row on the isolated candidate app (above).
+  Name the cheapest check that can observe the claim: a flow a user performs is never proved by a unit test alone, and a node that changes what a user runs has a row on the isolated candidate app (`hide mission help checks`).
   The table is the criteria and checks shown, never a second list to keep in step with them, so a node has at most the three rows its criteria allow.
   Many behaviours to check do not make more nodes or more rows: group them by theme into those rows and name each cell inside its row's words; cut a node only on the usual four lines, never because its table is long.
   A row whose who is a person is the node's `gate` (one line, at most 80 characters) and not one of its criteria: the operator looks while the agents go on, and it holds the node only as a start gate does; the plan's table marks it 👤.
@@ -39,7 +39,7 @@
   merge (the scope and who merges, and any node the operator merges), worktrees (whether a merged worktree is cleaned up, and that one with changes or in use stays), checking (the verification strength), at once (the cap), your folder (that your checkout is brought up to the destination when the mission closes, or none when no node's result goes into the destination).
   A value as Settings › Mission has it ends with `(settings)` in the operator's language; a value this mission changed says why in a few words.
   The cleanup is Settings' for every mission, so its line always ends with `(settings)`.
-  The account the mission works as (section 1) takes the last line.
+  The account the mission works as (`hide mission help prepare`) takes the last line.
 
   ```text
   Merge · through the merge, the Conductor merges (settings)
@@ -50,3 +50,5 @@
   GitHub: <account> (gh)
   ```
 - The plan shows on your pane's mission chip; nothing opens in the operator's lane, so tell them the plan is up in the conversation.
+
+Wait for explicit approval. Then read `hide mission help brief` and `hide mission help start` before launching workers.

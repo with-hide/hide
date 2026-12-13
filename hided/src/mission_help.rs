@@ -74,6 +74,12 @@ mod tests {
             assert_eq!(all.matches(&format!("## {number}. ")).count(), 1);
         }
         assert!(page(["plan"].into_iter()).unwrap().contains("```json"));
+        for rest in all.split("`hide mission help ").skip(1) {
+            let topic = rest.split_once('`').unwrap().0;
+            if topic != "<topic>" {
+                page([topic].into_iter()).unwrap();
+            }
+        }
         assert!(page(["unknown"].into_iter()).is_err());
         assert!(page(["all", "worker"].into_iter()).is_err());
     }

@@ -30,3 +30,5 @@
   When it is only local, write it in the plan in one line (`feat/login is pushed to the remote at the start`): approving the plan approves that push. At the start, push it with `git push -u origin <destination>`, never with force.
   A plan with only `direct` changes needs no push: the local branch is enough.
 - When the checkout has changes that are not committed (`git status --short`), ask the operator before any worker starts and write the answer in the plan: a worker starts from the destination's commits and never sees what is not committed.
+
+Before writing the plan, read `hide mission help brief` to divide the work, then `hide mission help plan`.

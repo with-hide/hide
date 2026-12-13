@@ -40,7 +40,7 @@ Write the plan as JSON and set it with `hide mission plan --file plan.json`:
     | --- | --- | --- | --- |
     | `research` | the plan cannot be written without its answer | its conclusion in one line, which goes in the plan | nothing; a conclusion that changes the goal or the scope is asked about before it is applied |
     | `verify` | changes that only work together are checked merged in one place, with the check command | `--verdict pass\|fail` and `--checks <passed>/<total>` | nothing |
-    | `deploy` | a deploy, an app submission or a release: work that is hard to undo | what went out, in one line (a version, an address) | a start gate asking whether to deploy: the operator looks before its worker starts (below) |
+    | `deploy` | a deploy, an app submission or a release: work that is hard to undo | what went out, in one line (a version, an address) | a start gate asking whether to deploy: the operator looks before its worker starts (`hide mission help checks`) |
     | none | anything else that leaves no code, such as a setting changed on a site | its line | nothing |
 
     A plan written with the old kinds, `"kind": "research"` or `"kind": "verify"`, reads as a general node with that preset; a preset on a code or waiting node, or another preset beside an old kind, is refused (`mission_preset_invalid`).
@@ -51,3 +51,5 @@ Write the plan as JSON and set it with `hide mission plan --file plan.json`:
     The branch counts only once Hide has seen a commit of its own on it and that commit is in main, or its host merged a pull request from it: a branch just cut from main waits for its commits, and one merged before you added the node, with no pull request, waits until its deadline.
     A mission or node must be on this machine, and neither this mission nor one that waits on it (`mission_wait_unknown`, `mission_wait_self`); a project whose code host cannot read a pull request by its number refuses `pr` and `ci` (`mission_wait_unsupported`); a machine that cannot give what a `memory` wait needs (Linux without PSI, or an older Hide there for a size) refuses it (`mission_wait_memory_unread`), and so does a machine not read yet in the first 15 seconds after Hide or the device starts, the same way, and a size above its memory (`mission_wait_memory_above_total`); a `run` that is not one line of at most 4 KiB or a span out of its bounds is refused (`mission_wait_run_invalid`), and so is one whose mission's checkout Hide does not read on its machine (`mission_wait_run_folder_unknown`); the machine holds at most 256 open waits (`mission_wait_full`).
     You cannot set it done yourself (`mission_wait_invalid`). A plan written with `"kind": "external"` and `"external": {…}` reads as a waiting node.
+
+Before submitting, read `hide mission help checks` for criteria and gates, then `hide mission help dependencies` for ordering and ownership.

@@ -10,6 +10,6 @@ The operator's words are the controls; there are no buttons.
   Then `hide mission close --as cancelled`. A cancelled mission is over: nothing reopens it.
 - The map's one control for this is `End mission`: it reaches you as an `end_asked` letter from Hide, which is the operator saying "cancel". A mission with no Conductor is cancelled by Hide at once, its pull requests, branches and workers left as they are, so the next one to take a mission finds nothing to undo.
 - A node dropped by a replan: close its pull request with a comment in the operator's language that says it was dropped from the mission and why (`Dropped from the mission: <reason>`) and keep the branch; commit what is not committed in its worktree and leave the worktree where it is, end its worker, and set `--status dropped`.
-- You never remove a worktree: Hide retires a merged or joined node's clean worktree itself (above), and the operator removes the rest from the project's own worktree cleanup.
+- You never remove a worktree: Hide retires a merged or joined node's clean worktree itself (`hide mission help health`), and the operator removes the rest from the project's own worktree cleanup.
 - Commit for a worker only in a worktree the mission made, never in a folder the operator made or in the main checkout.
-  The one exception is Hide's, not yours: the fast-forward of your checkout to the destination when the mission closes (above).
+  The one exception is Hide's, not yours: the fast-forward of your checkout to the destination when the mission closes (`hide mission help health`).

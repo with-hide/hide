@@ -13,4 +13,4 @@
 - With a `direct` delivery and scope `merge`, merge the branches that passed into the destination in order, running the check command on the destination before each merge.
   With scope `pr`, merge nothing: report the branches with the merge order from the bottom, which the operator's turn shows, and merge them from the bottom up only when the operator tells you to.
 - With scope `pr`, merge nothing.
-  A ready pull request of a scope `pr` mission raises nothing to the operator: Hide tells you its node is ready (above), and the operator chose to merge them all after your report.
+  A ready pull request of a scope `pr` mission raises nothing to the operator: Hide tells you its node is ready (`hide mission help run`), and the operator chose to merge them all after your report.

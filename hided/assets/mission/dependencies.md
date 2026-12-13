@@ -40,3 +40,5 @@
   Hide refuses the plan otherwise (`mission_paths_in_other_mission`, naming that mission, its node and the paths, with the waiting node to write).
   Documents (`*.md`, `*.pen`, `site/`) never order nodes: they merge once with main right before the merge.
   Only nodes not started yet are held to this, so a node at work, done or dropped never refuses a replan.
+
+Choose the verification strength with `hide mission help review`, then present the plan as in `hide mission help approval`.

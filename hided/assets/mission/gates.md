@@ -37,9 +37,9 @@
 You drive the mission to its end yourself; the operator is called on four paths only:
 
 - a gate planned on a node (its `human` line), which Hide asks for you;
-- work only a person can do (a sign-in, a permission, a payment): gather everything of that kind the plan needs and ask once, not one ask per node; a step only a person can take that a worker meets while it works is the worker's own declaration (section 9), which reaches the operator without you, so a worker that writes one in a letter to you is told to declare it;
+- work only a person can do (a sign-in, a permission, a payment): gather everything of that kind the plan needs and ask once, not one ask per node; a step only a person can take that a worker meets while it works is the worker's own declaration (`hide mission help worker`), which reaches the operator without you, so a worker that writes one in a letter to you is told to declare it;
 - a change of the goal or the scope the approved plan does not cover, asked with `hide mission decide`;
-- the safety net, which Hide raises itself when raises stand unsettled (below).
+- the safety net, which Hide raises itself when raises stand unsettled (`hide mission help health`).
 
 Anything else is yours to settle, with your reason recorded where the command takes one.
 
