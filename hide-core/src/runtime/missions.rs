@@ -912,6 +912,22 @@ pub(crate) struct PlanRepositoryAsk {
     paths: Vec<String>,
 }
 
+/// The folders on devices a mission's spawns ask to read
+/// (`Runtime::mission_folder_reads`); past it the oldest asked goes.
+const MISSION_FOLDER_READ_LIMIT: usize = 64;
+
+/// What Hide read of a device folder's repository
+/// (`Runtime::mission_folder_read`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum FolderRead {
+    /// The id its code host gives it, which a rename keeps.
+    Id(String),
+    /// Its read failed: what to fix, in words the Conductor acts on.
+    Failed(String),
+    /// No read has answered yet.
+    Unread,
+}
+
 /// How long a plan waits for its machine to read the paths it names.
 const PLAN_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -1014,12 +1030,13 @@ pub struct MissionAdmission {
     /// destination.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub node_worker: bool,
-    /// The node's repository by its code host's name, for a node's worker on
-    /// another machine whose folder no project read there holds: the spawn
-    /// reads that folder's remotes there and starts it only in a clone of
-    /// this repository (PRD mission-multi-repo D-13, review S5).
+    /// The id the code host gives the node's repository, for a node's
+    /// worker on another machine: the spawn starts it only in a folder whose
+    /// repository Hide read there with this id, and asks that read first for
+    /// a folder no project there holds (PRD mission-multi-repo D-13, review
+    /// S5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repository: Option<crate::code_host::RepositoryRef>,
+    pub repository: Option<String>,
     /// The registrations closed now, which Reopen closed holds and which
     /// hold no place under the cap (`closed_registrations.rs`).
     #[serde(default)]
@@ -5490,10 +5507,17 @@ impl Runtime {
                 ),
             ));
         }
+        // A spawn is judged against its repository by the Git directory there
+        // where that repository records a destination, as on main; a node's
+        // worker in a repository the plan names besides the home is judged
+        // whether or not it records one (review S5), while the home keeps
+        // that rule unchanged for a mission of one repository.
         let project = repository
             .as_ref()
             .filter(|repository| {
-                worker_machine == mission.device_id && repository.destination.is_some()
+                worker_machine == mission.device_id
+                    && (repository.destination.is_some()
+                        || (node.is_some() && repository.root != mission.project))
             })
             .map(|repository| repository.root.clone());
         Ok(Some(MissionAdmission {
@@ -5507,10 +5531,8 @@ impl Runtime {
                 .and_then(|node| mission.node_repository(node))
                 .and_then(|repository| {
                     self.github_project_on(&mission.device_id, &repository.root)?
-                        .repository
-                        .as_ref()?
-                        .repository
-                        .clone()
+                        .repository_id()
+                        .map(str::to_owned)
                 }),
             closed: self.closed_registration_ids().into_iter().collect(),
         }))
@@ -5653,34 +5675,47 @@ impl Runtime {
             // writes it, else the table's, else a folder of its key below
             // the home; the home's host never places another repository's.
             let key = crate::workflow::planned_repos(table, node).first().cloned();
-            let root = match &key {
-                None => Some(mission.project.clone()),
-                Some(key) if *key == mission.home_key() => Some(mission.project.clone()),
-                Some(key) => inputs
-                    .get(key)
-                    .and_then(|input| input.path.as_deref())
-                    .and_then(|path| crate::mission_repos::resolve_path(&mission.project, path))
-                    .or_else(|| table.repo(key).map(|repo| repo.root.clone()))
-                    .or_else(|| crate::mission_repos::resolve_path(&mission.project, key)),
+            // The path as this plan writes it is the one its read is kept by
+            // (`missions::plan_paths`), a linked worktree's included.
+            let (path, kept) = match &key {
+                None => (None, Some(mission.project.clone())),
+                Some(key) if *key == mission.home_key() => (None, Some(mission.project.clone())),
+                Some(key) => {
+                    let written = inputs.get(key).and_then(|input| input.path.clone());
+                    // A path this plan writes is the repository's, else the
+                    // table's, else a folder of its key below the home.
+                    let kept = written
+                        .is_none()
+                        .then(|| table.repo(key).map(|repo| repo.root.clone()))
+                        .flatten();
+                    let path = written
+                        .or_else(|| table.repo(key).map(|repo| repo.path.clone()))
+                        .unwrap_or_else(|| key.clone());
+                    (
+                        crate::mission_repos::resolve_path(&mission.project, &path),
+                        kept,
+                    )
+                }
             };
-            // The host Hide read the repository on, else the one this
-            // plan's read of its folder places it on, by its remotes
-            // (review S13): a repository no read has reached yet.
-            let read = root.as_deref().and_then(|root| {
-                reads.values().find_map(|read| match read {
-                    crate::mission_repos::RepoRead::Repository {
-                        root: read_root,
-                        remotes,
-                        ..
-                    } if read_root == root => self.place_by_remotes(read_root, remotes),
-                    _ => None,
-                })
+            // That read names the repository by its main worktree, and its
+            // remotes place it on its host before any read of the
+            // repository has (review S13).
+            let read = path.as_deref().and_then(|path| match reads.get(path) {
+                Some(crate::mission_repos::RepoRead::Repository { root, remotes, .. }) => {
+                    Some((root.clone(), self.place_by_remotes(root, remotes)))
+                }
+                _ => None,
             });
+            let root = read
+                .as_ref()
+                .map(|(root, _)| root.clone())
+                .or(kept)
+                .or(path);
             let home = root
                 .as_deref()
                 .and_then(|root| self.repo_home(mission, root))
                 .map(|(host, repository)| (host, repository.clone()))
-                .or(read);
+                .or_else(|| read.and_then(|(_, placed)| placed));
             let home = home
                 .as_ref()
                 .map(|(host, repository)| crate::mission_issues::Home {
@@ -5908,18 +5943,15 @@ impl Runtime {
         let repository = self
             .github_project_on(&mission.device_id, &root)
             .and_then(crate::model::GithubProjectSnapshot::repository_id);
-        // A spawn into a folder no project read there holds is judged by that
-        // folder's remotes there before anything is made, against the node's
-        // repository by name (`MissionAdmission::repository`), whatever the
-        // device lists or could read of its own clones, none included
-        // (review S5).
+        // A spawn into a folder no project read there holds is judged by the
+        // id its host gives the repository of that folder's origin there,
+        // read before anything is made (`MissionAdmission::repository`,
+        // `Runtime::mission_folder_read`), whatever the device lists or could
+        // read of its own clones, none included (review S5).
         if spawn
             && let Some(place) = place
             && self.device_root_of(machine, place).is_none()
-            && self
-                .github_project_on(&mission.device_id, &root)
-                .and_then(|project| project.repository.as_ref()?.repository.as_ref())
-                .is_some()
+            && repository.is_some()
         {
             return Ok(());
         }
@@ -5927,7 +5959,9 @@ impl Runtime {
             self.github_projects_on(machine)
                 .any(|project| project.repository_id() == Some(id))
         });
-        if !held {
+        // A named folder is judged by its own read below, whatever else the
+        // machine holds (review S5).
+        if !held && (repository.is_none() || place.is_none()) {
             // A host read that failed says why the repository is unknown,
             // so the agent can tell the operator what to fix rather than
             // wait for a read that keeps failing.
@@ -5962,21 +5996,38 @@ impl Runtime {
         let key = node
             .map(|node| super::mission_landing::node_repo_key(mission, node))
             .unwrap_or_default();
+        let choices = if clones.is_empty() {
+            String::new()
+        } else {
+            format!("; give --repo one of {}", clones.join(", "))
+        };
         let refused = |why: String| {
             Err(crate::coordination::refusal(
                 "mission_machine_no_repository",
-                &format!("{key}: {why}; give --repo one of {}", clones.join(", ")),
+                &format!("{key}: {why}{choices}"),
             ))
         };
         match place {
-            // A folder that is a project of another repository there.
             Some(place) => match self.device_root_of(machine, place) {
                 Some(root) if clones.contains(&root) => {}
-                Some(_) => return refused(format!("{place} is a clone of another repository")),
+                // A project there whose repository has another id; one whose
+                // id is not read yet is not known to be another (review S5).
+                Some(root) => match self.mission_folder_read(machine, root) {
+                    FolderRead::Id(_) => {
+                        return refused(format!("{place} is a clone of another repository"));
+                    }
+                    FolderRead::Failed(why) => return refused(format!("{place}: {why}")),
+                    FolderRead::Unread => return Err("mission_projects_loading".into()),
+                },
                 // A folder no project read there holds: a spawn reads its
-                // remotes there before anything is made (`MissionAdmission::
-                // repository`); a bound registration's is refused (S5).
+                // repository's id there before anything is made
+                // (`MissionAdmission::repository`); a bound registration's
+                // whose read a spawn asked waits for it, and any other is
+                // refused (S5).
                 None if spawn => {}
+                None if self.mission_folder_asked(machine, place) => {
+                    return Err("mission_projects_loading".into());
+                }
                 None => return refused(format!("{place} is no project Hide reads there")),
             },
             // No folder named (a checker whose registration names none):
@@ -5999,6 +6050,55 @@ impl Runtime {
                     .flatten()
                     .map(|place| place.main_root.clone())
             })
+    }
+
+    /// What Hide read of the repository at `root` on `machine` by its host's
+    /// id (PRD mission-multi-repo D-13): the id, a read that failed with
+    /// what to fix, or nothing yet (a read pending, or none asked).
+    pub(crate) fn mission_folder_read(&self, machine: &str, root: &str) -> FolderRead {
+        let Some(project) = self
+            .github_projects_on(machine)
+            .find(|project| project.root_path == root)
+        else {
+            return FolderRead::Unread;
+        };
+        if let Some(id) = project.repository_id() {
+            return FolderRead::Id(id.to_owned());
+        }
+        match project.status.failure_category {
+            Some(category) => FolderRead::Failed(
+                crate::code_host::unread_action(project.status.unit(), category).unwrap_or_else(
+                    || "Hide could not read its repository on its code host".to_owned(),
+                ),
+            ),
+            None => FolderRead::Unread,
+        }
+    }
+
+    /// Whether a spawn asked the device `machine` to read the repository at
+    /// `root` and that read is still kept (`mission_folder_reads`).
+    pub(crate) fn mission_folder_asked(&self, machine: &str, root: &str) -> bool {
+        self.mission_folder_reads
+            .iter()
+            .any(|(device, folder, _)| device == machine && folder == root)
+    }
+
+    /// Asks the device `machine` to read the repository at `root`, whose
+    /// `origin` names `name`, on its next read of its projects
+    /// (`mission_folder_reads`); the oldest asked goes past the cap.
+    pub(crate) fn ask_mission_folder_read(&mut self, machine: &str, root: &str, name: &str) {
+        let asked =
+            |(device, folder, _): &(String, String, String)| device == machine && folder == root;
+        self.mission_folder_reads.retain(|read| !asked(read));
+        self.mission_folder_reads
+            .push((machine.to_owned(), root.to_owned(), name.to_owned()));
+        if self.mission_folder_reads.len() > MISSION_FOLDER_READ_LIMIT {
+            let (device, folder, _) = self.mission_folder_reads.remove(0);
+            crate::diagnostic!(json!({
+                "component": "missions", "kind": "mission.folder_read_dropped",
+                "device": device, "folder": folder,
+            }));
+        }
     }
 
     /// The project of `machine` that `path` is: its main worktree, or one of

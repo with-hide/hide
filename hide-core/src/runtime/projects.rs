@@ -3792,6 +3792,17 @@ impl Runtime {
                 ))
             })
             .collect();
+        // A folder a mission's spawn named there, which it lists no project
+        // of, is read by its origin's name too (`mission_folder_reads`).
+        for (_, root, name) in self
+            .mission_folder_reads
+            .iter()
+            .filter(|(device, ..)| device == device_id)
+        {
+            if !repositories.iter().any(|(listed, _)| listed == root) {
+                repositories.push((root.clone(), name.clone()));
+            }
+        }
         let total = repositories.len();
         let in_front = self
             .focused_node_checkout()

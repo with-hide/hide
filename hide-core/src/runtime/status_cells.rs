@@ -167,6 +167,11 @@ pub(in crate::runtime) struct StatusCells {
     /// What each recipient saw, by subject: read from the ledger once, then
     /// kept here and written behind (`Effect::StatusSeen`).
     seen: Option<BTreeMap<String, BTreeMap<String, u64>>>,
+    /// What each recipient was given while no ledger has read: only the
+    /// notices that failure itself leaves (`UNREAD_SUBJECT`), kept here and
+    /// never written, so the record on disk is not written over; joined to
+    /// `seen` when the ledger first reads (review S8).
+    unread_seen: BTreeMap<String, BTreeMap<String, u64>>,
     /// The episode of each subject each recipient was rung for since this
     /// core started.
     rung: BTreeMap<String, BTreeMap<String, u64>>,
@@ -191,7 +196,39 @@ pub(crate) fn node_subject(mission: &str, node: &str) -> String {
 /// The subject of the cell telling a Conductor that mission `mission`'s
 /// node `node` has no repository recorded (`Mission::repo_undecided`).
 pub(crate) fn repo_subject(mission: &str, node: &str) -> String {
-    format!("repo:{mission}:{node}")
+    format!("{UNREAD_SUBJECT}{mission}:{node}")
+}
+
+/// What the subject of a notice the ledger's failure leaves begins with,
+/// the one kind given while no ledger has read (`StatusCells::unread_seen`).
+const UNREAD_SUBJECT: &str = "repo:";
+
+/// The cells telling `mission`'s Conductor that a node holding a pull
+/// request has no repository recorded: while the ledger does not read or
+/// the worker's folder is in no Git repository, until the node has its
+/// repository (PRD mission-multi-repo D-19, review S8). Each its own
+/// subject, never standing in for another cell of the node, and nothing of
+/// it written to the record.
+fn repo_cells(mission: &crate::missions::Mission) -> impl Iterator<Item = Cell> + '_ {
+    mission
+        .nodes()
+        .filter(|node| mission.repo_undecided(*node))
+        .map(|node| {
+            let prs: Vec<String> = node.state.prs.iter().map(|pr| format!("#{pr}")).collect();
+            Cell {
+                subject: repo_subject(&mission.id, &node.key),
+                line: cut(&format!(
+                    "Node {} of mission {} holds {} but Hide has not recorded the repository it is in: Hide records it once the agent ledger reads the worker's folder, or name it now with the node's \"repos\" in `hide mission plan`",
+                    node.key,
+                    mission.id,
+                    prs.join(" ")
+                )),
+                news: false,
+                revision: 1,
+                episode: 1,
+                mid_turn: false,
+            }
+        })
 }
 
 /// The subject of a cell about the child in pane `pane`.
@@ -385,14 +422,7 @@ impl Runtime {
                     cell: self.wake_cell(mission, wake),
                 });
             }
-            // A node holding a pull request whose repository is not recorded
-            // tells its Conductor how to name it, while the ledger does not
-            // read or the worker's folder is in no Git repository, and goes
-            // once the node has its repository (PRD mission-multi-repo D-19,
-            // review S8). Its own subject: it never stands in for another
-            // cell of the node, and nothing of it is written to the record.
-            for node in mission.nodes().filter(|node| mission.repo_undecided(*node)) {
-                let prs: Vec<String> = node.state.prs.iter().map(|pr| format!("#{pr}")).collect();
+            for cell in repo_cells(mission) {
                 out.push(Addressed {
                     recipient: conductor_recipient(mission, ledger),
                     actor: mission
@@ -401,19 +431,7 @@ impl Runtime {
                         .as_deref()
                         .and_then(|agent| registered_actor(ledger, agent))
                         .or_else(|| Some(mission.conductor.actor.clone())),
-                    cell: Cell {
-                        subject: repo_subject(&mission.id, &node.key),
-                        line: cut(&format!(
-                            "Node {} of mission {} holds {} but Hide has not recorded the repository it is in: Hide records it once the agent ledger reads the worker's folder, or name it now with the node's \"repos\" in `hide mission plan`",
-                            node.key,
-                            mission.id,
-                            prs.join(" ")
-                        )),
-                        news: false,
-                        revision: 1,
-                        episode: 1,
-                        mid_turn: false,
-                    },
+                    cell,
                 });
             }
         }
@@ -446,7 +464,16 @@ impl Runtime {
         if self.status_cells.seen.is_none()
             && let Ok(ledger) = self.delivery_ledger.as_ref()
         {
-            self.status_cells.seen = Some(ledger.status_seen.clone());
+            let mut seen = ledger.status_seen.clone();
+            // What was given while no ledger read joins what it records.
+            for (recipient, subjects) in std::mem::take(&mut self.status_cells.unread_seen) {
+                let kept = seen.entry(recipient).or_default();
+                for (subject, revision) in subjects {
+                    let at = kept.entry(subject).or_default();
+                    *at = (*at).max(revision);
+                }
+            }
+            self.status_cells.seen = Some(seen);
         }
         self.status_cells.seen.as_mut()
     }
@@ -495,7 +522,23 @@ impl Runtime {
             return None;
         }
         let ledger = self.delivery_ledger.clone().ok();
-        let recipient = recipient_key(ledger.as_deref(), &actor);
+        let recipient = match ledger.as_deref() {
+            Some(ledger) => recipient_key(Some(ledger), &actor),
+            // While no ledger reads, a Conductor in this pane is known by the
+            // registration its mission records, which its cells are kept
+            // under (`conductor_recipient`, review S8).
+            None => self
+                .missions
+                .book
+                .missions
+                .iter()
+                .find(|mission| {
+                    mission.conductor.actor.pane_id == actor.pane_id
+                        && mission.conductor.actor.device_id == actor.device_id
+                })
+                .and_then(|mission| mission.conductor.agent_id.clone())
+                .unwrap_or_else(|| recipient_key(None, &actor)),
+        };
         // A tool event builds cells only for a caller a mission cell waits
         // for.
         if tool
@@ -528,9 +571,9 @@ impl Runtime {
         room: Option<usize>,
         mid_turn: bool,
     ) -> Vec<Cell> {
-        if self.status_seen().is_none() {
-            return Vec::new();
-        }
+        // While no ledger reads, only the notices its failure leaves are
+        // given (`unseen_cells`), seen in memory (`cells_seen`).
+        self.status_seen();
         let mine = self
             .status_cells(ledger)
             .into_iter()
@@ -558,16 +601,16 @@ impl Runtime {
         cells: impl Iterator<Item = Cell>,
         room: Option<usize>,
     ) -> Vec<Cell> {
-        let Some(seen) = self
+        let read = self
             .status_cells
             .seen
             .as_ref()
-            .or(ledger.map(|ledger| &ledger.status_seen))
-        else {
-            return Vec::new();
-        };
-        let seen = seen.get(recipient);
+            .or(ledger.map(|ledger| &ledger.status_seen));
+        let seen = read
+            .unwrap_or(&self.status_cells.unread_seen)
+            .get(recipient);
         let mut mine: Vec<_> = cells
+            .filter(|cell| read.is_some() || cell.subject.starts_with(UNREAD_SUBJECT))
             .filter(|cell| {
                 seen.and_then(|seen| seen.get(&cell.subject))
                     .is_none_or(|at| *at < cell.revision)
@@ -608,7 +651,6 @@ impl Runtime {
         };
         for mission in &self.missions.book.missions {
             if mission.status != MissionStatus::Cancelled
-                && !mission.wakes.is_empty()
                 && let Some(number) = self.conductor_thread(&mission.conductor.actor)
                 && self.desk_conducts(number)
             {
@@ -620,6 +662,11 @@ impl Runtime {
                         Some(&mission.id),
                         self.wake_cell(mission, wake),
                     );
+                }
+                // A thread Conductor is told of an undecided repository as
+                // a pane's is (review S8).
+                for cell in repo_cells(mission) {
+                    put(number, &recipient, Some(&mission.id), cell);
                 }
             }
         }
@@ -677,6 +724,24 @@ impl Runtime {
     /// writes what it saw behind: the one end of every take.
     fn cells_seen(&mut self, recipient: &str, ledger: Option<&Ledger>, given: &[Cell]) {
         let Some(seen) = self.status_seen() else {
+            // No ledger has read: kept in memory only (`unread_seen`), and
+            // only while the cell stands, so it stays bounded by the cells.
+            let live: BTreeSet<String> = self
+                .status_cells(ledger)
+                .into_iter()
+                .filter(|addressed| addressed.recipient == recipient)
+                .map(|addressed| addressed.cell.subject)
+                .collect();
+            let seen = self
+                .status_cells
+                .unread_seen
+                .entry(recipient.to_owned())
+                .or_default();
+            for cell in given {
+                let at = seen.entry(cell.subject.clone()).or_default();
+                *at = (*at).max(cell.revision);
+            }
+            seen.retain(|subject, _| live.contains(subject));
             return;
         };
         let seen = seen.entry(recipient.to_owned()).or_default();
@@ -1026,6 +1091,19 @@ impl Runtime {
             .clone()
             .unwrap_or_else(|| recipient_key(ledger.as_deref(), &conductor.actor));
         self.take_status_of(&recipient, ledger.as_deref(), Some(usize::MAX))
+    }
+
+    /// As a core started while the ledger does not read: nothing of what
+    /// the record says was seen is loaded yet.
+    pub(crate) fn forget_status_seen(&mut self) {
+        self.status_cells.seen = None;
+    }
+
+    /// What `recipient` saw, as the record keeps it once a ledger read.
+    pub(crate) fn status_seen_of(&mut self, recipient: &str) -> BTreeMap<String, u64> {
+        self.status_seen()
+            .and_then(|seen| seen.get(recipient).cloned())
+            .unwrap_or_default()
     }
 
     /// Every cell standing now for `recipient`, seen or not.
