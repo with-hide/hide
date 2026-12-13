@@ -2617,7 +2617,6 @@ pub struct DeskThreadAsk {
     /// cap drops, so the missions' lines and their notices read one fact.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub missions: Vec<String>,
-
 }
 
 /// The menu facts for each ask/resting row, including the ones beyond

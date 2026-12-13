@@ -3,7 +3,7 @@
 // Hide Bot agent runs; both shell panes run the stand-in agent, the second the thread's live session on the session
 // it reported, whose `hide` runs come back as `agent`, so a file it opens is a real agent's `hide file open`.
 
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -41,9 +41,10 @@ const intent = (at: number) => `rooms-intent-${at}`;
  * the one before it runs in that pane, the fixture's first, on its reported session; the others ran in panes that are
  * gone, whose tabs stay dimmed.
  */
-function ledger(node: string, live: string, repo: string, liveSession: string, also: { pane: string; session: string } | null): string {
-  const desk = { pane_id: "hide:desk", name: "hide:desk", kind: "hide", device_id: node, session: digest("hide:desk") };
-  const agents: unknown[] = [{ id: "agent-1", name: "hide:desk", machine: node, host_scope: "hide", native_machine: "hide", session: "hide:desk", instance: "hide:desk", pane: "hide:desk", parent: null, origin: null, project: null, actor: desk, ended: false, forked: false }];
+function ledger(node: string, live: string, repo: string, liveSession: string, also: { pane: string; session: string } | null, delegated = false): string {
+  const owner = delegated ? "hide:thread:1" : "hide:desk";
+  const desk = { pane_id: owner, name: owner, kind: "hide", device_id: node, session: digest(owner) };
+  const agents: unknown[] = [{ id: "agent-1", name: owner, machine: node, host_scope: "hide", native_machine: "hide", session: owner, instance: owner, pane: owner, parent: null, origin: null, project: null, actor: desk, ended: false, forked: false }];
   const spawns: unknown[] = [];
   for (let at = 0; at < SPAWNS; at += 1) {
     const second = also !== null && at === SPAWNS - 2;
@@ -53,8 +54,8 @@ function ledger(node: string, live: string, repo: string, liveSession: string, a
     const name = `rooms-session-${at}`;
     // One counter numbers agents and spawns alike: spawn-2, agent-3, spawn-4, agent-5, …
     const spawn = 2 + 2 * at;
-    agents.push({ id: `agent-${spawn + 1}`, name, machine: node, host_scope: "claude", native_machine: "claude", session, instance: pane, pane, parent: null, origin: "agent-1", project: repo, actor: { pane_id: pane, name, kind: "claude", device_id: node, session: digest(session) }, ended: !running, forked: false });
-    spawns.push({ names: { workspace: "pending", tab: "pending" }, id: `spawn-${spawn}`, parent: "agent-1", mode: "handoff", machine: null, intent: intent(at), name, kind: "claude", repo, branch: "main", requested_path: null, args: [], path: repo, pane, terminal: null, typed: 0, shell: null, child: `agent-${spawn + 1}`, completed: true, auto_watch_id: null, reserved_at_unix_ms: at + 1 });
+    agents.push({ id: `agent-${spawn + 1}`, name, machine: node, host_scope: "claude", native_machine: "claude", session, instance: pane, pane, parent: delegated ? "agent-1" : null, origin: delegated ? null : "agent-1", project: repo, actor: { pane_id: pane, name, kind: "claude", device_id: node, session: digest(session) }, ended: !running, forked: false });
+    spawns.push({ names: { workspace: "pending", tab: "pending" }, id: `spawn-${spawn}`, parent: "agent-1", mode: delegated ? "delegation" : "handoff", machine: null, intent: intent(at), name, kind: "claude", repo, branch: "main", requested_path: null, args: [], path: repo, pane, terminal: null, typed: 0, shell: null, child: `agent-${spawn + 1}`, completed: true, auto_watch_id: null, reserved_at_unix_ms: at + 1 });
   }
   return JSON.stringify({ version: 1, next_id: 2 + 2 * SPAWNS, letters: [], watches: [], agents, spawns, spawn_placement_revision: 1 });
 }
@@ -162,4 +163,48 @@ export async function startRooms(page: Page, name: string, thread: boolean, seco
   await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
   await enterWorkspace(page, "fixture");
   return { page, engine, daemon, agent };
+}
+
+/** Restore the candidate's own mission record with thread 1 in charge and
+ * the live pane as a delegated worker. A pane writing the initial file lets
+ * these screen tests use the real format without starting a bot process. */
+export async function threadMission(stack: Stack, phase: "working" | "asking" | "cancelled"): Promise<void> {
+  const { agent, engine, page, daemon } = stack;
+  const [other, live] = engine.panes;
+  if (!agent) throw new Error("the thread needs a live worker");
+  if (phase !== "cancelled") {
+    await expect.poll(async () => (await agent(["mission", "create", "--title", "1.3.1 릴리스"])).out, { timeout: 20_000 }).toContain('"ok":true'); // wait-ok: the core has read this machine's projects
+    const run = async (...args: string[]) => {
+      const result = JSON.parse((await agent(args)).out.trim().split("\n").at(-1) ?? "{}");
+      expect(result.ok, args.join(" ")).toBe(true);
+      return result.value;
+    };
+    await run("mission", "plan", "--json", JSON.stringify({ scope: "pr", nodes: [{ key: "notes", title: "릴리스 노트", kind: "general", criteria: ["노트가 있다"] }] }));
+    await run("mission", "start");
+    const worker = await run("agent", "show", "here");
+    await run("mission", "node", "notes", "--status", "working", "--agent-id", worker.id);
+    if (phase === "asking") await run("mission", "decide", "--line", "시안 고르기", "--option", "A안", "--option", "B안");
+    // A separate pane leading its own mission never puts a call on the thread.
+    await expect(page.locator('[data-desk-thread-bar="1"] [data-desk-thread-child="mission"]')).toHaveCount(0);
+  }
+  stack.daemon = await daemon.restart((state) => {
+    const file = path.join(state, "missions", "mission-1.json");
+    const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+    const record = saved.missions[0];
+    if (phase === "cancelled") {
+      Object.assign(record, { status: "cancelled", closed_at_unix_ms: Date.now(), decision: null, question: null });
+    } else {
+      const session = (pane: string) => fs.readFileSync(reportedMarker(engine.root, pane), "utf8");
+      const repo = toPage(fs.realpathSync.native(path.join(engine.root, "fixture")));
+      const registrations = ledger(daemon.node, live, repo, session(live), { pane: other, session: session(other) }, true);
+      const parent = JSON.parse(registrations).agents[0];
+      seedLedger(state, registrations);
+      record.conductor = { actor: parent.actor, agent_id: parent.id };
+    }
+    fs.writeFileSync(file, JSON.stringify(saved));
+  });
+  await page.goto("about:blank");
+  await page.goto(`${stack.daemon.origin}/?probe=1#token=${stack.daemon.token}`);
+  await enterWorkspace(page, "fixture");
+  await page.locator('[data-sidebar-bot="hide"]').click();
 }

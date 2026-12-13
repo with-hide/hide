@@ -1331,7 +1331,9 @@ impl Runtime {
         // A recorded session may outlive its spawn. A known parentless
         // start excluded by desk_spawns must not come back via its name.
         let ledger = self.delivery_state().ok();
-        let independent: HashSet<_> = ledger.iter().flat_map(|ledger| &ledger.spawns)
+        let independent: HashSet<_> = ledger
+            .iter()
+            .flat_map(|ledger| &ledger.spawns)
             .filter(|spawn| spawn.mode != crate::coordination::SpawnMode::Delegation)
             .map(|spawn| spawn.intent.as_str())
             .collect();

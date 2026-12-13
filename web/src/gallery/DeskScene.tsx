@@ -494,7 +494,8 @@ function SceneGlance({ jobs, empty = false }: { jobs: Record<string, DeskJob>; e
   ].map((file, at) => ({ ...file, opened_at_unix_ms: Date.now() - (3 + at * 9) * 60_000 }));
   const glance = { files: empty ? [] : files } satisfies Pick<DeskGlance, "files">;
   const titles = ["1.3.1 릴리스 준비됐어?", "Windows 설치 확인", "1.3.1 서명 확인", "TestFlight 빌드 번호 정리"];
-  const gathered = botGlance(glance, empty ? [] : cards, "hide");
+  const records = cards.flatMap(({ mission, project, thread }) => mission ? [{ ...mission, conductor: { thread: { thread } }, workspace_id: project.workspace_id ?? "", project: project.label }] : []);
+  const gathered = botGlance(glance, empty ? [] : cards, "hide", empty ? [] : records);
   return (
     <GlancePanel
       glance={gathered}

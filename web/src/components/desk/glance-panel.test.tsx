@@ -26,13 +26,16 @@ const card = (pane: string, title: string, shown: Shown, extra: Partial<DeskJob>
 });
 const file = (id: string, pane: string | null, seen: boolean, extra: Partial<DeskGlanceFile> = {}): DeskGlanceFile => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen, pr_state: null, device_id: "mac", checkout: "/repo", path: `/repo/${id}.md`, url: null, pane_id: pane, ...extra });
 const mission = (id: string, status: DeskMission["status"]): DeskMission => ({ id, title: `미션 ${id}`, status, done: 1, total: 3, turn: null, delay: null });
+const led = (id: string, thread: number, status: DeskMission["status"], bot = "b2") => ({
+  ...mission(id, status), conductor: { thread: { thread, bot } }, workspace_id: "w", project: "w",
+});
 const noop = () => undefined;
 const label = (thread: number) => `#${thread} 스레드`;
 /** A part of 개요 as the core sends it: `threads` every one of the bot's there, `recent` the newest it lists. */
 const part = (project: DeskThreadProject | null, start: boolean, threads: number): DeskBotPart => ({ project, start, threads, recent: [] });
 
 /** 개요 for bot b2 with nothing pressed but what a test watches. */
-function panel(gathered: BotGlance, projects: GlanceProjects = sceneProjects(gathered), on: { mission?: (conductor: DeskJob, id: string) => void; settings?: () => void } = {}) {
+function panel(gathered: BotGlance, projects: GlanceProjects = sceneProjects(gathered), on: { mission?: (thread: number, id: string) => void; settings?: () => void } = {}) {
   return (
     <GlancePanel
       glance={gathered}
@@ -73,10 +76,10 @@ const all = (selector: string) => [...document.body.querySelectorAll<HTMLElement
 const parts = () => all("[data-desk-glance] [data-desk-glance-part]").map((part) => part.dataset.deskGlancePart);
 
 it("stands the week line, projects, the bot's automations, its connections, missions and files in that order, with no sessions or recent threads (decisions 1, 5, 6)", async () => {
-  const cards = [card("c1", "Conductor", "working", { bot: "b2", thread: 9, mission: mission("mission-126", "running") })];
+  const cards = [card("c1", "Session", "working", { bot: "b2", thread: 9 })];
   const files = [file("a", "c1", false, { bot: "b2" })];
   const settings = vi.fn();
-  await render(panel(botGlance({ files }, cards, "b2"), undefined, { settings }));
+  await render(panel(botGlance({ files }, cards, "b2", [led("mission-126", 9, "running")]), undefined, { settings }));
   const order = all("[data-test-week], [data-desk-glance-part], [data-desk-glance-automations-empty], [data-test-connections]").map((one) => one.dataset.deskGlancePart ?? Object.keys(one.dataset)[0]);
   expect(order).toEqual(["testWeek", "projects", "automations", "deskGlanceAutomationsEmpty", "testConnections", "missions", "files"]);
   expect(document.querySelector("[data-desk-glance-session], [data-desk-glance-recent], [data-desk-glance-part='sessions'], [data-desk-glance-part='threads']")).toBeNull();
@@ -99,13 +102,12 @@ it("draws no `⚙` on a core before many bots, which keeps no bot settings", asy
 it("gathers the room's bot's missions and files, a Conductor as its mission's row, and opens the ended ones in place (B21, B50, B51)", async () => {
   const cards = [
     card("p4", "Hide의 세션", "working", { thread: 2 }),
-    card("c1", "Conductor", "working", { bot: "b2", thread: 9, mission: mission("mission-126", "running") }),
-    card("c2", "끝난 Conductor", "done", { bot: "b2", thread: 4, mission: mission("mission-120", "done") }),
+    card("c1", "Former conductor", "working", { bot: "b2", thread: 7, mission: mission("independent", "running") }),
     card("p1", "release-check", "asking", { bot: "b2", thread: 8 }),
   ];
   const files = [file("a", "p1", false, { bot: "b2", opened_at_unix_ms: Date.now() - 3 * 60_000 }), file("b", null, true, { bot: "b2", thread: 9 }), file("c", "c1", true, { bot: "b2" }), file("d", "c1", true, { bot: "b2" }), file("e", "p4", true, { bot: "hide" })];
   const opened: string[] = [];
-  await render(panel(botGlance({ files }, cards, "b2"), undefined, { mission: (conductor, id) => opened.push(`${conductor.pane_id} ${id}`) }));
+  await render(panel(botGlance({ files }, cards, "b2", [led("mission-126", 9, "running"), led("mission-120", 4, "done"), led("other", 5, "running", "hide")]), undefined, { mission: (thread, id) => opened.push(`${thread} ${id}`) }));
   expect(all("[data-desk-glance-part='missions'] > h3, [data-desk-glance-part='files'] > h3").map((one) => one.textContent)).toEqual(["Missions 2", "Files 4"]);
   // Under way first; an ended mission behind `› 끝남 1`.
   expect(all("[data-desk-glance-mission]").map((row) => row.dataset.deskGlanceMission)).toEqual(["mission-126"]);
@@ -120,19 +122,16 @@ it("gathers the room's bot's missions and files, a Conductor as its mission's ro
   // A mission is a plain row, no boxed chip (Doop ⑬), and the whole row opens it.
   expect(document.querySelector("[data-desk-glance-mission] [data-mission-chip]")).toBeNull();
   await act(async () => document.querySelector<HTMLElement>("[data-desk-glance-mission='mission-126']")!.click());
-  expect(opened).toEqual(["c1 mission-126"]);
+  expect(opened).toEqual(["9 mission-126"]);
 });
 
 // Operator 2026-12-06 (Doop `YGr_N3Z_iL` A): each part's name carries its kind's icon once, the mission's in the mission
 // colour and never a flag, with its count dim; no row under it repeats the kind's icon, and a mission row leads with a dot
 // in its state's colour, ✓ once done.
 it("names each part once with its kind's icon and its count dim, and leads a mission row with its state's dot, ✓ once done", async () => {
-  const cards = [
-    card("c1", "Conductor", "working", { bot: "b2", thread: 9, mission: mission("mission-126", "running") }),
-    card("c2", "끝난 Conductor", "done", { bot: "b2", thread: 4, mission: mission("mission-120", "done") }),
-    card("c3", "계획 Conductor", "working", { bot: "b2", thread: 5, mission: { ...mission("mission-121", "planning"), turn: "attention" } }),
-  ];
-  const gathered = botGlance({ files: [file("a", "c1", true, { bot: "b2" })] }, cards, "b2");
+  const gathered = botGlance({ files: [file("a", "c1", true, { bot: "b2" })] }, [], "b2", [
+    led("mission-126", 9, "running"), led("mission-120", 4, "done"), { ...led("mission-121", 5, "planning"), turn: "attention" },
+  ]);
   await render(panel(gathered, sceneProjects(gathered, [part({ id: "w", label: "w", gone: false }, false, 2)])));
   const head = (kind: string) => document.querySelector(`[data-desk-glance-part='${kind}'] > h3`)!;
   expect(head("projects").querySelector(".lucide-folder")).not.toBeNull();
