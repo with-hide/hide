@@ -54,6 +54,8 @@ test("a bot thread runs hide mission in its own folder unless a project is selec
         return desk?.bots?.some((bot) => bot.id === "b1")
           && desk.agents.some((agent) => agent.id === "claude" && agent.state === "ready");
       }, "bot seat ready");
+      // An empty catalog only means "no project" once the initial read has finished.
+      await control.until((rest) => rest.git_worktrees_loading === false, "the project catalog read");
       const folder = path.join(daemon.stateDir, "desk", "bots", "b1");
       const run = async (step: string, mentions: object[] = []) => {
         const file = path.join(seat, step + ".json");
@@ -61,6 +63,7 @@ test("a bot thread runs hide mission in its own folder unless a project is selec
         await expect.poll(() => fs.existsSync(file), { timeout: 60_000 }).toBe(true); // wait-ok: seat starts a real worker and returns the CLI answers
         const answer = JSON.parse(fs.readFileSync(file, "utf8"));
         expect(answer.failure).toBeUndefined();
+        expect(answer.created.ok, answer.created.error?.code).toBe(true);
         return answer;
       };
       const asWorker = installAgentRunner(engine, daemon.stateDir);
