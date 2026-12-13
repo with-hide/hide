@@ -337,11 +337,13 @@ fn a_thread_s_first_session_makes_its_tab_in_its_bot_s_group_and_the_screen_stay
     );
 }
 
-/// The tab in front is the thread's first session: it stays on screen, so
-/// the group in front is the bot's group it went into, never the one it left
-/// empty (with-hide/hide-private#466).
+/// The tab in front is the thread's first session: it goes into its bot's
+/// group and the operator's own tabs stay in front, showing another of
+/// theirs (operator decision 2026-12-13, replacing with-hide/hide-private#466,
+/// where the front followed it into the bot's group), even once the engine
+/// next answers with that tab still focused.
 #[test]
-fn a_thread_s_first_session_in_the_tab_in_front_stays_on_screen_in_its_bot_s_group() {
+fn a_thread_s_first_session_in_the_tab_in_front_leaves_the_operator_s_tabs_in_front() {
     let mut runtime = setup_in(&[TABS[0]]);
     // The group in front and the tab it shows.
     let shown = |runtime: &Runtime| {
@@ -366,10 +368,81 @@ fn a_thread_s_first_session_in_the_tab_in_front_stays_on_screen_in_its_bot_s_gro
 
     let group = bot_group(&runtime, "hide").expect("the bot's group was made");
     assert_eq!(group.tabs, [TABS[0]]);
+    let (front, tab) = shown(&runtime);
+    assert_eq!(front, None, "the operator's own tabs stay in front");
+    assert_ne!(tab.as_deref(), Some(TABS[0]), "the bot's tab left them");
+}
+
+/// Operator decision 2026-12-13: a checkout the operator chooses comes
+/// forward on their own collection, the one they focused a tab of last, even
+/// after a press on a bot's tab brought its group forward; only such a press
+/// brings a bot's group forward.
+#[test]
+fn a_checkout_the_operator_chooses_comes_forward_on_their_own_collection_never_a_bot_s() {
+    let mut runtime = setup_in(&[TABS[0]]);
+    place(&mut runtime);
+    runtime.ingest_session(Ok(tab_order_payload(PATH, &TABS, &TABS, TABS[0])));
+    runtime.sync_workspace_view();
+    let selected = |runtime: &Runtime| groups(runtime).0;
+    let bot = bot_group(&runtime, "hide")
+        .expect("the bot's group was made")
+        .id;
     assert_eq!(
-        shown(&runtime),
-        (group.id.clone(), Some(TABS[0].to_owned()))
+        selected(&runtime),
+        None,
+        "placing it moved nothing in front"
     );
+    let checkout =
+        crate::workspace::checkout_id_for_path("workspace:order", std::path::Path::new(PATH));
+    // The operator presses the bot's thread tab: its group comes forward.
+    let event = serde_json::to_vec(&json!({"schema_version": 2, "kind": "focus_tab",
+        "payload": {"workspace_id": "workspace:order", "checkout_id": checkout, "tab_id": TABS[0]}}))
+    .unwrap();
+    assert!(runtime.dispatch_json(&event));
+    runtime.sync_workspace_view();
+    assert_eq!(
+        selected(&runtime),
+        bot,
+        "a press on the bot's tab brings its group forward"
+    );
+    let choose = |runtime: &mut Runtime| {
+        let event = serde_json::to_vec(&json!({"schema_version": 2, "kind": "focus_checkout",
+            "payload": {"workspace_id": "workspace:order", "checkout_id": checkout}}))
+        .unwrap();
+        assert!(runtime.dispatch_json(&event));
+        runtime.sync_workspace_view();
+    };
+    choose(&mut runtime);
+    assert_eq!(
+        selected(&runtime),
+        None,
+        "the operator's ungrouped tabs, not the bot's"
+    );
+    assert_eq!(
+        bot_group(&runtime, "hide").unwrap().tabs,
+        [TABS[0]],
+        "the bot's tab stays in its group"
+    );
+
+    // A group of the operator's own whose tab they focused last is the one
+    // the checkout comes forward on.
+    let view = runtime
+        .workspace_views
+        .as_mut()
+        .unwrap()
+        .views
+        .get_mut(crate::node::TEST_NODE, PATH)
+        .unwrap();
+    let own = view.create_agent_group("mine").unwrap();
+    view.move_agent_to_group(
+        TABS[2],
+        Some(&own),
+        crate::runtime::unix_milliseconds() + 60_000,
+    )
+    .unwrap();
+    view.select_agent_group(bot.as_deref()).unwrap();
+    choose(&mut runtime);
+    assert_eq!(selected(&runtime), Some(own));
 }
 
 /// Operator decision 2026-12-04: every later session of the thread is split
