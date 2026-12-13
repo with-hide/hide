@@ -1,6 +1,6 @@
 # Flaky tests, the repeat lane and nightly failures
 
-- Code: `scripts/ci-flaky-report.py`, `scripts/ci-repeat.py`, `web/scripts/e2e-test-lines.mjs`, `scripts/check-stress-report.py`, `scripts/agent-canary-record.py`, `.config/nextest.toml`, `web/playwright.config.ts`, `web/e2e/windows-sockets-reporter.ts`, `web/e2e/unit-failure-reporter.ts`
+- Code: `scripts/ci-flaky-report.py`, `scripts/ci-repeat.py`, `web/scripts/e2e-test-lines.mjs`, `scripts/check-stress-report.py`, `.github/workflows/repeat-comparison.yml`, `scripts/agent-canary-record.py`, `.config/nextest.toml`, `web/playwright.config.ts`, `web/e2e/windows-sockets-reporter.ts`, `web/e2e/unit-failure-reporter.ts`
 - Index: [TESTING.md](../TESTING.md)
 
 ## Flaky tests
@@ -182,6 +182,21 @@ Nothing is handed to the nightly.
   A green run with completed tests is the evidence.
   The macOS runner is the scarce one (operator decision 2026-11-01), so ask for it only when macOS is what failed.
   A hand run's web specs run on one shard, the repeat it named; the step cap for a web repeat is 120 minutes, which a pull request's 600-second shards stay far inside and a hand run of 100 repeats of a long spec can reach.
+
+#### Comparing a large Rust repeat
+
+Run `gh workflow run repeat-comparison.yml --ref <branch>` by hand for a timing sample.
+Use a full new run for each sample, since a partial rerun cannot supply the current attempt's archive and all three results.
+Only one comparison runs at a time.
+It builds the ordinary Linux `hide-core --lib` tests once and runs them three times without retries on one runner and on two runners sharing the work.
+It includes known flaky tests and does not reproduce a pull request's exclusions.
+It runs outside `verify` and cannot satisfy any required check.
+
+Each runner checks the stress summary and JUnit failures and must show the same nonempty test set exactly once per iteration.
+The two partitions together must match the single runner by binary and test name, with no duplicates.
+The summary compares test seconds and combined runner seconds.
+Check queue time, setup and total job minutes separately before considering a change to the required lane.
+A faster split alone cannot show that changing test order preserves the failures the original run would catch.
 
 ### Nightly failures
 

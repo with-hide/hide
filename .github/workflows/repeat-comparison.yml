@@ -1,0 +1,115 @@
+name: Compare large Rust repeats
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repeat-comparison
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/rust-cache
+        with:
+          set: workspace
+          save: false
+      - run: bash scripts/install-nextest.sh
+        timeout-minutes: 3
+      - name: Pack the same library tests for all three runners
+        run: bash scripts/verify-cargo.sh nextest-archive "$RUNNER_TEMP/core.tar.zst" -p hide-core --lib
+      - uses: actions/upload-artifact@v7
+        with:
+          name: core-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/core.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  measure:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [baseline, '1', '2']
+    env:
+      LEG: ${{ matrix.leg }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: ./.github/actions/apt-install
+        timeout-minutes: 7
+        with:
+          packages: zsh fish tcsh csh
+          minutes: 4
+      - run: bash scripts/verify-web.sh install holder
+        timeout-minutes: 3
+      - run: bash scripts/install-nextest.sh
+        timeout-minutes: 3
+      - uses: actions/download-artifact@v8
+        with:
+          name: core-${{ github.run_attempt }}
+          path: ${{ runner.temp }}
+      - run: rustc --version
+        timeout-minutes: 5
+      - name: Repeat three times without retries
+        timeout-minutes: 75
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f target/nextest/ci/junit*.xml
+          partition=()
+          if [[ "$LEG" != baseline ]]; then partition=(--partition "slice:$LEG/2"); fi
+          bash scripts/verify-cargo.sh nextest --archive-file "$RUNNER_TEMP/core.tar.zst" \
+            --profile ci --retries 0 --stress-count 3 --no-tests=fail ${partition[@]+"${partition[@]}"} \
+            2>&1 | tee "$RUNNER_TEMP/nextest.log"
+          echo "$SECONDS" > "$RUNNER_TEMP/$LEG.seconds"
+          python3 scripts/check-stress-report.py --junit target/nextest/ci/junit*.xml \
+            --summary "$RUNNER_TEMP/nextest.log" --repeat 3 --manifest "$RUNNER_TEMP/$LEG.names"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sample-${{ github.run_attempt }}-${{ matrix.leg }}
+          path: |
+            ${{ runner.temp }}/${{ matrix.leg }}.names
+            ${{ runner.temp }}/${{ matrix.leg }}.seconds
+          if-no-files-found: error
+          retention-days: 1
+
+  compare:
+    needs: measure
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: sample-${{ github.run_attempt }}-*
+          merge-multiple: true
+      - name: Require identical coverage and report test times
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Keep duplicate lines. An overlap must fail just like a missing test.
+          LC_ALL=C sort 1.names 2.names | cmp baseline.names -
+          baseline=$(cat baseline.seconds)
+          first=$(cat 1.seconds)
+          second=$(cat 2.seconds)
+          {
+            echo "$(wc -l < baseline.names) tests, three times each, no retries."
+            echo "Test step seconds (excludes queues and setup)"
+            echo "- Single runner $baseline"
+            echo "- Slower partition $((first > second ? first : second))"
+            echo "- Combined partition runner time $((first + second))"
+          } >> "$GITHUB_STEP_SUMMARY"

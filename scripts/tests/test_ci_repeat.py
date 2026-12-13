@@ -1370,6 +1370,34 @@ class StressReport(unittest.TestCase):
         path.write_text(f"<testsuites>{suites}</testsuites>", encoding="utf-8")
         return path
 
+    def test_partition_evidence_requires_the_same_tests_once_in_each_round(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "junit.xml"
+            log = Path(directory) / "log"
+            log.write_text("Summary [ 1.0s] 3/3 stress run iterations: 3 passed", encoding="utf-8")
+            manifest = Path(directory) / "names"
+
+            def run(rounds):
+                manifest.unlink(missing_ok=True)
+                suites = "".join(
+                    f'<testsuite name="core@stress-{i}">{cases}</testsuite>'
+                    for i, cases in enumerate(rounds)
+                )
+                report.write_text(f"<testsuites>{suites}</testsuites>", encoding="utf-8")
+                return self.run_script("--junit", report, "--summary", log, "--repeat", "3",
+                                       "--manifest", manifest)
+
+            a, b = '<testcase name="a"/>', '<testcase name="b"/>'
+            result = run([a + b, b + a, a + b])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([json.loads(line) for line in manifest.read_text().splitlines()],
+                             [["core", "a"], ["core", "b"]])
+            for rounds in ([a, a], [a, b, a], [a, a + a, a], ["", "", ""],
+                           [a, '<testcase name="a"><failure/></testcase>', a]):
+                with self.subTest(rounds=rounds):
+                    self.assertEqual(run(rounds).returncode, 1)
+                    self.assertFalse(manifest.exists())
+
     def test_every_iteration_passing_passes_the_check(self):
         with tempfile.TemporaryDirectory() as directory:
             result = self.run_script("--junit", str(self.report(directory)), "--repeat", "10")
