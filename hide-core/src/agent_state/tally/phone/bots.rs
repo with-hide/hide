@@ -240,7 +240,6 @@ pub struct PhoneBotAsk {
     pub title: String,
     pub since_unix_ms: u64,
     pub ask: PhoneBotAskKind,
-
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -485,7 +484,6 @@ fn phone_ask(ask: &DeskThreadAsk) -> PhoneBotAsk {
         title: ask.title.clone(),
         since_unix_ms: ask.since_unix_ms,
         ask: phone_ask_kind(&ask.ask),
-
     }
 }
 

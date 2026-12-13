@@ -126,9 +126,15 @@ fn looking_at_a_thread_never_reads_a_former_handoff_or_its_delegated_pane() {
     finished(&mut runtime, 1);
     for (kind, data) in [
         ("window_thread", serde_json::json!({"threads": [thread]})),
-        ("phone_viewing", serde_json::json!({"pane_ids": [], "threads": [thread]})),
+        (
+            "phone_viewing",
+            serde_json::json!({"pane_ids": [], "threads": [thread]}),
+        ),
     ] {
         runtime.dispatch_json(&event(kind, data));
-        assert!(row(&runtime, "conductor").0 && row(&runtime, "kept").0, "{kind}");
+        assert!(
+            row(&runtime, "conductor").0 && row(&runtime, "kept").0,
+            "{kind}"
+        );
     }
 }

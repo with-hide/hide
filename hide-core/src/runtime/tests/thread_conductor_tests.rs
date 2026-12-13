@@ -926,8 +926,12 @@ fn a_gate_choice_reaches_the_thread_without_passing_the_gate_twice() {
     let mission = runtime.missions.book.get_mut("mission-1").unwrap();
     mission.conductor.actor = Actor::desk_thread(number, crate::node::TEST_NODE);
     mission.conductor.agent_id = Some("agent-9".into());
-    assert_eq!(runtime.answer_mission("mission-1", key, Some(1), None, false), Ok(true));
-    let saved = crate::missions::encode_mission(runtime.missions.book.get("mission-1").unwrap()).unwrap();
+    assert_eq!(
+        runtime.answer_mission("mission-1", key, Some(1), None, false),
+        Ok(true)
+    );
+    let saved =
+        crate::missions::encode_mission(runtime.missions.book.get("mission-1").unwrap()).unwrap();
     runtime.missions.book = crate::missions::decode(&saved).unwrap().book;
     let mission = runtime.missions.book.get("mission-1").unwrap();
     assert!(mission.question.is_none());
@@ -937,6 +941,14 @@ fn a_gate_choice_reaches_the_thread_without_passing_the_gate_twice() {
     let count = runtime.missions.events["mission-1"].events.len();
     runtime.mission_answer_taken("mission-1", key, number);
     runtime.mission_answer_taken("mission-1", key, number);
-    assert!(runtime.missions.book.get("mission-1").unwrap().turn_answers.is_empty());
+    assert!(
+        runtime
+            .missions
+            .book
+            .get("mission-1")
+            .unwrap()
+            .turn_answers
+            .is_empty()
+    );
     assert_eq!(runtime.missions.events["mission-1"].events.len(), count);
 }

@@ -81,7 +81,6 @@ pub struct PhoneThreadQuestion {
     pub id: String,
     pub since_unix_ms: u64,
     pub ask: PhoneBotAskKind,
-
 }
 
 /// The page's question as the core writes it (`DeskThreadPage::question`),
@@ -92,7 +91,6 @@ struct QuestionIn {
     id: String,
     since_unix_ms: u64,
     ask: DeskThreadAskKind,
-
 }
 
 impl From<QuestionIn> for PhoneThreadQuestion {
@@ -101,7 +99,6 @@ impl From<QuestionIn> for PhoneThreadQuestion {
             id: question.id,
             since_unix_ms: question.since_unix_ms,
             ask: phone_ask_kind(&question.ask),
-
         }
     }
 }

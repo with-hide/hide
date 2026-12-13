@@ -320,8 +320,14 @@ mod tests {
         .unwrap();
         fixture.install();
         fixture.runtime.desk_thread_spawned(1, "intent-plan");
-        assert!(!fixture.runtime.desk_spawns().iter().any(|spawn| spawn.intent == "intent-plan"),
-            "a former handoff no longer counts or gets a watch");
+        assert!(
+            !fixture
+                .runtime
+                .desk_spawns()
+                .iter()
+                .any(|spawn| spawn.intent == "intent-plan"),
+            "a former handoff no longer counts or gets a watch"
+        );
         let id = fixture
             .ledger
             .agents

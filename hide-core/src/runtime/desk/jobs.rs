@@ -197,9 +197,9 @@ impl Runtime {
             .spawns
             .iter()
             .filter(|spawn| {
-                owners.get(spawn.parent.as_str()).is_some_and(|thread| {
-                    thread.is_none() || spawn.mode == SpawnMode::Delegation
-                })
+                owners
+                    .get(spawn.parent.as_str())
+                    .is_some_and(|thread| thread.is_none() || spawn.mode == SpawnMode::Delegation)
             })
             .cloned()
             .collect()

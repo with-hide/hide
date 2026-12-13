@@ -2367,7 +2367,11 @@ pub(super) mod tests {
             .desk_seat_close(0, super::super::seats::Close::MemoryTotal);
         assert!(bot.runtime.conductor_present(&bot.thread));
         assert!(bot.runtime.desk_conductor_rests(1));
-        assert!(send(&mut bot.runtime, None, json!({"text":"other busy seat"})));
+        assert!(send(
+            &mut bot.runtime,
+            None,
+            json!({"text":"other busy seat"})
+        ));
         assert_eq!(bot.sends().len(), 1);
         bot.runtime.desk.seats.get_mut(0).unwrap().rss_bytes = Some(u64::MAX / 2);
         bot.runtime.desk_note_mission_inputs();
@@ -2381,7 +2385,11 @@ pub(super) mod tests {
             Some(seat),
             "a quiet Conductor keeps its seat"
         );
-        assert!(send(&mut bot.runtime, None, json!({"text":"ordinary post"})));
+        assert!(send(
+            &mut bot.runtime,
+            None,
+            json!({"text":"ordinary post"})
+        ));
         assert!(bot.sends().is_empty(), "ordinary work still waits");
     }
 
