@@ -431,12 +431,9 @@ fn a_thread_s_later_sessions_join_its_tab_one_at_a_time() {
     assert_eq!(bot_group(&runtime, "hide").unwrap().tabs, [TABS[1]]);
 }
 
-/// A Conductor a thread handed a mission to has no parent and stays the
-/// operator's (D-39), yet it goes into the tab of the thread that started it,
-/// by the thread's spawn, as a session under the thread does (mission-132,
-/// final.html ⑤): it joins the thread's tab, beside the thread's session.
+/// A parentless start from an older ledger stays on the operator's tab.
 #[test]
-fn a_conductor_a_thread_handed_off_joins_the_thread_s_tab() {
+fn a_legacy_parentless_conductor_stays_out_of_the_threads_tab() {
     let (runtime, _) = tab_order_runtime(PATH);
     let mut runtime = with_new_views(runtime, "desk-group");
     runtime.live = Some(FakeEngine::absent().live());
@@ -463,88 +460,8 @@ fn a_conductor_a_thread_handed_off_joins_the_thread_s_tab() {
     );
     assert_eq!(
         joining(&runtime, "w-order:t3:p"),
-        Some(TABS[1].to_owned()),
-        "the Conductor joins the tab of the thread that started it"
-    );
-
-    runtime.ingest_session(Ok(joined_payload(TABS[1], TABS[2])));
-    runtime.sync_workspace_view();
-    place(&mut runtime);
-    assert_eq!(joining(&runtime, "w-order:t3:p"), None, "that move is done");
-    assert_eq!(bot_group(&runtime, "hide").unwrap().tabs, [TABS[1]]);
-}
-
-/// A Conductor a thread handed off is no work the thread keeps (D-39): its
-/// row is the thread's as the Conductor of the mission it started
-/// (`BotHold::Conductor`, mission-150), with that thread's bot, so in the
-/// thread's tab it wears the bot's face and a press opens the thread
-/// (`opens`), and the thread's row stands for it on the operator's lists
-/// (mission-147), which list it no more; the thread's own session stays the
-/// thread's work and opens itself.
-#[test]
-fn a_conductor_a_thread_handed_off_names_its_thread_and_bot_on_its_row() {
-    use crate::model::{BotHold, BotOwner, BotThreadRef};
-    let (runtime, _) = tab_order_runtime(PATH);
-    let mut runtime = with_new_views(runtime, "desk-group");
-    runtime.live = Some(FakeEngine::absent().live());
-    runtime.ingest_session(Ok(tab_order_payload(PATH, &TABS, &TABS, TABS[0])));
-    runtime.sync_workspace_view();
-    runtime.start_test_desk();
-    let thread = runtime.test_new_thread();
-    started_as(&mut runtime, thread, &[], &[TABS[1], TABS[2]], &[TABS[2]]);
-    runtime.test_thread_started(thread, Some("planner"), "intent-named");
-    let mut rows = runtime.snapshot.navigator.agents.clone();
-    let started = &runtime.hide_started;
-    for row in &mut rows {
-        row.bot_owner = None;
-        row.lineage_session = started
-            .bot_work
-            .iter()
-            .chain(&started.bot_handoffs)
-            .find(|work| work.pane(crate::node::TEST_NODE) == row.pane_id)
-            .and_then(|work| work.session.clone());
-    }
-    runtime.lay_bot_work(&mut rows);
-    let of = |pane: &str| rows.iter().find(|row| row.pane_id == pane).unwrap();
-    let owner = |hold| BotOwner {
-        thread,
-        bot: Some("planner".into()),
-        hold,
-    };
-    assert_eq!(
-        of("w-order:t2:p").bot_owner,
-        Some(owner(BotHold::Kept)),
-        "the thread's own session"
-    );
-    assert_eq!(of("w-order:t2:p").opens, None, "it opens itself");
-    assert_eq!(
-        of("w-order:t3:p").bot_owner,
-        Some(owner(BotHold::Conductor)),
-        "the Conductor is no work the thread keeps"
-    );
-    assert!(!crate::agent_state::listed_for_operator(of("w-order:t3:p")));
-    assert_eq!(
-        of("w-order:t3:p").opens,
-        Some(BotThreadRef {
-            bot: Some("planner".into()),
-            thread
-        })
-    );
-
-    runtime.test_desk_stored().settings.enabled = false;
-    runtime.lay_bot_work(&mut rows);
-    let conductor = rows
-        .iter()
-        .find(|row| row.pane_id == "w-order:t3:p")
-        .unwrap();
-    assert_eq!(
-        conductor.bot_owner, None,
-        "with Hide Bot off no thread owns it"
-    );
-    assert_eq!(conductor.opens, None, "a press opens it again");
-    assert!(
-        crate::agent_state::listed_for_operator(conductor),
-        "the operator's own row again"
+        None,
+        "an older Conductor is the operator's"
     );
 }
 

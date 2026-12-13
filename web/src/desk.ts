@@ -13,7 +13,7 @@ import type { AgentUsage } from "./generated/hided-ws";
 import { sentenceIn } from "./markdownPlain";
 import type { AgentRow, DeskAgent, DeskAgentId, DeskAgentState, DeskProfileRefusal, DeskAnswered, DeskAskKind, DeskItem, DeskOption, DeskOptionKind, DeskJob, DeskJobsSection, DeskMoved, DeskRecord, DeskMention as WireMention, DeskMission, DeskMissionMention, DeskNotice, DeskOutput, DeskOutputKind, DeskSection, DeskLiveTurn, DeskSessionChip, DeskStepKind, DeskThreadRow, PlanView, PrState, RowMark } from "./snapshot";
 
-export type { DeskAgent, DeskAgentId, DeskRecord, DeskAgentState, DeskApprovalState, DeskChoice, DeskItem, DeskJob, DeskJobFailure, DeskJobState, DeskLive, DeskLocation, DeskMission, DeskMissionMention, DeskOption, DeskOptionKind, DeskOutput, DeskOutputKind, DeskPermission, DeskQueuedMessage, DeskTurnLine, DeskCompaction } from "./snapshot";
+export type { DeskAgent, DeskAgentId, DeskRecord, DeskAgentState, DeskApprovalState, DeskChoice, DeskItem, DeskJob, DeskJobFailure, DeskJobState, DeskLive, DeskLocation, DeskMission, DeskMissionMention, DeskOption, DeskOptionKind, DeskOutput, DeskOutputKind, DeskQueuedMessage, DeskTurnLine, DeskCompaction } from "./snapshot";
 
 export type DeskSelection = DeskSection["selection"];
 

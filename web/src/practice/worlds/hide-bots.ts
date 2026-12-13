@@ -135,7 +135,7 @@ function sections(model: HideBotsModel): HideBotSections {
   const card = session(model);
   const desk: DeskSection = {
     selection: SELECTION, agents: [CLAUDE],
-    settings: { enabled: true, location: "desk", threads_cap: 4, permission: "agent" },
+    settings: { enabled: true, location: "desk", threads_cap: 4 },
     lane: { view_width: null, session_width: null },
     bots: bots().map((one) => (one.id === INVEST ? { ...one, threads: listed.length, running: card ? 1 : 0 } : one)),
   };

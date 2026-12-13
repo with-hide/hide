@@ -123,12 +123,6 @@ pub(super) struct Threads {
     /// pass read them, so a mission that starts or stops asking composes
     /// the threads again; in memory only.
     mission_calls: Vec<(u64, String, u64)>,
-    /// Who conducts each mission the threads record, by thread and
-    /// registration, while Hide Bot is on (`Runtime::bot_mission_work`), as
-    /// the rows were last laid by: a thread recording a mission, a session
-    /// taking one over, or Hide Bot switched lays them again (mission-147);
-    /// in memory only.
-    mission_conductors: Vec<(u64, String)>,
     /// How full each thread's session context is, as its agent last told
     /// it; in memory only, so after a restart a thread shows none until its
     /// agent tells it again.
@@ -177,10 +171,6 @@ pub(super) struct SpawnedFacts {
     /// Its sessions cancelled while they waited in Desk's queue, which its
     /// row does not count (D-16).
     pub(super) cancelled: u32,
-    /// When a session of its that conducts a mission last moved, as its row
-    /// says (`changed_at_unix_ms`): the thread's row stands for that mission,
-    /// so its time follows it (mission-147).
-    pub(super) mission_moved_ms: Option<u64>,
 }
 
 /// One session a thread started as its tab reads it: its card, and the
@@ -238,7 +228,6 @@ impl Default for Threads {
             made: BTreeMap::new(),
             child_work: BTreeMap::new(),
             mission_calls: Vec::new(),
-            mission_conductors: Vec::new(),
             context: HashMap::new(),
             choice: HashMap::new(),
             over_cap: false,
@@ -947,9 +936,6 @@ pub(super) struct Facts {
     pub(super) spawned_open: bool,
     /// A session it started has work in progress (`SpawnedFacts::working`).
     pub(super) spawned_working: bool,
-    /// When a session it started that conducts a mission last moved
-    /// (`SpawnedFacts::mission_moved_ms`).
-    pub(super) mission_moved_ms: Option<u64>,
     /// A mission it records still plans or runs: the thread stands in 작업 중
     /// for it, its row standing for the mission (mission-147), until the
     /// mission closes, waiting for its merges included.
@@ -1105,6 +1091,10 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
         DeskThreadState::Thinking
     } else if facts.loading || line.line_since_ms.is_some() || line.can_go() || facts.owes {
         DeskThreadState::Waiting
+    } else if line.stopped == Some(crate::desk::thread_store::ThreadStopped::Failed)
+        && line.reply_unread()
+    {
+        DeskThreadState::Stopped
     } else if facts.mission_running {
         // Its row stands for the mission on the lists (mission-147), which
         // runs on whatever stopped the thread's own agent.
@@ -1187,7 +1177,6 @@ impl Runtime {
             entry.spawned_open = spawned.open;
             entry.spawned_working = spawned.working;
             entry.spawned_cancelled = spawned.cancelled;
-            entry.mission_moved_ms = spawned.mission_moved_ms;
         }
         for (number, running) in self.desk_running_by_thread() {
             facts.entry(number).or_default().running = running;
@@ -1201,10 +1190,10 @@ impl Runtime {
             entry.sessions_owed = true;
             entry.owes = self.desk_owes(line) && self.desk_thread_can_move(line);
         }
-        // A mission it records that still plans or runs keeps it at work,
+        // A mission it conducts that still plans or runs keeps it at work,
         // whatever its Conductor's own turn does (mission-147).
         for line in self.desk.threads.lines() {
-            if self.desk_thread_mission_running(line) {
+            if self.desk_mission_running(line.number) {
                 facts.entry(line.number).or_default().mission_running = true;
             }
         }
@@ -1231,22 +1220,30 @@ impl Runtime {
         facts
     }
 
-    /// Whether a mission thread `line` records still plans or runs.
-    fn desk_thread_mission_running(&self, line: &ThreadLine) -> bool {
-        line.missions.iter().any(|id| {
-            self.snapshot.missions.items.iter().any(|mission| {
-                mission.id == *id
-                    && matches!(
-                        mission.status,
-                        crate::missions::MissionStatus::Planning
-                            | crate::missions::MissionStatus::Running
-                    )
-            })
+    /// Only the current Conductor holds a seat or represents running work.
+    /// A recorded chip survives a takeover without keeping either right.
+    pub(super) fn desk_mission_running(&self, number: u64) -> bool {
+        self.missions.book.missions.iter().any(|mission| {
+            matches!(
+                mission.status,
+                crate::missions::MissionStatus::Planning | crate::missions::MissionStatus::Running
+            ) && self.conductor_thread(&mission.conductor.actor) == Some(number)
         })
     }
 
+    /// A planning or running Conductor never yields its seat to the cap or
+    /// memory total. A process exit or a deliberate stop still closes it.
+    fn desk_keeps_seat(&self, number: u64) -> bool {
+        self.desk_mission_running(number)
+            || self
+                .desk
+                .threads
+                .line(number)
+                .is_some_and(|line| self.desk_goes(line))
+    }
+
     /// Mission `mission` closed (done, waiting for its merges, or
-    /// cancelled) from planning or running: each thread that records it is
+    /// cancelled) from planning or running: its conducting thread is
     /// a line to read until a window shows it (operator decision 2026-12-11,
     /// mission-147), saved with the index. None while Hide Bot is off, when
     /// the mission is the operator's own row (D-35).
@@ -1254,25 +1251,23 @@ impl Runtime {
         if !self.desk.stored.settings.enabled {
             return;
         }
-        let numbers: Vec<u64> = self
+        let number = self
+            .missions
+            .book
+            .get(mission)
+            .and_then(|m| self.conductor_thread(&m.conductor.actor));
+        let Some(number) = number else {
+            return;
+        };
+        if !self
             .desk
             .threads
-            .lines()
-            .filter(|line| line.missions.iter().any(|known| known == mission))
-            .map(|line| line.number)
-            .collect();
-        let mut moved = Vec::new();
-        for number in numbers {
-            if let Some(line) = self.desk.threads.line_mut(number)
-                && line.note_mission_ended(mission)
-            {
-                moved.push(number);
-            }
-        }
-        if moved.is_empty() {
+            .line_mut(number)
+            .is_some_and(|line| line.note_mission_ended(mission))
+        {
             return;
         }
-        self.desk.threads.lines_changed(moved);
+        self.desk.threads.lines_changed(vec![number]);
         self.compose_desk_threads();
     }
 
@@ -1288,14 +1283,12 @@ impl Runtime {
             .unwrap_or_default()
     }
 
-    /// Every live session each thread started, a mission's Conductor one of
-    /// them became or one they handed off, and its workers among them,
-    /// which keep running when the thread or its bot is deleted (PRD Hide
-    /// Bot 2 B28): the one count a thread's row and its bot's card read.
+    /// Count live descendants by parent for both the thread row and bot
+    /// card. They keep running when the thread or bot is deleted.
     pub(super) fn desk_running_by_thread(&self) -> HashMap<u64, u32> {
         let mut running = HashMap::<u64, u32>::new();
         let started = &self.hide_started;
-        for work in started.bot_work.iter().chain(&started.bot_handoffs) {
+        for work in &started.bot_work {
             if self.desk.threads.line(work.thread).is_some() {
                 *running.entry(work.thread).or_default() += 1;
             }
@@ -1336,8 +1329,20 @@ impl Runtime {
         if saved.is_empty() {
             return cards;
         }
+        // A recorded session may outlive its spawn. A known parentless
+        // start excluded by desk_spawns must not come back via its name.
+        let ledger = self.delivery_state().ok();
+        let independent: HashSet<_> = ledger
+            .iter()
+            .flat_map(|ledger| &ledger.spawns)
+            .filter(|spawn| spawn.mode != crate::coordination::SpawnMode::Delegation)
+            .map(|spawn| spawn.intent.as_str())
+            .collect();
         let running = self.desk_sessions_running();
         for (intent, named) in saved {
+            if independent.contains(intent) {
+                continue;
+            }
             let Some(row) = running.get(&named.session).copied() else {
                 continue;
             };
@@ -1437,9 +1442,22 @@ impl Runtime {
                     made.entry(line.number)
                         .or_default()
                         .mission(id, mission.status.open());
-                    if mission.status.open() {
-                        open.push(id.clone());
-                    }
+                }
+            }
+            for mission in self.snapshot.missions.items.iter().filter(|m| {
+                m.conductor
+                    .thread
+                    .as_ref()
+                    .is_some_and(|t| t.thread == line.number)
+            }) {
+                if !line.missions.contains(&mission.id) {
+                    led.push((line.number, mission.id.clone()));
+                    made.entry(line.number)
+                        .or_default()
+                        .mission(&mission.id, mission.status.open());
+                }
+                if mission.status.open() {
+                    open.push(mission.id.clone());
                 }
             }
             let mut children = Vec::new();
@@ -1450,15 +1468,6 @@ impl Runtime {
                 made.entry(line.number)
                     .or_default()
                     .card(&found.card, found.row, opened);
-                if let Some(mission) = &found.card.mission
-                    && !line.missions.contains(&mission.id)
-                {
-                    led.push((line.number, mission.id.clone()));
-                    // Recorded once this pass is taken; its line shows it now.
-                    if mission.status.open() && !open.contains(&mission.id) {
-                        open.push(mission.id.clone());
-                    }
-                }
                 // The registered project its card names once it left the
                 // seat line, recorded once and kept (D-14, B10): a session
                 // that starts in no registered project names none, one
@@ -1496,18 +1505,11 @@ impl Runtime {
                     .is_some_and(|row| DeskJobActivity::of(row) == DeskJobActivity::Working);
                 let open = found.card.has_work();
                 let cancelled = found.card.state == DeskJobState::Cancelled;
-                // A session conducting a mission moves the thread's time,
-                // its row standing for the mission (mission-147).
-                let moved = found
-                    .row
-                    .filter(|_| found.card.mission.is_some())
-                    .and_then(|row| row.changed_at_unix_ms);
-                if open || working || cancelled || moved.is_some() {
+                if open || working || cancelled {
                     let entry = facts.entry(line.number).or_default();
                     entry.open |= open;
                     entry.working |= working;
                     entry.cancelled += u32::from(cancelled);
-                    entry.mission_moved_ms = entry.mission_moved_ms.max(moved);
                 }
                 if let Some(child) = child_session(spawned, found, working) {
                     children.push(child);
@@ -1606,7 +1608,7 @@ impl Runtime {
     /// (`ThreadLine::record_mission`), saving the index once when any line
     /// changed; whether one did. A mission Hide no longer holds, or one
     /// that ended, is what a full line drops.
-    fn desk_record_missions(&mut self, led: Vec<(u64, String)>) -> bool {
+    pub(in crate::runtime) fn desk_record_missions(&mut self, led: Vec<(u64, String)>) -> bool {
         if led.is_empty() {
             return false;
         }
@@ -1799,9 +1801,7 @@ impl Runtime {
             opener: line.opener.clone(),
             at_unix_ms: line.at_ms,
             last_at_unix_ms: line.last_at_ms,
-            moved_at_unix_ms: line
-                .last_at_ms
-                .max(facts.mission_moved_ms.unwrap_or_default()),
+            moved_at_unix_ms: line.last_at_ms,
             ended_at_unix_ms: line
                 .ended_missions
                 .iter()
@@ -2223,22 +2223,8 @@ impl Runtime {
             .desk_session_call(line, facts)
             .filter(|call| call.now || !own)
         {
-            let mission_address = match &call.of {
-                super::parent::SessionCallOf::Ask(asked) if asked.mission => {
-                    Some(crate::agent_state::phone::AgentKey::for_pane(
-                        self.node.as_str(),
-                        &asked.pane_id,
-                    ))
-                }
-                _ => None,
-            };
             let kind = self.desk_session_call_kind(call.of);
-            let mut ask =
-                self.desk_thread_ask_line(line, facts, call.since_ms, call.since_ms, kind);
-            if let Some(address) = mission_address {
-                ask.mission_device = Some(address.device_id);
-                ask.mission_pane = Some(address.pane_id);
-            }
+            let ask = self.desk_thread_ask_line(line, facts, call.since_ms, call.since_ms, kind);
             return Some((ask, None));
         }
         question
@@ -2253,15 +2239,16 @@ impl Runtime {
         &'a self,
         line: &'a ThreadLine,
     ) -> Vec<(u64, &'a str)> {
-        let mut asking: Vec<(u64, &str)> = line
+        let mut asking: Vec<(u64, &str)> = self
+            .snapshot
             .missions
+            .items
             .iter()
-            .filter_map(|id| {
-                self.snapshot
-                    .missions
-                    .items
-                    .iter()
-                    .find(|one| one.id == *id)
+            .filter(|m| {
+                m.conductor
+                    .thread
+                    .as_ref()
+                    .is_some_and(|t| t.thread == line.number)
             })
             .filter(|mission| !self.mission_put_away(mission))
             .filter_map(|mission| Some((mission.asks.first()?.since_unix_ms, mission.id.as_str())))
@@ -2313,40 +2300,45 @@ impl Runtime {
     }
 
     /// Writes the operator's answer to mission `answer.mission` into the
-    /// conversation of every thread that records the mission, at this
-    /// moment, so it stands in time order among the thread's items and its
-    /// agent reads it (mission-149). A thread whose body is away holds it on
-    /// its line, and the body is read in to draw it. It starts no turn and
-    /// makes nothing unread: the operator made it.
+    /// conversation of the thread that conducts it now, once, at this
+    /// moment, so it stands in time order among the thread's items
+    /// (mission-149); a thread that only records the mission, as one that
+    /// handed it off before (PRD bot-thread-conductor D-14), gets none. A
+    /// thread whose body is away holds it on its line, and the body is read
+    /// in to draw it. The line makes nothing unread, since the operator made
+    /// it; the answer is the thread's next turn's input
+    /// (`desk_mission_inputs`, D-18).
     pub(in crate::runtime) fn desk_note_mission_answer(
         &mut self,
         answer: crate::desk::thread_store::MissionAnswerToDraw,
     ) {
-        let numbers: Vec<u64> = self
-            .desk
-            .threads
-            .lines()
-            .filter(|line| line.missions.contains(&answer.mission))
-            .map(|line| line.number)
-            .collect();
-        if numbers.is_empty() {
+        let Some(number) = self
+            .missions
+            .book
+            .get(&answer.mission)
+            .and_then(|mission| self.conductor_thread(&mission.conductor.actor))
+        else {
             return;
-        }
-        for number in numbers {
-            crate::diagnostic!(json!({
-                "component": "desk", "kind": "desk.mission_answer_noted",
-                "thread": number, "mission": answer.mission, "key": answer.key,
-            }));
-            if let Some(body) = self.desk.threads.body_mut(number) {
-                let id = body.conversation.next_id();
-                body.conversation.push(answer.clone().item(id));
-                self.desk.threads.changed(number);
-                continue;
+        };
+        if let Some(body) = self.desk.threads.body_mut(number) {
+            if body.conversation.items.iter().any(|item| {
+                matches!(item,
+                crate::model::DeskItem::MissionAnswer{mission,key,at_ms,..}
+                if mission==&answer.mission && *key==answer.key && *at_ms==answer.at_ms)
+            }) {
+                return;
             }
+            let id = body.conversation.next_id();
+            body.conversation.push(answer.item(id));
+            self.desk.threads.changed(number);
+        } else {
             let Some(line) = self.desk.threads.line_mut(number) else {
-                continue;
+                return;
             };
-            if line.hold_answer(answer.clone()) {
+            if line.answers_to_draw.contains(&answer) {
+                return;
+            }
+            if line.hold_answer(answer) {
                 crate::diagnostic!(json!({
                     "component": "desk", "kind": "desk.mission_answer_to_draw_dropped",
                     "thread": number, "cap": crate::desk::thread_store::ANSWERS_TO_DRAW,
@@ -2378,35 +2370,6 @@ impl Runtime {
             self.desk.threads.mission_calls = calls;
             self.compose_desk_threads();
         }
-        self.desk_lay_mission_conductors();
-    }
-
-    /// Lays the rows again once who conducts the missions the threads
-    /// record moved (a thread recorded one, a session took one over, Hide
-    /// Bot was switched): those sessions fold into their thread's row, or
-    /// come back as the operator's own, at once rather than at the rows'
-    /// next move (mission-147, `bot_mission_work`).
-    fn desk_lay_mission_conductors(&mut self) {
-        let book = &self.missions.book;
-        let conductors: Vec<(u64, String)> = if self.desk.stored.settings.enabled {
-            self.desk
-                .threads
-                .lines()
-                .flat_map(|line| {
-                    line.missions.iter().filter_map(move |id| {
-                        let mission = book.get(id)?;
-                        Some((line.number, mission.conductor.agent_id.clone()?))
-                    })
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        if conductors == self.desk.threads.mission_conductors {
-            return;
-        }
-        self.desk.threads.mission_conductors = conductors;
-        self.refresh_agent_lineage();
     }
 
     /// The question thread `line` holds for the operator, read or not, and
@@ -2483,8 +2446,6 @@ impl Runtime {
                 .into_iter()
                 .map(|(_, id)| id.to_owned())
                 .collect(),
-            mission_pane: None,
-            mission_device: None,
         }
     }
 
@@ -2572,7 +2533,7 @@ impl Runtime {
                 changed = true;
             }
         }
-        let mut wanting: Vec<(u64, u64)> = self
+        let mut wanting: Vec<_> = self
             .desk
             .threads
             .lines()
@@ -2582,22 +2543,29 @@ impl Runtime {
                 line.agent
                     .is_some_and(|agent| self.desk_agent_state(agent) == DeskAgentState::Ready)
             })
-            .map(|line| (line.line_since_ms.unwrap_or(u64::MAX), line.number))
+            .map(|line| {
+                (
+                    !self.desk_mission_running(line.number),
+                    line.line_since_ms.unwrap_or(u64::MAX),
+                    line.number,
+                )
+            })
             .collect();
         wanting.sort_unstable();
-        for (_, number) in wanting {
+        for (ordinary, _, number) in wanting {
             let seat = match self.desk.seats.of(number) {
                 Some(seat) => seat,
                 None => {
-                    let keeps = |thread: u64| {
-                        self.desk
-                            .threads
-                            .line(thread)
-                            .is_some_and(|line| self.desk_goes(line))
-                    };
+                    let keeps = |thread| self.desk_keeps_seat(thread);
                     let cap = self.desk.stored.settings.threads_cap;
                     match self.desk.seats.free(cap, keeps) {
                         Some(seat) => {
+                            self.desk_seat_take(seat, number);
+                            seat
+                        }
+                        None if !ordinary => {
+                            // A Conductor takes a seat above both limits.
+                            let seat = self.desk.seats.empty();
                             self.desk_seat_take(seat, number);
                             seat
                         }
@@ -2676,12 +2644,7 @@ impl Runtime {
     fn desk_fit_seats(&mut self) -> bool {
         let mut changed = false;
         loop {
-            let keeps = |thread: u64| {
-                self.desk
-                    .threads
-                    .line(thread)
-                    .is_some_and(|line| self.desk_goes(line))
-            };
+            let keeps = |thread| self.desk_keeps_seat(thread);
             let cap = self.desk.stored.settings.threads_cap;
             let Some((seat, why)) = self.desk.seats.to_close(cap, keeps) else {
                 return changed;
@@ -3160,6 +3123,7 @@ mod tests {
             answers_to_draw: Vec::new(),
             ended_missions: Vec::new(),
             last_reply: None,
+            last_reply_to_read: None,
             last_reply_at_ms: None,
             last_reply_cut: false,
             seen: 0,

@@ -59,6 +59,9 @@ const SCHEMA_BEFORE_WAIT: u32 = 4;
 /// Answered decisions a mission keeps for a skip of a protected line; past
 /// this the oldest goes and is logged.
 pub const DECIDED_LIMIT: usize = 32;
+
+/// Pending turn inputs across all missions of one thread.
+pub(crate) const THREAD_ANSWER_LIMIT: usize = 32;
 /// Nodes in one mission's plan, the cap every dependency graph shares.
 pub use crate::dag::NODE_LIMIT;
 /// The highest concurrency cap a mission or the settings may name.
@@ -1364,6 +1367,16 @@ pub struct Answer {
     pub unconfirmed: bool,
 }
 
+/// An answer still owed to a turn after its question left the map.
+/// A gate already recorded the operator's decision at the gate itself.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct TurnAnswer {
+    pub question: String,
+    pub node: Option<String>,
+    pub answer: Answer,
+    pub gate: bool,
+}
+
 /// Why the operator's last answer from the banner did not reach the
 /// Conductor (B28, B39).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1373,6 +1386,8 @@ pub enum AnswerFailure {
     ConductorGone,
     /// The device the mission's project is on does not answer.
     DeviceDisconnected,
+    /// The thread must finish a turn before taking another answer.
+    AnswersPending,
     /// Typing it into the conversation failed.
     SendFailed,
     /// The answer waits on the Conductor's session, which Hide cannot read,
@@ -2177,6 +2192,10 @@ pub struct Mission {
     pub conductor_views: Vec<ViewLink>,
     /// The operator's answer from the banner to the current question.
     pub answer: Option<Answer>,
+    /// Answers whose questions changed before their turn finished.
+    /// Together with all current answers to the same thread, bounded by
+    /// THREAD_ANSWER_LIMIT. A gate notice has already been settled.
+    pub(crate) turn_answers: Vec<TurnAnswer>,
     /// Why the last answer from the banner did not reach the Conductor,
     /// shown once beside the question until the next answer (B28).
     pub answer_failed: Option<AnswerFailure>,
@@ -5795,6 +5814,7 @@ pub(crate) mod tests {
             question_seq: 0,
             conductor_views: Vec::new(),
             answer: None,
+            turn_answers: Vec::new(),
             answer_failed: None,
             delay: None,
             delay_until_unix_ms: None,

@@ -633,6 +633,11 @@ fn thread_mission_ask() -> Cells {
             runtime.open_test_desk();
             let thread = runtime.test_thread();
             runtime.test_thread_mission(thread, "mission-1");
+            let current = runtime.missions.book.get_mut("mission-1").unwrap();
+            current.conductor.actor =
+                crate::delivery::Actor::desk_thread(thread, crate::node::TEST_NODE);
+            current.conductor.agent_id = None;
+            runtime.save_missions();
         },
         |runtime| {
             let mut cells = the_mission(runtime);
@@ -675,6 +680,10 @@ fn a_thread_past_the_row_caps_still_calls_once_for_its_mission() {
     // A thread of its own: the seat's thread has work and never leaves.
     let thread = runtime.test_new_thread();
     runtime.test_thread_mission(thread, "mission-1");
+    let current = runtime.missions.book.get_mut("mission-1").unwrap();
+    current.conductor.actor = crate::delivery::Actor::desk_thread(thread, crate::node::TEST_NODE);
+    current.conductor.agent_id = None;
+    runtime.save_missions();
     let mission = runtime.missions.book.get_mut("mission-1").unwrap();
     let reason = crate::missions::AttentionReason::ConductorFailed;
     assert!(!crate::runtime::mission_health::raise(mission, "fix", reason, None, 1).is_empty());
@@ -755,6 +764,10 @@ fn a_threads_mission_calls_once_as_its_threads_line_and_the_phone_keeps_it_to_an
     runtime.open_test_desk();
     let thread = runtime.test_thread();
     runtime.test_thread_mission(thread, "mission-1");
+    let current = runtime.missions.book.get_mut("mission-1").unwrap();
+    current.conductor.actor = crate::delivery::Actor::desk_thread(thread, crate::node::TEST_NODE);
+    current.conductor.agent_id = None;
+    runtime.save_missions();
     runtime.snapshot_delta_payload(0);
     let asks = |runtime: &Runtime| {
         runtime

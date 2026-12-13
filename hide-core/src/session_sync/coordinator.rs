@@ -301,6 +301,7 @@ fn run_coordinator(
                                 // (PRD automations D-21).
                                 SessionSyncTarget::Local { .. } => {
                                     guard.tick_agent_sleep(now_unix_ms)
+                                        | guard.tick_desk_mission_inputs()
                                         | guard.tick_automations(now_unix_ms)
                                         | guard.tick_pane_viewing(now_unix_ms)
                                         // A pane move asked again once its

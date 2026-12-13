@@ -14,7 +14,6 @@ import { localDeviceId, type DeskThreadEnding, type DeskThreadRow } from "../../
 import { useShellStore } from "../../store";
 import { useUiStore } from "../../ui";
 import type { MenuEntry } from "../entry-menu";
-import { KindIcon } from "../kind-mark";
 import { Note } from "../settings-rows";
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
@@ -140,7 +139,7 @@ async function copyFirstPost(actions: Actions, row: ThreadMenuRow): Promise<void
  * `스레드 지우기…`'s one question (operator 2026-12-03): the thread's conversation goes and cannot come back. While
  * sessions it started itself run, it lists them with their marks and offers `스레드만 지우기`, the Enter default, and
  * `세션도 끝내기`, as an agent's close offers to close its children (issue 3784, Doop `스레드 지우기 선택
- * (12-08)`, design A); a mission it handed off runs on either way, and the question says so. The window stays until the
+ * (12-08)`, design A). The window stays until the
  * core answers, so a refusal is said here.
  */
 export function ThreadDeleteDialog({ row, busy, failed, onConfirm, onClose }: { row: ThreadMenuRow | null; busy: boolean; failed: DeleteFailure | null; onConfirm: (endSessions: boolean) => void; onClose: () => void }) {
@@ -162,7 +161,6 @@ export function ThreadDeleteDialog({ row, busy, failed, onConfirm, onClose }: { 
           {choice || row.ending ? (
             <div className="flex min-w-0 flex-col gap-xs">
               {choice ? <EndingSessions sessions={sessions} /> : null}
-              {row.ending ? <KeptMissions ending={row.ending} /> : null}
               {choice ? <p className="break-keep text-caption text-muted-foreground">{t("deskBots.threadDelete.endNote")}</p> : null}
             </div>
           ) : null}
@@ -233,59 +231,5 @@ function EndingSessions({ sessions }: { sessions: DeskThreadEnding["sessions"] }
         ))}
       </ul>
     </>
-  );
-}
-
-/** How many names a line of running sessions gives before it says `외 N개`, and how long one may be. */
-const KEPT_NAMES_SHOWN = 2;
-const KEPT_NAME_LENGTH = 20;
-
-/** A session's name as one line carries it: cut at a length, by whole characters, never through one. */
-function cutName(name: string): string {
-  const letters = Array.from(name.trim());
-  return letters.length > KEPT_NAME_LENGTH ? `${letters.slice(0, KEPT_NAME_LENGTH).join("")}…` : letters.join("");
-}
-
-/**
- * The first names of the sessions a delete leaves running, the rest as a count: `A, B 외 3개`. The count of the line
- * is the core's `mission_sessions`, which includes a session that has no row to name, so those are in the rest. None
- * when no name is known.
- */
-function keptNames(ending: DeskThreadEnding, t: ReturnType<typeof useInterfaceTranslation>["t"]): string | null {
-  const named = (ending.kept ?? []).map((session) => cutName(session.title)).filter((name) => name !== "");
-  if (named.length === 0) return null;
-  const shown = named.slice(0, KEPT_NAMES_SHOWN).join(t("deskBots.threadDelete.nameJoin"));
-  const rest = ending.mission_sessions - Math.min(named.length, KEPT_NAMES_SHOWN);
-  return rest > 0 ? t("deskBots.threadDelete.namesMore", { names: shown, count: rest }) : shown;
-}
-
-/** What runs on whichever answer: the missions the thread handed off and their sessions, which no delete ends. */
-function KeptMissions({ ending }: { ending: DeskThreadEnding }) {
-  const { t } = useInterfaceTranslation();
-  const count = ending.mission_sessions;
-  if (count === 0) return null;
-  const [one] = ending.missions;
-  if (!one) {
-    // With a name to give, the line says which sessions run on; with none (a session that has no row yet), only how many.
-    const names = keptNames(ending, t);
-    return (
-      <p className="text-caption text-subtle-foreground [overflow-wrap:anywhere]" data-desk-thread-ending-kept={count}>
-        {names === null ? t("deskBots.threadDelete.running", { count }) : t("deskBots.threadDelete.runningNamed", { count, names })}
-      </p>
-    );
-  }
-  return (
-    <p className="flex min-w-0 items-center gap-xs text-caption text-subtle-foreground" data-desk-thread-ending-missions={ending.missions.length}>
-      <KindIcon kind="mission" className="size-(--size-icon-sm)" />
-      <span className="min-w-0 break-keep">
-        {ending.missions.length === 1 ? (
-          <>
-            <span className="font-medium text-kind-mission">{one.title}</span> {t("deskBots.threadDelete.missionKept", { count })}
-          </>
-        ) : (
-          t("deskBots.threadDelete.missionsKept", { missions: ending.missions.length, count })
-        )}
-      </span>
-    </p>
   );
 }

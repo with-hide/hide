@@ -185,16 +185,22 @@ impl Runtime {
         };
         // Hide Bot's registrations: its shared identity, whose spawns are
         // from before threads were parents, and each thread's.
-        let owners: HashSet<&str> = ledger
+        // Before thread registrations the shared identity started jobs
+        // without a parent. A thread's own jobs are delegations only.
+        let owners: HashMap<_, _> = ledger
             .agents
             .iter()
             .filter(|agent| agent.actor.desk_owned())
-            .map(|agent| agent.id.as_str())
+            .map(|agent| (agent.id.as_str(), agent.actor.desk_thread_number()))
             .collect();
         ledger
             .spawns
             .iter()
-            .filter(|spawn| owners.contains(spawn.parent.as_str()))
+            .filter(|spawn| {
+                owners
+                    .get(spawn.parent.as_str())
+                    .is_some_and(|thread| thread.is_none() || spawn.mode == SpawnMode::Delegation)
+            })
             .cloned()
             .collect()
     }
@@ -1758,9 +1764,8 @@ impl Runtime {
             }
             if spawn.machine.is_none() && !next.closed && !next.moved_out {
                 // Its pane is placed once, in its bot's group, by the step
-                // that places panes (`desk_thread_place`), a handoff (a
-                // Conductor) too, by the thread that started it; out of the
-                // group after that is the operator's move.
+                // that places panes (`desk_thread_place`); out of the group
+                // after that is the operator's move.
                 let bot = self
                     .desk_intent_thread(&spawn.intent)
                     .and_then(|thread| self.desk_thread_bot(thread))
@@ -1781,7 +1786,7 @@ impl Runtime {
             }
             // A session the thread started as its child already has the
             // watch its spawn made for its parent (`auto_watch_id`); the
-            // one Desk asks is for the handoffs, such as a Conductor.
+            // shared identity still watches its pre-thread jobs.
             if let Some(registration) = registration.as_ref()
                 && !mark.watched
                 && spawn.completed
@@ -2899,6 +2904,7 @@ pub(super) mod tests {
             lines: Vec::new(),
             lines_cut: 0,
             compactions: Vec::new(),
+            mission_wake: false,
             steps: crate::model::OldSteps,
             mentions: vec![crate::model::DeskSessionChip {
                 pane_id: "p3".into(),
@@ -2983,6 +2989,7 @@ pub(super) mod tests {
             lines: Vec::new(),
             lines_cut: 0,
             compactions: Vec::new(),
+            mission_wake: false,
             steps: crate::model::OldSteps,
             mentions,
             missions: Vec::new(),
@@ -3544,6 +3551,7 @@ pub(super) mod tests {
             lines: Vec::new(),
             lines_cut: 0,
             compactions: Vec::new(),
+            mission_wake: false,
             steps: crate::model::OldSteps,
             mentions: vec![crate::model::DeskSessionChip {
                 pane_id: "p0".into(),

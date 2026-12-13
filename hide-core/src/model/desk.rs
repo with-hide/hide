@@ -1206,6 +1206,10 @@ pub enum DeskItem {
         text: String,
         at_ms: u64,
         state: DeskReplyState,
+        /// An event, letter or answer opened this turn while the thread
+        /// conducted active work. It leaves the operator's read mark alone.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        mission_wake: bool,
         /// From the message to the reply's first words: `생각 8초`.
         #[serde(default)]
         thought_ms: Option<u64>,
@@ -1773,35 +1777,6 @@ pub type DeskOption = hide_desk::permission::Choice;
 /// The kind of an option (`hide_desk::permission::ChoiceKind`).
 pub type DeskOptionKind = hide_desk::permission::ChoiceKind;
 
-/// How Desk answers what its agent asks, chosen under Desk's box and the
-/// same for every agent (D-92).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DeskPermission {
-    /// `에이전트대로`: every request is a card of the agent's own options,
-    /// but a line of `hide` commands, which Hide allows once itself.
-    Agent,
-    /// `다 허용`: every request is answered with the agent's allow-once
-    /// option, with no card.
-    #[default]
-    AllowAll,
-}
-
-/// The stored choice: a word this build cannot read, written by a later
-/// Hide, restores as `에이전트대로`, the side that asks, never as `다 허용`.
-fn stored_permission<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<DeskPermission, D::Error> {
-    let word = serde_json::Value::deserialize(deserializer)?;
-    Ok(serde_json::from_value(word).unwrap_or_else(|_| {
-        crate::diagnostic!(serde_json::json!({
-            "component": "desk",
-            "kind": "desk.permission_unknown",
-        }));
-        DeskPermission::Agent
-    }))
-}
-
 /// What a Hide Bot thread's agent did in one of its sessions' prompts
 /// (`DeskItem::Answered`): typed words, picked with Enter, or refused with
 /// Esc or Ctrl-C. Which choice it picked is not named: nothing the core holds
@@ -1889,8 +1864,6 @@ pub struct DeskSettings {
     #[serde(skip_serializing)]
     pub default_agent: Option<AdapterId>,
     pub location: DeskLocation,
-    /// The choice under Desk's box (D-92).
-    pub permission: DeskPermission,
     /// Hide Bot's conversations answering at once, each in a seat of its
     /// own (PRD hide-bot-threads D-07): 1 to [`DESK_THREADS_CAP_MAX`], or
     /// none for no limit, the default (mission-135). With no limit only the
@@ -1914,7 +1887,6 @@ impl Default for DeskSettings {
             enabled: true,
             default_agent: None,
             location: DeskLocation::Desk,
-            permission: DeskPermission::AllowAll,
             threads_cap: None,
         }
     }
@@ -1931,7 +1903,7 @@ impl Default for DeskSettings {
 pub(crate) mod settings_file {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    use super::{AdapterId, DESK_THREADS_CAP_MAX, DeskLocation, DeskPermission, DeskSettings};
+    use super::{AdapterId, DESK_THREADS_CAP_MAX, DeskLocation, DeskSettings};
 
     /// An older Hide's most, and its default, for both of its caps.
     const OLDER_MOST: u8 = 8;
@@ -1945,8 +1917,8 @@ pub(crate) mod settings_file {
         /// Read by an older Hide only.
         #[serde(default = "older_most", skip_deserializing)]
         cap: u8,
-        #[serde(default, deserialize_with = "super::stored_permission")]
-        permission: DeskPermission,
+        // An old file may include "permission". Like any unknown field
+        // it is ignored on input and never written back.
         #[serde(default = "older_most")]
         threads_cap: u8,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1979,7 +1951,6 @@ pub(crate) mod settings_file {
             default_agent: settings.default_agent,
             location: settings.location,
             cap: OLDER_MOST,
-            permission: settings.permission,
             threads_cap: settings.threads_cap.map_or(OLDER_MOST, |cap| {
                 u8::try_from(cap).map_or(OLDER_MOST, |cap| cap.min(OLDER_MOST))
             }),
@@ -2007,7 +1978,6 @@ pub(crate) mod settings_file {
             enabled: file.enabled,
             default_agent: file.default_agent,
             location: file.location,
-            permission: file.permission,
             threads_cap,
         })
     }
@@ -2641,21 +2611,12 @@ pub struct DeskThreadAsk {
     pub since_unix_ms: u64,
     pub ask: DeskThreadAskKind,
     pub menu: DeskThreadAskMenu,
-    /// Every mission the thread records that asks the operator now, the
+    /// Every mission the thread conducts that asks the operator now, the
     /// first asked first (with-hide/hide#3802): while the line calls, each
     /// calls as this line and not as its own. Kept on the ask, which no row
     /// cap drops, so the missions' lines and their notices read one fact.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub missions: Vec<String>,
-    /// The pane of the session it asks for when that is a session of a
-    /// mission the thread started (mission-147), which a phone opens to
-    /// answer it; absent for every other ask.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mission_pane: Option<String>,
-    /// That pane's device in the phone projection's address, made by
-    /// `phone::AgentKey::for_pane` for this node or a connected device.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mission_device: Option<String>,
 }
 
 /// The menu facts for each ask/resting row, including the ones beyond
@@ -3063,30 +3024,12 @@ pub struct DeskThreadStopped {
 
 /// What deleting a thread can end with it (with-hide/hide#3784): the
 /// sessions the thread started itself, which `세션도 끝내기` ends as `hide
-/// agent end` would, and the missions it handed off, which it never ends.
+/// agent end` would. Its mission can be taken over by another session.
 /// What a listed session delegated follows `hide agent end`'s rule and runs
 /// on.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeskThreadEnding {
     pub sessions: Vec<DeskThreadEndingSession>,
-    /// The missions its handed-off sessions conduct, each once.
-    pub missions: Vec<DeskThreadKeptMission>,
-    /// The sessions those missions run, their Conductors included, which keep
-    /// running either way.
-    pub mission_sessions: u32,
-    /// The ones of those sessions that have a row, by the name the row shows,
-    /// so the question can name what keeps running; a session with no row yet
-    /// is counted in `mission_sessions` and has no name here. An older core
-    /// sends none.
-    #[serde(default)]
-    pub kept: Vec<DeskThreadKeptSession>,
-}
-
-/// A session deleting the thread leaves running, as its row names it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct DeskThreadKeptSession {
-    pub pane_id: String,
-    pub title: String,
 }
 
 /// A session `세션도 끝내기` ends, as its sidebar row shows it.
@@ -3100,13 +3043,6 @@ pub struct DeskThreadEndingSession {
     /// started, or a background task or checks it waits on
     /// (`has_work_in_progress`, `progressing`).
     pub working: bool,
-}
-
-/// A mission a thread handed off, which deleting the thread leaves running.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct DeskThreadKeptMission {
-    pub id: String,
-    pub title: String,
 }
 
 /// A thread deleted from its row's right-click (`스레드 지우기…`).

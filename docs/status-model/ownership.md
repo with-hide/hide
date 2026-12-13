@@ -42,9 +42,13 @@ Regression owners: `a_tools_work_holds_what_its_agent_delegates_however_deep_and
 
 A session a Hide Bot thread starts with `hide agent spawn --parent here` is the thread's child in the coordination ledger, its parent the thread's registration (`hide:thread:<n>`, PRD Hide Bot 2 D-22, D-33), and what that session delegates, however deep, is the thread's work too.
 The ledger is the one parent, and the rows split from it on purpose: a thread has no pane, so its session's pane carries no `parent_pane` and the session's row is a lineage root that the thread keeps, as a tool keeps its roots ([Where a parent comes from](marks-and-lineage.md#where-a-parent-comes-from)); a missing `parent_pane` on such a row is the design, not a lost declaration.
-`coordination::started` collects the thread's work (`HideStarted::bot_work`, the registrations under a thread by the same walk as a tool's), and the runtime lays on each live row of it, by pane and session, the one relation every rule about a thread's sessions reads: the thread that owns the row, its bot, and how the thread holds it, here as work it keeps (`bot_owner`, `BotHold::Kept`, laid in `Runtime::lay_bot_work` alone); lists, asks, the thread's typing, placement, the press and the read each ask that relation through one method of it (`BotOwner`), never a field or a pair of fields of their own (mission-150).
+The ledger's parent chain determines `HideStarted::bot_work`.
+`Runtime::lay_bot_work` matches the registration to both pane and session and publishes its thread and bot in `bot_owner`.
+Binding a node to a session changes neither its parent nor who may type into its prompt.
 A start whose agent has not shown a session yet is the thread's by its pane while the ledger still owes its registration (`identity_wait`), because an agent can stop at a prompt before its first session, as Claude does at a folder's trust, and that prompt is the thread's, never an operator's row.
-Three things give the work back to the operator (`Runtime::bot_work_kept`): Hide Bot switched off in Settings › 봇, when its sessions run on as the operator's and ask the operator (D-35), while letters they send the thread wait in the ledger until it is on; a thread that left (swept past the threads' cap or deleted), whose live registration the core then ends as that thread's own identity, which may end its own registration and nothing else once no line holds it, read again from the ledger at each install so an end that failed is tried again (`desk_end_left_threads`, `desk_left_thread_ends_itself`); and a mission, whose Conductor and everything under it the thread no longer keeps or answers, from the moment one of the thread's sessions takes it (D-39, B43); the thread's row still stands for that mission on the operator's lists ([A mission a thread started](#a-mission-a-thread-started)).
+Turning Hide Bot off returns the sessions to the operator's rows, and their letters wait in the ledger until it is on again.
+A thread deleted or swept past the cap gives its work back to the operator.
+Once no line holds the thread, the core ends only that thread's own registration and retries a failed end at the next ledger install (`desk_end_left_threads`, `desk_left_thread_ends_itself`).
 A root the thread keeps is the fifth ownership value, `Bot`: it is Seen, its own ask draws `waiting`, it calls no one, not even for a person's turn (`turn.rs::raise_calls`), and `kept_elsewhere` keeps it and its delegated rows off every list, count, badge, notice, the revisit group and the phone, while ⌘K, links and the tab strip still find it (B20).
 The one exception is its checkout's sidebar tree: a session in a tab of one of the checkout's bot groups, its thread's tab or one the operator moved it to there, is drawn there under its tab (operator 2026-12-04), which `tally/scope.rs` `tree_rows` decides from the bot groups' tabs (`bot_tab_rows`); every other list, the phone included, still leaves it out.
 The thread stands for them instead: while its agent thinks or one of them works, the thread itself is one row of the 태스크 list's and the phone's 작업 중, the notice list's `bot_thread_working`, which its bot's tile reads too, and a press opens it in its bot's room, never a session's pane (operator decision 2026-12-11, [Bots, settings and notices](../ui-behavior/hide-bot/bots-and-notices.md#the-sidebars-bots-and-내-차례)); while Hide Bot is off it has none, its sessions being the operator's own rows again.
@@ -59,14 +63,37 @@ Regression owners: `a_bot_threads_session_reaches_none_of_the_operators_lists`, 
 
 ## A mission a thread started
 
-A mission a Hide Bot thread started is the operator's work the thread never answers (D-39), yet it has no row of its own on the operator's lists while Hide Bot is on: the thread's row stands for it (operator decision 2026-12-11, mission-147).
-Its sessions are a Conductor the thread handed off (`HideStarted::bot_handoffs`, whose `origin` is the thread's registration) and everything it delegated, a session under the thread that took a mission and everything below it (`bot_work` less `bot_work_kept`), and whoever conducts a mission the thread records now and everything under it, so a session that took the mission over and the workers moved under it count too (`coordination::started::mission_work`); the runtime lays the same relation on each live row of them as the thread's mission (`BotHold::Mission`), the session the thread started itself as its Conductor (`BotHold::Conductor`: `bot_starts` less `bot_work_kept`), from the ledger and the missions' records, never from a name (`Runtime::bot_mission_work`, `lay_bot_work`).
-The Conductor's row alone carries, laid with the relation and from it, what a press on it opens instead of its own session, that thread (`opens`, `BotOwner::opens`), which the desktop and the phone follow without judging it, and the row is read whenever that thread is looked at ([read-axis.md](read-axis.md#hide-owns-the-read-axis-at-pane-level)).
-A root of them is `Bot` too, so it calls no one from its row, and `listed_for_operator` leaves every one of them off every list, count, badge, notice and the phone's list, in Needs You or not, while ⌘K, links, the tab strip and its thread's tab in the project tree still find them (`bot_tab_rows`); the phone keeps them off its list but in its projection (`Projection::off_list`) and sends them beside its list (`WireGroups::folded`), so a conversation opened on one and the answer to what it asks still find it.
-What a root of them asks reaches the operator through the thread's one 내 차례 line at once, as a person's step does, and never wakes the thread's agent, which may not type into it (`desk_session_asks` with `mission`, `desk_thread_prompt_row`); what the mission asks is the mission's own `DeskThreadAskKind::Mission` line, and its safety net still reaches the thread first.
-While a mission the thread records plans or runs the thread is at work (`Facts::mission_running`), whatever stopped its own agent; once it closes the thread is a line to read until a window shows it (`ThreadLine::ended_missions`, saved with the index).
-With Hide Bot off, or once the thread left, no row stands for them, and they are the operator's own rows again, as a mission started from a pane always is.
-Regression owners: `a_thread_s_sessions_stand_on_no_list_and_the_phone_reads_the_same` (the operator's lists and the phone's for a kept session, a handed-off Conductor and its worker, with Hide Bot off and once the thread left), `a_session_that_takes_a_mission_folds_into_its_thread_with_its_workers`, `a_session_that_takes_over_the_thread_s_mission_folds_with_its_workers`, `a_stopped_thread_stays_at_work_while_its_mission_runs`, `a_thread_s_mission_session_is_off_the_list_but_found_and_a_kept_session_is_not`, `a_conductor_the_thread_started_asks_through_the_thread_line_without_waking_it` (`hide-core/src/runtime/desk/parent.rs`), `a_thread_works_while_its_mission_runs_and_is_to_read_once_it_closes` (`hide-core/src/runtime/desk/threads/mission_record_tests.rs`), `a_conductor_a_thread_handed_off_names_its_thread_and_bot_on_its_row` (`hide-core/src/runtime/tests/desk_group.rs`).
+The thread session that creates a mission conducts it directly.
+It starts workers under itself with `--parent here` and follows the same mission record and `hide mission help` as a pane Conductor.
+Only the current Conductor represents a mission in the thread's card, 내 차례 line, answer line and turn input.
+A recorded mission id keeps its chip and end card after takeover.
+A parentless Conductor from an earlier version and its workers remain ordinary pane work with their own questions, delivery and reads.
+A thread is present while Hide Bot is on and the thread exists, even with its seat closed.
+It rests when no turn runs, including a wait for a seat, sign-in or a pause.
+While the thread's own question (`line.open_ask()`) waits for the operator, the safety net holds off as on a pane.
+Turning Hide Bot off leaves the queued inputs intact while the mission shows its own no-Conductor line.
+Deletion starts the ordinary absence grace.
+A thread has no starting parent, so the safety net calls the operator directly.
+The thread reads the latest Conductor cell per subject, child letters and operator answers with the next turn.
+A failed or stopped turn confirms nothing and keeps those inputs for the next turn opened by an operator post or another event.
+A failed wake leaves a visible, unread stopped row even if the agent wrote no words.
+The failure alone starts no retry loop.
+Completion confirms only the revisions and answer keys that turn took.
+A worker's cell stays addressed to that worker.
+The local coordinator wakes the thread even with every window closed.
+When the delivery ledger becomes available, the coordinator checks again so a mission restored first can wake its thread.
+On that pass and after the book, a posted cell or the Hide Bot switch changes, `desk_mission_inputs` scans the mission book for cells and answer keys, and the posted cells once for notices such as a held letter.
+A quiet pass checks a single flag.
+It builds only cells addressed to live thread Conductors, up to 32 standing Conductor subjects per mission and 1,024 posted notices across the core, with at most 3 KiB of cell text per recipient.
+The book has a 7 MiB write budget.
+A report follows its current owner and cancelled missions contribute no input.
+A successful reply to a wake during planning or running leaves the read mark alone.
+A wake the operator stops stays quiet too.
+An explicit mark-unread still brings back the last reply or resting question.
+That mark survives a later quiet wake and a restart on both desktop and phone until the operator reads it.
+An operator message still produces an ordinary reply.
+The transition out of active work marks the thread unread once, including a close into merge wait without a reply.
+Regression owners include `only_the_threads_delegated_work_stays_off_the_desktop_and_phone_lists`, `binding_a_worker_does_not_reparent_it_or_grant_the_thread_input` and `thread_conductor_gets_the_latest_own_cell_and_only_confirms_the_revision_it_read`.
 
 ## A held Memory card is no status
 

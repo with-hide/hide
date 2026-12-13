@@ -1105,7 +1105,6 @@ mod tests {
             hide_ai: None,
             tool: None,
             bot_owner: None,
-            opens: None,
             unlisted: false,
             request: None,
             unseen_views: Vec::new(),

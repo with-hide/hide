@@ -129,3 +129,17 @@ it("draws a Conductor's mission chip on its first line, before the time, and lea
     useShellStore.setState(saved, true);
   }
 });
+
+it("keeps a former handoff's own mark even with an old thread destination", async () => {
+  const saved = useShellStore.getState();
+  const planner = { id: "planner", name: "Planner", default: false, look: { animal: "owl", color: "teal" }, photo: null };
+  useShellStore.setState({ desk: { settings: { enabled: true }, bots: [planner] } as never });
+  const { container, unmount } = await render({ ...agent("former", {}), ...{ opens: { bot: "planner", thread: 7 } } });
+  try {
+    expect(container.querySelector("[data-agent-status-mark]")).not.toBeNull();
+    expect(container.querySelector("[data-bot-face]")).toBeNull();
+  } finally {
+    await unmount();
+    useShellStore.setState(saved, true);
+  }
+});

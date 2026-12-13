@@ -1,11 +1,18 @@
-//! A Hide Bot thread keeps the missions its sessions conduct
-//! (with-hide/hide#3802): once a session it started leads a mission, the
-//! thread's line records it, so the thread's head chip, its question card
-//! and its completion card stay the thread's when another session takes
-//! the mission over or the Conductor's pane closes.
-
+//! A thread represents only the missions it conducts. A chip records
+//! earlier work without keeping a call, seat or permission after takeover.
 use super::super::jobs::tests::{desk, session_row, thread_row};
 use crate::runtime::tests::ps::mission;
+
+fn conducting(runtime: &mut crate::runtime::Runtime, thread: u64) {
+    for view in &mut runtime.snapshot.missions.items {
+        view.conductor.thread = Some(crate::model::BotThreadRef { thread, bot: None });
+        let mut m = crate::missions::tests::planned_mission();
+        m.id = view.id.clone();
+        m.conductor.actor = crate::delivery::Actor::desk_thread(thread, crate::node::TEST_NODE);
+        m.status = view.status;
+        runtime.missions.book.missions.push(m);
+    }
+}
 
 #[test]
 fn a_thread_keeps_the_mission_its_session_led_after_another_session_takes_it_over() {
@@ -16,6 +23,7 @@ fn a_thread_keeps_the_mission_its_session_led_after_another_session_takes_it_ove
     runtime.desk_thread_spawned(thread, "intent-b0");
     runtime.snapshot.navigator.agents = vec![session_row("p0", "s0", false, true)];
     runtime.snapshot.missions.items = vec![mission("m-1", "p0", true, "agent-2")];
+    conducting(&mut runtime, thread);
     runtime.refresh_desk_jobs();
     assert_eq!(thread_row(&runtime, thread).made.missions, ["m-1"]);
     assert_eq!(
@@ -30,7 +38,10 @@ fn a_thread_keeps_the_mission_its_session_led_after_another_session_takes_it_ove
 
     // Another session takes the mission over: no card of the thread's
     // sessions names it any more.
-    runtime.snapshot.missions.items = vec![mission("m-1", "elsewhere", true, "agent-2")];
+    runtime.missions.book.missions.clear();
+    runtime.snapshot.missions.items = vec![asking("m-1", "elsewhere", 100)];
+    runtime.refresh_desk_mission_calls();
+    assert!(runtime.desk_thread_called_missions().is_empty());
     runtime.refresh_desk_jobs();
     assert_eq!(
         thread_row(&runtime, thread).made.missions,
@@ -84,6 +95,7 @@ fn a_thread_whose_two_missions_ask_names_the_first_asked_and_calls_for_both() {
         asking("m-new", "elsewhere", 20),
         asking("m-old", "elsewhere", 10),
     ];
+    conducting(&mut runtime, thread);
     runtime.refresh_desk_mission_calls();
     runtime.refresh_desk_jobs();
     runtime.compose_desk_threads();
@@ -127,6 +139,7 @@ fn a_thread_works_while_its_mission_runs_and_is_to_read_once_it_closes() {
     let thread = runtime.test_thread();
     runtime.test_thread_mission(thread, "m-1");
     runtime.snapshot.missions.items = vec![mission("m-1", "elsewhere", true, "agent-2")];
+    conducting(&mut runtime, thread);
     runtime.refresh_desk_jobs();
     runtime.compose_desk_threads();
     let row = thread_row(&runtime, thread);
@@ -142,6 +155,7 @@ fn a_thread_works_while_its_mission_runs_and_is_to_read_once_it_closes() {
     assert!(section.reads.is_empty());
 
     runtime.snapshot.missions.items[0].status = MissionStatus::Done;
+    runtime.missions.book.missions[0].status = MissionStatus::Done;
     runtime.snapshot.missions.items[0].closed_at_unix_ms = Some(4_000_000_000_000);
     runtime.desk_note_mission_ended("m-1");
     runtime.refresh_desk_jobs();
@@ -190,7 +204,9 @@ fn a_cancelled_mission_reads_as_a_stop_and_none_is_noted_with_hide_bot_off() {
     let thread = runtime.test_thread();
     runtime.test_thread_mission(thread, "m-1");
     runtime.snapshot.missions.items = vec![mission("m-1", "elsewhere", true, "agent-2")];
+    conducting(&mut runtime, thread);
     runtime.snapshot.missions.items[0].status = MissionStatus::Cancelled;
+    runtime.missions.book.missions[0].status = MissionStatus::Cancelled;
 
     runtime.test_desk_stored().settings.enabled = false;
     runtime.desk_note_mission_ended("m-1");
@@ -213,27 +229,6 @@ fn a_cancelled_mission_reads_as_a_stop_and_none_is_noted_with_hide_bot_off() {
     assert_eq!(row.mark, RowMark::Unread, "a cancel is a stop's plain dot");
 }
 
-/// mission-147: the thread's row stands for the mission its session
-/// conducts, so the time its row at work shows follows that session's last
-/// move, as the Conductor's own row said, not only the thread's own.
-#[test]
-fn a_thread_s_row_time_follows_the_session_conducting_its_mission() {
-    let root = tempfile::tempdir().unwrap();
-    let mut runtime = desk(root.path(), &["b0"]);
-    runtime.start_test_desk();
-    let thread = runtime.test_thread();
-    runtime.desk_thread_spawned(thread, "intent-b0");
-    let own = runtime.desk.threads.line(thread).unwrap().last_at_ms;
-    let mut conductor = session_row("p0", "s0", false, true);
-    conductor.changed_at_unix_ms = Some(own + 60_000);
-    runtime.snapshot.navigator.agents = vec![conductor];
-    runtime.snapshot.missions.items = vec![mission("m-1", "p0", true, "agent-2")];
-    runtime.refresh_desk_jobs();
-    let row = thread_row(&runtime, thread);
-    assert_eq!(row.last_at_unix_ms, own, "the thread itself did not move");
-    assert_eq!(row.moved_at_unix_ms, own + 60_000);
-}
-
 /// mission-147, review round 1 S3: the thread's own agent stopped (its
 /// queue paused, or its process ended under it) leaves the mission it
 /// records running, so the thread stays at work in 작업 중, its row standing
@@ -247,6 +242,7 @@ fn a_stopped_thread_stays_at_work_while_its_mission_runs() {
     let thread = runtime.test_thread();
     runtime.test_thread_mission(thread, "m-1");
     runtime.snapshot.missions.items = vec![mission("m-1", "elsewhere", true, "agent-2")];
+    conducting(&mut runtime, thread);
     runtime.desk.threads.line_mut(thread).unwrap().paused = true;
     runtime.refresh_desk_jobs();
     runtime.compose_desk_threads();
@@ -256,6 +252,7 @@ fn a_stopped_thread_stays_at_work_while_its_mission_runs() {
         [thread]
     );
     runtime.snapshot.missions.items[0].status = crate::missions::MissionStatus::Done;
+    runtime.missions.book.missions[0].status = crate::missions::MissionStatus::Done;
     runtime.refresh_desk_jobs();
     runtime.compose_desk_threads();
     assert_eq!(

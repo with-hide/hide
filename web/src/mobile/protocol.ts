@@ -57,7 +57,7 @@ export type PhoneAgent = {
   starred?: true;
   /** The external tool whose work the row is, by name, leading its second line as on the desktop's sidebar row (PRD hide-external-control B46); absent on the operator's own rows, and from a Mac that predates it. */
   tool?: string;
-  /** What a press on the row opens instead of its detail, the desktop row's (`AgentRow.opens`): a Hide Bot thread, whose bot's face the row wears. Read through `rowOpens`; absent on every other row. */
+  /** What a press on the row opens instead of its detail, as a Mac before PRD bot-thread-conductor laid it: a Hide Bot thread, whose bot's face the row wears. Read through `rowOpens`; a newer Mac sends none, its thread Conductor having no row. */
   opens?: { bot?: string; thread: number };
   /** The same from a Mac before it (1.4.2): read only by `rowOpens`, which can drop it once the phone no longer speaks to a Mac that old. */
   bot_conductor?: { bot?: string; thread: number };
@@ -310,7 +310,8 @@ export type PhoneMission = MissionBrief<PhoneMissionNode> & {
   answer_failed: MissionAnswerFailure | null;
   /** The Views linked to the open decision; absent when none. Each opens the 볼 것 of the agent that opened it. */
   decision_views?: PhoneDecisionView[];
-  conductor: { present: boolean; takes_answers: boolean; name: string; agent_kind: string; agent: AgentKey | null };
+  /** `thread`: the Hide Bot thread that conducts, where a press on the Conductor goes in place of a row (PRD bot-thread-conductor D-15, B4); absent for a pane Conductor and from a Mac before it. */
+  conductor: { present: boolean; takes_answers: boolean; name: string; agent_kind: string; agent: AgentKey | null; thread?: { bot?: string; thread: number } };
   started_at_unix_ms: number | null;
   stale: boolean;
   /** A finished mission's steps hided left out to keep the frame within one relay message; `nodes` is empty then. */
@@ -774,7 +775,7 @@ export type PhoneThreadMade = {
 };
 
 /** A thread's line of 내 차례 (`desk_threads.asks`); only a mission session carries its address to the phone. */
-export type PhoneBotAsk = Omit<DeskThreadAsk, "ask" | "menu" | "mission_pane" | "mission_device"> & { bot: string; ask: DeskAskWords; /** The pane of the mission's session it asks for, which the phone opens to answer it (mission-147); absent otherwise. */ pane_id?: string; /** That pane's device, as the core projection keys it. */ device_id?: string };
+export type PhoneBotAsk = Omit<DeskThreadAsk, "ask" | "menu"> & { bot: string; ask: DeskAskWords; /** The pane of the mission's session it asks for, which the phone opens to answer it (mission-147); absent otherwise. */ pane_id?: string; /** That pane's device, as the core projection keys it. */ device_id?: string };
 
 /** A call on Hide Bot's threads; `send` with `ask` answers that card, `way` saying how. */
 export type BotThreadCall =

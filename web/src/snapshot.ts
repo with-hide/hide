@@ -150,7 +150,7 @@ export type RowTurn = {
   left: { background: number; children: number; subagents: number };
 };
 
-/** A Hide Bot thread a row names (`BotThreadRef`): its bot, absent for the default bot's, and its number. */
+/** A Hide Bot thread a press opens (`BotThreadRef`): its bot, absent for the default bot's, and its number. */
 export type BotThreadRef = { bot?: string; thread: number };
 
 export type AgentRow = {
@@ -164,12 +164,6 @@ export type AgentRow = {
   tool?: ToolWork;
   /** The operator's lists leave this row out (`agent_state::listed_for_operator`); the core's scopes already did, and the phone reads it. */
   unlisted?: boolean;
-  /**
-   * What a press on the row opens instead of its own session (`SidebarAgentSnapshot::opens`, mission-150): the Hide Bot thread that
-   * handed it off as a mission's Conductor, whose bot's face the row wears in its logo's place. The core decides it from the thread
-   * that owns the row; a screen follows it and judges nothing of its own. Absent for every row a press opens itself.
-   */
-  opens?: BotThreadRef;
   resolved?: { at_unix_ms: number; source: "operator" | "automatic" } | null;
   /** Resolved within the last 24 hours, so Sessions still lists it. */
   resolved_recent?: boolean;
@@ -1758,9 +1752,9 @@ export type MissionAnswerState = "sending" | "waiting" | "unconfirmed";
 /** The operator's answer from the banner (`AnswerView`); `option` counts from 1, none for a written answer. */
 /** What a waiting answer waits for (`mission_answer_hold`, `AnswerHold`): the Conductor works, the operator's own typing is in its input, the quiet period just after either, a menu of its own waits, another wait that ends on its own, or `지금 보내기` was pressed. */
 export type MissionAnswerHold = "working" | "typing" | "recent" | "approval" | "other" | "forced";
-export type MissionAnswer = { key: number; text: string; option: number | null; state: MissionAnswerState; /** Absent from an older core and from the phone's relay. */ hold?: MissionAnswerHold };
+export type MissionAnswer = { key: number; text: string; option: number | null; /** Absent for a Hide Bot thread Conductor's answer, which its next turn takes: nothing is typed, so there is no delivery to say (PRD bot-thread-conductor D-07). */ state?: MissionAnswerState; /** Absent from an older core and from the phone's relay. */ hold?: MissionAnswerHold };
 /** Why the last answer did not reach the Conductor, or why one still waits (`session_unreadable`) (`mission_answer_failure`, B28, B39). */
-export type MissionAnswerFailure = "conductor_gone" | "device_disconnected" | "send_failed" | "session_unreadable";
+export type MissionAnswerFailure = "conductor_gone" | "device_disconnected" | "answers_pending" | "send_failed" | "session_unreadable";
 
 /** What a mission event records (`mission_event_kind`, B31). */
 export type MissionEventKind = "planned" | "replanned" | "node" | "retried" | "pr_opened" | "pr_merged" | "landed" | "asked" | "answered" | "answer_undelivered" | "answer_unconfirmed" | "reported" | "cancelled" | "skipped" | "reopened" | "strength" | "hide" | "hide_closed" | "raised" | "raised_to_operator" | "resolved";
@@ -2028,8 +2022,12 @@ export type Mission = {
   exempt: boolean;
   /** Settings › Mission's default when the mission was created, then what its plan names; null for one from before verification strength. */
   strength: MissionStrength | null;
-  /** `takes_answers`: its agent takes an answer typed from the banner, which the doorbell types only into the agents it rings (B26). */
-  conductor: { pane_id: string; name: string; agent_kind: string; session: WorkSession | null; present: boolean; takes_answers: boolean };
+  /**
+   * `takes_answers`: it takes the banner's answer, a Hide Bot thread always and a pane only when the doorbell rings its agent (B26).
+   * `thread`: the Hide Bot thread that conducts, where a press on the Conductor goes in place of its pane, whose bot's face and name and
+   * `#n` it wears (PRD bot-thread-conductor D-15, D-23); absent for a pane Conductor and from a core before it.
+   */
+  conductor: { pane_id: string; name: string; agent_kind: string; session: WorkSession | null; present: boolean; takes_answers: boolean; thread?: BotThreadRef };
   nodes: MissionNode[];
   merge_order: string[];
   /** The nodes left to merge or join, by key, in the order to take them; the core orders them (B18, B25). */
@@ -3572,8 +3570,6 @@ export type DeskAgentState = "checking" | "ready" | "not_fetched" | "preparing" 
 export type DeskAnswered = "typed" | "chose" | "refused";
 /** `desk_approval_state`: how a card was answered; `chosen` on the card says which kind of the agent's options was pressed. */
 export type DeskApprovalState = "waiting" | "allowed" | "rejected" | "closed";
-/** `desk_permission` (D-92): under Desk's box, `allow_all` (the default) answers every request with the agent's allow-once option, `agent` shows each request the agent makes as a card. */
-export type DeskPermission = "allow_all" | "agent";
 /** `desk_option_kind`: the kind ACP gives one of the agent's own options. */
 export type DeskOptionKind = "allow_once" | "allow_always" | "reject_once" | "reject_always" | "other";
 /** One of the agent's own answers to a request, in the agent's order: `desk_approval` sends its `id` back. */
@@ -3979,7 +3975,7 @@ export type DeskSection = {
   selection: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null };
   agents: DeskAgent[];
   /** `enabled` is Settings › 봇's Hide Bot switch, on by default (PRD external-connections B43): off, no entry to Desk is drawn. */
-  settings: { enabled: boolean; location: DeskLocation; /** How many threads answer at once, 1..1000, or `null` for no limit, the default (PRD hide-bot-threads D-07, mission-135). */ threads_cap: number | null; /** How Desk answers its agent's requests, chosen under Desk's box (D-92). */ permission: DeskPermission };
+  settings: { enabled: boolean; location: DeskLocation; /** How many threads answer at once, 1..1000, or `null` for no limit, the default (PRD hide-bot-threads D-07, mission-135). */ threads_cap: number | null; };
   /** The panels' widths the core keeps (PRD desk-2-ui B23); which session, panel and tab show is the window's. */
   lane: DeskLane;
   /** This machine's bots (PRD Hide Bot 2 D-06, D-08), the default bot `hide` first; absent from a core before many bots. */
@@ -4170,16 +4166,11 @@ export type DeskThreadOpener = { kind: "operator" } | { kind: "automation"; id: 
 /** One thread's row (PRD hide-bot-threads, structure 4.2); `rev` moves on every change of the thread, so a window holding it reads it again. */
 /**
  * What deleting a thread can end with it (`DeskThreadEnding`, issue 3784): the sessions it started itself,
- * which `세션도 끝내기` ends as `hide agent end` ends each, with their rows' marks; and the missions it handed off, which
- * run on either way, with how many sessions they run.
+ * which `세션도 끝내기` ends as `hide agent end` ends each, with their rows' marks.
  */
 export type DeskThreadEnding = {
   /** `working`: its work goes on now, which ending it stops, its own turn, what it started or a background task (the core's read). */
   sessions: { pane_id: string; title: string; mark: RowMark; project: string; working: boolean }[];
-  missions: { id: string; title: string }[];
-  mission_sessions: number;
-  /** The ones of `mission_sessions` that have a row, by its name; a session with no row yet has none, and an older core sends no list. */
-  kept?: { pane_id: string; title: string }[];
 };
 
 export type DeskThreadRow = {
@@ -4285,10 +4276,6 @@ export type DeskThreadChildSession = { job: string; pane_id: string | null; titl
 export type DeskThreadAsk = {
   /** `desk:<thread>:<item>`, the item being the waiting card's or the reply read as a question (`deskAskItem`). */
   id: string;
-  /** The pane of the mission's session it asks for (mission-147): the bot never answers it, so the box answers nothing there; absent otherwise. */
-  mission_pane?: string;
-  /** The device of that pane in the core phone projection, including a connected device. */
-  mission_device?: string;
   thread: number;
   /** The bot whose thread asks, whose face its line wears (PRD Hide Bot 2 B18). */
   bot?: string;

@@ -2577,6 +2577,7 @@ pub(super) mod tests {
             lines: Vec::new(),
             lines_cut: 0,
             compactions: Vec::new(),
+            mission_wake: false,
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
@@ -2966,11 +2967,7 @@ pub(super) mod tests {
         fn a_seat_with_a_card_waiting_is_kept_and_a_lowered_cap_closes_after_the_work() {
             let root = tempfile::tempdir().unwrap();
             let (mut runtime, received) = seated(root.path(), 2);
-            assert!(event(
-                &mut runtime,
-                "desk_settings_set",
-                json!({"permission": "agent"})
-            ));
+            crate::runtime::desk::tests::ask_permission(&mut runtime);
             let seats = answering(&mut runtime, &received, &["a", "b"]);
             let (a, a_seat, a_grant, a_tag) = seats[0];
             let (_, b_seat, _, b_tag) = seats[1];
@@ -3305,11 +3302,7 @@ pub(super) mod tests {
                 seat,
                 permission_with(late, "rm -rf /tmp/x", claude_options()),
             );
-            assert!(event(
-                &mut runtime,
-                "desk_settings_set",
-                json!({"permission": "agent"})
-            ));
+            crate::runtime::desk::tests::ask_permission(&mut runtime);
             report(
                 &mut runtime,
                 seat,

@@ -216,14 +216,17 @@ pub struct PhoneSkip {
     pub at_unix_ms: u64,
 }
 
-/// Where the operator's answer is: `sending`, `waiting` or `unconfirmed`.
+/// Where the operator's answer is: `sending`, `waiting` or `unconfirmed`;
+/// none for a Hide Bot thread Conductor's, which its next turn takes and
+/// which has no delivery to say (PRD bot-thread-conductor D-07).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PhoneAnswer {
     pub key: u64,
     pub text: String,
     #[serde(default)]
     pub option: Option<u8>,
-    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -234,6 +237,11 @@ pub struct PhoneConductor {
     pub takes_answers: bool,
     /// The Conductor's row in the phone's list, when it has one, so `대화 ›` opens it.
     pub agent: Option<AgentKey>,
+    /// The Hide Bot thread that conducts, where a press on the Conductor
+    /// goes in place of a row (PRD bot-thread-conductor D-15, B4); absent
+    /// for a pane Conductor and from a core before it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<crate::model::BotThreadRef>,
 }
 
 /// What waits on someone to look at a node (`AttentionView`).
@@ -725,6 +733,8 @@ struct ConductorIn {
     agent_kind: String,
     present: bool,
     takes_answers: bool,
+    #[serde(default)]
+    thread: Option<crate::model::BotThreadRef>,
 }
 
 #[derive(Deserialize)]
@@ -1338,7 +1348,14 @@ fn phone_mission(
             .map_or_else(|| mission.device_id.clone(), |label| (*label).to_owned())
     });
     let conductor = PhoneConductor {
-        agent: listed(&mission.conductor.pane_id),
+        // A thread Conductor has no row: a press opens its thread.
+        agent: mission
+            .conductor
+            .thread
+            .is_none()
+            .then(|| listed(&mission.conductor.pane_id))
+            .flatten(),
+        thread: mission.conductor.thread,
         name: cut(&mission.conductor.name),
         agent_kind: mission.conductor.agent_kind,
         present: mission.conductor.present,
@@ -1692,6 +1709,50 @@ mod tests {
 
     fn projected(rest: &Value) -> PhoneMissions {
         PhoneMissions::project(rest, "local", &project(rest, "local"))
+    }
+
+    /// PRD bot-thread-conductor D-07, D-15, B4, B34: a mission a Hide Bot
+    /// thread conducts reaches the phone with that thread as where a press
+    /// on its Conductor goes, no row, and its answer with no delivery state,
+    /// the shape a phone of 1.4.2 also reads (a nullable `agent`, an absent
+    /// `state` read as being read with nothing to send again); a pane
+    /// Conductor's keeps its row and its answer's state.
+    #[test]
+    fn a_thread_conductor_reaches_the_phone_as_its_thread_and_its_answer_with_no_delivery_state() {
+        let mut by_thread = mission("m1", 10, "running", vec![node("a", json!({}))]);
+        by_thread["conductor"]["thread"] = json!({"bot": "planner", "thread": 109});
+        by_thread["answer"] = json!({"key": 1, "text": "main", "option": 1});
+        let mut by_pane = mission("m2", 11, "running", vec![node("a", json!({}))]);
+        by_pane["answer"] = json!({"key": 1, "text": "main", "option": 1, "state": "unconfirmed"});
+        let wire =
+            serde_json::to_value(projected(&rest(vec![by_thread, by_pane], json!({})))).unwrap();
+        let of = |id: &str| {
+            wire["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        let thread = of("m1");
+        assert_eq!(
+            thread["conductor"]["thread"],
+            json!({"bot": "planner", "thread": 109})
+        );
+        assert_eq!(thread["conductor"]["agent"], Value::Null, "no row opens");
+        assert_eq!(
+            thread["answer"],
+            json!({"key": 1, "text": "main", "option": 1}),
+            "no delivery state"
+        );
+        let pane = of("m2");
+        assert!(pane["conductor"].get("thread").is_none());
+        assert_eq!(
+            pane["conductor"]["agent"],
+            json!({"device_id": "local", "pane_id": "w1:p1"})
+        );
+        assert_eq!(pane["answer"]["state"], "unconfirmed");
     }
 
     /// Mission-126 A1: what a mission asks of the operator reaches the phone
