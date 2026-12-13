@@ -88,7 +88,10 @@ export function AgentLead({ agent, here = true }: { agent: PhoneAgent; here?: bo
  * another computer in the gathered list (`here` false), and a bot the open computer did not send.
  */
 export function useOpensBot(agent: PhoneAgent, here = true): PhoneBot | null {
-  const opens = here ? rowOpens(agent) : null;
+  return useThreadBot(here ? rowOpens(agent) : null);
+}
+
+export function useThreadBot(opens: ReturnType<typeof rowOpens>): PhoneBot | null {
   return usePhone((state) => (opens ? state.bots?.bots.find((bot) => (opens.bot === undefined ? bot.default : bot.id === opens.bot)) ?? null : null));
 }
 

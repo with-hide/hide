@@ -2,6 +2,9 @@ import { MissionTakeOver } from "../MissionTakeOver";
 import { useMemo } from "react";
 import type { Actions } from "../actions";
 import type { MessageKey } from "../i18n/catalogs";
+import { rowBot, rowBotFace } from "../deskBots";
+import { BotFace } from "./bot-mark";
+import { RowButton } from "./ui/row-button";
 import { AgentMark } from "../AgentMark";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
@@ -37,6 +40,25 @@ const STATE_TONE: Partial<Record<ConductorState, string>> = { working: "text-mis
 export const OWNER_ROW = "mx-md mb-sm flex min-w-0 items-center gap-sm text-body";
 
 export function ConductorRow({ mission, actions }: { mission: Mission; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const thread = mission.conductor.thread;
+  const bot = useShellStore((s) => thread ? rowBotFace(thread, s.desk) : null);
+  if (thread && bot && mission.conductor.present) {
+    return (
+      <div className={OWNER_ROW} data-mission-conductor="thread">
+        <RowButton className="gap-sm px-none" onClick={() => actions.openDeskThread(thread.thread, rowBot(thread))}>
+          <BotFace bot={bot} size="mark" />
+          <span className="min-w-0 truncate font-semibold" title={bot.name}>{bot.name}</span>
+          <span className="shrink-0 text-caption text-muted-foreground">#{thread.thread}</span>
+          <span className="ml-auto shrink-0 text-caption">{t("deskBots.row.open")} →</span>
+        </RowButton>
+      </div>
+    );
+  }
+  return <PaneConductor mission={mission} actions={actions} />;
+}
+
+function PaneConductor({ mission, actions }: { mission: Mission; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const local = useShellStore((s) => s.agents);
   const remote = useShellStore((s) => s.rest?.status?.remote);

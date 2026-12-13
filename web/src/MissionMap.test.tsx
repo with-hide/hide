@@ -2003,3 +2003,21 @@ it("writes each change request a mission names as its host does: `!n` on gitlab.
     } finally { await map.unmount(); }
   }
 });
+
+it("opens the conducting thread in its own room from the map, even without a pane or a visible thread row", async () => {
+  useShellStore.setState({ desk: { settings: { enabled: true }, lane: {}, bots: [{ id: "b3", name: "지킬", look: { animal: "fox", color: "teal" } }] } as never });
+  const one = mission({ conductor: { ...mission().conductor, pane_id: "hide:thread:109", thread: { bot: "b3", thread: 109 } } });
+  const map = await mount({ items: [one] });
+  try {
+    const row = map.q("[data-mission-conductor]")!;
+    expect(row.querySelector("[data-bot-face='fox:teal']")).not.toBeNull();
+    expect(row.textContent).toContain("지킬");
+    expect(row.textContent).toContain("#109");
+    expect(map.q("[data-mission-conductor-terminal]")).toBeNull();
+    await act(async () => row.querySelector("button")!.click());
+    expect(useUiStore.getState()).toMatchObject({ screen: { kind: "desk" }, deskRoom: { bot: "b3", thread: 109 } });
+    await map.rerender({ ...one, conductor: { ...one.conductor, thread: { thread: 5 } } });
+    await act(async () => map.q("[data-mission-conductor] button")!.click());
+    expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "hide", thread: 5 });
+  } finally { await map.unmount(); }
+});

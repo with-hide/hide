@@ -464,7 +464,7 @@ const THREAD_ANSWER = "에이전트가 연 파일만 보여 주고, 같은 폴�
 function threadMissionScene(state: SceneState, now: number): Mission | null {
   if (state !== "mission-asks" && state !== "mission-done" && state !== "mission-net") return null;
   const base = missionFixture("running", now).mission;
-  const mission: Mission = { ...base, id: "mission-140", title: "바깥 파일 보기 범위 정리", device_id: "local", conductor: { ...base.conductor, present: true, takes_answers: true } };
+  const mission: Mission = { ...base, id: "mission-140", title: "바깥 파일 보기 범위 정리", device_id: "local", conductor: { ...base.conductor, pane_id: "hide:thread:42", session: null, thread: { thread: 42 }, present: true, takes_answers: true } };
   if (state === "mission-net") {
     const node = mission.nodes.find((one) => one.key === "screen") ?? mission.nodes[0]!;
     const since = now - 43 * MINUTE;
