@@ -1109,7 +1109,7 @@ it("names each step's repository on a mission that works in two, and keeps two r
     await click('[data-phone-tab="missions"]');
     expect(container.querySelector('[data-phone-mission="m-repos"] [data-phone-mission-line]')?.textContent).toBe("Yours to merge · be-b #12");
     await click('[data-phone-mission="m-repos"]');
-    const chip = (key: string) => container.querySelector(`[data-phone-step="${key}"] [data-phone-step-pr]`)?.textContent;
+    const chip = (key: string) => container.querySelector(`[data-phone-step="${key}"] [data-phone-step-pr]`)?.getAttribute("data-phone-step-pr");
     expect([chip("login"), chip("api"), chip("token")]).toEqual(["fe-a #12", "be-a #12", "be-a #13"]);
     // A finished step's line names where it went; its repository is its pull request's.
     expect(container.querySelector('[data-phone-step="api"] [data-phone-step-line]')?.textContent).toBe("Merged → main");

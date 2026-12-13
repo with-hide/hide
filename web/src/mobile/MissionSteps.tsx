@@ -80,7 +80,7 @@ function StepRow({ mission, node }: { mission: PhoneMission; node: PhoneMissionN
         // Once the mission works in several repositories its repository leads the line, or names the pull request where it has one (PRD mission-multi-repo D-18).
         : branch ? [branch.pr ? null : branch.repo, branch.plan ? t(branch.plan === "pr" ? "mission.foot.planPr" : "mission.foot.planDirect") : branch.mark in PR_LOOK ? t(PR_LOOK[branch.mark as PrState].word) : word, branch.to ? `→ ${lineToWords(branch.to, t)}` : null].filter(Boolean).join(" ")
           : result ? resultLineWords(result, t) : word;
-  const pr = branch?.pr ? { label: [branch.repo, linePrLabel(branch.pr)].filter(Boolean).join(" "), look: branch.mark in PR_LOOK ? PR_LOOK[branch.mark as PrState] : null } : null;
+  const pr = branch?.pr ? { repo: branch.repo, number: linePrLabel(branch.pr), label: [branch.repo, linePrLabel(branch.pr)].filter(Boolean).join(" "), look: branch.mark in PR_LOOK ? PR_LOOK[branch.mark as PrState] : null } : null;
   const Icon = pr?.look?.icon;
   // The issues it works on lead its line, as they stand under a card's title (issue 3466); none are pressed here.
   const issues = (node.issues ?? []).map(shortIssueName).join(" ");
@@ -104,9 +104,11 @@ function StepRow({ mission, node }: { mission: PhoneMission; node: PhoneMissionN
           <>
             <span className={cn("min-w-0 flex-1 truncate text-title", look === "waiting" ? "text-subtle-foreground" : "text-foreground")}>{node.title}</span>
             {pr ? (
-              <span className="flex shrink-0 items-center gap-xxs rounded-full bg-secondary px-sm font-mono text-body text-subtle-foreground" data-phone-step-pr={pr.label}>
-                {Icon ? <Icon aria-hidden="true" className={cn("size-(--size-pr-icon)", pr.look?.tone)} /> : null}
-                {pr.label}
+              // The repository's name gives way before the title and the number do (PRD mission-multi-repo D-18).
+              <span className="flex min-w-0 max-w-1/2 shrink-0 items-center gap-xxs rounded-full bg-secondary px-sm font-mono text-body text-subtle-foreground" data-phone-step-pr={pr.label}>
+                {Icon ? <Icon aria-hidden="true" className={cn("size-(--size-pr-icon) shrink-0", pr.look?.tone)} /> : null}
+                {pr.repo ? <span className="min-w-0 truncate" data-phone-step-pr-repo={pr.repo}>{pr.repo}</span> : null}
+                <span className="shrink-0">{pr.number}</span>
               </span>
             ) : null}
           </>

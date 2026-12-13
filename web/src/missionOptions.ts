@@ -33,4 +33,3 @@ export function missionOptions(mission: Pick<Mission, "scope" | "strength" | "ca
   options.push({ key: "cap", short: t("mission.options.cap", { count: mission.cap }), value: t("mission.options.value.cap", { count: mission.cap }), changed: mission.cap !== settings.concurrency, why: null });
   return options;
 }
-

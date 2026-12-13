@@ -48,6 +48,8 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
   // A finished mission whose steps stayed on the Mac has no progress to count.
   const stepsOmitted = mission.nodes_omitted ?? 0;
   const [map, setMap] = useState(false);
+  const destinations = headDestinations(mission);
+  const named = destinations.some((to) => to.repo != null);
   return (
     <main className="flex h-full flex-col" data-phone-mission-page={mission.id}>
       <PageHead
@@ -66,8 +68,8 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
               ) : <span className="min-w-0 truncate">{stateWord}</span>}
             </span>
             {stepsOmitted > 0 ? null : <span className="shrink-0">· {t("mobile.mission.progress", { done, total })}</span>}
-            {/* Where the results go as the desktop's head names it, in the line's own text (Doop 14), only while a step lands there and the Mac sent the branch (PRD mission-destination D-18, D-38, B17). */}
-            {headDestinations(mission).map((to) => <MissionDestinationTag key={to.key} branch={to.branch} repo={to.repo} touch className="shrink-[10] border-none px-none text-body" />)}
+            {/* Where the results go as the desktop's head names it, in the line's own text (Doop 14), only while a step lands there and the Mac sent the branch (PRD mission-destination D-18, D-38, B17); one repository's branch stays on this line. */}
+            {named ? null : destinations.map((to) => <MissionDestinationTag key={to.key} branch={to.branch} touch className="shrink-[10] border-none px-none text-body" />)}
           </span>
         }
         action={
@@ -78,6 +80,12 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
           ) : null
         }
       >
+        {/* Several repositories' branches wrap on a row of their own under the line, each tag whole on a narrow phone, its name and branch cut with `…` only past their own widths (PRD mission-multi-repo D-18). */}
+        {named ? (
+          <div className="mt-xxs flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs text-body" data-phone-mission-destinations={destinations.length}>
+            {destinations.map((to) => <MissionDestinationTag key={to.key} branch={to.branch} repo={to.repo} touch className="border-none px-none text-body" />)}
+          </div>
+        ) : null}
         {mission.nodes.length > 0 ? <div className="mt-sm"><ProgressCells tones={missionCells(mission)} size="head" /></div> : null}
       </PageHead>
       {dim ? (

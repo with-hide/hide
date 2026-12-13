@@ -145,6 +145,28 @@ const asked = (extra: Partial<Mission> = {}): Mission => mission({
   ...extra,
 });
 
+// PRD mission-multi-repo B-5, D-18; PRD mission-destination B60: a change landed directly in be-b names be-b's branch, and one in a
+// repository whose branch Hide does not know names none rather than `main`.
+it("names the branch a landed change went into by its repository's destination, and none while it is not known", async () => {
+  const landed = (repo: string) => ({ delivery: "direct" as const, status: "done" as const, repos: [{ key: repo }], landing: { state: "landed" as const, proof: { by: "in_main" as const, commit: "abc1234def" } } });
+  const nodes = [node("pay", { title: "결제 API", ...landed("be-b") }), node("docs", { title: "문서", ...landed("fe-a") })];
+  const repos = [
+    { key: "shop", label: "shop", root: "/shop", git: false, worked: false },
+    { key: "be-b", label: "be-b", root: "/shop/be-b", git: true, destination: "develop", worked: true },
+    { key: "fe-a", label: "fe-a", root: "/shop/fe-a", git: true, worked: true },
+  ];
+  const map = await mount({ items: [mission({ destination: "main", nodes, repos })] });
+  try {
+    const row = async (key: string) => {
+      await act(async () => card(map, key).click());
+      const commit = map.q(`[data-mission-detail="${key}"] [data-panel-commit]`)!;
+      return [commit.closest("dd")?.previousElementSibling?.textContent, commit.textContent];
+    };
+    expect(await row("pay")).toEqual(["develop", "→ develop abc1234"]);
+    expect(await row("docs")).toEqual(["Goes into", "→ abc1234"]);
+  } finally { map.unmount(); }
+});
+
 it("shows the decision with why, the node it stopped, its wait and the choices as radio rows, and sends a marked choice once on 답하기 (B25, B26, B30; PRD mission-human-gate B19)", async () => {
   const map = await mount({ items: [asked()] });
   try {
