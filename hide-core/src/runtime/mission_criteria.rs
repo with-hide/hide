@@ -204,7 +204,7 @@ impl Runtime {
     /// request's head, which is the work that reached main. None when Hide
     /// cannot read it, its machine not answering included, and then no
     /// check passes.
-    fn node_head(
+    pub(super) fn node_head(
         &self,
         mission: &Mission,
         node: &NodeState,
@@ -234,6 +234,14 @@ impl Runtime {
             .flat_map(|workspace| &workspace.checkouts)
             .find(|checkout| checkout.path == folder)
             .and_then(|checkout| checkout.head_sha().map(str::to_owned))
+            // A repository a mission names that no project row holds is read
+            // by its path on this machine (PRD mission-multi-repo D-3, S9).
+            .or_else(|| {
+                (device == self.node.as_str())
+                    .then(|| self.catalog_paths.place(folder))
+                    .flatten()
+                    .and_then(|place| place.head_oid.clone())
+            })
     }
 
     /// Freezes the commit a done node without a pull request finished on
@@ -745,8 +753,26 @@ impl Runtime {
                             .map(|checkout| checkout.path.clone())
                             .ok_or("mission_checkout_unknown")?,
                     };
-                    let moved =
-                        next.set_check_folder(&mission.device_id, &actor.device_id, &folder);
+                    // A node of another repository than the folder's is
+                    // checked in that repository: a checkout of it where the
+                    // check ran, else its main worktree on the mission's
+                    // machine (PRD mission-multi-repo D-16, review S9).
+                    let (device, folder) = match mission
+                        .node_repository(row)
+                        .filter(|repository| repository.git && repository.root != mission.project)
+                    {
+                        Some(repository)
+                            if self
+                                .catalog_project_of(&actor.device_id, &folder)
+                                .is_none_or(|project| project.root_path != repository.root)
+                                && (actor.device_id == mission.device_id
+                                    || actor.desk_thread_number().is_some()) =>
+                        {
+                            (mission.device_id.clone(), repository.root)
+                        }
+                        _ => (actor.device_id.clone(), folder),
+                    };
+                    let moved = next.set_check_folder(&mission.device_id, &device, &folder);
                     let mut effect = next.criteria[at]
                         .record(pass, evidence, summary, commit, rerun, recorder)?;
                     // A check recorded on a node already done is the proof

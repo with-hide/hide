@@ -117,7 +117,6 @@ pub fn split_refusal(refusal: &str) -> (&str, Option<&str>) {
             | "mission_gate_passed"
             | "mission_machine_node_refused"
             | "mission_machine_no_repository"
-            | "mission_device_no_repository"
             | "mission_repo_unknown"
             | "mission_repo_key_invalid"
             | "mission_repo_twice"

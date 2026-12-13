@@ -29,6 +29,14 @@ pub struct Blueprint {
     pub nodes: Vec<NodePlan>,
 }
 
+impl NodePlan {
+    /// The key of the repository the node works in: its first, else the
+    /// home's, which an empty list stands for (PRD mission-multi-repo D-7).
+    pub fn repo_key<'a>(&'a self, home: &'a str) -> &'a str {
+        self.repos.first().map_or(home, String::as_str)
+    }
+}
+
 impl Blueprint {
     pub(crate) fn node(&self, key: &str) -> Option<&NodePlan> {
         self.nodes.iter().find(|node| node.key == key)

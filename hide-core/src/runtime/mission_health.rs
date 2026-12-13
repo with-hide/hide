@@ -787,6 +787,11 @@ impl Runtime {
             return rest_moved;
         }
         self.missions.health_made = made;
+        // A worker's repository a plain folder's node waits for is bound
+        // once the ledger reads again, whether or not a pull request read
+        // came with it (D-19, review S8).
+        let node = self.node.as_str().to_owned();
+        self.bind_worker_repositories(&node, now);
         let ids: Vec<String> = self
             .missions
             .book

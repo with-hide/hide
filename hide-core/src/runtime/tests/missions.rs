@@ -2650,6 +2650,70 @@ fn merged_fix() -> crate::runtime::mission_cleanup::Target {
     }
 }
 
+/// Review S12 (PRD mission-multi-repo D-12, D-13): on a device that holds
+/// two clones of the node's repository, cleanup retires the merged branch
+/// in the clone its worker ran in, never the first one listed, and none
+/// when Hide cannot tell which.
+#[test]
+fn a_merged_branch_is_retired_in_the_device_clone_its_worker_ran_in() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    done_with_pull(&mut runtime);
+    let mut read = repository_read(PROJECT, Some("R_1"));
+    read.projects[0].pull_requests = vec![pull(7, "a1", PullRequestBadge::Merged, None)];
+    runtime.github = read;
+    runtime
+        .snapshot
+        .status
+        .remote
+        .push(device_status("connected", Vec::new()));
+    let (first, second) = ("/Users/example/fixture", "/Users/example/fixture-2");
+    let mut clones = repository_read(first, Some("R_1"));
+    clones
+        .projects
+        .extend(repository_read(second, Some("R_1")).projects);
+    runtime.device_github.insert(DEVICE.into(), clones);
+    let mut listed = crate::device_catalog::DeviceWorktrees::default();
+    for root in [first, second] {
+        listed.projects.insert(
+            root.into(),
+            crate::model::ProjectWorktreesSnapshot {
+                root_path: root.into(),
+                worktrees: vec![crate::model::WorktreeSnapshot {
+                    path: format!("{root}.worktrees/fix"),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        );
+    }
+    runtime.device_worktrees.insert(DEVICE.into(), listed);
+    let worker = |runtime: &mut Runtime, project: Option<String>| {
+        let (_, mut record) = far_agent("agent-9", "far");
+        record.project = project;
+        let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+        ledger.agents.retain(|row| row.id != "agent-9");
+        ledger.agents.push(record);
+        runtime.delivery_ledger = Ok(Arc::new(ledger));
+        runtime.missions.book.missions[0].nodes[0].agent_id = Some("agent-9".into());
+    };
+    let on_device = |runtime: &Runtime| -> Vec<String> {
+        runtime
+            .mission_cleanup_targets()
+            .into_iter()
+            .filter(|target| target.machine == DEVICE)
+            .map(|target| target.root)
+            .collect()
+    };
+    worker(&mut runtime, Some(format!("{second}.worktrees/fix")));
+    assert_eq!(on_device(&runtime), [second]);
+    worker(&mut runtime, None);
+    assert!(
+        on_device(&runtime).is_empty(),
+        "two clones and no registration: none guessed"
+    );
+}
+
 /// Operator decision 2026-11-02: with the switch on, a done node's merged
 /// branch is retired, and only on GitHub's fresh answer holding every pull
 /// request the node names merged or closed; off, missions retire nothing.
@@ -18799,6 +18863,72 @@ fn a_destination_hide_cannot_find_lands_nothing_and_holds_the_missions_own_close
     assert_eq!(mission_status(&runtime), MissionStatus::Done);
 }
 
+/// PRD mission-multi-repo D-6, review S11: a mission whose nodes land in
+/// two repositories holds its own close while either repository's
+/// destination is lost; the other repository's answer finding its own
+/// destination does not let it go.
+#[test]
+fn a_lost_destination_of_one_repository_holds_the_close_whatever_the_other_answers() {
+    let (_home_folder, home_repo, home) = repository(&["feat/x", "feat/a"]);
+    let (lib_folder, lib_repo, lib) = repository(&["feat/y", "feat/b"]);
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    runtime.own_node = Arc::new(hide_node::Local::new(Some(lib_folder.path().to_owned())));
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Two repositories"}),
+    )
+    .unwrap();
+    in_repository(&mut runtime, &home);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "plan", "plan": {"destination": "feat/x",
+            "repos": {"lib": {"path": lib, "destination": "feat/y"}},
+            "nodes": [
+                {"key": "a", "title": "A", "kind": "change", "delivery": "direct", "criteria": ["a works"]},
+                {"key": "b", "title": "B", "kind": "change", "delivery": "direct", "repos": ["lib"],
+                 "criteria": ["b works"]},
+            ]}}),
+    )
+    .unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    with_worker_and_reviewer(&mut runtime);
+    for (node, agent, pane) in [("a", "agent-2", "recipient"), ("b", "agent-3", "reviewer")] {
+        command(
+            &mut runtime,
+            "sender",
+            json!({"op": "node", "node": node, "patch": {"status": "working", "agent_id": agent, "branch": format!("feat/{node}")}}),
+        )
+        .unwrap();
+        command(&mut runtime, pane, record_of(node, "c1", json!({}))).unwrap();
+        command(
+            &mut runtime,
+            "sender",
+            json!({"op": "node", "node": node, "patch": {"status": "done"}}),
+        )
+        .unwrap();
+    }
+    let device = crate::node::TEST_NODE;
+    let home_host = Host(hide_host::serve::Env::standalone(Some(home_repo.clone())));
+    let lib_host = Host(hide_host::serve::Env::standalone(Some(lib_repo.clone())));
+    merge_into(&home_repo, "feat/x", "feat/a");
+    merge_into(&lib_repo, "feat/y", "feat/b");
+    // Home's destination is gone; lib's answers and finds its own.
+    git_in(&home_repo, &["branch", "-q", "-D", "feat/x"]);
+    runtime.read_outside_through(device, &home, &home_host);
+    runtime.read_outside_through(device, &lib, &lib_host);
+    assert!(runtime.missions.outside.destination_lost("mission-1"));
+    runtime.drive_mission_health(crate::runtime::unix_milliseconds());
+    assert_eq!(mission_status(&runtime), MissionStatus::Running);
+    // Home's found again: nothing holds the close.
+    git_in(&home_repo, &["branch", "-q", "feat/x", "feat/a"]);
+    runtime.read_outside_through(device, &home, &home_host);
+    runtime.read_outside_through(device, &lib, &lib_host);
+    assert!(!runtime.missions.outside.destination_lost("mission-1"));
+}
+
 /// A published mission cut to what its record alone decides, as
 /// `scripts/release_state/scenario.py` (`published_mission`) cut what the
 /// release itself published.
@@ -18842,11 +18972,22 @@ fn published(mission: &Value) -> Value {
                 row.insert(name.into(), field(node, name));
             }
             let list = |name: &str| node[name].as_array().cloned().unwrap_or_default();
+            // As `published_mission` cuts it: by repository and number once
+            // the mission works in two or more, by number otherwise.
+            let named = mission["repos"].as_array().map_or(0, |repos| {
+                repos.iter().filter(|repo| repo["worked"] == true).count()
+            }) > 1;
             row.insert(
                 "prs".into(),
                 list("prs")
                     .iter()
-                    .map(|pull| pull["number"].clone())
+                    .map(|pull| {
+                        if named {
+                            json!([pull["repo"], pull["number"]])
+                        } else {
+                            pull["number"].clone()
+                        }
+                    })
                     .collect(),
             );
             row.insert(
@@ -24225,7 +24366,8 @@ fn a_hand_back_keeps_the_raises_and_the_card_comes_back_after_another_rest() {
     let handed = wake.handed_back.clone().unwrap();
     assert_eq!(handed.nodes, ["cause"]);
     assert_eq!(handed.parent.as_deref(), Some("recipient"));
-    let words = crate::runtime::missions::wake_words(mission, wake, runtime.mission_unit(mission));
+    let unit = runtime.mission_unit(mission);
+    let words = crate::runtime::missions::wake_words(mission, wake, &|_| unit);
     assert!(words.contains("node cause") && words.contains("recipient was told first"));
     assert_eq!(net_view(&runtime), None, "the card leaves at once");
     assert_eq!(

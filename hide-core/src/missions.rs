@@ -2581,23 +2581,18 @@ impl Mission {
     /// The node a spawn's intent names as its worker's,
     /// `<mission id>:<node key>` (`hide mission help`); none for another
     /// intent, such as a checker's.
+    ///
+    /// A fresh worker's intent, `<mission>:<node>:<n>` (the guide's hand-over
+    /// to a new attempt in the same place), names the same node, so its
+    /// admission, start refusal, profile and place read it as the first
+    /// worker's do (PRD mission-multi-repo P-27, review S6).
     pub(crate) fn intent_node(&self, intent: &str) -> Option<Node<'_>> {
-        intent
-            .strip_prefix(&self.id)
-            .and_then(|rest| rest.strip_prefix(':'))
-            .and_then(|key| self.node(key))
-    }
-
-    /// The node a worker's spawn intent names: `<mission>:<node>`, or a
-    /// fresh worker's `<mission>:<node>:<n>`, the guide's hand-over to a new
-    /// attempt in the same place (PRD mission-multi-repo P-27).
-    pub(crate) fn worker_intent_node(&self, intent: &str) -> Option<Node<'_>> {
-        self.intent_node(intent).or_else(|| {
-            let (named, attempt) = intent.rsplit_once(':')?;
-            if attempt.is_empty() || !attempt.bytes().all(|byte| byte.is_ascii_digit()) {
-                return None;
-            }
-            self.intent_node(named)
+        let key = intent.strip_prefix(&self.id)?.strip_prefix(':')?;
+        self.node(key).or_else(|| {
+            let (key, attempt) = key.rsplit_once(':')?;
+            (!attempt.is_empty() && attempt.bytes().all(|byte| byte.is_ascii_digit()))
+                .then(|| self.node(key))
+                .flatten()
         })
     }
 
@@ -4219,7 +4214,16 @@ fn plan_table(
     use crate::mission_repos::{MISSION_REPO_LIMIT, RepoPlan, RepoRead, case_twin, resolve_path};
     let home = mission.home_key();
     let keys = planned_keys(mission, input);
-    if keys.iter().filter(|key| **key != home).count() + 1 > MISSION_REPO_LIMIT {
+    // The limit counts the home and the repositories a node works in: a
+    // `repos` entry no node names leaves the table and takes no room
+    // (review O2).
+    let used: BTreeSet<String> = input
+        .nodes
+        .iter()
+        .flat_map(|node| crate::workflow::planned_repos(&mission.blueprint, node))
+        .filter(|key| *key != home)
+        .collect();
+    if used.len() + 1 > MISSION_REPO_LIMIT {
         return Err(refusal(
             "mission_repos_too_many",
             &format!("the mission: at most {MISSION_REPO_LIMIT}"),
@@ -4244,7 +4248,12 @@ fn plan_table(
         ));
     }
     let mut table: Vec<RepoPlan> = Vec::new();
-    for key in keys.iter().filter(|key| **key != home) {
+    // Only the repositories a node works in make the table: a `repos`
+    // entry no node names is left out, and takes no room (review O2).
+    for key in keys
+        .iter()
+        .filter(|key| **key != home && used.contains(*key))
+    {
         let was = mission.blueprint.repo(key);
         let given = input.repos.get(key);
         let path = given
@@ -4356,13 +4365,26 @@ fn check_repos_kept(
     repositories: &[crate::mission_repos::Repository],
 ) -> Result<(), String> {
     let before = mission.repositories();
-    for node in mission.nodes().filter(|node| node.state.started()) {
+    // A node keeps its repository once it started or holds work there, a
+    // check's folder or commit recorded before any worker included (review
+    // S10); a node of a plain-folder home that holds no folder work of its
+    // own may be given the Git repository its pull requests are in, which is
+    // how a node a build before repositories kept is named (D-19, S8).
+    for node in mission
+        .nodes()
+        .filter(|node| node.state.started() || node.state.holds_work())
+    {
         let Some(plan) = after.node(&node.key) else {
             continue;
         };
         let was = crate::workflow::node_repository(&before, &node.plan.repos);
         let now = crate::workflow::node_repository(repositories, &plan.repos);
+        let unbound = was.is_some_and(|was| !was.git)
+            && node.state.folder.is_none()
+            && node.state.remote_folder.is_none()
+            && node.state.commit.is_none();
         if was.map(|repo| &repo.root) != now.map(|repo| &repo.root)
+            && !unbound
             && let Some(was) = was
         {
             return Err(crate::coordination::refusal(

@@ -83,15 +83,26 @@ impl Runtime {
             return Vec::new();
         }
         let ledger = self.delivery_state().ok();
-        let held: HashSet<&str> = self
+        // A branch a node still at work holds, in that node's repository:
+        // another repository's branch of the same name holds nothing here
+        // (review S12).
+        let held: HashSet<(String, &str)> = self
             .missions
             .book
             .missions
             .iter()
             .filter(|mission| mission.status.open())
-            .flat_map(|mission| &mission.nodes)
-            .filter(|node| !node.status.finished())
-            .filter_map(|node| node.branch.as_deref())
+            .flat_map(|mission| {
+                mission
+                    .nodes()
+                    .filter(|node| !node.status.finished())
+                    .filter_map(move |node| {
+                        let root = mission
+                            .node_repository(node)
+                            .map_or_else(|| mission.project.clone(), |repository| repository.root);
+                        Some((root, node.state.branch.as_deref()?))
+                    })
+            })
             .collect();
         let mut targets = BTreeSet::new();
         for mission in &self.missions.book.missions {
@@ -132,7 +143,8 @@ impl Runtime {
                 // request the one of the same GitHub repository where the
                 // node's worker ran when that is another machine that
                 // answers; a direct change runs on the mission's machine.
-                let mut places = vec![(mission.device_id.clone(), repository.root)];
+                let root = repository.root;
+                let mut places = vec![(mission.device_id.clone(), root.clone())];
                 let branches: Vec<&str> = if node.prs.is_empty() {
                     // A direct change once Hide read its branch in the
                     // destination (PRD mission-destination D-48), which needs
@@ -185,12 +197,31 @@ impl Runtime {
                         .filter(|machine| {
                             *machine != mission.device_id && self.device_answers(machine)
                         });
-                    if let (Some(machine), Some(repository)) = (elsewhere, github.repository_id())
-                        && let Some(project) = self
+                    // The clone the worker ran in: its registration's project
+                    // there, else the one clone of the repository there; none
+                    // is guessed among several (review S12).
+                    if let (Some(machine), Some(repository)) = (elsewhere, github.repository_id()) {
+                        let clones: Vec<&str> = self
                             .github_projects_on(machine)
-                            .find(|project| project.repository_id() == Some(repository))
-                    {
-                        places.push((machine.to_owned(), project.root_path.clone()));
+                            .filter(|project| project.repository_id() == Some(repository))
+                            .map(|project| project.root_path.as_str())
+                            .collect();
+                        let worker_root = node.agent_id.as_deref().and_then(|id| {
+                            let record = ledger
+                                .as_deref()?
+                                .agents
+                                .iter()
+                                .find(|record| record.id == id)?;
+                            self.device_root_of(&record.machine, record.project.as_deref()?)
+                        });
+                        let clone = match (worker_root, clones.as_slice()) {
+                            (Some(root), _) => clones.contains(&root).then_some(root),
+                            (None, [one]) => Some(*one),
+                            (None, _) => None,
+                        };
+                        if let Some(clone) = clone {
+                            places.push((machine.to_owned(), clone.to_owned()));
+                        }
                     }
                     pulls
                         .into_iter()
@@ -201,7 +232,7 @@ impl Runtime {
                         .collect()
                 };
                 for branch in branches {
-                    if open.contains(branch) || held.contains(branch) {
+                    if open.contains(branch) || held.contains(&(root.clone(), branch)) {
                         continue;
                     }
                     for (machine, root) in &places {

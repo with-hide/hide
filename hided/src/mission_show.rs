@@ -367,6 +367,19 @@ fn names_repos(repos: &Value) -> bool {
     }) >= 2
 }
 
+/// The destination of the one repository a mission's nodes work in, when
+/// that is not its home (a plain-folder home, or a home whose nodes all
+/// work in another repository); None when the home is the one worked or
+/// none is, whose destination the mission's own `destination` names.
+fn worked_destination(repos: &Value) -> Option<&str> {
+    let repos = repos.as_array()?;
+    let worked: Vec<&Value> = repos.iter().filter(|repo| repo["worked"] == true).collect();
+    match worked.as_slice() {
+        [one] if !std::ptr::eq(*one, repos.first()?) => one["destination"].as_str(),
+        _ => None,
+    }
+}
+
 /// The key of the repository `node` works in, its first.
 fn node_repo(node: &Value) -> Option<&str> {
     node["repos"][0]["key"].as_str()
@@ -556,7 +569,9 @@ fn draw_mission(mission: &Value, now: u64) -> Result<String, String> {
             })
             .collect();
         let _ = writeln!(out, "repos · {}", each.join(" · "));
-    } else if let Some(destination) = mission["destination"].as_str() {
+    } else if let Some(destination) =
+        worked_destination(&mission["repos"]).or_else(|| mission["destination"].as_str())
+    {
         let _ = writeln!(out, "destination · {destination}");
     }
     // The scope's line, said only when the plan gave the operator a merge
@@ -1658,6 +1673,29 @@ mod tests {
         let placed = gate_line(json!({"key": "gate", "kind": "human", "state": "open",
             "text": "배포된 화면", "after": 3}));
         assert!(placed.contains("after step 3 · 배포된 화면"), "{placed}");
+    }
+
+    /// PRD mission-multi-repo D-18, review S15: a mission whose nodes all
+    /// work in one repository besides its home names no repository, and its
+    /// head says where that repository's results go, not the home's.
+    #[test]
+    fn one_worked_repository_besides_the_home_names_its_own_destination() {
+        let mut value = mission();
+        value["mission"]["destination"] = json!("main");
+        value["mission"]["repos"] = json!([
+            {"key": "shop", "label": "shop", "root": "/shop", "git": true, "destination": "main", "worked": false},
+            {"key": "fe-a", "label": "fe-a", "root": "/shop/fe-a", "git": true, "destination": "develop", "worked": true},
+        ]);
+        let text = draw(&value, NOW).unwrap();
+        assert!(text.contains("\ndestination · develop\n"), "{text}");
+        assert!(!text.contains("repos · "), "{text}");
+        value["mission"]["repos"][0]["worked"] = json!(true);
+        value["mission"]["repos"][1]["worked"] = json!(false);
+        assert!(
+            draw(&value, NOW)
+                .unwrap()
+                .contains("\ndestination · main\n")
+        );
     }
 
     /// PRD mission-destination B1, B15: a mission that records where its
