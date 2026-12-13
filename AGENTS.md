@@ -72,6 +72,7 @@ A pull request whose diff touches a screen (`web/src`, `site/`, `design/`) shows
 
 - **Build Output Belongs To Its Worktree**: every build lands inside the worktree that made it and is never shared or redirected, and `scripts/verify-cargo.sh` and `scripts/verify-web.sh` are the only Rust and web verification entrypoints; read the table in `docs/BUILD.md`, then the pieces under `docs/build/` whose Code paths cover what you change.
 - The root checkout stays on `main`, and every branch is worked on in its own sibling worktree; remove a checkout Hide shows with `hide checkout remove <path>`, never a raw `git worktree remove` (`docs/delivery.md`, Removing a worktree).
+- For a shared macOS builder, [run an attached remote check](docs/build/entrypoints.md#an-attached-check-on-a-shared-macos-builder) with `scripts/verify-remote.py` and the builder's existing lock. Never wait on a detached job's result file alone or restart an unconfirmed job.
 - **The Installed App Is The Operator's**: replace `/Applications/hide.app` only when the operator asked for it in the session doing the replacing, keep what you replace, and say which build answered a live check; `docs/dev-runtime.md`, The installed app is the operator's, owns the steps and the incident behind them.
 - **Evidence Belongs Outside The Repository**: screenshots, traces, sample output, run logs, browser profiles and verification transcripts go under local-only `agents/runs/<slug>/`, never into a commit; `docs/contributing/pull-requests.md`, Evidence, owns why and how a document cites a finding instead.
 

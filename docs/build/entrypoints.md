@@ -1,6 +1,6 @@
 # Verify entrypoints and build inputs
 
-- Code: `scripts/verify-cargo.sh`, `scripts/verify-web.sh`, `scripts/merge-hide-cli-contract.py`, `contracts/hide-cli.json`, `hided/build.rs`
+- Code: `scripts/verify-remote.py`, `scripts/verify-cargo.sh`, `scripts/verify-web.sh`, `scripts/merge-hide-cli-contract.py`, `contracts/hide-cli.json`, `hided/build.rs`
 - Index: [BUILD.md](../BUILD.md)
 
 ## Two entrypoints
@@ -75,6 +75,27 @@ They require macOS with Cargo.
 The Windows/Linux package smoke uses an isolated HOME and state folder to check the command from a fresh shell, both configured agent hooks and the completed retirement row.
 It then uses a second complete package fixture with an executable overlay that changes the daemon hash, proving replacement, refreshed command and hook paths, same-build reuse and standalone refusal.
 All test daemons and temporary files are cleaned up on failure as well as success.
+
+## An attached check on a shared macOS builder
+
+For a remote Rust check, prepare a private clean Git checkout of the commit on the builder and check free space first.
+Use the absolute remote checkout path and the same absolute lock path as every other build on that machine.
+Keep the SSH command attached and let your runtime notify you when it exits, including when it fails.
+
+```sh
+python3 scripts/verify-remote.py --host "$builder" --checkout "$checkout" --lock "$lock" --commit "$(git rev-parse HEAD)" fmt-check
+```
+
+The helper reports the disk, waits up to an hour for the shared lock and runs one `scripts/verify-cargo.sh` command under it.
+It checks the commit and clean tree under the lock before and after the command.
+Keep the checkout exclusive throughout and clean up only your own outputs after the process ends.
+The host needs noninteractive SSH, macOS `lockf` and the pinned toolchain.
+SSH probes a silent connection every 15 seconds and allows three missed replies.
+On disconnect the helper checks the host's boot session once.
+A different session means the builder restarted.
+An unchanged or unreadable session leaves the result unknown, even if the source looks unchanged.
+Check the remote process and lock holder before starting anything again.
+The helper never retries a job or treats a missing result as success.
 
 ## Merging contracts/hide-cli.json
 
