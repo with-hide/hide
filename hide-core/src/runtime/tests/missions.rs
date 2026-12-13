@@ -25149,3 +25149,53 @@ fn a_closed_mission_keeps_its_lines_and_pull_state_without_a_checkout_or_host_re
     runtime.note_mission_pulls(crate::node::TEST_NODE, &listed);
     assert_eq!(node_view(&runtime, "fix").criteria_met, before.criteria_met);
 }
+
+#[test]
+fn a_closed_mission_keeps_the_ci_it_finished_with_when_the_pull_closed_unmerged() {
+    for (checks, count) in [
+        (PullRequestChecks::None, 3),
+        (PullRequestChecks::Passing, 4),
+    ] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        running_criteria_mission(&mut runtime);
+        met_fix(&mut runtime);
+        for (node, status) in [("fix", "done"), ("docs", "dropped")] {
+            command(
+                &mut runtime,
+                "sender",
+                json!({"op": "node", "node": node, "patch": {"status": status}}),
+            )
+            .unwrap();
+        }
+        command(
+            &mut runtime,
+            "sender",
+            json!({"op": "close", "end": "merge_wait"}),
+        )
+        .unwrap();
+        assert_eq!(mission_status(&runtime), MissionStatus::MergeWait);
+        let publish = |runtime: &mut Runtime, pulls| {
+            let read = github(pulls, false);
+            runtime.github = read.clone();
+            runtime.note_mission_pulls(crate::node::TEST_NODE, &read);
+        };
+        let mut closed = pull(7, HEAD, PullRequestBadge::Closed, None);
+        closed.checks = checks;
+        publish(&mut runtime, vec![closed.clone()]);
+        assert_eq!(mission_status(&runtime), MissionStatus::Done);
+        assert_eq!(node_view(&runtime, "fix").criteria_met, count);
+        closed.checks = PullRequestChecks::None;
+        for later in [vec![], vec![closed]] {
+            publish(&mut runtime, later);
+            let view = node_view(&runtime, "fix");
+            assert_eq!(view.criteria.len(), count as usize);
+            assert_eq!(view.criteria_met, count);
+            assert_eq!(view.pr_state, Some(crate::model::PrState::Closed));
+        }
+        let mut reopened = pull(7, OTHER_HEAD, PullRequestBadge::Open, None);
+        reopened.checks = PullRequestChecks::Failed;
+        publish(&mut runtime, vec![reopened]);
+        assert_eq!(line_state(&runtime, "ci"), CriterionState::Fail);
+    }
+}

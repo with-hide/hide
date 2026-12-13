@@ -1198,14 +1198,12 @@ pub(super) fn read_mission_ci(
         let Some(project) = plans.get(at).and_then(|plan| reads.of_plan(plan)) else {
             continue;
         };
-        // A later listing can omit checks for a merged pull request.
-        // Keep the result accepted at close. Open pulls still give news
-        // that can reopen a mission.
+        // Both a merge and a close end the merge wait. Later lists can
+        // omit the pull or its checks. A reopened pull still brings news.
         if node.finished_in(mission.status)
-            && node
-                .current_pr()
-                .and_then(|pr| node.seen(pr))
-                .is_some_and(|seen| seen.merged)
+            && let Some(pr) = node.current_pr()
+            && node.seen(pr).is_some_and(|seen| seen.merged || seen.closed)
+            && pull_in(Some(project), pr).is_none_or(|pull| pull.badge.is_settled())
         {
             continue;
         }
