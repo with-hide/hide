@@ -916,6 +916,9 @@ pub(crate) struct PlanRepositoryAsk {
 /// (`Runtime::mission_folder_reads`); past it the oldest asked goes.
 const MISSION_FOLDER_READ_LIMIT: usize = 64;
 
+const NO_DEVICE_REPOSITORY_NAME: &str =
+    "no named repository link and no origin that identifies a repository on a supported code host";
+
 /// What Hide read of a device folder's repository
 /// (`Runtime::mission_folder_read`).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -5941,7 +5944,12 @@ impl Runtime {
         // read of its own clones, none included (review S5).
         if spawn
             && let Some(place) = place
-            && self.device_root_of(machine, place).is_none()
+            && self.device_root_of(machine, place).is_none_or(|root| {
+                // A previous request for an unlisted folder may have read
+                // another clone. Check its current origin off the lock even
+                // when the earlier host read is pending or refused.
+                self.mission_folder_asked(machine, root) && self.project_worktrees_on(machine, root).is_none()
+            })
             && repository.is_some()
         {
             return Ok(());
@@ -6000,10 +6008,10 @@ impl Runtime {
         };
         match place {
             Some(place) => match self.device_root_of(machine, place) {
-                Some(root) if clones.contains(&root) => {}
                 // A project there whose repository has another id; one whose
                 // id is not read yet is not known to be another (review S5).
                 Some(root) => match self.mission_folder_read(machine, root) {
+                    FolderRead::Id(id) if Some(id.as_str()) == repository => {}
                     FolderRead::Id(_) => {
                         return refused(format!("{place} is a clone of another repository"));
                     }
@@ -6047,6 +6055,11 @@ impl Runtime {
     /// id (PRD mission-multi-repo D-13): the id, a read that failed with
     /// what to fix, or nothing yet (a read pending, or none asked).
     pub(crate) fn mission_folder_read(&self, machine: &str, root: &str) -> FolderRead {
+        if let Some(listed) = self.project_worktrees_on(machine, root)
+            && self.device_repository_name(machine, root, listed).is_none()
+        {
+            return FolderRead::Failed(NO_DEVICE_REPOSITORY_NAME.into());
+        }
         let Some(project) = self
             .github_projects_on(machine)
             .find(|project| project.root_path == root)
@@ -6066,21 +6079,38 @@ impl Runtime {
         }
     }
 
-    /// Whether a spawn asked the device `machine` to read the repository at
-    /// `root` and that read is still kept (`mission_folder_reads`).
-    pub(crate) fn mission_folder_asked(&self, machine: &str, root: &str) -> bool {
-        self.mission_folder_reads
-            .iter()
-            .any(|(device, folder, _)| device == machine && folder == root)
+    fn mission_folder_name(&self, machine: &str, root: &str) -> Option<&str> {
+        self.mission_folder_reads.iter()
+            .find(|(device, folder, _)| device == machine && folder == root)
+            .map(|(_, _, name)| name.as_str())
     }
 
-    /// Asks the device `machine` to read the repository at `root`, whose
-    /// `origin` names `name`, on its next read of its projects
-    /// (`mission_folder_reads`); the oldest asked goes past the cap.
+    pub(crate) fn mission_folder_asked(&self, machine: &str, root: &str) -> bool {
+        self.mission_folder_name(machine, root).is_some()
+    }
+
+    /// Only a name observed on this spawn may reuse an unlisted folder's
+    /// answer. A missing origin also retires the previous poll and id.
+    pub(crate) fn read_spawn_folder(&mut self, machine: &str, root: &str, name: Option<&str>) -> FolderRead {
+        if self.project_worktrees_on(machine, root).is_some() {
+            return self.mission_folder_read(machine, root);
+        }
+        let previous = self.mission_folder_name(machine, root);
+        if previous != name || (name.is_none() && self.github_project_on(machine, root).is_some()) {
+            self.reset_device_repository(machine, root);
+            self.mission_folder_reads.retain(|(device, folder, _)| device != machine || folder != root);
+            if let Some(name) = name {
+                self.ask_mission_folder_read(machine, root, name);
+            }
+        }
+        match name {
+            Some(_) => self.mission_folder_read(machine, root),
+            None => FolderRead::Failed(NO_DEVICE_REPOSITORY_NAME.into()),
+        }
+    }
+
+    /// Add a new unlisted root to the device poll, oldest asked first.
     pub(crate) fn ask_mission_folder_read(&mut self, machine: &str, root: &str, name: &str) {
-        let asked =
-            |(device, folder, _): &(String, String, String)| device == machine && folder == root;
-        self.mission_folder_reads.retain(|read| !asked(read));
         self.mission_folder_reads
             .push((machine.to_owned(), root.to_owned(), name.to_owned()));
         if self.mission_folder_reads.len() > MISSION_FOLDER_READ_LIMIT {

@@ -1226,6 +1226,22 @@ fn a_device_folder_is_judged_by_its_repositorys_id_once_its_device_read_it() {
             json!({"op": "node", "node": "fix", "patch": {"reviewer": id}}),
         )
     };
+    // A listed Git folder with neither a named link nor a usable origin
+    // will never produce a host answer. A named link makes a read possible.
+    const NO_ORIGIN: &str = "/Users/example/no-origin";
+    runtime.device_worktrees.get_mut(DEVICE).unwrap().projects.insert(
+        NO_ORIGIN.into(),
+        crate::model::ProjectWorktreesSnapshot { root_path: NO_ORIGIN.into(), ..Default::default() },
+    );
+    let refused = spawn(&runtime, NO_ORIGIN).unwrap_err();
+    let (code, why) = crate::coordination::split_refusal(&refused);
+    assert_eq!(code, "mission_machine_no_repository");
+    assert!(why.is_some_and(|why| why.contains(NO_ORIGIN) && why.contains("origin")), "{refused}");
+    let mut settings = crate::project_settings::ProjectSettings::new(DEVICE, NO_ORIGIN);
+    settings.repository = Some(crate::project_settings::RepositoryConnection::Repository { repository: "acme/lib".into() });
+    runtime.snapshot.ui_state.project_settings.insert(crate::project_settings::key(DEVICE, NO_ORIGIN), settings);
+    assert_eq!(spawn(&runtime, NO_ORIGIN).unwrap_err(), "mission_projects_loading");
+    assert!(runtime.device_github_request(DEVICE, std::time::Instant::now()).projects.iter().any(|project| project.root == Path::new(NO_ORIGIN)));
     // The spawn into a folder the device lists no project of is admitted
     // with the node's repository's id, which it compares with what the
     // device reads there before anything is made.

@@ -1200,7 +1200,7 @@ fn device_read(spawner: &Spawner, fact: Fact) {
 
 /// A caller on this machine, beside the connected device of `spawner()`:
 /// the same fixture with this machine's `sender` registered and speaking.
-fn caller_here_with_device() -> Spawner {
+pub(super) fn caller_here_with_device() -> Spawner {
     let mut spawner = spawner();
     let actor = Actor {
         pane_id: "sender".into(),

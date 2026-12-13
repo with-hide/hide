@@ -77,6 +77,11 @@ A node's worker may leave out `--repo`: its spawn works in its node's repository
 Hide checks every local node worker's repository before reserving the intent, even when the plan names no destination.
 It compares `--repo` with the node's repository on that machine by the Git directory every worktree of a repository shares (`mission_destination` in `coordination/executor.rs`), so another spelling of the folder, a link to it or one of its worktrees is the repository; a path's text decides nothing, since a destination dropped for a spelling started the worker from the Conductor's checkout instead (with-hide/hide#2634).
 A node's worker sent to another repository is refused with `mission_other_repository`, whose detail names both folders, rather than started without the destination, and nothing is reserved, so the same intent with the node's repository is the worker's spawn; the Conductor's other spawns into another repository of that machine start from that repository's own branch, since the destination is a branch of the mission's home.
+A listed device folder needs a named repository connection or an origin that a supported host recognizes.
+Without either, Hide explains why it cannot read the repository (`mission_device_no_repository`).
+For an unlisted folder each spawn reads the current origin before it uses a host id.
+A changed origin retires the previous answer and a late response cannot restore it.
+While the new read is pending, retry the same intent (`mission_projects_loading`).
 The CLI sends `--repo` and `--path` in the machine's own spelling of the folders they name, as `hide diff open` sends its path; with `--device` they are that device's paths and go as typed.
 The `windows check` lane runs these spawn tests on every pull request that plans it, since the case they guard is Windows' own spelling of a folder.
 The destination a mission records at its creation is the branch the worktree catalog last read for the checkout, with no Git call of its own: with no window showing the project, or right after a `git switch`, that can be the branch from before, so the guide has the Conductor compare `도착` with the checkout's branch and name the right one in the plan.
