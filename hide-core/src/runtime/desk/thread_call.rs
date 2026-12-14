@@ -269,8 +269,12 @@ impl Runtime {
                     send.mentions,
                     files,
                     send.intent,
-                    (send.author, surface),
-                    (source, send.context.as_deref()),
+                    super::PostFrom {
+                        opener: send.author,
+                        surface,
+                        source,
+                        context: send.context.as_deref(),
+                    },
                 )?;
                 let item = self.desk.threads.body(thread).map(|body| body.head.item);
                 (thread, item)

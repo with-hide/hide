@@ -46,6 +46,8 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "session/new") return send({ id, result: { sessionId: "seat-" + process.pid } });
   if (method === "session/prompt") {
     const text = params.prompt.map((part) => part.text).join(" ");
+    // What the agent was handed, for a spec that checks what reached it beside what the thread draws.
+    fs.writeFileSync(path.join(__dirname, "last-prompt.txt"), text);
     const step = [...text.matchAll(/exercise (folder|scoped|mentioned|default)/g)].at(-1)?.[1];
     if (step) {
       const out = path.join(__dirname, step + ".json");

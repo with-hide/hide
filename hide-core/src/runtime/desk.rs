@@ -687,6 +687,18 @@ pub(super) struct Answering {
     pub context: Option<String>,
 }
 
+/// Who a window's or a connection's post is from and where it was asked
+/// (`Runtime::desk_thread_post`).
+pub(super) struct PostFrom<'a> {
+    pub opener: crate::model::DeskThreadOpener,
+    /// Where the operator posted it from; none for a connection's.
+    pub surface: Option<crate::product_analytics::ActiveSurface>,
+    /// The place it is its bot's source conversation of (mission-156).
+    pub source: Option<crate::model::DeskThreadSource>,
+    /// What its agent alone reads after the words (`DeskThreadSend::context`).
+    pub context: Option<&'a str>,
+}
+
 /// What reaches a source message's agent (mission-156, E2): its words, then
 /// where it was asked, which the conversation never draws; its picture is
 /// among the message's files.
@@ -1361,12 +1373,14 @@ impl Runtime {
         mentions: Vec<DeskMention>,
         files: Vec<DeskAttachment>,
         intent: Option<String>,
-        (opener, surface): (
-            crate::model::DeskThreadOpener,
-            Option<crate::product_analytics::ActiveSurface>,
-        ),
-        (source, context): (Option<crate::model::DeskThreadSource>, Option<&str>),
+        from: PostFrom<'_>,
     ) -> Result<u64, &'static str> {
+        let PostFrom {
+            opener,
+            surface,
+            source,
+            context,
+        } = from;
         let bot = self.desk.bots.live(bot)?.id.clone();
         let selection = self.desk_box_selection(&bot);
         let thread = self.desk_thread_from_post(Post {

@@ -1,0 +1,113 @@
+// Ask with a hotkey's small window against a real daemon and the stand-in bot seat (mission-156, E1 to E4): only the
+// two together show that a question asked over another app joins the bot's one hotkey conversation, that its answer
+// reads in the small window, that its agent got what was on the screen, and that the conversation stands in 개요 and
+// not in the room's list. The desktop host is stood in for by `window.hideAsk`, as its preload exposes it.
+import { expect, test, type Page } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
+import { prepareBotSeat } from "./bot-seat";
+import { startFixture } from "./engine-fixture";
+import { startHided } from "./hided-fixture";
+import { enterWorkspace } from "./wire";
+import type { AskUpdate } from "../src/hostAsk";
+
+test.describe.configure({ timeout: 180_000 }); // wait-ok: a fixture, a daemon and its bot seat, started and stopped whole
+
+/** The host's side of `window.hideAsk`: what the page asked of it, and a way to hand the page the pick. */
+async function standInHost(page: Page) {
+  await page.addInitScript(() => {
+    const listeners: ((update: unknown) => void)[] = [];
+    const host = { calls: [] as string[], current: null as unknown, push: (update: unknown) => { host.current = update; for (const one of listeners) one(update); } };
+    (window as unknown as { __ask: typeof host }).__ask = host;
+    (window as unknown as { hideAsk: unknown }).hideAsk = {
+      onUpdate: (listener: (update: unknown) => void) => {
+        listeners.push(listener);
+        if (host.current) listener(host.current);
+        return () => listeners.splice(listeners.indexOf(listener), 1);
+      },
+      endPicking: () => host.calls.push("endPicking"),
+      close: () => host.calls.push("close"),
+      setHeight: () => undefined,
+    };
+  });
+  return {
+    push: (update: AskUpdate) => page.evaluate((one) => (window as unknown as { __ask: { push: (update: unknown) => void } }).__ask.push(one), update),
+    calls: () => page.evaluate(() => (window as unknown as { __ask: { calls: string[] } }).__ask.calls),
+  };
+}
+
+const pick = (session: string): AskUpdate => ({
+  session,
+  picking: true,
+  state: "ready",
+  target: { kind: "window", app: "Slack", title: "#release" },
+  failure: null,
+  bundle: {
+    v: 1, kind: "window", unit: "point", capturedAt: Date.now(), app: { name: "Slack", pid: 1 },
+    window: { id: "w1", title: "#release", bounds: [0, 0, 800, 600], url: null }, focus: null,
+    pieces: [{ role: "text", text: "Ship 1.4.4 at seven?", depth: 0, bounds: null, visible: true }], elements: [],
+    image: { mime: "image/jpeg", data: Buffer.from("not really a jpeg").toString("base64"), width: 10, height: 10, area: [0, 0, 10, 10], scale: 1 },
+    completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, image: "captured" },
+  },
+});
+
+test("a question from the small window joins the hotkey conversation, answers there, and opens in Hide", async ({ page }) => {
+  const engine = await startFixture({ agents: false });
+  let daemon = await startHided(engine, "ask-window", undefined, {}, true);
+  try {
+    const prepared = await prepareBotSeat(engine, daemon);
+    daemon = prepared.daemon;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${daemon.origin}/#token=${daemon.token}`);
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    await expect(page.locator("[data-desk-chat-column] [data-desk-composer-input]")).toBeVisible();
+
+    const ask = await page.context().newPage();
+    const host = await standInHost(ask);
+    await ask.goto(`${daemon.origin}/?ask=1&lang=en&host=electron&platform=darwin#token=${daemon.token}`);
+    await host.push(pick("p1"));
+    const box = ask.locator("[data-desk-composer-input]");
+    await expect(box).toBeFocused();
+    await expect(ask.locator("[data-ask-target-name]")).toHaveText("Slack · window");
+
+    // An empty Enter sends nothing.
+    await box.press("Enter");
+    await expect(ask.locator("[data-ask-conversation]")).toHaveCount(0);
+    expect(await host.calls()).toEqual([]);
+
+    // Enter: the answer reads in the small window, the pick ends, and the agent got what was on the screen.
+    await box.fill("What does this ask?");
+    await box.press("Enter");
+    const conversation = ask.locator("[data-ask-conversation]");
+    await expect(conversation).toContainText("What does this ask?");
+    await expect(conversation).toContainText("Done");
+    expect(await host.calls()).toEqual(["endPicking"]);
+    const prompt = fs.readFileSync(path.join(prepared.seat, "last-prompt.txt"), "utf8");
+    expect(prompt).toContain("What does this ask?");
+    expect(prompt).toContain("<asked-over>");
+    expect(prompt).toContain('"Ship 1.4.4 at seven?"');
+
+    // Hide's window: not in the room's list, one row of 개요's 다른 곳에서 온 대화, which opens it with its picture.
+    await expect(page.locator("[data-desk-thread-row]")).toHaveCount(0);
+    const source = page.locator('[data-desk-glance-source="hotkey"]');
+    await expect(source).toContainText("Hotkey");
+    await source.click();
+    const thread = page.locator("[data-hide-bot-thread]");
+    await expect(thread).toContainText("What does this ask?");
+    await expect(thread.locator('[data-desk-attachment-open="Slack · window.jpg"], [role="img"][aria-label="Slack · window.jpg"]')).toHaveCount(1);
+    const number = await thread.getAttribute("data-hide-bot-thread");
+
+    // ⌘Enter from the next press: the same conversation, and Hide's window comes to it from another screen.
+    await enterWorkspace(page, "fixture");
+    await expect(thread).toHaveCount(0);
+    await host.push(pick("p2"));
+    await box.fill("Put it in the calendar");
+    await box.press("Meta+Enter");
+    await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toContainText("Put it in the calendar");
+    expect(await host.calls()).toEqual(["endPicking", "endPicking", "close"]);
+    await expect(page.locator("[data-desk-thread-row]")).toHaveCount(0);
+  } finally {
+    daemon.stop();
+    engine.stop();
+  }
+});
