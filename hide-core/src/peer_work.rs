@@ -96,8 +96,7 @@ fn row(agent: &PhoneAgent, group: &str) -> WorkRow {
 /// as its notifier rings them (`push::TurnList`), so a line shows on the
 /// machine that opens this one exactly while it rings. Work it placed on
 /// another machine is not passed on, an external tool's work is the tool's,
-/// in no one's shared list (D-50), and a connection request stays on this
-/// machine (`LineKind::stays_here`).
+/// in no one's shared list (D-50).
 ///
 /// A mission line carries the project it works in and the mission as this
 /// machine's phones receive it (`missions`), which the reader's screen words

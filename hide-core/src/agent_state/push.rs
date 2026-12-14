@@ -8,8 +8,7 @@
 //! approval, a block, a raised ask, a person's turn or an unread failure,
 //! never a finished turn or a View alone), or a line no agent row carries
 //! (`OWN_GROUPS` names which of those stand in 내 차례: a mission's own row, an
-//! automation stopped for a person, a Hide Bot thread that asks, a connection
-//! request that waits). Each line
+//! automation stopped for a person or a Hide Bot question). Each line
 //! carries what its notice says, where a tap opens (its key), since when it
 //! waits, and the asks it stands for, each under a key that stays the same
 //! across a restart of the daemon (`TurnRow::asks`), so a line once rung is
@@ -399,8 +398,7 @@ struct MissionAsksIn {
 
 impl OwnAsks {
     /// The lines from the core's `rest` (`missions` and the device scope's
-    /// `mission_asks`, `automation_asks`, `automation_looks` and
-    /// `connection_requests`) and its
+    /// mission and automation items) and its
     /// automations section, each in the group `OWN_GROUPS` names.
     pub fn read(rest: &Value, automations: Option<&AutomationsSnapshot>) -> Self {
         let ids = |field: &str| -> Vec<&str> {

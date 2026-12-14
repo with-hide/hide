@@ -231,7 +231,7 @@ pub struct Scope {
     pub connection_requests: [(); 0],
     /// The updates this machine asked of a paired machine that did not
     /// happen, each its own Needs You line on the scope of the core's
-    /// machine, counted as `connection_requests` are; it never rings and no
+    /// machine. It never rings and no
     /// phone reads it, since only this computer's Help can ask again
     /// (with-hide/hide#3786).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1573,7 +1573,7 @@ fn with_desk_reads(scope: &mut Scope, reads: &[u64]) {
 }
 
 /// Counts the paired machines' failed updates with the agents that are
-/// Needs You, as a connection request is counted.
+/// Needs You.
 fn with_peer_updates(scope: &mut Scope, lines: &[PeerUpdateLine]) {
     count_own(scope, OWN_GROUPS.peer_updates, lines.len());
     scope.peer_updates.extend(lines.iter().cloned());

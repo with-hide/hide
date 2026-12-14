@@ -23,8 +23,6 @@
 //! that stand are never more than the lines listed and those in their
 //! grace: an older one left standing for no line is withdrawn.
 //!
-//! A connection request's line rings on its own, outside any batch: it stays
-//! on this machine (`LineKind::stays_here`).
 //!
 //! Lines that enter within one settle window go as one notice
 //! (`LineKind::List`, "내 차례 N건 · <first> 외 N-1건"), whose tap opens 내

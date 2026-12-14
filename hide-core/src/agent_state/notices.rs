@@ -43,8 +43,7 @@ pub struct Notice {
     pub alerts: Alerts,
 }
 
-/// Where an item belongs: the pane, mission, automation, Hide Bot thread or
-/// connection request it is about, on the device whose list holds it, or a
+/// The pane, mission, automation or thread on its device, or a
 /// line a paired machine told of its own, on that machine.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
