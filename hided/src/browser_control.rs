@@ -388,7 +388,9 @@ impl BrowserControl {
     pub fn owner_mark(&self, pid: i32) -> Option<String> {
         let mut hosts = self.hosts.lock().ok()?;
         live(&mut hosts);
-        hosts.get(&pid).map(|host| format!("{pid}.{}", host.started))
+        hosts
+            .get(&pid)
+            .map(|host| format!("{pid}.{}", host.started))
     }
 
     /// Whether `pid` registered a window here that still runs.

@@ -990,9 +990,11 @@ mod tests {
         // Review S5: a thread that could not be asked for any other reason
         // leaves no screen to decide in its place.
         let mut lost = held();
-        let noted = ask_for_screen(&mut lost, true, |_, _| {
-            Err("desk_thread_unavailable".into())
-        });
+        let noted = ask_for_screen(
+            &mut lost,
+            true,
+            |_, _| Err("desk_thread_unavailable".into()),
+        );
         assert_eq!(noted, Some(("p-1".to_owned(), "failed")));
         let text = format_result(&lost);
         assert!(text.contains("could not ask the operator"), "{text}");

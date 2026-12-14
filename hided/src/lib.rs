@@ -95,10 +95,10 @@ mod product_analytics;
 pub mod ps_cli;
 pub mod relay;
 pub mod remote_screen;
-mod screen_notes;
 pub mod role;
 pub mod screen_event;
 pub mod screen_net;
+mod screen_notes;
 pub mod screen_sign_in;
 pub mod seat;
 pub mod server;
@@ -626,7 +626,8 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
     // takeover): a question settled in a thread (its card, Needs You, the
     // phone) reaches the host holding the request, off the core's owner
     // thread (`screen_notes.rs`).
-    let screen_notes = screen_notes::ScreenNotes::start(Arc::clone(&browser_control), Arc::downgrade(&core));
+    let screen_notes =
+        screen_notes::ScreenNotes::start(Arc::clone(&browser_control), Arc::downgrade(&core));
     {
         let notes = Arc::clone(&screen_notes);
         core.on_screen_answer(move |answer| notes.answer(&answer));

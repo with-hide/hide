@@ -2590,12 +2590,8 @@ fn owner_loop(
                 line,
                 reply,
             } => {
-                let _ = reply.send(core.desk_thread_screen_ask(
-                    &device,
-                    &caller,
-                    (&id, &host),
-                    &line,
-                ));
+                let _ =
+                    reply.send(core.desk_thread_screen_ask(&device, &caller, (&id, &host), &line));
             }
             Command::Automation {
                 call,
