@@ -538,7 +538,10 @@ pub(crate) fn format_result(result: &Value) -> String {
         }
         // The host runs only a click or a wheel scroll with the real mouse; typing,
         // a key and a send are the operator's (`screenStep` in the desktop host).
-        let mouse = matches!(result["physical"]["kind"].as_str(), Some("click" | "scroll"));
+        let mouse = matches!(
+            result["physical"]["kind"].as_str(),
+            Some("click" | "scroll")
+        );
         if result["takeover"]["id"].is_null() && !mouse {
             let _ = writeln!(
                 out,
