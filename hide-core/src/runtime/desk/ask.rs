@@ -647,8 +647,16 @@ mod tests {
         assert_eq!(bot.state(), DeskThreadState::Asking);
         // Review S7 (astra): while its host runs, another host's coming or
         // going takes nothing of its question.
-        let live = |hosts: &[&str]| hosts.iter().map(|host| (*host).to_owned()).collect::<Vec<_>>();
-        assert_eq!(bot.runtime.desk_withdraw_screen_asks(&live(&["41", "4"])), 0);
+        let live = |hosts: &[&str]| {
+            hosts
+                .iter()
+                .map(|host| (*host).to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            bot.runtime.desk_withdraw_screen_asks(&live(&["41", "4"])),
+            0
+        );
         assert_eq!(bot.runtime.desk_withdraw_screen_asks(&live(&["4"])), 1);
         assert!(bot.asks().is_empty());
         assert_eq!(bot.runtime.desk_withdraw_screen_asks(&[]), 0);

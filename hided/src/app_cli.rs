@@ -789,7 +789,11 @@ mod tests {
 
         let mut late = held();
         let noted = ask_for_screen(&mut late, true, |_, _| Err("desk_ask_unsaved".into()));
-        assert_eq!(noted, Some(("p-1".to_owned(), "thread")), "a card late to disk still stands");
+        assert_eq!(
+            noted,
+            Some(("p-1".to_owned(), "thread")),
+            "a card late to disk still stands"
+        );
 
         let mut refused = held();
         let noted = ask_for_screen(&mut refused, true, |_, _| Err("desk_not_running".into()));

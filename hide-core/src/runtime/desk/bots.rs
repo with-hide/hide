@@ -1221,7 +1221,14 @@ impl Runtime {
         let screens: Vec<(u64, String)> = numbers
             .iter()
             .filter_map(|&number| {
-                let screen = self.desk.threads.line(number)?.ask.as_ref()?.screen.clone()?;
+                let screen = self
+                    .desk
+                    .threads
+                    .line(number)?
+                    .ask
+                    .as_ref()?
+                    .screen
+                    .clone()?;
                 Some((number, screen))
             })
             .collect();

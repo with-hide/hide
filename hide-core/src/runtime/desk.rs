@@ -1789,7 +1789,14 @@ impl Runtime {
         // turn starts, sends it as soon as nothing stands before it.
         let id = body.conversation.next_id();
         let to_agent = if answers {
-            self.desk_answer_ask(thread, text, id, (way, ask.is_some()), surface, author.clone())
+            self.desk_answer_ask(
+                thread,
+                text,
+                id,
+                (way, ask.is_some()),
+                surface,
+                author.clone(),
+            )
         } else {
             None
         };
