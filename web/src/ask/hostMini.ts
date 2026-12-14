@@ -17,16 +17,16 @@ export const SCREEN_ID_MAX = 64;
 export const SCREEN_LINE_MAX = 200;
 
 /**
- * Where a request was asked: `pending` until `hided` says, `thread` when it is the thread's question too, `mini` when only
- * the mini asks, `uncertain` when `hided` could not tell (or never said): the thread's card answers if the page finds one,
- * else the mini does.
+ * Where a request was asked: `pending` until `hided` says, `thread` when it is the thread's question too (its card is the
+ * one answer), `mini` when only the mini asks. A request `hided` never placed is not answered anywhere (review S5).
  */
-export type MiniAsked = "pending" | "thread" | "uncertain" | "mini";
+export type MiniAsked = "pending" | "thread" | "mini";
 
 /** How long a finished step's line stays before it goes (Doop ③ 끝남: 3 s, fading from 2.5 s). */
 export const MINI_DONE_MS = 3_000;
 
-export type MiniActionKind = "click" | "fill" | "type" | "press" | "scroll" | "submit";
+/** What a step does with the real mouse and keyboard; it never sends (`stepRefusal`). */
+export type MiniActionKind = "click" | "fill" | "type" | "press" | "scroll";
 
 /** What the mini shows now. */
 export type MiniView =
@@ -42,10 +42,10 @@ export type MiniView =
 export type HideMiniBridge = {
   /** Every view the host shows, the current one first. */
   onView(listener: (view: MiniView) => void): () => void;
-  /** The operator answered request `id` in the mini, for a request only the mini asks (`asked: "mini"`, or `uncertain` with no card); a thread's request is answered on its card. */
+  /** The operator answered request `id` in the mini, for a request only the mini asks (`asked: "mini"`); a thread's request is answered on its card. */
   settle(id: string, allow: boolean): void;
-  /** The page drew request `id` with 멈추기 within reach: the host runs a step only after this (review S8). */
-  shown(id: string): void;
+  /** The page drew request `id`'s `kind` view: the host runs a step only once its `using` view, 멈추기 in it, stands (review S8). */
+  shown(id: string, kind: Exclude<MiniView["kind"], "idle">): void;
   /** 멈추기: the running step stops at once. */
   stop(): void;
   /** The expand arrow: Hide's window comes forward on the conversation. */
@@ -58,7 +58,7 @@ declare global {
   }
 }
 
-const KINDS: ReadonlySet<string> = new Set(["click", "fill", "type", "press", "scroll", "submit"]);
+const KINDS: ReadonlySet<string> = new Set(["click", "fill", "type", "press", "scroll"]);
 const OUTCOMES: ReadonlySet<string> = new Set(["done", "unconfirmed", "stopped", "failed"]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -71,7 +71,7 @@ export function readMiniView(value: unknown): MiniView | null {
   if (value.kind === "idle") return { kind: "idle" };
   if (!isLine(value.id, SCREEN_ID_MAX) || value.id === "" || !isThread(value.threadId) || !isLine(value.line, SCREEN_LINE_MAX)) return null;
   const base = { id: value.id, threadId: value.threadId, line: value.line };
-  if (value.kind === "asking") return value.asked === "pending" || value.asked === "thread" || value.asked === "uncertain" || value.asked === "mini" ? { kind: "asking", ...base, asked: value.asked } : null;
+  if (value.kind === "asking") return value.asked === "pending" || value.asked === "thread" || value.asked === "mini" ? { kind: "asking", ...base, asked: value.asked } : null;
   if (value.kind === "using") return { kind: "using", ...base };
   if (value.kind !== "done") return null;
   if (typeof value.outcome !== "string" || !OUTCOMES.has(value.outcome) || typeof value.action !== "string" || !KINDS.has(value.action)) return null;

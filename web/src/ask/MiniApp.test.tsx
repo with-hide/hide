@@ -85,24 +85,7 @@ it("asks with the step's line and answers the thread's question as its card, lea
   // The host runs the step on the core's answer, never on the mini's own press (review O3).
   expect(bridge.settle).not.toHaveBeenCalled();
   // The host learns the page drew the request, 멈추기 within reach (review S8).
-  expect(bridge.shown).toHaveBeenCalledWith("s-1");
-});
-
-// Review S5, S6: hided could not say where it asked; the thread's card answers when it stands, else the mini does.
-it("answers an uncertain request on the thread's card when there is one, else alone", async () => {
-  threadPage();
-  await render({ ...asking, asked: "uncertain" });
-  await press("[data-mini-allow]");
-  expect(calls.sends).toEqual([{ thread: 4, text: "허락", mentions: [], ask: 9, way: "choice" }]);
-  expect(bridge.settle).not.toHaveBeenCalled();
-  await act(async () => root!.unmount());
-  root = null;
-  calls.page = null;
-  calls.sends = [];
-  await render({ ...asking, asked: "uncertain" });
-  await press("[data-mini-allow]");
-  expect(calls.sends).toEqual([]);
-  expect(bridge.settle).toHaveBeenCalledWith("s-1", true);
+  expect(bridge.shown).toHaveBeenCalledWith("s-1", "asking");
 });
 
 it("offers nothing to press until hided says where the request was asked, nor on a card answered elsewhere", async () => {
@@ -142,6 +125,8 @@ it("says it is using the screen with 멈추기, then what it did, and opens the 
   threadPage();
   await render({ kind: "using", id: "s-1", threadId: 4, line: "x" });
   expect(text("[data-mini-title]")).toBe("Using your screen");
+  // The host runs the step only once this view, 멈추기 in it, is drawn (review S8).
+  expect(bridge.shown).toHaveBeenLastCalledWith("s-1", "using");
   expect(text("[data-mini-line]")).toBe("캘린더에 일정 넣기");
   await press("[data-mini-stop]");
   expect(bridge.stop).toHaveBeenCalledOnce();

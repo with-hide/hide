@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AdNode, AdSnapshot, AdWindow } from "../agentDesktop";
-import type { PhysicalAction, PhysicalPoint } from "../act/contract";
-import { chunks, findTarget, landed, REFOCUS_LIMIT, runScreenStep, TARGET_DRIFT, TYPE_CHUNK, typesReturn, type HeadedTool } from "./step";
+import { valueMark, type PhysicalAction, type PhysicalPoint } from "../act/contract";
+import { chunks, findTarget, landed, REFOCUS_LIMIT, runScreenStep, stepRefusal, TARGET_DRIFT, TYPE_CHUNK, type HeadedTool } from "./step";
 
 // A desktop the step drives: the windows and which is in front, the pointer, the Message field and what it holds.
 type World = {
@@ -29,13 +29,17 @@ type World = {
   drops: boolean;
   /** The pointer does not go back where it is moved. */
   pointerStuck: boolean;
+  /** A command cut off while it runs (멈추기 ends the headed child): it throws after it may have acted. */
+  cutOn: string | null;
+  /** The operator types into the field after this many of the step's characters landed. */
+  operatorTypesAfter: number | null;
 };
 
 const TARGET: AdWindow = { id: "w-kakao", title: "Friends", app_name: "KakaoTalk", pid: 11, bounds: { x: 100, y: 100, width: 400, height: 640 }, is_focused: false };
 const OTHER: AdWindow = { id: "w-hide", title: "Hide", app_name: "Hide", pid: 12, bounds: { x: 600, y: 0, width: 800, height: 900 }, is_focused: true };
 
 function world(overrides: Partial<World> = {}): World {
-  return { windows: [TARGET, OTHER], front: OTHER.id, cursor: { x: 5, y: 6, unit: "point" }, log: [], value: "", fieldFocused: false, stealAfterReads: null, blurAfter: null, stuck: false, stopOn: null, gone: false, twin: false, drops: false, pointerStuck: false, ...overrides };
+  return { windows: [TARGET, OTHER], front: OTHER.id, cursor: { x: 5, y: 6, unit: "point" }, log: [], value: "", fieldFocused: false, stealAfterReads: null, blurAfter: null, stuck: false, stopOn: null, gone: false, twin: false, drops: false, pointerStuck: false, cutOn: null, operatorTypesAfter: null, ...overrides };
 }
 
 /** The target window's tree where the window stands now: the Search button and the Message field move with it. */
@@ -57,6 +61,10 @@ function tool(w: World, stop: { stopped: boolean; restoring: boolean }): HeadedT
   const step = (name: string) => {
     w.log.push(name);
     if (w.stopOn && name.startsWith(w.stopOn)) stop.stopped = true;
+    if (w.cutOn && name.startsWith(w.cutOn)) {
+      stop.stopped = true;
+      throw new Error("cancelled");
+    }
   };
   return {
     async windows() {
@@ -89,6 +97,10 @@ function tool(w: World, stop: { stopped: boolean; restoring: boolean }): HeadedT
         selected = false;
       }
       if (!(w.drops && parts % 2 === 0)) w.value += text;
+      if (w.operatorTypesAfter !== null && [...w.value].length >= w.operatorTypesAfter) {
+        w.value += "!";
+        w.operatorTypesAfter = null;
+      }
       if (w.blurAfter !== null && [...w.value].length >= w.blurAfter) {
         w.fieldFocused = false;
         w.blurAfter = null;
@@ -110,7 +122,7 @@ function tool(w: World, stop: { stopped: boolean; restoring: boolean }): HeadedT
 }
 
 const click: PhysicalAction = { kind: "click", app: "KakaoTalk", windowId: TARGET.id, windowTitle: "Friends", ref: "@r1:2", label: "Search", point: { x: 470, y: 130, unit: "point" } };
-const message = (kind: "fill" | "type", text: string): PhysicalAction => ({ kind, app: "KakaoTalk", windowId: TARGET.id, windowTitle: "Friends", ref: "@r1:4", label: "Message", point: { x: 200, y: 710, unit: "point" }, text });
+const message = (kind: "fill" | "type", text: string, value = ""): PhysicalAction => ({ kind, app: "KakaoTalk", windowId: TARGET.id, windowTitle: "Friends", ref: "@r1:4", label: "Message", point: { x: 200, y: 710, unit: "point" }, text, valueMark: valueMark(value) });
 
 async function run(action: PhysicalAction, w: World, stop = { stopped: false, restoring: false }) {
   return runScreenStep(action, tool(w, stop), { cursor: () => w.cursor, selectAll: "cmd+a", erase: "backspace", stop });
@@ -138,7 +150,7 @@ describe("a screen step the operator allowed", () => {
   it("types a fill in parts into the field it checked, after selecting what was there, and counts what it read back", async () => {
     const w = world({ value: "old" });
     const text = "가".repeat(TYPE_CHUNK + 5);
-    const outcome = await run(message("fill", text), w);
+    const outcome = await run(message("fill", text, "old"), w);
     expect(outcome).toMatchObject({ outcome: "done", typed: TYPE_CHUNK + 5, restored: true });
     expect(w.value).toBe(text);
     expect(w.log.filter((line) => line.startsWith("press"))).toEqual([`press cmd+a ${TARGET.id}`]);
@@ -146,7 +158,7 @@ describe("a screen step the operator allowed", () => {
 
   it("empties a field for an empty fill and reads that it is empty", async () => {
     const w = world({ value: "old" });
-    const outcome = await run(message("fill", ""), w);
+    const outcome = await run(message("fill", "", "old"), w);
     expect(outcome).toMatchObject({ outcome: "done", typed: 0 });
     expect(w.log.filter((line) => line.startsWith("press"))).toEqual([`press cmd+a ${TARGET.id}`, `press backspace ${TARGET.id}`]);
     expect(w.value).toBe("");
@@ -186,31 +198,65 @@ describe("a screen step the operator allowed", () => {
   it("scrolls with the wheel and presses a key at the element holding the keyboard, without a click", async () => {
     const w = world({ fieldFocused: true });
     await run({ ...click, kind: "scroll", direction: "down", amount: 3 }, w);
-    await run({ kind: "submit", method: "press", app: "KakaoTalk", windowId: TARGET.id, windowTitle: "Friends", ref: "@r1:4", label: "Message", key: "return" }, w);
+    await run({ kind: "press", app: "KakaoTalk", windowId: TARGET.id, windowTitle: "Friends", ref: "@r1:4", label: "Message", key: "tab" }, w);
     expect(w.log).toContain("wheel 470,130 0 -3");
-    expect(w.log).toContain(`press return ${TARGET.id}`);
+    expect(w.log).toContain(`press tab ${TARGET.id}`);
     expect(w.log.filter((line) => line.startsWith("click"))).toEqual([]);
   });
 
   // Review S9 (astra): a window-wide scroll has no element to find; it needs only its window.
-  it("scrolls a whole window at its point without looking for an element", async () => {
-    const w = world({ gone: true });
-    const outcome = await run({ kind: "scroll", app: "KakaoTalk", windowId: TARGET.id, windowTitle: "Friends", label: "down", point: { x: 300, y: 420, unit: "point" }, direction: "down", amount: 2 }, w);
+  it("scrolls a whole window at its center where it stands now, without looking for an element", async () => {
+    const w = world({ gone: true, windows: [{ ...TARGET, bounds: { ...TARGET.bounds!, x: 150 } }, OTHER] });
+    const outcome = await run({ kind: "scroll", app: "KakaoTalk", windowId: TARGET.id, windowTitle: "Friends", label: "down scroll", point: { x: 300, y: 420, unit: "point" }, direction: "down", amount: 2, whole: true }, w);
     expect(outcome.outcome).toBe("unconfirmed");
-    expect(w.log).toContain("wheel 300,420 0 -2");
+    expect(w.log).toContain("wheel 350,420 0 -2");
+    // A list's scroll that is no longer there is not taken for the whole window's.
+    const list = world({ gone: true });
+    expect(await run({ kind: "scroll", app: "KakaoTalk", windowId: TARGET.id, windowTitle: "Friends", label: "Search", point: { x: 470, y: 130, unit: "point" }, direction: "down", amount: 2 }, list)).toMatchObject({ code: "target_moved" });
+    expect(list.log.filter((line) => line.startsWith("wheel"))).toEqual([]);
   });
 });
 
 describe("what a screen step never does", () => {
   // Review S1: Return would send a chat; the operator allowed writing, not sending.
-  it("never types a line break with the real keyboard, and nothing moves", async () => {
+  it("never types a line break with the real keyboard, nor sends, and nothing moves", async () => {
     for (const kind of ["fill", "type"] as const) {
-      const w = world();
-      expect(typesReturn(message(kind, "line1\nline2"))).toBe(true);
-      const outcome = await run(message(kind, "line1\nline2"), w);
-      expect(outcome).toMatchObject({ outcome: "failed", code: "line_break", typed: 0 });
-      expect(w.log).toEqual([]);
+      for (const text of ["line1\nline2", "line1\u2028line2"]) {
+        const w = world();
+        expect(stepRefusal(message(kind, text))).toBe("line_break");
+        const outcome = await run(message(kind, text), w);
+        expect(outcome).toMatchObject({ outcome: "failed", code: "line_break", typed: 0 });
+        expect(w.log).toEqual([]);
+      }
     }
+    const send: PhysicalAction = { kind: "submit", method: "click", app: "KakaoTalk", windowId: TARGET.id, windowTitle: "Friends", label: "Send", point: { x: 470, y: 130, unit: "point" } };
+    expect(stepRefusal(send)).toBe("send");
+    const w = world();
+    expect(await run(send, w)).toMatchObject({ outcome: "failed", code: "send" });
+    expect(w.log).toEqual([]);
+  });
+
+  // Review S2: a draft changed while the operator was asked, or another field with the same name, takes nothing.
+  it("types nothing into a field that no longer holds what it held when the step was asked", async () => {
+    const w = world({ value: "changed draft" });
+    const outcome = await run(message("type", "hi", "draft"), w);
+    expect(outcome).toMatchObject({ outcome: "failed", code: "target_changed", typed: 0 });
+    expect(w.log.filter((line) => line.startsWith("type") || line.startsWith("press"))).toEqual([]);
+  });
+
+  it("types no further part once the field holds more than what was typed so far", async () => {
+    const w = world({ operatorTypesAfter: TYPE_CHUNK });
+    const outcome = await run(message("type", "a".repeat(TYPE_CHUNK * 3)), w);
+    expect(outcome).toMatchObject({ outcome: "failed", code: "target_changed", typed: TYPE_CHUNK });
+    expect(w.log.filter((line) => line.startsWith("type"))).toHaveLength(1);
+  });
+
+  // Review S3: a stop that cut a command off cannot say nothing happened.
+  it("says a click cut off by 멈추기 may have gone", async () => {
+    const w = world({ cutOn: "click" });
+    const outcome = await run(click, w);
+    expect(outcome.outcome).toBe("stopped");
+    expect(outcome.did).toContain("may have been pressed");
   });
 
   // Review O2, S2: an answer given late must not press whatever came under the old point, nor act in another conversation.
@@ -278,6 +324,7 @@ it("finds the target's center where it stands now, alone within its drift", () =
 it("counts what a field gained, and for a fill what of its text it holds", () => {
   expect(landed(message("type", "abc"), "x", "xab")).toBe(2);
   expect(landed(message("type", "abc"), "x", "y")).toBe(0);
+  expect(landed(message("type", "abc"), "x", "xzz")).toBe(0);
   expect(landed(message("fill", "abcd"), "old", "abx")).toBe(2);
   expect(landed(message("fill", "abcd"), "old", null)).toBe(0);
 });

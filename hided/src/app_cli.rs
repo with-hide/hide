@@ -475,9 +475,10 @@ pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
 /// The desktop host holds a screen request for a `needs_physical` result
 /// (`takeover.id`, `desktop/src/main/ask/physical/`) and shows its mini;
 /// `ask` raises the same request as the caller's thread question, so the
-/// operator can answer it in Needs You and on the phone as well (none for a
-/// caller with no thread). The result says where it was asked: `thread`, or
-/// `mini` alone for a pane's agent or when the thread refused it (logged).
+/// operator can answer it in Needs You and on the phone as well. The result
+/// says where it was asked: `thread`; `mini` alone for a pane's agent or a
+/// caller with no Hide Bot seat now; or `failed` when the thread could not
+/// be asked for another reason, so no screen decides in its place (review S5).
 pub(crate) fn ask_for_screen(
     result: &mut Value,
     thread: bool,
@@ -503,65 +504,17 @@ pub(crate) fn ask_for_screen(
                     "request": id,
                     "code": code,
                 }));
-                "mini"
+                // The caller holds no Hide Bot seat now: no thread to ask.
+                if code == "desk_ask_not_bot" || code == "desk_not_running" {
+                    "mini"
+                } else {
+                    "failed"
+                }
             }
         }
     };
     result["takeover"]["asked"] = json!(asked);
     Some((id, asked))
-}
-
-/// The desktop host's path for a screen request's news from `hided`
-/// (`desktop/src/main/ask/physical/`, `SCREEN_PATH`).
-const SCREEN_PATH: &str = "/app-screen";
-/// The host answers a screen note at once; the wait only bounds a stuck window.
-const SCREEN_TIMEOUT: Duration = Duration::from_secs(5);
-const SCREEN_ANSWER_BYTES: u64 = 1024;
-
-/// Tells the desktop host where request `id` was asked (`thread` or `mini`),
-/// so its mini waits for the thread's card or answers alone, never guessing.
-pub fn tell_host_asked(control: &BrowserControl, id: &str, asked: &str) {
-    note_host(control, &json!({"id": id, "asked": asked}));
-}
-
-/// Hands the desktop host how a screen question settled
-/// (`Core::on_screen_answer`): it runs the step on an allow and drops it
-/// otherwise; a request it no longer holds (the app restarted) reaches the
-/// thread's conversation as expired, and is logged here.
-pub fn tell_host_answer(control: &BrowserControl, answer: &hide_core::ScreenAnswer) {
-    note_host(
-        control,
-        &json!({"id": answer.id, "thread": answer.thread, "answer": {"allow": answer.allow, "how": answer.how}}),
-    );
-}
-
-/// Waits before trying a screen note again when the host was busy or did not
-/// answer; past them the note is lost and logged (review S6).
-const SCREEN_RETRY_MS: [u64; 3] = [500, 1_000, 2_000];
-
-#[allow(clippy::disallowed_methods)] // a production wait between tries, not test code
-fn note_host(control: &BrowserControl, body: &Value) {
-    let mut known = control
-        .host_call(SCREEN_PATH, body, SCREEN_TIMEOUT, SCREEN_ANSWER_BYTES)
-        .map(|answer| answer["known"] == true);
-    // A host that answered, knowing the request or not, is not asked again.
-    for wait in SCREEN_RETRY_MS {
-        if known.is_ok() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(wait));
-        known = control
-            .host_call(SCREEN_PATH, body, SCREEN_TIMEOUT, SCREEN_ANSWER_BYTES)
-            .map(|answer| answer["known"] == true);
-    }
-    if known != Ok(true) {
-        hide_core::diagnostic!(json!({
-            "component": "ask_act",
-            "kind": "app.screen_note_lost",
-            "request": body["id"],
-            "reached": known.is_ok(),
-        }));
-    }
 }
 
 /// Formats an `ok` or `needs_physical` `ActResult` as concise text an agent can read directly.
@@ -610,16 +563,27 @@ pub(crate) fn format_result(result: &Value) -> String {
             }
             out.push('\n');
         }
+        if result["takeover"]["id"].is_null() && result["physical"]["kind"] == "submit" {
+            let _ = writeln!(
+                out,
+                "screen: Hide never sends with the real mouse or keyboard. Ask the operator to send it themselves, then run `hide app read` to check; never send again."
+            );
+        }
         if let Some(id) = result["takeover"]["id"].as_str() {
             if result["takeover"]["asked"] == "thread" {
                 let _ = writeln!(
                     out,
                     "screen: Hide asked the operator to let it use the real mouse and keyboard for this step (request {id}). End your turn and wait for their answer, which comes as your next message. If they allow, Hide does this step itself; then run `hide app read` to check the result. If they say they will do it themselves, do not retry."
                 );
+            } else if result["takeover"]["asked"] == "failed" {
+                let _ = writeln!(
+                    out,
+                    "screen: Hide could not ask the operator to let it use the real mouse and keyboard for this step, so nothing will be done. Tell the operator plainly what needs doing by hand; never retry the step yourself."
+                );
             } else {
                 let _ = writeln!(
                     out,
-                    "screen: Hide asked the operator in its screen mini to let it use the real mouse and keyboard for this step (request {id}); their answer does not come to you as a message. Tell the operator plainly what you are waiting for, then run `hide app read` after a minute or so: its `screen step` line says asking, running, done, stopped, failed or declined. Never retry the step yourself."
+                    "screen: Hide asked the operator in its screen mini to let it use the real mouse and keyboard for this step (request {id}); their answer does not come to you as a message. Tell the operator plainly what you are waiting for, then run `hide app read` after a minute or so: its `screen step` line says asking, running, done, unconfirmed, stopped, failed, declined or expired. Never retry the step yourself."
                 );
             }
         }
@@ -1023,6 +987,22 @@ mod tests {
             assert!(text.contains("does not come to you as a message"), "{text}");
             assert!(text.contains("Never retry"), "{text}");
         }
+        // Review S5: a thread that could not be asked for any other reason
+        // leaves no screen to decide in its place.
+        let mut lost = held();
+        let noted = ask_for_screen(&mut lost, true, |_, _| {
+            Err("desk_thread_unavailable".into())
+        });
+        assert_eq!(noted, Some(("p-1".to_owned(), "failed")));
+        let text = format_result(&lost);
+        assert!(text.contains("could not ask the operator"), "{text}");
+        assert!(text.contains("never retry"), "{text}");
+
+        // Review S2, S3: a send is the operator's own; no request is held.
+        let send = json!({"status": "needs_physical", "reason": "no_background_action", "physical": {"kind": "submit", "label": "Send"}});
+        let text = format_result(&send);
+        assert!(text.contains("Hide never sends"), "{text}");
+        assert!(text.contains("never send again"), "{text}");
 
         let mut ok = json!({"status": "ok", "changed": true, "takeover": {"id": "p-2"}});
         assert_eq!(

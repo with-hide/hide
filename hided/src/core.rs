@@ -210,6 +210,7 @@ enum Command {
         device: String,
         caller: String,
         id: String,
+        host: String,
         line: String,
         reply: Sender<Result<serde_json::Value, String>>,
     },
@@ -1211,7 +1212,7 @@ impl CoreHandle {
         &self,
         device: &str,
         caller: &str,
-        id: &str,
+        (id, host): (&str, &str),
         line: &str,
     ) -> Result<serde_json::Value, String> {
         let (reply, result) = mpsc::channel();
@@ -1220,6 +1221,7 @@ impl CoreHandle {
                 device: device.to_owned(),
                 caller: caller.to_owned(),
                 id: id.to_owned(),
+                host: host.to_owned(),
                 line: line.to_owned(),
                 reply,
             })
@@ -2584,10 +2586,16 @@ fn owner_loop(
                 device,
                 caller,
                 id,
+                host,
                 line,
                 reply,
             } => {
-                let _ = reply.send(core.desk_thread_screen_ask(&device, &caller, &id, &line));
+                let _ = reply.send(core.desk_thread_screen_ask(
+                    &device,
+                    &caller,
+                    (&id, &host),
+                    &line,
+                ));
             }
             Command::Automation {
                 call,

@@ -68,7 +68,6 @@ export const askEnglish = {
   "ask.mini.done.type": "Typed {{count}} characters",
   "ask.mini.done.scroll": "Scrolled",
   "ask.mini.done.press": "Pressed {{key}}",
-  "ask.mini.done.submit": "Sent",
   "ask.mini.unconfirmed": "Could not read back what it typed",
 } as const;
 
@@ -138,7 +137,6 @@ const ko = {
   "ask.mini.done.type": "글자 {{count}}개 입력했어요",
   "ask.mini.done.scroll": "스크롤했어요",
   "ask.mini.done.press": "{{key}} 키를 눌렀어요",
-  "ask.mini.done.submit": "보냈어요",
   "ask.mini.unconfirmed": "입력한 글을 다시 확인하지 못했어요",
 } satisfies Catalog<typeof askEnglish>;
 
@@ -208,7 +206,6 @@ const zhCN = {
   "ask.mini.done.type": "已输入 {{count}} 个字符",
   "ask.mini.done.scroll": "已滚动",
   "ask.mini.done.press": "已按下 {{key}}",
-  "ask.mini.done.submit": "已发送",
   "ask.mini.unconfirmed": "没能确认输入的内容",
 } satisfies Catalog<typeof askEnglish>;
 
@@ -278,7 +275,6 @@ const ja = {
   "ask.mini.done.type": "{{count}} 文字入力しました",
   "ask.mini.done.scroll": "スクロールしました",
   "ask.mini.done.press": "{{key}} を押しました",
-  "ask.mini.done.submit": "送信しました",
   "ask.mini.unconfirmed": "入力した内容を確認できませんでした",
 } satisfies Catalog<typeof askEnglish>;
 

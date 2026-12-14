@@ -78,6 +78,19 @@ export function hasLineBreak(text: string): boolean {
   return LINE_BREAK.test(text);
 }
 
+/**
+ * A field's value as a short mark (its length and an FNV-1a hash of its UTF-16 units): a screen step types only into
+ * the field that still holds what it held when the step was asked (mission-156 takeover, review S2).
+ */
+export function valueMark(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let at = 0; at < value.length; at += 1) {
+    hash ^= value.charCodeAt(at);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `${value.length}:${hash.toString(16)}`;
+}
+
 /** Reused caps for each `ActReadView` so results stay bounded like `AskBundle`. */
 export const ACT_READ_LIMITS = {
   textChars: ASK_LIMITS.textChars,
@@ -148,6 +161,8 @@ export type PhysicalAction =
       label: string;
       point: PhysicalPoint;
       text: string;
+      /** The field's value when the step was asked (`valueMark`). */
+      valueMark: string;
     }
   | {
       kind: "type";
@@ -158,6 +173,8 @@ export type PhysicalAction =
       label: string;
       point: PhysicalPoint;
       text: string;
+      /** The field's value when the step was asked (`valueMark`). */
+      valueMark: string;
     }
   | {
       kind: "press";
@@ -179,6 +196,8 @@ export type PhysicalAction =
       point: PhysicalPoint;
       direction: ActDirection;
       amount: number;
+      /** No list to scroll was found: the wheel goes to the whole window, at its center where it stands then. */
+      whole?: true;
     }
   | {
       kind: "submit";

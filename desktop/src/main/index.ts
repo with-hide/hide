@@ -99,9 +99,11 @@ if (!app.requestSingleInstanceLock()) {
     hotkey?.stop();
     // The quit waits (bounded) for the pick's children to exit and the reader's state to go; the host's own hold carries it.
     if (act) host.holdQuitFor(act.stop());
-    screenControl?.quit();
+    // A running screen step puts the window and the pointer back before its headed child ends (review O4).
+    const restored = screenControl?.quit() ?? Promise.resolve();
     mini?.destroy();
-    if (headed) host.holdQuitFor(headed.stop());
+    const stopping = headed;
+    if (stopping) host.holdQuitFor(restored.then(() => stopping.stop()));
     if (ask) host.holdQuitFor(ask.stop());
     tray?.destroy();
     globalShortcut.unregisterAll();
@@ -181,7 +183,6 @@ if (!app.requestSingleInstanceLock()) {
           settle: (id, allow) => takeover?.settleFromMini(id, allow),
           stop: () => takeover?.stop(),
           expand: () => host.openHideBot(),
-          shown: () => takeover?.miniShown(),
           // A mini gone while a step runs takes its 멈추기 with it: the step stops (review S8).
           gone: () => takeover?.stop(),
           toDip: (point) => (process.platform === "win32" ? screen.screenToDipPoint(point) : point),
@@ -190,7 +191,7 @@ if (!app.requestSingleInstanceLock()) {
         takeover = new Takeover({
           ownPid: process.pid,
           act: actHost,
-          miniReady: (id) => shownMini.isShown(id),
+          miniShowing: (id, ms) => shownMini.showing(id, "using", ms),
           run: (action, stop) =>
             runScreenStep(action, tool, {
               stop,

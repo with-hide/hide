@@ -27,8 +27,8 @@ const bridge: HideMiniBridge = {
   expand(): void {
     ipcRenderer.send(MINI_EXPAND_CHANNEL);
   },
-  shown(id: string): void {
-    ipcRenderer.send(MINI_SHOWN_CHANNEL, id);
+  shown(id: string, kind: MiniView["kind"]): void {
+    ipcRenderer.send(MINI_SHOWN_CHANNEL, id, kind);
   },
 };
 

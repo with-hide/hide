@@ -85,12 +85,17 @@ impl Runtime {
         &mut self,
         device: &str,
         caller: &str,
-        id: &str,
+        (id, host): (&str, &str),
         line: &str,
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
         let id = id.trim();
         let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-        if id.is_empty() || id.len() > SCREEN_ID_MAX || line.chars().count() > SCREEN_LINE_MAX {
+        if id.is_empty()
+            || id.len() > SCREEN_ID_MAX
+            || host.is_empty()
+            || host.len() > SCREEN_ID_MAX
+            || line.chars().count() > SCREEN_LINE_MAX
+        {
             return Err("invalid_request".into());
         }
         let (title, allow, myself) = screen_ask_words(self.interface_language());
@@ -100,7 +105,7 @@ impl Runtime {
             format!("{title} {line}")
         };
         let choices = [allow.to_owned(), myself.to_owned()];
-        self.desk_thread_ask_with(device, caller, &question, &choices, None, Some(id))
+        self.desk_thread_ask_with(device, caller, &question, &choices, None, Some((id, host)))
     }
 
     fn desk_thread_ask_with(
@@ -110,7 +115,7 @@ impl Runtime {
         question: &str,
         choices: &[String],
         session: Option<&str>,
-        screen: Option<&str>,
+        screen: Option<(&str, &str)>,
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
         let Caller::Desk { grant } = Caller::parse(caller) else {
             return Err("desk_ask_not_bot".into());
@@ -172,9 +177,12 @@ impl Runtime {
             at_ms: crate::links::now_ms(),
             answer: None,
             replaced: false,
-            screen: screen.map(str::to_owned),
+            screen: screen.map(|(id, _)| id.to_owned()),
         };
-        line.ask = ThreadAsk::of(&card);
+        line.ask = ThreadAsk::of(&card).map(|ask| ThreadAsk {
+            screen_host: screen.map(|(_, host)| host.to_owned()),
+            ..ask
+        });
         body.conversation.push(card);
         self.desk_mark_item(thread, id);
         if let Some(id) = replaced_screen {
@@ -325,24 +333,23 @@ impl Runtime {
     /// Each card waits no more, as one a newer question replaced does. How
     /// many went.
     pub(crate) fn desk_withdraw_screen_asks(&mut self, live: &[String]) -> usize {
-        // A request's id starts with its host's mark (`s-<pid>-`): a question
-        // stays while that host still runs here, so a host that went takes
-        // down only its own questions, never a running one's.
-        let held = |screen: &str| {
-            screen
-                .strip_prefix("s-")
-                .and_then(|rest| rest.split_once('-'))
-                .is_some_and(|(host, _)| live.iter().any(|one| one == host))
-        };
+        // A question stays while the host instance that holds its request
+        // still runs here (`screen_host`, read when the withdrawal runs), so
+        // a host that went takes down only its own questions, never a
+        // running one's, and a new host on a reused process id none of an
+        // old one's (review S7).
         let waiting: Vec<u64> = self
             .desk
             .threads
             .lines()
             .filter(|line| {
-                line.ask
-                    .as_ref()
-                    .and_then(|ask| ask.screen.as_deref())
-                    .is_some_and(|screen| !held(screen))
+                line.ask.as_ref().is_some_and(|ask| {
+                    ask.screen.is_some()
+                        && !ask
+                            .screen_host
+                            .as_ref()
+                            .is_some_and(|host| live.contains(host))
+                })
             })
             .map(|line| line.number)
             .collect();
@@ -509,7 +516,7 @@ mod tests {
         for (id, line) in [("", "x"), (&"p".repeat(65)[..], "x")] {
             assert_eq!(
                 bot.runtime
-                    .desk_thread_screen_ask_command(&node, &caller, id, line)
+                    .desk_thread_screen_ask_command(&node, &caller, (id, "41.1"), line)
                     .map(|_| ()),
                 Err("invalid_request".into())
             );
@@ -519,7 +526,7 @@ mod tests {
             .desk_thread_screen_ask_command(
                 &node,
                 &caller,
-                "p-1",
+                ("p-1", "41.1"),
                 "카카오톡 '검색'을 직접 눌러야 해요",
             )
             .map(|(asked, _)| asked["thread"].clone());
@@ -590,7 +597,7 @@ mod tests {
             let caller = desk_caller_id(bot.grant);
             let node = bot.runtime.node.as_str().to_owned();
             bot.runtime
-                .desk_thread_screen_ask_command(&node, &caller, "p-1", "line")
+                .desk_thread_screen_ask_command(&node, &caller, ("p-1", "41.1"), "line")
                 .unwrap();
             assert!(
                 heard.lock().unwrap().is_empty(),
@@ -624,7 +631,7 @@ mod tests {
         let caller = desk_caller_id(bot.grant);
         let node = bot.runtime.node.as_str().to_owned();
         bot.runtime
-            .desk_thread_screen_ask_command(&node, &caller, "p-2", "line")
+            .desk_thread_screen_ask_command(&node, &caller, ("p-2", "41.1"), "line")
             .unwrap();
         ask_as(&mut bot.runtime, &caller, &["Merge"], None).unwrap();
         assert!(send(&mut bot.runtime, Some(1), json!({"text": "Merge"})));
@@ -642,7 +649,7 @@ mod tests {
         let caller = desk_caller_id(bot.grant);
         let node = bot.runtime.node.as_str().to_owned();
         bot.runtime
-            .desk_thread_screen_ask_command(&node, &caller, "s-41-a", "line")
+            .desk_thread_screen_ask_command(&node, &caller, ("s-41-a", "41.1"), "line")
             .unwrap();
         assert_eq!(bot.state(), DeskThreadState::Asking);
         // Review S7 (astra): while its host runs, another host's coming or
@@ -654,10 +661,16 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            bot.runtime.desk_withdraw_screen_asks(&live(&["41", "4"])),
+            bot.runtime
+                .desk_withdraw_screen_asks(&live(&["41.1", "4.1"])),
             0
         );
-        assert_eq!(bot.runtime.desk_withdraw_screen_asks(&live(&["4"])), 1);
+        // A new host on the same process id is another instance.
+        assert_eq!(
+            bot.runtime
+                .desk_withdraw_screen_asks(&live(&["41.2", "4.1"])),
+            1
+        );
         assert!(bot.asks().is_empty());
         assert_eq!(bot.runtime.desk_withdraw_screen_asks(&[]), 0);
 

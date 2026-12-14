@@ -1264,14 +1264,18 @@ impl Core {
         &self,
         device: &str,
         caller: &str,
-        id: &str,
+        (id, host): (&str, &str),
         line: &str,
     ) -> Result<serde_json::Value, String> {
         if !check_owner_thread(self, "desk.thread_screen_ask") {
             return Err("desk_thread_unavailable".into());
         }
-        let (answer, written) =
-            lock_recover(&self.runtime).desk_thread_screen_ask_command(device, caller, id, line)?;
+        let (answer, written) = lock_recover(&self.runtime).desk_thread_screen_ask_command(
+            device,
+            caller,
+            (id, host),
+            line,
+        )?;
         notify_change(self);
         if let Some(written) = written {
             written
@@ -1296,7 +1300,7 @@ impl Core {
     }
 
     /// Takes down the screen questions still waiting whose requests no
-    /// desktop host in `live` (process ids) holds, once theirs quit or
+    /// desktop host instance in `live` (`hided`'s marks) holds, once theirs quit or
     /// crashed (mission-156 takeover); how many went.
     pub fn desk_withdraw_screen_asks(&self, live: &[String]) -> usize {
         if !check_owner_thread(self, "desk.withdraw_screen_asks") {

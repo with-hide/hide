@@ -30,6 +30,7 @@ import {
   isSendControl,
   isSubmitKey,
   parseActRequest,
+  valueMark,
   type ActAction,
   type ActDirection,
   type ActPhysicalReason,
@@ -535,7 +536,8 @@ export class ActHost {
   }
 
   private window(after: ReadSession) {
-    return { app: after.window.app_name, windowId: after.window.id, windowTitle: after.view.window.title };
+    // The title whole, as the window has it, for a screen step to tell the same conversation (the read's is cut).
+    return { app: after.window.app_name, windowId: after.window.id, windowTitle: after.window.title };
   }
 
   private async execute(request: ActRequest): Promise<ActResult> {
@@ -618,7 +620,7 @@ export class ActHost {
     return this.needsPhysical(
       "Background value write did not update the field; physical keyboard input is needed",
       attempts,
-      { kind: "fill", ...this.window(after), ...at, label: elementLabel(node, "input field"), text },
+      { kind: "fill", ...this.window(after), ...at, label: elementLabel(node, "input field"), text, valueMark: valueMark(findMatchingNode(after.snapshot.tree, node)?.value ?? "") },
       after,
     );
   }
@@ -762,6 +764,7 @@ export class ActHost {
         point: centerOf(container?.bounds ?? current.window.bounds, this.unit()),
         direction,
         amount,
+        ...(container ? {} : { whole: true as const }),
       },
       current,
       reason,
@@ -850,7 +853,7 @@ export class ActHost {
     return this.needsPhysical(
       "Background typing did not update the field; physical keyboard input is needed",
       attempts,
-      { kind: "type", ...this.window(after), ...at, label: elementLabel(node, "input field"), text },
+      { kind: "type", ...this.window(after), ...at, label: elementLabel(node, "input field"), text, valueMark: valueMark(findMatchingNode(after.snapshot.tree, node)?.value ?? "") },
       after,
     );
   }

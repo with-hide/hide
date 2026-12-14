@@ -86,6 +86,8 @@ pub struct AppState {
     pub pane_capabilities: Arc<Registry>,
     pub browser_routes: Arc<crate::browser_routes::BrowserRoutes>,
     pub browser_control: Arc<crate::browser_control::BrowserControl>,
+    /// What the desktop host hears of its screen requests (`screen_notes.rs`).
+    pub screen_notes: Arc<crate::screen_notes::ScreenNotes>,
     /// The operator's Comment mode on browser Views (PRD
     /// view-opener-feedback B9).
     pub browser_comments: Arc<crate::browser_page::comment::CommentSessions>,
@@ -490,19 +492,10 @@ async fn register_browser_control(
 }
 
 /// A desktop host's screen requests went with it (mission-156 takeover): a
-/// question whose host no longer runs here leaves Needs You and the phone,
-/// and one a running host holds stays, whichever window came or went.
+/// question whose host instance no longer runs here leaves Needs You and the
+/// phone, and one a running host holds stays (`ScreenNotes::withdraw`).
 fn withdraw_screen_asks(state: &AppState) {
-    let core = Arc::clone(&state.core);
-    let live = state
-        .browser_control
-        .owners()
-        .into_iter()
-        .map(|pid| pid.to_string())
-        .collect();
-    tokio::task::spawn_blocking(move || {
-        core.desk_withdraw_screen_asks(live);
-    });
+    state.screen_notes.withdraw();
 }
 
 async fn release_browser_control(
@@ -2527,6 +2520,7 @@ async fn scoped_client_loop(
                         let registry = Arc::clone(&state.pane_capabilities);
                         let screens = Screens::of(&state);
                         let browser_control = Arc::clone(&state.browser_control);
+                        let screen_notes = Arc::clone(&state.screen_notes);
                         let query_token = token.clone();
                         let command_request_id = request_id.clone();
                         let caller_node = source.as_ref().map(|(node, _)| node.clone());
@@ -2763,19 +2757,23 @@ async fn scoped_client_loop(
                                             &mut result,
                                             conversation.is_some(),
                                             |id, line| {
+                                                // The question waits only while the host
+                                                // instance holding the request runs (S7).
+                                                let host = id
+                                                    .strip_prefix("s-")
+                                                    .and_then(|rest| rest.split_once('-'))
+                                                    .and_then(|(pid, _)| pid.parse().ok())
+                                                    .and_then(|pid| browser_control.owner_mark(pid))
+                                                    .ok_or_else(|| "screen_host_gone".to_owned())?;
                                                 core.desk_thread_screen_ask(
                                                     &cap.context.device_id,
                                                     &cap.pane_id,
-                                                    id,
+                                                    (id, &host),
                                                     line,
                                                 )
                                             },
                                         ) {
-                                            crate::app_cli::tell_host_asked(
-                                                &browser_control,
-                                                &id,
-                                                asked,
-                                            );
+                                            screen_notes.asked(&id, asked);
                                         }
                                         result
                                     }

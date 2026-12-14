@@ -26,8 +26,6 @@ export type MiniDeps = {
   settle: (id: string, allow: boolean) => void;
   stop: () => void;
   expand: () => void;
-  /** The page drew request `id`, 멈추기 within reach. */
-  shown: (id: string) => void;
   /** The window or its page went while a request showed: the running step stops (review S8). */
   gone: () => void;
   /** A point in agent-desktop's unit, where Electron draws it. */
@@ -40,8 +38,10 @@ export class MiniWindow {
   private view: MiniView = { kind: "idle" };
   /** The display a request's mini stands on, picked once when it first shows (review m4): a step that moves the pointer never moves the mini. */
   private placed: { id: string; workArea: Rectangle; flipped: boolean } | null = null;
-  /** The request the page last said it drew. */
+  /** What the page last said it drew: a request's view (`asking`, `using`, `done`) and its id. */
   private drawn: string | null = null;
+  /** Those waiting for the page to draw a view (`showing`). */
+  private readonly waiting = new Set<() => void>();
 
   constructor(private readonly deps: MiniDeps) {
     ipcMain.on(MINI_GET_CHANNEL, (event) => {
@@ -56,16 +56,35 @@ export class MiniWindow {
     ipcMain.on(MINI_EXPAND_CHANNEL, (event) => {
       if (this.fromMini(event)) this.deps.expand();
     });
-    ipcMain.on(MINI_SHOWN_CHANNEL, (event, id: unknown) => {
-      if (!this.fromMini(event) || typeof id !== "string" || this.view.kind === "idle" || this.view.id !== id) return;
-      this.drawn = id;
-      this.deps.shown(id);
+    ipcMain.on(MINI_SHOWN_CHANNEL, (event, id: unknown, kind: unknown) => {
+      if (!this.fromMini(event) || typeof id !== "string" || this.view.kind === "idle" || this.view.id !== id || this.view.kind !== kind) return;
+      this.drawn = `${kind}:${id}`;
+      for (const wake of this.waiting) wake();
     });
   }
 
-  /** Whether the page drew request `id` in a window on the screen now, so its 멈추기 can be pressed. */
-  isShown(id: string): boolean {
-    return this.drawn === id && this.window !== null && !this.window.isDestroyed() && this.window.isVisible();
+  private drew(id: string, kind: MiniView["kind"]): boolean {
+    return this.drawn === `${kind}:${id}` && this.window !== null && !this.window.isDestroyed() && this.window.isVisible();
+  }
+
+  /**
+   * Whether the page draws request `id`'s `kind` view in a window on the screen, waiting up to `ms` for it to say so:
+   * a step runs only once its own `화면 쓰는 중 · 멈추기` stands (review S8).
+   */
+  showing(id: string, kind: MiniView["kind"], ms: number): Promise<boolean> {
+    if (this.drew(id, kind)) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const done = (shown: boolean) => {
+        clearTimeout(timer);
+        this.waiting.delete(wake);
+        resolve(shown);
+      };
+      const wake = () => {
+        if (this.drew(id, kind)) done(true);
+      };
+      const timer = setTimeout(() => done(this.drew(id, kind)), ms);
+      this.waiting.add(wake);
+    });
   }
 
   /**

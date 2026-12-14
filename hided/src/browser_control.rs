@@ -368,6 +368,29 @@ impl BrowserControl {
         owners
     }
 
+    /// Each registered host instance that still runs, as its process id and
+    /// start (`<pid>.<start>`): a host on a reused process id is another
+    /// instance (mission-156 takeover, review S7).
+    pub fn owner_marks(&self) -> Vec<String> {
+        let Ok(mut hosts) = self.hosts.lock() else {
+            return Vec::new();
+        };
+        live(&mut hosts);
+        let mut marks: Vec<String> = hosts
+            .iter()
+            .map(|(pid, host)| format!("{pid}.{}", host.started))
+            .collect();
+        marks.sort_unstable();
+        marks
+    }
+
+    /// The mark of the host instance `pid` registered (`owner_marks`).
+    pub fn owner_mark(&self, pid: i32) -> Option<String> {
+        let mut hosts = self.hosts.lock().ok()?;
+        live(&mut hosts);
+        hosts.get(&pid).map(|host| format!("{pid}.{}", host.started))
+    }
+
     /// Whether `pid` registered a window here that still runs.
     pub fn registered(&self, pid: i32) -> Result<(), Failure> {
         let mut hosts = self.hosts.lock().map_err(|_| unavailable())?;

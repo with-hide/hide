@@ -90,8 +90,6 @@ export function doneTitle(view: Extract<MiniView, { kind: "done" }>, t: ReturnTy
       return t("ask.mini.done.scroll");
     case "press":
       return t("ask.mini.done.press", { key: view.key ?? "" });
-    case "submit":
-      return t("ask.mini.done.submit");
   }
 }
 
@@ -103,26 +101,27 @@ function useMiniView(bridge: HideMiniBridge | null): MiniView | null {
 }
 
 /** Request `id`'s card in thread `thread`, read as any window reads a thread's page; null until it is in. */
-function useScreenCard(thread: number, id: string): { card: AskCard | null; read: boolean } {
+function useScreenCard(thread: number, id: string): AskCard | null {
   const section = useShellStore((s) => s.deskThreads);
   const row = threadRow(thread, section);
   const read = useDeskThreadPage(thread, row?.rev ?? null, section?.sweep_rev ?? null);
   const card = read.page?.items.find((item): item is AskCard => item.kind === "ask" && item.screen === id);
-  return { card: card ?? null, read: read.state === "ready" || read.state === "gone" };
+  return card ?? null;
 }
 
 export function MiniApp({ bridge }: { bridge: HideMiniBridge | null }) {
   const view = useMiniView(bridge);
   useAskConnection();
-  // The host runs a step only once the page drew its request, 멈추기 within reach (review S8).
+  // The host runs a step only once the page drew its `using` view, 멈추기 within reach (review S8).
   const shownId = view && view.kind !== "idle" ? view.id : null;
+  const shownKind = view && view.kind !== "idle" ? view.kind : null;
   useEffect(() => {
-    if (shownId) bridge?.shown(shownId);
-  }, [bridge, shownId, view?.kind]);
+    if (shownId && shownKind) bridge?.shown(shownId, shownKind);
+  }, [bridge, shownId, shownKind]);
   if (!view || view.kind === "idle") return null;
   return (
     <div className="flex h-screen items-start p-xs">
-      {view.kind === "asking" && (view.asked === "thread" || view.asked === "uncertain") && view.threadId !== null ? (
+      {view.kind === "asking" && view.asked === "thread" && view.threadId !== null ? (
         <ThreadMini key={view.id} view={view} thread={view.threadId} bridge={bridge} />
       ) : (
         <MiniBody key={view.id} view={view} card={null} thread={view.threadId} bridge={bridge} />
@@ -133,10 +132,8 @@ export function MiniApp({ bridge }: { bridge: HideMiniBridge | null }) {
 
 /** A thread's request: its card is the one answer, which the mini presses as the card's own choice. */
 function ThreadMini({ view, thread, bridge }: { view: Extract<MiniView, { kind: "asking" }>; thread: number; bridge: HideMiniBridge | null }) {
-  const { card, read } = useScreenCard(thread, view.id);
-  // `hided` could not say where it asked: the thread's card answers when there is one, else the mini does (review S5, S6).
-  const decided = view.asked !== "uncertain" ? view.asked : card !== null ? "thread" : read ? "mini" : "uncertain";
-  return <MiniBody view={{ ...view, asked: decided }} card={card} thread={thread} bridge={bridge} />;
+  const card = useScreenCard(thread, view.id);
+  return <MiniBody view={view} card={card} thread={thread} bridge={bridge} />;
 }
 
 function MiniBody({ view, card, thread, bridge }: { view: Exclude<MiniView, { kind: "idle" }>; card: AskCard | null; thread: number | null; bridge: HideMiniBridge | null }) {

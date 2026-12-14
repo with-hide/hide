@@ -95,6 +95,7 @@ mod product_analytics;
 pub mod ps_cli;
 pub mod relay;
 pub mod remote_screen;
+mod screen_notes;
 pub mod role;
 pub mod screen_event;
 pub mod screen_net;
@@ -621,38 +622,14 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
     // The desktop windows' gateways, shared by `hide browser`, the phone's
     // screenshot of a page and the outside files a view's routes read.
     let browser_control = Arc::new(browser_control::BrowserControl::default());
-    // A screen question settled in a thread (its card, Needs You, the phone)
-    // reaches the desktop host holding the request (mission-156 takeover);
-    // a host call blocks, so it never runs on the core's owner thread.
-    // One thread owns the deliveries, in order, and ends with the daemon (its
-    // channel's sender goes with the core's callback); at most 32 wait, past
-    // which an answer is logged and dropped (review O5).
+    // What the desktop host hears of its screen requests (mission-156
+    // takeover): a question settled in a thread (its card, Needs You, the
+    // phone) reaches the host holding the request, off the core's owner
+    // thread (`screen_notes.rs`).
+    let screen_notes = screen_notes::ScreenNotes::start(Arc::clone(&browser_control), Arc::downgrade(&core));
     {
-        let control = Arc::clone(&browser_control);
-        let (deliver, answers) = std::sync::mpsc::sync_channel::<hide_core::ScreenAnswer>(32);
-        let spawned = std::thread::Builder::new()
-            .name("screen-answers".into())
-            .spawn(move || {
-                for answer in answers {
-                    app_cli::tell_host_answer(&control, &answer);
-                }
-            });
-        if spawned.is_ok() {
-            core.on_screen_answer(move |answer| {
-                if let Err(std::sync::mpsc::TrySendError::Full(answer)) = deliver.try_send(answer) {
-                    hide_core::diagnostic!(serde_json::json!({
-                        "component": "ask_act",
-                        "kind": "app.screen_answer_dropped",
-                        "request": answer.id,
-                    }));
-                }
-            });
-        } else {
-            hide_core::diagnostic!(serde_json::json!({
-                "component": "ask_act",
-                "kind": "app.screen_answers_unavailable",
-            }));
-        }
+        let notes = Arc::clone(&screen_notes);
+        core.on_screen_answer(move |answer| notes.answer(&answer));
     }
     let browser_routes = browser_routes::BrowserRoutes::new(
         Arc::new(browser_routes::MachinePages {
@@ -837,6 +814,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         pane_capabilities: Arc::clone(&pane_capabilities),
         browser_routes,
         browser_control,
+        screen_notes,
         browser_comments: Arc::default(),
         page_stills: Arc::clone(&page_stills),
         allowed_origins: Arc::new(server::allowed_origins(port, env.vite_origin.as_deref())),

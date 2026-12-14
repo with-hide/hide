@@ -3,14 +3,14 @@
 // step itself (`step.ts`) and the headed agent-desktop it drives (`headed.ts`).
 
 import type { TFunction } from "i18next";
-import type { PhysicalAction } from "../act/contract";
+import type { ScreenAction } from "./step";
 
 export { Takeover, MAX_ASKING, SCREEN_PATH, type TakeoverDeps } from "./takeover";
-export { runScreenStep, type HeadedTool, type StepOutcome } from "./step";
+export { runScreenStep, type HeadedTool, type ScreenAction, type StepOutcome } from "./step";
 export { HeadedAgentDesktop } from "./headed";
 
 /** What the step will do, in the operator's language: the mini's second line and the thread's question after its title. */
-export function screenLine(action: PhysicalAction, t: TFunction<"translation">): string {
+export function screenLine(action: ScreenAction, t: TFunction<"translation">): string {
   const app = action.app || action.windowTitle;
   const label = (action.label || action.windowTitle).slice(0, 60);
   switch (action.kind) {
@@ -23,8 +23,6 @@ export function screenLine(action: PhysicalAction, t: TFunction<"translation">):
       return t("native.ask.screen.scroll", { app, label });
     case "press":
       return t("native.ask.screen.press", { app, key: action.key });
-    case "submit":
-      return action.method === "click" ? t("native.ask.screen.click", { app, label }) : t("native.ask.screen.submit", { app });
   }
 }
 

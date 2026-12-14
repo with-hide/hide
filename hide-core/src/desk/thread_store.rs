@@ -471,6 +471,11 @@ pub(crate) struct ThreadAsk {
     /// The screen request it asks for (`DeskItem::Ask::screen`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<String>,
+    /// The desktop host instance holding that request, as `hided` marks a
+    /// registered host (its process id and start); the question waits only
+    /// while that instance runs (review S7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_host: Option<String>,
 }
 
 /// A first line's length, in characters.
@@ -495,6 +500,7 @@ impl ThreadAsk {
                 choices: choices.clone(),
                 session: session.clone(),
                 screen: screen.clone(),
+                screen_host: None,
             }),
             _ => None,
         }
