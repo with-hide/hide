@@ -419,6 +419,24 @@ fn join(env: &Env, code: &str) -> Result<Value, Refusal> {
     let code = normalize_code(code).ok_or_else(|| Refusal::new("access_code_invalid"))?;
     let folder = hide_kit::layout::access_keys(&env.home);
     recover_requests(env, &folder)?;
+    // A restart invalidates unused codes. Do not let one block a new
+    // invitation, or spend a still-live code the user did not ask to join.
+    if let Ok(Some(old)) = read_join(&folder.join(JOIN_FILE))
+        && old.code != code
+    {
+        match ask(
+            env,
+            AccessAsk::JoinStatus {
+                code: old.code,
+                key: old.key.clone(),
+            },
+        ) {
+            Ok(answer) if answer["state"] == "unknown" => remove_join(&folder, &old.key),
+            Err(refusal) if ended(&refusal.code) => remove_join(&folder, &old.key),
+            Err(refusal) => return Err(refusal),
+            Ok(_) => {} // Still live or already accepted. Keep the original retry key.
+        }
+    }
     let key = pending_join(&folder, &code)?;
     let answer = ask(
         env,
@@ -606,6 +624,11 @@ fn recover_requests(env: &Env, folder: &Path) -> Result<(), Refusal> {
             },
         ) {
             Ok(answer) if matches!(answer["state"].as_str(), Some("connected" | "operator")) => {
+                // A complete key wins over a conflicting request of the same
+                // name. Keep the latter recoverable after the former leaves.
+                if kept(folder, &name)?.is_some_and(|current| current.key != old.key) {
+                    continue;
+                }
                 keep_joined_key(folder, &name, &old.key)?;
             }
             Ok(answer) if answer["state"] == "unknown" => {}

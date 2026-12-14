@@ -611,12 +611,15 @@ mod tests {
             talk_from(&mut runtime, &bot, post.clone(), Some("Muse")),
             Err(BOT_TALK_ONLY.into())
         );
-        for n in 0..DESK_CONNECTION_IN_FLIGHT {
+        // A window post counts toward the operator's eight. At the limit
+        // only a program waits, the window itself can still send.
+        call(&mut runtime, json!({"send":{"text":"window"}})).unwrap();
+        for n in 0..DESK_CONNECTION_IN_FLIGHT - 1 {
             let name = format!("Source{n}");
             let from = (n > 0).then_some(name.as_str());
             for _ in 0..2 {
                 let sent = talk_from(&mut runtime, &local, post.clone(), from).unwrap();
-                let thread = (n + 1) as u64;
+                let thread = (n + 2) as u64;
                 assert_eq!(sent["thread"], thread);
                 assert_eq!(
                     runtime.desk.threads.line(thread).unwrap().opener,
@@ -630,6 +633,11 @@ mod tests {
             talk_from(&mut runtime, &local, post, Some("Another")),
             Err(IN_FLIGHT.into())
         );
+        call(
+            &mut runtime,
+            json!({"send":{"text":"still from the window"}}),
+        )
+        .unwrap();
     }
 
     #[test]

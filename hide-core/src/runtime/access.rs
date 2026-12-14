@@ -263,6 +263,15 @@ impl Runtime {
                 .invite_code(&id, now)
                 .map(invite_answer)
                 .map_err(str::to_owned),
+            Call::JoinStatus { code, key_sha256 } => {
+                let standing = self.access.state.standing(&key_sha256);
+                if standing == Standing::Unknown
+                    && self.access.state.live_invite(&code, now).is_some()
+                {
+                    return Ok(json!({"state":"joining"}));
+                }
+                standing_answer(&standing)
+            }
             Call::Status { key_sha256 } => {
                 standing_answer(&self.access.state.standing(&key_sha256))
             }
@@ -313,9 +322,12 @@ impl Runtime {
                     self.access_changed(true);
                     Ok(json!({"state": "left", "id": connection.id}))
                 }
-                Standing::Converted(_) | Standing::Ended(_) | Standing::Unknown => {
+                Standing::Converted(key) => {
+                    self.access.state.forget_converted(key);
+                    self.access_changed(true);
                     Ok(json!({"state": "left"}))
                 }
+                Standing::Ended(_) | Standing::Unknown => Ok(json!({"state": "left"})),
             },
             Call::List => {
                 self.refresh_access();

@@ -100,6 +100,8 @@ pub enum AccessAsk {
     /// `hide bot join <code>`: the bot the operator made with this
     /// one-time code becomes this key's connection.
     Join { code: String, key: String },
+    /// Can a saved join still finish? This never spends the code.
+    JoinStatus { code: String, key: String },
     /// `hide bot status`.
     Status { key: String },
     /// `hide bot leave`.

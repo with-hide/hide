@@ -198,7 +198,11 @@ async fn the_bot_words_answer_as_the_thread_words_and_a_bot_connection_runs_noth
             "letter", "send", "someone", "--intent", "look", "--body", "please",
         ],
     ] {
-        own.run(args).refused(hide_core::access::BOT_TALK_ONLY);
+        let refused = own.run(args);
+        refused.refused(hide_core::access::BOT_TALK_ONLY);
+        if args.contains(&"--from") {
+            assert!(refused.out.contains("omit --from"), "{}", refused.out);
+        }
     }
     // One code for a bot this machine does not have (B19, B28).
     local

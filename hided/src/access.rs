@@ -198,6 +198,10 @@ pub(crate) fn answer_bootstrap(
                 program: program_of(peer),
             }
         }
+        AccessAsk::JoinStatus { code, key } if valid_key(key) => Call::JoinStatus {
+            code: code.clone(),
+            key_sha256: key_hash(key),
+        },
         AccessAsk::Status { key } if valid_key(key) => Call::Status {
             key_sha256: key_hash(key),
         },
