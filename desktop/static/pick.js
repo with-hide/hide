@@ -4,7 +4,7 @@
 // target, all in screen DIPs. The page draws element/window hover and live
 // drag cutouts locally at 60fps with zero OS calls, notifies the host once when
 // hovering an unread background window (lazy I1 load), and tells the host only
-// a click or a finished drag in screen DIPs. The keyboard never comes here: the
+// a click, with the ids of what it outlined there, or a finished drag in screen DIPs. The keyboard never comes here: the
 // window cannot be focused, and Escape is the host's.
 "use strict";
 
@@ -256,6 +256,14 @@ document.addEventListener("mousemove", (event) => {
   updateHover(point);
 });
 
+// The pointer left this display's overlay (for another display, or the small window over it): its outline goes, and
+// a redraw that comes in later finds no point to outline again.
+document.addEventListener("mouseout", (event) => {
+  if (event.relatedTarget || !state || (press && press.dragging)) return;
+  lastPoint = null;
+  hideHover();
+});
+
 document.addEventListener("mousedown", (event) => {
   if (!state || event.button !== 0) return;
   press = { ...screenPoint(event), dragging: false };
@@ -265,7 +273,12 @@ document.addEventListener("mouseup", (event) => {
   if (!state || !press || event.button !== 0) return;
   const point = screenPoint(event);
   if (press.dragging) window.hidePick.pointer("region", press.x, press.y, point.x, point.y);
-  else window.hidePick.pointer("click", point.x, point.y);
+  else {
+    // The click picks what this page outlines at the point, by the same test as the hover, so the two never differ.
+    const under = windowAt(point.x, point.y);
+    const el = elementAt(under, point.x, point.y);
+    window.hidePick.pointer("click", point.x, point.y, under ? under.id : null, el ? el.id : null);
+  }
   press = null;
   drag.hidden = true;
   if (dragLabel) dragLabel.hidden = true;

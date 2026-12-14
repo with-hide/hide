@@ -101,7 +101,8 @@ function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<voi
   const updates = () => ask().sent.filter(([channel]) => channel === ASK_UPDATE_CHANNEL).map(([, update]) => update as { state: string; target: { app: string; kind: string }; bundle: { pieces: { text: string }[] } | null });
   const overlay = () => world.windows.filter((window) => window.options.focusable === false && !window.destroyed).at(-1)!;
   const hover = (x: number, y: number) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "hover", x, y);
-  const click = (x: number, y: number) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "click", x, y);
+  // A click names what the overlay outlined there: its window's id and its element's, as the page sends them.
+  const click = (x: number, y: number, window: string | null = null, element: string | null = null) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "click", x, y, window, element);
   const drag = (x: number, y: number, x2: number, y2: number) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "region", x, y, x2, y2);
   const askEvent = () => ({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } });
   const endPicking = () => world.ipc.get(ASK_END_PICKING_CHANNEL)!(askEvent());
@@ -160,17 +161,81 @@ describe("a press", () => {
       },
     });
     await flush();
-    // Click on the button picks that element.
-    click(150, 135);
+    // A click on the outlined button picks that element.
+    click(150, 135, "w-1", "0");
     await flush();
     const last = updates().at(-1)!;
     expect(last.state).toBe("ready");
     expect(last.target.kind).toBe("element");
     expect((last.bundle as unknown as { picked: { role: string; name: string } }).picked).toMatchObject({ role: "button", name: "Send" });
-    // Click on blank area of the same window falls back to whole window.
-    click(500, 400);
+    // A click where the overlay outlined no element picks the whole window.
+    click(500, 400, "w-1", null);
     await flush();
     expect(updates().at(-1)!.target.kind).toBe("window");
+  });
+
+  // Review S1: once Windows' frames replaced the windows' bounds, an element was cut from the window's picture as if the
+  // picture covered the frame, so its neighbour's pixels came along; and a pick made before the frames kept its old bounds.
+  it("cuts a picked element from the window picture by the bounds the picture was taken at, with frames in before the click or after", async () => {
+    const frame = { x: 109, y: 100, width: 582, height: 391 };
+    for (const framesFirst of [true, false]) {
+      // The button well inside the frame, and one inside the listed bounds but past the frame's right edge.
+      for (const [element, point] of [["0", [250, 220]], ["1", [685, 160]]] as const) {
+        world.windows.length = 0;
+        world.ipc.clear();
+        const cuts: string[] = [];
+        const picture = { isEmpty: () => false, getSize: () => ({ width: 1200, height: 800 }), crop: (r: AdRect) => (cuts.push(`${r.x},${r.y} ${r.width}x${r.height}`), picture), resize: () => picture, toJPEG: () => Buffer.from("jpeg") };
+        world.windowSources = Promise.resolve([{ id: "window:1:0", thumbnail: picture }]);
+        const { host, reads, frames, updates, click } = setup();
+        await host.press();
+        reads.get("w-1")!.resolve({
+          app: "Chat",
+          snapshot_id: "s1",
+          complete: true,
+          tree: {
+            role: "window",
+            bounds: CHAT.bounds,
+            children: [
+              { role: "button", ref_id: "@s1:e1", name: "Send", available_actions: ["Click"], bounds: { x: 200, y: 200, width: 100, height: 40 } },
+              { role: "button", ref_id: "@s1:e2", name: "More", available_actions: ["Click"], bounds: { x: 680, y: 150, width: 16, height: 20 } },
+            ],
+          },
+        });
+        await flush();
+        if (framesFirst) frames.resolve(new Map([["w-1", frame]]));
+        await flush();
+        click(point[0], point[1], "w-1", element);
+        await flush();
+        frames.resolve(new Map([["w-1", frame]]));
+        await flush();
+        const ready = updates().at(-1)! as unknown as { state: string; bundle: { picked: { fullyVisible: boolean; bounds: { window: number[] } }; image: { area: number[] } } };
+        expect(ready.state).toBe("ready");
+        if (element === "0") {
+          // The picture covers the listed 600x400 at 2 px a point: the button is 100,100 into it.
+          expect(cuts.at(-1)).toBe("200,200 200x80");
+          expect(ready.bundle.image.area).toEqual([200, 200, 100, 40]);
+          expect(ready.bundle.picked.bounds.window).toEqual([91, 100, 100, 40]);
+        } else {
+          expect(ready.bundle.picked.fullyVisible).toBe(false);
+        }
+        host.cool();
+      }
+    }
+  });
+
+  // Review O4: opening in Hide sends endPicking and then close; the second end remade the overlay just made for the next press.
+  it("keeps the hidden overlay made for the next press when a pick's end comes twice", async () => {
+    const { host, endPicking, closePick } = setup();
+    host.warm();
+    await host.press();
+    await flush();
+    endPicking();
+    const live = () => world.windows.filter((window) => window.options.focusable === false && !window.destroyed);
+    const next = live();
+    expect(next).toHaveLength(1);
+    closePick();
+    expect(live()).toEqual(next);
+    host.cool();
   });
 
   it("destroys the pick overlay at the end of each pick and pre-creates a fresh hidden one for the next press (d1)", async () => {

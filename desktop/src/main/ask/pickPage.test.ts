@@ -83,7 +83,7 @@ describe("the pick overlay page", () => {
     page.mouse("mousedown", 200, 200);
     page.mouse("mousemove", 202, 201);
     page.mouse("mouseup", 202, 201);
-    expect(page.sent).toEqual([["click", 202, 201]]);
+    expect(page.sent).toEqual([["click", 202, 201, "w-1", null]]);
   });
 
   it("highlights the smallest hovered element with its quiet tag and syncs OS theme and platform", () => {
@@ -113,6 +113,39 @@ describe("the pick overlay page", () => {
     expect(page.elements.get("hover")!.dataset.kind).toBe("element");
     expect(page.elements.get("hover-label")!.textContent).toBe("버튼 · 보내기");
     expect(page.elements.get("target-tag")!.hidden).toBe(true);
+  });
+
+  // Review S3: the host tested a click again in native pixels, and at an edge (150 %) it landed beside what was outlined.
+  it("names in a click the window and element it outlines at that point, so the pick is what the hover showed", () => {
+    const page = loadPage();
+    const elements = [{ id: "0.3", rect: { x: 201, y: 180, width: 21, height: 20 }, tag: "버튼 · 보내기" }];
+    page.state(state("p1", [100, 100, 400, 300], { windows: [{ id: "w-1", rect: { x: 100, y: 100, width: 400, height: 300 }, app: "Chat", loaded: true, elements }] }));
+    page.mouse("mousemove", 221.5, 190);
+    expect(page.elements.get("hover-label")!.textContent).toBe("버튼 · 보내기");
+    page.mouse("mousedown", 221.5, 190);
+    page.mouse("mouseup", 221.5, 190);
+    // Past the outline's last DIP the click names the window alone.
+    page.mouse("mousedown", 222.5, 190);
+    page.mouse("mouseup", 222.5, 190);
+    expect(page.sent).toEqual([
+      ["click", 221.5, 190, "w-1", "0.3"],
+      ["click", 222.5, 190, "w-1", null],
+    ]);
+  });
+
+  // Review S5: the pointer moved to another display or over the small window, and the outline stayed, or came back with a late tree.
+  it("drops its outline when the pointer leaves this display's overlay, and a later redraw does not bring it back", () => {
+    const page = loadPage();
+    const elements = [{ id: "0.0", rect: { x: 140, y: 180, width: 80, height: 28 }, tag: "버튼 · 보내기" }];
+    const drawn = state("p1", [100, 100, 400, 300], { windows: [{ id: "w-1", rect: { x: 100, y: 100, width: 400, height: 300 }, app: "Chat", loaded: true, elements }] });
+    page.state(drawn);
+    page.mouse("mousemove", 160, 190);
+    expect(page.elements.get("hover")!.hidden).toBe(false);
+    page.mouse("mouseout", 160, 190);
+    expect(page.elements.get("hover")!.hidden).toBe(true);
+    expect(page.elements.get("hover-label")!.hidden).toBe(true);
+    page.state(drawn);
+    expect(page.elements.get("hover")!.hidden).toBe(true);
   });
 
   it("lazily requests unread background windows once on hover and highlights immediately when elements arrive", () => {
