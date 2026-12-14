@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { checkOutput, extractArchive, holdsPinned, pinnedTarget } from "./agent-desktop.mjs";
+import { checkOutput, extractArchive, holdsPinned, pinnedTarget, tarProgram } from "./agent-desktop.mjs";
 
 const contract = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "..", "..", "contracts", "agent-desktop.json"), "utf8"));
 const dirs = [];
@@ -44,8 +44,13 @@ describe("the pinned agent-desktop", () => {
     expect(fs.readFileSync(path.join(dir, "notes.md"), "utf8")).toBe("mine");
   });
 
-  // On a Windows runner GNU tar read the archive's absolute path `C:\…` as a remote host and the package failed.
-  it("unpacks an archive given by its absolute path, on every system", () => {
+  it("unpacks with the system's own tar, on Windows by its full path rather than the first on PATH", () => {
+    expect(tarProgram("win32", "C:\\Windows")).toBe("C:\\Windows\\System32\\tar.exe");
+    expect(tarProgram("darwin", undefined)).toBe("tar");
+  });
+
+  // On a Windows runner Git's GNU tar read `C:\…`, the archive's path and then the destination's, as a remote host and the package failed.
+  it("unpacks an archive given by its absolute path into a destination with a drive letter on Windows, on every system", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-desktop-tar-"));
     dirs.push(dir);
     fs.mkdirSync(path.join(dir, "src"));
@@ -53,6 +58,7 @@ describe("the pinned agent-desktop", () => {
     execFileSync("tar", ["-czf", "reader.tar.gz", "-C", "src", "agent-desktop"], { cwd: dir });
     const into = path.join(dir, "out");
     fs.mkdirSync(into);
+    if (process.platform === "win32") expect(into).toMatch(/^[A-Za-z]:\\/);
     extractArchive(path.resolve(dir, "reader.tar.gz"), into);
     expect(fs.readFileSync(path.join(into, "agent-desktop"), "utf8")).toBe("reader");
   });

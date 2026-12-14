@@ -60,13 +60,19 @@ async function download(entry, cache) {
 }
 
 /**
- * Unpacks a .tar.gz into `into`. The archive is named relative to its own
- * folder: GNU tar, first on a Windows runner's PATH through Git, reads
- * `C:\…` as a remote host and fails ("Cannot connect to C: resolve failed"),
- * while a plain name is a local file to it and to Windows' own bsdtar alike.
+ * The tar that unpacks: on Windows the system's own bsdtar by its full path
+ * (`System32\tar.exe`, there since Windows 10 1803), never the first on PATH,
+ * which on a runner is Git's GNU tar and reads any `C:\…` path, the archive's
+ * or the destination's, as a remote host ("Cannot open"); elsewhere the
+ * system's tar.
  */
+export function tarProgram(platform = process.platform, systemRoot = process.env.SystemRoot) {
+  return platform === "win32" ? path.win32.join(systemRoot || "C:\\Windows", "System32", "tar.exe") : "tar";
+}
+
+/** Unpacks a .tar.gz into `into`, run from `into` itself so no destination path is passed at all. */
 export function extractArchive(archive, into) {
-  execFileSync("tar", ["-xzf", path.basename(archive), "-C", into], { cwd: path.dirname(archive), stdio: ["ignore", "ignore", "inherit"] });
+  execFileSync(tarProgram(), ["-xzf", path.resolve(archive)], { cwd: into, stdio: ["ignore", "ignore", "inherit"] });
 }
 
 /** Refuses an output folder holding anything but the reader's own files: the fetch replaces only those, never a folder's other contents. */
