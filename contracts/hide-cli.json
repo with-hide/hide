@@ -13925,48 +13925,9 @@
             ],
             "repeats_at_most": null,
             "rest": null
-        },
-        {
-            "answers": [],
-            "arguments": [
-                {
-                    "name": "ref",
-                    "required": false,
-                    "value": {
-                        "type": "ref"
-                    }
-                }
-            ],
-            "command": "app submit",
-            "options": [
-                {
-                    "name": "--app",
-                    "required": false,
-                    "requires": [],
-                    "value": {
-                        "type": "text"
-                    }
-                },
-                {
-                    "name": "--window",
-                    "required": false,
-                    "requires": [],
-                    "value": {
-                        "type": "key"
-                    }
-                },
-                {
-                    "name": "--json",
-                    "required": false,
-                    "requires": [],
-                    "value": null
-                }
-            ],
-            "repeats_at_most": null,
-            "rest": null
         }
     ],
-    "digest": "sha256:a0a5c4ef226607dddc6654f91ef2740b4bbccd6689f253acd75f52f094f02fdf",
+    "digest": "sha256:dcd3ef14095e71b53dd4715aa3c5e44ee4bf981857b5b38412701a535f0e5ac3",
     "envelopes": {
         "access": {
             "answer": "value",

@@ -193,8 +193,7 @@ pub fn forward(
 
 /// What the caller of an act whose answer was lost is told: it may have
 /// run, so it is never retried blind (principle 11); the window is read first.
-const ACT_UNKNOWN: &str =
-    "It may have run: run `hide app read` and check before acting again";
+const ACT_UNKNOWN: &str = "It may have run: run `hide app read` and check before acting again";
 
 /// What a `hide app` caller is told when the desktop host gave no answer.
 fn refusal(error: HostCallError, acts: bool) -> Failure {
