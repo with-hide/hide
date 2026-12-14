@@ -6,9 +6,9 @@ import type { ProjectSettings, ProjectSettingsWrite } from "./projectSettings";
 // layout. Every selector is a lookup: the snapshot carries every tab's layout,
 // so a tab switch never draws a waiting state (PRD S2 B3).
 
-import type { AgentLogoMode, DeskMentionThread, LinkOpen, PaneTurnRowMode, ThreadSource, UsagePreferences } from "./generated/hided-ws";
+import type { AgentLogoMode, DeskMentionThread, DeskThreadOpener, LinkOpen, PaneTurnRowMode, ThreadSource, UsagePreferences } from "./generated/hided-ws";
 
-export type { ThreadSource } from "./generated/hided-ws";
+export type { DeskThreadOpener, ThreadSource } from "./generated/hided-ws";
 
 /** The status codes the core sends in `status_code`; the catalogs name one word for each (agents.status.*). */
 export type AgentStatusCode = "error" | "question" | "approval" | "working" | "done" | "idle" | "unknown" | "starting" | "waiting" | "unfinished" | "stopped" | "attached" | "sleeping" | "waking" | "sleep_failed";
@@ -3578,7 +3578,7 @@ export type DeskOptionKind = "allow_once" | "allow_always" | "reject_once" | "re
 export type DeskOption = { id: string; kind: DeskOptionKind; name: string };
 /** A message sent while a reply was being written, waiting for the turn before it whole: its words, chips and files (`attachments`, absent when it has none); `desk_queued_remove` takes it out, and none is in `items` until its turn starts. */
 /** `once`: it goes ahead of its stopped line alone (a reply to a stopped thread, or `보내기`); absent otherwise. */
-export type DeskQueuedMessage = { id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; once?: boolean; /** Absent for the operator's. */ author?: DeskThreadOpener };
+export type DeskQueuedMessage = { id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; once?: boolean; /** Absent for the operator without a source. */ author?: DeskThreadOpener };
 /** `command_left_out`: the message starts with a command Desk keeps from this agent (its definition's `[desk] left_out`), so it was not sent. */
 export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "profile_login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out";
 export type DeskLocation = "desk" | "worktree" | "checkout";
@@ -3629,7 +3629,7 @@ export type DeskReplyEnd = { reason: "interrupted" | "error" | "limit" | "exited
 /** One line of the Desk conversation. A message's text holds a mention as `@session(<id> <name>)` or `@project(<path> <name>)`. */
 export type DeskItem =
   /** `attachments` are the files sent with it, each staged at `path` on the core's machine; absent when none. */
-  | { kind: "user"; id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; /** Absent for the operator's. */ author?: DeskThreadOpener }
+  | { kind: "user"; id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; /** Absent for the operator without a source. */ author?: DeskThreadOpener }
   /**
    * `thought_ms` is how long the agent thought before its first words (`생각 1분 40초` on the turn's first gray line);
    * `lines` what it did besides its words, in order, each at its place in `text`, absent on a reply kept before them;
@@ -3687,7 +3687,7 @@ export type DeskItem =
 /** The session a bot's ask is about; `agent_id` is null while that session is still being started. */
 export type DeskAskSession = { agent_id: string | null; pane_id: string; name: string };
 /** The operator's answer to a bot's ask. */
-export type DeskAskAnswer = { choice: number | null; text: string; at_ms: number; message: number; /** Absent for the operator's. */ author?: DeskThreadOpener };
+export type DeskAskAnswer = { choice: number | null; text: string; at_ms: number; message: number; /** Absent for the operator without a source. */ author?: DeskThreadOpener };
 
 /** `contracts/snapshot-wire-enums.json` `desk_job_state`: where a job stands for Desk; what its agent does is `DeskJobActivity`. */
 /** What an approval card asks to do. */
@@ -4161,9 +4161,6 @@ export type DeskThreadBlocked = "agent_off" | "not_installed" | "signed_out" | "
 
 /** The last reply's preview: its first line of words, else its session card or the letter it handed. */
 export type DeskThreadPreview = { kind: "text"; text: string } | { kind: "job"; job_id: string } | { kind: "handed"; name: string; line: string };
-
-/** Who wrote a post (PRD external-connections D-29): the operator, an automation, or an outside connection by its name then; a thread's opener is its first post's. */
-export type DeskThreadOpener = { kind: "operator" } | { kind: "automation"; id: string; name: string; day: string } | { kind: "connection"; id: string; name: string };
 
 /** One thread's row (PRD hide-bot-threads, structure 4.2); `rev` moves on every change of the thread, so a window holding it reads it again. */
 /**

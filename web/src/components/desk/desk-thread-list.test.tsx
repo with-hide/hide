@@ -190,6 +190,7 @@ it("names an outside connection's post by its name and chip, an automation's by 
   expect(await names({ kind: "connection", id: "c1", name: "Hermes" })).toMatchObject({ chip: "connection", face: true });
   expect((await names({ kind: "connection", id: "c1", name: "Hermes" })).text).toContain("Hermes");
   expect(await names({ kind: "automation", id: "a1", name: "daily", day: "12-06" })).toMatchObject({ chip: "automation", face: false });
+  expect(await names({ kind: "operator", from: "Muse" })).toEqual({ text: "Me · via Muse", chip: null, face: false });
   expect(await names({ kind: "operator" })).toMatchObject({ chip: null, face: false });
 });
 

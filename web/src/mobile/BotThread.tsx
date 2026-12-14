@@ -17,7 +17,7 @@ import { MadeParts } from "../components/made-parts";
 import { MissionMergeCard } from "../components/conversation/mission-merge-card";
 import { MissionChipOf } from "../components/mission-chip";
 import { AgentPrMark } from "../components/pr-mark";
-import { AuthorFace, AuthorName } from "../components/desk/post-author";
+import { AuthorFace, AuthorName, authorKey } from "../components/desk/post-author";
 import { JOINED_ROOM, ThreadMessage } from "../components/conversation/thread-message";
 import { Button } from "../components/ui/button";
 import { threadTurnLine, type DeskMention } from "../desk";
@@ -30,7 +30,7 @@ import { useConversationFoot } from "../useConversationFoot";
 import { answerMission, answerMissionNow, closeThreadLooks, goBack, openFoldedSession, openPrPage, openThreadLook, openThreadLooks, settleMissionAnswer } from "./connection";
 import { BotBoxComposer, botRefusalText, useBotBar } from "./BotBox";
 import { BotFace } from "./BotFace";
-import { deskPageOf } from "./botDesk";
+import { deskPageOf, openerOf } from "./botDesk";
 import { answerBot, openThreadPage, pageItems, readThread, seeThread, viewThread } from "./botThreads";
 import { LookViewer, LooksList, ViewingHead, lookOutputs } from "./Looks";
 import { ROW_FACE, ThreadAsks } from "../components/desk/thread-asks";
@@ -361,13 +361,17 @@ function ThreadChat({ bot, thread, row, page, items, desk, olderMore, olderReadi
       ))}
       {page.queued.length > 0 ? (
         <ol className="flex min-w-0 flex-col pb-sm" data-phone-bot-queued={page.queued.length}>
-          {page.queued.map((one, index) => (
-            <li key={one.id} data-phone-bot-queued-id={one.id}>
-              <ThreadMessage face={<AuthorFace author={null} />} name={<AuthorName author={null} />} at={null} grouped={index > 0} ends={index === page.queued.length - 1} room={JOINED_ROOM} size="phone">
-                <DeskUserMessage text={one.text} mentions={[]} queued={{}} />
-              </ThreadMessage>
-            </li>
-          ))}
+          {page.queued.map((one, index) => {
+            const author = openerOf(one);
+            const grouped = index > 0 && authorKey(openerOf(page.queued[index - 1]!)) === authorKey(author);
+            return (
+              <li key={one.id} data-phone-bot-queued-id={one.id}>
+                <ThreadMessage face={<AuthorFace author={author} />} name={<AuthorName author={author} />} at={null} grouped={grouped} ends={index === page.queued.length - 1} room={JOINED_ROOM} size="phone">
+                  <DeskUserMessage text={one.text} mentions={[]} queued={{}} />
+                </ThreadMessage>
+              </li>
+            );
+          })}
         </ol>
       ) : null}
       {page.queued_cut ? <p className="px-lg pb-sm text-caption text-muted-foreground" data-phone-bot-queued-cut={page.queued_cut}>{t("mobile.bots.queuedCut", { count: page.queued_cut })}</p> : null}

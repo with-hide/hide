@@ -18,7 +18,7 @@ import { ThreadMark } from "./thread-mark";
 import { formatDateTime } from "../../i18n/format";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { requireInterfaceLanguage } from "../../i18n/locale";
-import { THREAD_STATE, groupsWith, previewText, sameDay, threadStateWord, threadWash, writerOf } from "../../deskThreads";
+import { THREAD_STATE, groupsWith, previewText, sameDay, threadStateWord, threadWash } from "../../deskThreads";
 import type { DeskJob, DeskThreadProject, DeskThreadRow, SessionPull } from "../../snapshot";
 import { rowProjectNames } from "../../deskBots";
 import { cn } from "../../lib/utils";
@@ -26,7 +26,7 @@ import { PicturePreview } from "../conversation/image-preview";
 import { RuleLine } from "../conversation/rule-line";
 import { Button } from "../ui/button";
 import { RowOverlayButton, RowOverlayPress } from "../ui/row-button";
-import { AuthorFace, AuthorName } from "./post-author";
+import { AuthorFace, AuthorName, authorKey } from "./post-author";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
 import { Hint } from "../ui/tooltip";
 import { FoundWords, SentFiles } from "./desk-chat";
@@ -412,8 +412,8 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
       {rows.map((row, index) => {
         const before = index > 0 ? rows[index - 1]! : null;
         const day = before === null || !sameDay(before.at_unix_ms, row.at_unix_ms);
-        // A post groups under the one before only when the same writer wrote both: the operator, or the same automation.
-        const sameWriter = before !== null && writerOf(before) === writerOf(row);
+        // A change of writer or local program starts another group.
+        const sameWriter = before !== null && authorKey(before.opener) === authorKey(row.opener);
         return (
           <Fragment key={row.number}>
             {day ? <DayCaption at={row.at_unix_ms} /> : null}

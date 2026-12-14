@@ -100,9 +100,9 @@ it("says on an approval that only Hide answers it while a connection reads the t
     vi.unstubAllGlobals();
   });
   const noop = () => undefined;
-  const draw = (outsideReaches: boolean) => act(async () => root.render(
+  const draw = (outsideReaches: boolean, posts = items) => act(async () => root.render(
     <TooltipProvider>
-      <DeskChat items={items} jobs={{}} agents={[]} outsideReaches={outsideReaches} onOpen={noop} onAnswer={noop} onCancel={noop} onRequeue={noop} onRetry={noop} onMission={noop} onApproval={noop} onAsk={async () => true} onNoticeAction={noop} onCopy={async () => true} onMention={noop} onHanded={noop} />
+      <DeskChat items={posts} jobs={{}} agents={[]} outsideReaches={outsideReaches} onOpen={noop} onAnswer={noop} onCancel={noop} onRequeue={noop} onRetry={noop} onMission={noop} onApproval={noop} onAsk={async () => true} onNoticeAction={noop} onCopy={async () => true} onMention={noop} onHanded={noop} />
     </TooltipProvider>,
   ));
   await draw(true);
@@ -116,6 +116,14 @@ it("says on an approval that only Hide answers it while a connection reads the t
   expect(container.querySelector('[data-desk-ask-card="answered"] time')).not.toBeNull();
   await draw(false);
   expect(container.querySelector("[data-desk-approval-hide-only]")).toBeNull();
+
+  const author = { kind: "operator" as const, from: "Muse" };
+  await draw(false, [
+    { kind: "ask", id: 5, question: "메일을 보낼까요?", choices: [], session: null, at_ms: 4, answer: { choice: null, text: "응", at_ms: 5, message: 6, author } },
+    { kind: "user", id: 6, text: "응", at_ms: 5, mentions: [], author },
+  ] as DeskItem[]);
+  expect(container.querySelector("[data-desk-ask-answered-by]")?.textContent).toBe("Me · via Muse");
+  expect(container.querySelector("[data-post-author-chip]")).toBeNull();
 });
 
 // S1 (PRD external-connections B44): one rule settles every notice once a later item of the thread answers it, so after a

@@ -2901,6 +2901,14 @@ describe("Hide Bot's room", () => {
       expect(document.body.textContent).not.toContain("The waiting line is full");
     });
 
+    it("groups waiting posts by program and distinguishes the operator's own post", async () => {
+      const via = (id: number, from: string) => ({ ...waiting(id, "next"), author: { kind: "operator" as const, from } });
+      await render(desk(), undefined, thread([], { queued: [waiting(3, "first"), via(4, "Muse"), via(5, "Muse"), via(6, "Other")] }));
+      const queue = document.querySelector(`${OPEN} [data-desk-thread-queue]`)!;
+      expect([...queue.querySelectorAll("[data-post-author]")].map((name) => name.textContent)).toEqual(["Me · via Muse", "Me · via Other"]);
+      expect(queue.querySelector("[data-post-author-chip]")).toBeNull();
+    });
+
     it("is taken out with its 취소, which sends the core's one event", async () => {
       await render(desk(), undefined, thread([], { queued: [waiting(5, "하나"), waiting(6, "둘")] }));
       const cancels = document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-desk-thread-queued-cancel]`);
