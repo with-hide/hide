@@ -284,36 +284,31 @@ function pathTo(tree: AdNode, target: AdNode): AdNode[] | null {
   return walk(tree) ? path : null;
 }
 
-/** How much closer the nearest of several same-named candidates must be to count as the one meant. */
-const UNIQUE_MARGIN = 40;
+/** Whether `a` and `b` cover the same place: their overlap is at least half of the smaller one. */
+function samePlace(a: AdRect | undefined, b: AdRect | undefined): boolean {
+  if (!a || !b) return false;
+  const w = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+  const h = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  if (w <= 0 || h <= 0) return false;
+  return w * h >= 0.5 * Math.min(a.width * a.height, b.width * b.height);
+}
 
 /**
- * The same node in a fresh read, only when it is told apart for sure: the
- * one node of `before`'s role and name, or the nearest of several by a clear
- * margin; with no node of that name, the one unnamed-alike node within 40
- * units. Anything else is undefined: a write or a point is never sent to a
- * node that only might be the one acted on (review S9).
+ * The element acted on, found again in a fresh read: the one node of its
+ * role and name that covers the same place. Anything else (it is gone, it
+ * moved away, another of the same name covers the place too, or a box of
+ * another name took its place) is undefined, and no write, Return or
+ * physical point goes to it (review N2, S9).
  */
 export function findSameNode(afterTree: AdNode, before: AdNode): AdNode | undefined {
   const name = (before.name ?? "").trim();
-  const named: { node: AdNode; dist: number }[] = [];
-  const near: { node: AdNode; dist: number }[] = [];
+  const found: AdNode[] = [];
   const walk = (node: AdNode) => {
-    if (node.role === before.role) {
-      const dist = rectDistance(node.bounds, before.bounds);
-      if ((node.name ?? "").trim() === name) named.push({ node, dist });
-      else if (dist <= 40) near.push({ node, dist });
-    }
+    if (node.role === before.role && (node.name ?? "").trim() === name && samePlace(node.bounds, before.bounds)) found.push(node);
     for (const child of node.children ?? []) walk(child);
   };
   walk(afterTree);
-  const pick = (list: { node: AdNode; dist: number }[]): AdNode | undefined => {
-    const sorted = [...list].sort((a, b) => a.dist - b.dist);
-    if (sorted.length === 0) return undefined;
-    if (sorted.length > 1 && !(sorted[1]!.dist - sorted[0]!.dist >= UNIQUE_MARGIN)) return undefined;
-    return sorted[0]!.node;
-  };
-  return named.length > 0 ? pick(named) : near.length === 1 ? near[0]!.node : undefined;
+  return found.length === 1 ? found[0] : undefined;
 }
 
 /**
@@ -387,27 +382,39 @@ export function detectUiChange(
   return null;
 }
 
+/** The words of a draft as a send leaves them in the conversation: line breaks and runs of spaces as one space. */
+const draftWords = (text: string): string => normalizeFieldValue(text).replace(/\s+/g, " ").trim();
+
+/** How many nodes of `tree` outside `skip` hold `words` in their name or value. */
+function linesHolding(tree: AdNode, words: string, skip: AdNode | undefined): number {
+  let count = 0;
+  const walk = (node: AdNode) => {
+    if (node === skip) return;
+    if ([node.name, node.value].some((text) => text !== undefined && draftWords(text).includes(words))) count += 1;
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(tree);
+  return count;
+}
+
 /**
- * The judge of a send: what a sent message leaves behind, never a focus
- * change. With a composer that held text, the text left it (it emptied or
- * now holds other text) or the composer closed; with none, or an empty one,
- * the window's title or address, a sheet or popup, or the send control and
- * the container it sits in changed. Anything else is no send seen.
+ * The judge of a send, and its only evidence (review S5): a draft the box
+ * held left it (the same box, found again, no longer holds it), or a new
+ * line holding the draft appeared in the window. A focus change, a control
+ * changing, a part of the window opening or closing, or a box that held
+ * nothing is no send seen: the act ends `unconfirmed`.
  */
 export function detectSendEffect(
   before: { tree: AdNode; view: ActReadView },
   after: { tree: AdNode; view: ActReadView },
   composer: AdNode | null,
-  control?: AdNode,
 ): string | null {
-  const held = composer ? normalizeFieldValue(readFieldText(composer)) : "";
-  if (composer && held !== "") {
-    const now = findMatchingNode(after.tree, composer);
-    if (!now) return "the composer closed";
-    const left = normalizeFieldValue(readFieldText(now));
-    return left !== held && !left.includes(held) ? "the text left the composer" : null;
-  }
-  return control ? detectUiChange(before, after, control, { focus: false }) : null;
+  const draft = composer ? draftWords(readFieldText(composer)) : "";
+  if (!composer || draft === "") return null;
+  const box = findSameNode(after.tree, composer);
+  if (box && !draftWords(readFieldText(box)).includes(draft)) return "the text left the composer";
+  if (linesHolding(after.tree, draft, box) > linesHolding(before.tree, draft, composer)) return "a new line holds the sent text";
+  return null;
 }
 
 /** Roles a person writes into (a composer, a form's box); a picker or a menu is not one. */

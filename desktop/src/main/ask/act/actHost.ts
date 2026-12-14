@@ -177,7 +177,9 @@ function attemptOf(step: string, attempted: Attempted, unchanged: string): ActSt
   return { step, outcome: "unchanged", detail: unchanged };
 }
 
-const gone = (): ActResult => refused("element_not_found", "The element is no longer in the window", "Run `hide app read` and act on a fresh ref");
+const gone = (): ActResult => refused("element_not_found", "The element is no longer in the window, or another element took its place", "Run `hide app read` and act on a fresh ref");
+
+const listGone = (): ActResult => refused("element_not_found", "The list it scrolled is no longer in the window", "Run `hide app read` and scroll by a fresh ref");
 
 export class ActHost {
   /** The running act's default window, deadline and whether it started a step that acts: acts run one at a time (`queue`). */
@@ -688,7 +690,14 @@ export class ActHost {
       }
       current = scrolled.after;
       const matchedTarget = findMatchingNode(current.snapshot.tree, target);
-      container = (container && findMatchingNode(current.snapshot.tree, container)) ?? findScrollContainer(current.snapshot.tree);
+      // The list it scrolls in, found again for sure, or none was ever found; a list that left the window is never replaced by another.
+      if (container) {
+        const kept = findSameNode(current.snapshot.tree, container);
+        if (!kept) return listGone();
+        container = kept;
+      } else {
+        container = findScrollContainer(current.snapshot.tree);
+      }
       direction = directionToward(matchedTarget?.bounds, container?.bounds ?? current.window.bounds);
     } else {
       const base = await this.baseline(request);
@@ -742,7 +751,11 @@ export class ActHost {
         );
         last = attempted;
         current = attempted.after;
-        container = box ? findMatchingNode(current.snapshot.tree, box) ?? null : null;
+        if (box) {
+          const kept = findSameNode(current.snapshot.tree, box);
+          if (!kept) return listGone();
+          container = kept;
+        }
         if (attempted.observed) {
           attempts.push({ ...attemptOf(rung.step, attempted, ""), ...(moves > 0 ? { detail: `in view after ${moves + 1} moves` } : {}) });
           return this.ok(rung.step, true, attempted.observed, attempts, current);
@@ -781,7 +794,7 @@ export class ActHost {
   private inView(after: ReadSession, target: AdNode, container: AdNode | null): string | null {
     const matched = findMatchingNode(after.snapshot.tree, target);
     if (!matched || !isNodeVisible(matched, after.window.bounds)) return null;
-    const box = container ? findMatchingNode(after.snapshot.tree, container) : undefined;
+    const box = container ? findSameNode(after.snapshot.tree, container) : undefined;
     if (container && (!box?.bounds || !isNodeVisible(matched, box.bounds))) return null;
     return "element is in view";
   }
@@ -871,18 +884,15 @@ export class ActHost {
   // --- press (non-submit keys only) -------------------------------------------
 
   private async runPress(key: string, ref: string | undefined, request: ActRequest): Promise<ActResult> {
-    let session: ReadSession;
-    let node: AdNode | undefined;
-    if (ref) {
-      const found = await this.requireLatestRef(ref, request);
-      if ("refusal" in found) return found.refusal;
-      ({ session, node } = found);
-    } else {
-      const base = await this.baseline(request);
-      if ("refusal" in base) return base.refusal;
-      session = base.session;
-      // A key goes to what has the focus: its change is the key's effect.
-      node = session.view.focus ? session.nodesByRef.get(session.view.focus.ref) : undefined;
+    // A key goes to what has the focus now, whatever ref names: the window is read now, and the focused element is the key's receiver (review S4).
+    const named = ref ? await this.requireLatestRef(ref, request) : null;
+    if (named && "refusal" in named) return named.refusal;
+    const base = named ? { session: await this.readWindow(named.session.window, request.conversationId) } : await this.baseline(request);
+    if ("refusal" in base) return base.refusal;
+    const session: ReadSession = base.session;
+    const node: AdNode | undefined = session.view.focus ? session.nodesByRef.get(session.view.focus.ref) : undefined;
+    if (named && (!node || findSameNode(session.snapshot.tree, named.node) !== node)) {
+      return refused("not_focused", "The key would go to the element that has the focus, not to the one named", "Click the element first, or press the key with no ref");
     }
     if (node && isActivatingKey(key) && isSendControl(node.name, node.description)) {
       return refused("use_submit", "That key presses a control that sends; sending is `hide app submit` alone", "Use `hide app submit <ref>` only when the operator's latest message explicitly asked to send");
@@ -951,7 +961,7 @@ export class ActHost {
       (ms) => (control ? this.deps.reader!.actClick(control.ref_id!, session.homeDir, ms) : this.deps.reader!.actPress("return", session.homeDir, { windowId: session.window.id }, ms)),
       session.window,
       request.conversationId,
-      (after) => detectSendEffect(before, { tree: after.snapshot.tree, view: after.view }, composer, control),
+      (after) => detectSendEffect(before, { tree: after.snapshot.tree, view: after.view }, composer),
     );
     const attempts = [attemptOf(step, sent, "ran but the read after showed no send")];
     if (sent.observed) return this.ok(step, true, sent.observed, attempts, sent.after);

@@ -48,6 +48,15 @@ type FakeWorld = {
   editDuringSetValue?: string;
   /** The first act child waits past its time behind a pick's reads and never starts. */
   firstNotStarted: boolean;
+  /** After the first act child, the message list is replaced by another list in another place. */
+  listSwapAfterAct: boolean;
+  listSwapped: boolean;
+  /** The composer left, and a box of another name, focused, took its exact place. */
+  impostor: boolean;
+  /** Sending puts the message in the conversation but leaves the draft in the box. */
+  sendKeepsDraft: boolean;
+  /** Pressing the send button draws this many new tool buttons and sends nothing. */
+  manyButtonsOnSend: number;
   setValueMode: Mode | "policy_denied" | "perm_denied";
   clickMode: Mode | "unverified_but_applied";
   scrollToMode: "ok" | "unsupported";
@@ -96,6 +105,11 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     twinAfterAct: false,
     twin: false,
     firstNotStarted: false,
+    sendKeepsDraft: false,
+    impostor: false,
+    listSwapAfterAct: false,
+    listSwapped: false,
+    manyButtonsOnSend: 0,
     setValueMode: "ok",
     clickMode: "ok",
     scrollToMode: "ok",
@@ -132,8 +146,8 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
     {
       ref_id: `@${s}:e1`,
       role: "list",
-      name: "Messages",
-      bounds: { x: 20, y: 40, width: 700, height: 420 },
+      name: world.listSwapped ? "Threads" : "Messages",
+      bounds: world.listSwapped ? { x: 20, y: 40, width: 300, height: 200 } : { x: 20, y: 40, width: 700, height: 420 },
       available_actions: ["Scroll"],
       children: [
         ...world.messages.map((text, index) => ({ role: "statictext", value: text, bounds: { x: 40, y: 60 + index * 40 - world.scrollTop, width: 500, height: 30 } })),
@@ -155,6 +169,7 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
       children: [
         ...(world.composerGone ? [] : [{ ref_id: `@${s}:e2`, role: "textfield", name: "Message", value: world.fieldValue, states: world.focus === "field" ? ["focused"] : [], available_actions: ["SetValue", "TypeText"], bounds: { x: 20, y: row, width: 600, height: 40 } }]),
         { ref_id: `@${s}:e3`, role: "button", name: "Emoji", states: world.buttonPressed ? ["expanded"] : [], available_actions: world.clickMode === "unsupported" ? [] : ["Click"], bounds: { x: 640, y: row, width: 40, height: 40 } },
+        ...(world.impostor ? [{ ref_id: `@${s}:e6`, role: "textfield", name: "검색", value: "", states: ["focused"], available_actions: ["SetValue"], bounds: { x: 20, y: row, width: 600, height: 40 } }] : []),
         ...(world.twin ? [{ ref_id: `@${s}:e5`, role: "textfield", name: "Message", value: "", available_actions: ["SetValue"], bounds: { x: 30, y: row, width: 600, height: 40 } }] : []),
         { ref_id: `@${s}:e4`, role: "button", name: world.sendName, ...(world.sendDescription ? { description: world.sendDescription } : {}), states: world.focus === "send" ? ["focused"] : [], available_actions: ["Click"], bounds: { x: 700, y: row, width: 60, height: 40 } },
       ],
@@ -198,6 +213,7 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
     clock.now += world.actCost;
     if (world.shiftAfterAct && !world.shifted) world.shifted = world.shiftAfterAct;
     if (world.twinAfterAct) world.twin = true;
+    if (world.listSwapAfterAct) world.listSwapped = true;
     if (world.firstNotStarted) {
       world.firstNotStarted = false;
       throw new AgentDesktopError("read", "not_started");
@@ -251,9 +267,10 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
       if (world.clickMode === "ok") {
         if (ref.endsWith(":e4") && world.sendMovesFocusOnly) {
           world.focus = "send";
+          world.manyButtons = world.manyButtonsOnSend;
         } else if (ref.endsWith(":e4")) {
           if (world.fieldValue) world.messages.push(world.fieldValue);
-          world.fieldValue = "";
+          if (!world.sendKeepsDraft) world.fieldValue = "";
         } else if (ref.endsWith(":e2")) {
           world.focus = "field";
         } else {
@@ -364,19 +381,19 @@ describe("ActHost", () => {
   });
 
   it("treats a silent-noop set-value as failed: MSAA at the field's place now on Windows, needs_physical at its place now on macOS", async () => {
-    const mac = makeHarness({ setValueMode: "silent_noop", shiftAfterAct: 50 }, "darwin");
+    const mac = makeHarness({ setValueMode: "silent_noop", shiftAfterAct: 10 }, "darwin");
     const macRead = ok(await mac.act({ conversationId: "thread:2", action: { kind: "read" } }));
     const macFill = await mac.act({ conversationId: "thread:2", action: { kind: "fill", ref: refOf(macRead.read, "Message"), text: "hello" } });
     expect(isActResult(macFill)).toBe(true);
     // The window was laid out again after the step: the physical point is where the field is now, with its fresh ref.
-    expect(macFill).toMatchObject({ status: "needs_physical", reason: "unchanged_after_background", physical: { kind: "fill", app: "Slack", windowId: "w-100", text: "hello", point: { x: 320, y: 570, unit: "point" }, ref: `@s${mac.world.snapshotSeq}:e2` } });
+    expect(macFill).toMatchObject({ status: "needs_physical", reason: "unchanged_after_background", physical: { kind: "fill", app: "Slack", windowId: "w-100", text: "hello", point: { x: 320, y: 530, unit: "point" }, ref: `@s${mac.world.snapshotSeq}:e2` } });
 
-    const win = makeHarness({ setValueMode: "silent_noop", msaaMode: "ok", shiftAfterAct: 50 }, "win32");
+    const win = makeHarness({ setValueMode: "silent_noop", msaaMode: "ok", shiftAfterAct: 10 }, "win32");
     const winRead = ok(await win.act({ conversationId: "thread:3", action: { kind: "read" } }));
     const winFill = ok(await win.act({ conversationId: "thread:3", action: { kind: "fill", ref: refOf(winRead.read, "Message"), text: "카톡 테스트" } }));
     expect(winFill).toMatchObject({ changed: true, via: "msaa_value" });
     expect(winFill.attempts.map((a) => [a.step, a.outcome])).toEqual([["set_value", "unchanged"], ["msaa_value", "verified"]]);
-    expect(win.world.msaaBounds).toEqual([{ x: 20, y: 550, width: 600, height: 40 }]);
+    expect(win.world.msaaBounds).toEqual([{ x: 20, y: 510, width: 600, height: 40 }]);
   });
 
   it("takes a one-line field that dropped the line breaks as written, and says so", async () => {
@@ -447,6 +464,13 @@ describe("ActHost", () => {
     const read = ok(await act({ conversationId: "thread:5", action: { kind: "read" } }));
     const result = await act({ conversationId: "thread:5", action: { kind: "scroll", ref: refOf(read.read, "Old Message") } });
     expect(result).toMatchObject({ status: "needs_physical", reason: "unchanged_after_background", physical: { kind: "scroll", direction: "down" } });
+  });
+
+  it("stops a scroll whose list left the window, and never moves another list or points at the window's middle", async () => {
+    const { act, world } = makeHarness({ scrollToMode: "unsupported", listSwapAfterAct: true });
+    const read = ok(await act({ conversationId: "thread:5", action: { kind: "read" } }));
+    expect(await act({ conversationId: "thread:5", action: { kind: "scroll", ref: refOf(read.read, "Old Message") } })).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect(world.scrollTop).toBe(0);
   });
 
   it("runs a directional scroll down the ladder to the Windows wheel, then needs_physical", async () => {
@@ -547,11 +571,37 @@ describe("ActHost", () => {
       const read = ok(await act({ conversationId: "thread:4", action: { kind: "read" } }));
       const send = read.read.elements.find((element) => element.role === "button" && element.name !== "Emoji")!.ref;
       expect(await act({ conversationId: "thread:4", action: { kind: "click", ref: send } }), JSON.stringify(label)).toMatchObject({ status: "refused", code: "use_submit" });
-      expect(await act({ conversationId: "thread:4", action: { kind: "press", key: "space", ref: send } }), JSON.stringify(label)).toMatchObject({ status: "refused", code: "use_submit" });
+      // Space goes to the focused control: with the send control focused it is a send, whatever ref names.
+      world.focus = "send";
+      expect(await act({ conversationId: "thread:4", action: { kind: "press", key: "space" } }), JSON.stringify(label)).toMatchObject({ status: "refused", code: "use_submit" });
+      const fresh = ok(await act({ conversationId: "thread:4", action: { kind: "read" } }));
+      expect(await act({ conversationId: "thread:4", action: { kind: "press", key: "space", ref: refOf(fresh.read, "Emoji") } }), JSON.stringify(label)).toMatchObject({ status: "refused", code: "not_focused" });
       expect(world.clickCalls).toEqual([]);
       expect(world.pressCalls).toEqual([]);
       expect(world.messages).toEqual(["hello"]);
     }
+  });
+
+  it("never takes a box of another name in the same place for the one named: no Return goes to it", async () => {
+    const { act, world } = makeHarness({ fieldValue: "초안" });
+    const read = ok(await act({ conversationId: "thread:9", action: { kind: "read" } }));
+    world.composerGone = true;
+    world.impostor = true;
+    world.focus = "none";
+    // The named box left and a focused box of another name took its exact place: never taken for it, nothing pressed.
+    expect(await act({ conversationId: "thread:9", action: { kind: "submit", ref: refOf(read.read, "Message") } })).toMatchObject({ status: "refused", code: "use_send_button" });
+    expect(world.pressCalls).toEqual([]);
+  });
+
+  it("takes a new line holding the sent text as a send, and a new part of the window as none", async () => {
+    // The box keeps its draft (an app that clears it late), but the message is in the conversation now.
+    const late = makeHarness({ fieldValue: "초안", sendKeepsDraft: true });
+    const read = ok(await late.act({ conversationId: "thread:9", action: { kind: "read" } }));
+    expect(ok(await late.act({ conversationId: "thread:9", action: { kind: "submit", ref: refOf(read.read, "Send") } }))).toMatchObject({ observed: "a new line holds the sent text" });
+    // Nothing sent, a toolbar appears: no send seen.
+    const noise = makeHarness({ fieldValue: "초안", sendMovesFocusOnly: true, manyButtonsOnSend: 3 });
+    const read2 = ok(await noise.act({ conversationId: "thread:9", action: { kind: "read" } }));
+    expect(await noise.act({ conversationId: "thread:9", action: { kind: "submit", ref: refOf(read2.read, "Send") } })).toMatchObject({ status: "refused", code: "unconfirmed" });
   });
 
   it("never takes the send button's own focus for a send when the box held no text", async () => {
