@@ -2738,14 +2738,17 @@ async fn scoped_client_loop(
                                         // thread's request is also its question, so it reaches
                                         // Needs You and the phone (mission-156 takeover, T1).
                                         if thread_id.is_some() {
-                                            crate::app_cli::ask_for_screen(&mut result, |id, line| {
-                                                core.desk_thread_screen_ask(
-                                                    &cap.context.device_id,
-                                                    &cap.pane_id,
-                                                    id,
-                                                    line,
-                                                )
-                                            });
+                                            crate::app_cli::ask_for_screen(
+                                                &mut result,
+                                                |id, line| {
+                                                    core.desk_thread_screen_ask(
+                                                        &cap.context.device_id,
+                                                        &cap.pane_id,
+                                                        id,
+                                                        line,
+                                                    )
+                                                },
+                                            );
                                         }
                                         result
                                     }

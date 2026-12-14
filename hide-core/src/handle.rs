@@ -1263,8 +1263,8 @@ impl Core {
         if !check_owner_thread(self, "desk.thread_screen_ask") {
             return Err("desk_thread_unavailable".into());
         }
-        let (answer, written) = lock_recover(&self.runtime)
-            .desk_thread_screen_ask_command(device, caller, id, line)?;
+        let (answer, written) =
+            lock_recover(&self.runtime).desk_thread_screen_ask_command(device, caller, id, line)?;
         notify_change(self);
         if let Some(written) = written {
             written

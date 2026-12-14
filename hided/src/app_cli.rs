@@ -715,7 +715,10 @@ mod tests {
             asked.push((id.to_owned(), line.to_owned()));
             Ok(json!({"thread": 4, "item": 9}))
         });
-        assert_eq!(asked, [("p-1".to_owned(), "KakaoTalk: press Search".to_owned())]);
+        assert_eq!(
+            asked,
+            [("p-1".to_owned(), "KakaoTalk: press Search".to_owned())]
+        );
         assert_eq!(result["takeover"]["asked"], "thread");
         let text = format_result(&result);
         assert!(text.contains("request p-1"), "{text}");

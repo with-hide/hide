@@ -293,7 +293,11 @@ fn screen_ask_words(
         Korean => ("화면 잠깐 써도 될까요?", "허락", "직접 할게요"),
         Japanese => ("画面を少し使ってもいいですか？", "許可", "自分でやります"),
         SimplifiedChinese => ("可以借用一下屏幕吗？", "允许", "我自己来"),
-        English => ("May Hide use your screen for a moment?", "Allow", "I'll do it"),
+        English => (
+            "May Hide use your screen for a moment?",
+            "Allow",
+            "I'll do it",
+        ),
     }
 }
 
@@ -398,7 +402,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
         bot.runtime.snapshot.ui_state.interface_language = Some(json!("ko"));
-        assert!(send(&mut bot.runtime, Some(1), json!({"text": "검색 눌러줘"})));
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "검색 눌러줘"})
+        ));
         let (tag, _) = bot.sends().pop().expect("the turn went");
         let caller = desk_caller_id(bot.grant);
         let node = bot.runtime.node.as_str().to_owned();
@@ -412,7 +420,12 @@ mod tests {
         }
         let asked = bot
             .runtime
-            .desk_thread_screen_ask_command(&node, &caller, "p-1", "카카오톡 '검색'을 직접 눌러야 해요")
+            .desk_thread_screen_ask_command(
+                &node,
+                &caller,
+                "p-1",
+                "카카오톡 '검색'을 직접 눌러야 해요",
+            )
             .map(|(asked, _)| asked["thread"].clone());
         assert_eq!(asked, Ok(json!(1)));
         ended(&mut bot.runtime, 0, tag);
@@ -425,16 +438,15 @@ mod tests {
         else {
             unreachable!()
         };
-        assert_eq!(question, "화면 잠깐 써도 될까요? 카카오톡 '검색'을 직접 눌러야 해요");
+        assert_eq!(
+            question,
+            "화면 잠깐 써도 될까요? 카카오톡 '검색'을 직접 눌러야 해요"
+        );
         assert_eq!(choices, ["허락", "직접 할게요"]);
         assert_eq!(screen.as_deref(), Some("p-1"));
         assert_eq!(bot.state(), DeskThreadState::Asking);
 
-        assert!(send(
-            &mut bot.runtime,
-            Some(1),
-            json!({"text": "허락"})
-        ));
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "허락"})));
         let sends = bot.sends();
         assert_eq!(sends.len(), 1, "the answer woke the bot: {sends:?}");
         assert!(sends[0].1.ends_with("허락"), "{}", sends[0].1);
@@ -442,7 +454,11 @@ mod tests {
             unreachable!()
         };
         assert_eq!(answer.map(|answer| answer.choice), Some(Some(0)));
-        assert_eq!(screen.as_deref(), Some("p-1"), "the answered card keeps its request");
+        assert_eq!(
+            screen.as_deref(),
+            Some("p-1"),
+            "the answered card keeps its request"
+        );
     }
 
     /// PRD Hide Bot 2 B52: a bot's question card answered counts once, by
