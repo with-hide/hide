@@ -42,6 +42,14 @@ export type CdpPurpose = "comment" | "file";
 export type CdpAction = { action: "open" | "close" | "select"; url?: string; display_id?: string; request_id: string };
 export type CdpActionResult = { view_id: string; area_id: string | null; load: number | null };
 export type CdpRetirement = { contentsId: number; reason: "closed" | "evicted" | "replaced" | "window_closed" };
+/** One JSON call on the gateway's loopback, bounded in body and time by its owner. */
+export type HostCall = {
+  maxBodyBytes: number;
+  /** How long the socket waits for the answer: above the call's own deadline. */
+  timeoutMs: number;
+  run: (body: unknown) => Promise<unknown>;
+};
+
 type Options = {
   pages: () => readonly CdpPage[];
   incarnation: (scope: CdpScope) => number | null;
@@ -74,11 +82,12 @@ type Options = {
    */
   still?: (scope: CdpScope) => Promise<{ jpeg: Uint8Array } | { failure: string }>;
   /**
-   * Ask with a hotkey, round 2: an agent's `hide app` command, forwarded by
-   * `hided` with the control token to the desktop host's act module
-   * (`desktop/src/main/ask/act/`).
+   * A host call another part of the desktop host registered on this gateway
+   * (`DesktopHost.setHostCall`): `hided` posts JSON to its path with the
+   * control token, and the call answers JSON. The gateway knows nothing of
+   * what a call does; `POST /app-act` is `hide app` (`ask/act/`).
    */
-  appAct?: (request: unknown) => Promise<unknown>;
+  hostCall?: (path: string) => HostCall | undefined;
   log: (event: string, fields: Record<string, string | number | boolean>) => void;
   chromeVersion: string;
   /** Wall clock is a platform boundary; protocol/server timers stay native. */
@@ -137,10 +146,8 @@ const MAX_HTTP_REQUESTS = 16;
 const MAX_PENDING = 32;
 const MAX_SESSIONS = 64;
 const MAX_BODY_BYTES = 16 * 1024;
-/** Maximum body for `POST /app-act` (fill/type text up to 16k chars plus envelope). */
-const MAX_APP_ACT_BODY_BYTES = 64 * 1024;
-/** Socket/request bound for `POST /app-act`, above `ACT_DEADLINE_MS` (14 s). */
-const APP_ACT_TIMEOUT_MS = 20_000;
+/** The largest body a host call may set for itself (`HostCall.maxBodyBytes`). */
+const MAX_HOST_CALL_BODY_BYTES = 256 * 1024;
 /** The most of an outside file one `/external-read` answers, which hided never asks past (`contracts/outside-reads.json`). */
 export const MAX_EXTERNAL_READ_BYTES = outsideReads.max_read_bytes;
 const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
@@ -466,14 +473,6 @@ export class BrowserCdpGateway {
         this.replyBytes(response, "failure" in still ? still : { bytes: still.jpeg });
         return;
       }
-      if (path === "/app-act" && request.method === "POST" && this.options.appAct) {
-        if (!this.controlled(request, response)) return;
-        // Extend the socket timeout for this bounded act call (ladder + re-read can take up to ACT_DEADLINE_MS).
-        request.socket.setTimeout(APP_ACT_TIMEOUT_MS);
-        const body = await this.body(request, MAX_APP_ACT_BODY_BYTES);
-        this.reply(response, 200, await this.options.appAct(body));
-        return;
-      }
       if (path === "/connect" && request.method === "POST") {
         if (!this.controlled(request, response)) return;
         const body = await this.body(request);
@@ -511,6 +510,16 @@ export class BrowserCdpGateway {
         if (scope.display_id && pages.length === 0) { this.reply(response, 409, { error: purpose ? "Display has no eligible browser target" : "Display has no eligible HTTP(S) browser target; native files are unsupported" }); return; }
         this.capabilities.set(capability.path, capability);
         this.reply(response, 200, { cdp_http_url: `${this.endpoint}${capability.path}`, browser_ws_url: this.browserUrl(capability), ...(scope.display_id ? { display_id: scope.display_id } : {}) });
+        return;
+      }
+      // After every route the gateway answers itself, so a host call never shadows one.
+      const call = request.method === "POST" ? this.options.hostCall?.(path) : undefined;
+      if (call) {
+        if (!this.controlled(request, response)) return;
+        // The call bounds its own work and sets the socket's wait above that bound.
+        request.socket.setTimeout(call.timeoutMs);
+        const body = await this.body(request, Math.min(call.maxBodyBytes, MAX_HOST_CALL_BODY_BYTES));
+        this.reply(response, 200, await call.run(body));
         return;
       }
       const resolved = this.resolveCapability(path);

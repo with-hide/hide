@@ -5,10 +5,12 @@
 //! re-reads the window, and returns a structured result.
 
 use std::fmt::Write as _;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::browser_control::{BrowserControl, Failure, HostCallError};
 use crate::env::Env;
 
 pub const USAGE: &str = "hide app read [--app <name>] [--window <id>] [--json]\n\
@@ -20,6 +22,14 @@ pub const USAGE: &str = "hide app read [--app <name>] [--window <id>] [--json]\n
      hide app submit [<ref>] [--app <name>] [--window <id>] [--json]";
 
 pub const NOTE: &str = "These commands act on another desktop app's window through Hide's desktop host (macOS and Windows): by default the window picked with the hotkey, or the frontmost window of `--app <name>`. Element refs are valid only for the latest read; every action re-reads the window. Use `fill` to put text in a box and stop there; use `submit` only when the operator's latest message explicitly asked to send.";
+
+/// The desktop host's call for `hide app` (`ACT_PATH`, `desktop/src/main/ask/act/contract.ts`).
+const HOST_PATH: &str = "/app-act";
+/// How long one act waits for the desktop host: above its own deadline
+/// (`ACT_DEADLINE_MS`, 14 s) and its socket's (`ACT_SOCKET_MS`, 16 s).
+const HOST_TIMEOUT: Duration = Duration::from_secs(18);
+/// The most of one act's answer read: a capped re-read and its attempts.
+const MAX_ANSWER_BYTES: u64 = 512 * 1024;
 
 /// Maximum text length accepted for `fill` / `type` (matches `ACT_MAX_TEXT_CHARS`).
 pub const MAX_TEXT_CHARS: usize = 16_000;
@@ -147,6 +157,58 @@ impl AppActCommand {
             frame["target"] = json!(target);
         }
         frame
+    }
+}
+
+/// Hands one `hide app` command, run in `conversation_id` (and Hide Bot
+/// thread `thread_id`, when the caller is one), to this machine's desktop
+/// host and returns its `ActResult`; a `submit` is logged with the
+/// conversation it was asked in, whatever its result (A4).
+pub fn forward(
+    control: &BrowserControl,
+    command: &AppActCommand,
+    conversation_id: &str,
+    thread_id: Option<u64>,
+) -> Result<Value, Failure> {
+    let frame = command.host_frame(conversation_id, thread_id);
+    let answer = control.host_call(HOST_PATH, &frame, HOST_TIMEOUT, MAX_ANSWER_BYTES);
+    if command.is_submit() {
+        let result = answer.as_ref().ok();
+        hide_core::diagnostic!(json!({
+            "component": "ask_act",
+            "kind": "app.submit",
+            "conversation_id": conversation_id,
+            "thread_id": thread_id,
+            "status": result.map_or(json!("no_answer"), |result| result["status"].clone()),
+            "changed": result.map(|result| result["changed"].clone()),
+            "via": result.map(|result| result["via"].clone()),
+            "code": result.map(|result| result["code"].clone()),
+            "reason": result.map(|result| result["reason"].clone()),
+        }));
+    }
+    answer.map_err(refusal)
+}
+
+/// What a `hide app` caller is told when the desktop host gave no answer.
+fn refusal(error: HostCallError) -> Failure {
+    match error {
+        HostCallError::NoWindow | HostCallError::Unreachable => (
+            "host_unavailable",
+            "Open the Hide desktop app on this computer and retry",
+        ),
+        HostCallError::Window(failure) => failure,
+        HostCallError::Busy => (
+            "busy",
+            "Wait for the current app action to finish and retry",
+        ),
+        HostCallError::TimedOut => (
+            "timed_out",
+            "Run `hide app read` to check the window's current state",
+        ),
+        HostCallError::NotServed => (
+            "host_unavailable",
+            "Update the Hide desktop app on this computer and retry",
+        ),
     }
 }
 

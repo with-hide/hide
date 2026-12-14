@@ -62,9 +62,9 @@ Check: `web/src/components/desk/glance-connections.test.tsx`, `web/src/mobile/bo
 ## Acting inside another app (`hide app`)
 
 Rule: an agent in a hotkey conversation (or any Hide pane) reads and acts inside another desktop app only through `hide app` (`read`, `fill`, `click`, `scroll`, `type`, `press`, `submit`), never by calling `agent-desktop` directly.
-The CLI sends the command to `hided`, which forwards it over the desktop host's authenticated loopback gateway (`POST /app-act`) to `desktop/src/main/ask/act/` (`ActHost`), running the app's own serial `agent-desktop` runner and returning one structured result (`ok`, `needs_physical`, or `refused` with stable codes).
+The CLI sends the command to `hided`, which posts it as one host call on the desktop host's loopback gateway (`POST /app-act`, with the control token) to `desktop/src/main/ask/act/` (`ActHost`), running the app's own serial `agent-desktop` runner and returning one structured result (`ok`, `needs_physical`, or `refused` with stable codes).
 By default the target is the window picked with the hotkey; `--app <name>` (including Korean/English system app aliases such as `캘린더`/`Calendar`) resolves to that app's frontmost window, and `--window <id>` names one window.
-Element refs (`@<snapshot>:eN`) are valid only for the latest read; any older ref or window mismatch is refused `stale_ref`.
+Element refs are agent-desktop's (`@<snapshot>:eN`, a new snapshot id each read), valid only for the latest read; any older ref or window mismatch is refused `stale_ref`.
 
 Background-first ladders run in order and verify every step by re-reading the window (bounded polling up to 3 s); a step that reports success while the re-read stays unchanged counts as failed and moves down the ladder:
 
@@ -79,12 +79,12 @@ Background-first ladders run in order and verify every step by re-reading the wi
 
 "써줘" vs "보내줘": `hide app fill` stops at the input box; `hide app press` refuses Return/Enter (`use_submit`); sending goes only through `hide app submit`, which Hide logs with the conversation id and which the agent-neutral hotkey prompt (`with_context` in `hide-core/src/runtime/desk.rs`, `hide-desk/src/instructions.md`) limits to when the operator's latest message explicitly asks to send.
 
-Check: `desktop/src/main/ask/act/contract.test.ts`, `desktop/src/main/ask/act/actHost.test.ts`, `desktop/src/main/browserCdp.test.ts`, `hided/src/app_cli.rs`, `hided/src/browser_control.rs`, `hide-core/src/runtime/desk/thread_call.rs` (`hotkey_prompt_carries_agent_neutral_app_act_guidance`).
+Check: `desktop/src/main/ask/act/contract.test.ts`, `desktop/src/main/ask/act/actHost.test.ts`, `desktop/src/main/browserCdp.test.ts` (a host call), `hided/src/app_cli.rs`, `hided/src/browser_control.rs` (`host_call`), `hide-core/src/runtime/desk/thread_call.rs` (`hotkey_prompt_carries_agent_neutral_app_act_guidance`).
 
 ## Using the screen when a step needs a real mouse
 
 Rule: when a `hide app` step comes back `needs_physical`, Hide asks the operator before anything moves (mission-156 takeover, T1-T2; Doop ③).
-The desktop host (`desktop/src/main/ask/physical/takeover.ts`, `Takeover`, wrapping `ActHost` on `POST /app-act`) opens a screen request with an id and one line of what the step will do in the operator's language (`screenLine`), shows the mini, and answers with `takeover: {id, line}`; for a caller in a Hide Bot thread `hided` raises the same request as that thread's own question (`desk_thread_screen_ask`, a `DeskItem::Ask` carrying `screen`: `화면 잠깐 써도 될까요? <한 줄>`, choices `허락` and `직접 할게요`), so it stands in 내 차례 and on the phone as any question of the thread does.
+The desktop host (`desktop/src/main/ask/physical/takeover.ts`, `Takeover`, wrapping `ActHost` in the `POST /app-act` host call) opens a screen request with an id and one line of what the step will do in the operator's language (`screenLine`), shows the mini, and answers with `takeover: {id, line}`; for a caller in a Hide Bot thread `hided` raises the same request as that thread's own question (`desk_thread_screen_ask`, a `DeskItem::Ask` carrying `screen`: `화면 잠깐 써도 될까요? <한 줄>`, choices `허락` and `직접 할게요`), so it stands in 내 차례 and on the phone as any question of the thread does.
 The agent is told to end its turn and wait; it is never told to retry.
 
 | State | The mini shows | What moves |

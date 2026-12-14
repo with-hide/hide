@@ -14,7 +14,7 @@ import { recordUncaught } from "./uncaught";
 import { APP_ID } from "./notificationPermission";
 import { registerRemoteScheme } from "./remoteScreens";
 import { AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from "./ask/agentDesktop";
-import { ActHost, WinMsaaFallback } from "./ask/act";
+import { ACT_PATH, ActHost, actHostCall, WinMsaaFallback } from "./ask/act";
 import { AskHost } from "./ask/askHost";
 import { MiniWindow } from "./ask/mini/miniWindow";
 import { HeadedAgentDesktop, runScreenStep, screenLine, selectAllChord, Takeover } from "./ask/physical";
@@ -75,6 +75,7 @@ if (!app.requestSingleInstanceLock()) {
   let act: ActHost | null = null;
   let mini: MiniWindow | null = null;
   let headed: HeadedAgentDesktop | null = null;
+  let screenControl: Takeover | null = null;
   const lastWindowCheck = watchLastWindow(app, () => BrowserWindow.getAllWindows(), (window) => (ask?.owns(window) ?? false) || (mini?.owns(window) ?? false), () => host.installOnWindowClose(), () => app.quit());
 
   // Ask with a hotkey (D1, D5): the reader the app ships, the switch, and the session they drive; none on a system without the feature.
@@ -143,6 +144,10 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(
     () => {
+      // `hide app` reaches the act module through the host's gateway on every system; with none it refuses `unsupported_os`.
+      // A step that comes back `needs_physical` asks for the screen first (`ask/physical/`), where the reader runs.
+      const actCall = actHostCall(() => act);
+      host.setHostCall(ACT_PATH, { ...actCall, run: (body) => screenControl?.handle(body) ?? actCall.run(body) });
       if (readerFile) {
         const reader = new AgentDesktop(readerFile, () => readerEnvironment(env.inherited), readerHome(app.getPath("userData")), {
           cleanupFailed: (fields) => log.event("ask.reader_cleanup_failed", fields),
@@ -192,8 +197,7 @@ if (!app.requestSingleInstanceLock()) {
           show: (view) => shownMini.show(view),
           log,
         });
-        const screenControl = takeover;
-        host.setAppActHandler((request) => screenControl.handle(request));
+        screenControl = takeover;
         ask = new AskHost({
           log,
           reader,
