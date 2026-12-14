@@ -201,7 +201,7 @@ impl Runtime {
         thread: u64,
         text: &str,
         message: u64,
-        (way, named): (Option<crate::model::DeskAnswerWay>, bool),
+        (answered_way, on_card): (Option<crate::model::DeskAnswerWay>, bool),
         surface: Option<crate::product_analytics::ActiveSurface>,
         author: crate::model::DeskThreadOpener,
     ) -> Option<String> {
@@ -229,7 +229,7 @@ impl Runtime {
             named = session.as_ref().map(|session| session.name.clone());
             // Words of the operator's own stay theirs, even when they spell
             // a choice; a window that does not say is read by the words.
-            let choice = (way != Some(crate::model::DeskAnswerWay::Direct))
+            let choice = (answered_way != Some(crate::model::DeskAnswerWay::Direct))
                 .then(|| choices.iter().position(|choice| choice == text))
                 .flatten()
                 .and_then(|at| u32::try_from(at).ok());
@@ -270,8 +270,8 @@ impl Runtime {
         // in the box, an outside connection's reply or the operator's own
         // words, whatever they spell, decline it (mission-156 takeover).
         if let Some(id) = ask.screen.clone() {
-            let pressed = named
-                && way == Some(crate::model::DeskAnswerWay::Choice)
+            let pressed = on_card
+                && answered_way == Some(crate::model::DeskAnswerWay::Choice)
                 && matches!(author, crate::model::DeskThreadOpener::Operator { .. });
             self.desk_screen_settled(crate::model::ScreenAnswer {
                 id,
