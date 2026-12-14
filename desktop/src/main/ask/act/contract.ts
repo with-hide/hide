@@ -35,25 +35,20 @@ export const ACT_MAX_SCROLL_AMOUNT = 50;
 export const ACT_MAX_ATTEMPTS = 8;
 
 /**
- * Keys that submit a message or form and therefore belong to `hide app submit`,
- * never `hide app press` (A4: "써줘" stops at the box; only "보내줘" sends).
+ * Keys that submit a message or form, with any modifiers before them
+ * (`return`, `cmd+enter`, `alt+shift+return`), which belong to `hide app
+ * submit`, never `hide app press` (A4: "써줘" stops at the box; only "보내줘"
+ * sends).
  */
-export const ACT_SUBMIT_KEYS: ReadonlySet<string> = new Set([
-  "return",
-  "enter",
-  "kp_enter",
-  "numpadenter",
-  "cmd+return",
-  "cmd+enter",
-  "ctrl+return",
-  "ctrl+enter",
-  "meta+return",
-  "meta+enter",
-  "command+return",
-  "command+enter",
-  "control+return",
-  "control+enter",
-]);
+const SUBMIT_KEYS: ReadonlySet<string> = new Set(["return", "enter", "kp_enter", "numpadenter"]);
+
+/** Line breaks `agent-desktop type` would play as Return, which sends in a chat. */
+const LINE_BREAK = /[\r\n\u2028\u2029]/;
+
+/** Whether `text` holds a line break, which `type` refuses (`use_fill`: a field's value keeps line breaks). */
+export function hasLineBreak(text: string): boolean {
+  return LINE_BREAK.test(text);
+}
 
 /** Reused caps for each `ActReadView` so results stay bounded like `AskBundle`. */
 export const ACT_READ_LIMITS = {
@@ -66,6 +61,9 @@ export const ACT_READ_LIMITS = {
 } as const;
 
 export type ActDirection = "up" | "down" | "left" | "right";
+
+/** A window as the hotkey picked it (`hostAsk.ts` bundle: app name and pid, agent-desktop window id, title). */
+export type ActPicked = { app: string; pid: number; windowId: string; title: string };
 
 export type ActTargetSelector = {
   /** Named app (e.g. "Calendar", "캘린더"); resolved to its frontmost window. Omit to use the picked window. */
@@ -89,6 +87,8 @@ export type ActRequest = {
   conversationId: string;
   /** Numeric Hide Bot thread id when called from a Hide Bot seat; used by `takeover` for phone 내 차례. */
   threadId?: number;
+  /** The window that conversation was last asked over with the hotkey, kept by the core with the message: the default target. */
+  picked?: ActPicked;
   target?: ActTargetSelector;
   action: ActAction;
 };
@@ -220,6 +220,7 @@ export type ActRefusalCode =
   | "stale_ref"
   | "element_not_found"
   | "use_submit"
+  | "use_fill"
   | "permission_denied"
   | "unsupported_os"
   | "host_unavailable"
@@ -261,6 +262,7 @@ export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
   "stale_ref",
   "element_not_found",
   "use_submit",
+  "use_fill",
   "permission_denied",
   "unsupported_os",
   "host_unavailable",
@@ -309,9 +311,10 @@ export function normalizeKeyCombo(key: string): string {
     .join("+");
 }
 
-/** Whether `key` is a submit key combo refused on `hide app press` (must use `hide app submit`). */
+/** Whether `key` is a submit key combo refused on `hide app press` (must use `hide app submit`): its key, whatever the modifiers before it, is Return or Enter. */
 export function isSubmitKey(key: string): boolean {
-  return ACT_SUBMIT_KEYS.has(normalizeKeyCombo(key));
+  const parts = normalizeKeyCombo(key).split("+");
+  return SUBMIT_KEYS.has(parts[parts.length - 1] ?? "");
 }
 
 function parseTarget(value: unknown): ActTargetSelector | undefined | null {
@@ -381,6 +384,12 @@ export function parseActRequest(value: unknown): ActRequest | null {
     if (typeof value.threadId !== "number" || !Number.isInteger(value.threadId) || value.threadId <= 0) return null;
     threadId = value.threadId;
   }
+  let picked: ActPicked | undefined;
+  if (value.picked !== undefined && value.picked !== null) {
+    const p = value.picked;
+    if (!isRecord(p) || !isNonEmptyLine(p.app, 1024) || !isNonEmptyLine(p.windowId, 1024) || typeof p.title !== "string" || p.title.length > 1024 || typeof p.pid !== "number" || !Number.isSafeInteger(p.pid)) return null;
+    picked = { app: p.app, pid: p.pid, windowId: p.windowId, title: p.title };
+  }
   const target = parseTarget(value.target);
   if (target === null) return null;
   const action = parseAction(value.action);
@@ -388,6 +397,7 @@ export function parseActRequest(value: unknown): ActRequest | null {
   return {
     conversationId: value.conversationId,
     ...(threadId === undefined ? {} : { threadId }),
+    ...(picked === undefined ? {} : { picked }),
     ...(target === undefined ? {} : { target }),
     action,
   };

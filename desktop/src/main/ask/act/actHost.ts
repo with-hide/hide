@@ -21,6 +21,7 @@ import {
   ACT_MAX_ATTEMPTS,
   ACT_MAX_BODY_BYTES,
   ACT_SOCKET_MS,
+  hasLineBreak,
   isSubmitKey,
   parseActRequest,
   type ActAction,
@@ -56,7 +57,7 @@ import {
   resolveTargetWindow,
   type PickedTarget,
 } from "./ladders";
-import type { WinBackgroundFallback } from "./winMsaa";
+import { WIN_ACT_DEADLINE_MS, type WinBackgroundFallback } from "./winMsaa";
 
 type Log = { event(name: string, fields: LogFields): void };
 
@@ -98,6 +99,12 @@ type ReadSession = {
 };
 
 const MAX_QUEUE = 8;
+/** One agent-desktop step's own cap (its verbs' deadline). */
+const STEP_MS = 4_000;
+/** What a child may run past its own deadline before it is ended (`CHILD_SLACK_MS` in agentDesktop.ts). */
+const CHILD_RESERVE_MS = 2_000;
+/** Too little time to start one more child. */
+const MIN_STEP_MS = 300;
 /** Re-read poll delays after an action (report-round3-actions.md: immediate, 100, 250, 500 ms, capped at 3 s). */
 const VERIFY_POLL_DELAYS_MS = [0, 100, 250, 500] as const;
 const VERIFY_BUDGET_MS = 3_000;
@@ -133,7 +140,9 @@ function physicalReasonFrom(attempts: readonly ActStepAttempt[]): ActPhysicalRea
 }
 
 export class ActHost {
-  private pickedTarget: PickedTarget | null = null;
+  /** The running act's request and deadline: acts run one at a time (`queue`). */
+  private picked: PickedTarget | null = null;
+  private deadline = 0;
   private latestRead: ReadSession | null = null;
   private readSeq = 0;
   private queue: Promise<unknown> = Promise.resolve();
@@ -145,16 +154,6 @@ export class ActHost {
   constructor(private readonly deps: ActHostDeps) {
     this.sleep = deps.sleep ?? defaultSleep;
     this.now = deps.now ?? Date.now;
-  }
-
-  /** Called by `AskHost` when the operator picks a window with the hotkey. */
-  setPickedTarget(target: PickedTarget | null): void {
-    this.pickedTarget = target;
-  }
-
-  /** Latest picked target (for diagnostics and tests). */
-  getPickedTarget(): PickedTarget | null {
-    return this.pickedTarget;
   }
 
   /** Latest read session's readId (for tests). */
@@ -190,6 +189,10 @@ export class ActHost {
         "Return/Enter submits a message or form and cannot be sent via press",
         "Use `hide app submit` only when the operator's latest message explicitly asked to send",
       );
+    }
+    // A line break in `type` is a Return keystroke, which sends in a chat: text with line breaks is written with `fill`.
+    if (request.action.kind === "type" && hasLineBreak(request.action.text)) {
+      return refused("use_fill", "Typed text cannot hold a line break, which the app reads as Return", "Use `hide app fill <ref> <text>`, which keeps line breaks in the field");
     }
     if (this.waiting >= MAX_QUEUE) {
       return refused("busy", "Too many app actions are already queued", "Wait for the current app action to finish and retry");
@@ -243,6 +246,23 @@ export class ActHost {
     this.deps.log.event(request.action.kind === "submit" ? "ask.act_submit" : "ask.act", base);
   }
 
+  /**
+   * What the next agent-desktop child may take: the act's time left, less
+   * the child's own slack, at most one step's; with too little left the act
+   * ends `timed_out` before starting it, so no child outlives the act
+   * (principle 15) and `hided`'s 18 s wait sees the answer.
+   */
+  private stepMs(): number {
+    const left = this.deadline - this.now() - CHILD_RESERVE_MS;
+    if (left < MIN_STEP_MS) throw new AgentDesktopError("read", "timed_out");
+    return Math.min(left, STEP_MS);
+  }
+
+  /** Whether a Windows PowerShell fallback (`WIN_ACT_DEADLINE_MS`) and the read after it fit in the act's time left. */
+  private fallbackFits(): boolean {
+    return this.deadline - this.now() >= WIN_ACT_DEADLINE_MS + CHILD_RESERVE_MS + MIN_STEP_MS;
+  }
+
   private unit(): "point" | "pixel" {
     return this.deps.platform === "win32" ? "pixel" : "point";
   }
@@ -262,7 +282,7 @@ export class ActHost {
 
   private async listStackedWindows(homeDir: string): Promise<PickWindow[]> {
     const [listed, stack] = await Promise.all([
-      this.deps.reader!.actListWindows(homeDir),
+      this.deps.reader!.actListWindows(homeDir, this.stepMs()),
       this.deps.stack ? this.deps.stack.read().catch(() => null) : Promise.resolve(null),
     ]);
     return stackWindows(pickable(listed as readonly AdWindow[], this.deps.ownPid), stack);
@@ -272,7 +292,7 @@ export class ActHost {
   private async readWindow(window: PickWindow): Promise<ReadSession> {
     const { readId, homeDir } = this.nextReadFolder();
     try {
-      const snapshot = await this.deps.reader!.actSnapshot(window.id, homeDir);
+      const snapshot = await this.deps.reader!.actSnapshot(window.id, homeDir, this.stepMs());
       const view = buildReadView({
         readId,
         readAt: this.now(),
@@ -307,7 +327,7 @@ export class ActHost {
     } finally {
       this.deps.reader!.releaseActFolder(homeDir);
     }
-    const resolved = resolveTargetWindow(windows, selector, this.pickedTarget);
+    const resolved = resolveTargetWindow(windows, selector, this.picked);
     if ("code" in resolved) {
       if (resolved.code === "no_target") {
         return { refusal: refused("no_target", "No app window is picked for this conversation", "Pass `--app <name>` or ask over an app with the hotkey first") };
@@ -390,6 +410,8 @@ export class ActHost {
 
   private async execute(request: ActRequest, deadline: number): Promise<ActResult> {
     const { action, target } = request;
+    this.picked = request.picked ?? null;
+    this.deadline = deadline;
     switch (action.kind) {
       case "read":
         return this.runRead(target);
@@ -455,7 +477,7 @@ export class ActHost {
     let after: ReadSession = session;
     const step1 = await this.tryFillStep(
       text === "" ? "clear" : "set_value",
-      () => (text === "" ? this.deps.reader!.actClear(ref, session.homeDir) : this.deps.reader!.actSetValue(ref, text, session.homeDir)),
+      () => (text === "" ? this.deps.reader!.actClear(ref, session.homeDir, this.stepMs()) : this.deps.reader!.actSetValue(ref, text, session.homeDir, this.stepMs())),
       session.window,
       deadline,
       checkField,
@@ -471,7 +493,7 @@ export class ActHost {
       if (freshNode?.ref_id) {
         const step1b = await this.tryFillStep(
           "set_value_empty",
-          () => this.deps.reader!.actSetValue(freshNode.ref_id!, "", after.homeDir),
+          () => this.deps.reader!.actSetValue(freshNode.ref_id!, "", after.homeDir, this.stepMs()),
           session.window,
           deadline,
           checkField,
@@ -484,7 +506,7 @@ export class ActHost {
     }
 
     // Step 2 (Windows only): MSAA IAccessible.accValue for apps that ignore UIA (KakaoTalk).
-    if (this.deps.platform === "win32" && this.deps.winFallback && node.bounds && this.now() < deadline) {
+    if (this.deps.platform === "win32" && this.deps.winFallback && node.bounds && this.fallbackFits()) {
       const msaaOutcome = await this.deps.winFallback.setMsaaValue(session.window.id, node.bounds, text);
       if (msaaOutcome === "ok") {
         const verified = await this.pollVerify(session.window, deadline, checkField);
@@ -580,7 +602,7 @@ export class ActHost {
     let errorDetail: { outcome: "unsupported" | "denied" | "failed"; detail: string; permission: boolean } | null = null;
 
     try {
-      await this.deps.reader!.actClick(ref, session.homeDir);
+      await this.deps.reader!.actClick(ref, session.homeDir, this.stepMs());
     } catch (error) {
       const classified = classifyError(error);
       if (classified.permission) return refused("permission_denied", "macOS Accessibility permission is required", "Grant Accessibility permission to Hide in System Settings");
@@ -590,7 +612,7 @@ export class ActHost {
     // Re-read even after error (report-round3-actions: Windows Slack emoji & Aside button returned UNVERIFIED after applying).
     const verified = await this.pollVerify(session.window, deadline, (after) => {
       const afterNode = findMatchingNode(after.snapshot.tree, node);
-      return detectUiChange(session.view, after.view, node, afterNode);
+      return detectUiChange({ tree: session.snapshot.tree, view: session.view }, { tree: after.snapshot.tree, view: after.view }, node, afterNode);
     });
     if (verified.observed) {
       attempts.push({ step: "ax_press", outcome: "verified", ...(errorDetail ? { detail: `applied despite ${errorDetail.detail}` } : {}) });
@@ -670,7 +692,7 @@ export class ActHost {
       // Step 1: scroll-to-visible (AXScrollToVisible / UIA ScrollItemPattern).
       let err1: { outcome: "unsupported" | "denied" | "failed"; detail: string; permission: boolean } | null = null;
       try {
-        await this.deps.reader!.actScrollTo(action.ref, current.homeDir);
+        await this.deps.reader!.actScrollTo(action.ref, current.homeDir, this.stepMs());
       } catch (error) {
         const classified = classifyError(error);
         if (classified.permission) return refused("permission_denied", "macOS Accessibility permission is required", "Grant Accessibility permission to Hide in System Settings");
@@ -714,7 +736,7 @@ export class ActHost {
     if (container?.ref_id && this.now() < deadline) {
       let err2: { outcome: "unsupported" | "denied" | "failed"; detail: string; permission: boolean } | null = null;
       try {
-        await this.deps.reader!.actScroll(container.ref_id, direction, amount, current.homeDir);
+        await this.deps.reader!.actScroll(container.ref_id, direction, amount, current.homeDir, this.stepMs());
       } catch (error) {
         const classified = classifyError(error);
         if (classified.permission) return refused("permission_denied", "macOS Accessibility permission is required", "Grant Accessibility permission to Hide in System Settings");
@@ -750,7 +772,7 @@ export class ActHost {
       if (nextVal !== null) {
         let err3: { outcome: "unsupported" | "denied" | "failed"; detail: string; permission: boolean } | null = null;
         try {
-          await this.deps.reader!.actSetValue(scrollbar.ref_id, nextVal, current.homeDir);
+          await this.deps.reader!.actSetValue(scrollbar.ref_id, nextVal, current.homeDir, this.stepMs());
         } catch (error) {
           const classified = classifyError(error);
           if (classified.permission) return refused("permission_denied", "macOS Accessibility permission is required", "Grant Accessibility permission to Hide in System Settings");
@@ -784,7 +806,7 @@ export class ActHost {
     // Step 4 (Windows only): background WM_MOUSEWHEEL / WM_MOUSEHWHEEL to the window.
     const scrollTargetRect = container?.bounds ?? current.window.bounds;
     const scrollPoint = centerOf(scrollTargetRect, this.unit());
-    if (this.deps.platform === "win32" && this.deps.winFallback && this.now() < deadline) {
+    if (this.deps.platform === "win32" && this.deps.winFallback && this.fallbackFits()) {
       const posted = await this.deps.winFallback.postWheel(current.window.id, scrollPoint, direction, amount);
       if (posted) {
         const afterStep4 = await this.pollVerify(current.window, deadline, (after) =>
@@ -876,7 +898,7 @@ export class ActHost {
     let after = session;
     const step1 = await this.tryFillStep(
       "type_text",
-      () => this.deps.reader!.actType(targetRef, text, session.homeDir),
+      () => this.deps.reader!.actType(targetRef, text, session.homeDir, this.stepMs()),
       session.window,
       deadline,
       checkTyped,
@@ -891,7 +913,7 @@ export class ActHost {
     if (freshNode?.ref_id && this.now() < deadline) {
       const step2 = await this.tryFillStep(
         "set_value",
-        () => this.deps.reader!.actSetValue(freshNode.ref_id!, expectedCombined, after.homeDir),
+        () => this.deps.reader!.actSetValue(freshNode.ref_id!, expectedCombined, after.homeDir, this.stepMs()),
         session.window,
         deadline,
         (next) => (fieldValueMatches(readFieldText(findMatchingNode(next.snapshot.tree, node)), expectedCombined) ? "field value updated" : null),
@@ -903,7 +925,7 @@ export class ActHost {
     }
 
     // Step 3 (Windows only): MSAA accValue fallback.
-    if (this.deps.platform === "win32" && this.deps.winFallback && node.bounds && this.now() < deadline) {
+    if (this.deps.platform === "win32" && this.deps.winFallback && node.bounds && this.fallbackFits()) {
       const msaaOutcome = await this.deps.winFallback.setMsaaValue(session.window.id, node.bounds, expectedCombined);
       if (msaaOutcome === "ok") {
         const verified = await this.pollVerify(session.window, deadline, (next) =>
@@ -973,7 +995,7 @@ export class ActHost {
     const attempts: ActStepAttempt[] = [];
     let err: { outcome: "unsupported" | "denied" | "failed"; detail: string; permission: boolean } | null = null;
     try {
-      await this.deps.reader!.actPress(key, session.homeDir, { windowId: session.window.id });
+      await this.deps.reader!.actPress(key, session.homeDir, { windowId: session.window.id }, this.stepMs());
     } catch (error) {
       const classified = classifyError(error);
       if (classified.permission) return refused("permission_denied", "macOS Accessibility permission is required", "Grant Accessibility permission to Hide in System Settings");
@@ -982,7 +1004,7 @@ export class ActHost {
 
     const verified = await this.pollVerify(session.window, deadline, (after) => {
       const afterNode = node ? findMatchingNode(after.snapshot.tree, node) : undefined;
-      return detectUiChange(session.view, after.view, node, afterNode);
+      return detectUiChange({ tree: session.snapshot.tree, view: session.view }, { tree: after.snapshot.tree, view: after.view }, node, afterNode);
     });
     if (verified.observed) {
       attempts.push({ step: "press", outcome: "verified", ...(err ? { detail: err.detail } : {}) });
@@ -1034,7 +1056,7 @@ export class ActHost {
       let err: { outcome: "unsupported" | "denied" | "failed"; detail: string; permission: boolean } | null = null;
       // Submit runs ONCE: never automatically retry a non-idempotent send.
       try {
-        await this.deps.reader!.actClick(ref, session.homeDir);
+        await this.deps.reader!.actClick(ref, session.homeDir, this.stepMs());
       } catch (error) {
         const classified = classifyError(error);
         if (classified.permission) return refused("permission_denied", "macOS Accessibility permission is required", "Grant Accessibility permission to Hide in System Settings");
@@ -1042,7 +1064,7 @@ export class ActHost {
       }
       const verified = await this.pollVerify(session.window, deadline, (after) => {
         const afterNode = findMatchingNode(after.snapshot.tree, node);
-        return detectUiChange(session.view, after.view, node, afterNode);
+        return detectUiChange({ tree: session.snapshot.tree, view: session.view }, { tree: after.snapshot.tree, view: after.view }, node, afterNode);
       });
       if (verified.observed) {
         attempts.push({ step: "submit_click", outcome: "verified", ...(err ? { detail: err.detail } : {}) });
@@ -1089,7 +1111,7 @@ export class ActHost {
     const composer = findComposerElement(session.view, session.nodesByRef);
     let err: { outcome: "unsupported" | "denied" | "failed"; detail: string; permission: boolean } | null = null;
     try {
-      await this.deps.reader!.actPress("return", session.homeDir, { windowId: session.window.id });
+      await this.deps.reader!.actPress("return", session.homeDir, { windowId: session.window.id }, this.stepMs());
     } catch (error) {
       const classified = classifyError(error);
       if (classified.permission) return refused("permission_denied", "macOS Accessibility permission is required", "Grant Accessibility permission to Hide in System Settings");
@@ -1097,7 +1119,7 @@ export class ActHost {
     }
     const verified = await this.pollVerify(session.window, deadline, (after) => {
       const afterComposer = composer ? findMatchingNode(after.snapshot.tree, composer.node) : undefined;
-      return detectUiChange(session.view, after.view, composer?.node, afterComposer);
+      return detectUiChange({ tree: session.snapshot.tree, view: session.view }, { tree: after.snapshot.tree, view: after.view }, composer?.node, afterComposer);
     });
     if (verified.observed) {
       attempts.push({ step: "submit_press", outcome: "verified", ...(err ? { detail: err.detail } : {}) });

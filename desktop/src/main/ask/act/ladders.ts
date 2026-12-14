@@ -237,10 +237,62 @@ export function findMatchingNode(afterTree: AdNode, before: AdNode): AdNode | un
   return best;
 }
 
-/** Compares two snapshots/read views to detect observable UI changes (after click, press, submit). */
-export function detectUiChange(before: ActReadView, after: ActReadView, beforeNode?: AdNode, afterNode?: AdNode): string | null {
-  if (before.window.title !== after.window.title) return "window title changed";
-  if (before.window.url !== after.window.url) return "window url changed";
+/**
+ * Where an act's effect is looked for: the page a browser shows when the
+ * element is inside one (its outermost web area), else the whole window.
+ * A browser's own tab strip, whose labels change on every read, is never
+ * part of a page.
+ */
+export function effectScope(tree: AdNode, target?: AdNode): AdNode {
+  if (target) {
+    const path: AdNode[] = [];
+    const walk = (node: AdNode): boolean => {
+      path.push(node);
+      if (node === target) return true;
+      for (const child of node.children ?? []) if (walk(child)) return true;
+      path.pop();
+      return false;
+    };
+    if (walk(tree)) return path.find((node) => node.role === "webarea") ?? tree;
+  }
+  // No element (a key for the window): its largest page, or the window.
+  let page: AdNode | null = null;
+  const find = (node: AdNode) => {
+    if (node.role === "webarea" && (!page || area(node) > area(page))) page = node;
+    for (const child of node.children ?? []) find(child);
+  };
+  find(tree);
+  return page ?? tree;
+}
+
+const area = (node: AdNode): number => (node.bounds ? node.bounds.width * node.bounds.height : 0);
+
+/** Every labelled node of `root` with its value and states, in order: what "the content changed" compares. */
+function contentOf(root: AdNode): string {
+  const out: string[] = [];
+  const walk = (node: AdNode) => {
+    out.push(`${node.role}|${(node.name ?? "").trim()}|${node.value ?? ""}|${[...(node.states ?? [])].sort().join(",")}`);
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(root);
+  return out.join("\n");
+}
+
+/**
+ * The one judge of whether a press, a key or a submit took effect: the
+ * window's title or address, the acted element's state or value, the focus,
+ * or the content of the part of the window the element is in
+ * (`effectScope`) changed. A change elsewhere in the window (a browser's tab
+ * strip) is not the act's.
+ */
+export function detectUiChange(
+  before: { tree: AdNode; view: ActReadView },
+  after: { tree: AdNode; view: ActReadView },
+  beforeNode?: AdNode,
+  afterNode?: AdNode,
+): string | null {
+  if (before.view.window.title !== after.view.window.title) return "window title changed";
+  if (before.view.window.url !== after.view.window.url) return "window url changed";
   if (beforeNode && afterNode) {
     const beforeStates = [...(beforeNode.states ?? [])].sort().join(",");
     const afterStates = [...(afterNode.states ?? [])].sort().join(",");
@@ -249,18 +301,12 @@ export function detectUiChange(before: ActReadView, after: ActReadView, beforeNo
       return "element value changed";
     }
   }
-  const beforeFocus = before.focus ? `${before.focus.role}:${before.focus.name}:${before.focus.value}` : "";
-  const afterFocus = after.focus ? `${after.focus.role}:${after.focus.name}:${after.focus.value}` : "";
-  if (beforeFocus !== afterFocus) return "focus changed";
-
-  const beforePieceSig = before.pieces.map((p) => `${p.role}|${p.text}|${p.value ?? ""}|${(p.states ?? []).join(",")}`).join("\n");
-  const afterPieceSig = after.pieces.map((p) => `${p.role}|${p.text}|${p.value ?? ""}|${(p.states ?? []).join(",")}`).join("\n");
-  if (beforePieceSig !== afterPieceSig) return "window content changed";
-
-  const beforeElSig = before.elements.map((e) => `${e.role}|${e.name}|${e.value ?? ""}|${(e.states ?? []).join(",")}`).join("\n");
-  const afterElSig = after.elements.map((e) => `${e.role}|${e.name}|${e.value ?? ""}|${(e.states ?? []).join(",")}`).join("\n");
-  if (beforeElSig !== afterElSig) return "interactive elements changed";
-
+  const focus = (view: ActReadView) => (view.focus ? `${view.focus.role}:${view.focus.name}:${view.focus.value}` : "");
+  if (focus(before.view) !== focus(after.view)) return "focus changed";
+  const scope = effectScope(before.tree, beforeNode);
+  const afterScope = scope === before.tree ? after.tree : findMatchingNode(after.tree, scope);
+  if (!afterScope) return "content changed";
+  if (contentOf(scope) !== contentOf(afterScope)) return "content changed";
   return null;
 }
 

@@ -128,6 +128,7 @@ impl AppActCommand {
             }
             AppActAction::Type { text, r#ref } => {
                 !text.is_empty()
+                    && !has_line_break(text)
                     && text.chars().count() <= MAX_TEXT_CHARS
                     && r#ref.as_deref().is_none_or(valid_ref)
             }
@@ -142,14 +143,24 @@ impl AppActCommand {
         matches!(self.action, AppActAction::Submit { .. })
     }
 
-    /// Builds the `POST /app-act` JSON frame sent to the desktop host.
-    pub fn host_frame(&self, conversation_id: &str, thread_id: Option<u64>) -> Value {
+    /// Builds the `POST /app-act` JSON frame sent to the desktop host: the
+    /// caller's pane, or its Hide Bot thread and the window that
+    /// conversation was last asked over (`picked`, its default target).
+    pub fn host_frame(&self, pane: &str, conversation: Option<&Conversation>) -> Value {
         let mut frame = json!({
-            "conversationId": conversation_id,
+            "conversationId": conversation_id(pane, conversation),
             "action": self.action,
         });
-        if let Some(thread) = thread_id {
+        if let Some((thread, picked)) = conversation {
             frame["threadId"] = json!(thread);
+            if let Some(picked) = picked {
+                frame["picked"] = json!({
+                    "app": picked.app,
+                    "pid": picked.pid,
+                    "windowId": picked.window_id,
+                    "title": picked.title,
+                });
+            }
         }
         if let Some(target) = &self.target
             && !target.is_empty()
@@ -164,13 +175,25 @@ impl AppActCommand {
 /// thread `thread_id`, when the caller is one), to this machine's desktop
 /// host and returns its `ActResult`; a `submit` is logged with the
 /// conversation it was asked in, whatever its result (A4).
+/// A caller's Hide Bot thread and the window its conversation was last
+/// asked over with the hotkey (`Core::desk_caller_conversation`).
+pub type Conversation = (u64, Option<hide_core::DeskPicked>);
+
+/// The conversation an act is logged and routed under: its Hide Bot thread,
+/// or the caller's pane.
+fn conversation_id(pane: &str, conversation: Option<&Conversation>) -> String {
+    conversation.map_or_else(|| pane.to_owned(), |(thread, _)| format!("thread:{thread}"))
+}
+
 pub fn forward(
     control: &BrowserControl,
     command: &AppActCommand,
-    conversation_id: &str,
-    thread_id: Option<u64>,
+    pane: &str,
+    conversation: Option<&Conversation>,
 ) -> Result<Value, Failure> {
-    let frame = command.host_frame(conversation_id, thread_id);
+    let frame = command.host_frame(pane, conversation);
+    let conversation_id = conversation_id(pane, conversation);
+    let thread_id = conversation.map(|(thread, _)| *thread);
     let answer = control.host_call(HOST_PATH, &frame, HOST_TIMEOUT, MAX_ANSWER_BYTES);
     if command.is_submit() {
         let result = answer.as_ref().ok();
@@ -232,6 +255,17 @@ fn valid_key(value: &str) -> bool {
         && !value.chars().any(char::is_control)
 }
 
+/// A line break `type` would play as Return, which sends in a chat (A4):
+/// text with line breaks is written with `fill`, which keeps them.
+fn has_line_break(text: &str) -> bool {
+    text.chars()
+        .any(|ch| matches!(ch, '\r' | '\n' | '\u{2028}' | '\u{2029}'))
+}
+
+/// Why `type` refused its text, with the command that writes it.
+const TYPE_LINE_BREAK: &str =
+    "hide app type takes one line: a line break is a Return key, which sends; write text with line breaks with `hide app fill <ref> <text>`";
+
 pub(crate) fn valid_ref(value: &str) -> bool {
     value.starts_with('@')
         && value.len() >= 2
@@ -269,7 +303,11 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             }
             "--amount" if amount.is_none() => {
                 let raw = args.next().ok_or(USAGE)?;
-                let parsed = raw.parse::<u32>().map_err(|_| USAGE.to_owned())?;
+                let parsed = raw
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|n| (1..=MAX_SCROLL_AMOUNT).contains(n))
+                    .ok_or_else(|| format!("--amount takes 1 to {MAX_SCROLL_AMOUNT}\n{USAGE}"))?;
                 amount = Some(parsed);
             }
             "--ref" if ref_opt.is_none() => {
@@ -304,17 +342,20 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 AppActAction::Scroll {
                     direction: Some(target.to_owned()),
                     r#ref: None,
-                    amount: amount.map(|n| n.clamp(1, MAX_SCROLL_AMOUNT)),
+                    amount,
                 }
             } else if valid_ref(target) {
                 AppActAction::Scroll {
                     direction: None,
                     r#ref: Some(target.to_owned()),
-                    amount: amount.map(|n| n.clamp(1, MAX_SCROLL_AMOUNT)),
+                    amount,
                 }
             } else {
                 return Err(USAGE.to_owned());
             }
+        }
+        "type" if words.len() == 1 && has_line_break(words[0]) => {
+            return Err(TYPE_LINE_BREAK.to_owned());
         }
         "type" if words.len() == 1 && !words[0].is_empty() && amount.is_none() => {
             AppActAction::Type {
@@ -506,10 +547,22 @@ mod tests {
         let read = parse(words(&["read", "--app", "캘린더", "--json"]).iter()).unwrap();
         assert!(read.json);
         assert_eq!(
-            read.command.host_frame("thread:7", Some(7)),
+            read.command.host_frame(
+                "h1:p1",
+                Some(&(
+                    7,
+                    Some(hide_core::DeskPicked {
+                        app: "Slack".to_owned(),
+                        pid: 42,
+                        window_id: "w-9".to_owned(),
+                        title: "DM".to_owned(),
+                    })
+                ))
+            ),
             json!({
                 "conversationId": "thread:7",
                 "threadId": 7,
+                "picked": {"app": "Slack", "pid": 42, "windowId": "w-9", "title": "DM"},
                 "target": {"app": "캘린더"},
                 "action": {"kind": "read"},
             })
@@ -585,6 +638,26 @@ mod tests {
                 r#ref: Some("@s1:e4".to_owned()),
             }
         );
+    }
+
+    #[test]
+    fn type_refuses_a_line_break_and_scroll_an_amount_out_of_range() {
+        for text in ["one\ntwo", "one\rtwo", "one\u{2028}two", "one\u{2029}two"] {
+            let refused = parse(words(&["type", text]).iter()).unwrap_err();
+            assert!(refused.contains("hide app fill"), "{refused}");
+            let command = AppActCommand {
+                target: None,
+                action: AppActAction::Type {
+                    text: text.to_owned(),
+                    r#ref: None,
+                },
+            };
+            assert!(!command.valid(), "{text:?}");
+        }
+        assert!(parse(words(&["fill", "@s1:e2", "one\ntwo"]).iter()).is_ok());
+        for amount in ["0", "51", "999"] {
+            assert!(parse(words(&["scroll", "down", "--amount", amount]).iter()).is_err());
+        }
     }
 
     #[test]

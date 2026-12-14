@@ -49,6 +49,9 @@ type FakeWorld = {
   typeRefs: string[];
   /** A browser tab strip whose label and place change on every read, as Aside's memory figures do. */
   noisyStrip: boolean;
+  /** How long each read takes on the act's clock, and what each child was given. */
+  readCost: number;
+  childBudgets: { at: number; ms: number }[];
 };
 
 function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
@@ -75,6 +78,8 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     clickCalls: [],
     typeRefs: [],
     noisyStrip: false,
+    readCost: 0,
+    childBudgets: [],
     ...overrides,
   };
 }
@@ -140,6 +145,9 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
     },
   ];
   if (world.noisyStrip) {
+    // As a browser draws it: the page in a web area, the browser's own tab strip beside it.
+    const page: AdNode = { ref_id: `@${s}:page`, role: "webarea", name: "Page", bounds: { x: 0, y: 30, width: 770, height: 570 }, children: children.splice(0) };
+    children.push(page);
     children.push({
       ref_id: `@${s}:tabs`,
       role: "group",
@@ -159,6 +167,7 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
 function makeHarness(
   overrides: Partial<FakeWorld> = {},
   platform: NodeJS.Platform = "darwin",
+  clock: { now: number } = { now: 1_000 },
 ): { host: ActHost; world: FakeWorld; events: { name: string; fields: Record<string, unknown> }[] } {
   const world = makeWorld(overrides);
   const events: { name: string; fields: Record<string, unknown> }[] = [];
@@ -168,7 +177,11 @@ function makeHarness(
       world.releasedFolders.push(folder);
     },
     actListWindows: async () => world.windows,
-    actSnapshot: async (windowId) => buildSnapshot(world, windowId),
+    actSnapshot: async (windowId, _home, ms) => {
+      world.childBudgets.push({ at: clock.now, ms: ms ?? Number.POSITIVE_INFINITY });
+      clock.now += world.readCost;
+      return buildSnapshot(world, windowId);
+    },
     actSetValue: async (ref, value) => {
       if (ref.endsWith(":sb1")) {
         if (world.scrollbarMode === "unsupported") throw new AgentDesktopError("read", "ACTION_NOT_SUPPORTED");
@@ -259,9 +272,14 @@ function makeHarness(
     displays: () => [{ x: 0, y: 0, width: 1440, height: 900 }],
     log: { event: (name, fields) => events.push({ name, fields }) },
     sleep: async () => undefined,
+    now: () => clock.now,
   });
-  host.setPickedTarget({ app: "Slack", pid: 500, windowId: "w-100", title: "Self DM" });
-  return { host, world, events };
+  // Every conversation here was asked over Slack's window unless a test says otherwise (`picked: null`: none).
+  const asked = {
+    handle: (raw: Record<string, unknown>) => host.handle({ picked: { app: "Slack", pid: 500, windowId: "w-100", title: "Self DM" }, ...raw }),
+    stop: () => host.stop(),
+  } as unknown as ActHost;
+  return { host: asked, world, events };
 }
 
 describe("ActHost", () => {
@@ -375,6 +393,16 @@ describe("ActHost", () => {
     expect(s3.physical).toMatchObject({ kind: "scroll", direction: "down", amount: 4 });
   });
 
+  it("does not count a label changing outside the page as a press, and asks for a physical click", async () => {
+    const { host, world } = makeHarness({ noisyStrip: true, clickMode: "silent_noop" });
+    const read = await host.handle({ conversationId: "thread:13", action: { kind: "read" } });
+    if (read.status !== "ok") throw new Error("expected a read");
+    const emoji = read.read.elements.find((element) => element.name === "Emoji")!;
+    const result = await host.handle({ conversationId: "thread:13", action: { kind: "click", ref: emoji.ref } });
+    expect(result).toMatchObject({ status: "needs_physical", reason: "unchanged_after_background", physical: { kind: "click" } });
+    expect(world.buttonPressed).toBe(false);
+  });
+
   it("does not count a label changing elsewhere in the window as a scroll", async () => {
     const { host, world } = makeHarness({ noisyStrip: true, scrollContainerMode: "unsupported", scrollbarMode: "unsupported" });
     const result = await host.handle({ conversationId: "thread:12", action: { kind: "scroll", direction: "down" } });
@@ -418,6 +446,49 @@ describe("ActHost", () => {
     const call = actHostCall(() => null);
     expect(await call.run({ conversationId: "local", action: { kind: "read" } })).toMatchObject({ status: "refused", code: "unsupported_os" });
     expect(call.timeoutMs).toBeGreaterThan(14_000);
+  });
+
+  it("acts by default on the window its own conversation was last asked over, whatever another conversation picked", async () => {
+    const { host } = makeHarness();
+    const calendar = { app: "Calendar", pid: 600, windowId: "w-200", title: "Calendar" };
+    expect(await host.handle({ conversationId: "thread:2", threadId: 2, picked: calendar, action: { kind: "read" } })).toMatchObject({ status: "ok", read: { window: { id: "w-200" } } });
+    expect(await host.handle({ conversationId: "thread:1", threadId: 1, action: { kind: "read" } })).toMatchObject({ status: "ok", read: { window: { id: "w-100" } } });
+    // A pane, or a conversation never asked over a window, has no default and names one with `--app` or `--window`.
+    expect(await host.handle({ conversationId: "pane:p1", picked: null, action: { kind: "read" } })).toMatchObject({ status: "refused", code: "no_target" });
+    expect(await host.handle({ conversationId: "pane:p1", picked: null, target: { app: "캘린더" }, action: { kind: "read" } })).toMatchObject({ status: "ok", read: { window: { id: "w-200" } } });
+  });
+
+  it("gives no child more than the act has left, and ends a slow act timed_out inside its deadline", async () => {
+    const clock = { now: 0 };
+    const { host, world } = makeHarness({ readCost: 6_000, scrollToMode: "unsupported", scrollContainerMode: "unsupported", scrollbarMode: "unsupported" }, "darwin", clock);
+    const read = await host.handle({ conversationId: "thread:6", action: { kind: "read" } });
+    if (read.status !== "ok") throw new Error("expected a read");
+    // The off-screen row of the latest read, by its ref there.
+    const item = `@s${world.snapshotSeq}:e9`;
+    const started = clock.now;
+    world.childBudgets.length = 0;
+    const result = await host.handle({ conversationId: "thread:6", action: { kind: "scroll", ref: item } });
+    expect(result, JSON.stringify(result).slice(0, 300)).toMatchObject({ status: "refused", code: "timed_out" });
+    for (const child of world.childBudgets) expect(child.at + child.ms + 2_000).toBeLessThanOrEqual(started + 14_000);
+    expect(clock.now - started).toBeLessThanOrEqual(14_000);
+  });
+
+  it("refuses a line break in typed text, which the app would read as Return, before it reaches the app", async () => {
+    const { host, world } = makeHarness();
+    for (const text of ["one\ntwo", "one\rtwo", "one\u2028two"]) {
+      const result = await host.handle({ conversationId: "thread:4", action: { kind: "type", text } });
+      expect(result).toMatchObject({ status: "refused", code: "use_fill" });
+    }
+    expect(world.typeRefs).toEqual([]);
+  });
+
+  it("refuses Return or Enter on press whatever the modifiers before it", async () => {
+    const { host, world } = makeHarness();
+    for (const key of ["cmd+shift+return", "alt+Return", "option+enter", "ctrl+shift+enter", "KP_Enter", "Shift + NumpadEnter"]) {
+      expect(await host.handle({ conversationId: "thread:5", action: { kind: "press", key } })).toMatchObject({ status: "refused", code: "use_submit" });
+    }
+    expect(world.pressCalls).toEqual([]);
+    expect(await host.handle({ conversationId: "thread:5", action: { kind: "press", key: "escape" } })).not.toMatchObject({ status: "refused" });
   });
 
   it("resolves a named app including Korean/English aliases and refuses unsupported OS", async () => {

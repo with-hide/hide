@@ -85,10 +85,11 @@ describe("act contract", () => {
   });
 
   it("flags submit key combos so press cannot bypass submit", () => {
-    for (const key of ["Return", "enter", "cmd+return", "Ctrl+Enter", "META+ENTER"]) {
+    // Shift+Return breaks a line in most chats but sends in some apps: every Return or Enter is `submit`'s, and line breaks are written with `fill`.
+    for (const key of ["Return", "enter", "cmd+return", "Ctrl+Enter", "META+ENTER", "shift+return", "alt+shift+enter", "kp_enter"]) {
       expect(isSubmitKey(key), key).toBe(true);
     }
-    for (const key of ["escape", "tab", "cmd+n", "shift+return", "up", "down"]) {
+    for (const key of ["escape", "tab", "cmd+n", "up", "down", "shift+tab"]) {
       expect(isSubmitKey(key), key).toBe(false);
     }
   });

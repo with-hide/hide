@@ -62,6 +62,9 @@ export class AgentDesktopError extends Error {
 const LIST_DEADLINE_MS = 4_000;
 const SNAPSHOT_DEADLINE_MS = 4_000;
 const ACTION_DEADLINE_MS = 4_000;
+
+/** An act child's own deadline: what the act has left, never past the verb's own cap, never below a quarter second. */
+const within = (ms: number, cap: number): number => Math.max(250, Math.min(Math.floor(ms), cap));
 /** The child's deadline: agent-desktop's plus its start. */
 const CHILD_SLACK_MS = 2_000;
 /** A long web page's tree measured 289 KB; a window's read is refused past this rather than cut into broken JSON. */
@@ -200,59 +203,60 @@ export class AgentDesktop {
     void this.child.idle().then(() => this.remove(folder, 0));
   }
 
-  /** Window list for an act call (not cancelled by a hotkey pick ending). */
-  async actListWindows(homeDir: string): Promise<AdWindow[]> {
-    return parseWindows(await this.runAct(["list-windows", "--timeout-ms", String(LIST_DEADLINE_MS)], LIST_DEADLINE_MS, homeDir));
+  /** Window list for an act call (not cancelled by a hotkey pick ending), within `ms` (at most `LIST_DEADLINE_MS`). */
+  async actListWindows(homeDir: string, ms = LIST_DEADLINE_MS): Promise<AdWindow[]> {
+    const t = within(ms, LIST_DEADLINE_MS);
+    return parseWindows(await this.runAct(["list-windows", "--timeout-ms", String(t)], t, homeDir));
   }
 
   /** Window snapshot for an act call, storing its refs in `homeDir` for follow-up actions. */
-  async actSnapshot(windowId: string, homeDir: string): Promise<AdSnapshot> {
+  async actSnapshot(windowId: string, homeDir: string, ms = SNAPSHOT_DEADLINE_MS): Promise<AdSnapshot> {
+    const t = within(ms, SNAPSHOT_DEADLINE_MS);
     return parseSnapshot(
-      await this.runAct(
-        ["snapshot", "--window-id", windowId, "--include-bounds", "--max-depth", String(ASK_LIMITS.depth), "--timeout-ms", String(SNAPSHOT_DEADLINE_MS)],
-        SNAPSHOT_DEADLINE_MS,
-        homeDir,
-      ),
+      await this.runAct(["snapshot", "--window-id", windowId, "--include-bounds", "--max-depth", String(ASK_LIMITS.depth), "--timeout-ms", String(t)], t, homeDir),
     );
   }
 
   /** Headless accessibility set-value on a ref from `homeDir`'s latest snapshot. */
-  async actSetValue(ref: string, value: string, homeDir: string): Promise<unknown> {
-    return this.runAct(["set-value", "--timeout-ms", String(ACTION_DEADLINE_MS), "--", ref, value], ACTION_DEADLINE_MS, homeDir);
+  async actSetValue(ref: string, value: string, homeDir: string, ms = ACTION_DEADLINE_MS): Promise<unknown> {
+    return this.runAction(["set-value"], [ref, value], homeDir, ms);
   }
 
   /** Headless accessibility clear on a ref from `homeDir`'s latest snapshot. */
-  async actClear(ref: string, homeDir: string): Promise<unknown> {
-    return this.runAct(["clear", "--timeout-ms", String(ACTION_DEADLINE_MS), "--", ref], ACTION_DEADLINE_MS, homeDir);
+  async actClear(ref: string, homeDir: string, ms = ACTION_DEADLINE_MS): Promise<unknown> {
+    return this.runAction(["clear"], [ref], homeDir, ms);
   }
 
   /** Headless accessibility click/press on a ref from `homeDir`'s latest snapshot. */
-  async actClick(ref: string, homeDir: string): Promise<unknown> {
-    return this.runAct(["click", "--timeout-ms", String(ACTION_DEADLINE_MS), "--", ref], ACTION_DEADLINE_MS, homeDir);
+  async actClick(ref: string, homeDir: string, ms = ACTION_DEADLINE_MS): Promise<unknown> {
+    return this.runAction(["click"], [ref], homeDir, ms);
   }
 
   /** Headless scroll-into-view on a ref from `homeDir`'s latest snapshot. */
-  async actScrollTo(ref: string, homeDir: string): Promise<unknown> {
-    return this.runAct(["scroll-to", "--timeout-ms", String(ACTION_DEADLINE_MS), "--", ref], ACTION_DEADLINE_MS, homeDir);
+  async actScrollTo(ref: string, homeDir: string, ms = ACTION_DEADLINE_MS): Promise<unknown> {
+    return this.runAction(["scroll-to"], [ref], homeDir, ms);
   }
 
   /** Headless directional scroll on a container ref from `homeDir`'s latest snapshot. */
-  async actScroll(ref: string, direction: "up" | "down" | "left" | "right", amount: number, homeDir: string): Promise<unknown> {
-    return this.runAct(["scroll", "--direction", direction, "--amount", String(amount), "--timeout-ms", String(ACTION_DEADLINE_MS), "--", ref], ACTION_DEADLINE_MS, homeDir);
+  async actScroll(ref: string, direction: "up" | "down" | "left" | "right", amount: number, homeDir: string, ms = ACTION_DEADLINE_MS): Promise<unknown> {
+    return this.runAction(["scroll", "--direction", direction, "--amount", String(amount)], [ref], homeDir, ms);
   }
 
   /** Headless text typing into a ref from `homeDir`'s latest snapshot. */
-  async actType(ref: string, text: string, homeDir: string): Promise<unknown> {
-    return this.runAct(["type", "--timeout-ms", String(ACTION_DEADLINE_MS), "--", ref, text], ACTION_DEADLINE_MS, homeDir);
+  async actType(ref: string, text: string, homeDir: string, ms = ACTION_DEADLINE_MS): Promise<unknown> {
+    return this.runAction(["type"], [ref, text], homeDir, ms);
   }
 
-  /** Headless key combo press (`return`, `escape`, `cmd+n`, ...) targeting a window or app without focusing it. */
-  async actPress(key: string, homeDir: string, options?: { windowId?: string; app?: string }): Promise<unknown> {
-    const args = ["press"];
-    if (options?.windowId) args.push("--window-id", options.windowId);
-    else if (options?.app) args.push("--app", options.app);
-    args.push("--", key);
-    return this.runAct(args, ACTION_DEADLINE_MS, homeDir);
+  /** Headless key combo press (`escape`, `cmd+n`, ...) targeting a window or app without focusing it. */
+  async actPress(key: string, homeDir: string, options?: { windowId?: string; app?: string }, ms = ACTION_DEADLINE_MS): Promise<unknown> {
+    const target = options?.windowId ? ["--window-id", options.windowId] : options?.app ? ["--app", options.app] : [];
+    return this.runAction(["press", ...target], [key], homeDir, ms);
+  }
+
+  /** One act verb with its options, then `--` and its words, bounded by `ms` (at most `ACTION_DEADLINE_MS`). */
+  private runAction(verb: readonly string[], words: readonly string[], homeDir: string, ms: number): Promise<unknown> {
+    const t = within(ms, ACTION_DEADLINE_MS);
+    return this.runAct([...verb, "--timeout-ms", String(t), "--", ...words], t, homeDir);
   }
 
   /**
