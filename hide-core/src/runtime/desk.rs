@@ -691,8 +691,14 @@ pub(super) struct Answering {
 /// where it was asked, which the conversation never draws; its picture is
 /// among the message's files.
 pub(super) fn with_context(text: &str, context: &str) -> String {
-    let words = if text.is_empty() { "(no words: read what was on screen)" } else { text };
-    format!("{words}\n\n<asked-over>\nThe operator asked this with the hotkey over another app. What was on the screen when they asked, as accessibility read it (a picture of it is among the attached files when one was taken):\n{context}\n</asked-over>")
+    let words = if text.is_empty() {
+        "(no words: read what was on screen)"
+    } else {
+        text
+    };
+    format!(
+        "{words}\n\n<asked-over>\nThe operator asked this with the hotkey over another app. What was on the screen when they asked, as accessibility read it (a picture of it is among the attached files when one was taken):\n{context}\n</asked-over>"
+    )
 }
 
 impl Runtime {
@@ -1524,7 +1530,8 @@ impl Runtime {
         // An automation's post may wait for its agent to be read or set up
         // (`desk_automation_post`); the operator's and a connection's go to
         // one that is ready, or whose adapter they fetch (B44).
-        if opener.automation().is_none() && !Self::desk_takes_message(self.desk_agent_state(agent)) {
+        if opener.automation().is_none() && !Self::desk_takes_message(self.desk_agent_state(agent))
+        {
             return Err("agent_not_ready");
         }
         // A command Hide Bot keeps from this agent never goes (B32).

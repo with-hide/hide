@@ -693,12 +693,20 @@ impl Threads {
 
     /// Bot `bot`'s source conversation from `source`, if it has one: the
     /// one thread every message from there joins (mission-156, E2).
-    pub(super) fn by_source(&self, bot: &str, source: crate::model::DeskThreadSource) -> Option<u64> {
+    pub(super) fn by_source(
+        &self,
+        bot: &str,
+        source: crate::model::DeskThreadSource,
+    ) -> Option<u64> {
         self.lines
             .values()
             .find(|line| {
                 line.source == Some(source)
-                    && line.bot.as_deref().unwrap_or(crate::desk::bots::DEFAULT_BOT) == bot
+                    && line
+                        .bot
+                        .as_deref()
+                        .unwrap_or(crate::desk::bots::DEFAULT_BOT)
+                        == bot
             })
             .map(|line| line.number)
     }
@@ -1965,7 +1973,9 @@ impl Runtime {
             }
             at += 1;
         }
-        sources.sort_by(|a: &DeskThreadRow, b: &DeskThreadRow| (&a.bot, a.source).cmp(&(&b.bot, b.source)));
+        sources.sort_by(|a: &DeskThreadRow, b: &DeskThreadRow| {
+            (&a.bot, a.source).cmp(&(&b.bot, b.source))
+        });
         // Past the cap, rows that only read unread or ask leave first,
         // oldest first; a row with work never leaves.
         let mut live_more = 0;
@@ -3452,8 +3462,16 @@ mod tests {
                 queued: Vec::new(),
                 settled_ask: 0,
             };
-            let source = (source == Some(at as u64 + 1)).then_some(crate::model::DeskThreadSource::Hotkey);
-            threads.create(ThreadLine { bot, source, ..line(0) }, body);
+            let source =
+                (source == Some(at as u64 + 1)).then_some(crate::model::DeskThreadSource::Hotkey);
+            threads.create(
+                ThreadLine {
+                    bot,
+                    source,
+                    ..line(0)
+                },
+                body,
+            );
         }
         threads
     }
@@ -3464,11 +3482,20 @@ mod tests {
     #[test]
     fn past_the_thread_cap_a_source_conversation_stays() {
         let mut threads = full_threads(Some(2));
-        assert_eq!(threads.by_source("hide", crate::model::DeskThreadSource::Hotkey), Some(2));
-        assert_eq!(threads.by_source("b1", crate::model::DeskThreadSource::Hotkey), None);
+        assert_eq!(
+            threads.by_source("hide", crate::model::DeskThreadSource::Hotkey),
+            Some(2)
+        );
+        assert_eq!(
+            threads.by_source("b1", crate::model::DeskThreadSource::Hotkey),
+            None
+        );
         assert!(threads.sweep(|line| line.bot.is_some()));
         assert!(threads.line(2).is_some(), "the hotkey conversation stays");
-        assert!(threads.line(4).is_none(), "the next oldest without work left");
+        assert!(
+            threads.line(4).is_none(),
+            "the next oldest without work left"
+        );
     }
 
     #[test]

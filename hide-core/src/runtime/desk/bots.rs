@@ -1436,11 +1436,10 @@ impl Runtime {
         // A source conversation stands in none of the list's rows and none
         // of its project parts, whose rows a press filters the list to
         // (mission-156, E3).
-        let shown = self
-            .desk
-            .threads
-            .lines()
-            .filter(|line| !self.desk.bots.leaving(line.bot.as_deref()) && line.source.is_none());
+        let shown =
+            self.desk.threads.lines().filter(|line| {
+                !self.desk.bots.leaving(line.bot.as_deref()) && line.source.is_none()
+            });
         for (at, line) in shown.enumerate() {
             let owner = self.desk.bots.owner(line.bot.as_deref());
             let Some(index) = by_bot.iter().position(|entry| entry.bot == owner) else {

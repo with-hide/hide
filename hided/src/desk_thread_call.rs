@@ -82,7 +82,10 @@ fn window_call(frame: &Value, bot: Option<String>) -> Option<Value> {
     if frame.pointer("/payload/ok").and_then(Value::as_bool) != Some(true) {
         return None;
     }
-    let thread = frame.pointer("/payload/value/thread")?.as_u64().filter(|thread| *thread > 0)?;
+    let thread = frame
+        .pointer("/payload/value/thread")?
+        .as_u64()
+        .filter(|thread| *thread > 0)?;
     Some(json!({"desk_thread": {"thread": thread, "bot": bot}}))
 }
 
@@ -1063,9 +1066,7 @@ mod tests {
     /// named; a refused one and a send without `open` bring nothing.
     #[test]
     fn an_open_send_that_was_taken_calls_the_windows_to_its_thread() {
-        let event = |open: bool| {
-            json!({"payload": {"request_id": "r1", "call": {"send": {"text": "글", "bot": "hide", "source": "hotkey", "open": open}}}})
-        };
+        let event = |open: bool| json!({"payload": {"request_id": "r1", "call": {"send": {"text": "글", "bot": "hide", "source": "hotkey", "open": open}}}});
         let taken = result("r1", Ok(json!({"thread": 7})));
         assert_eq!(
             opens(&event(true)).and_then(|bot| window_call(&taken, bot)),
@@ -1073,6 +1074,9 @@ mod tests {
         );
         assert_eq!(opens(&event(false)), None);
         let refused = result("r1", Err("agent_not_ready".into()));
-        assert_eq!(opens(&event(true)).and_then(|bot| window_call(&refused, bot)), None);
+        assert_eq!(
+            opens(&event(true)).and_then(|bot| window_call(&refused, bot)),
+            None
+        );
     }
 }
