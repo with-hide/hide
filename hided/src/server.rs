@@ -2727,24 +2727,13 @@ async fn scoped_client_loop(
                                             || cap.pane_id.clone(),
                                             |thread| format!("thread:{thread}"),
                                         );
-                                        let frame = command.host_frame(&conversation_id, thread_id);
-                                        let result = browser_control
-                                            .app_act(&frame)
-                                            .map_err(|(reason, next)| (reason.to_owned(), next))?;
-                                        if command.is_submit() {
-                                            hide_core::diagnostic!(json!({
-                                                "component": "ask_act",
-                                                "kind": "app.submit",
-                                                "conversation_id": conversation_id,
-                                                "thread_id": thread_id,
-                                                "status": result["status"],
-                                                "changed": result["changed"],
-                                                "via": result["via"],
-                                                "code": result["code"],
-                                                "reason": result["reason"],
-                                            }));
-                                        }
-                                        result
+                                        crate::app_cli::forward(
+                                            &browser_control,
+                                            &command,
+                                            &conversation_id,
+                                            thread_id,
+                                        )
+                                        .map_err(|(reason, next)| (reason.to_owned(), next))?
                                     }
                                     ScopedRequest::Memory(command) => core
                                         .prepare_memory(

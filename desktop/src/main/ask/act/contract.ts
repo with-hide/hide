@@ -2,8 +2,9 @@
 // the desktop host's act module (`desktop/src/main/ask/act/`), and the
 // `needs_physical` payload that `takeover` turns into the permission mini.
 //
-// Every app action crosses the existing loopback host gateway (`POST /app-act`,
-// Bearer-authenticated by `BrowserCdpGateway`) and answers one `ActResult`:
+// Every app action crosses the desktop host's existing loopback gateway as one
+// host call (`POST /app-act`, `DesktopHost.setHostCall`, checked with the
+// control token) and answers one `ActResult`:
 //   - `ok`             background read/act finished; `changed` says whether the
 //                      re-read observed a change, and `read` holds fresh refs
 //   - `needs_physical` background ladder could not achieve the effect; `reason`
@@ -14,6 +15,12 @@ import { ASK_LIMITS } from "../../../../../web/src/hostAsk";
 
 /** One act call's overall deadline in the desktop host (bounded, principle 15). */
 export const ACT_DEADLINE_MS = 14_000;
+
+/** The host call `hided` posts a `hide app` command to (`DesktopHost.setHostCall`). */
+export const ACT_PATH = "/app-act";
+
+/** How long the gateway's socket waits for one act: above `ACT_DEADLINE_MS`, below `hided`'s own 18 s. */
+export const ACT_SOCKET_MS = 16_000;
 
 /** Maximum request body accepted on `POST /app-act`, in bytes. */
 export const ACT_MAX_BODY_BYTES = 64 * 1024;

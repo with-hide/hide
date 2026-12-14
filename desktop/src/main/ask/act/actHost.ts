@@ -15,9 +15,12 @@ import type { LogFields } from "../../log";
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "../agentDesktop";
 import { pickable, type PickWindow } from "../pick";
 import { stackWindows, type MacStack } from "../stack";
+import type { HostCall } from "../../browserCdp";
 import {
   ACT_DEADLINE_MS,
   ACT_MAX_ATTEMPTS,
+  ACT_MAX_BODY_BYTES,
+  ACT_SOCKET_MS,
   isSubmitKey,
   parseActRequest,
   type ActAction,
@@ -167,7 +170,7 @@ export class ActHost {
     await this.deps.winFallback?.stop();
   }
 
-  /** Entry point wired to `BrowserCdpGateway` `POST /app-act`. */
+  /** Entry point of the `POST /app-act` host call (`actHostCall`). */
   async handle(raw: unknown): Promise<ActResult> {
     const request = parseActRequest(raw);
     if (!request) {
@@ -345,16 +348,15 @@ export class ActHost {
     return { session: current, node };
   }
 
-  /** Ensures we have a fresh baseline read for a ref-less action (`scroll <dir>`, `type`, `press`, `submit`). */
+  /**
+   * Reads the target now for a ref-less action (`scroll <dir>`, `type`,
+   * `press`, `submit`): the window may have changed since the agent's last
+   * read, and the change check compares against this read.
+   */
   private async ensureBaseline(selector: ActTargetSelector | undefined): Promise<{ session: ReadSession } | { refusal: ActResult }> {
     const resolved = await this.resolveWindow(selector);
     if ("refusal" in resolved) return resolved;
-    // Reuse latestRead if it is already for the same window, else read it now.
-    if (this.latestRead && this.latestRead.window.id === resolved.window.id) {
-      return { session: this.latestRead };
-    }
-    const session = await this.readWindow(resolved.window);
-    return { session };
+    return { session: await this.readWindow(resolved.window) };
   }
 
   /**
@@ -1128,4 +1130,17 @@ export class ActHost {
       read: verified.after.view,
     };
   }
+}
+
+/**
+ * The host call `hide app` reaches (`ACT_PATH`), registered on every system:
+ * with no act host (no reader in this package, or a system without the
+ * feature) it refuses `unsupported_os`.
+ */
+export function actHostCall(act: () => ActHost | null): HostCall {
+  return {
+    maxBodyBytes: ACT_MAX_BODY_BYTES,
+    timeoutMs: ACT_SOCKET_MS,
+    run: (body) => act()?.handle(body) ?? Promise.resolve(refused("unsupported_os", "App actions are supported on macOS and Windows only", "See docs/INSTALL.md for system support")),
+  };
 }

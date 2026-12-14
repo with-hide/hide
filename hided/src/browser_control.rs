@@ -29,10 +29,6 @@ const MAX_REQUESTS: usize = 8;
 /// external tools.
 const MAX_RELAYS: usize = 4;
 const MAX_ANSWER_BYTES: u64 = 16 * 1024;
-/// Maximum JSON answer returned by the desktop host's `/app-act` endpoint (re-read bundle + attempts).
-const MAX_ACT_ANSWER_BYTES: u64 = 512 * 1024;
-/// Global HTTP timeout for `/app-act` (above desktop host `ACT_DEADLINE_MS` = 14 s).
-const ACT_REQUEST_TIMEOUT: Duration = Duration::from_secs(18);
 /// The most of an outside file one `external_read` asks of the window, which
 /// is what the window accepts (`contracts/outside-reads.json`, the window's
 /// own reading of it in `desktop/src/main/browserCdp.ts`); no caller asks
@@ -46,6 +42,23 @@ const NODE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_NODES: usize = 16;
 
 pub type Failure = (&'static str, &'static str);
+
+/// Why a host call (`BrowserControl::host_call`) has no answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostCallError {
+    /// No desktop window is registered on this machine.
+    NoWindow,
+    /// The window registry could not say which window (several, or poisoned).
+    Window(Failure),
+    /// Every request slot to the window is taken.
+    Busy,
+    /// The window did not answer within the call's time.
+    TimedOut,
+    /// The window serves no such call (an older desktop app).
+    NotServed,
+    /// The window refused the request or its answer could not be read.
+    Unreachable,
+}
 
 /// The answer to a caller whose window's capability URLs are on another
 /// machine's loopback: its page commands reach the window through Hide.
@@ -554,33 +567,29 @@ impl BrowserControl {
         )
     }
 
-    /// Ask with a hotkey, round 2: forwards a `hide app` request to this
-    /// machine's desktop host (`/app-act`), which runs the bundled
-    /// `agent-desktop` child and re-reads the window.
-    pub fn app_act(&self, request: &Value) -> Result<Value, Failure> {
-        let _slot = self.acquire()?;
-        let host = self.own_host()?.ok_or((
-            "host_unavailable",
-            "Open the Hide desktop app on this computer and retry",
-        ))?;
-        let response =
-            post_window_with(&host, "/app-act", request, ACT_REQUEST_TIMEOUT).map_err(|error| {
-                match error {
-                    ureq::Error::StatusCode(503) => (
-                        "host_unavailable",
-                        "Open the Hide desktop app on this computer and retry",
-                    ),
-                    ureq::Error::Timeout(_) => (
-                        "timed_out",
-                        "Run `hide app read` to check the window's current state",
-                    ),
-                    _ => (
-                        "host_unavailable",
-                        "Reconnect the Hide desktop app and retry",
-                    ),
-                }
-            })?;
-        json_answer_limit(response, MAX_ACT_ANSWER_BYTES)
+    /// A host call on this machine's window (`DesktopHost.setHostCall` in
+    /// `desktop/src/main/host.ts`): `body` posted to `path` of its gateway
+    /// with the control token, answered within `timeout` and read up to
+    /// `limit` bytes. Only this machine's window is asked; what the call
+    /// means is its caller's (`hide app` is `app_cli::forward`).
+    pub fn host_call(
+        &self,
+        path: &str,
+        body: &Value,
+        timeout: Duration,
+        limit: u64,
+    ) -> Result<Value, HostCallError> {
+        let _slot = self.acquire().map_err(|_| HostCallError::Busy)?;
+        let host = self
+            .own_host()
+            .map_err(HostCallError::Window)?
+            .ok_or(HostCallError::NoWindow)?;
+        let response = post_window_with(&host, path, body, timeout).map_err(|error| match error {
+            ureq::Error::Timeout(_) => HostCallError::TimedOut,
+            ureq::Error::StatusCode(404) => HostCallError::NotServed,
+            _ => HostCallError::Unreachable,
+        })?;
+        json_answer_limit(response, limit).map_err(|_| HostCallError::Unreachable)
     }
 
     /// Whether any desktop window is registered, here or on a linked node.
@@ -1885,10 +1894,13 @@ mod tests {
     }
 
     #[test]
-    fn app_act_forwards_with_control_token_and_refuses_without_host() {
+    fn a_host_call_posts_with_the_control_token_and_names_why_it_has_no_answer() {
         let registry = BrowserControl::default();
-        let req = json!({"conversationId": "thread:7", "action": {"kind": "read"}});
-        assert_eq!(registry.app_act(&req).unwrap_err().0, "host_unavailable");
+        let body = json!({"conversationId": "thread:7", "action": {"kind": "read"}});
+        let call = |registry: &BrowserControl| {
+            registry.host_call("/echo", &body, Duration::from_secs(2), 1024)
+        };
+        assert_eq!(call(&registry).unwrap_err(), HostCallError::NoWindow);
 
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -1896,18 +1908,22 @@ mod tests {
         let expected_auth = format!("authorization: bearer {token}");
         let server = std::thread::spawn(move || {
             use std::io::{Read, Write};
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 4096];
-            let n = stream.read(&mut buf).unwrap();
-            let text = String::from_utf8_lossy(&buf[..n]).to_lowercase();
-            assert!(text.starts_with("post /app-act http/1.1"), "{text}");
-            assert!(text.contains(&expected_auth), "{text}");
-            let body = r#"{"status":"ok","changed":false,"via":"read","observed":"ok","attempts":[],"read":{"readId":"r-1"}}"#;
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).unwrap();
+            let mut answer = |status: &str, body: &str| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap();
+                let text = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                assert!(text.starts_with("post /echo http/1.1"), "{text}");
+                assert!(text.contains(&expected_auth), "{text}");
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).unwrap();
+            };
+            answer("200 OK", r#"{"status":"ok"}"#);
+            answer("404 Not Found", r#"{"error":"Not found"}"#);
+            answer("200 OK", &format!(r#"{{"pad":"{}"}}"#, "x".repeat(2048)));
         });
         registry
             .register(Registration {
@@ -1916,9 +1932,9 @@ mod tests {
                 token,
             })
             .unwrap();
-        let answer = registry.app_act(&req).unwrap();
+        assert_eq!(call(&registry).unwrap(), json!({"status": "ok"}));
+        assert_eq!(call(&registry).unwrap_err(), HostCallError::NotServed);
+        assert_eq!(call(&registry).unwrap_err(), HostCallError::Unreachable);
         server.join().unwrap();
-        assert_eq!(answer["status"], "ok");
-        assert_eq!(answer["via"], "read");
     }
 }

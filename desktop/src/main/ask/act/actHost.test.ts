@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWindow } from "../agentDesktop";
-import { ActHost, type ActReader } from "./actHost";
+import { ActHost, actHostCall, type ActReader } from "./actHost";
 import { isActResult, type ActResult } from "./contract";
 import { nextScrollbarValue, resolveTargetWindow } from "./ladders";
 import { msaaCommand, wheelCommand, type WinBackgroundFallback } from "./winMsaa";
@@ -46,6 +46,7 @@ type FakeWorld = {
   releasedFolders: string[];
   pressCalls: { key: string; windowId?: string }[];
   clickCalls: string[];
+  typeRefs: string[];
 };
 
 function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
@@ -70,6 +71,7 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     releasedFolders: [],
     pressCalls: [],
     clickCalls: [],
+    typeRefs: [],
     ...overrides,
   };
 }
@@ -202,7 +204,8 @@ function makeHarness(
       world.scrollTop += 100;
       return {};
     },
-    actType: async (_ref, text) => {
+    actType: async (ref, text) => {
+      world.typeRefs.push(ref);
       if (world.typeMode === "unsupported") throw new AgentDesktopError("read", "ACTION_NOT_SUPPORTED");
       world.fieldValue += text;
       return {};
@@ -378,6 +381,24 @@ describe("ActHost", () => {
     const submitLog = events.find((e) => e.name === "ask.act_submit");
     expect(submitLog?.fields).toMatchObject({ conversation_id: "thread:9", thread_id: 9, action: "submit", status: "ok", changed: true });
     expect(JSON.stringify(events)).not.toContain("비밀 메시지");
+  });
+
+  it("reads the window again before a ref-less action, so it never acts on the agent's older read", async () => {
+    const { host, world } = makeHarness();
+    const first = await host.handle({ conversationId: "thread:11", action: { kind: "read" } });
+    expect(first.status).toBe("ok");
+    world.fieldValue = "typed by the operator meanwhile";
+    const typed = await host.handle({ conversationId: "thread:11", action: { kind: "type", text: "!" } });
+    expect(typed).toMatchObject({ status: "ok", changed: true, via: "type_text" });
+    // The composer the action used comes from a read taken after the first one.
+    expect(world.typeRefs).toEqual(["@s2:e2"]);
+    expect(world.fieldValue).toBe("typed by the operator meanwhile!");
+  });
+
+  it("answers the host call on a system without an act host with unsupported_os", async () => {
+    const call = actHostCall(() => null);
+    expect(await call.run({ conversationId: "local", action: { kind: "read" } })).toMatchObject({ status: "refused", code: "unsupported_os" });
+    expect(call.timeoutMs).toBeGreaterThan(14_000);
   });
 
   it("resolves a named app including Korean/English aliases and refuses unsupported OS", async () => {

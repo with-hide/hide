@@ -14,7 +14,7 @@ import { recordUncaught } from "./uncaught";
 import { APP_ID } from "./notificationPermission";
 import { registerRemoteScheme } from "./remoteScreens";
 import { AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from "./ask/agentDesktop";
-import { ActHost, WinMsaaFallback } from "./ask/act";
+import { ACT_PATH, ActHost, actHostCall, WinMsaaFallback } from "./ask/act";
 import { AskHost } from "./ask/askHost";
 import { coordsFor } from "./ask/coords";
 import { AskHotkey, askAccelerator, askChord, askHotkeyFile, askSupported } from "./ask/hotkey";
@@ -137,6 +137,8 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(
     () => {
+      // `hide app` reaches the act module through the host's gateway on every system; with none it refuses `unsupported_os`.
+      host.setHostCall(ACT_PATH, actHostCall(() => act));
       if (readerFile) {
         const reader = new AgentDesktop(readerFile, () => readerEnvironment(env.inherited), readerHome(app.getPath("userData")), {
           cleanupFailed: (fields) => log.event("ask.reader_cleanup_failed", fields),
@@ -154,7 +156,6 @@ if (!app.requestSingleInstanceLock()) {
           },
           log,
         });
-        host.setAppActHandler((request) => act!.handle(request));
         ask = new AskHost({
           log,
           reader,

@@ -24,7 +24,7 @@ import { RemoteScreens, type Daemon } from "./remoteScreens";
 import { RemoteEgress, RemoteStorage } from "./remoteEgress";
 import { parseGo, parsePaired, parseShow } from "./remotePage";
 import { practiceBounds, practiceUrl } from "./practice";
-import { BrowserCdpGateway, CdpActionUncertain, parseBrowserControlResult, type CdpAction, type CdpActionResult, type CdpScope } from "./browserCdp";
+import { BrowserCdpGateway, CdpActionUncertain, parseBrowserControlResult, type CdpAction, type CdpActionResult, type CdpScope, type HostCall } from "./browserCdp";
 import {
   cliRecords,
   HAS_LOGIN_SHELL,
@@ -182,7 +182,8 @@ export class DesktopHost {
    */
   private readonly externals: ExternalFiles;
   private browserCdp: BrowserCdpGateway | null = null;
-  private appActHandler: ((request: unknown) => Promise<unknown>) | null = null;
+  /** Calls other parts of the host serve on the loopback gateway (`setHostCall`), by path. */
+  private readonly hostCalls = new Map<string, HostCall>();
   private browserControlAddress: { endpoint: string; token: string } | null = null;
   private browserControlRegistration: { daemon: Attached; credential: string } | null = null;
   private browserControlEpoch = 0;
@@ -300,9 +301,13 @@ export class DesktopHost {
   /** Work a quit waits for besides the host's own (Ask with a hotkey's children and their state, `ask/askHost.ts`), each bounded by its owner. */
   private readonly quitWork: Promise<unknown>[] = [];
 
-  /** Registers the desktop app-action handler (`desktop/src/main/ask/act/`) on the loopback host gateway. */
-  setAppActHandler(handler: ((request: unknown) => Promise<unknown>) | null): void {
-    this.appActHandler = handler;
+  /**
+   * Serves `call` at `path` on the loopback gateway `hided` reaches with the
+   * control token (`hide app` is `/app-act`, `ask/act/`); a path the gateway
+   * itself answers is never one, so registering one changes nothing there.
+   */
+  setHostCall(path: string, call: HostCall): void {
+    this.hostCalls.set(path, call);
   }
 
   /** Holds the quit until `work` settles, through the same wait as the browser control's, so a second quit or an update's install waits too. */
@@ -1390,16 +1395,7 @@ export class DesktopHost {
       externalOpen: (reported, page) => this.agentExternalOpen(reported, page),
       externalRead: (grant, file, limit) => this.externals.readPart(grant, file, limit),
       still: (scope) => browsers.still(scope),
-      appAct: (request) =>
-        this.appActHandler
-          ? this.appActHandler(request)
-          : Promise.resolve({
-              status: "refused",
-              changed: false,
-              code: "unsupported_os",
-              message: "App actions are not available on this system",
-              nextAction: "See docs/INSTALL.md for system support",
-            }),
+      hostCall: (path) => this.hostCalls.get(path),
       chromeVersion,
       log: (event, fields) => this.log.event(event, fields),
     });
