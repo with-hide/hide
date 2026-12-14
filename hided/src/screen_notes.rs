@@ -206,18 +206,37 @@ mod tests {
     #[test]
     fn an_answer_outlives_a_late_note_of_where_it_was_asked() {
         let mut waiting = VecDeque::new();
-        keep(&mut waiting, "s-1-a".into(), json!({"id": "s-1-a", "answer": {"allow": true}}));
-        keep(&mut waiting, "s-1-a".into(), json!({"id": "s-1-a", "asked": "thread"}));
+        keep(
+            &mut waiting,
+            "s-1-a".into(),
+            json!({"id": "s-1-a", "answer": {"allow": true}}),
+        );
+        keep(
+            &mut waiting,
+            "s-1-a".into(),
+            json!({"id": "s-1-a", "asked": "thread"}),
+        );
         assert_eq!(waiting.len(), 1);
         assert!(waiting[0].1.get("answer").is_some());
-        keep(&mut waiting, "s-1-a".into(), json!({"id": "s-1-a", "answer": {"allow": false}}));
+        keep(
+            &mut waiting,
+            "s-1-a".into(),
+            json!({"id": "s-1-a", "answer": {"allow": false}}),
+        );
         assert_eq!(waiting[0].1["answer"]["allow"], false);
 
         for at in 0..MAX_WAITING {
-            keep(&mut waiting, format!("s-1-q{at}"), json!({"asked": "thread"}));
+            keep(
+                &mut waiting,
+                format!("s-1-q{at}"),
+                json!({"asked": "thread"}),
+            );
         }
         assert_eq!(waiting.len(), MAX_WAITING);
-        assert!(waiting.iter().any(|(id, _)| id == "s-1-a"), "the answer stays");
+        assert!(
+            waiting.iter().any(|(id, _)| id == "s-1-a"),
+            "the answer stays"
+        );
     }
 
     #[test]
