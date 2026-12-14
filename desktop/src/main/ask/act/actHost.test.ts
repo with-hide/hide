@@ -50,6 +50,14 @@ type FakeWorld = {
   firstNotStarted: boolean;
   /** The far row sits outside any list. */
   rowOutsideList: boolean;
+  /** The composer's value cannot be read (no value, nothing inside). */
+  fieldUnread: boolean;
+  /** The composer, with no value of its own, sits in a group the read cut at its depth limit. */
+  fieldCut: boolean;
+  /** The composer's value is empty and its words are a text run's name (an empty run value), as some editors give them. */
+  fieldWordsInName: boolean;
+  /** The composer has no value and one empty group inside it. */
+  fieldEmptyGroup: boolean;
   /** After the first act child, the message list is replaced by another list in another place. */
   listSwapAfterAct: boolean;
   listSwapped: boolean;
@@ -111,6 +119,10 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     impostor: false,
     listSwapAfterAct: false,
     rowOutsideList: false,
+    fieldUnread: false,
+    fieldCut: false,
+    fieldWordsInName: false,
+    fieldEmptyGroup: false,
     listSwapped: false,
     manyButtonsOnSend: 0,
     setValueMode: "ok",
@@ -170,7 +182,7 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
       name: "Composer",
       bounds: { x: 20, y: row, width: 760, height: 40 },
       children: [
-        ...(world.composerGone ? [] : [{ ref_id: `@${s}:e2`, role: "textfield", name: "Message", value: world.fieldValue, states: world.focus === "field" ? ["focused"] : [], available_actions: ["SetValue", "TypeText"], bounds: { x: 20, y: row, width: 600, height: 40 } }]),
+        ...(world.composerGone ? [] : [{ ref_id: `@${s}:e2`, role: "textfield", name: "Message", ...(world.fieldUnread || world.fieldCut || world.fieldEmptyGroup ? {} : { value: world.fieldWordsInName ? "" : world.fieldValue }), ...(world.fieldCut ? { subtree_truncated: true, children: [{ role: "group" }] } : {}), ...(world.fieldEmptyGroup ? { children: [{ role: "group" }] } : {}), ...(world.fieldWordsInName ? { children: [{ role: "statictext", value: "", name: world.fieldValue }] } : {}), states: world.focus === "field" ? ["focused"] : [], available_actions: ["SetValue", "TypeText"], bounds: { x: 20, y: row, width: 600, height: 40 } }]),
         { ref_id: `@${s}:e3`, role: "button", name: "Emoji", states: world.buttonPressed ? ["expanded"] : [], available_actions: world.clickMode === "unsupported" ? [] : ["Click"], bounds: { x: 640, y: row, width: 40, height: 40 } },
         ...(world.impostor ? [{ ref_id: `@${s}:e6`, role: "textfield", name: "검색", value: "", states: ["focused"], available_actions: ["SetValue"], bounds: { x: 20, y: row, width: 600, height: 40 } }] : []),
         ...(world.twin ? [{ ref_id: `@${s}:e5`, role: "textfield", name: "Message", value: "", available_actions: ["SetValue"], bounds: { x: 30, y: row, width: 600, height: 40 } }] : []),
@@ -506,13 +518,6 @@ describe("ActHost", () => {
     expect(world.scrollTop).toBe(0);
   });
 
-  it("guesses no list for an element that sits in none: refused, nothing scrolled, no point given", async () => {
-    const { act, world } = makeHarness({ scrollToMode: "unsupported", rowOutsideList: true });
-    const read = ok(await act({ conversationId: "thread:5", action: { kind: "read" } }));
-    expect(await act({ conversationId: "thread:5", action: { kind: "scroll", ref: refOf(read.read, "Old Message") } })).toMatchObject({ status: "refused", code: "element_not_found" });
-    expect(world.scrollTop).toBe(0);
-  });
-
   it("runs a directional scroll down the ladder to the Windows wheel, then needs_physical", async () => {
     const winWheel = makeHarness({ scrollContainerMode: "unsupported", scrollbarMode: "unsupported", wheelMode: "ok" }, "win32");
     expect(ok(await winWheel.act({ conversationId: "thread:5", action: { kind: "scroll", direction: "down", amount: 3 } })).via).toBe("win_wheel");
@@ -558,6 +563,90 @@ describe("ActHost", () => {
       expect(world.pressCalls).toEqual([]);
       expect(world.messages).toEqual(["hello"]);
     }
+  });
+
+  it("presses nothing in a window while a draft Hide wrote waits in its box: an unlabelled send button, a key, until the box is emptied", async () => {
+    const { act, world } = makeHarness({ sendName: "↑" });
+    const read = ok(await act({ conversationId: "thread:9", action: { kind: "read" } }));
+    ok(await act({ conversationId: "thread:9", action: { kind: "fill", ref: refOf(read.read, "Message"), text: "초안" } }));
+    const fresh = ok(await act({ conversationId: "thread:9", action: { kind: "read" } }));
+    expect(await act({ conversationId: "thread:9", action: { kind: "click", ref: refOf(fresh.read, "↑") } })).toMatchObject({ status: "refused", code: "draft_pending" });
+    expect(await act({ conversationId: "thread:9", action: { kind: "press", key: "space" } })).toMatchObject({ status: "refused", code: "draft_pending" });
+    expect(world.clickCalls).toEqual([]);
+    expect(world.pressCalls).toEqual([]);
+    expect(world.messages).toEqual(["hello"]);
+    // The operator sent it themselves: the window is free again.
+    world.fieldValue = "";
+    const after = ok(await act({ conversationId: "thread:9", action: { kind: "read" } }));
+    expect(ok(await act({ conversationId: "thread:9", action: { kind: "click", ref: refOf(after.read, "Emoji") } }))).toMatchObject({ via: "ax_press" });
+  });
+
+  it("presses nothing in a window whose box holds text now, whoever wrote it and however it got there, or whose box cannot be read", async () => {
+    // The operator's own draft, never written by Hide.
+    const own = makeHarness({ sendName: "↑", fieldValue: "사용자 초안" });
+    const r1 = ok(await own.act({ conversationId: "thread:9", action: { kind: "read" } }));
+    expect(await own.act({ conversationId: "thread:9", action: { kind: "click", ref: refOf(r1.read, "↑") } })).toMatchObject({ status: "refused", code: "draft_pending" });
+    // Hide's write whose read after did not fit in the time: the box holds it all the same.
+    const clock = { now: 0 };
+    const late = makeHarness({ sendName: "↑", actCost: 11_900 }, "darwin", clock);
+    const r2 = ok(await late.act({ conversationId: "thread:9", action: { kind: "read" } }));
+    clock.now = 0;
+    expect(await late.act({ conversationId: "thread:9", action: { kind: "fill", ref: refOf(r2.read, "Message"), text: "초안" } })).toMatchObject({ code: "unconfirmed" });
+    late.world.actCost = 0;
+    clock.now = 100_000;
+    const r3 = ok(await late.act({ conversationId: "thread:9", action: { kind: "read" } }));
+    expect(await late.act({ conversationId: "thread:9", action: { kind: "click", ref: refOf(r3.read, "↑") } })).toMatchObject({ status: "refused", code: "draft_pending" });
+    // Hide's write, then the composer row moved.
+    const moved = makeHarness({ sendName: "↑", shiftAfterAct: 200 });
+    const r4 = ok(await moved.act({ conversationId: "thread:9", action: { kind: "read" } }));
+    // The box moved away during the write, so Hide cannot tell it is the same box: the write's answer is a refusal, and the box holds the text.
+    await moved.act({ conversationId: "thread:9", action: { kind: "fill", ref: refOf(r4.read, "Message"), text: "초안" } });
+    expect(moved.world.fieldValue).toBe("초안");
+    const r5 = ok(await moved.act({ conversationId: "thread:9", action: { kind: "read" } }));
+    expect(await moved.act({ conversationId: "thread:9", action: { kind: "click", ref: refOf(r5.read, "↑") } })).toMatchObject({ status: "refused", code: "draft_pending" });
+    // A box whose value cannot be read.
+    const unread = makeHarness({ fieldUnread: true });
+    const r6 = ok(await unread.act({ conversationId: "thread:9", action: { kind: "read" } }));
+    expect(await unread.act({ conversationId: "thread:9", action: { kind: "click", ref: refOf(r6.read, "Emoji") } })).toMatchObject({ status: "refused", code: "draft_pending" });
+    for (const harness of [own, late, moved, unread]) expect(harness.world.clickCalls).toEqual([]);
+  });
+
+  it("takes a box the read cut at its depth limit for an unread one: nothing is pressed", async () => {
+    const { act, world } = makeHarness({ sendName: "↑", fieldCut: true, fieldValue: "숨은 초안" });
+    const read = ok(await act({ conversationId: "thread:9", action: { kind: "read" } }));
+    expect(await act({ conversationId: "thread:9", action: { kind: "click", ref: refOf(read.read, "↑") } })).toMatchObject({ status: "refused", code: "draft_pending" });
+    expect(world.clickCalls).toEqual([]);
+  });
+
+  it("reads a box's words as a bundle does, and takes a box with no value and no words for an unread one", async () => {
+    for (const shape of [{ fieldWordsInName: true, fieldValue: "이름에 든 초안" }, { fieldEmptyGroup: true }]) {
+      const { act, world } = makeHarness({ sendName: "↑", ...shape });
+      const read = ok(await act({ conversationId: "thread:9", action: { kind: "read" } }));
+      expect(await act({ conversationId: "thread:9", action: { kind: "click", ref: refOf(read.read, "↑") } }), JSON.stringify(shape)).toMatchObject({ status: "refused", code: "draft_pending" });
+      expect(world.clickCalls).toEqual([]);
+    }
+  });
+
+  it("presses nothing whose words changed since the agent's read: the node read now is the one checked", async () => {
+    const { act, world } = makeHarness({ sendName: "↑" });
+    const read = ok(await act({ conversationId: "thread:9", action: { kind: "read" } }));
+    world.sendDescription = "Send message";
+    expect(await act({ conversationId: "thread:9", action: { kind: "click", ref: refOf(read.read, "↑") } })).toMatchObject({ status: "refused" });
+    expect(world.clickCalls).toEqual([]);
+    expect(world.messages).toEqual(["hello"]);
+  });
+
+  it("scrolls an element in no list only by scroll-to-visible, and refuses without moving anything when that fails", async () => {
+    const { act, world } = makeHarness({ scrollToMode: "unsupported", rowOutsideList: true });
+    const read = ok(await act({ conversationId: "thread:5", action: { kind: "read" } }));
+    expect(await act({ conversationId: "thread:5", action: { kind: "scroll", ref: refOf(read.read, "Old Message") } })).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect(world.scrollTop).toBe(0);
+  });
+
+  it("presses no key when the focus cannot be read: where it would go is unknown", async () => {
+    const { act, world } = makeHarness({ focus: "none" });
+    expect(await act({ conversationId: "thread:5", action: { kind: "press", key: "space" } })).toMatchObject({ status: "refused", code: "not_focused" });
+    expect(world.pressCalls).toEqual([]);
   });
 
   it("never takes a box of another name in the same place for the one written: no write or point goes to it", async () => {

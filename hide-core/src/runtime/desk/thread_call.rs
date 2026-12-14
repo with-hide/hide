@@ -2132,6 +2132,38 @@ pub(super) mod tests {
         assert_eq!(kept(&runtime, 1), None);
     }
 
+    /// Review N3: a hotkey message its agent never took (a refused sign-in)
+    /// goes back in line with its window, so its next start acts on the
+    /// window it was asked over, never an earlier one.
+    #[test]
+    fn a_hotkey_message_put_back_in_line_keeps_its_window() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        let picked = json!({"app": "Slack", "pid": 42, "window_id": "w-1", "title": "DM"});
+        call(
+            &mut runtime,
+            json!({"send": {"text": "써줘", "source": "hotkey", "picked": picked}}),
+        )
+        .unwrap();
+        let send = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::OpenFailed {
+            adapter: AdapterId::CLAUDE,
+            error: hide_desk::session::OpenError::Login,
+            turn: send.tag,
+        });
+        let queued = &runtime.desk.threads.body(1).expect("the thread").queued;
+        assert_eq!(queued.len(), 1, "the message went back in line");
+        assert_eq!(
+            queued[0]
+                .hotkey
+                .as_ref()
+                .and_then(|ask| ask.picked.as_ref())
+                .map(|picked| picked.window_id.as_str()),
+            Some("w-1")
+        );
+    }
+
     /// Mission-156, E2 to E4: every hotkey message to a bot joins its one
     /// source conversation, made by the first; its agent reads where it was
     /// asked after the words, which the conversation alone shows; the

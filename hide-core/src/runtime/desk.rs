@@ -317,6 +317,10 @@ struct Turn {
     /// to its question, which goes again with it if the agent never took
     /// it (`DeskQueuedMessage::to_agent`).
     to_agent: Option<String>,
+    /// The window its hotkey message was asked over, which goes back with
+    /// the message if the agent never took it (`DeskQueuedMessage::hotkey`,
+    /// review N3).
+    hotkey: Option<crate::model::DeskHotkeyAsk>,
     /// The words so far, with the sessions and missions they name read as
     /// each token closes.
     answer: hide_desk::Answer,
@@ -1913,12 +1917,19 @@ impl Runtime {
     /// may make the line one past its cap, since the cap only refuses what
     /// the operator sends.
     fn desk_requeue_untaken(&mut self, seat: usize) {
-        let Some((thread, message, to_agent)) = self
+        let Some((thread, message, to_agent, hotkey)) = self
             .desk
             .seats
             .get(seat)
             .and_then(|seat| seat.turn.as_ref())
-            .and_then(|turn| Some((turn.thread, turn.message?, turn.to_agent.clone())))
+            .and_then(|turn| {
+                Some((
+                    turn.thread,
+                    turn.message?,
+                    turn.to_agent.clone(),
+                    turn.hotkey.clone(),
+                ))
+            })
         else {
             return;
         };
@@ -1958,7 +1969,7 @@ impl Runtime {
                 to_agent,
                 author,
                 intent,
-                hotkey: None,
+                hotkey,
             },
         );
     }
@@ -2209,6 +2220,7 @@ impl Runtime {
         let to_agent = message
             .as_ref()
             .and_then(|message| message.to_agent.clone());
+        let hotkey = message.as_ref().and_then(|message| message.hotkey.clone());
         let now = crate::links::now_ms();
         let sent_at_ms = message
             .as_ref()
@@ -2259,6 +2271,7 @@ impl Runtime {
             agent,
             message,
             to_agent,
+            hotkey,
             answer: hide_desk::Answer::default(),
             cut: false,
             started_at_ms: now,
@@ -2356,6 +2369,7 @@ impl Runtime {
             agent,
             message: None,
             to_agent: None,
+            hotkey: None,
             answer: hide_desk::Answer::default(),
             cut: false,
             started_at_ms: now,
@@ -4622,6 +4636,7 @@ impl Runtime {
             agent: AdapterId::CLAUDE,
             message: None,
             to_agent: None,
+            hotkey: None,
             answer: hide_desk::Answer::default(),
             cut: false,
             started_at_ms: 0,

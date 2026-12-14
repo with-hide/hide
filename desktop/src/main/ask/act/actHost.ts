@@ -52,6 +52,7 @@ import {
   directionToward,
   elementLabel,
   fieldValueMatches,
+  boxesHold,
   findComposer,
   findSameNode,
   isEditable,
@@ -187,8 +188,15 @@ const sendByUser = (why: string): ActResult =>
 
 const gone = (): ActResult => refused("element_not_found", "The element is no longer in the window, or another element took its place", "Run `hide app read` and act on a fresh ref");
 
+const draftPending = (held: "text" | "unknown"): ActResult =>
+  refused(
+    "draft_pending",
+    held === "text" ? "A box in this window holds a draft, and a press or a key here could send it" : "Whether a box in this window holds a draft could not be read, and a press or a key here could send one",
+    "Tell the operator the text is in the box and ask them to send it themselves, or to empty the box before anything is pressed here",
+  );
+
 const noListAround = (): ActResult =>
-  refused("element_not_found", "No list around the element scrolls it into view", "Run `hide app read` and scroll the list it is in by direction, or by a ref inside that list");
+  refused("element_not_found", "No list around the element scrolled it into view, and no other list is guessed", "Run `hide app read` and scroll the list it is in by direction");
 
 const listGone = (): ActResult => refused("element_not_found", "The list it scrolled is no longer in the window", "Run `hide app read` and scroll by a fresh ref");
 
@@ -650,13 +658,20 @@ export class ActHost {
   private async runClick(ref: string, request: ActRequest): Promise<ActResult> {
     const found = await this.requireLatestRef(ref, request);
     if ("refusal" in found) return found.refusal;
-    const { session, node } = found;
-    if (isSendControl(node.name, node.description)) {
+    if (isSendControl(found.node.name, found.node.description)) {
       return sendByUser("This control sends");
     }
+    // The window as it is now, right before the press: a draft any box holds, or one that cannot be told, stops it (review S4).
+    const session = await this.readWindow(found.session.window, request.conversationId);
+    const node = findSameNode(session.snapshot.tree, found.node);
+    if (!node?.ref_id) return gone();
+    // What is pressed is the node read now: its own words are checked again.
+    if (isSendControl(node.name, node.description)) return sendByUser("This control sends");
+    const pending = boxesHold(session.snapshot);
+    if (pending !== "empty") return draftPending(pending);
     const before = { tree: session.snapshot.tree, view: session.view };
     const pressed = await this.attempt(
-      (ms) => this.deps.reader!.actClick(ref, session.homeDir, ms),
+      (ms) => this.deps.reader!.actClick(node.ref_id!, session.homeDir, ms),
       session.window,
       request.conversationId,
       (after) => detectUiChange(before, { tree: after.snapshot.tree, view: after.view }, node),
@@ -696,6 +711,7 @@ export class ActHost {
       if ("refusal" in found) return found.refusal;
       current = found.session;
       target = found.node;
+      // The list fixed before the first step: the one the element sits in. With none, scroll-to-visible is the only step, never another list.
       container = scrollAncestor(current.snapshot.tree, target);
       const first = current;
       // Rung 1: scroll-to-visible (AXScrollToVisible / UIA ScrollItemPattern), judged by the element being in view.
@@ -707,12 +723,12 @@ export class ActHost {
       }
       current = scrolled.after;
       const matchedTarget = findMatchingNode(current.snapshot.tree, target);
-      // The list the element sits in, fixed before the first step and found again for sure; with none around it, or once it left the window, no other list and no window point is ever guessed.
       if (!container) return noListAround();
+      // That list, found again for sure; one that left the window is never replaced by another or by the window's middle (review S9).
       const kept = findSameNode(current.snapshot.tree, container);
       if (!kept) return listGone();
       container = kept;
-      direction = directionToward(matchedTarget?.bounds, container?.bounds ?? current.window.bounds);
+      direction = directionToward(matchedTarget?.bounds, kept.bounds ?? current.window.bounds);
     } else {
       const base = await this.baseline(request);
       if ("refusal" in base) return base.refusal;
@@ -909,12 +925,16 @@ export class ActHost {
     if ("refusal" in base) return base.refusal;
     const session: ReadSession = base.session;
     const node: AdNode | undefined = session.view.focus ? session.nodesByRef.get(session.view.focus.ref) : undefined;
+    // With no focus read, the key's receiver is unknown: it is never pressed blind (principle 4).
+    if (!node) return refused("not_focused", "No element with the focus could be read, so where the key would go is unknown", "Click the element the key is for first, or leave the key to the operator");
     if (named && (!node || findSameNode(session.snapshot.tree, named.node) !== node)) {
       return refused("not_focused", "The key would go to the element that has the focus, not to the one named", "Click the element first, or press the key with no ref");
     }
     if (node && isActivatingKey(key) && isSendControl(node.name, node.description)) {
       return sendByUser("That key presses the control that sends, which has the focus");
     }
+    const pending = boxesHold(session.snapshot);
+    if (pending !== "empty") return draftPending(pending);
     const before = { tree: session.snapshot.tree, view: session.view };
     const pressed = await this.attempt(
       (ms) => this.deps.reader!.actPress(key, session.homeDir, { windowId: session.window.id }, ms),

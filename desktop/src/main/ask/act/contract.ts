@@ -261,6 +261,7 @@ export type ActRefusalCode =
   | "stale_ref"
   | "element_not_found"
   | "send_by_user"
+  | "draft_pending"
   | "use_fill"
   | "permission_denied"
   | "unsupported_os"
@@ -314,6 +315,7 @@ export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
   "stale_ref",
   "element_not_found",
   "send_by_user",
+  "draft_pending",
   "use_fill",
   "permission_denied",
   "unsupported_os",

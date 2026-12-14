@@ -5,6 +5,7 @@
 
 import type { AdNode, AdRect, AdSnapshot } from "../agentDesktop";
 import { buildBundle } from "../bundle";
+import { isTextRole, ownText } from "../roles";
 import type { PickWindow } from "../pick";
 import {
   ACT_READ_LIMITS,
@@ -184,26 +185,34 @@ export function elementLabel(node: AdNode | undefined, fallback: string): string
 }
 
 /**
- * Reads an editable node's effective text: its own `value`, or (for rich
- * editors such as Slack/Chromium contenteditable) concatenated descendant
- * static text when `value` is absent or empty.
+ * What a box holds and whether that was read: its own `value`, or (for rich
+ * editors such as Slack/Chromium contenteditable) its text runs' words, read
+ * as a bundle reads them (`ownText`), when the value holds none. `read` is
+ * false when neither gave words and the box has no value of its own to say
+ * it is empty: such a box is unread, never taken for an empty one.
  */
-export function readFieldText(node: AdNode | undefined): string {
-  if (!node) return "";
-  if (typeof node.value === "string" && node.value.length > 0) return node.value;
+export function readBox(node: AdNode | undefined): { text: string; read: boolean } {
+  if (!node) return { text: "", read: false };
+  if (typeof node.value === "string" && node.value.length > 0) return { text: node.value, read: true };
   const parts: string[] = [];
   const walk = (current: AdNode) => {
     for (const child of current.children ?? []) {
-      if (child.role === "statictext" || child.role === "text") {
-        const piece = child.value ?? child.name ?? "";
-        if (piece) parts.push(piece);
+      if (isTextRole(child.role)) {
+        const piece = ownText(child);
+        if (piece.replace(/[\u200b\ufeff]/g, "").trim()) parts.push(piece);
       } else {
         walk(child);
       }
     }
   };
   walk(node);
-  return parts.length > 0 ? parts.join("") : (node.value ?? "");
+  if (parts.length > 0) return { text: parts.join(""), read: true };
+  return { text: node.value ?? "", read: typeof node.value === "string" };
+}
+
+/** A box's text as `readBox` reads it. */
+export function readFieldText(node: AdNode | undefined): string {
+  return readBox(node).text;
 }
 
 /**
@@ -295,16 +304,17 @@ function samePlace(a: AdRect | undefined, b: AdRect | undefined): boolean {
 
 /**
  * The element acted on, found again in a fresh read: the one node of its
- * role and name that covers the same place. Anything else (it is gone, it
+ * role, name and description that covers the same place. Anything else (it is gone, it
  * moved away, another of the same name covers the place too, or a box of
  * another name took its place) is undefined, and no write, Return or
  * physical point goes to it (review N2, S9).
  */
 export function findSameNode(afterTree: AdNode, before: AdNode): AdNode | undefined {
   const name = (before.name ?? "").trim();
+  const description = (before.description ?? "").trim();
   const found: AdNode[] = [];
   const walk = (node: AdNode) => {
-    if (node.role === before.role && (node.name ?? "").trim() === name && samePlace(node.bounds, before.bounds)) found.push(node);
+    if (node.role === before.role && (node.name ?? "").trim() === name && (node.description ?? "").trim() === description && samePlace(node.bounds, before.bounds)) found.push(node);
     for (const child of node.children ?? []) walk(child);
   };
   walk(afterTree);
@@ -389,6 +399,34 @@ const EDITABLE_ROLES: ReadonlySet<string> = new Set(["textfield", "textarea", "e
 export function isEditable(node: AdNode): boolean {
   const states = node.states ?? [];
   return EDITABLE_ROLES.has(node.role) && !states.includes("readonly") && !states.includes("disabled");
+}
+
+/**
+ * What the writable boxes of a window hold now, whoever wrote it: `text`
+ * when one holds any; `unknown` when that cannot be told: the read stopped
+ * short (its tree incomplete, or any part of it cut at the depth limit, where
+ * a box could sit unseen) or a box's value cannot be read (no value, and
+ * nothing or only a cut part inside it); `empty` only when every box was
+ * read whole and holds nothing. While a box holds a draft, a click
+ * or a key in that window could send it (an unlabelled send button, Space,
+ * an app's shortcut), and this round sending is the operator's own
+ * (review S4): neither runs then, nor when it cannot be told.
+ */
+export function boxesHold(snapshot: AdSnapshot): "empty" | "text" | "unknown" {
+  let held: "empty" | "text" | "unknown" = snapshot.complete ? "empty" : "unknown";
+  const cut = (node: AdNode) => node.subtree_truncated === true || (node.children_count ?? 0) > (node.children ?? []).length;
+  const walk = (node: AdNode) => {
+    if (held === "text") return;
+    if (cut(node)) held = "unknown";
+    if (isEditable(node)) {
+      const box = readBox(node);
+      if (normalizeFieldValue(box.text).trim() !== "") held = "text";
+      else if (!box.read || cut(node)) held = "unknown";
+    }
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(snapshot.tree);
+  return held;
 }
 
 /** Whether `node` has the keyboard focus in the read it is from. */
