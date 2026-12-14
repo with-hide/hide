@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Actions } from "../actions";
+import { Button } from "../components/ui/button";
+import { ColorPicker } from "../components/ui/color-picker";
 import { Input } from "../components/ui/input";
 import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
 import { Slider } from "../components/ui/slider";
@@ -7,6 +9,19 @@ import { Switch } from "../components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import { Hint } from "../components/ui/tooltip";
 import { Group, Note, Row, Value } from "../components/settings-rows";
+import {
+  TERMINAL_LINE_HEIGHT_DEFAULT,
+  TERMINAL_LINE_HEIGHT_MAX,
+  TERMINAL_LINE_HEIGHT_MIN,
+  TERMINAL_LINE_HEIGHT_STEP,
+  computedCssHex,
+  parseColorCode,
+  rgbHex,
+  setCustomBackground,
+  setCustomForeground,
+  setCustomTerminalLineHeight,
+  useCustomAppearance,
+} from "../customAppearance";
 import { ACCENT_STORED_HEX } from "../generated/accents";
 import { useInterfaceTranslation } from "../i18n/client";
 import { INTERFACE_LANGUAGES, LANGUAGE_NAMES, isInterfaceLanguage } from "../i18n/locale";
@@ -150,7 +165,149 @@ function TerminalFontRow({ actions, onCommit }: { actions: Actions; onCommit: ()
 }
 
 /**
- * Language, color theme, mode, accent, interface text and terminal text, one
+ * A color typed as a code. It is taken on Enter or on leaving the field; a
+ * code that is not a color puts the color in use back.
+ */
+function ColorCodeField({ value, label, marker, onCommit }: {
+  value: string;
+  label: string;
+  marker: "data-bg-color-code" | "data-fg-color-code";
+  onCommit: (hex: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const commit = () => {
+    const hex = parseColorCode(draft);
+    if (hex && hex !== value) onCommit(hex);
+    else setDraft(value);
+  };
+  return (
+    <Input
+      mono
+      value={draft}
+      maxLength={7}
+      spellCheck={false}
+      aria-label={label}
+      className="w-(--size-number-field-w)"
+      {...{ [marker]: "true" }}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && !composingKey(event)) commit();
+        if (event.key === "Escape") setDraft(value);
+      }}
+    />
+  );
+}
+
+/** Background or text color: the system's picker, a code field and a reset while one is chosen. */
+function ColorRow({ label, row, chosen, shown, pickerLabel, codeLabel, pickerMarker, codeMarker, resetMarker, onChange }: {
+  label: string;
+  row: string;
+  chosen: string | null;
+  /** The color drawn now, which the picker and the code start from. */
+  shown: string;
+  pickerLabel: string;
+  codeLabel: string;
+  pickerMarker: "data-bg-color-picker" | "data-fg-color-picker";
+  codeMarker: "data-bg-color-code" | "data-fg-color-code";
+  resetMarker: "data-bg-color-reset" | "data-fg-color-reset";
+  onChange: (hex: string | null) => void;
+}) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <Row label={label} data-appearance-row={row}>
+      <ColorPicker aria-label={pickerLabel} {...{ [pickerMarker]: "true" }} value={shown} onChange={(event) => onChange(event.target.value)} />
+      <ColorCodeField value={shown} label={codeLabel} marker={codeMarker} onCommit={onChange} />
+      {chosen ? (
+        <Button variant="ghost" size="sm" onClick={() => onChange(null)} {...{ [resetMarker]: "true" }}>
+          {t("settings.customAppearanceReset")}
+        </Button>
+      ) : null}
+    </Row>
+  );
+}
+
+/**
+ * Terminal line height, background color and text color, kept in this
+ * browser (`customAppearance.ts`): nothing is set until one is chosen, and a
+ * reset returns it to the design's own. The line height moves with its
+ * slider and is applied once, on release, since each value refits every pane.
+ */
+function CustomAppearanceRows() {
+  const { t } = useInterfaceTranslation();
+  const custom = useCustomAppearance();
+  const [lineDraft, setLineDraft] = useState(custom.terminalLineHeight ?? TERMINAL_LINE_HEIGHT_DEFAULT);
+  useEffect(() => setLineDraft(custom.terminalLineHeight ?? TERMINAL_LINE_HEIGHT_DEFAULT), [custom.terminalLineHeight]);
+  const theme = useShellStore((s) => readTheme(s.rest?.ui_state?.theme).choice);
+  const colorTheme = useShellStore((s) => readColorTheme(s.rest?.ui_state?.color_theme).choice);
+  // What the theme draws while nothing is chosen, which a picker starts from. `App` sets the
+  // document's classes and the chosen colors in its own effect, which runs after this component's,
+  // so the colors are read once that effect is done.
+  const [drawn, setDrawn] = useState({ background: rgbHex(0, 0, 0), foreground: rgbHex(0, 0, 0) });
+  useEffect(() => {
+    let live = true;
+    queueMicrotask(() => {
+      if (live) setDrawn({ background: computedCssHex("--background"), foreground: computedCssHex("--foreground") });
+    });
+    return () => {
+      live = false;
+    };
+  }, [custom.backgroundHex, custom.foregroundHex, theme, colorTheme]);
+  const background = custom.backgroundHex ?? drawn.background;
+  const foreground = custom.foregroundHex ?? drawn.foreground;
+  return (
+    <>
+      <Row label={t("settings.terminalLineHeight")} data-appearance-row="terminal-line-height" detail={<Note>{t("settings.terminalLineHeightDetail")}</Note>}>
+        <Slider
+          min={TERMINAL_LINE_HEIGHT_MIN}
+          max={TERMINAL_LINE_HEIGHT_MAX}
+          step={TERMINAL_LINE_HEIGHT_STEP}
+          value={[lineDraft]}
+          aria-label={t("settings.terminalLineHeightAria")}
+          data-terminal-line-height="true"
+          className="w-(--size-settings-control-w)"
+          onValueChange={([next]) => next !== undefined && setLineDraft(next)}
+          onValueCommit={([next]) => next !== undefined && setCustomTerminalLineHeight(next === TERMINAL_LINE_HEIGHT_DEFAULT ? null : next)}
+        />
+        <Value>{lineDraft.toFixed(2)}</Value>
+        {custom.terminalLineHeight !== null ? (
+          <Button variant="ghost" size="sm" onClick={() => setCustomTerminalLineHeight(null)} data-terminal-line-height-reset="true">
+            {t("settings.customAppearanceReset")}
+          </Button>
+        ) : null}
+      </Row>
+      <ColorRow
+        label={t("settings.backgroundColor")}
+        row="background-color"
+        chosen={custom.backgroundHex}
+        shown={background}
+        pickerLabel={t("settings.backgroundColorPicker")}
+        codeLabel={t("settings.backgroundColorCode")}
+        pickerMarker="data-bg-color-picker"
+        codeMarker="data-bg-color-code"
+        resetMarker="data-bg-color-reset"
+        onChange={setCustomBackground}
+      />
+      <ColorRow
+        label={t("settings.textColor")}
+        row="text-color"
+        chosen={custom.foregroundHex}
+        shown={foreground}
+        pickerLabel={t("settings.textColorPicker")}
+        codeLabel={t("settings.textColorCode")}
+        pickerMarker="data-fg-color-picker"
+        codeMarker="data-fg-color-code"
+        resetMarker="data-fg-color-reset"
+        onChange={setCustomForeground}
+      />
+    </>
+  );
+}
+
+/**
+ * Language, color theme, mode, accent, interface text, terminal text, and
+ * the reader's own terminal line height, background and text color, one
  * group (PRD settings-cleanup B2; hide-color-theme B1).
  */
 export function AppearanceGroup({ actions }: { actions: Actions }) {
@@ -265,6 +422,7 @@ export function AppearanceGroup({ actions }: { actions: Actions }) {
         }}
       />
       <TerminalFontRow actions={actions} onCommit={() => setChangedAt(Date.now())} />
+      <CustomAppearanceRows />
       <Row label={t("settings.railCounts")} data-appearance-row="rail-counts" detail={<Note>{t("settings.railCountsDetail")}</Note>}>
         <Switch aria-label={t("settings.railCounts")} checked={railCounts} disabled={!connected} onCheckedChange={actions.setRailCounts} data-rail-counts="true" />
       </Row>

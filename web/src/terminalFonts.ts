@@ -207,11 +207,11 @@ const plans = new Map<string, Plan>();
 /** Unheld plans kept for reuse, beyond which the oldest is released: a few sizes and pixel ratios an operator moves between. */
 const IDLE_PLAN_LIMIT = 8;
 
-async function fitPlan(plan: Plan, size: number, primary: string, dpr: number) {
+async function fitPlan(plan: Plan, size: number, primary: string, dpr: number, lineHeight: number) {
   // A local font is drawn the moment it is named, but a name the browser
   // has to load first must be measured once it has.
   await document.fonts.load(`${size}px ${primary}`);
-  const cell = cellBox(measurePrimary(size, primary), dpr);
+  const cell = cellBox(measurePrimary(size, primary), dpr, lineHeight);
   const glyph = await symbolsEm();
   if (!glyph) return;
   const entry = fittedFamily(fitScale(cell, glyph, size, 1));
@@ -254,15 +254,20 @@ export function setTerminalFontFamily(chosen: string): boolean {
   return true;
 }
 
-/** The font a terminal at `size` CSS pixels draws in, given the `--font-mono` token's value. */
-export function holdTerminalFont(size: number, token: string): TerminalFont {
+/**
+ * The font a terminal at `size` CSS pixels draws in, given the `--font-mono`
+ * token's value and the terminal's line height (1 unless Appearance sets
+ * one): a taller cell has more room above and below the baseline for an
+ * icon, so the fit is made for the cell the terminal draws.
+ */
+export function holdTerminalFont(size: number, token: string, lineHeight = 1): TerminalFont {
   const primary = primaryFamily(chosenFamily, token);
   const dpr = window.devicePixelRatio || 1;
-  const key = JSON.stringify([size, dpr, primary]);
+  const key = JSON.stringify([size, dpr, primary, lineHeight]);
   let plan = plans.get(key);
   if (!plan) {
     const made: Plan = { key, family: primary, ready: Promise.resolve(), users: 0, families: [] };
-    made.ready = fitPlan(made, size, primary, dpr).catch((error: unknown) => {
+    made.ready = fitPlan(made, size, primary, dpr, lineHeight).catch((error: unknown) => {
       // The terminal keeps drawing in the primary family, as it did before
       // the icon face existed; why is the diagnostic log's.
       useShellStore.getState().noteDiagnostic(`terminal.fonts fit_failed size=${size} dpr=${dpr} reason=${error instanceof Error ? error.message : String(error)}`);

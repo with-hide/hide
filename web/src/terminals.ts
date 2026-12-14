@@ -327,6 +327,22 @@ export function applyTerminalFontSize(size: number | null) {
   }
 }
 
+/** Appearance's Terminal line height, a multiple of the character box; 1 is the cell xterm draws by default. */
+let baseLineHeight = 1;
+
+/**
+ * Applies Appearance's Terminal line height to every terminal. A taller cell
+ * fits fewer rows in the same pane, so each pane fits again and sends its new
+ * grid (`terminal_viewport` and `terminal_resize`) when its rows or columns
+ * changed, which tells the program in the pane its new size.
+ */
+export function applyTerminalLineHeight(lineHeight: number) {
+  if (baseLineHeight === lineHeight) return;
+  baseLineHeight = lineHeight;
+  warmTerminalFonts();
+  for (const instance of instances.values()) applyFont(instance, true);
+}
+
 /**
  * Applies General's Terminal font, the installed font every terminal draws
  * in ahead of the `--font-mono` token; empty is the token alone. A pane
@@ -340,7 +356,7 @@ export function applyTerminalFontFamily(family: string) {
 
 /** Fits the icon font for the base size before a terminal asks for it, so the first one draws its icons at once. */
 function warmTerminalFonts() {
-  holdTerminalFont(fontSizeAt(1), token("--font-mono")).release();
+  holdTerminalFont(fontSizeAt(1), token("--font-mono"), baseLineHeight).release();
 }
 
 let pixelRatioWatched = false;
@@ -362,8 +378,10 @@ function watchFontPixelRatio() {
 function applyFont(instance: Instance, onlyChanged: boolean) {
   const size = fontSizeAt(instance.scale);
   const previous = instance.font;
-  instance.font = holdTerminalFont(size, token("--font-mono"));
+  instance.font = holdTerminalFont(size, token("--font-mono"), baseLineHeight);
   previous.release();
+  // Before the fit below: the fit reads the cell xterm measures with this line height.
+  instance.term.options.lineHeight = baseLineHeight;
   instance.term.options.fontSize = size;
   instance.term.options.fontFamily = instance.font.family();
   sendGrid(instance.paneId, instance, false, onlyChanged);
@@ -1311,10 +1329,11 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
   element.dataset.terminal = paneId;
   const link: LinkState = { hovered: false };
   watchFontPixelRatio();
-  const font = holdTerminalFont(fontSizeAt(scale), token("--font-mono"));
+  const font = holdTerminalFont(fontSizeAt(scale), token("--font-mono"), baseLineHeight);
   const term = new Terminal({
     fontFamily: font.family(),
     fontSize: fontSizeAt(scale),
+    lineHeight: baseLineHeight,
     theme: terminalTheme(),
     // The pane holder owns the history; the pane shows the viewport the core sends.
     scrollback: 0,

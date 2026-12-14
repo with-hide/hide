@@ -53,8 +53,9 @@ import { takeProgramCopy } from "./clipboard";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { WorkspaceDialogs, WorkspaceNotices } from "./WorkspaceDialogs";
 import { applyEditorTheme } from "./editor/theme";
-import { applyTerminalFontFamily, applyTerminalFontSize, applyTerminalTheme, attachedPaneIds, feedChunks, liveTerminalIds, resetAllTerminals, retainTerminals, terminalFor, terminalSelectionText, terminalShown } from "./terminals";
+import { applyTerminalFontFamily, applyTerminalFontSize, applyTerminalLineHeight, applyTerminalTheme, attachedPaneIds, feedChunks, liveTerminalIds, resetAllTerminals, retainTerminals, terminalFor, terminalSelectionText, terminalShown } from "./terminals";
 import { PALETTE_HIDE_CLASS, primaryValue, readColorTheme, readTheme, resolveTheme } from "./theme";
+import { TERMINAL_LINE_HEIGHT_DEFAULT, applyCustomAppearance, useCustomAppearance } from "./customAppearance";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { useUsageWindowHint } from "./components/usage";
 import { useUiStore } from "./ui";
@@ -292,6 +293,9 @@ export function App() {
   // (hide-color-theme D-10), so a change of either re-colors once.
   const storedTheme = useShellStore((s) => s.rest?.ui_state?.theme);
   const storedColorTheme = useShellStore((s) => s.rest?.ui_state?.color_theme);
+  const customAppearance = useCustomAppearance();
+  const terminalLineHeight = customAppearance.terminalLineHeight ?? TERMINAL_LINE_HEIGHT_DEFAULT;
+  useEffect(() => applyTerminalLineHeight(terminalLineHeight), [terminalLineHeight]);
   useEffect(() => {
     const { choice, unknown } = readTheme(storedTheme);
     if (unknown) useShellStore.getState().noteDiagnostic("ui_state.theme is not one this page knows; Dark is shown");
@@ -304,6 +308,7 @@ export function App() {
       root.toggle("dark", theme === "dark");
       root.toggle("light", theme === "light");
       root.toggle(PALETTE_HIDE_CLASS, palette.choice === "hide");
+      applyCustomAppearance(customAppearance);
       applyTerminalTheme();
       applyEditorTheme();
     };
@@ -311,7 +316,7 @@ export function App() {
     if (choice !== "system") return;
     query.addEventListener("change", apply);
     return () => query.removeEventListener("change", apply);
-  }, [storedTheme, storedColorTheme]);
+  }, [storedTheme, storedColorTheme, customAppearance]);
 
   // A reconnect cancels an in-flight drag or cycle; the registration text
   // stays because its component is not remounted (PRD S2 B14).

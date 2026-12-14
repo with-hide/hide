@@ -29,6 +29,7 @@ import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { Separator } from "../components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../components/ui/sheet";
+import { ColorPicker } from "../components/ui/color-picker";
 import { Slider } from "../components/ui/slider";
 import { Toast, TOAST_INFO_MS } from "../components/ui/toast";
 import { Switch } from "../components/ui/switch";
@@ -221,6 +222,11 @@ const renderers: Renderers = {
     "Chip": () => <GalleryChips />,
     "Swatch Hover": () => <GallerySwatch state="hover" />,
     "Swatch Focus": () => <GallerySwatch state="focus" />,
+  },
+  "Color Picker": {
+    "Default": () => <ColorPicker aria-label="Background color" />,
+    "Focus": () => <ColorPicker aria-label="Background color" className="ring-2 ring-ring" />,
+    "Disabled": () => <ColorPicker aria-label="Background color" disabled />,
   },
   "Slider": {
     "Default": () => <Slider aria-label="Interface font" defaultValue={[13]} min={11} max={17} step={1} className="w-(--size-settings-control-w)" />,

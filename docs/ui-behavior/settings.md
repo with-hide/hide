@@ -45,7 +45,7 @@ A failure the operator cannot act on stays in the diagnostic log; the screen sen
 ### General
 
 General has the Appearance group and, under it, the Opening group (`열기`).
-Appearance contains Language, Color theme, Mode, Accent, Interface text, Terminal text, Terminal font and `도구 아이콘의 숫자`; Accent shows its swatches and no hex value (PRD settings-left-nav B5; hide-color-theme B1).
+Appearance contains Language, Color theme, Mode, Accent, Interface text, Terminal text, Terminal font, Terminal line height, Background color, Text color and `도구 아이콘의 숫자`; Accent shows its swatches and no hex value (PRD settings-left-nav B5; hide-color-theme B1).
 Interface text, 11 to 17 pt with 13 the default, sizes every text outside the terminals and the editor's code, the sidebar included.
 Text outside the terminals and the editor's code is drawn in faces the app ships, so every system draws the same letters: Inter for Latin, and Pretendard, made to sit beside Inter, for Hangul and for circled numbers and letters (① to ⑳, Ⓐ), which it draws at 125% so the digit inside reads at the smallest size; Inter's own ① is nearly twice the capital height and stops at ⑨.
 Kana and Han characters, and any character neither face has, come from the system's own face for the language Language chose, so a Han character takes the form its reader expects.
@@ -58,6 +58,10 @@ Terminal font is a text field for the name of an installed font, empty by defaul
 Every terminal draws in that font first, then in the default monospace font, and its note says that Nerd Font icons are fitted to the font's cells; a name this machine does not have turns the note into a warning that terminals use the default font.
 Whatever the font, Nerd Font icons come from the bundled Symbols Nerd Font Mono shrunk to one cell, and a chosen font that has its own icons keeps them.
 Korean, Japanese and Chinese text is drawn by the system's fallback at the terminal's own size, not enlarged to fill its two cells: filling them left too little room between rows to read.
+Terminal line height, 1.00 to 1.60 in steps of 0.05 with 1.00 the default, sets the height of every terminal's cell as a multiple of its character box; xterm draws no cell shorter than 1, and each pane takes its new rows at once and sends them as the grid.
+Background color and Text color are each the system's color picker and a `#rrggbb` code field (`rrggbb` and `#rgb` are read too; a code that is not a color puts the color in use back), with a reset that shows only while one is chosen.
+A chosen background also lifts the sidebar, cards, dialogs and muted surfaces from it, a chosen text color sets the page's text and the terminals' text, and menus and popovers keep the theme's own.
+The three are kept in this browser's local storage, not in the core's ui state: with none chosen nothing is set and every screen draws as the theme does.
 Color theme chooses the palette every window draws in, Hide or Neutral, as a segmented toggle like Mode's, each name led by a small swatch of its brand color, the same in Light and Dark (Hide the owl mark's blue-grey, Neutral a grey), and no color code; it waits for a live connection, as Language does.
 Hide is the landing page's Owl Field palette and the default, including for an install that never chose; Neutral is the grey chrome.
 Both have their own sixteen terminal colors, each readable at 4.5:1 on its background, and the choice changes the sidebar, tabs, pane headers, terminals, editors, sheets and popovers at once, keeping a terminal's content, scroll position, half-typed line and selection.
