@@ -23,7 +23,7 @@ import path from "node:path";
 import { BrowserWindow, globalShortcut, ipcMain, screen, shell, systemPreferences, type IpcMainEvent, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
 import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
-import type { AskImage, AskTarget, AskUpdate } from "../../../../web/src/hostAsk";
+import { ASK_WINDOW, type AskImage, type AskTarget, type AskUpdate } from "../../../../web/src/hostAsk";
 import { loadFailureFields, type LogFields } from "../log";
 import { staticFile } from "../statusPage";
 import { AgentDesktopError, type AdRect, type AdSnapshot, type AgentDesktop } from "./agentDesktop";
@@ -109,6 +109,8 @@ export class AskHost {
   private generation = 0;
   private pressing = false;
   private ask: BrowserWindow | null = null;
+  /** The height the small window's page last asked for: kept here, never read back from the window, whose size a scaled display rounds. */
+  private askHeight: number = ASK_WINDOW.initialHeight;
   private askUrl: string | null = null;
   /**
    * The pick overlay, one window per display, made while the hotkey is on and
@@ -140,7 +142,9 @@ export class AskHost {
     ipcMain.on(ASK_HEIGHT_CHANNEL, (event, height: unknown) => {
       if (!this.fromAsk(event) || !this.ask) return;
       const bounds = askWindowResized(this.ask.getBounds(), height, screen.getDisplayMatching(this.ask.getBounds()).workArea);
-      if (bounds) this.ask.setBounds(bounds);
+      if (!bounds) return;
+      this.askHeight = bounds.height;
+      this.ask.setBounds(bounds);
     });
     ipcMain.on(PICK_POINTER_CHANNEL, (event, kind: unknown, x: unknown, y: unknown, x2: unknown, y2: unknown) => {
       if (!this.overlays.some((overlay) => overlay.window.webContents === event.sender) || !this.session) return;
@@ -302,7 +306,7 @@ export class AskHost {
     // The small window follows the pick, beside it as at the press (D8).
     // The screen it opens on is the pick's own: a region drawn on another display takes the small window there.
     const dip = session.coords.toDip(target.kind === "region" ? target.region : target.window.bounds);
-    if (this.ask && !this.ask.isDestroyed()) this.ask.setBounds(askWindowBounds(dip, screen.getDisplayMatching(dip).workArea, this.ask.getBounds().height));
+    if (this.ask && !this.ask.isDestroyed()) this.ask.setBounds(askWindowBounds(dip, screen.getDisplayMatching(dip).workArea, this.askHeight));
     void this.read(session, target);
   }
 
@@ -509,7 +513,7 @@ export class AskHost {
 
   private showAsk(url: string, target: Rectangle): void {
     if (this.ask && (this.ask.isDestroyed() || this.askUrl !== url)) this.dropAsk();
-    const bounds = askWindowBounds(target, screen.getDisplayMatching(target).workArea, this.ask?.getBounds().height);
+    const bounds = askWindowBounds(target, screen.getDisplayMatching(target).workArea, this.ask ? this.askHeight : undefined);
     if (!this.ask) {
       const window = new BrowserWindow({
         ...bounds,
@@ -573,6 +577,7 @@ export class AskHost {
     const ask = this.ask;
     this.ask = null;
     this.askUrl = null;
+    this.askHeight = ASK_WINDOW.initialHeight;
     if (ask && !ask.isDestroyed()) ask.destroy();
   }
 
