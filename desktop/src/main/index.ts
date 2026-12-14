@@ -134,7 +134,9 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(
     () => {
       if (readerFile) {
-        const reader = new AgentDesktop(readerFile, () => readerEnvironment(env.inherited), readerHome(app.getPath("userData")));
+        const reader = new AgentDesktop(readerFile, () => readerEnvironment(env.inherited), readerHome(app.getPath("userData")), {
+          cleanupFailed: (fields) => log.event("ask.reader_cleanup_failed", fields),
+        });
         ask = new AskHost({
           log,
           reader,

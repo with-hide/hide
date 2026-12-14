@@ -127,23 +127,56 @@ export function readerEnvironment(inherited: Record<string, string | undefined>)
   return Object.fromEntries(READER_KEYS.flatMap((key) => (inherited[key] ? [[key, inherited[key]!]] : [])));
 }
 
-/** The reader's state folder under the app's profile. */
+/**
+ * Where the reader's state goes: one folder per pick beside the app's
+ * profile files, `<profile>/agent-desktop-<n>`. The reader makes each itself:
+ * it refuses a state folder whose access list lets in anyone but the account
+ * (on Windows a folder the app made inherits its parent's, which may), and the
+ * one it makes is private.
+ */
 export function readerHome(userData: string): string {
   return path.join(userData, "agent-desktop");
 }
 
+/** Waits before trying again to remove a pick's folder a file is still held in (Windows), about 3 s in all. */
+const REMOVE_RETRY_MS = [250, 750, 2000];
+/** Tries at quit, `STOP_RETRY_MS` apart, inside the quit's own bound (`askHost.ts`). */
+const STOP_TRIES = 3;
+const STOP_RETRY_MS = 200;
+
+export type ReaderOptions = {
+  /** A pick's folder could not be removed: the error's code and where, never the path, whose folder name is the user's. */
+  cleanupFailed: (fields: { code: string; tries: number; at: "pick" | "stop" }) => void;
+  /** Removes one folder; tests hold one. */
+  removeFolder?: (folder: string) => void;
+};
+
+const removeFolderNow = (folder: string): void => fs.rmSync(folder, { recursive: true, force: true });
+const errorCode = (error: unknown): string => (error instanceof Error && typeof (error as NodeJS.ErrnoException).code === "string" ? (error as NodeJS.ErrnoException).code! : "unknown");
+
 export class AgentDesktop {
   private readonly child = new SerialChild(OUTPUT_CAP_BYTES, MAX_WAITING);
   private stopped = false;
+  private readonly file: string;
+  private readonly env: () => Record<string, string | undefined>;
+  private readonly home: string;
+  private readonly cleanupFailed: ReaderOptions["cleanupFailed"];
+  private readonly removeFolder: (folder: string) => void;
+  /** Every folder a child of this run was given and that is not removed yet, with its retry timer while one waits. */
+  private readonly owned = new Map<string, ReturnType<typeof setTimeout> | null>();
 
   /**
-   * `home` is the folder the app gives agent-desktop's state, private to this
-   * account; each pick gets a folder of its own inside it, so removing one
-   * pick's never touches the next. What a run that ended without its cleanup
-   * (a crash, a kill) left there is removed now.
+   * `home` names the reader's state folders (`readerHome`); what a run that
+   * ended without its cleanup (a crash, a kill, a file still held at quit)
+   * left of them is removed now.
    */
-  constructor(private readonly file: string, private readonly env: () => Record<string, string | undefined>, private readonly home: string) {
-    this.remove(home);
+  constructor(file: string, env: () => Record<string, string | undefined>, home: string, options: ReaderOptions) {
+    this.file = file;
+    this.env = env;
+    this.home = home;
+    this.cleanupFailed = options.cleanupFailed;
+    this.removeFolder = options.removeFolder ?? removeFolderNow;
+    this.sweep();
   }
 
   /** Every window on the screen (macOS: not in stacking order, `stack.ts`). */
@@ -164,26 +197,80 @@ export class AgentDesktop {
   cancel(): void {
     const folder = this.folder(this.child.generation);
     this.child.cancel();
-    void this.child.idle().then(() => this.remove(folder));
+    void this.child.idle().then(() => this.remove(folder, 0));
   }
 
-  /** On quit or when the switch goes off: as `cancel`, no read starts after it, and it answers once the folder is gone. */
+  /**
+   * On quit or when the switch goes off: as `cancel`, no read starts after
+   * it, and once every child has exited the folders of every pick of this run
+   * go, a held one tried again shortly. It answers when they are gone, and
+   * refuses, logged, when one stays; the next start removes it.
+   */
   async stop(): Promise<void> {
     this.stopped = true;
-    const folder = this.folder(this.child.generation);
     await this.child.stop();
-    this.remove(folder);
+    for (const timer of this.owned.values()) if (timer) clearTimeout(timer);
+    const folders = new Set(this.owned.keys());
+    this.owned.clear();
+    let failure: unknown = null;
+    for (let tries = 1; folders.size > 0; tries += 1) {
+      failure = null;
+      for (const folder of [...folders]) {
+        try {
+          this.removeFolder(folder);
+          folders.delete(folder);
+        } catch (error) {
+          failure = error;
+        }
+      }
+      if (folders.size === 0) return;
+      if (tries === STOP_TRIES) break;
+      await new Promise((resolve) => setTimeout(resolve, STOP_RETRY_MS));
+    }
+    this.cleanupFailed({ code: errorCode(failure), tries: STOP_TRIES, at: "stop" });
+    throw new Error("reader_state_left");
   }
 
   private folder(generation: number): string {
-    return path.join(this.home, String(generation));
+    return `${this.home}-${generation}`;
   }
 
-  private remove(folder: string): void {
+  /** Every state folder a run of the app left, the folder of older versions (`home` itself) too. */
+  private sweep(): void {
+    const parent = path.dirname(this.home);
+    const name = path.basename(this.home);
+    let entries: string[];
     try {
-      fs.rmSync(folder, { recursive: true, force: true });
+      entries = fs.readdirSync(parent);
     } catch {
-      // A file Windows still holds is removed at the next start, which clears the whole folder.
+      return;
+    }
+    for (const entry of entries) {
+      if (entry !== name && !(entry.startsWith(`${name}-`) && /^\d+$/.test(entry.slice(name.length + 1)))) continue;
+      try {
+        this.removeFolder(path.join(parent, entry));
+      } catch (error) {
+        this.cleanupFailed({ code: errorCode(error), tries: 1, at: "pick" });
+      }
+    }
+  }
+
+  /** Removes an ended pick's folder; one a file is still held in is tried again a few times, then logged and left for the quit or the next start. */
+  private remove(folder: string, attempt: number): void {
+    // A quit removes what is left itself, once its children have exited.
+    if (this.stopped || !this.owned.has(folder)) return;
+    try {
+      this.removeFolder(folder);
+      this.owned.delete(folder);
+    } catch (error) {
+      if (attempt >= REMOVE_RETRY_MS.length) {
+        this.cleanupFailed({ code: errorCode(error), tries: attempt + 1, at: "pick" });
+        this.owned.set(folder, null);
+        return;
+      }
+      const timer = setTimeout(() => this.remove(folder, attempt + 1), REMOVE_RETRY_MS[attempt]);
+      timer.unref?.();
+      this.owned.set(folder, timer);
     }
   }
 
@@ -191,9 +278,9 @@ export class AgentDesktop {
     const folder = this.folder(this.child.generation);
     let result: ChildResult;
     try {
-      // The folder is made only when the run's turn comes and it was not cancelled meanwhile.
+      // The reader makes the folder itself, private (`readerHome`).
       result = await this.child.run(this.file, args, deadlineMs + CHILD_SLACK_MS, () => {
-        fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+        if (!this.owned.has(folder)) this.owned.set(folder, null);
         return { ...this.env(), AGENT_DESKTOP_HOME: folder };
       });
     } catch (error) {
