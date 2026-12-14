@@ -539,6 +539,7 @@ pub fn tell_host_answer(control: &BrowserControl, answer: &hide_core::ScreenAnsw
 /// answer; past them the note is lost and logged (review S6).
 const SCREEN_RETRY_MS: [u64; 3] = [500, 1_000, 2_000];
 
+#[allow(clippy::disallowed_methods)] // a production wait between tries, not test code
 fn note_host(control: &BrowserControl, body: &Value) {
     let mut known = control
         .host_call(SCREEN_PATH, body, SCREEN_TIMEOUT, SCREEN_ANSWER_BYTES)
