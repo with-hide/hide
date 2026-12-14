@@ -19,6 +19,7 @@ import { AskHotkey, askAccelerator, askChord, askHotkeyFile, askSupported } from
 import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
 import { lastWindowClosed } from "./resident";
 import { WindowFrames } from "./ask/winFrames";
+import { MacStack } from "./ask/stack";
 import type { AskHotkeyItem } from "./menu";
 
 declare const __HIDE_BACKGROUND__: string;
@@ -141,6 +142,7 @@ if (!app.requestSingleInstanceLock()) {
           log,
           reader,
           frames: process.platform === "win32" ? new WindowFrames(() => readerEnvironment(env.inherited)) : null,
+          stack: process.platform === "darwin" ? new MacStack() : null,
           daemonUrl: () => host.daemonUrl(),
           openHide: () => host.openHideBot(),
           language: () => ({ code: language.language, t: language.t }),

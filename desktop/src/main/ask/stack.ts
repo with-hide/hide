@@ -7,7 +7,7 @@
 // title). Windows lists front to back already (`EnumWindows`), so this is
 // macOS's alone.
 
-import { ChildRunner } from "../spawn";
+import { SerialChild } from "./serial";
 import type { PickWindow } from "./pick";
 
 /** Window numbers of the normal windows on the screen (layer 0), front to back, as one JSON array. */
@@ -36,15 +36,20 @@ export function stackWindows(windows: readonly PickWindow[], stack: readonly num
 }
 
 export class MacStack {
-  private readonly runner = new ChildRunner();
+  private readonly child = new SerialChild();
 
   /** The stack now, or null when it could not be read (the pick then falls back to agent-desktop's order). */
   async read(): Promise<number[] | null> {
-    const result = await this.runner.run("/usr/bin/osascript", ["-l", "JavaScript", "-e", STACK_SCRIPT], STACK_TIMEOUT_MS);
-    return result.code === 0 ? parseStack(result.stdout) : null;
+    const result = await this.child.run("/usr/bin/osascript", ["-l", "JavaScript", "-e", STACK_SCRIPT], STACK_TIMEOUT_MS, () => ({ PATH: "/usr/bin:/bin" })).catch(() => null);
+    return result?.code === 0 ? parseStack(result.stdout) : null;
   }
 
-  stop(): void {
-    this.runner.stop();
+  /** The pick ended: the read in flight, if any, ends. */
+  cancel(): void {
+    this.child.cancel();
+  }
+
+  stop(): Promise<void> {
+    return this.child.stop();
   }
 }

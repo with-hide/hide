@@ -16,7 +16,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ASK_LIMITS } from "../../../../web/src/hostAsk";
-import { ChildRunner, type ChildResult } from "../spawn";
+import type { ChildResult } from "../spawn";
+import { Cancelled, SerialChild } from "./serial";
 
 /** agent-desktop's rectangle, in points on macOS and physical pixels on Windows. */
 export type AdRect = { x: number; y: number; width: number; height: number };
@@ -64,8 +65,8 @@ const SNAPSHOT_DEADLINE_MS = 4_000;
 const CHILD_SLACK_MS = 2_000;
 /** A long web page's tree measured 289 KB; a window's read is refused past this rather than cut into broken JSON. */
 const OUTPUT_CAP_BYTES = 8 * 1024 * 1024;
-/** Reads waiting behind the one in flight; a press waits on two, so more means the reader is stuck. */
-const MAX_WAITING = 4;
+/** Reads waiting behind the one in flight: a press lists the windows and reads each pickable one (`ask/askHost.ts`, 16 at most). */
+const MAX_WAITING = 17;
 
 /** The packaged file name of each system's reader; Linux has none this round. */
 export function agentDesktopFile(platform: NodeJS.Platform): string | null {
@@ -132,11 +133,7 @@ export function readerHome(userData: string): string {
 }
 
 export class AgentDesktop {
-  private readonly runner = new ChildRunner(OUTPUT_CAP_BYTES);
-  private queue: Promise<unknown> = Promise.resolve();
-  private waiting = 0;
-  /** Bumped by `cancel`: a read queued under an older one never starts. */
-  private generation = 0;
+  private readonly child = new SerialChild(OUTPUT_CAP_BYTES, MAX_WAITING);
   private stopped = false;
 
   /**
@@ -147,11 +144,6 @@ export class AgentDesktop {
    */
   constructor(private readonly file: string, private readonly env: () => Record<string, string | undefined>, private readonly home: string) {
     this.remove(home);
-  }
-
-  /** This pick's state folder. */
-  private get folder(): string {
-    return path.join(this.home, String(this.generation));
   }
 
   /** Every window on the screen (macOS: not in stacking order, `stack.ts`). */
@@ -170,16 +162,21 @@ export class AgentDesktop {
    * child cannot write into it after it went.
    */
   cancel(): void {
-    const folder = this.folder;
-    this.generation += 1;
-    this.runner.stop();
-    void this.queue.then(() => this.remove(folder));
+    const folder = this.folder(this.child.generation);
+    this.child.cancel();
+    void this.child.idle().then(() => this.remove(folder));
   }
 
-  /** On quit or when the switch goes off: as `cancel`, and no read starts after it. */
-  stop(): void {
+  /** On quit or when the switch goes off: as `cancel`, no read starts after it, and it answers once the folder is gone. */
+  async stop(): Promise<void> {
     this.stopped = true;
-    this.cancel();
+    const folder = this.folder(this.child.generation);
+    await this.child.stop();
+    this.remove(folder);
+  }
+
+  private folder(generation: number): string {
+    return path.join(this.home, String(generation));
   }
 
   private remove(folder: string): void {
@@ -190,20 +187,19 @@ export class AgentDesktop {
     }
   }
 
-  private run(args: readonly string[], deadlineMs: number): Promise<unknown> {
-    if (this.stopped) return Promise.reject(new AgentDesktopError("read", "stopped"));
-    if (this.waiting >= MAX_WAITING) return Promise.reject(new AgentDesktopError("read", "busy"));
-    this.waiting += 1;
-    const generation = this.generation;
-    const turn = this.queue.then(async () => {
-      this.waiting -= 1;
-      if (generation !== this.generation || this.stopped) throw new AgentDesktopError("read", "cancelled");
-      fs.mkdirSync(this.home, { recursive: true, mode: 0o700 });
-      fs.mkdirSync(this.folder, { recursive: true, mode: 0o700 });
-      return readEnvelope(await this.runner.run(this.file, args, deadlineMs + CHILD_SLACK_MS, { ...this.env(), AGENT_DESKTOP_HOME: this.folder }));
-    });
-    // The next read waits for this one to end, whatever its outcome.
-    this.queue = turn.catch(() => undefined);
-    return turn;
+  private async run(args: readonly string[], deadlineMs: number): Promise<unknown> {
+    const folder = this.folder(this.child.generation);
+    let result: ChildResult;
+    try {
+      // The folder is made only when the run's turn comes and it was not cancelled meanwhile.
+      result = await this.child.run(this.file, args, deadlineMs + CHILD_SLACK_MS, () => {
+        fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+        return { ...this.env(), AGENT_DESKTOP_HOME: folder };
+      });
+    } catch (error) {
+      if (error instanceof Cancelled) throw new AgentDesktopError("read", this.stopped ? "stopped" : "cancelled");
+      throw new AgentDesktopError("read", error instanceof Error ? error.message : String(error));
+    }
+    return readEnvelope(result);
   }
 }
