@@ -844,10 +844,11 @@ pub enum Need {
     /// conducts none, a Conductor it starts does (PRD hide-external-control
     /// D-12).
     Conduct,
-    /// Reads the caller's project's Memory: an agent's checkout, or a Hide
-    /// Bot seat's bot's default project, the one its hooks are answered for
-    /// (ADR 0068). A connection has no project and starts an agent there.
+    /// Reads Memory in the caller's checkout or the seat's default project.
     Project,
+    /// Changes Memory in a checkout. The core applies the checkout's own
+    /// rules for each operation. A bot seat can only read.
+    ProjectWrite,
 }
 
 /// A Hide Bot thread typed into a pane that is not one of the sessions it
@@ -888,8 +889,13 @@ pub fn admit(_: &Mode, need: Need) -> Result<(), &'static str> {
 /// A terminal has no pane, parent or mission role.
 pub fn admit_local(need: Need) -> Result<(), &'static str> {
     match need {
-        Need::Talk | Need::Work | Need::Handoff | Need::Operator => Ok(()),
-        Need::Agent | Need::Project | Need::Conduct => Err(NEEDS_AGENT),
+        Need::Talk
+        | Need::Work
+        | Need::Handoff
+        | Need::Operator
+        | Need::Project
+        | Need::ProjectWrite => Ok(()),
+        Need::Agent | Need::Conduct => Err(NEEDS_AGENT),
         Need::Parent => Err(SPAWN_PARENT),
     }
 }
@@ -905,6 +911,7 @@ pub fn admit_local(need: Need) -> Result<(), &'static str> {
 pub fn admit_seat(need: Need) -> Result<(), &'static str> {
     match need {
         Need::Parent | Need::Project | Need::Conduct => Ok(()),
+        Need::ProjectWrite => Err(NEEDS_AGENT),
         Need::Handoff => Err("mission_spawn_parent_required"),
         Need::Operator => Err(OPERATOR_ONLY),
         need => admit_local(need),
@@ -997,13 +1004,13 @@ pub fn mission_need(command: &crate::missions::MissionCommand) -> Need {
     }
 }
 
-/// What a Memory command needs: reading a card or searching the cards reads
-/// the caller's project; changing one is an agent's in that project.
+/// A terminal in the project keeps its checkout's Memory access. A seat
+/// may only read its default project.
 pub fn memory_need(command: &crate::memory_command::MemoryCommand) -> Need {
     use crate::memory_command::MemoryCommand;
     match command {
         MemoryCommand::Show { .. } | MemoryCommand::Search { .. } => Need::Project,
-        _ => Need::Agent,
+        _ => Need::ProjectWrite,
     }
 }
 
@@ -1426,7 +1433,9 @@ mod tests {
         assert_eq!(admit_local(Need::Operator), Ok(()));
         assert_eq!(admit_seat(Need::Operator), Err(OPERATOR_ONLY));
         assert_eq!(admit_local(Need::Agent), Err(NEEDS_AGENT));
-        assert_eq!(admit_local(Need::Project), Err(NEEDS_AGENT));
+        assert_eq!(admit_local(Need::Project), Ok(()));
+        assert_eq!(admit_local(Need::ProjectWrite), Ok(()));
+        assert_eq!(admit_seat(Need::ProjectWrite), Err(NEEDS_AGENT));
         assert_eq!(admit_local(Need::Parent), Err(SPAWN_PARENT));
         assert_eq!(admit_local(Need::Handoff), Ok(()));
         assert_eq!(admit_local(Need::Conduct), Err(NEEDS_AGENT));
@@ -1436,6 +1445,7 @@ mod tests {
             Need::Operator,
             Need::Agent,
             Need::Project,
+            Need::ProjectWrite,
             Need::Parent,
             Need::Conduct,
         ] {

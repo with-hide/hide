@@ -2,15 +2,11 @@
 //! kernel peer attestation and credential issuance, and the bounded hook
 //! reads; other commands use `/ws`.
 //!
-//! A caller is bound one of two ways. A process descending from the shell
-//! the pane's holder runs for the named pane gets a pane-bound capability that records
-//! the pane's terminal identity and shell birth and dies with the pane. A
-//! local process that is not such a descendant (a Codex tool shell run by
-//! the shared `codex app-server` daemon, whose parent is launchd) is bound
-//! instead to the registered, connected checkout that contains its working
-//! directory, read from the kernel for the peer pid and never from the
-//! request; that capability is rechecked only for registration and device
-//! connection. Both hold the same Workspace commands for the same checkout.
+//! A proven pane descendant is bound to the pane for its lifetime. A
+//! process using the pane bootstrap without that proof can use its
+//! registered checkout. An outside command instead runs as the local
+//! operator or as its selected bot. A guest's folder still routes the
+//! local operator through the ordinary checkout bootstrap.
 
 use std::collections::HashMap;
 use std::fs;
@@ -1086,6 +1082,13 @@ pub(crate) fn attest_access(
             .to_owned(),
         None => hide_core::access::LOCAL.to_owned(),
     };
+    if hide_core::access::is_local(&connection)
+        && (guests_pane(peer) || folder_guest(peer, core).is_some())
+    {
+        // The regular bootstrap owns both a direct handoff and the
+        // bridge left by a moved core. Never issue a host credential.
+        return Err(install::OTHER_INSTALL.to_owned());
+    }
     let node = core.node();
     let folder = match named {
         Some(named) => hide_platform::fs::identity::canonical(Path::new(named))

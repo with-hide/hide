@@ -67,11 +67,27 @@ impl<'a> Credential<'a> {
         match std::env::var(crate::env::HIDE_CAP_REF) {
             Ok(value) if !value.is_empty() => Ok(Self::named(env, PathBuf::from(value))),
             Ok(_) => Err("invalid_reference".to_owned()),
-            Err(_) if env.pane_id.is_some() => Self::one_shot(env),
-            Err(_) => match Self::outside(env, crate::access_cli::tool_key(env)?) {
-                Err(code) if code == "access_from_pane" => Self::one_shot(env),
-                credential => credential,
-            },
+            // A call handed to a guest names that installation. Its node
+            // must prove the caller there, even if the host home has keys.
+            Err(_)
+                if env.pane_id.is_some()
+                    || install::order(env.install.as_deref())[0] == Ask::Bridges =>
+            {
+                Self::one_shot(env)
+            }
+            Err(_) => {
+                match crate::access_cli::tool_key(env).and_then(|key| Self::outside(env, key)) {
+                    // A pane descendant can be recognized during recovery of a
+                    // request file too. Guest folders follow the same bootstrap
+                    // that handles a handoff or the bridge of a moved core.
+                    Err(code)
+                        if matches!(code.as_str(), "access_from_pane" | install::OTHER_INSTALL) =>
+                    {
+                        Self::one_shot(env)
+                    }
+                    credential => credential,
+                }
+            }
         }
     }
 

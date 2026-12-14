@@ -2188,10 +2188,8 @@ impl ScopedRequest {
             Self::Thread(..) => Need::Talk,
             // The agents, which agents and models a machine offers, the
             // operator's screen and the project's records (Views, files,
-            // pages, links, sessions, worktrees), the connections and
-            // requests, the skills and MCP servers, the agents' profiles,
-            // the automations book and a new project are a full
-            // connection's.
+            // pages, links, sessions, worktrees), bot connections, skills,
+            // profiles, automations and opening a project are local work.
             Self::Ps { .. }
             | Self::AgentSleep { .. }
             | Self::AgentArchive { .. }

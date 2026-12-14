@@ -46,8 +46,7 @@ pub(crate) fn daemon_env(root: &Path) -> Env {
     }
 }
 
-/// The operator's window: a web client, the one kind of connection that may
-/// approve, refuse and disconnect a connection.
+/// The operator's window makes invitations and disconnects bots.
 pub(crate) struct Window(Socket);
 
 impl Window {
@@ -420,6 +419,26 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_local_terminal_keeps_its_registered_checkouts_memory() {
+    let root = tempfile::tempdir().unwrap();
+    let env = daemon_env(root.path());
+    let tool = Tool::new(root.path(), "local");
+    let project = hide_platform::fs::identity::canonical(&tool.home).unwrap();
+    std::fs::write(
+        env.state_dir.join(hide_core::node_migration::CORE_STATE),
+        json!({"schema_version":1,"expanded_paths":[], "workspace_registrations":[
+            {"id":"workspace:local","label":"local","path":project,
+            "device_id":hide_platform::host::machine_id().unwrap(),"pinned":true}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let _running = hided::start_daemon(env).await.unwrap();
+    let search = tool.run(&["memory", "search", "handoff"]);
+    assert!(search.ok, "{}", search.out);
+}
+
 // The daemon runs on this test's runtime while a fake tool's `hide` blocks
 // a thread of it, so it needs threads of its own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -666,6 +685,11 @@ async fn a_pane_programs_child_is_never_a_tool() {
     );
     let inside = pane.finish();
     inside.refused("checkout_not_registered");
+    put_key(&tool, "pending", &"5".repeat(64), "request");
+    tool.in_a_pane(&["ps", "--json"])
+        .finish()
+        .refused("checkout_not_registered");
+    assert!(tool.key_file("pending", "request").exists());
     assert!(!inside.out.contains("access_"), "{}", inside.out);
     assert!(
         tool.in_a_pane(&["access", "request", "--full", "--json"])
