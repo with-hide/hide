@@ -123,7 +123,10 @@ impl ScreenNotes {
             Job::Note { id, .. } => Some(id.clone()),
             Job::Withdraw => None,
         };
-        let handed = self.jobs.as_ref().is_some_and(|jobs| jobs.send(job).is_ok());
+        let handed = self
+            .jobs
+            .as_ref()
+            .is_some_and(|jobs| jobs.send(job).is_ok());
         if !handed {
             hide_core::diagnostic!(json!({
                 "component": "ask_act",
@@ -254,8 +257,14 @@ mod tests {
         let asked = json!({"id": "s-1-a", "asked": "thread"});
         assert_eq!(keep(&mut waiting, "s-1-a".into(), asked.clone()), None);
         let answer = json!({"id": "s-1-a", "answer": {"allow": true}});
-        assert_eq!(keep(&mut waiting, "s-1-a".into(), answer), Some(asked.clone()));
-        assert_eq!(keep(&mut waiting, "s-1-a".into(), asked.clone()), Some(asked));
+        assert_eq!(
+            keep(&mut waiting, "s-1-a".into(), answer),
+            Some(asked.clone())
+        );
+        assert_eq!(
+            keep(&mut waiting, "s-1-a".into(), asked.clone()),
+            Some(asked)
+        );
         assert_eq!(waiting.len(), 1);
         assert_eq!(waiting[0].1["answer"]["allow"], true);
         let newer = json!({"id": "s-1-a", "answer": {"allow": false}});
