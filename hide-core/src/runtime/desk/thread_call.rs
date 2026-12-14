@@ -2262,6 +2262,30 @@ pub(super) mod tests {
         assert_eq!(side(&runtime), Some(1));
     }
 
+    /// Mission-156 round 2 A5: a hotkey message's agent prompt includes short,
+    /// agent-neutral `hide app` guidance covering commands, read-after-act,
+    /// write vs send (`써줘`/`보내줘`/`submit`), `needs_physical`, and asking
+    /// when unsure.
+    #[test]
+    fn hotkey_prompt_carries_agent_neutral_app_act_guidance() {
+        let prompt = super::with_context("답장 써줘", "Slack · Self DM\nfield @s1:e2");
+        for phrase in [
+            "hide app read",
+            "hide app fill",
+            "hide app click",
+            "hide app scroll",
+            "hide app submit",
+            "never call `agent-desktop`",
+            "re-read",
+            "써줘",
+            "보내줘",
+            "needs_physical",
+            "ask the operator",
+        ] {
+            assert!(prompt.contains(phrase), "missing {phrase:?} in:\n{prompt}");
+        }
+    }
+
     /// Review O6, B23: past eight new posts waiting for the one seat the
     /// next is refused `desk_posts_full`, by the check as by the send; a
     /// reply to a waiting thread is no new post.

@@ -57,3 +57,25 @@ On the phone a bot's room has a part over its list, `다른 곳에서 온 대화
 Why: a hotkey used many times a day would bury the threads the operator started in the room; the conversation still has one place to be found on every screen.
 
 Check: `web/src/components/desk/glance-connections.test.tsx`, `web/src/mobile/botsTab.test.tsx` (`keeps a bot's hotkey conversation off its room's list…`), and the core tests above.
+
+## Acting inside another app (`hide app`)
+
+Rule: an agent in a hotkey conversation (or any Hide pane) reads and acts inside another desktop app only through `hide app` (`read`, `fill`, `click`, `scroll`, `type`, `press`, `submit`), never by calling `agent-desktop` directly.
+The CLI sends the command to `hided`, which forwards it over the desktop host's authenticated loopback gateway (`POST /app-act`) to `desktop/src/main/ask/act/` (`ActHost`), running the app's own serial `agent-desktop` runner and returning one structured result (`ok`, `needs_physical`, or `refused` with stable codes).
+By default the target is the window picked with the hotkey; `--app <name>` (including Korean/English system app aliases such as `캘린더`/`Calendar`) resolves to that app's frontmost window, and `--window <id>` names one window.
+Element refs (`@<snapshot>:eN`) are valid only for the latest read; any older ref or window mismatch is refused `stale_ref`.
+
+Background-first ladders run in order and verify every step by re-reading the window (bounded polling up to 3 s); a step that reports success while the re-read stays unchanged counts as failed and moves down the ladder:
+
+| Action | Background ladder | Fallback |
+| --- | --- | --- |
+| `fill` | Accessibility `set-value` (or `clear` for empty) → on Windows, MSAA `accValue` matching the editable control's bounds | `needs_physical` (`fill` with point and text) |
+| `click` | Headless accessibility press (`click`) | `needs_physical` (`click` with point and label) |
+| `scroll` | `scroll-to` (when given `@ref`) → directional container `scroll` → `scrollbar` `set-value` → on Windows, background `WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL` | `needs_physical` (`scroll` with point, direction and amount) |
+| `type` | Headless `type` → `set-value` append → on Windows, MSAA `accValue` | `needs_physical` (`type` with point and text) |
+| `press` | Headless `press` (refuses Return/Enter with `use_submit`) | `needs_physical` (`press` with key) |
+| `submit` | Single-shot `click <ref>` or `press return` (never auto-retried; logged with `conversation_id`) | `needs_physical` (`submit` with method, point/key) |
+
+"써줘" vs "보내줘": `hide app fill` stops at the input box; `hide app press` refuses Return/Enter (`use_submit`); sending goes only through `hide app submit`, which Hide logs with the conversation id and which the agent-neutral hotkey prompt (`with_context` in `hide-core/src/runtime/desk.rs`, `hide-desk/src/instructions.md`) limits to when the operator's latest message explicitly asks to send.
+
+Check: `desktop/src/main/ask/act/contract.test.ts`, `desktop/src/main/ask/act/actHost.test.ts`, `desktop/src/main/browserCdp.test.ts`, `hided/src/app_cli.rs`, `hided/src/browser_control.rs`, `hide-core/src/runtime/desk/thread_call.rs` (`hotkey_prompt_carries_agent_neutral_app_act_guidance`).

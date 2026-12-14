@@ -699,9 +699,10 @@ pub(super) struct PostFrom<'a> {
     pub context: Option<&'a str>,
 }
 
-/// What reaches a source message's agent (mission-156, E2): its words, then
-/// where it was asked, which the conversation never draws; its picture is
-/// among the message's files.
+/// What reaches a source message's agent (mission-156, E2; round 2 A5): its
+/// words, where it was asked (which the conversation never draws), and short
+/// agent-neutral guidance for reading and acting inside the app through
+/// `hide app`. Its picture is among the message's files.
 pub(super) fn with_context(text: &str, context: &str) -> String {
     let words = if text.is_empty() {
         "(no words: read what was on screen)"
@@ -709,7 +710,7 @@ pub(super) fn with_context(text: &str, context: &str) -> String {
         text
     };
     format!(
-        "{words}\n\n<asked-over>\nThe operator asked this with the hotkey over another app. What was on the screen when they asked, as accessibility read it (a picture of it is among the attached files when one was taken):\n{context}\n</asked-over>"
+        "{words}\n\n<asked-over>\nThe operator asked this with the hotkey over another app. What was on the screen when they asked, as accessibility read it (a picture of it is among the attached files when one was taken):\n{context}\n\nTo read again or act inside this app (or another app the operator names, with `--app <name>`), run `hide app` in your shell—never call `agent-desktop` or OS automation tools directly:\n- `hide app read [--app <name>]` — read the window now and get fresh `@ref`s (refs are valid only for the latest read).\n- `hide app fill <ref> <text>` — put text in an input field and stop there.\n- `hide app click <ref>` — press a button or element.\n- `hide app scroll (up|down|left|right|<ref>) [--amount <n>]` — scroll a list or bring an element into view.\n- `hide app type <text> [--ref <ref>]` / `hide app press <key> [--ref <ref>]` — type text or press a non-submit key.\n- `hide app submit [<ref>]` — send a message or submit a form.\nRules:\n- Run `hide app read` before acting by ref, and check the re-read result (`changed`, new text, fresh refs) after every step instead of assuming an action worked.\n- Write vs send: when the operator asks to write or draft (e.g. \"써줘\"), use `hide app fill` and stop at the input box. Use `hide app submit` only when the operator's latest message explicitly asks to send (e.g. \"보내줘\").\n- If an action returns `needs_physical`, tell the operator plainly what needs screen control and do not retry on your own.\n- If you are unsure which window, chat, or element is meant, ask the operator first instead of guessing.\n</asked-over>"
     )
 }
 

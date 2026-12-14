@@ -2920,7 +2920,7 @@ impl Runtime {
     /// The thread a command of Hide Bot's acts for: the one sitting in the
     /// seat whose open process is `caller` (`hide:desk:<grant>`); none for
     /// another caller, or for a grant no seat holds now (D-06, B29).
-    pub(in crate::runtime) fn desk_caller_thread(&self, caller: &str) -> Option<u64> {
+    pub(crate) fn desk_caller_thread(&self, caller: &str) -> Option<u64> {
         let crate::workspace_control::Caller::Desk { grant } =
             crate::workspace_control::Caller::parse(caller)
         else {
