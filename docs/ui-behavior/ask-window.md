@@ -62,20 +62,35 @@ Check: `web/src/components/desk/glance-connections.test.tsx`, `web/src/mobile/bo
 
 Rule: an agent in a hotkey conversation (or any Hide pane) reads and acts inside another desktop app only through `hide app` (`read`, `fill`, `click`, `scroll`, `type`, `press`, `submit`), never by calling `agent-desktop` directly.
 The CLI sends the command to `hided`, which posts it as one host call on the desktop host's loopback gateway (`POST /app-act`, with the control token) to `desktop/src/main/ask/act/` (`ActHost`), running the app's own serial `agent-desktop` runner and returning one structured result (`ok`, `needs_physical`, or `refused` with stable codes).
-By default the target is the window picked with the hotkey; `--app <name>` (including Korean/English system app aliases such as `캘린더`/`Calendar`) resolves to that app's frontmost window, and `--window <id>` names one window.
-Element refs are agent-desktop's (`@<snapshot>:eN`, a new snapshot id each read), valid only for the latest read; any older ref or window mismatch is refused `stale_ref`.
 
-Background-first ladders run in order and verify every step by re-reading the window (bounded polling up to 3 s); a step that reports success while the re-read stays unchanged counts as failed and moves down the ladder:
+The target, refused rather than guessed, since a wrong window is where a send would land:
 
-| Action | Background ladder | Fallback |
-| --- | --- | --- |
-| `fill` | Accessibility `set-value` (or `clear` for empty) → on Windows, MSAA `accValue` matching the editable control's bounds | `needs_physical` (`fill` with point and text) |
-| `click` | Headless accessibility press (`click`) | `needs_physical` (`click` with point and label) |
-| `scroll` | `scroll-to` (when given `@ref`) → directional container `scroll` → `scrollbar` `set-value` → on Windows, background `WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL` | `needs_physical` (`scroll` with point, direction and amount) |
-| `type` | Headless `type` → `set-value` append → on Windows, MSAA `accValue` | `needs_physical` (`type` with point and text) |
-| `press` | Headless `press` (refuses Return/Enter with `use_submit`) | `needs_physical` (`press` with key) |
-| `submit` | Single-shot `click <ref>` or `press return` (never auto-retried; logged with `conversation_id`) | `needs_physical` (`submit` with method, point/key) |
+- By default, the window the conversation was last asked over with the hotkey: the small window sends it with the message (`picked`, from the bundle), the core keeps it per conversation (`Runtime::desk_caller_picked`, the newest 32 conversations, never stored), and `hided` puts it in each act's frame.
+  A pick ended with Esc, a message sent without the chip and another conversation's pick change nothing; a pane outside a hotkey conversation has no default (`no_target`).
+  When that window is closed, or its number now belongs to another app, the act is refused `window_not_found`; another window of the same app is never taken instead.
+- `--app <name>` takes the app whose name is exactly that (case and outer spaces ignored), and its front window; no match is refused `app_not_found` with the open apps' names, and two apps of that name, or several windows of it while macOS's window order could not be read, are refused `ambiguous_target` with the windows' ids for `--window <id>`.
+- `--window <id>` names one window.
 
-"써줘" vs "보내줘": `hide app fill` stops at the input box; `hide app press` refuses Return/Enter (`use_submit`); sending goes only through `hide app submit`, which Hide logs with the conversation id and which the agent-neutral hotkey prompt (`with_context` in `hide-core/src/runtime/desk.rs`, `hide-desk/src/instructions.md`) limits to when the operator's latest message explicitly asks to send.
+Element refs are agent-desktop's (`@<snapshot>:eN`, a new snapshot id each read), valid only for the latest read of the same conversation; an older ref, another conversation's or a window mismatch is refused `stale_ref`.
 
-Check: `desktop/src/main/ask/act/contract.test.ts`, `desktop/src/main/ask/act/actHost.test.ts`, `desktop/src/main/browserCdp.test.ts` (a host call), `hided/src/app_cli.rs`, `hided/src/browser_control.rs` (`host_call`), `hide-core/src/runtime/desk/thread_call.rs` (`hotkey_prompt_carries_agent_neutral_app_act_guidance`).
+Background-first ladders run in order through one step runner: each step gets the act's time left, then the window is read again whatever the step answered (bounded polling up to 3 s) and judged by the act's own test; a step that reports success while the read stays unchanged counts as failed and moves down the ladder:
+
+| Action | Judged by | Background ladder | Fallback |
+| --- | --- | --- | --- |
+| `fill` | the field, still there, holds exactly the text | Accessibility `set-value` (or `clear` for empty) → on Windows, MSAA `accValue` at the field's place in the latest read | `needs_physical` (`fill` with point and text) |
+| `click` | the element (gone, its state or value), the container it sits in, the focus, the window's title or address, a sheet or popup | Headless accessibility press (`click`); the send control is refused `use_submit` | `needs_physical` (`click` with point and label) |
+| `scroll` | with `@ref`, the element in view inside its list; with a direction, the list itself moved | `scroll-to` (with `@ref`) → that list's `scroll` → that list's scroll bar `set-value` → on Windows, background `WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL`; with `@ref`, each rung repeats while the list moves, up to 6 times | `needs_physical` (`scroll` with point, direction and amount) |
+| `type` | the field changed and holds the text | Headless `type` → `set-value` of the field's text now plus the text, only when the field is untouched → on Windows, MSAA `accValue`; one line only (`use_fill`) | `needs_physical` (`type` with point and text) |
+| `press` | as `click`, on the ref or the focused element | Headless `press` (refuses Return/Enter, whatever the modifiers and spaces, with `use_submit`) | `needs_physical` (`press` with key) |
+| `submit` | the composer the message was written in, else as `click` on the control | One `click <ref>` or `press return`, never repeated; logged with `conversation_id` | refused by the system: `needs_physical`; ran with no change read: refused `unconfirmed` |
+
+A change elsewhere in the window (a browser's tab strip, a new chat message, a typing line) is never taken for an act's effect.
+Every `needs_physical` point and ref come from the latest read; an element no longer there is refused `element_not_found`.
+
+Time and size: one act has 14 s from when the desktop host takes it, its wait behind earlier acts included; one that waited past it does nothing (`timed_out`), and one whose step ran but whose read after did not fit is refused `unconfirmed` (it may have taken effect: read before acting again).
+A send whose answer `hided` did not get in its 18 s is refused `unconfirmed` the same way.
+Text for `fill` and `type` is at most 16,000 UTF-8 bytes and holds no control character but line breaks and tabs; a read is cut to 256 KiB of JSON, lines that did not show first, then the oldest, and says so (`dropped.bytes`, and a `read cut:` line in the text answer with the lists read only in part).
+
+"써줘" vs "보내줘": `hide app fill` stops at the input box; `hide app press` refuses Return/Enter and `hide app click` the send control (`use_submit`); sending goes only through `hide app submit`, which Hide logs with the conversation id and which the agent-neutral hotkey prompt (`with_context` in `hide-core/src/runtime/desk.rs`, `hide-desk/src/instructions.md`) limits to when the operator's latest message explicitly asks to send.
+
+Check: `desktop/src/main/ask/act/contract.test.ts`, `desktop/src/main/ask/act/actHost.test.ts`, `desktop/src/main/browserCdp.test.ts` (a host call), `hided/src/app_cli.rs`, `hided/src/browser_control.rs` (`host_call`), `hide-core/src/runtime/desk/thread_call.rs` (`hotkey_prompt_carries_agent_neutral_app_act_guidance`, `a_hotkey_message_s_picked_window_is_its_conversation_s_until_the_next`), `web/src/ask/ask.test.ts` (the message carries its window).
