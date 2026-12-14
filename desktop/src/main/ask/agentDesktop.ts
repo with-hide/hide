@@ -212,9 +212,10 @@ export class AgentDesktop {
     for (const timer of this.owned.values()) if (timer) clearTimeout(timer);
     const folders = new Set(this.owned.keys());
     this.owned.clear();
+    // Nothing left (no pick ran, or every pick's folder went with it) is a clean stop, with nothing to try.
     let failure: unknown = null;
     for (let tries = 1; folders.size > 0; tries += 1) {
-      failure = null;
+      if (tries > 1) await new Promise((resolve) => setTimeout(resolve, STOP_RETRY_MS));
       for (const folder of [...folders]) {
         try {
           this.removeFolder(folder);
@@ -223,12 +224,11 @@ export class AgentDesktop {
           failure = error;
         }
       }
-      if (folders.size === 0) return;
-      if (tries === STOP_TRIES) break;
-      await new Promise((resolve) => setTimeout(resolve, STOP_RETRY_MS));
+      if (folders.size > 0 && tries === STOP_TRIES) {
+        this.cleanupFailed({ code: errorCode(failure), tries, at: "stop" });
+        throw new Error("reader_state_left");
+      }
     }
-    this.cleanupFailed({ code: errorCode(failure), tries: STOP_TRIES, at: "stop" });
-    throw new Error("reader_state_left");
   }
 
   private folder(generation: number): string {

@@ -109,6 +109,26 @@ describe("the reader", () => {
   }, 20_000);
 });
 
+describe("a quit with nothing left", () => {
+  it.skipIf(process.platform === "win32")("is a clean stop: before any pick, and after a pick whose folder Esc's cleanup already removed", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "reader-"));
+    dirs.push(dir);
+    const file = writeStandIn(dir);
+    const home = path.join(dir, "agent-desktop");
+    const failed: unknown[] = [];
+    const tries: string[] = [];
+    const options = { cleanupFailed: (fields: unknown) => failed.push(fields), removeFolder: (folder: string) => (tries.push(folder), fs.rmSync(folder, { recursive: true, force: true })) };
+    await new AgentDesktop(file, () => ({ PATH: process.env.PATH }), home, options).stop();
+    const picked = new AgentDesktop(file, () => ({ PATH: process.env.PATH }), home, options);
+    await expect(picked.listWindows()).resolves.toEqual([]);
+    picked.cancel();
+    await vi.waitFor(() => expect(fs.existsSync(`${home}-0`)).toBe(false), { timeout: 5_000 });
+    tries.length = 0;
+    await picked.stop();
+    expect([failed, tries]).toEqual([[], []]);
+  });
+});
+
 /** A shell script standing in for agent-desktop: makes the state folder it is given, as the reader does, writes into it, and answers after a second. */
 function writeStandIn(dir: string): string {
   const file = path.join(dir, "bin", "agent-desktop");

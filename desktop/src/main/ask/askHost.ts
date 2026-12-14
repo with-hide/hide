@@ -274,13 +274,19 @@ export class AskHost {
     const ask = this.ask;
     this.ask = null;
     ask?.destroy();
-    const children = Promise.all([this.deps.reader.stop(), this.stack?.stop(), this.deps.frames?.stop()]).then(() => "done" as const);
+    // Every child is waited for, a refusal of one included, before the stop answers.
+    const children = Promise.allSettled([this.deps.reader.stop(), this.stack?.stop(), this.deps.frames?.stop()]).then((outcomes) => {
+      const refused = outcomes.find((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected");
+      if (refused) throw refused.reason;
+      return "done" as const;
+    });
     const deadline = new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), STOP_DEADLINE_MS));
     this.stopping = Promise.race([children, deadline]).then(
       (outcome) => {
         if (outcome === "timeout") this.deps.log.event("ask.stop_timeout", { after_ms: STOP_DEADLINE_MS });
       },
-      (error: unknown) => this.deps.log.event("ask.stop_failed", { detail: error instanceof Error ? error.name : "unknown" }),
+      // The reason is one of the children's fixed codes (`reader_state_left`), never a path or what was read.
+      (error: unknown) => this.deps.log.event("ask.stop_failed", { detail: error instanceof Error ? error.message : "unknown" }),
     );
     return this.stopping;
   }

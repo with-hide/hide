@@ -65,7 +65,8 @@ const tree = (text: string): AdSnapshot => ({ app: "App", snapshot_id: "s", comp
 const CHAT = win("w-1", "Chat", { x: 100, y: 100, width: 600, height: 400 });
 const BROWSER = win("w-2", "Browser", { x: 800, y: 100, width: 600, height: 600 }, true);
 
-function setup() {
+function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<void> } = {}) {
+  const logged: [string, unknown][] = [];
   const reads = new Map<string, ReturnType<typeof deferred<AdSnapshot>>>();
   const order: string[] = [];
   const frames = deferred<Map<string, AdRect>>();
@@ -78,12 +79,12 @@ function setup() {
       return read.promise;
     },
     cancel: vi.fn(),
-    stop: () => Promise.resolve(),
+    stop: stops.reader ?? (() => Promise.resolve()),
   };
   const host = new AskHost({
-    log: { event: () => undefined },
+    log: { event: (event: string, fields: unknown) => void logged.push([event, fields]) },
     reader,
-    frames: { read: () => frames.promise, cancel: vi.fn(), stop: () => Promise.resolve() },
+    frames: { read: () => frames.promise, cancel: vi.fn(), stop: stops.frames ?? (() => Promise.resolve()) },
     stack: { read: () => Promise.resolve([1, 2]), cancel: vi.fn(), stop: () => Promise.resolve() },
     daemonUrl: () => "http://127.0.0.1:4100/#token=t",
     language: () => ({ code: "en", t: ((key: string) => key) as never }),
@@ -100,7 +101,7 @@ function setup() {
   const overlay = () => world.windows.find((window) => window.options.focusable === false)!;
   const click = (x: number, y: number) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "click", x, y);
   const drag = (x: number, y: number, x2: number, y2: number) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "region", x, y, x2, y2);
-  return { host, reads, order, frames, updates, click, drag };
+  return { host, reads, order, frames, updates, click, drag, logged };
 }
 
 beforeEach(() => {
@@ -174,5 +175,23 @@ describe("a press", () => {
     click(400, 300);
     await flush();
     expect(updates().map((update) => [update.state, update.target.kind])).toEqual([["reading", "window"], ["reading", "region"], ["ready", "region"], ["reading", "window"], ["ready", "window"]]);
+  });
+});
+
+describe("a quit", () => {
+  it("is clean when every child stops, and when one refuses still waits for the others before it says so", async () => {
+    const clean = setup();
+    await clean.host.stop();
+    expect(clean.logged.filter(([event]) => event.startsWith("ask.stop"))).toEqual([]);
+
+    const frames = deferred<void>();
+    const { host, logged } = setup({ reader: () => Promise.reject(new Error("reader_state_left")), frames: () => frames.promise });
+    let answered = false;
+    const stopping = host.stop().then(() => (answered = true));
+    await flush();
+    expect(answered).toBe(false);
+    frames.resolve();
+    await stopping;
+    expect(logged.filter(([event]) => event.startsWith("ask.stop"))).toEqual([["ask.stop_failed", { detail: "reader_state_left" }]]);
   });
 });
