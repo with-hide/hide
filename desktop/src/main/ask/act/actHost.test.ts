@@ -3,7 +3,7 @@ import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWi
 import { ActHost, actHostCall, type ActReader } from "./actHost";
 import { isActResult, type ActPicked, type ActReadView, type ActResult } from "./contract";
 import { findScrollbar, fitReadView, nextScrollbarValue, resolveTargetWindow } from "./ladders";
-import { msaaCommand, wheelCommand, type WinBackgroundFallback } from "./winMsaa";
+import { msaaCommand, powershellArgs, wheelCommand, type WinBackgroundFallback } from "./winMsaa";
 
 const WINDOW_SLACK: AdWindow = { id: "w-100", title: "Self DM", app_name: "Slack", pid: 500, bounds: { x: 0, y: 0, width: 800, height: 600 }, is_focused: false, visible: true };
 const WINDOW_CALENDAR: AdWindow = { id: "w-200", title: "Calendar", app_name: "Calendar", pid: 600, bounds: { x: 100, y: 50, width: 900, height: 700 }, is_focused: false, visible: true };
@@ -558,6 +558,11 @@ describe("ActHost", () => {
     expect(findScrollbar(tree, messages, "down")?.name).toBe("Vertical");
     expect(() => msaaCommand("not-digits", { x: 0, y: 0, width: 10, height: 10 })).toThrow();
     expect(wheelCommand("12345", { x: 100, y: 200 }, "down", 3)).toContain("12345");
+    // The script reaches PowerShell encoded: the command line holds no quote for Windows' quoting to strip.
+    const args = powershellArgs(msaaCommand("42", { x: 1, y: 2, width: 3, height: 4 }));
+    expect(args.slice(0, 5)).toEqual(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand"]);
+    expect(args.join(" ")).not.toMatch(/["']/);
+    expect(Buffer.from(args[5]!, "base64").toString("utf16le")).toBe(msaaCommand("42", { x: 1, y: 2, width: 3, height: 4 }));
   });
 
   it("cuts a read to its byte cap, keeping the newest lines and saying how many went", () => {
