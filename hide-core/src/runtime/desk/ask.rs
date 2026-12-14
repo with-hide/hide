@@ -327,7 +327,7 @@ impl Runtime {
     }
 
     /// Takes down the screen questions still waiting whose requests no
-    /// desktop host in `live` (their process ids) holds
+    /// desktop host instance in `live` (`hided`'s marks) holds
     /// (`Core::desk_withdraw_screen_asks`): their host quit or crashed, so an
     /// answer could run nothing.
     /// Each card waits no more, as one a newer question replaced does. How
