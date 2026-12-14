@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AskBundle, AskUpdate } from "../hostAsk";
+import { safeName } from "../attachments";
 import { askCall, askKey, bundleFiles, targetWords } from "./ask";
 
 // Mission-156, E1 and E2 (the brief's decisions): ⌘Enter on macOS and Ctrl+Enter elsewhere opens Hide, Esc hides, the
@@ -103,6 +104,17 @@ describe("one send", () => {
     expect(file!.name).toBe("Slack · a b.jpg");
     expect(new TextDecoder().decode(file!.bytes)).toBe("jpeg");
     expect(bundleFiles({ ...bundle, image: null }, "x")).toEqual([]);
+  });
+
+  // Review S2: an element's chip name (app, role, a 30-character Korean name) made a 113-byte file name, and the daemon
+  // refuses past 96 bytes, so the question was not sent.
+  it("cuts a long chip name whole characters at a time to the daemon's 96 bytes, extension included", () => {
+    const [file] = bundleFiles(bundle, `Slack · 버튼 · ${"가".repeat(30)}`);
+    const bytes = new TextEncoder().encode(file!.name).length;
+    expect(bytes).toBeLessThanOrEqual(96);
+    expect(bytes).toBeGreaterThan(90);
+    expect(file!.name).toMatch(/^Slack · 버튼 · 가+\.jpg$/);
+    expect(safeName(file!.name)).toBe(file!.name);
   });
 
   it("goes to the bot's hotkey conversation with the bundle's lines for its agent, and opens Hide only when asked", () => {

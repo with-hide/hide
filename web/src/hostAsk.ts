@@ -166,24 +166,13 @@ export type AskRoleKey =
 
 const ROLE_KEYS: Readonly<Record<string, AskRoleKey>> = {
   button: "button",
-  menubutton: "button",
-  disclosure: "button",
   link: "link",
   heading: "heading",
   paragraph: "paragraph",
-  statictext: "text",
   text: "text",
-  textfield: "field",
-  textarea: "field",
-  edit: "field",
-  searchfield: "field",
-  timefield: "field",
-  datefield: "field",
   field: "field",
   combobox: "combobox",
   checkbox: "checkbox",
-  switch: "checkbox",
-  radiobutton: "radio",
   radio: "radio",
   slider: "slider",
   incrementor: "slider",
@@ -191,15 +180,9 @@ const ROLE_KEYS: Readonly<Record<string, AskRoleKey>> = {
   menuitem: "menuitem",
   image: "image",
   table: "table",
-  grid: "table",
   cell: "cell",
   row: "row",
   list: "list",
-  outline: "list",
-  listbox: "list",
-  listitem: "item",
-  option: "item",
-  treeitem: "item",
   item: "item",
   navigation: "navigation",
   article: "article",
@@ -217,7 +200,7 @@ const ROLE_KEYS: Readonly<Record<string, AskRoleKey>> = {
   landmark: "landmark",
 };
 
-/** The localized role bucket for an element's role, shared by the pick overlay and the small window's chip. */
+/** The localized role bucket for an element's role as the bundle tells it (folded in `desktop/src/main/ask/roles.ts`), shared by the pick overlay and the small window's chip. */
 export function askRoleKey(role: string): AskRoleKey {
   return ROLE_KEYS[role] ?? "element";
 }
@@ -344,7 +327,8 @@ export function readAskUpdate(value: unknown): AskUpdate | null {
   if (target.kind === "element" ? !isTargetElement(target.element) : target.element !== undefined) return null;
   // Each state carries exactly what it says: reading nothing yet, ready its bundle, failed its reason.
   if (state === "reading" && !(bundle === null && failure === null)) return null;
-  if (state === "ready" && !(failure === null && isAskBundle(bundle))) return null;
+  // A ready bundle is of the pick its chip names: an element chip over a whole window's bundle would send what it does not show.
+  if (state === "ready" && !(failure === null && isAskBundle(bundle) && bundle.kind === target.kind)) return null;
   if (state === "failed" && !(bundle === null && (failure === "permission" || failure === "read"))) return null;
   if (state !== "reading" && state !== "ready" && state !== "failed") return null;
   return value as AskUpdate;

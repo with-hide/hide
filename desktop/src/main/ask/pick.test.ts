@@ -161,6 +161,20 @@ describe("inspector hit-testing (I2, I5)", () => {
     expect(elementAt(elements, { x: 150, y: 580 })).toMatchObject({ role: "list" });
   });
 
+  // Review S4: a named table filling the window was dropped as a wrapper, so its empty part picked the whole window.
+  it("keeps a named container as large as its window, and drops an unnamed one", () => {
+    const tree: AdNode = {
+      role: "window",
+      bounds: WIN,
+      children: [
+        { role: "group", bounds: WIN, children: [{ role: "table", name: "주문 목록", bounds: { x: WIN.x, y: WIN.y + 20, width: WIN.width, height: WIN.height - 20 }, children: [{ role: "cell", bounds: box(110, 140, 100, 30), children: [{ role: "statictext", value: "1", bounds: box(112, 142, 20, 20) }] }] }] },
+      ],
+    };
+    const elements = extractPickElements(tree, WIN, DISPLAYS, []);
+    expect(elementAt(elements, { x: WIN.x + WIN.width - 10, y: WIN.y + WIN.height - 10 })).toMatchObject({ role: "table", name: "주문 목록" });
+    expect(elements.some((element) => element.role === "group")).toBe(false);
+  });
+
   it("reads a Windows web heading, a statictext with the subrole heading, as the heading over its own text", () => {
     // The shape Windows' reader gave for an <h2> in Aside: the heading's text again as a smaller statictext inside it.
     const tree: AdNode = {

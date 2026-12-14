@@ -56,9 +56,23 @@ export function targetWords(update: AskUpdate, t: TFunction<"translation">): { n
   return { name, detail: t(update.bundle.image ? "ask.target.read" : "ask.target.readNoPicture", { count }) };
 }
 
-/** A file name with no character a path or a prompt would misread. */
+/** The bytes a staged file's name may take, extension included (`safeName` in `../attachments.ts`, the daemon's cap). */
+const FILE_NAME_BYTES = 96;
+const PICTURE_EXTENSION = ".jpg";
+
+/**
+ * The picture's file name: the chip's words with no character a path or a prompt would misread, cut whole characters
+ * at a time so the name with its extension stays within the daemon's byte cap (a Korean character is three bytes).
+ */
 function fileName(words: string): string {
-  return [...words].map((char) => (char.charCodeAt(0) < 0x20 || '"\\/:*?<>|'.includes(char) ? " " : char)).join("").replace(/\s+/g, " ").trim().slice(0, 120) || "screen";
+  const flat = [...words].map((char) => (char.charCodeAt(0) < 0x20 || '"\\/:*?<>|'.includes(char) ? " " : char)).join("").replace(/\s+/g, " ").trim() || "screen";
+  const encoder = new TextEncoder();
+  let stem = "";
+  for (const char of flat) {
+    if (encoder.encode(stem + char + PICTURE_EXTENSION).length > FILE_NAME_BYTES) break;
+    stem += char;
+  }
+  return `${stem.trim()}${PICTURE_EXTENSION}`;
 }
 
 /** The picture the bundle carries, as the file the post keeps with the conversation (E2: the original stays as an attachment). */
@@ -67,7 +81,7 @@ export function bundleFiles(bundle: AskBundle, name: string): AttachmentInput[] 
   const raw = atob(bundle.image.data);
   const bytes = new Uint8Array(raw.length);
   for (let at = 0; at < raw.length; at += 1) bytes[at] = raw.charCodeAt(at);
-  return [{ name: `${fileName(name)}.jpg`, bytes }];
+  return [{ name: fileName(name), bytes }];
 }
 
 /**

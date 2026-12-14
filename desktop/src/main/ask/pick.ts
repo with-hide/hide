@@ -8,6 +8,7 @@
 import { ASK_LIMITS } from "../../../../web/src/hostAsk";
 import type { AdNode, AdRect, AdWindow } from "./agentDesktop";
 import { area, contains, holds, intersect } from "./rect";
+import { CONTROL_ROLES, foldRole, hiddenByState, nodeRole } from "./roles";
 
 export type Point = { x: number; y: number };
 export type PickWindow = AdWindow & { bounds: AdRect };
@@ -15,34 +16,13 @@ export type PickWindow = AdWindow & { bounds: AdRect };
 /** Below this a window is a sliver (a status item, a hidden helper), not something a person picks. */
 const MIN_SIDE = 40;
 
-/** A container covering at least this share of its window is a window-sized wrapper, not a sub-element. */
+/** An unnamed container covering at least this share of its window is a window-sized wrapper, not a sub-element. */
 const WRAPPER_SHARE = 0.92;
 
 /** Short text snippet cap for the small window's element chip. */
 const CHIP_SNIPPET_CHARS = 36;
 /** Minimum side (in native units) for an unnamed image (e.g. a chat photo) to stand as a pickable element. */
 const MIN_UNNAMED_IMAGE_SIDE = 24;
-
-/** agent-desktop roles normalized to bundle roles while preserving web semantic roles (I5). */
-export const NORMALIZED_ROLES: Readonly<Record<string, string>> = {
-  statictext: "text",
-  textfield: "field",
-  textarea: "field",
-  edit: "field",
-  searchfield: "field",
-  timefield: "field",
-  datefield: "field",
-  radiobutton: "radio",
-  menubutton: "button",
-  disclosure: "button",
-  switch: "checkbox",
-  option: "item",
-  listitem: "item",
-  treeitem: "item",
-  listbox: "list",
-  outline: "list",
-  grid: "table",
-};
 
 /** Pure structural/chrome roles that are never picked as sub-elements. */
 const SKIP_ROLES = new Set([
@@ -68,30 +48,6 @@ const SKIP_ROLES = new Set([
   "drawer",
   "popover",
   "sheet",
-]);
-
-/** Interactive controls that are always meaningful hover/click targets. */
-const CONTROL_ROLES = new Set([
-  "button",
-  "menubutton",
-  "disclosure",
-  "link",
-  "textfield",
-  "textarea",
-  "edit",
-  "searchfield",
-  "timefield",
-  "datefield",
-  "checkbox",
-  "switch",
-  "radiobutton",
-  "combobox",
-  "slider",
-  "incrementor",
-  "tab",
-  "menuitem",
-  "option",
-  "colorwell",
 ]);
 
 /** Semantic web and desktop blocks meaningful even without explicit actions (I5). */
@@ -244,18 +200,6 @@ const clean = (text: string | undefined): string => (text ?? "").replace(/[\u200
 
 const clip = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 
-/**
- * A node's role as a pick reads it: a web heading is `heading` on macOS, and
- * on Windows `statictext` with the subrole `heading`, which is the heading
- * all the same.
- */
-export function pickRole(node: AdNode): string {
-  return node.subrole === "heading" ? "heading" : node.role;
-}
-
-export function normalizeElementRole(rawRole: string): string {
-  return NORMALIZED_ROLES[rawRole] ?? rawRole;
-}
 
 /**
  * The windows a person can pick: on the screen, not minimized, of a size, and
@@ -397,12 +341,12 @@ export function extractPickElements(
   const out: PickElement[] = [];
 
   const visit = (node: AdNode, path: string, depth: number, absorbed: boolean) => {
-    const rawRole = pickRole(node);
+    const rawRole = nodeRole(node);
     const states = node.states ?? [];
     const kids = node.children ?? [];
     const b = node.bounds;
 
-    const hidden = states.includes("offscreen") || states.includes("invisible") || states.includes("hidden");
+    const hidden = hiddenByState(states);
 
     const isControl = CONTROL_ROLES.has(rawRole);
     const isText = rawRole === "statictext" || rawRole === "text";
@@ -411,7 +355,7 @@ export function extractPickElements(
     const isSemantic = SEMANTIC_ROLES.has(rawRole);
     const hasActions = (node.available_actions?.length ?? 0) > 0;
     const ownText = isText ? clean(node.value) || clean(node.name) : clean(node.name) || clean(node.description);
-    const role = normalizeElementRole(rawRole);
+    const role = foldRole(rawRole);
 
     let included = false;
     if (!hidden && depth > 0 && !SKIP_ROLES.has(rawRole) && b && b.width > 1 && b.height > 1) {
@@ -421,7 +365,8 @@ export function extractPickElements(
         const visible = onScreen.some((part) => !inFront.some((front) => contains(front, part)));
         if (visible) {
           const hitArea = area(hitBounds);
-          const giantWrapper = CONTAINER_ROLES.has(rawRole) && !isControl && hitArea >= winArea * WRAPPER_SHARE;
+          // A container as large as its window, with no name of its own, is layout; a named one (a table, a list, a main area) stays a pick.
+          const giantWrapper = CONTAINER_ROLES.has(rawRole) && !isControl && !ownText && hitArea >= winArea * WRAPPER_SHARE;
           let meaningful = false;
           if (!giantWrapper) {
             if (isControl) {

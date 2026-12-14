@@ -231,5 +231,8 @@ describe("the ask bundle", () => {
     // Element update without target.element or without bundle.picked is refused.
     expect(readAskUpdate({ ...update, target: { kind: "element", app: "Chat", title: "Chat" } })).toBeNull();
     expect(readAskUpdate({ ...update, bundle: { ...bundle, picked: undefined } })).toBeNull();
+    // Review O3: an element chip over a whole window's bundle, and a window chip over an element's, are refused.
+    expect(readAskUpdate({ ...update, bundle: { ...bundle, kind: "window", picked: undefined } })).toBeNull();
+    expect(readAskUpdate({ ...update, target: { kind: "window", app: "Chat", title: "Chat" } })).toBeNull();
   });
 });

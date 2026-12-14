@@ -12,13 +12,10 @@ import { ASK_BUNDLE_VERSION, ASK_LIMITS, type AskBounds, type AskBundle, type As
 import type { AdNode, AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 import { findNodeByPath, type PickElement } from "./pick";
 import { area, contains, intersect } from "./rect";
+import { CONTROL_ROLES, foldRole, hiddenByState, nodeRole } from "./roles";
 
 /** agent-desktop's action names as the bundle spells them. */
 const ACTIONS: Readonly<Record<string, string>> = { Click: "click", SetValue: "set-value", TypeText: "type", Scroll: "scroll", Select: "select", Toggle: "toggle", Expand: "expand", Collapse: "collapse" };
-/** agent-desktop's roles folded to the few a reader needs. */
-const ROLES: Readonly<Record<string, string>> = { statictext: "text", textfield: "field", textarea: "field", edit: "field", searchfield: "field", radiobutton: "radio", menubutton: "button", switch: "checkbox", option: "item", listitem: "item" };
-/** Roles a person presses, types into or changes. */
-const CONTROLS = new Set(["button", "textfield", "textarea", "edit", "checkbox", "radiobutton", "combobox", "link", "slider", "menuitem", "tab", "menubutton", "switch", "option", "searchfield"]);
 /** Controls a press reaches even when the app lists no action for it. */
 const PRESSABLE = new Set(["button", "link", "checkbox", "radiobutton", "tab", "menuitem", "menubutton", "switch", "option", "combobox"]);
 /** Controls whose value is what a person typed or chose. */
@@ -69,7 +66,7 @@ const rect = (b: AdRect): AskRect => [Math.round(b.x), Math.round(b.y), Math.rou
  * together still reads as visible; that rare case is not worth a region union.
  */
 function shown(b: AdRect | undefined, states: readonly string[], window: AdRect, displays: readonly AdRect[], inFront: readonly AdRect[]): boolean {
-  if (!b || states.includes("offscreen") || b.width <= 1 || b.height <= 1) return false;
+  if (!b || hiddenByState(states) || b.width <= 1 || b.height <= 1) return false;
   const inWindow = intersect(b, window);
   if (!inWindow) return false;
   const onScreen = displays.map((display) => intersect(inWindow, display)).filter((part): part is AdRect => part !== null);
@@ -129,20 +126,20 @@ export function buildBundle(input: BundleInput): AskBundle {
   const bounds = (b: AdRect | undefined): AskBounds | null => (b ? { screen: rect(b), window: rect({ ...b, x: b.x - win.x, y: b.y - win.y }) } : null);
 
   const visit = (node: AdNode, depth: number, labelAbove: string, inWeb: boolean) => {
-    const role = node.role;
+    const role = nodeRole(node);
     const states = node.states ?? [];
     const kids = node.children ?? [];
     const web = inWeb || role === "webarea";
     if (node.children_count !== undefined && node.children_count > kids.length) {
-      lists.push({ role: ROLES[role] ?? role, shown: kids.length, total: node.children_count, range: "complete" });
+      lists.push({ role: foldRole(role), shown: kids.length, total: node.children_count, range: "complete" });
       drop("rows_not_loaded", node.children_count - kids.length);
     } else if (inWeb && ROW_LISTS.has(role) && kids.length >= LOADED_LIST_ROWS) {
-      lists.push({ role: ROLES[role] ?? role, shown: kids.length, total: null, range: "loaded" });
+      lists.push({ role: foldRole(role), shown: kids.length, total: null, range: "loaded" });
     }
     let coverage: Pick<AskPiece, "coverage" | "covered" | "confidence"> = {};
     if (region && !node.bounds && role !== "window") {
       // With no place on the screen it cannot be shown to lie in the region: a control or a leaf is left out and counted, a container walked.
-      if (kids.length === 0 || CONTROLS.has(role)) drop("unplaced");
+      if (kids.length === 0 || CONTROL_ROLES.has(role)) drop("unplaced");
       else for (const child of kids) visit(child, depth, labelAbove, web);
       return;
     }
@@ -150,7 +147,7 @@ export function buildBundle(input: BundleInput): AskBundle {
       const inside = intersect(node.bounds, region);
       if (!inside) {
         // Nothing of it is in the region: a control or a leaf goes, a container is walked for what is.
-        if (kids.length === 0 || CONTROLS.has(role)) drop("outside");
+        if (kids.length === 0 || CONTROL_ROLES.has(role)) drop("outside");
         else for (const child of kids) visit(child, depth, labelAbove, web);
         return;
       }
@@ -159,7 +156,7 @@ export function buildBundle(input: BundleInput): AskBundle {
       coverage = { coverage: full ? "full" : "partial", covered: Math.round(covered * 100) / 100, confidence: full ? 1 : 0.5 };
     }
     let text = role === "statictext" || role === "text" ? clean(node.value) || clean(node.name) : clean(node.name) || clean(node.description);
-    const control = CONTROLS.has(role) && node.ref_id !== undefined;
+    const control = CONTROL_ROLES.has(role) && node.ref_id !== undefined;
     // A label inside a control that only repeats the control's name is said once.
     if (text && labelAbove && labelAbove.includes(text) && !control) {
       drop("duplicate");
@@ -172,7 +169,7 @@ export function buildBundle(input: BundleInput): AskBundle {
     if (control) {
       const actions = (node.available_actions ?? []).map((action) => ACTIONS[action]).filter((action): action is string => action !== undefined);
       if (PRESSABLE.has(role) && !actions.includes("click")) actions.unshift("click");
-      const element: AskElement = { ref: node.ref_id!, role: ROLES[role] ?? role, name: cut(text, ASK_LIMITS.nameChars), actions, bounds: bounds(node.bounds), visible };
+      const element: AskElement = { ref: node.ref_id!, role: foldRole(role), name: cut(text, ASK_LIMITS.nameChars), actions, bounds: bounds(node.bounds), visible };
       if (value) element.value = cut(value, ASK_LIMITS.valueChars);
       if (kept.length > 0) element.states = kept;
       elements.push(element);
@@ -187,10 +184,10 @@ export function buildBundle(input: BundleInput): AskBundle {
         drop("duplicate");
         text = "";
       }
-      piece = { role: ROLES[role] ?? role, text: cut(text, ASK_LIMITS.pieceChars), depth, bounds: bounds(node.bounds), visible, structural: text === "", ...coverage };
+      piece = { role: foldRole(role), text: cut(text, ASK_LIMITS.pieceChars), depth, bounds: bounds(node.bounds), visible, structural: text === "", ...coverage };
       if (kept.includes("selected")) piece.states = ["selected"];
     } else if (STRUCTURE.has(role) && kids.length > 0) {
-      piece = { role: ROLES[role] ?? role, text: "", depth, bounds: bounds(node.bounds), visible, structural: true, ...coverage };
+      piece = { role: foldRole(role), text: "", depth, bounds: bounds(node.bounds), visible, structural: true, ...coverage };
     } else if (kids.length === 0) {
       drop("empty");
     }
