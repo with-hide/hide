@@ -38,6 +38,8 @@ export type AdWindow = {
 export type AdNode = {
   ref_id?: string;
   role: string;
+  /** What a role alone does not say, such as `heading` on Windows, where a web heading is `statictext`. */
+  subrole?: string;
   name?: string;
   value?: string;
   description?: string;
@@ -69,7 +71,7 @@ const within = (ms: number, cap: number): number => Math.max(250, Math.min(Math.
 const CHILD_SLACK_MS = 2_000;
 /** A long web page's tree measured 289 KB; a window's read is refused past this rather than cut into broken JSON. */
 const OUTPUT_CAP_BYTES = 8 * 1024 * 1024;
-/** Reads and act calls waiting behind the one in flight (a press queues up to 17). */
+/** Reads waiting behind the one in flight: a pick lists the windows and reads each pickable one at most once, the front one at the press and others on first hover (`ask/askHost.ts`, 16 at most), and an act runs its children one at a time behind them (`act/actHost.ts`). */
 const MAX_WAITING = 24;
 
 /** The packaged file name of each system's reader; Linux has none this round. */

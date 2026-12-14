@@ -81,7 +81,7 @@ function useShownHere(dispatch: RefObject<DispatchFn | null>, thread: number | n
 }
 
 /** A target as the chip names it. */
-const targetKey = (update: AskUpdate) => JSON.stringify([update.target.kind, update.target.app, update.target.title]);
+const targetKey = (update: AskUpdate) => JSON.stringify([update.target.kind, update.target.app, update.target.title, update.target.element ?? null]);
 
 /**
  * The newest update of the pick the host sent, one of an earlier press dropped, and the pick it is: each read the host
@@ -184,7 +184,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     setSending(true);
     setNotice(null);
     const bundle = target?.state === "ready" ? target.bundle : null;
-    const staged = bundle ? stageDeskFiles(bundleFiles(bundle, targetWords(target!, t).name)) : { request_id: "", stages: [] };
+    const staged = bundle?.image ? stageDeskFiles(bundleFiles(bundle, targetWords(target!, t).name)) : { request_id: "", stages: [] };
     if (staged === null || "refused" in staged) {
       setSending(false);
       return setNotice(t("ask.refused", { reason: staged === null ? t("ask.connecting") : staged.refused }));
@@ -358,11 +358,11 @@ export function AskBox({ update, draft, platform, textRef, held = false, notice 
   );
 }
 
-/** The picked window or region in the box (E1): `<앱> · 창` or `<앱> · 고른 영역`, what was read, and × to send without it. */
+/** The picked window, region or element in the box (E1, I4, Doop ①): `<앱> · 창`, `<앱> · 고른 영역`, or `<앱> · <요소>`, what was read, and × to send without it. */
 function TargetChip({ update, onRemove }: { update: AskUpdate; onRemove: () => void }) {
   const { t } = useInterfaceTranslation();
   const { name, detail } = targetWords(update, t);
-  const Icon = update.target.kind === "region" ? SquareDashedIcon : AppWindowIcon;
+  const Icon = update.target.kind === "window" ? AppWindowIcon : SquareDashedIcon;
   const failed = update.state === "failed";
   return (
     <span className="relative flex h-(--size-desk-attach-thumb) min-w-0 max-w-full items-center gap-xs rounded-md border border-border bg-secondary pr-lg pl-xs" data-ask-target={update.target.kind} data-ask-target-state={update.state}>

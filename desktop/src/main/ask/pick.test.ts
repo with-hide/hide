@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { AdWindow } from "./agentDesktop";
-import { dragRegion, frontWindow, inFrontOf, pickable, windowAt } from "./pick";
+import type { AdNode, AdWindow } from "./agentDesktop";
+import { dragRegion, elementAt, extractPickElements, findNodeByPath, frontWindow, inFrontOf, pickable, windowAt } from "./pick";
 
 const win = (id: string, x: number, y: number, width: number, height: number, extra: Partial<AdWindow> = {}): AdWindow => ({ id, title: id, app_name: id, pid: 1, is_focused: false, bounds: { x, y, width, height }, ...extra });
+const box = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
 
 // Front to back: a chat window over a browser, a status sliver, a minimized editor, and Hide's own small window and main window (pid 7).
 const HIDE = 7;
@@ -33,5 +34,184 @@ describe("a pick", () => {
   it("makes a region from a drag in any direction, never an empty one", () => {
     expect(dragRegion({ x: 500, y: 400 }, { x: 300, y: 250 })).toEqual({ x: 300, y: 250, width: 200, height: 150 });
     expect(dragRegion({ x: 500, y: 400 }, { x: 500, y: 403 })).toEqual({ x: 500, y: 400, width: 1, height: 3 });
+  });
+});
+
+describe("inspector hit-testing (I2, I5)", () => {
+  const DISPLAYS = [box(0, 0, 1920, 1080)];
+  const WIN = box(100, 100, 800, 600);
+
+  it("picks the smallest visible element under the cursor, breaks ties to the deepest, and skips pure layout wrappers", () => {
+    const tree: AdNode = {
+      role: "window",
+      bounds: WIN,
+      children: [
+        // Pure layout group with no text or action -> skipped.
+        {
+          role: "group",
+          bounds: box(110, 110, 780, 580),
+          children: [
+            // Button with an inner statictext leaf -> inner statictext is absorbed so hovering the button picks the button.
+            {
+              role: "button",
+              ref_id: "@s1:e1",
+              name: "보내기",
+              available_actions: ["Click"],
+              bounds: box(120, 120, 80, 32),
+              children: [{ role: "statictext", value: "보내기", bounds: box(136, 128, 48, 16) }],
+            },
+            // Same-size tie: outer container vs deeper control -> deepest wins.
+            {
+              role: "article",
+              name: "Card",
+              bounds: box(300, 200, 200, 100),
+              children: [{ role: "link", ref_id: "@s1:e2", name: "자세히", bounds: box(300, 200, 200, 100) }],
+            },
+            // Complex chat row (has sender button + message text): message text stays independently pickable.
+            {
+              role: "listitem",
+              bounds: box(120, 320, 600, 70),
+              children: [
+                { role: "button", ref_id: "@s1:e3", name: "민지", bounds: box(130, 325, 50, 20) },
+                { role: "group", bounds: box(130, 350, 300, 30), children: [{ role: "statictext", value: "다음 주 화요일 7시에 어때요?", bounds: box(135, 354, 240, 22) }] },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const elements = extractPickElements(tree, WIN, DISPLAYS, []);
+    // Pure layout groups are never emitted.
+    expect(elements.some((el) => el.role === "group")).toBe(false);
+    // Hovering center of button picks button, not inner statictext.
+    const hitBtn = elementAt(elements, { x: 150, y: 136 });
+    expect(hitBtn).toMatchObject({ role: "button", name: "보내기", named: true, ref: "@s1:e1", fullyVisible: true });
+    expect(findNodeByPath(tree, hitBtn!.id)?.ref_id).toBe("@s1:e1");
+    // Same-bounds tie breaks to deeper link.
+    expect(elementAt(elements, { x: 400, y: 250 })).toMatchObject({ role: "link", name: "자세히", depth: 3 });
+    // Hovering message line inside complex chat row picks the text line itself.
+    expect(elementAt(elements, { x: 200, y: 365 })).toMatchObject({ role: "text", named: false, snippet: "다음 주 화요일 7시에 어때요?" });
+    // Hovering empty background inside layout group yields null (falls back to window).
+    expect(elementAt(elements, { x: 850, y: 650 })).toBeNull();
+  });
+
+  it("supports browser web elements (heading, paragraph, link, button, table, list, image description, landmark)", () => {
+    const webTree: AdNode = {
+      role: "window",
+      bounds: WIN,
+      children: [
+        {
+          role: "webarea",
+          bounds: box(100, 140, 800, 560),
+          children: [
+            {
+              role: "navigation",
+              name: "주요 메뉴",
+              bounds: box(110, 150, 780, 40),
+              children: [{ role: "link", ref_id: "@s1:e1", name: "소개", bounds: box(120, 160, 50, 20), children: [{ role: "statictext", value: "소개", bounds: box(122, 162, 46, 16) }] }],
+            },
+            {
+              role: "heading",
+              name: "핵심 동작 확인",
+              bounds: box(110, 200, 300, 32),
+              children: [{ role: "statictext", value: "핵심 동작 확인", bounds: box(110, 204, 200, 24) }],
+            },
+            {
+              role: "paragraph",
+              bounds: box(110, 240, 500, 44),
+              children: [{ role: "statictext", value: "마우스를 올리면 테두리가 나타납니다.", bounds: box(110, 242, 480, 40) }],
+            },
+            { role: "image", name: "주간 응답 속도 막대 그래프", bounds: box(110, 300, 160, 60) },
+            {
+              role: "table",
+              bounds: box(110, 380, 500, 120),
+              children: [
+                {
+                  role: "row",
+                  bounds: box(110, 380, 500, 40),
+                  children: [{ role: "cell", bounds: box(110, 380, 200, 40), children: [{ role: "statictext", value: "항목", bounds: box(118, 390, 60, 20) }] }],
+                },
+              ],
+            },
+            {
+              role: "list",
+              bounds: box(110, 520, 300, 80),
+              children: [{ role: "listitem", bounds: box(110, 520, 300, 24), children: [{ role: "statictext", value: "첫 번째 항목", bounds: box(120, 522, 120, 20) }] }],
+            },
+          ],
+        },
+      ],
+    };
+
+    const elements = extractPickElements(webTree, WIN, DISPLAYS, []);
+    // Navigation landmark around link, and link itself inside it.
+    expect(elementAt(elements, { x: 140, y: 170 })).toMatchObject({ role: "link", name: "소개" });
+    expect(elementAt(elements, { x: 500, y: 170 })).toMatchObject({ role: "navigation", name: "주요 메뉴" });
+    // Heading & paragraph absorb inner statictext.
+    expect(elementAt(elements, { x: 200, y: 215 })).toMatchObject({ role: "heading", name: "핵심 동작 확인" });
+    expect(elementAt(elements, { x: 200, y: 260 })).toMatchObject({ role: "paragraph", named: false });
+    // Image with alt description.
+    expect(elementAt(elements, { x: 180, y: 330 })).toMatchObject({ role: "image", name: "주간 응답 속도 막대 그래프" });
+    // Table cell & table background.
+    expect(elementAt(elements, { x: 150, y: 395 })).toMatchObject({ role: "cell" });
+    expect(elementAt(elements, { x: 400, y: 460 })).toMatchObject({ role: "table" });
+    // Simple list item & list background.
+    expect(elementAt(elements, { x: 150, y: 530 })).toMatchObject({ role: "item", snippet: "첫 번째 항목" });
+    expect(elementAt(elements, { x: 150, y: 580 })).toMatchObject({ role: "list" });
+  });
+
+  // Review S4: a named table filling the window was dropped as a wrapper, so its empty part picked the whole window.
+  it("keeps a named container as large as its window, and drops an unnamed one", () => {
+    const tree: AdNode = {
+      role: "window",
+      bounds: WIN,
+      children: [
+        { role: "group", bounds: WIN, children: [{ role: "table", name: "주문 목록", bounds: { x: WIN.x, y: WIN.y + 20, width: WIN.width, height: WIN.height - 20 }, children: [{ role: "cell", bounds: box(110, 140, 100, 30), children: [{ role: "statictext", value: "1", bounds: box(112, 142, 20, 20) }] }] }] },
+      ],
+    };
+    const elements = extractPickElements(tree, WIN, DISPLAYS, []);
+    expect(elementAt(elements, { x: WIN.x + WIN.width - 10, y: WIN.y + WIN.height - 10 })).toMatchObject({ role: "table", name: "주문 목록" });
+    expect(elements.some((element) => element.role === "group")).toBe(false);
+    // An unnamed table as large as its window is a table all the same: its empty part picks it, not the window.
+    const unnamed: AdNode = { role: "window", bounds: WIN, children: [{ role: "table", bounds: WIN, children: [{ role: "row", bounds: box(100, 100, 800, 30), children: [{ role: "cell", bounds: box(100, 100, 200, 30), children: [{ role: "statictext", value: "1", bounds: box(102, 102, 20, 20) }] }] }] }] };
+    expect(elementAt(extractPickElements(unnamed, WIN, DISPLAYS, []), { x: 800, y: 600 })).toMatchObject({ role: "table" });
+  });
+
+  it("reads a Windows web heading, a statictext with the subrole heading, as the heading over its own text", () => {
+    // The shape Windows' reader gave for an <h2> in Aside: the heading's text again as a smaller statictext inside it.
+    const tree: AdNode = {
+      role: "window",
+      bounds: WIN,
+      children: [{ role: "statictext", subrole: "heading", name: "핵심 동작 확인", bounds: box(110, 200, 600, 36), children: [{ role: "statictext", subrole: "description", name: "핵심 동작 확인", bounds: box(110, 202, 150, 32) }] }],
+    };
+    const elements = extractPickElements(tree, WIN, DISPLAYS, []);
+    expect(elementAt(elements, { x: 150, y: 215 })).toMatchObject({ role: "heading", name: "핵심 동작 확인", named: true });
+    expect(elements).toHaveLength(1);
+  });
+
+  it("filters occluded/offscreen elements, marks partial visibility, and returns empty for apps exposing no elements", () => {
+    const inFront = [box(500, 100, 450, 300)];
+    const tree: AdNode = {
+      role: "window",
+      bounds: WIN,
+      children: [
+        // Wholly covered by inFront -> excluded.
+        { role: "button", name: "Covered", bounds: box(550, 150, 80, 30) },
+        // Partly covered by inFront -> kept with fullyVisible: false.
+        { role: "button", name: "Half", bounds: box(460, 150, 80, 30) },
+        // Clipped past window bottom -> kept with fullyVisible: false and hitBounds clamped to window.
+        { role: "button", name: "Clipped", bounds: box(120, 680, 80, 40) },
+        // Marked offscreen -> excluded.
+        { role: "button", name: "Off", states: ["offscreen"], bounds: box(120, 200, 80, 30) },
+      ],
+    };
+    const elements = extractPickElements(tree, WIN, DISPLAYS, inFront);
+    expect(elements.map((e) => [e.name, e.fullyVisible])).toEqual([
+      ["Clipped", false],
+      ["Half", false],
+    ]);
+    expect(elements[0]!.hitBounds).toEqual(box(120, 680, 80, 20));
+    expect(extractPickElements({ role: "window", bounds: WIN }, WIN, DISPLAYS, [])).toEqual([]);
   });
 });
