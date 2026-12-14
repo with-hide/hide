@@ -2,8 +2,7 @@
 // In Needs You it is what waits on the operator: a mission's (PRD
 // mission-node-simple D-19, B14), an automation stopped for a person to fix
 // (PRD automations D-12, B23), or a Hide Bot thread that asks (PRD
-// hide-bot-threads D-29, B54), or a connection request that waits for approval
-// or refusal (PRD external-connections B21). In 읽을 것 it is a once automation whose run
+// hide-bot-threads D-29, B54). In 읽을 것 it is a once automation whose run
 // ended and waits to be opened (mission-104 S-4), a result to read rather
 // than the operator's turn (operator decision 2026-12-03), or a Hide Bot
 // thread whose finished reply no window has read, a session whose parent is
@@ -21,7 +20,7 @@
 import { missionNumber, type MissionAsk } from "./missions";
 import type { MessageKey } from "./i18n/catalogs";
 import { tileDevices } from "./devices";
-import type { ConnectionRequestLine, OwnGroup, OwnGroups, PeerUpdateLine } from "./agentScope";
+import type { OwnGroup, OwnGroups, PeerUpdateLine } from "./agentScope";
 import type { Automation, AutomationPauseReason, AutomationRecord, AutomationRun, AutomationsSection, DeskCardKind, DeskThreadAsk, DeskThreadRow, DeskThreadsSection, Device, SnapshotRest } from "./snapshot";
 import { threadRow } from "./deskThreads";
 import { HOLD } from "./threadChildWork";
@@ -43,9 +42,6 @@ export type DeskAsk = DeskThreadAsk & { device_id: string };
  */
 export type DeskThreadLine = { thread: number; row: DeskThreadRow; since_unix_ms: number; device_id: string };
 
-/** A connection request that waits for the operator (B21), and the core's machine, where it is approved. */
-export type ConnectionAsk = ConnectionRequestLine & { device_id: string };
-
 /** A paired machine's failed update (issue 3786): `peer` is that machine, `device_id` the core's machine whose list holds the line. */
 export type PeerUpdateAsk = Omit<PeerUpdateLine, "device_id"> & { peer: string; device_id: string };
 
@@ -60,17 +56,11 @@ export type OwnAsk =
   | { kind: "automation_rest"; ask: AutomationLook }
   | { kind: "desk"; ask: DeskAsk; group: OwnGroup | null }
   | { kind: "desk_thread"; ask: DeskThreadLine; group: OwnGroup }
-  | { kind: "connection"; ask: ConnectionAsk; group: OwnGroup }
   | { kind: "peer_update"; ask: PeerUpdateAsk; group: OwnGroup };
 
 /** The items of a scope whose core published `groups`; none before a scope is published, since its lists name them. */
 export function missionOwnAsks(groups: OwnGroups | undefined, asks: readonly MissionAsk[]): OwnAsk[] {
   return groups ? asks.map((ask) => ({ kind: "mission", ask, group: groups.mission_asks })) : [];
-}
-
-/** The connection requests `devices`' scopes list, in their order; only the core's machine lists any. */
-export function connectionAsks(devices: readonly Device[]): ConnectionAsk[] {
-  return devices.flatMap((device) => (device.agent_scope.connection_requests ?? []).map((request) => ({ ...request, device_id: device.id })));
 }
 
 /** The failed updates of paired machines `devices`' scopes list, in their order; only the core's machine lists any. */
@@ -82,12 +72,6 @@ export function peerUpdateAsks(devices: readonly Device[]): PeerUpdateAsk[] {
 export function peerUpdateOwnAsks(groups: OwnGroups | undefined, asks: readonly PeerUpdateAsk[]): OwnAsk[] {
   const group = groups?.peer_updates;
   return group ? asks.map((ask) => ({ kind: "peer_update", ask, group })) : [];
-}
-
-/** The connection requests' lines, none under a core that names no group for them. */
-export function connectionOwnAsks(groups: OwnGroups | undefined, asks: readonly ConnectionAsk[]): OwnAsk[] {
-  const group = groups?.connection_requests;
-  return group ? asks.map((ask) => ({ kind: "connection", ask, group })) : [];
 }
 
 export function automationOwnAsks(groups: OwnGroups | undefined, asks: readonly AutomationAsk[], looks: readonly AutomationLook[] = []): OwnAsk[] {
@@ -171,8 +155,6 @@ export function ownAskKey(own: OwnAsk): string {
   if (own.kind === "mission") return `mission:${own.ask.mission.id}`;
   if (own.kind === "desk") return `desk:${own.ask.thread}`;
   if (own.kind === "desk_thread") return `desk_thread:${own.ask.thread}`;
-  // The request, so a newer one of the name draws its own row and a menu opened on the old one closes with it.
-  if (own.kind === "connection") return `connection:${own.ask.id}`;
   if (own.kind === "peer_update") return `peer_update:${own.ask.peer}`;
   return `${own.kind}:${own.ask.automation.id}`;
 }
@@ -352,15 +334,15 @@ function devicesLooks(devices: readonly Device[], section: AutomationsSection | 
 }
 
 /** An item's line as a press reads it: its kind and what it asks, whatever group it stands in. */
-export type OwnAskPress = { kind: "mission"; ask: MissionAsk } | { kind: "automation"; ask: AutomationAsk } | { kind: "automation_look" | "automation_rest"; ask: AutomationLook } | { kind: "desk"; ask: DeskAsk } | { kind: "desk_thread"; ask: DeskThreadLine } | { kind: "connection"; ask: ConnectionAsk } | { kind: "peer_update"; ask: PeerUpdateAsk };
+export type OwnAskPress = { kind: "mission"; ask: MissionAsk } | { kind: "automation"; ask: AutomationAsk } | { kind: "automation_look" | "automation_rest"; ask: AutomationLook } | { kind: "desk"; ask: DeskAsk } | { kind: "desk_thread"; ask: DeskThreadLine } | { kind: "peer_update"; ask: PeerUpdateAsk };
 
 /** The id a sidebar line of `own` is numbered by (⌥n, `numbering.ts`), apart from every pane id. */
 export function ownAskRowId(own: OwnAsk): string {
   return `ask:${ownAskKey(own)}`;
 }
 
-/** What pressing an item's line does, the one place its row and its ⌥n read it: a mission or an automation opens on its screen, a once automation's on the run it asks to look at, a Hide Bot thread, asking, to read or at work, on its replies, the keyboard in the reply box, a connection request in Settings › 외부 연결, where it is approved, and a paired machine's failed update on that machine's screen, whose `?` asks again. */
-export function pressOwnAsk(actions: Pick<import("./actions").Actions, "openMission" | "openAutomation" | "openDeskThread" | "openSettings" | "showScreen">, own: OwnAskPress): void {
+/** What pressing an item's line does, the one place its row and its ⌥n read it: a mission or an automation opens on its screen, a once automation's on the run it asks to look at, a Hide Bot thread, asking, to read or at work, on its replies, the keyboard in the reply box, and a paired machine's failed update on that machine's screen, whose `?` asks again. */
+export function pressOwnAsk(actions: Pick<import("./actions").Actions, "openMission" | "openAutomation" | "openDeskThread" | "showScreen">, own: OwnAskPress): void {
   switch (own.kind) {
     case "mission":
       return actions.openMission(own.ask.mission.id);
@@ -372,8 +354,6 @@ export function pressOwnAsk(actions: Pick<import("./actions").Actions, "openMiss
     case "desk":
     case "desk_thread":
       return actions.openDeskThread(own.ask.thread, undefined, { reply: true });
-    case "connection":
-      return actions.openSettings("externalTools");
     case "peer_update":
       return actions.showScreen(own.ask.peer);
   }

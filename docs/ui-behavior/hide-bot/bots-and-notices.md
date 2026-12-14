@@ -80,4 +80,5 @@ A line that appears rings once from hided's one notifier, under the notification
 
 A thread conducting a planning or running mission always has a seat when it needs one, even at the cap or the memory limit.
 For ordinary threads, Settings › 봇's one cap, `동시 대화 상한`, is how many threads every bot answers at once: 1 to 8, a typed number to 1,000 (`직접 입력`), or `제한 없음`, last and the default (mission-135).
-Settings › 외부 연결 says, while Hide Bot is off, that bot connections wait for it, with the way to Settings › 봇 ([Outside connections](../external-connections.md#settings--외부-연결)).
+When bots are off their connections are hidden too.
+To disconnect one, turn bots on and use `⋯` in the bot's [overview](../external-connections.md), or run `hide bot leave` from the connected program.

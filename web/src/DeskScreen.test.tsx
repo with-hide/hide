@@ -642,6 +642,21 @@ describe("Hide Bot's room", () => {
     expect(listedRows()).toEqual(["6", "7"]);
   });
 
+  it("warns that deleting this bot ends its own external connections", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(withBots());
+    const connections = ["b-rev", "hide"].map((bot) => ({
+      id: bot, name: bot, mode: { kind: "bot" as const, bot }, program: null, created_ms: 0,
+      last_used_ms: 0, post_count: 0, agent_count: 0, mission_count: 0,
+    }));
+    await act(async () => useShellStore.setState({ access: { machine: "m", limit: 16, pending: [], invites: [], connections } }));
+    await act(async () => actions.openBotSettings({ id: "b-rev" }));
+    await press("[data-bot-settings-delete='true']");
+    expect(document.querySelector("[data-bot-delete-connections]")?.textContent).toBe("Its 1 external connection is disconnected too");
+    await act(async () => useShellStore.setState({ access: null }));
+    expect(document.querySelector("[data-bot-delete-connections]")).toBeNull();
+  });
+
   // Review round 1, S2: the settings' `‹ 개요` and a save the core took bring 개요 back unfolded, as `‹ 개요` above a
   // session does, when the settings opened with 개요 folded, from the sidebar tile's `봇 설정` (mission-134 decision 7).
   it("brings 개요 back unfolded when the settings opened over a folded 개요 go back or save", async () => {

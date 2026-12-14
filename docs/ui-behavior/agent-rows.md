@@ -40,10 +40,11 @@ Web owners: `web/src/hideAiOrigin.ts` (the words, the place line, the turn line,
 
 ### Work an external tool keeps
 
-No outside connection keeps work of its own (PRD external-connections D-12): what a full connection starts is the operator's own work from the start, in every list, count and notice, and the rail has no tile for it and no cell of its own (B35).
+Work started by a program on the same computer belongs to the operator in every list, count and notice.
+The rail has no separate tile or cell for it.
 `docs/status-model.md`, Work an external tool keeps, owns the mark; this section owns what the screen draws.
 
-An agent a full connection started says who started it (mission-87 c3).
+An agent started before the change keeps its recorded starter (mission-87 c3).
 Its logo wears, as a corner badge, the animal face the connection's name gives (`botLook`), where Hide AI's owl sits on an agent Hide AI started, in 내 차례, the sidebar's rows, the pane head and the Agent tab; with logos hidden the face stands alone in the logo's place.
 Its hint and accessible name end with `<name>(봇)이 띄움` (`Started by <name> (bot)`).
 The connection's name is drawn as muted words where the project stands on the row's third line in the sidebar's rows and the Overview's `나를 기다리는 것` card and graph node (`ToolLabel`), and leads the line under the title on the Overview's card and node, `nightly · 어느 순서로 할까요` (`ToolLed`); a mission its agent conducts names it on the mission screen's row and its map head (`ToolMark`).

@@ -17,7 +17,6 @@ export type NoticePlace =
   | { kind: "automation"; device: string; id: string; run?: number }
   /** `bot` is absent for a thread the section names by number alone. */
   | { kind: "bot"; device: string; bot?: string; thread: number }
-  | { kind: "request"; device: string; id: string }
   /** A paired machine's own line, by its kind (`line`) and id there: none of this core's missions, automations or threads. */
   | { kind: "peer_line"; device: string; line: string; id: string }
   /** An update this computer asked of the paired machine `peer` that did not happen, on the core's machine (issue 3786). */

@@ -71,9 +71,9 @@ describe("the devices scene", () => {
 });
 
 describe("the connections scene", () => {
-  it("has a bot connection hand one bot work, read its question and answer it, then a full connection start a bot's work, an agent and a mission one after another", async () => {
+  it("has a bot connection hand one bot work, read its question and answer it, then resume work", async () => {
     const beats = [];
-    for (const at of [0, 1_200, 2_000, 3_400, 4_500, 5_000, 7_000, 8_700, SCENES.connections.stillAt]) {
+    for (const at of [0, 1_200, 2_000, 3_400, SCENES.connections.stillAt, SCENES.connections.loopMs - 1]) {
       const scene = await draw("connections", at);
       beats.push([
         scene.dataset.sceneAct,
@@ -91,9 +91,6 @@ describe("the connections scene", () => {
       ["bot", "Bot connection · With this bot only", "Which stocks first?", ["Which stocks first?"], true, null],
       ["bot", "Bot connection · With this bot only", "Chips first", ["Which stocks first?", "Chips first"], true, null],
       ["bot", "Bot connection · With this bot only", "Chips first", [], true, null],
-      ["full", "Full connection · All of Hide", "Hand it to Investing", [], false, "0"],
-      ["full", "Full connection · All of Hide", "Start an agent in web-app", [], false, "2"],
-      ["full", "Full connection · All of Hide", "Start a mission", [], false, "3"],
     ]);
   });
 

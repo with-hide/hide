@@ -1,10 +1,10 @@
-import { RepeatIcon, UserIcon } from "lucide-react";
+import { RepeatIcon } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import hideBotFace from "../../../design/brand/hide-icon.svg";
 import { AgentLogo } from "../AgentLogo";
 import { agentProductName } from "../agentAdapters";
 import { useInterfaceTranslation } from "../i18n/client";
-import { BOT_ANIMAL_SRC, BOT_COLOR_CLASS, botLook, deskBotFace, type BotLook, type BotModeKind } from "../bots";
+import { BOT_ANIMAL_SRC, BOT_COLOR_CLASS, botLook, deskBotFace, type BotLook } from "../bots";
 import { sentAttachment } from "../deskComposer";
 import { cn } from "../lib/utils";
 import { useSentPictures } from "../sentPictures";
@@ -44,7 +44,6 @@ export type DeskBotFaceOf = { default: boolean; name: string; look: BotLook | nu
 
 type BotFaceProps = {
   size: BotFaceSize;
-  mode?: BotModeKind;
   /** The agent that wrote a message, whose logo goes at the message face's lower-right corner. */
   agent?: string | null;
   className?: string;
@@ -55,9 +54,7 @@ type BotFaceProps = {
  * the animal and tile colour its name gives (`botLook`), so the same bot
  * looks the same wherever it is drawn; a Hide Bot (`bot`) wears Hide's own
  * icon when it is the default bot, else the picture it was given, else the
- * animal and colour picked or read from its name (`deskBotFace`). Given a
- * kind, a full connection, which works as the operator, wears a person in
- * the face's lower corner; a bot connection none. Decorative: its name
+ * animal and colour picked or read from its name (`deskBotFace`). Decorative: its name
  * is always beside it or in the control's accessible name.
  */
 /**
@@ -70,13 +67,12 @@ const CORNER = {
   replyDot: "badge-corner-reply-dot",
   replyAgent: "badge-corner-reply-agent",
   messageAgent: "badge-corner-message-agent",
-  person: "badge-corner-person",
 } as const;
 
 /** A badge on the face's lower-right corner, placed and sized from its `CORNER`. */
 const BOTTOM_BADGE = "pointer-events-none absolute -right-(--badge-bottom-out) -bottom-(--badge-bottom-out) flex size-(--badge-bottom-size) rounded-(--badge-bottom-radius)";
 
-export function BotFace({ name, bot, size, mode, agent = null, className }: BotFaceProps) {
+export function BotFace({ name, bot, size, agent = null, className }: BotFaceProps) {
   if (agent && size === "message") {
     // The logo sits on the face's corner, cut out of the face (`badge-hole-bottom`), so the message's own fill shows round it.
     return (
@@ -93,23 +89,15 @@ export function BotFace({ name, bot, size, mode, agent = null, className }: BotF
   const face = bot ? deskBotFace(bot) : { kind: "look" as const, look: botLook(name) };
   const drawn =
     face.kind === "hide" ? (
-      <span aria-hidden="true" data-bot-face="hide" className={cn("flex shrink-0 overflow-hidden", SIZE[size], mode !== "full" && className)}>
+      <span aria-hidden="true" data-bot-face="hide" className={cn("flex shrink-0 overflow-hidden", SIZE[size], className)}>
         <HideBotFace className="size-full rounded-none" />
       </span>
     ) : face.kind === "photo" ? (
-      <BotPhoto photo={face.photo} look={bot?.look ?? botLook(bot?.name ?? "")} size={size} className={mode !== "full" ? className : undefined} />
+      <BotPhoto photo={face.photo} look={bot?.look ?? botLook(bot?.name ?? "")} size={size} className={className} />
     ) : (
-      <LookFace look={face.look} size={size} className={mode !== "full" ? className : undefined} />
+      <LookFace look={face.look} size={size} className={className} />
     );
-  if (mode !== "full") return drawn;
-  return (
-    <span aria-hidden="true" className={cn("relative flex shrink-0", CORNER.person, className)}>
-      <span className="flex badge-hole-bottom" data-bot-face-hole="person">{drawn}</span>
-      <span data-bot-full="true" className={cn(BOTTOM_BADGE, "items-center justify-center bg-primary text-primary-foreground")}>
-        <UserIcon className="size-(--size-hide-badge-mark)" strokeWidth={3} />
-      </span>
-    </span>
-  );
+  return drawn;
 }
 
 function LookFace({ look, size, className }: { look: BotLook; size: BotFaceSize; className?: string }) {

@@ -3827,13 +3827,8 @@ export type DeskMentions = {
   threads?: (Omit<DeskMentionThread, "bot" | "text" | "state"> & { bot?: string; text?: string; state: DeskThreadState })[];
 };
 
-/**
- * The `access` section (PRD hide-external-control B2, B11, B15; mission-87):
- * the requests waiting for the operator and the approved bots on the core's
- * machine, each with its mode, the whole Hide or its own work. The shapes
- * are the contract's (`accessSnapshot` in `contracts/hided-ws.schema.json`).
- */
-export type { AccessConnection, AccessInvite, AccessMode, AccessPending, AccessSnapshot as AccessSection } from "./generated/hided-ws";
+/** Bot invitations and joined connections on this computer. Older snapshots can also contain retired modes. */
+export type { AccessConnection, AccessInvite, AccessMode, AccessSnapshot as AccessSection } from "./generated/hided-ws";
 
 /** A day of the week as a schedule names it (`contracts/snapshot-wire-enums.json` `automation_weekday`). */
 export type AutomationWeekday = "sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat";

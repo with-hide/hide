@@ -80,10 +80,14 @@ The agent step ends on whichever agent the switcher stopped on and the project s
 The `project` chapter, the project at a glance (`chapters/project.ts`, kept until the Overview flow takes it over), starts on the sidebar's pin: its world lists a second project, the pin waits for the pointer at the start of a project row's buttons, and pressing it (`workspace_pin_set`) moves that project to the top of the list with a line under the pinned ones, as the core lists them; it then opens the right lane beside an agent at work with the Project tool's rail icon (`toggle_lane_project`), so ⏎ reaches the Project tool even after the learner showed another one, and reads its count line and its 최근 7일, whose invented cost wears the `예시` mark; ⇧⌘E (`toggle_lane_explorer`) or the rail's folder shows the files the agent changed in the file tree, the viewing column's list column (mission-152), ⇧⌘L (`open_project_memory`) Hide AI on its Memory tab with the project's Memory cards (its rail icon would open the 제안 tab), and ⌘E puts the lane away.
 A tool step ends when the lane shows that tool, whether by its chord or its rail icon, and the closing step when the lane is no longer drawn, by ⌘E or by the tool's ×; the world answers the pin too, and nothing opens from a tile, a row or a file, which the bubbles say.
 
-Flow 8 (외부 연결, `chapters/bots.ts`, since 1.2.12) shows a program outside Hide connecting as the learner (PRD external-connections D-12).
-The learner opens Settings (`settings`) and its 외부 연결 page, presses 전체 연결 만들기, types the name `nightly` into the short dialog (a step that types into a dialog's field names the button that opens it again, `PracticeTyping.open`, so ⏎ brings back a dialog Esc closed) and makes it; the world answers `access_call` as the core does, with an invented code, and the learner copies the sentence for the program and closes it.
-A practice screen cannot run an outside program, so its world stages the join: a few seconds after the learner starts waiting (a `wait` step that tells the world it began), the connection leaves its waiting row and is listed under 전체 연결, beside `hermes`, already connected.
-Settings closed, the rail draws no tile for either, since a connection's work is the learner's own, and a few seconds after the join (a `wait` step) `hermes`'s agent asks, its row's logo wearing the animal `hermes`'s name gives, where Settings draws `hermes` as its first letter on a tile, and its hint ending `hermes(봇)이 띄움`; the chapter's words describe both faces; refusing and disconnecting are not answered, so the chapter keeps both connections.
+Flow 8 (봇 연결, `chapters/bots.ts`, since 1.2.12, version 3) starts in the 투자 bot's room.
+In its overview the learner presses `＋ 연결하기`, names the connection `nightly`, creates it and copies the sentence for the AI.
+Closing the sentence starts the wait.
+The practice world stages the AI joining four seconds later, without using a live code or the operator's clipboard.
+The last step points to the connected row in the overview.
+A completed flow stays complete.
+Version 2 steps 2 through 9 map to steps 0 through 7, from opening the dialog to seeing the connection.
+Other unfinished steps without a counterpart restart at the first step.
 Settings opens over every practice screen as over Hide (`SettingsGate` in `PracticePlayer.tsx`), each world answering only the events its chapter needs, and the guide keeps ⏎, → and ← while it is up, since it is a page the guide walks through rather than a palette that takes the keyboard.
 
 Flow 9 (여러 컴퓨터, 한 팀, `chapters/connect.ts`, since 1.2.12, version 3) adds another computer over SSH, as the What's new window's devices feature shows it (operator decision 2026-12-06: the link flow with its four words read too long).

@@ -304,7 +304,7 @@ it("words a batch and each line no agent row carries, and opens what its line op
   const saved = useShellStore.getState();
   const savedUi = useUiStore.getState();
   const root = createRoot(document.body.appendChild(document.createElement("div")));
-  const line = (kind: "mission" | "bot" | "automation" | "list", id: string, title: string, detail: string | null, count = 1) =>
+  const line = (kind: "mission" | "bot" | "automation" | "list" | "connection", id: string, title: string, detail: string | null, count = 1) =>
     ({ tag: `hide:${kind}|${id}`, device_id: `hide:${kind}`, pane_id: id, kind, count, title, state: "needs_you", status_code: null, detail, place: "" }) as const;
   try {
     await act(async () => {
@@ -316,6 +316,8 @@ it("words a batch and each line no agent row carries, and opens what its line op
       line("mission", "mission-1", "Ship it", null),
       line("bot", "desk:7:12", "Ship the fix", "배포 점검 · Which one?"),
       line("automation", "auto-1", "Morning issues", null),
+      // An older computer can still send a retired request. It must not open a notification.
+      line("connection", "old-1", "Old request", null),
     ], clear: [] }));
     expect(shown.map((notice) => notice.slice(0, 3))).toEqual([
       ["agent:hide:list|1790000000000-1", "Needs You: 3", "Ship the fix and 2 more"],

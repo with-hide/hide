@@ -187,9 +187,8 @@
     },
     {
       "name": "external-connections",
-      "title": "Outside connections: Settings › 외부 연결, Settings › 봇, a bot's 외부 연결 part and post authors",
+      "title": "Bot connections in the overview and post authors on desktop and phone",
       "code": [
-        "web/src/settings/ExternalToolsTab.tsx",
         "web/src/settings/ConnectDialog.tsx",
         "web/src/settings/BotsTab.tsx",
         "web/src/externalTools.ts",

@@ -21,6 +21,7 @@
 // which is the state its events are checked from.
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { currentProgress } from "./channel";
 import type { AccessCall } from "../accessCall";
 import type { DeskThreadCall } from "../deskThreadCall";
 import type { AutomationCall } from "../automationCall";
@@ -62,7 +63,7 @@ type StepRun = { events: CoreEvent[] };
 
 /**
  * The world after `event`, as the player takes it: an event the world has no answer for leaves the model as it was, and
- * the calls the window waits on (the automation form's, Settings' bots and Hide Bot's, `PracticePlayer`) are answered by
+ * the calls the window waits on (the automation form's, bot connections and Hide Bot's, `PracticePlayer`) are answered by
  * the world's own `call`, `access` and `desk`.
  */
 function applied(world: PracticeWorld<unknown>, model: unknown, event: CoreEvent): unknown {
@@ -110,7 +111,7 @@ const PRESSED: Record<string, CoreEvent[] | ((model: never) => CoreEvent[])> = {
   "conversation/back": [event("session_thread_close")],
   "connect/connect": [event("pairing_pair_ssh", { alias: HOST, request_id: "practice-pair" })],
   "automation/make": [event("automation_call", { call: { call: "add", name: "Morning briefing", task: "Summarize last night's merges", schedule: { kind: "daily", time: "08:00" }, agent: { kind: "claude" } } })],
-  "bots/make": [event("access_call", { call: { call: "invite", name: "nightly", mode: { kind: "own" } } })],
+  "bots/make": [event("access_call", { call: { call: "invite", name: "nightly", mode: { kind: "bot", bot: INVEST } } })],
   "bots/copy": [event(PRACTICE_COPY, { what: "bot sentence" })],
   "hide-bots/post": [event("desk_thread_call", { call: { send: { bot: INVEST, text: clientI18n.t("practice.hide-bots.world.request" as MessageKey) as string, mentions: [] } } })],
   "answer/pick": [event("practice_phone_pick", { choice: "2" })],
@@ -218,4 +219,11 @@ describe.each(CHAPTERS.map((chapter) => [chapter.id, chapter] as const))("practi
     // A model the player held is never changed by the events after it, so a step Back goes to is as it was.
     began.forEach((row, k) => expect(drawn(world, row.model), `a later event changed the model step ${chapter.steps[k]!.id} began with`).toBe(row.drawn));
   });
+});
+
+it("resumes a matching bot connection step and keeps completed lessons complete", () => {
+  const resume = (step: number, finished = false) => currentProgress({ bots: { version: 2, step, finished } }).bots;
+  expect(resume(6)).toEqual({ version: 3, step: 4, finished: false });
+  expect(resume(12)).toEqual({ version: 3, step: 0, finished: false });
+  expect(resume(15, true)?.finished).toBe(true);
 });

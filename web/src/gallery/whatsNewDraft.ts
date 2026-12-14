@@ -4,9 +4,8 @@
 // reviewed before the release writes them into `web/src/releases.json`. The
 // words are the draft of 1.4.0, the version after 1.3.2 (1.3.3 is skipped):
 // four main features, handing work to a Hide Bot (beta), connecting an
-// outside tool to one bot or to all of Hide (mission-133's bot and full
-// connections), the much improved phone app and connecting devices (a phone
-// pairs in the phone card, so the devices card adds a server); a summary
+// outside tool to a bot, the much improved phone app and connecting devices
+// (a phone pairs in the phone card, so the devices card adds a server); a summary
 // line; and the other changes and fixes from main since v1.3.2, each one
 // plain sentence, conversation mode's among them (operator 2026-12-06: a row,
 // not a card). Hide Bot is on from the start, so no line says where to turn
@@ -16,10 +15,10 @@ export const DRAFT_ENTRY = {
   version: "1.4.0",
   date: "2026-12-06",
   summary: {
-    en: "Hand work to a bot (beta) · connect outside tools · a much better phone app · simpler device connections",
-    ko: "봇에게 일 맡기기 (베타) · 외부 도구 연결 · 크게 좋아진 폰 앱 · 쉬워진 기기 연결",
-    "zh-CN": "把工作交给机器人（测试版） · 连接外部工具 · 大幅改进的手机应用 · 更简单的设备连接",
-    ja: "ボットに仕事を任せる（ベータ） · 外部ツールの接続 · 大きく良くなったスマホアプリ · 簡単になったデバイス接続",
+    en: "Hand work to a bot (beta) · connect tools to a bot · a much better phone app · simpler device connections",
+    ko: "봇에게 일 맡기기 (베타) · 봇에 외부 도구 연결 · 크게 좋아진 폰 앱 · 쉬워진 기기 연결",
+    "zh-CN": "把工作交给机器人（测试版） · 把外部工具连接到机器人 · 大幅改进的手机应用 · 更简单的设备连接",
+    ja: "ボットに仕事を任せる（ベータ） · ボットへの外部ツールの接続 · 大きく良くなったスマホアプリ · 簡単になったデバイス接続",
   },
   highlights: [
     {
@@ -40,10 +39,10 @@ export const DRAFT_ENTRY = {
       settings: null,
       measure: "hide_bot_connected",
       text: {
-        en: { title: "Connect outside tools to a bot or to all of Hide", line: "A bot connection talks with that bot only; a full connection uses all of Hide." },
-        ko: { title: "외부 도구를 봇이나 Hide 전체에 연결해요", line: "봇 연결은 그 봇하고만, 전체 연결은 Hide 전체를 써요." },
-        "zh-CN": { title: "把外部工具连接到机器人或整个 Hide", line: "机器人连接只和那个机器人对话，完全连接使用整个 Hide。" },
-        ja: { title: "外部ツールをボットや Hide 全体に接続できます", line: "ボット接続はそのボットとだけ、フル接続は Hide 全体を使います。" },
+        en: { title: "Connect an outside tool to a bot", line: "From the bot’s overview, let a tool hand it work and answer its questions." },
+        ko: { title: "외부 도구를 봇에 연결해요", line: "봇 개요에서 연결하면 도구가 그 봇에게 일을 맡기고 질문에 답할 수 있어요." },
+        "zh-CN": { title: "把外部工具连接到机器人", line: "在机器人概览中连接后，工具可以把工作交给该机器人并回答它的问题。" },
+        ja: { title: "外部ツールをボットに接続できます", line: "ボットの概要から接続すると、そのボットに仕事を任せて質問に答えられます。" },
       },
     },
     {
@@ -76,6 +75,12 @@ export const DRAFT_ENTRY = {
     },
   ],
   changes: [
+    { kind: "change", text: {
+      en: "Programs on this computer can now use Hide without a connection. Your bot connections and past posts stay as they are.",
+      ko: "이 컴퓨터의 프로그램은 이제 연결 없이 Hide를 쓰고, 기존 봇 연결과 지난 글은 그대로 유지돼요.",
+      "zh-CN": "这台电脑上的程序现在无需连接就能使用 Hide，已有的机器人连接和过去的帖子保持不变。",
+      ja: "このコンピュータのプログラムは接続なしで Hide を使えるようになり、既存のボット接続と過去の投稿はそのまま残ります。",
+    } },
     { kind: "change", text: { en: "In conversation mode, what an agent did and its letters gather on one line beside its words, and a question is one sentence.", ko: "대화 모드에서 에이전트가 한 일과 편지가 말 옆 선 하나에 모이고, 질문은 한 문장으로 보여요.", "zh-CN": "在对话模式中，智能体做的事和信件汇集在话语旁的一条线上，提问只有一句话。", ja: "会話モードで、エージェントがしたことと手紙が言葉の横の1本の線にまとまり、質問は1文で表示されます。" } },
     { kind: "fix", text: { en: "A link in a conversation opens just like a link in the terminal.", ko: "대화 속 링크가 터미널 링크와 똑같이 열려요.", "zh-CN": "对话中的链接和终端里的链接打开方式一样。", ja: "会話の中のリンクがターミナルのリンクと同じように開きます。" } },
     { kind: "change", text: { en: "Search finds missions and automations from any screen.", ko: "검색이 어느 화면에서든 미션과 자동화까지 찾아요.", "zh-CN": "在任何画面都能搜索到任务和自动化。", ja: "検索がどの画面からでもミッションと自動化まで見つけます。" } },

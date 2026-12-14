@@ -4,12 +4,10 @@ import path from "node:path";
 import { toPage } from "../../desktop/src/main/wirePath";
 import { listedWorkspaces, type DeskMentions, type DeskSection, type DeskThreadsSection, type Workspace } from "../src/snapshot";
 import { installAgentRunner } from "./agent-pane";
-import { bundledExecutable } from "./bundled-app";
+import { prepareBotSeat } from "./bot-seat";
 import { startFixture } from "./engine-fixture";
-import { deskStore } from "./hide-bot-stack";
 import { connectControl, useControl } from "./hided-control.mjs";
 import { startHided } from "./hided-fixture";
-import { fixtureExecutable } from "./platform-fixture";
 import { git } from "./work-prs-fixture";
 
 // Only a real seat, daemon and child pane together prove that a worker
@@ -23,37 +21,14 @@ test("a bot thread runs hide mission in its own folder unless a project is selec
   const repo = toPage(fs.realpathSync.native(project));
   let daemon = await startHided(engine, "bot-mission", undefined, {}, true);
   try {
-    const name = "@agentclientprotocol/claude-agent-acp";
-    const version = JSON.parse(fs.readFileSync("../contracts/desk-adapters/claude/package.json", "utf8")).dependencies[name];
-    const dir = path.join(daemon.home, ".hide", "desk-adapters", "claude-" + version);
-    const pkg = path.join(dir, "node_modules", name);
-    // Desk starts the seat with the account environment. On Windows its
-    // USERPROFILE can differ from daemon.home. Exchange files beside the
-    // temporary adapter so neither process has to guess the other's home.
-    const seat = path.join(pkg, "dist");
-    fs.mkdirSync(seat, { recursive: true });
-    fs.copyFileSync("../web/e2e/bot-mission-seat.cjs", path.join(seat, "index.js"));
-    fs.writeFileSync(path.join(seat, "fixture.json"), JSON.stringify({ cli: bundledExecutable("hide"), repo }));
-    fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name, version }));
-    fs.writeFileSync(path.join(dir, ".hide-installed"), "");
-    fs.copyFileSync(process.execPath, path.join(engine.root, "bin", fixtureExecutable("node")));
-    daemon = await daemon.restart((stateDir) => {
-      fs.mkdirSync(path.join(stateDir, "desk", "threads"), { recursive: true });
-      fs.writeFileSync(path.join(stateDir, "desk", "desk.json"), deskStore());
-    });
+    const prepared = await prepareBotSeat(engine, daemon);
+    daemon = prepared.daemon;
+    const { seat } = prepared;
     await useControl(await connectControl({ ...daemon, clientKind: "web" }), async (control) => {
       let sequence = 0;
       const call = (call: object) => control.send("desk_thread_call", { request_id: "test-" + ++sequence, call });
-      const onboarding = (rest: Record<string, unknown>) => (rest.ui_state as { agent_onboarding?: string })?.agent_onboarding;
-      await control.until((rest) => onboarding(rest) === "pending", "kit installed");
-      control.send("agent_onboarding_apply", { agents: ["claude-code"], finish: true });
-      await control.until((rest) => onboarding(rest) === "done", "onboarding");
       call({ bot_create: { name: "Reports", agent: "claude" } });
-      await control.until((_, { desk: section }) => {
-        const desk = section as DeskSection | null;
-        return desk?.bots?.some((bot) => bot.id === "b1")
-          && desk.agents.some((agent) => agent.id === "claude" && agent.state === "ready");
-      }, "bot seat ready");
+      await control.until((_, { desk }) => (desk as DeskSection | null)?.bots?.some((bot) => bot.id === "b1"), "bot made");
       // An empty catalog only means "no project" once the initial read has finished.
       await control.until((rest) => rest.git_worktrees_loading === false, "the project catalog read");
       const folder = path.join(daemon.stateDir, "desk", "bots", "b1");

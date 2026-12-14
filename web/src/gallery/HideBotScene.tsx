@@ -20,7 +20,6 @@ import { quotedText, type DeskQuote } from "../deskQuote";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useFollowInterfaceLanguage } from "../i18n/translator";
 import { BotsTab } from "../settings/BotsTab";
-import { ExternalToolsTab } from "../settings/ExternalToolsTab";
 import type { BotWeek } from "../generated/hided-ws";
 import type { AgentRow, Automation, DeskBot, DeskBotPart, DeskContextUsage, DeskGlanceFile, DeskOutput, DeskSection, DeskThreadChildSession, DeskThreadMade, DeskThreadAsk, DeskThreadPage, DeskThreadProject, DeskThreadRow, DeskThreadsSection, Mission, SessionPull } from "../snapshot";
 import { NOTHING_UNDER_WAY } from "../pairing";
@@ -54,7 +53,6 @@ export const HIDE_BOT_SCENES = [
   { state: "blocked", label: "⑤ A thread whose agent is signed out: read only, a line to Settings › Agents (B31)" },
   { state: "needs-you", label: "⑦ The sidebar: the Hide Bot row's dot, two threads that ask in 내 차례 (B10, B54), a read line resting, a reply to read and two threads at work (operator 2026-12-11)" },
   { state: "settings", label: "⑥ Settings › 봇: the line naming the bots, the Hide Bot switch, where tasks run and the conversation cap, no limit by default (B27; PRD external-connections B43; mission-135)" },
-  { state: "bots", label: "Settings › 외부 연결 with no connection yet (PRD external-connections B20)" },
   { state: "projects-1", label: "⑫ 1 / 개요 A: start folder creator; only the thread that also touched hide-app names it with +; 개요 stands creator first with 시작 폴더, its sessions, files and newest threads, then hide-app with its session and mission" },
   { state: "projects-2", label: "⑫ 2: Hide with no start folder; each row names every project it worked in, 개요 ends with 프로젝트 없음" },
   { state: "projects-3", label: "⑫ 3: moved from creator to hide-app; old threads keep creator, 시작 폴더 moves to hide-app even with fewer threads" },
@@ -669,8 +667,6 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     </aside>
   ) : state === "settings" ? (
     <div className="w-(--size-settings-sheet-w) max-w-full p-xl"><BotsTab actions={actions} /></div>
-  ) : state === "bots" ? (
-    <div className="w-(--size-settings-sheet-w) max-w-full p-xl"><ExternalToolsTab actions={actions} /></div>
   ) : <DeskScreen actions={actions} />;
   return (
     <TooltipProvider>

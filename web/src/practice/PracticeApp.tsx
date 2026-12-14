@@ -13,7 +13,7 @@ import { PALETTE_HIDE_CLASS, readColorTheme, readTheme, resolveTheme } from "../
 import { useUiStore } from "../ui";
 import type { PracticeChapter } from "./chapter";
 import { CHAPTERS, nextChapter } from "./chapters";
-import { PRACTICE_CHANNEL, type ChapterProgress, type PracticeMessage, type PracticeProgress, type ShellAnswer } from "./channel";
+import { currentProgress, PRACTICE_CHANNEL, type ChapterProgress, type PracticeMessage, type PracticeProgress, type ShellAnswer } from "./channel";
 import { holdPageClipboard } from "./clipboard";
 import { HUB_CSS } from "./coachStyle";
 import { keyParts } from "./PracticeCoach";
@@ -138,7 +138,7 @@ export function PracticeApp({ opening = null, show = false }: { opening?: string
     document.title = t("practice.hubTitle");
   }, [t]);
 
-  const progress: PracticeProgress = useMemo(() => answer?.progress ?? {}, [answer?.progress]);
+  const progress = useMemo(() => currentProgress(answer?.progress ?? {}), [answer?.progress]);
   const operator: OperatorChoices = useMemo(() => ({ shortcut_bindings: answer?.shortcut_bindings, browser_shortcut_bindings: answer?.browser_shortcut_bindings }), [answer?.shortcut_bindings, answer?.browser_shortcut_bindings]);
 
   const chapter = playing?.chapter;
