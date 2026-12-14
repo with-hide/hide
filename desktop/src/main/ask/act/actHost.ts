@@ -186,6 +186,9 @@ const sendByUser = (why: string): ActResult =>
 
 const gone = (): ActResult => refused("element_not_found", "The element is no longer in the window, or another element took its place", "Run `hide app read` and act on a fresh ref");
 
+const noListAround = (): ActResult =>
+  refused("element_not_found", "No list around the element scrolls it into view", "Run `hide app read` and scroll the list it is in by direction, or by a ref inside that list");
+
 const listGone = (): ActResult => refused("element_not_found", "The list it scrolled is no longer in the window", "Run `hide app read` and scroll by a fresh ref");
 
 export class ActHost {
@@ -689,14 +692,11 @@ export class ActHost {
       }
       current = scrolled.after;
       const matchedTarget = findMatchingNode(current.snapshot.tree, target);
-      // The list it scrolls in, found again for sure, or none was ever found; a list that left the window is never replaced by another.
-      if (container) {
-        const kept = findSameNode(current.snapshot.tree, container);
-        if (!kept) return listGone();
-        container = kept;
-      } else {
-        container = findScrollContainer(current.snapshot.tree);
-      }
+      // The list the element sits in, fixed before the first step and found again for sure; with none around it, or once it left the window, no other list and no window point is ever guessed.
+      if (!container) return noListAround();
+      const kept = findSameNode(current.snapshot.tree, container);
+      if (!kept) return listGone();
+      container = kept;
       direction = directionToward(matchedTarget?.bounds, container?.bounds ?? current.window.bounds);
     } else {
       const base = await this.baseline(request);

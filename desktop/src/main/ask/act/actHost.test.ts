@@ -48,6 +48,8 @@ type FakeWorld = {
   editDuringSetValue?: string;
   /** The first act child waits past its time behind a pick's reads and never starts. */
   firstNotStarted: boolean;
+  /** The far row sits outside any list. */
+  rowOutsideList: boolean;
   /** After the first act child, the message list is replaced by another list in another place. */
   listSwapAfterAct: boolean;
   listSwapped: boolean;
@@ -108,6 +110,7 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     sendKeepsDraft: false,
     impostor: false,
     listSwapAfterAct: false,
+    rowOutsideList: false,
     listSwapped: false,
     manyButtonsOnSend: 0,
     setValueMode: "ok",
@@ -151,7 +154,7 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
       available_actions: ["Scroll"],
       children: [
         ...world.messages.map((text, index) => ({ role: "statictext", value: text, bounds: { x: 40, y: 60 + index * 40 - world.scrollTop, width: 500, height: 30 } })),
-        { ref_id: `@${s}:e9`, role: "link", name: "Old Message", states: itemY > 430 || itemY < 40 ? ["offscreen"] : [], bounds: { x: 40, y: itemY, width: 500, height: 30 } },
+        ...(world.rowOutsideList ? [] : [{ ref_id: `@${s}:e9`, role: "link", name: "Old Message", states: itemY > 430 || itemY < 40 ? ["offscreen"] : [], bounds: { x: 40, y: itemY, width: 500, height: 30 } }]),
         { ref_id: `@${s}:sb1`, role: "scrollbar", name: "Vertical", value: world.scrollbarValue, bounds: { x: 700, y: 40, width: 16, height: 420 }, available_actions: ["SetValue"] },
       ],
     },
@@ -175,6 +178,9 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
       ],
     },
   ];
+  if (world.rowOutsideList) {
+    children.push({ ref_id: `@${s}:e9`, role: "link", name: "Old Message", states: ["offscreen"], bounds: { x: 40, y: 900, width: 500, height: 30 } });
+  }
   if (world.manyButtons > 0) {
     children.splice(2, 0, {
       role: "toolbar",
@@ -477,6 +483,13 @@ describe("ActHost", () => {
 
   it("stops a scroll whose list left the window, and never moves another list or points at the window's middle", async () => {
     const { act, world } = makeHarness({ scrollToMode: "unsupported", listSwapAfterAct: true });
+    const read = ok(await act({ conversationId: "thread:5", action: { kind: "read" } }));
+    expect(await act({ conversationId: "thread:5", action: { kind: "scroll", ref: refOf(read.read, "Old Message") } })).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect(world.scrollTop).toBe(0);
+  });
+
+  it("guesses no list for an element that sits in none: refused, nothing scrolled, no point given", async () => {
+    const { act, world } = makeHarness({ scrollToMode: "unsupported", rowOutsideList: true });
     const read = ok(await act({ conversationId: "thread:5", action: { kind: "read" } }));
     expect(await act({ conversationId: "thread:5", action: { kind: "scroll", ref: refOf(read.read, "Old Message") } })).toMatchObject({ status: "refused", code: "element_not_found" });
     expect(world.scrollTop).toBe(0);
