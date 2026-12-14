@@ -32,6 +32,12 @@ import { askCall, askKey, bundleFiles, modKey, targetWords } from "./ask";
 
 const NOTHING = () => undefined;
 
+/**
+ * The host's bridge with `openHide` (node desktop, decided 2026-12-14): show or make Hide's main window on Hide Bot's
+ * room, for ⌘Enter when no main window is open to take the `window_call`. Optional until the contract carries it.
+ */
+type AskBridge = HideAskBridge & { openHide?: () => void };
+
 /** The page's own link to Hide: the shell's connection, which brings the store its snapshot, and the calls Hide Bot's threads and files ride on. */
 function useAskConnection(): RefObject<DispatchFn | null> {
   const dispatch = useRef<DispatchFn | null>(null);
@@ -87,7 +93,7 @@ function useAskUpdate(bridge: HideAskBridge | null, onPress: () => void): AskUpd
   return update;
 }
 
-export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; platform: string }) {
+export function AskApp({ bridge, platform }: { bridge: AskBridge | null; platform: string }) {
   const { t } = useInterfaceTranslation();
   const dispatch = useAskConnection();
   const live = useShellStore((s) => s.connection === "live");
@@ -135,7 +141,11 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     if (since === null) setSince(newest.current + 1);
     if (update) setSpent(update.session);
     bridge?.endPicking();
-    if (open) bridge?.close();
+    if (open) {
+      // A main window open now comes to the conversation by the `window_call` the send made; with none, the host opens one.
+      bridge?.openHide?.();
+      bridge?.close();
+    }
   };
   // A send pressed while the pick was read goes as soon as the read ends, read or failed.
   useEffect(() => {

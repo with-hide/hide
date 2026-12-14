@@ -27,6 +27,7 @@ async function standInHost(page: Page) {
       },
       endPicking: () => host.calls.push("endPicking"),
       close: () => host.calls.push("close"),
+      openHide: () => host.calls.push("openHide"),
       setHeight: () => undefined,
     };
   });
@@ -104,7 +105,7 @@ test("a question from the small window joins the hotkey conversation, answers th
     await box.fill("Put it in the calendar");
     await box.press("Meta+Enter");
     await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toContainText("Put it in the calendar");
-    expect(await host.calls()).toEqual(["endPicking", "endPicking", "close"]);
+    expect(await host.calls()).toEqual(["endPicking", "endPicking", "openHide", "close"]);
     await expect(page.locator("[data-desk-thread-row]")).toHaveCount(0);
   } finally {
     daemon.stop();

@@ -49,7 +49,7 @@ const bundle: AskBundle = {
 const ready = (session: string, app = "Slack"): AskUpdate => ({ session, picking: true, state: "ready", target: { kind: "window", app, title: "#general" }, bundle: { ...bundle, app: { name: app, pid: 1 } }, failure: null });
 
 let push: (update: AskUpdate) => void = () => undefined;
-let bridge: HideAskBridge & { endPicking: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> };
+let bridge: HideAskBridge & { endPicking: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; openHide: ReturnType<typeof vi.fn> };
 let root: ReturnType<typeof createRoot> | null = null;
 const saved = useShellStore.getState();
 
@@ -66,6 +66,7 @@ beforeEach(() => {
     },
     endPicking: vi.fn(),
     close: vi.fn(),
+    openHide: vi.fn(),
     setHeight: () => undefined,
   };
   useShellStore.setState({ connection: "live" });
@@ -131,7 +132,10 @@ it("sends and opens the conversation in Hide on ⌘Enter, Ctrl+Enter off macOS, 
   await type("캘린더에 넣어줘");
   await press("Enter", { ctrlKey: true });
   expect(calls.sends[0]).toMatchObject({ text: "캘린더에 넣어줘", open: true });
+  // Hide's main window is shown by the host, then the small window hides.
+  expect(bridge.openHide).toHaveBeenCalledOnce();
   expect(bridge.close).toHaveBeenCalledOnce();
+  expect(bridge.openHide.mock.invocationCallOrder[0]).toBeLessThan(bridge.close.mock.invocationCallOrder[0]!);
 });
 
 it("hides on Esc and keeps the words for the next press", async () => {
@@ -140,6 +144,7 @@ it("hides on Esc and keeps the words for the next press", async () => {
   await type("쓰던 글");
   await press("Escape");
   expect(bridge.close).toHaveBeenCalledOnce();
+  expect(bridge.openHide).not.toHaveBeenCalled();
   expect(calls.sends).toEqual([]);
   await act(async () => push(ready("p2", "KakaoTalk")));
   expect(box().value).toBe("쓰던 글");
