@@ -124,6 +124,9 @@ const ENDED_TURNS: usize = record::TURNS * 8;
 /// The line `거절…` sends Desk; a longer one is refused with the answer.
 const MAX_REFUSAL_BYTES: usize = 2048;
 
+/// The hotkey conversations whose picked window is kept (`Desk::picked`).
+const PICKED_KEPT: usize = 32;
+
 #[derive(Default)]
 pub(super) struct Desk {
     store: Option<DeskStore>,
@@ -200,6 +203,11 @@ pub(super) struct Desk {
     /// The files of posts cancelled while they waited, held for the box
     /// that took them back (B24); never stored.
     kept: std::collections::VecDeque<thread_call::Kept>,
+    /// Each hotkey conversation's latest picked window, by thread, the
+    /// oldest let go past [`PICKED_KEPT`] (mission-156 round 2: `hide app`
+    /// acts on it by default); never stored, since a window's id does not
+    /// outlive its app.
+    picked: std::collections::VecDeque<(u64, crate::model::DeskPicked)>,
     /// What the label pipeline reads of the threads and says back
     /// (`labels.rs`, PRD bot-thread-analysis).
     labels: labels::DeskLabels,

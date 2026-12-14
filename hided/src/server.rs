@@ -2722,16 +2722,13 @@ async fn scoped_client_loop(
                                         )?
                                     }
                                     ScopedRequest::AppAct(command) => {
-                                        let thread_id = core.desk_caller_thread(&cap.pane_id);
-                                        let conversation_id = thread_id.map_or_else(
-                                            || cap.pane_id.clone(),
-                                            |thread| format!("thread:{thread}"),
-                                        );
+                                        let conversation =
+                                            core.desk_caller_conversation(&cap.pane_id);
                                         crate::app_cli::forward(
                                             &browser_control,
                                             &command,
-                                            &conversation_id,
-                                            thread_id,
+                                            &cap.pane_id,
+                                            conversation.as_ref(),
                                         )
                                         .map_err(|(reason, next)| (reason.to_owned(), next))?
                                     }

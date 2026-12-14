@@ -2929,6 +2929,23 @@ impl Runtime {
         self.desk_grant_thread(grant)
     }
 
+    /// The window `caller`'s thread was last asked over with the hotkey
+    /// (mission-156 round 2, A2): `hide app` acts on it by default.
+    pub(crate) fn desk_caller_picked(&self, caller: &str) -> Option<&crate::model::DeskPicked> {
+        let thread = self.desk_caller_thread(caller)?;
+        self.desk.picked.iter().find(|(kept, _)| *kept == thread).map(|(_, picked)| picked)
+    }
+
+    /// Keeps `picked` as `thread`'s window, the oldest conversation's let
+    /// go past `PICKED_KEPT`.
+    pub(super) fn desk_keep_picked(&mut self, thread: u64, picked: crate::model::DeskPicked) {
+        self.desk.picked.retain(|(kept, _)| *kept != thread);
+        self.desk.picked.push_back((thread, picked));
+        while self.desk.picked.len() > super::PICKED_KEPT {
+            self.desk.picked.pop_front();
+        }
+    }
+
     /// Whether thread `thread` is one this machine keeps.
     pub(in crate::runtime) fn desk_thread_exists(&self, thread: u64) -> bool {
         self.desk.threads.line(thread).is_some()

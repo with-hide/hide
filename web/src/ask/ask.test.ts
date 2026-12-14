@@ -70,6 +70,8 @@ describe("one send", () => {
     const call = askCall({ bot: "hide", text: "이거 뭐야?", bundle, stages: ["r-0"], intent: "k", open: false });
     expect(call.send).toMatchObject({ bot: "hide", text: "이거 뭐야?", source: "hotkey", stages: ["r-0"], intent: "k" });
     expect(call.send.context).toContain('"배포 몇 시?"');
+    // The window it was asked over goes with it, the default for `hide app` in that conversation.
+    expect(call.send.picked).toEqual({ app: bundle.app.name, pid: bundle.app.pid, window_id: bundle.window.id, title: bundle.window.title });
     expect(call.send).not.toHaveProperty("open");
     const bare = askCall({ bot: "hide", text: "이어서", bundle: null, stages: [], intent: "k2", open: true });
     expect(bare.send).toEqual({ bot: "hide", text: "이어서", mentions: [], source: "hotkey", intent: "k2", open: true });

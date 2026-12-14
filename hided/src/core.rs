@@ -202,9 +202,9 @@ enum Command {
         send: hide_core::DeskThreadSend,
         reply: Sender<Result<serde_json::Value, String>>,
     },
-    DeskCallerThread {
+    DeskCallerConversation {
         caller: String,
-        reply: Sender<Option<u64>>,
+        reply: Sender<Option<(u64, Option<hide_core::DeskPicked>)>>,
     },
     Automation {
         call: hide_core::automations::Call,
@@ -1166,11 +1166,16 @@ impl CoreHandle {
             .settle()
     }
 
-    /// The Hide Bot thread number a Desk seat caller runs in, if any.
-    pub fn desk_caller_thread(&self, caller: &str) -> Option<u64> {
+    /// The Hide Bot thread a Desk seat caller runs in, and the window its
+    /// conversation was last asked over with the hotkey (`hide app`'s
+    /// default window).
+    pub fn desk_caller_conversation(
+        &self,
+        caller: &str,
+    ) -> Option<(u64, Option<hide_core::DeskPicked>)> {
         let (reply, result) = mpsc::channel();
         self.commands
-            .send(Command::DeskCallerThread {
+            .send(Command::DeskCallerConversation {
                 caller: caller.to_owned(),
                 reply,
             })
@@ -2526,8 +2531,8 @@ fn owner_loop(
             } => {
                 let _ = reply.send(core.desk_thread_talk(&caller, send));
             }
-            Command::DeskCallerThread { caller, reply } => {
-                let _ = reply.send(core.desk_caller_thread(&caller));
+            Command::DeskCallerConversation { caller, reply } => {
+                let _ = reply.send(core.desk_caller_conversation(&caller));
             }
             Command::Automation {
                 call,

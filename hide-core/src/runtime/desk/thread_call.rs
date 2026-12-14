@@ -208,6 +208,9 @@ impl Runtime {
         {
             return Err("message_size");
         }
+        if send.picked.as_ref().is_some_and(|picked| !picked.fits()) {
+            return Err("message_size");
+        }
         // A source message joins its bot's one conversation from there,
         // which the first one makes (mission-156, E2); it names no thread.
         let source = send.source;
@@ -315,6 +318,13 @@ impl Runtime {
                 (thread, item)
             }
         };
+        // The window a source message was asked over is its conversation's
+        // for `hide app` until the next one (mission-156 round 2, A2).
+        if source.is_some()
+            && let Some(picked) = send.picked.take()
+        {
+            self.desk_keep_picked(thread, picked);
+        }
         // The box it was written in is sent from: the seat it opened ahead
         // is the message's now (mission-132).
         let from = match send.thread {
@@ -2032,6 +2042,37 @@ pub(super) mod tests {
             DESK_QUEUED_MAX - 1
         );
         assert_eq!(left["row"]["state"], "stopped");
+    }
+
+    /// Mission-156 round 2, A2: a hotkey message's picked window is its
+    /// conversation's for `hide app` until the next hotkey message, an
+    /// ordinary reply leaves it, and a field past its cap is refused.
+    #[test]
+    fn a_hotkey_message_s_picked_window_is_its_conversation_s_until_the_next() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let picked = |window: &str| json!({"app": "Slack", "pid": 42, "window_id": window, "title": "DM"});
+        let ask = |text: &str, window: &str| json!({"send": {"text": text, "source": "hotkey", "picked": picked(window)}});
+        let kept = |runtime: &Runtime, thread: u64| {
+            runtime
+                .desk
+                .picked
+                .iter()
+                .find(|(kept, _)| *kept == thread)
+                .map(|(_, picked)| picked.window_id.clone())
+        };
+        assert_eq!(call(&mut runtime, ask("써줘", "w-1")).unwrap()["thread"], 1);
+        assert_eq!(kept(&runtime, 1).as_deref(), Some("w-1"));
+        call(&mut runtime, ask("보내줘", "w-2")).unwrap();
+        assert_eq!(kept(&runtime, 1).as_deref(), Some("w-2"));
+        call(&mut runtime, json!({"send": {"thread": 1, "text": "그리고", "picked": picked("w-9")}})).unwrap();
+        assert_eq!(kept(&runtime, 1).as_deref(), Some("w-2"), "only a hotkey message names the window");
+        let long = "x".repeat(crate::model::DESK_PICKED_BYTES + 1);
+        assert_eq!(
+            call(&mut runtime, ask("길어", &long)).unwrap_err(),
+            "message_size"
+        );
+        assert_eq!(kept(&runtime, 1).as_deref(), Some("w-2"));
     }
 
     /// Mission-156, E2 to E4: every hotkey message to a bot joins its one

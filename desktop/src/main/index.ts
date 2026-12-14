@@ -166,7 +166,6 @@ if (!app.requestSingleInstanceLock()) {
           language: () => ({ code: language.language, t: language.t }),
           notify: (id, title, body) => host.notifyHost(id, title, body),
           windowsChanged: lastWindowCheck,
-          onPickedTarget: (target) => act?.setPickedTarget(target),
           distDir: __dirname,
           chord,
           background: __HIDE_BACKGROUND__,

@@ -1203,9 +1203,16 @@ impl Core {
         Ok(value)
     }
 
-    /// The Hide Bot thread a Desk seat caller runs in, if any (`hide app` submit logging and takeover routing).
-    pub fn desk_caller_thread(&self, caller: &str) -> Option<u64> {
-        lock_recover(&self.runtime).desk_caller_thread(caller)
+    /// The thread a Desk seat caller runs in and the window its
+    /// conversation was last asked over with the hotkey (`hide app`'s
+    /// default window).
+    pub fn desk_caller_conversation(
+        &self,
+        caller: &str,
+    ) -> Option<(u64, Option<crate::model::DeskPicked>)> {
+        let runtime = lock_recover(&self.runtime);
+        let thread = runtime.desk_caller_thread(caller)?;
+        Some((thread, runtime.desk_caller_picked(caller).cloned()))
     }
 
     /// `hide thread ask` (PRD Hide Bot 2 B18): the caller's thread asks the
