@@ -89,6 +89,8 @@ type Session = {
   frames: Promise<Map<string, AdRect>> | null;
   displays: AdRect[];
   target: Target;
+  /** The pick was voided (`voidPick`): the target is the window only for the outline, and no pick stands until the operator points again. */
+  voided: boolean;
   /** Bumped by each click or drag of the operator's, never by a frame arriving: a read finishes only for the pick it began for. */
   pick: number;
   reads: Map<string, Promise<WindowRead>>;
@@ -108,11 +110,18 @@ const PRIVACY_PANES: Record<Missing, string> = {
 };
 
 /**
- * A reader failure's code as the log keeps it: agent-desktop's own codes and the reader's (`timed_out`,
- * `PERM_DENIED`) are words, while a thrown message may hold a path or what was read, so anything else is `other`.
+ * The read failures' codes the log may keep: the reader's own (`agentDesktop.ts`) and agent-desktop's error codes.
+ * Anything else, such as a thrown message that may hold a path or what was read, is logged as `other`.
  */
+const LOGGED_CODES = new Set([
+  "spawn_failed", "timed_out", "too_large", "not_json", "windows_shape", "snapshot_shape", "stopped", "cancelled",
+  "ACTION_FAILED", "ACTION_NOT_SUPPORTED", "AMBIGUOUS_TARGET", "APP_NOT_FOUND", "APP_UNRESPONSIVE", "ELEMENT_NOT_FOUND",
+  "INTERNAL", "INVALID_ARGS", "NOTIFICATION_NOT_FOUND", "PERM_DENIED", "PLATFORM_NOT_SUPPORTED", "POLICY_DENIED",
+  "SANDBOX_NOT_FOUND", "SNAPSHOT_NOT_FOUND", "STALE_REF", "TEXT_DROPPED", "TIMEOUT", "TREE_TOO_LARGE", "WINDOW_NOT_FOUND",
+]);
+
 function loggedCode(code: string): string {
-  return /^[A-Za-z_]{1,40}$/.test(code) ? code : "other";
+  return LOGGED_CODES.has(code) ? code : "other";
 }
 
 /** Windows a pick offers and reads at most, front to back: more would keep more trees and pictures than a pick needs; the rest are counted in the log. */
@@ -236,7 +245,7 @@ export class AskHost {
         return;
       }
       const frames = this.deps.frames ? this.deps.frames.read(windows.map((window) => window.id)) : null;
-      const session: Session = { id, generation, capturedAt, coords, windows, listed: new Map(windows.map((window) => [window.id, window.bounds])), shots, pictures, frames, displays: displays.map((display) => coords.toNative(display.bounds)), target: { kind: "window", window: front }, pick: 0, reads: new Map(), snapshots: new Map(), elements: new Map() };
+      const session: Session = { id, generation, capturedAt, coords, windows, listed: new Map(windows.map((window) => [window.id, window.bounds])), shots, pictures, frames, displays: displays.map((display) => coords.toNative(display.bounds)), target: { kind: "window", window: front }, voided: false, pick: 0, reads: new Map(), snapshots: new Map(), elements: new Map() };
       this.session = session;
       // I1: read the front window immediately at press (warming slow Electron/Chromium trees); other windows load lazily on first hover so they never clog the serial reader queue.
       this.readWindow(session, front);
@@ -349,11 +358,12 @@ export class AskHost {
     const hit = shown.element !== null ? session.elements.get(window.id)?.find((element) => element.id === shown.element) : undefined;
     if (shown.element !== null && !hit) return this.voidPick(session, window, "");
     if (hit) {
-      if (session.target.kind === "element" && session.target.window.id === window.id && session.target.element.id === hit.id) return;
+      if (!session.voided && session.target.kind === "element" && session.target.window.id === window.id && session.target.element.id === hit.id) return;
       this.retarget(session, { kind: "element", window, element: hit });
       return;
     }
-    if (session.target.kind === "window" && session.target.window.id === window.id) return;
+    // The window already picked is picked again only after a void, when nothing stands for it.
+    if (!session.voided && session.target.kind === "window" && session.target.window.id === window.id) return;
     this.retarget(session, { kind: "window", window });
   }
 
@@ -364,6 +374,7 @@ export class AskHost {
    */
   private voidPick(session: Session, window: PickWindow, role: string): void {
     session.pick += 1;
+    session.voided = true;
     session.target = { kind: "window", window };
     this.deps.log.event("ask.pick_stale", {});
     this.drawOverlays(session, this.deps.language().t);
@@ -381,6 +392,7 @@ export class AskHost {
 
   private retarget(session: Session, target: Target): void {
     session.target = target;
+    session.voided = false;
     session.pick += 1;
     this.deps.log.event("ask.target", { kind: target.kind });
     this.drawOverlays(session, this.deps.language().t);
@@ -626,7 +638,13 @@ export class AskHost {
 
   /** Draws the press on every display's overlay and shows it, without taking the keyboard; one that cannot show fails the pick. */
   private async showOverlays(session: Session, t: TFunction<"translation">): Promise<void> {
-    this.warm();
+    try {
+      this.warm();
+    } catch {
+      // The overlay could not be made (again: a pick's end could not remake it either): this pick ends and says so.
+      this.failPick("overlay");
+      return;
+    }
     const shown = await Promise.all(this.overlays.map((overlay) => overlay.ready));
     if (this.session !== session) return;
     if (shown.includes(false) || this.overlays.some((overlay) => overlay.window.isDestroyed())) {

@@ -3,7 +3,7 @@ import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_UPDATE_CHANNEL, PICK_PO
 import type { AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 
 // A stand-in Electron: windows that record what they are sent, the IPC handlers the host registers, one display.
-const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, displays: 1, overlayFailsAt: 0, overlaysMade: 0 }));
+const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[] }));
 type FakeWindow = { options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; webContents: unknown };
 vi.mock("electron", () => {
   class BrowserWindow {
@@ -15,7 +15,8 @@ vi.mock("electron", () => {
     webContents = { send: (channel: string, payload: unknown) => this.sent.push([channel, payload]), on: () => undefined, once: () => undefined, setWindowOpenHandler: () => undefined };
     constructor(options: Record<string, unknown>) {
       // An overlay the test says fails to make (`world.overlayFailsAt`, counted from 1) throws as Electron would.
-      if (options.focusable === false && ++world.overlaysMade === world.overlayFailsAt) throw new Error("overlay");
+      // `world.overlaysFail` makes every overlay from then on fail.
+      if (options.focusable === false && (++world.overlaysMade === world.overlayFailsAt || world.overlaysFail)) throw new Error("overlay");
       this.options = options;
       this.bounds = { x: 0, y: 0, width: 380, height: 176, ...(options as Partial<AdRect>) };
       world.windows.push(this as unknown as FakeWindow);
@@ -57,8 +58,9 @@ const { AskHost } = await import("./askHost");
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => (resolve = done));
-  return { promise, resolve };
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((done, fail) => ((resolve = done), (reject = fail)));
+  return { promise, resolve, reject };
 }
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const win = (id: string, app: string, bounds: AdRect, focused = false): AdWindow & { bounds: AdRect } => ({ id, title: app, app_name: app, pid: 100, is_focused: focused, bounds });
@@ -92,7 +94,7 @@ function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<voi
     daemonUrl: () => "http://127.0.0.1:4100/#token=t",
     language: () => ({ code: "en", t: ((key: string) => key) as never }),
     openHide: () => undefined,
-    notify: () => undefined,
+    notify: (id: string) => void world.notified.push(id),
     windowsChanged: () => undefined,
     distDir: "/app/dist",
     chord: "⌘⇧Space",
@@ -116,6 +118,8 @@ beforeEach(() => {
   world.displays = 1;
   world.overlayFailsAt = 0;
   world.overlaysMade = 0;
+  world.overlaysFail = false;
+  world.notified = [];
   world.windows.length = 0;
   world.ipc.clear();
   world.windowSources = null;
@@ -257,6 +261,10 @@ describe("a press", () => {
       expect([how, last.state, last.failure, last.target.kind]).toEqual([how, "failed", "gone", "element"]);
       // Nothing is ready for this pick afterwards: the front window's read, finished, is not sent in its place.
       expect(updates().filter((update) => update.state === "ready")).toEqual([]);
+      // Round 3, S3: the same window picked again after the void is read and ready, not taken as already picked.
+      click(300, 300, "w-1", null);
+      await flush();
+      expect(updates().at(-1)).toMatchObject({ state: "ready", target: { kind: "window" } });
       host.cool();
     }
   });
@@ -291,6 +299,36 @@ describe("a press", () => {
     expect((updates().at(-1) as unknown as { picking: boolean }).picking).toBe(false);
     world.overlayFailsAt = 0;
     host.cool();
+  });
+
+  // Round 3, O4: an overlay that could not be remade at a pick's end, and again at the next press, left a pick with no overlay.
+  it("ends the next press's pick and says so when its overlay cannot be made either", async () => {
+    const { host, closePick, logged } = setup();
+    host.warm();
+    await host.press();
+    await flush();
+    world.overlaysFail = true;
+    closePick();
+    expect(logged.some(([event]) => event === "ask.overlay_remake_failed")).toBe(true);
+    await host.press();
+    await flush();
+    expect(world.notified).toEqual(["ask-failed"]);
+    expect(logged.some(([event, fields]) => event === "ask.pick_failed" && (fields as { reason: string }).reason === "overlay")).toBe(true);
+    world.overlaysFail = false;
+    host.cool();
+  });
+
+  // Round 3, O1: a thrown message shaped like a word (a project's name) reached the log as the failure's code.
+  it("logs a read failure's code only when it is one the reader or agent-desktop defines", async () => {
+    const { host, reads, frames, logged, hover } = setup();
+    await host.press();
+    frames.resolve(new Map());
+    hover(1000, 300, "w-2");
+    // The reader turns a thrown message into its code (`agentDesktop.ts`): one shaped like a word, and one of agent-desktop's.
+    const { AgentDesktopError } = await import("./agentDesktop");
+    reads.get("w-2")!.reject(new AgentDesktopError("read", "Project_Alice"));
+    await flush();
+    expect(logged.filter(([event]) => event === "ask.read_failed").map(([, fields]) => fields)).toEqual([{ reason: "read", code: "other" }]);
   });
 
   // Review O4: opening in Hide sends endPicking and then close; the second end remade the overlay just made for the next press.
