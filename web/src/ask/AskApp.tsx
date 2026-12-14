@@ -181,9 +181,11 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
       bridge?.close();
     }
   };
-  // What a press inside the conversation would open is Hide's: the main window comes forward on the bot's room, which
-  // the core keeps on this conversation (E4), and the small window hides.
+  // What a press inside the conversation would open is Hide's: the windows of this machine come forward on that
+  // conversation by its number (a window open on another thread since included), the host shows one when none is open,
+  // and the small window hides (verify round 1, finding 4).
   const openHide = () => {
+    if (shown) void callDeskThreads({ open: { thread: shown.thread } });
     bridge?.openHide();
     hide();
   };

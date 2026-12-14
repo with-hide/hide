@@ -8,7 +8,7 @@ import path from "node:path";
 import { prepareBotSeat } from "./bot-seat";
 import { startFixture } from "./engine-fixture";
 import { startHided } from "./hided-fixture";
-import type { AskUpdate } from "../src/hostAsk";
+import { ASK_WINDOW, type AskUpdate } from "../src/hostAsk";
 
 test.describe.configure({ timeout: 180_000 }); // wait-ok: a fixture, a daemon and its bot seat, started and stopped whole
 
@@ -64,7 +64,19 @@ test("a question from the small window joins the hotkey conversation, answers th
     await expect(page.locator("[data-desk-chat-column] [data-desk-composer-input]")).toBeVisible();
 
     const ask = await page.context().newPage();
+    // The small window opens at its first height, and takes each height its page asks for as the host does.
+    await ask.setViewportSize({ width: ASK_WINDOW.width, height: ASK_WINDOW.initialHeight });
     const host = await standInHost(ask);
+    const follow = async () => {
+      for (let step = 0; step < 6; step += 1) {
+        const asked = (await host.heights()).at(-1);
+        if (asked === undefined) return;
+        const height = Math.min(Math.max(asked, ASK_WINDOW.minHeight), ASK_WINDOW.maxHeight);
+        if (height === ask.viewportSize()?.height) return;
+        await ask.setViewportSize({ width: ASK_WINDOW.width, height });
+        await ask.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      }
+    };
     await ask.goto(`${daemon.origin}/?ask=1&lang=en&host=electron&platform=darwin#token=${daemon.token}`);
     await host.push(pick("p1"));
     const box = ask.locator("[data-desk-composer-input]");
@@ -83,9 +95,11 @@ test("a question from the small window joins the hotkey conversation, answers th
     await expect(conversation).toContainText("What does this ask?");
     await expect(conversation).toContainText("Done");
     expect(await host.calls()).toEqual(["endPicking"]);
-    // The window grows with its answer: the height asked for takes in the whole conversation over the box.
-    const boxHeight = (await ask.locator("[data-ask-page] > [data-desk-composer]").boundingBox())!.height;
-    await expect.poll(async () => Math.max(...(await host.heights()))).toBeGreaterThan(boxHeight + (await conversation.evaluate((one) => one.scrollHeight)));
+    // The window grows with its answer: at the heights its page asked for, the whole conversation shows.
+    await expect.poll(async () => {
+      await follow();
+      return conversation.evaluate((one) => one.scrollHeight - one.clientHeight);
+    }).toBeLessThanOrEqual(0);
     const prompt = fs.readFileSync(path.join(prepared.seat, "last-prompt.txt"), "utf8");
     expect(prompt).toContain("What does this ask?");
     expect(prompt).toContain("<asked-over>");
@@ -111,6 +125,19 @@ test("a question from the small window joins the hotkey conversation, answers th
     await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toContainText("Put it in the calendar");
     expect(await host.calls()).toEqual(["endPicking", "endPicking", "openHide", "close"]);
     await expect(page.locator("[data-desk-thread-row]")).toHaveCount(0);
+
+    // ⌘Enter on an empty box sends nothing and brings Hide's window to the conversation drawn there, though it shows
+    // another thread now.
+    await page.locator("[data-desk-chat-column] [data-desk-composer-input]").fill("An ordinary post");
+    await page.locator("[data-desk-chat-column] [data-desk-composer-input]").press("Enter");
+    const ordinary = page.locator("[data-desk-thread-row]");
+    await expect(ordinary).toHaveCount(1);
+    await ordinary.locator("[data-desk-thread-open]").click();
+    await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toHaveCount(0);
+    const sent = (await host.calls()).length;
+    await box.press("Meta+Enter");
+    await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toBeVisible();
+    expect((await host.calls()).slice(sent)).toEqual(["openHide", "close"]);
   } finally {
     daemon.stop();
     engine.stop();

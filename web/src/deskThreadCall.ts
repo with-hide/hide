@@ -19,6 +19,8 @@ export type AskWay = "choice" | "direct";
  */
 export type DeskThreadCall =
   | { send: { thread?: number; bot?: string; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number; ask?: number; intent?: string; way?: AskWay; source?: DeskThreadSource; context?: string; open?: boolean } }
+  /** This machine's windows come forward on thread `thread` with nothing sent (the small window's ⌘Enter on an empty box). */
+  | { open: { thread: number } }
   /** `through` reaches back at least to that item, a find's hit on an older page (`DeskThreadRead`). */
   | { read: { thread: number; before?: number; through?: number } | { pane: string; before?: number } }
   /** `through` reaches back at least to that thread number, a find's hit on an older post. */
@@ -57,7 +59,7 @@ export type DeskBotEdit = {
   intent?: string;
 };
 
-type Answer<C> = C extends { send: unknown }
+type Answer<C> = C extends { send: unknown } | { open: unknown }
   ? { thread: number }
   : C extends { read: unknown }
     ? DeskThreadPage

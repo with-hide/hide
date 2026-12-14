@@ -69,6 +69,11 @@ pub fn spawn(
 /// once taken (`open`, the small window's ⌘Enter, mission-156): the bot it
 /// names, if it names one.
 fn opens(event: &Value) -> Option<Option<String>> {
+    // A window naming a thread to open with nothing to send (the small
+    // window's ⌘Enter on an empty box, a press in its conversation).
+    if event.pointer("/payload/call/open").is_some() {
+        return Some(None);
+    }
     let send = event.pointer("/payload/call/send")?;
     send.get("open")
         .and_then(Value::as_bool)
@@ -452,6 +457,24 @@ const INVALID: &str = "desk_thread_call_invalid";
 
 /// The call; `committed` turns true once its stages are committed.
 fn run(mut call: Value, calls: &impl Calls, committed: &Cell<bool>) -> Result<Value, Refused> {
+    // `open` {thread}: this machine's windows come forward on a thread that
+    // stands (mission-156, verify round 1): hided's alone, answered with the
+    // thread once the core says it is not gone, and `spawn` sends the
+    // `window_call`.
+    if let Some(open) = call.get("open") {
+        let thread = open
+            .get("thread")
+            .and_then(Value::as_u64)
+            .filter(|thread| *thread > 0)
+            .ok_or(INVALID)?;
+        let gone = serde_json::from_value(json!({"gone": {"threads": [thread]}}))
+            .map_err(|_| Refused::from(INVALID))?;
+        let answer = calls.call(gone)?;
+        if answer["gone"].as_array().is_some_and(|gone| !gone.is_empty()) {
+            return Err("thread_not_found".into());
+        }
+        return Ok(json!({ "thread": thread }));
+    }
     for kind in ["bot_create", "bot_edit"] {
         if let Some(edit) = call.get_mut(kind) {
             // A create sent again with its key answers the bot the first one
@@ -1078,5 +1101,22 @@ mod tests {
             opens(&event(true)).and_then(|bot| window_call(&refused, bot)),
             None
         );
+    }
+
+    /// Verify round 1 of mission-156: a window names a thread to open with
+    /// nothing to send; the windows come forward on it while it stands, and
+    /// a gone one or a malformed call brings nothing.
+    #[test]
+    fn a_named_thread_calls_the_windows_to_it_while_it_stands() {
+        let core = Recorded::default();
+        let event = json!({"payload": {"request_id": "r1", "call": {"open": {"thread": 5}}}});
+        let frame = answer(&event, &core);
+        assert_eq!(frame["payload"]["value"], json!({"thread": 5}), "{frame}");
+        assert_eq!(
+            opens(&event).and_then(|bot| window_call(&frame, bot)),
+            Some(json!({"desk_thread": {"thread": 5, "bot": null}}))
+        );
+        let bad = json!({"payload": {"request_id": "r2", "call": {"open": {"thread": 0}}}});
+        assert_eq!(answer(&bad, &core)["payload"]["ok"], false);
     }
 }

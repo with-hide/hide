@@ -19,12 +19,17 @@ const calls = vi.hoisted(() => ({
   /** What the next sends answer, in order, then `{thread: 4}`; a function answers when the test says. */
   answers: [] as unknown[],
   page: null as unknown,
+  opens: [] as unknown[],
 }));
 vi.mock("../ws", async (original) => ({ ...(await original<typeof import("../ws")>()), connectShell: () => ({ dispatch: (event: unknown) => (calls.dispatched.push(event), true), sendBinary: () => undefined, open: () => true, close: () => undefined, drop: () => undefined }) }));
 vi.mock("../deskThreadCall", async (original) => ({
   ...(await original<typeof import("../deskThreadCall")>()),
   configureDeskThreadCalls: () => null,
-  callDeskThreads: async (call: { send?: unknown; read?: unknown }) => {
+  callDeskThreads: async (call: { send?: unknown; read?: unknown; open?: unknown }) => {
+    if (call.open) {
+      calls.opens.push(call.open);
+      return { ok: true, value: call.open };
+    }
     if (call.send) {
       calls.sends.push(call.send);
       const next = calls.answers.shift() ?? { ok: true, value: { thread: 4 } };
@@ -69,6 +74,7 @@ beforeEach(() => {
   calls.dispatched = [];
   calls.answers = [];
   calls.page = null;
+  calls.opens = [];
   bridge = {
     onUpdate: (listener) => {
       push = listener;
@@ -298,6 +304,8 @@ it("opens the conversation in Hide on ⌘Enter with an empty box once one is dra
   await press("Enter");
   await press("Enter", { metaKey: true });
   expect(calls.sends).toHaveLength(1);
+  // The windows come to that conversation by its number, whatever thread one shows now.
+  expect(calls.opens).toEqual([{ thread: 4 }]);
   expect(bridge.openHide).toHaveBeenCalledOnce();
   expect(bridge.close).toHaveBeenCalledOnce();
 });
