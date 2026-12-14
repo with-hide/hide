@@ -181,14 +181,22 @@ if (!app.requestSingleInstanceLock()) {
           settle: (id, allow) => takeover?.settleFromMini(id, allow),
           stop: () => takeover?.stop(),
           expand: () => host.openHideBot(),
+          shown: () => takeover?.miniShown(),
+          // A mini gone while a step runs takes its 멈추기 with it: the step stops (review S8).
+          gone: () => takeover?.stop(),
+          toDip: (point) => (process.platform === "win32" ? screen.screenToDipPoint(point) : point),
         });
         const shownMini = mini;
         takeover = new Takeover({
+          ownPid: process.pid,
           act: actHost,
+          miniReady: (id) => shownMini.isShown(id),
           run: (action, stop) =>
             runScreenStep(action, tool, {
               stop,
               selectAll: selectAllChord(process.platform),
+              erase: "backspace",
+              avoid: (point) => shownMini.avoid(point),
               cursor: () => {
                 const at = screen.getCursorScreenPoint();
                 const native = process.platform === "win32" ? screen.dipToScreenPoint(at) : at;

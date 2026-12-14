@@ -1288,14 +1288,14 @@ impl Core {
         lock_recover(&self.runtime).set_screen_answers(Some(Arc::new(callback)));
     }
 
-    /// Takes down every screen question still waiting, once the desktop
-    /// host that held their requests quit or started again (mission-156
-    /// takeover); how many went.
-    pub fn desk_withdraw_screen_asks(&self) -> usize {
+    /// Takes down the screen questions still waiting whose requests no
+    /// desktop host in `live` (process ids) holds, once theirs quit or
+    /// crashed (mission-156 takeover); how many went.
+    pub fn desk_withdraw_screen_asks(&self, live: &[String]) -> usize {
         if !check_owner_thread(self, "desk.withdraw_screen_asks") {
             return 0;
         }
-        let gone = lock_recover(&self.runtime).desk_withdraw_screen_asks();
+        let gone = lock_recover(&self.runtime).desk_withdraw_screen_asks(live);
         if gone > 0 {
             notify_change(self);
         }

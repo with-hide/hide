@@ -1216,6 +1216,23 @@ impl Runtime {
         for number in numbers {
             self.desk.cleared.remove(number);
         }
+        // A screen question still waiting in one of them is declined, so the
+        // desktop host holding its request drops it (mission-156 takeover).
+        let screens: Vec<(u64, String)> = numbers
+            .iter()
+            .filter_map(|&number| {
+                let screen = self.desk.threads.line(number)?.ask.as_ref()?.screen.clone()?;
+                Some((number, screen))
+            })
+            .collect();
+        for (thread, id) in screens {
+            self.desk_screen_settled(crate::model::ScreenAnswer {
+                id,
+                thread,
+                allow: false,
+                how: "gone",
+            });
+        }
         // Their conversation leaves the label worker and the record's lists
         // (PRD bot-thread-analysis D-14, B17).
         self.desk_label_gone(numbers);

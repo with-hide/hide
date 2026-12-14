@@ -480,26 +480,28 @@ async fn register_browser_control(
     if !browser_route_authorized(&headers, &state) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    // A window that was not here before is a desktop host that started
-    // (again): the screen requests an earlier one held are gone with it.
-    let new_host = state.browser_control.registered(request.owner_pid).is_err();
     match state.browser_control.register(request) {
         Ok(()) => {
-            if new_host {
-                withdraw_screen_asks(&state);
-            }
+            withdraw_screen_asks(&state);
             StatusCode::NO_CONTENT.into_response()
         }
         Err(failure) => browser_control_failure(failure),
     }
 }
 
-/// The desktop host's screen requests went with it (mission-156 takeover):
-/// their questions leave Needs You and the phone, off the request's thread.
+/// A desktop host's screen requests went with it (mission-156 takeover): a
+/// question whose host no longer runs here leaves Needs You and the phone,
+/// and one a running host holds stays, whichever window came or went.
 fn withdraw_screen_asks(state: &AppState) {
     let core = Arc::clone(&state.core);
+    let live = state
+        .browser_control
+        .owners()
+        .into_iter()
+        .map(|pid| pid.to_string())
+        .collect();
     tokio::task::spawn_blocking(move || {
-        core.desk_withdraw_screen_asks();
+        core.desk_withdraw_screen_asks(live);
     });
 }
 

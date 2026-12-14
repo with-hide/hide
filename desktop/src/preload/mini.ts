@@ -4,7 +4,7 @@
 // from the mini's own top frame on the daemon origin (`ask/mini/miniWindow.ts`).
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import { MINI_EXPAND_CHANNEL, MINI_GET_CHANNEL, MINI_SETTLE_CHANNEL, MINI_STOP_CHANNEL, MINI_VIEW_CHANNEL } from "../channel";
+import { MINI_EXPAND_CHANNEL, MINI_GET_CHANNEL, MINI_SETTLE_CHANNEL, MINI_SHOWN_CHANNEL, MINI_STOP_CHANNEL, MINI_VIEW_CHANNEL } from "../channel";
 import { readMiniView, type HideMiniBridge, type MiniView } from "../../../web/src/ask/hostMini";
 
 const bridge: HideMiniBridge = {
@@ -26,6 +26,9 @@ const bridge: HideMiniBridge = {
   },
   expand(): void {
     ipcRenderer.send(MINI_EXPAND_CHANNEL);
+  },
+  shown(id: string): void {
+    ipcRenderer.send(MINI_SHOWN_CHANNEL, id);
   },
 };
 

@@ -201,7 +201,7 @@ impl Runtime {
         thread: u64,
         text: &str,
         message: u64,
-        way: Option<crate::model::DeskAnswerWay>,
+        (way, named): (Option<crate::model::DeskAnswerWay>, bool),
         surface: Option<crate::product_analytics::ActiveSurface>,
         author: crate::model::DeskThreadOpener,
     ) -> Option<String> {
@@ -265,13 +265,19 @@ impl Runtime {
                 .after_next_index(Box::new(move || sink.capture(event)));
         }
         // Hide's own screen question: the desktop host holding the request
-        // runs its step only on the first choice, `허락` (mission-156 takeover).
+        // runs its step only on `허락` pressed on this card (its number and a
+        // choice, from the card, Needs You, the phone or the mini); a reply
+        // in the box, an outside connection's reply or the operator's own
+        // words, whatever they spell, decline it (mission-156 takeover).
         if let Some(id) = ask.screen.clone() {
+            let pressed = named
+                && way == Some(crate::model::DeskAnswerWay::Choice)
+                && matches!(author, crate::model::DeskThreadOpener::Operator { .. });
             self.desk_screen_settled(crate::model::ScreenAnswer {
                 id,
                 thread,
-                allow: chosen == Some(0),
-                how: if chose { "choice" } else { "words" },
+                allow: pressed && chosen == Some(0),
+                how: if pressed { "choice" } else { "words" },
             });
         }
         let about = ask
@@ -304,7 +310,7 @@ impl Runtime {
 impl Runtime {
     /// Tells the desktop host how screen request `answer.id` settled, once
     /// the index holding the answer is on disk; nothing when no host listens.
-    fn desk_screen_settled(&self, answer: crate::model::ScreenAnswer) {
+    pub(super) fn desk_screen_settled(&self, answer: crate::model::ScreenAnswer) {
         if let Some(sink) = self.screen_answers.clone() {
             self.desk
                 .threads
@@ -312,16 +318,32 @@ impl Runtime {
         }
     }
 
-    /// Takes down every screen question still waiting (`Core::desk_withdraw_screen_asks`):
-    /// the desktop host that held their requests quit or started again, so
-    /// an answer could run nothing. Each card waits no more, as one a newer
-    /// question replaced does. How many went.
-    pub(crate) fn desk_withdraw_screen_asks(&mut self) -> usize {
+    /// Takes down the screen questions still waiting whose requests no
+    /// desktop host in `live` (their process ids) holds
+    /// (`Core::desk_withdraw_screen_asks`): their host quit or crashed, so an
+    /// answer could run nothing.
+    /// Each card waits no more, as one a newer question replaced does. How
+    /// many went.
+    pub(crate) fn desk_withdraw_screen_asks(&mut self, live: &[String]) -> usize {
+        // A request's id starts with its host's mark (`s-<pid>-`): a question
+        // stays while that host still runs here, so a host that went takes
+        // down only its own questions, never a running one's.
+        let held = |screen: &str| {
+            screen
+                .strip_prefix("s-")
+                .and_then(|rest| rest.split_once('-'))
+                .is_some_and(|(host, _)| live.iter().any(|one| one == host))
+        };
         let waiting: Vec<u64> = self
             .desk
             .threads
             .lines()
-            .filter(|line| line.ask.as_ref().is_some_and(|ask| ask.screen.is_some()))
+            .filter(|line| {
+                line.ask
+                    .as_ref()
+                    .and_then(|ask| ask.screen.as_deref())
+                    .is_some_and(|screen| !held(screen))
+            })
             .map(|line| line.number)
             .collect();
         for &thread in &waiting {
@@ -548,10 +570,13 @@ mod tests {
             allow,
             how,
         };
-        for (answer, expected) in [
-            ("허락", settled("p-1", true, "choice")),
-            ("직접 할게요", settled("p-1", false, "choice")),
-            ("잠깐만", settled("p-1", false, "words")),
+        // Review S1 (astra): only 허락 pressed on this card allows; the same
+        // words typed in the box decline.
+        for (answer, pressed, expected) in [
+            ("허락", true, settled("p-1", true, "choice")),
+            ("직접 할게요", true, settled("p-1", false, "choice")),
+            ("허락", false, settled("p-1", false, "words")),
+            ("잠깐만", false, settled("p-1", false, "words")),
         ] {
             let root = tempfile::tempdir().unwrap();
             let mut bot = Bot::new(root.path());
@@ -571,13 +596,21 @@ mod tests {
                 heard.lock().unwrap().is_empty(),
                 "nothing settles before an answer"
             );
-            assert!(send(&mut bot.runtime, Some(1), json!({"text": answer})));
+            let DeskItem::Ask { id: card, .. } = the_ask(&bot.items()) else {
+                unreachable!()
+            };
+            let reply = if pressed {
+                json!({"text": answer, "ask": card, "way": "choice"})
+            } else {
+                json!({"text": answer})
+            };
+            assert!(send(&mut bot.runtime, Some(1), reply));
             assert!(send(
                 &mut bot.runtime,
                 Some(1),
                 json!({"text": "and then?"})
             ));
-            assert_eq!(*heard.lock().unwrap(), [expected], "{answer}");
+            assert_eq!(*heard.lock().unwrap(), [expected], "{answer} {pressed}");
         }
 
         let root = tempfile::tempdir().unwrap();
@@ -609,15 +642,19 @@ mod tests {
         let caller = desk_caller_id(bot.grant);
         let node = bot.runtime.node.as_str().to_owned();
         bot.runtime
-            .desk_thread_screen_ask_command(&node, &caller, "p-3", "line")
+            .desk_thread_screen_ask_command(&node, &caller, "s-41-a", "line")
             .unwrap();
         assert_eq!(bot.state(), DeskThreadState::Asking);
-        assert_eq!(bot.runtime.desk_withdraw_screen_asks(), 1);
+        // Review S7 (astra): while its host runs, another host's coming or
+        // going takes nothing of its question.
+        let live = |hosts: &[&str]| hosts.iter().map(|host| (*host).to_owned()).collect::<Vec<_>>();
+        assert_eq!(bot.runtime.desk_withdraw_screen_asks(&live(&["41", "4"])), 0);
+        assert_eq!(bot.runtime.desk_withdraw_screen_asks(&live(&["4"])), 1);
         assert!(bot.asks().is_empty());
-        assert_eq!(bot.runtime.desk_withdraw_screen_asks(), 0);
+        assert_eq!(bot.runtime.desk_withdraw_screen_asks(&[]), 0);
 
         ask_as(&mut bot.runtime, &caller, &["Merge"], None).unwrap();
-        assert_eq!(bot.runtime.desk_withdraw_screen_asks(), 0);
+        assert_eq!(bot.runtime.desk_withdraw_screen_asks(&[]), 0);
         assert_eq!(bot.asks().len(), 1, "the agent's own question stays");
     }
 

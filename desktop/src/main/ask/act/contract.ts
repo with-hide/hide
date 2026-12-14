@@ -260,7 +260,7 @@ export type ActResult =
 export type ActTakeover = { id: string; line: string };
 
 /** Where the conversation's screen step stands: still asked or running on each result, then how it ended, carried once (`../physical/`). */
-export type ActScreenOutcome = { id: string; outcome: "asking" | "running" | "done" | "stopped" | "failed" | "declined" | "expired"; did: string };
+export type ActScreenOutcome = { id: string; outcome: "asking" | "running" | "done" | "unconfirmed" | "stopped" | "failed" | "declined" | "expired"; did: string };
 
 export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
   "no_target",

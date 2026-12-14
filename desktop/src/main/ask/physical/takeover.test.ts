@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { PhysicalAction } from "../act/contract";
 import type { MiniView } from "../../../../../web/src/ask/hostMini";
 import type { StepOutcome, StopSignal } from "./step";
-import { MAX_ASKING, Takeover } from "./takeover";
+import { MINI_DONE_MS } from "../../../../../web/src/ask/hostMini";
+import { ASKED_WAIT_MS, MAX_ASKING, MAX_OUTCOMES, Takeover } from "./takeover";
 
 const PHYSICAL: PhysicalAction = { kind: "click", app: "KakaoTalk", windowId: "w-1", windowTitle: "Friends", label: "Search", point: { x: 1, y: 2, unit: "point" } };
 const needsPhysical = (physical: PhysicalAction = PHYSICAL) => ({ status: "needs_physical", changed: false, reason: "no_background_action", message: "m", attempts: [], physical, read: {} });
@@ -12,11 +13,14 @@ const ok = { status: "ok", changed: false, via: "read", observed: "", attempts: 
 function harness(answers: unknown[]) {
   const shown: MiniView[] = [];
   const runs: { action: PhysicalAction; stop: StopSignal; finish: (outcome: StepOutcome) => void }[] = [];
-  const timers: (() => void)[] = [];
+  const timers: { run: () => void; ms: number }[] = [];
+  const ready = { mini: true };
   let queue: Promise<unknown> = Promise.resolve();
   let cancels = 0;
   const events: string[] = [];
   const takeover = new Takeover({
+    ownPid: 41,
+    miniReady: () => ready.mini,
     act: {
       handle: async () => answers.shift() ?? ok,
       exclusive: <T,>(job: () => Promise<T>) => {
@@ -32,12 +36,14 @@ function harness(answers: unknown[]) {
     line: (action) => `${action.app}: press ${action.label}`,
     show: (view) => shown.push(view),
     log: { event: (name) => events.push(name) },
-    setTimer: (run) => {
-      timers.push(run);
-      return { cancel: () => undefined };
+    setTimer: (run, ms) => {
+      const timer = { run, ms };
+      timers.push(timer);
+      return { cancel: () => timers.splice(timers.indexOf(timer), 1) };
     },
   });
-  return { takeover, shown, runs, timers, events, cancels: () => cancels, idle: () => queue };
+  const fire = (ms: number) => timers.find((timer) => timer.ms === ms)!.run();
+  return { takeover, shown, runs, timers, fire, ready, events, cancels: () => cancels, idle: () => queue };
 }
 
 const request = (conversationId = "thread:4", threadId: number | null = 4) => ({ conversationId, ...(threadId ? { threadId } : {}), action: { kind: "click", ref: "@r1:5" } });
@@ -64,15 +70,17 @@ describe("screen control asks before anything moves", () => {
     const h = harness([needsPhysical()]);
     const id = await opened(h);
     expect(((await h.takeover.handle(request())) as Record<string, unknown>).screen).toEqual({ id, outcome: "asking", did: "the operator has not answered yet" });
+    expect(id).toMatch(/^s-41-/);
     expect(h.takeover.note(answer(id, true))).toEqual({ known: true });
-    expect(h.takeover.note(answer(id, true))).toEqual({ known: false });
+    // The same answer delivered again (its first reply was lost) runs nothing more (review S6).
+    expect(h.takeover.note(answer(id, true))).toEqual({ known: true });
     await tick();
     expect(h.runs).toHaveLength(1);
     expect(h.shown.at(-1)).toMatchObject({ kind: "using", id });
     h.runs[0]!.finish(done);
     await h.idle();
     expect(h.shown.at(-1)).toMatchObject({ kind: "done", id, outcome: "done", action: "click", label: "Search" });
-    h.timers[0]!();
+    h.fire(MINI_DONE_MS);
     expect(h.shown.at(-1)).toEqual({ kind: "idle" });
     expect(((await h.takeover.handle(request())) as Record<string, unknown>).screen).toEqual({ id, outcome: "done", did: 'clicked "Search"' });
     expect(((await h.takeover.handle(request())) as Record<string, unknown>).screen).toBeUndefined();
@@ -147,6 +155,55 @@ describe("screen control asks before anything moves", () => {
     const refused = (await h.takeover.handle(request("thread:9", 9))) as Record<string, unknown>;
     expect(refused).toMatchObject({ status: "refused", code: "busy" });
     expect(refused.takeover).toBeUndefined();
+  });
+
+  // Review S6: when `hided` never says where it asked, the page decides from the thread's card, and the mini may answer.
+  it("lets the mini answer once hided has not said where it asked in time", async () => {
+    const h = harness([needsPhysical()]);
+    const id = await opened(h);
+    h.takeover.settleFromMini(id, true);
+    await tick();
+    expect(h.runs).toHaveLength(0);
+    h.fire(ASKED_WAIT_MS);
+    expect(h.shown.at(-1)).toMatchObject({ kind: "asking", id, asked: "uncertain" });
+    expect(h.events).toContain("ask.screen_asked_unknown");
+    h.takeover.settleFromMini(id, true);
+    await tick();
+    expect(h.runs).toHaveLength(1);
+  });
+
+  // Review S8: 멈추기 must be within reach before anything moves.
+  it("moves nothing when the mini could not show, and tells the conversation", async () => {
+    const h = harness([needsPhysical()]);
+    const id = await opened(h);
+    h.ready.mini = false;
+    h.takeover.note(answer(id, true));
+    await tick();
+    expect(h.runs).toHaveLength(0);
+    expect(((await h.takeover.handle(request())) as Record<string, unknown>).screen).toMatchObject({ id, outcome: "failed" });
+  });
+
+  // Review O4: quitting opens nothing new, runs nothing waiting, and stops a running step.
+  it("on quit refuses new requests, drops the waiting ones and stops the running step", async () => {
+    const h = harness([needsPhysical(), needsPhysical()]);
+    const first = await opened(h, "thread:4", 4);
+    const second = await opened(h, "thread:7", 7);
+    h.takeover.note(answer(first, true));
+    await tick();
+    h.takeover.quit();
+    expect(h.runs[0]!.stop.stopped).toBe(true);
+    expect(h.takeover.note(answer(second, true, "choice", 7))).toEqual({ known: false });
+    await tick();
+    expect(h.runs).toHaveLength(1);
+    expect(await h.takeover.handle(request())).toMatchObject({ status: "refused", code: "host_unavailable" });
+  });
+
+  it(`keeps the last outcome of at most ${MAX_OUTCOMES} conversations, dropping the oldest with a log line`, async () => {
+    const h = harness([]);
+    for (let at = 1; at <= MAX_OUTCOMES + 1; at += 1) h.takeover.note(answer(`s-old-${at}`, true, "choice", at));
+    expect(h.events.filter((name) => name === "ask.screen_outcome_dropped")).toHaveLength(1);
+    expect(((await h.takeover.handle(request("thread:1", 1))) as Record<string, unknown>).screen).toBeUndefined();
+    expect(((await h.takeover.handle(request("thread:2", 2))) as Record<string, unknown>).screen).toMatchObject({ id: "s-old-2", outcome: "expired" });
   });
 
   // Review S1: a physical fill or type with a line break is never asked for: Return could send it.

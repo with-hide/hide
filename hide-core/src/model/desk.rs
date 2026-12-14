@@ -2673,6 +2673,11 @@ pub struct DeskThreadAsk {
     /// cap drops, so the missions' lines and their notices read one fact.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub missions: Vec<String>,
+    /// Hide's own question for using the screen (`DeskItem::Ask::screen`):
+    /// the desktop host's request, which the notice list names as its own
+    /// kind and the screen mini binds to (mission-156 takeover).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
 }
 
 /// The menu facts for each ask/resting row, including the ones beyond

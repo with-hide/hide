@@ -624,12 +624,35 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
     // A screen question settled in a thread (its card, Needs You, the phone)
     // reaches the desktop host holding the request (mission-156 takeover);
     // a host call blocks, so it never runs on the core's owner thread.
+    // One thread owns the deliveries, in order, and ends with the daemon (its
+    // channel's sender goes with the core's callback); at most 32 wait, past
+    // which an answer is logged and dropped (review O5).
     {
         let control = Arc::clone(&browser_control);
-        core.on_screen_answer(move |answer| {
-            let control = Arc::clone(&control);
-            std::thread::spawn(move || app_cli::tell_host_answer(&control, &answer));
-        });
+        let (deliver, answers) = std::sync::mpsc::sync_channel::<hide_core::ScreenAnswer>(32);
+        let spawned = std::thread::Builder::new()
+            .name("screen-answers".into())
+            .spawn(move || {
+                for answer in answers {
+                    app_cli::tell_host_answer(&control, &answer);
+                }
+            });
+        if spawned.is_ok() {
+            core.on_screen_answer(move |answer| {
+                if let Err(std::sync::mpsc::TrySendError::Full(answer)) = deliver.try_send(answer) {
+                    hide_core::diagnostic!(serde_json::json!({
+                        "component": "ask_act",
+                        "kind": "app.screen_answer_dropped",
+                        "request": answer.id,
+                    }));
+                }
+            });
+        } else {
+            hide_core::diagnostic!(serde_json::json!({
+                "component": "ask_act",
+                "kind": "app.screen_answers_unavailable",
+            }));
+        }
     }
     let browser_routes = browser_routes::BrowserRoutes::new(
         Arc::new(browser_routes::MachinePages {

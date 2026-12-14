@@ -2470,6 +2470,9 @@ impl Runtime {
         since_unix_ms: u64,
         ask: DeskThreadAskKind,
     ) -> DeskThreadAsk {
+        let screen = matches!(ask, DeskThreadAskKind::Bot { .. })
+            .then(|| line.ask.as_ref().and_then(|own| own.screen.clone()))
+            .flatten();
         DeskThreadAsk {
             id: ask_id(line.number, item),
             thread: line.number,
@@ -2488,6 +2491,7 @@ impl Runtime {
                 .into_iter()
                 .map(|(_, id)| id.to_owned())
                 .collect(),
+            screen,
         }
     }
 

@@ -595,8 +595,8 @@ impl CoreHandle {
     }
 
     /// Takes down the screen questions still waiting (`Core::desk_withdraw_screen_asks`).
-    pub fn desk_withdraw_screen_asks(&self) -> usize {
-        self.on_owner(|core| core.desk_withdraw_screen_asks())
+    pub fn desk_withdraw_screen_asks(&self, live: Vec<String>) -> usize {
+        self.on_owner(move |core| core.desk_withdraw_screen_asks(&live))
             .unwrap_or(0)
     }
 

@@ -24,7 +24,7 @@ vi.mock("../deskThreadCall", async (original) => ({
 }));
 
 let show: (view: MiniView) => void = () => undefined;
-let bridge: HideMiniBridge & { settle: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; expand: ReturnType<typeof vi.fn> };
+let bridge: HideMiniBridge & { settle: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; expand: ReturnType<typeof vi.fn>; shown: ReturnType<typeof vi.fn> };
 let root: ReturnType<typeof createRoot> | null = null;
 const saved = useShellStore.getState();
 
@@ -48,6 +48,7 @@ beforeEach(() => {
     settle: vi.fn(),
     stop: vi.fn(),
     expand: vi.fn(),
+    shown: vi.fn(),
   };
   useShellStore.setState({ connection: "live" });
 });
@@ -83,6 +84,25 @@ it("asks with the step's line and answers the thread's question as its card, lea
   expect(calls.sends).toEqual([{ thread: 4, text: "허락", mentions: [], ask: 9, way: "choice" }]);
   // The host runs the step on the core's answer, never on the mini's own press (review O3).
   expect(bridge.settle).not.toHaveBeenCalled();
+  // The host learns the page drew the request, 멈추기 within reach (review S8).
+  expect(bridge.shown).toHaveBeenCalledWith("s-1");
+});
+
+// Review S5, S6: hided could not say where it asked; the thread's card answers when it stands, else the mini does.
+it("answers an uncertain request on the thread's card when there is one, else alone", async () => {
+  threadPage();
+  await render({ ...asking, asked: "uncertain" });
+  await press("[data-mini-allow]");
+  expect(calls.sends).toEqual([{ thread: 4, text: "허락", mentions: [], ask: 9, way: "choice" }]);
+  expect(bridge.settle).not.toHaveBeenCalled();
+  await act(async () => root!.unmount());
+  root = null;
+  calls.page = null;
+  calls.sends = [];
+  await render({ ...asking, asked: "uncertain" });
+  await press("[data-mini-allow]");
+  expect(calls.sends).toEqual([]);
+  expect(bridge.settle).toHaveBeenCalledWith("s-1", true);
 });
 
 it("offers nothing to press until hided says where the request was asked, nor on a card answered elsewhere", async () => {
@@ -130,6 +150,13 @@ it("says it is using the screen with 멈추기, then what it did, and opens the 
   await press("[data-mini-expand]");
   expect(calls.opens).toEqual([{ thread: 4 }]);
   expect(bridge.expand).toHaveBeenCalledOnce();
+});
+
+// Review S3: typing Hide could not read back is said so, never claimed.
+it("says when it could not read back what it typed", async () => {
+  threadPage();
+  await render({ kind: "done", id: "s-1", threadId: 4, line: "x", outcome: "unconfirmed", action: "fill", label: "메시지", key: null, typed: 3 });
+  expect(text("[data-mini-title]")).toBe("Could not read back what it typed");
 });
 
 it("reads only a view of the contract's shape", () => {

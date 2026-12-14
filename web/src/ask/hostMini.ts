@@ -16,8 +16,12 @@ export const MINI_WINDOW = { width: 440, height: 84, margin: 12 } as const;
 export const SCREEN_ID_MAX = 64;
 export const SCREEN_LINE_MAX = 200;
 
-/** Where a request was asked: `pending` until `hided` says, `thread` when it is the thread's question too, `mini` when only the mini asks. */
-export type MiniAsked = "pending" | "thread" | "mini";
+/**
+ * Where a request was asked: `pending` until `hided` says, `thread` when it is the thread's question too, `mini` when only
+ * the mini asks, `uncertain` when `hided` could not tell (or never said): the thread's card answers if the page finds one,
+ * else the mini does.
+ */
+export type MiniAsked = "pending" | "thread" | "uncertain" | "mini";
 
 /** How long a finished step's line stays before it goes (Doop ③ 끝남: 3 s, fading from 2.5 s). */
 export const MINI_DONE_MS = 3_000;
@@ -32,14 +36,16 @@ export type MiniView =
   /** The step runs; 멈추기 stops it. */
   | { kind: "using"; id: string; threadId: number | null; line: string }
   /** The step ended; it goes after `MINI_DONE_MS`. */
-  | { kind: "done"; id: string; threadId: number | null; line: string; outcome: "done" | "stopped" | "failed"; action: MiniActionKind; label: string; key: string | null; typed: number };
+  | { kind: "done"; id: string; threadId: number | null; line: string; outcome: "done" | "unconfirmed" | "stopped" | "failed"; action: MiniActionKind; label: string; key: string | null; typed: number };
 
 /** The host's side, as the page sees it. */
 export type HideMiniBridge = {
   /** Every view the host shows, the current one first. */
   onView(listener: (view: MiniView) => void): () => void;
-  /** The operator answered request `id` in the mini, for a request only the mini asks (`asked: "mini"`); a thread's request is answered on its card. */
+  /** The operator answered request `id` in the mini, for a request only the mini asks (`asked: "mini"`, or `uncertain` with no card); a thread's request is answered on its card. */
   settle(id: string, allow: boolean): void;
+  /** The page drew request `id` with 멈추기 within reach: the host runs a step only after this (review S8). */
+  shown(id: string): void;
   /** 멈추기: the running step stops at once. */
   stop(): void;
   /** The expand arrow: Hide's window comes forward on the conversation. */
@@ -53,7 +59,7 @@ declare global {
 }
 
 const KINDS: ReadonlySet<string> = new Set(["click", "fill", "type", "press", "scroll", "submit"]);
-const OUTCOMES: ReadonlySet<string> = new Set(["done", "stopped", "failed"]);
+const OUTCOMES: ReadonlySet<string> = new Set(["done", "unconfirmed", "stopped", "failed"]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isLine = (value: unknown, max: number): value is string => typeof value === "string" && value.length <= max;
@@ -65,10 +71,10 @@ export function readMiniView(value: unknown): MiniView | null {
   if (value.kind === "idle") return { kind: "idle" };
   if (!isLine(value.id, SCREEN_ID_MAX) || value.id === "" || !isThread(value.threadId) || !isLine(value.line, SCREEN_LINE_MAX)) return null;
   const base = { id: value.id, threadId: value.threadId, line: value.line };
-  if (value.kind === "asking") return value.asked === "pending" || value.asked === "thread" || value.asked === "mini" ? { kind: "asking", ...base, asked: value.asked } : null;
+  if (value.kind === "asking") return value.asked === "pending" || value.asked === "thread" || value.asked === "uncertain" || value.asked === "mini" ? { kind: "asking", ...base, asked: value.asked } : null;
   if (value.kind === "using") return { kind: "using", ...base };
   if (value.kind !== "done") return null;
   if (typeof value.outcome !== "string" || !OUTCOMES.has(value.outcome) || typeof value.action !== "string" || !KINDS.has(value.action)) return null;
   if (!isLine(value.label, SCREEN_LINE_MAX) || !(value.key === null || isLine(value.key, 64)) || typeof value.typed !== "number" || !Number.isInteger(value.typed) || value.typed < 0) return null;
-  return { kind: "done", ...base, outcome: value.outcome as "done" | "stopped" | "failed", action: value.action as MiniActionKind, label: value.label, key: value.key, typed: value.typed };
+  return { kind: "done", ...base, outcome: value.outcome as "done" | "unconfirmed" | "stopped" | "failed", action: value.action as MiniActionKind, label: value.label, key: value.key, typed: value.typed };
 }

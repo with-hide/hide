@@ -411,6 +411,9 @@ pub(crate) fn ask_for_screen(
     } else {
         match ask(&id, &line) {
             Ok(_) => "thread",
+            // The card stands and shows; only its write to disk was late,
+            // so the thread's card stays the one answer (review S5).
+            Err(code) if code == "desk_ask_unsaved" => "thread",
             Err(code) => {
                 hide_core::diagnostic!(json!({
                     "component": "ask_act",
@@ -450,10 +453,24 @@ pub fn tell_host_answer(control: &BrowserControl, answer: &hide_core::ScreenAnsw
     );
 }
 
+/// Waits before trying a screen note again when the host was busy or did not
+/// answer; past them the note is lost and logged (review S6).
+const SCREEN_RETRY_MS: [u64; 3] = [500, 1_000, 2_000];
+
 fn note_host(control: &BrowserControl, body: &Value) {
-    let known = control
+    let mut known = control
         .host_call(SCREEN_PATH, body, SCREEN_TIMEOUT, SCREEN_ANSWER_BYTES)
         .map(|answer| answer["known"] == true);
+    // A host that answered, knowing the request or not, is not asked again.
+    for wait in SCREEN_RETRY_MS {
+        if known.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(wait));
+        known = control
+            .host_call(SCREEN_PATH, body, SCREEN_TIMEOUT, SCREEN_ANSWER_BYTES)
+            .map(|answer| answer["known"] == true);
+    }
     if known != Ok(true) {
         hide_core::diagnostic!(json!({
             "component": "ask_act",
@@ -769,6 +786,10 @@ mod tests {
         let text = format_result(&result);
         assert!(text.contains("request p-1"), "{text}");
         assert!(text.contains("comes as your next message"), "{text}");
+
+        let mut late = held();
+        let noted = ask_for_screen(&mut late, true, |_, _| Err("desk_ask_unsaved".into()));
+        assert_eq!(noted, Some(("p-1".to_owned(), "thread")), "a card late to disk still stands");
 
         let mut refused = held();
         let noted = ask_for_screen(&mut refused, true, |_, _| Err("desk_not_running".into()));

@@ -82,6 +82,7 @@ listed! {
         BotAutomationNoPost = "bot_automation_no_post", "A bot automation's once run that ended without a post";
         BotAutomationPaused = "bot_automation_paused", "A bot automation stopped for a person to fix";
         BotThreadAsks = "bot_thread_asks", "A Hide Bot thread asks the operator";
+        BotThreadScreenAsks = "bot_thread_screen_asks", "Hide asks, in a Hide Bot thread, to use the screen for a step of its agent";
         BotThreadUnreadReply = "bot_thread_unread_reply", "A Hide Bot thread's finished reply not read yet";
         BotThreadReadQuestion = "bot_thread_read_question", "A Hide Bot thread's question the operator read, not answered";
         BotThreadWorking = "bot_thread_working", "A Hide Bot thread at work";
@@ -481,6 +482,13 @@ pub fn row(kind: NoticeKind) -> Row {
             device_tile: NEEDS_YOU,
             screen_mini: None,
         },
+        // Hide's own question for using the screen stands where the
+        // thread's question does, and in the desktop's screen mini too
+        // (mission-156 takeover).
+        BotThreadScreenAsks => Row {
+            screen_mini: NEEDS_YOU,
+            ..row(BotThreadAsks)
+        },
         BotThreadAsks => Row {
             sidebar: NEEDS_YOU,
             tasks: NEEDS_YOU,
@@ -494,7 +502,7 @@ pub fn row(kind: NoticeKind) -> Row {
             push: COUNTED,
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
-            screen_mini: NEEDS_YOU,
+            screen_mini: None,
         },
         // A thread is a session whose parent is its bot: its finished reply
         // not read stands where a session's finished turn does (mission-132

@@ -22,3 +22,9 @@ export function miniUrl(daemonUrl: string, language: unknown, platform: string):
   return url.href;
 }
 
+
+/** Where the mini stands, or on the work area's other edge (bottom on macOS, top on Windows) when a step acts under it. */
+export function miniOtherEdge(platform: NodeJS.Platform, workArea: Rectangle, flipped: boolean): Rectangle {
+  if (!flipped) return miniBounds(platform, workArea);
+  return miniBounds(platform === "darwin" ? "win32" : "darwin", workArea);
+}

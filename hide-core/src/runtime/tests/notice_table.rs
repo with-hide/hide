@@ -1031,6 +1031,20 @@ fn bot_thread_asks() -> Cells {
     thread(|runtime, _| ask(runtime))
 }
 
+fn bot_thread_screen_asks() -> Cells {
+    thread(|runtime, _| {
+        let node = runtime.node.as_str().to_owned();
+        runtime
+            .desk_thread_screen_ask_command(
+                &node,
+                &crate::runtime::desk::test_desk_caller(),
+                "s-1-a",
+                "KakaoTalk: press Search",
+            )
+            .expect("Hide asks for the screen");
+    })
+}
+
 fn bot_thread_unread_reply() -> Cells {
     thread(|runtime, thread| runtime.test_thread_reply(thread, 1))
 }
@@ -1240,6 +1254,7 @@ fn observed(kind: NoticeKind) -> Cells {
         BotAutomationNoPost => bot_automation_no_post(),
         BotAutomationPaused => bot_automation_paused(),
         BotThreadAsks => bot_thread_asks(),
+        BotThreadScreenAsks => bot_thread_screen_asks(),
         BotThreadUnreadReply => bot_thread_unread_reply(),
         BotThreadReadQuestion => bot_thread_read_question(),
         BotThreadWorking => bot_thread_working(),
