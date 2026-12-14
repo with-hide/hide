@@ -264,57 +264,89 @@ export function detectUiChange(before: ActReadView, after: ActReadView, beforeNo
   return null;
 }
 
-/** Detects whether a scroll moved content: visibility changed, pieces changed, scrollbar moved, or element bounds shifted. */
-export function detectScrollChange(beforeTree: AdNode, afterTree: AdNode, beforeView: ActReadView, afterView: ActReadView): string | null {
-  const visibleBefore = beforeView.pieces.filter((p) => p.visible && p.text).map((p) => p.text).join("\n");
-  const visibleAfter = afterView.pieces.filter((p) => p.visible && p.text).map((p) => p.text).join("\n");
-  if (visibleBefore !== visibleAfter) return "visible items changed";
-
-  // Compare vertical/horizontal positions of labelled leaf nodes that appear in both trees.
-  const positions = (tree: AdNode): Map<string, AdRect> => {
-    const out = new Map<string, AdRect>();
+/**
+ * Detects whether a scroll moved content inside `scope` (the container being
+ * scrolled, matched again in the fresh tree), never elsewhere in the window:
+ * a browser's tab strip or a chat's typing line changes on its own and is not
+ * a scroll. Moved means a labelled item present in both reads shifted by more
+ * than 2 units, or went on or off screen.
+ */
+export function detectScrollChange(beforeTree: AdNode, afterTree: AdNode, scope?: AdNode): string | null {
+  const beforeScope = scope ?? beforeTree;
+  const afterScope = scope ? findMatchingNode(afterTree, scope) : afterTree;
+  if (!afterScope) return null;
+  const items = (root: AdNode): Map<string, { bounds: AdRect; offscreen: boolean }> => {
+    const out = new Map<string, { bounds: AdRect; offscreen: boolean }>();
     const walk = (node: AdNode) => {
-      const key = `${node.role}|${(node.name ?? node.value ?? "").trim()}`;
-      if (node.bounds && key.length > node.role.length + 1 && !out.has(key)) {
-        out.set(key, node.bounds);
+      const label = (node.name ?? node.value ?? "").trim();
+      const key = `${node.role}|${label}`;
+      if (node !== root && node.bounds && label && !out.has(key)) {
+        out.set(key, { bounds: node.bounds, offscreen: (node.states ?? []).includes("offscreen") });
       }
       for (const child of node.children ?? []) walk(child);
     };
-    walk(tree);
+    walk(root);
     return out;
   };
-  const beforePos = positions(beforeTree);
-  const afterPos = positions(afterTree);
+  const before = items(beforeScope);
+  const after = items(afterScope);
   let moved = 0;
-  for (const [key, rectA] of beforePos) {
-    const rectB = afterPos.get(key);
-    if (!rectB) continue;
-    if (Math.abs(rectA.y - rectB.y) > 2 || Math.abs(rectA.x - rectB.x) > 2) moved += 1;
+  for (const [key, a] of before) {
+    const b = after.get(key);
+    if (!b) continue;
+    if (Math.abs(a.bounds.y - b.bounds.y) > 2 || Math.abs(a.bounds.x - b.bounds.x) > 2 || a.offscreen !== b.offscreen) moved += 1;
   }
-  if (moved > 0) return `content shifted (${moved} items moved)`;
-  return null;
+  return moved > 0 ? `content shifted (${moved} items moved)` : null;
 }
 
 const SCROLL_CONTAINER_ROLES = new Set(["scrollarea", "list", "table", "grid", "outline", "feed", "webarea", "document"]);
 
-/** Picks the best container ref in the snapshot for directional `agent-desktop scroll`. */
-export function findScrollContainer(tree: AdNode): AdNode | null {
-  let best: AdNode | null = null;
-  let bestArea = -1;
-  const walk = (node: AdNode) => {
-    const offersScroll = (node.available_actions ?? []).includes("Scroll");
-    if (node.ref_id && (offersScroll || SCROLL_CONTAINER_ROLES.has(node.role))) {
-      const size = node.bounds ? node.bounds.width * node.bounds.height : 0;
-      const bonus = offersScroll ? 10_000_000 : 0;
-      if (size + bonus > bestArea) {
-        bestArea = size + bonus;
-        best = node;
-      }
-    }
-    for (const child of node.children ?? []) walk(child);
+const isScrollContainer = (node: AdNode): boolean =>
+  Boolean(node.ref_id) && ((node.available_actions ?? []).includes("Scroll") || SCROLL_CONTAINER_ROLES.has(node.role));
+
+/** The nearest container around `target` that scrolls, from the root's side the closest to it. */
+export function scrollAncestor(tree: AdNode, target: AdNode): AdNode | null {
+  const path: AdNode[] = [];
+  const walk = (node: AdNode): boolean => {
+    if (node === target) return true;
+    path.push(node);
+    for (const child of node.children ?? []) if (walk(child)) return true;
+    path.pop();
+    return false;
   };
-  walk(tree);
-  return best ?? (tree.ref_id ? tree : null);
+  if (!walk(tree)) return null;
+  for (let at = path.length - 1; at >= 0; at -= 1) if (isScrollContainer(path[at]!)) return path[at]!;
+  return null;
+}
+
+/**
+ * Picks the container a directional `agent-desktop scroll` moves: the largest
+ * that offers scrolling, looked for first inside the page a browser shows
+ * (its largest web area), so the browser's own tab strip is never chosen
+ * over the page.
+ */
+export function findScrollContainer(tree: AdNode): AdNode | null {
+  const largest = (root: AdNode, accept: (node: AdNode) => boolean): AdNode | null => {
+    let best: AdNode | null = null;
+    let bestArea = -1;
+    const walk = (node: AdNode) => {
+      if (accept(node)) {
+        const size = node.bounds ? node.bounds.width * node.bounds.height : 0;
+        const bonus = (node.available_actions ?? []).includes("Scroll") ? 10_000_000 : 0;
+        if (size + bonus > bestArea) {
+          bestArea = size + bonus;
+          best = node;
+        }
+      }
+      for (const child of node.children ?? []) walk(child);
+    };
+    walk(root);
+    return best;
+  };
+  const page = largest(tree, (node) => node.role === "webarea");
+  return (page ? largest(page, (node) => node !== page && isScrollContainer(node)) ?? (page.ref_id ? page : null) : null)
+    ?? largest(tree, isScrollContainer)
+    ?? (tree.ref_id ? tree : null);
 }
 
 /** Finds a scrollbar node matching the requested scroll axis (`up`/`down` -> vertical, `left`/`right` -> horizontal). */
