@@ -332,12 +332,13 @@ impl Runtime {
     /// answer could run nothing.
     /// Each card waits no more, as one a newer question replaced does. How
     /// many went.
-    pub(crate) fn desk_withdraw_screen_asks(&mut self, live: &[String]) -> usize {
+    pub(crate) fn desk_withdraw_screen_asks(&mut self, live: &[String], before_ms: u64) -> usize {
         // A question stays while the host instance that holds its request
-        // still runs here (`screen_host`, read when the withdrawal runs), so
-        // a host that went takes down only its own questions, never a
-        // running one's, and a new host on a reused process id none of an
-        // old one's (review S7).
+        // still runs here (`screen_host`), so a host that went takes down
+        // only its own questions, never a running one's, and a new host on
+        // a reused process id none of an old one's; only a question asked
+        // before `live` was read can go, so a host that registered after
+        // keeps its own (review S7).
         let waiting: Vec<u64> = self
             .desk
             .threads
@@ -345,6 +346,7 @@ impl Runtime {
             .filter(|line| {
                 line.ask.as_ref().is_some_and(|ask| {
                     ask.screen.is_some()
+                        && ask.at_ms < before_ms
                         && !ask
                             .screen_host
                             .as_ref()
@@ -353,7 +355,29 @@ impl Runtime {
             })
             .map(|line| line.number)
             .collect();
-        for &thread in &waiting {
+        self.desk_withdraw_screen_lines(&waiting)
+    }
+
+    /// Takes down screen request `id`'s question while it waits: the
+    /// desktop host no longer holds that request (it ended it, or never
+    /// heard of it), so an answer could run nothing (review S5, S6).
+    pub(crate) fn desk_withdraw_screen_ask(&mut self, id: &str) -> usize {
+        let waiting: Vec<u64> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| {
+                line.ask
+                    .as_ref()
+                    .is_some_and(|ask| ask.screen.as_deref() == Some(id))
+            })
+            .map(|line| line.number)
+            .collect();
+        self.desk_withdraw_screen_lines(&waiting)
+    }
+
+    fn desk_withdraw_screen_lines(&mut self, waiting: &[u64]) -> usize {
+        for &thread in waiting {
             if let Some(line) = self.desk.threads.line_mut(thread)
                 && let Some(ask) = line.ask.take()
             {
@@ -652,6 +676,20 @@ mod tests {
             .desk_thread_screen_ask_command(&node, &caller, ("s-41-a", "41.1"), "line")
             .unwrap();
         assert_eq!(bot.state(), DeskThreadState::Asking);
+        // Verify O-V5: read, it stays a turn until answered, as a call does.
+        let DeskItem::Ask { id: card, .. } = the_ask(&bot.items()) else {
+            unreachable!()
+        };
+        assert!(event(
+            &mut bot.runtime,
+            "desk_thread_seen",
+            json!({"thread": 1, "through": card})
+        ));
+        assert_eq!(
+            (bot.asks().len(), bot.resting().len()),
+            (1, 0),
+            "read, Hide's screen question stays in 내 차례"
+        );
         // Review S7 (astra): while its host runs, another host's coming or
         // going takes nothing of its question.
         let live = |hosts: &[&str]| {
@@ -662,21 +700,33 @@ mod tests {
         };
         assert_eq!(
             bot.runtime
-                .desk_withdraw_screen_asks(&live(&["41.1", "4.1"])),
+                .desk_withdraw_screen_asks(&live(&["41.1", "4.1"]), u64::MAX),
             0
         );
+        // A question asked after the hosts were read stays: its host may
+        // have registered since.
+        assert_eq!(bot.runtime.desk_withdraw_screen_asks(&[], 0), 0);
         // A new host on the same process id is another instance.
         assert_eq!(
             bot.runtime
-                .desk_withdraw_screen_asks(&live(&["41.2", "4.1"])),
+                .desk_withdraw_screen_asks(&live(&["41.2", "4.1"]), u64::MAX),
             1
         );
         assert!(bot.asks().is_empty());
-        assert_eq!(bot.runtime.desk_withdraw_screen_asks(&[]), 0);
+        assert_eq!(bot.runtime.desk_withdraw_screen_asks(&[], u64::MAX), 0);
 
         ask_as(&mut bot.runtime, &caller, &["Merge"], None).unwrap();
-        assert_eq!(bot.runtime.desk_withdraw_screen_asks(&[]), 0);
+        assert_eq!(bot.runtime.desk_withdraw_screen_asks(&[], u64::MAX), 0);
         assert_eq!(bot.asks().len(), 1, "the agent's own question stays");
+
+        // Review S5, S6: a request its running host no longer holds takes
+        // its question down by its id, and no other.
+        bot.runtime
+            .desk_thread_screen_ask_command(&node, &caller, ("s-41-b", "41.1"), "line")
+            .unwrap();
+        assert_eq!(bot.runtime.desk_withdraw_screen_ask("s-41-x"), 0);
+        assert_eq!(bot.runtime.desk_withdraw_screen_ask("s-41-b"), 1);
+        assert!(bot.asks().is_empty());
     }
 
     /// PRD Hide Bot 2 B52: a bot's question card answered counts once, by

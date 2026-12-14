@@ -148,6 +148,8 @@ export type PhysicalAction =
       app: string;
       windowId: string;
       windowTitle: string;
+      /** The page's address when the window is a browser's, read with the step (`addressOf`): a screen step acts only on the same page. */
+      address?: string;
       ref?: string;
       label: string;
       point: PhysicalPoint;
@@ -157,30 +159,36 @@ export type PhysicalAction =
       app: string;
       windowId: string;
       windowTitle: string;
+      /** The page's address when the window is a browser's, read with the step (`addressOf`): a screen step acts only on the same page. */
+      address?: string;
       ref?: string;
       label: string;
       point: PhysicalPoint;
       text: string;
-      /** The field's value when the step was asked (`valueMark`). */
-      valueMark: string;
+      /** The field's value when the step was asked (`valueMark`); none when it could not be read, which no screen step types into. */
+      valueMark?: string;
     }
   | {
       kind: "type";
       app: string;
       windowId: string;
       windowTitle: string;
+      /** The page's address when the window is a browser's, read with the step (`addressOf`): a screen step acts only on the same page. */
+      address?: string;
       ref?: string;
       label: string;
       point: PhysicalPoint;
       text: string;
-      /** The field's value when the step was asked (`valueMark`). */
-      valueMark: string;
+      /** The field's value when the step was asked (`valueMark`); none when it could not be read, which no screen step types into. */
+      valueMark?: string;
     }
   | {
       kind: "press";
       app: string;
       windowId: string;
       windowTitle: string;
+      /** The page's address when the window is a browser's, read with the step (`addressOf`): a screen step acts only on the same page. */
+      address?: string;
       ref?: string;
       label: string;
       point?: PhysicalPoint;
@@ -191,6 +199,8 @@ export type PhysicalAction =
       app: string;
       windowId: string;
       windowTitle: string;
+      /** The page's address when the window is a browser's, read with the step (`addressOf`): a screen step acts only on the same page. */
+      address?: string;
       ref?: string;
       label: string;
       point: PhysicalPoint;
@@ -205,6 +215,8 @@ export type PhysicalAction =
       app: string;
       windowId: string;
       windowTitle: string;
+      /** The page's address when the window is a browser's, read with the step (`addressOf`): a screen step acts only on the same page. */
+      address?: string;
       ref?: string;
       label: string;
       point?: PhysicalPoint;

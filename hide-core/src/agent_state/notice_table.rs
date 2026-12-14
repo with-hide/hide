@@ -484,7 +484,9 @@ pub fn row(kind: NoticeKind) -> Row {
         },
         // Hide's own question for using the screen stands where the
         // thread's question does, and in the desktop's screen mini too
-        // (mission-156 takeover).
+        // (mission-156 takeover); read, it never rests as a read question
+        // does, but stays a turn until answered: its agent waits on it,
+        // stopped, and it is a permission no screen may miss (verify O-V5).
         BotThreadScreenAsks => Row {
             screen_mini: NEEDS_YOU,
             ..row(BotThreadAsks)

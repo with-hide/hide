@@ -2231,12 +2231,21 @@ impl Runtime {
     /// read or not; a question is in Needs You until read and rests in the
     /// 태스크 list's 쉬는 중 once read, as a session's does
     /// (`agent_group_for`). A question the operator folded is none of these.
+    /// Hide's own question for using the screen stays as a call does, read
+    /// or not, until answered (`BotThreadScreenAsks`): its agent waits on it,
+    /// stopped, and it is a permission no screen may miss (Conductor,
+    /// verify O-V5).
     pub(super) fn desk_thread_ask(
         &self,
         line: &ThreadLine,
         facts: &Facts,
     ) -> Option<(DeskThreadAsk, Option<u64>)> {
-        let question = self.desk_thread_held_question(line, facts);
+        let question = self
+            .desk_thread_held_question(line, facts)
+            .map(|(ask, read)| {
+                let read = read.filter(|_| ask.screen.is_none());
+                (ask, read)
+            });
         let own = line.open_ask().is_some();
         if own && question.as_ref().is_some_and(|(_, read)| read.is_none()) {
             return question;

@@ -1302,11 +1302,24 @@ impl Core {
     /// Takes down the screen questions still waiting whose requests no
     /// desktop host instance in `live` (`hided`'s marks) holds, once theirs quit or
     /// crashed (mission-156 takeover); how many went.
-    pub fn desk_withdraw_screen_asks(&self, live: &[String]) -> usize {
+    pub fn desk_withdraw_screen_asks(&self, live: &[String], before_ms: u64) -> usize {
         if !check_owner_thread(self, "desk.withdraw_screen_asks") {
             return 0;
         }
-        let gone = lock_recover(&self.runtime).desk_withdraw_screen_asks(live);
+        let gone = lock_recover(&self.runtime).desk_withdraw_screen_asks(live, before_ms);
+        if gone > 0 {
+            notify_change(self);
+        }
+        gone
+    }
+
+    /// Takes down screen request `id`'s question while it waits: the
+    /// desktop host no longer holds that request (mission-156 takeover).
+    pub fn desk_withdraw_screen_ask(&self, id: &str) -> usize {
+        if !check_owner_thread(self, "desk.withdraw_screen_ask") {
+            return 0;
+        }
+        let gone = lock_recover(&self.runtime).desk_withdraw_screen_ask(id);
         if gone > 0 {
             notify_change(self);
         }

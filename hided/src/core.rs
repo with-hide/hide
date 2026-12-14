@@ -596,8 +596,14 @@ impl CoreHandle {
     }
 
     /// Takes down the screen questions still waiting (`Core::desk_withdraw_screen_asks`).
-    pub fn desk_withdraw_screen_asks(&self, live: Vec<String>) -> usize {
-        self.on_owner(move |core| core.desk_withdraw_screen_asks(&live))
+    pub fn desk_withdraw_screen_asks(&self, live: Vec<String>, before_ms: u64) -> usize {
+        self.on_owner(move |core| core.desk_withdraw_screen_asks(&live, before_ms))
+            .unwrap_or(0)
+    }
+
+    /// Takes down screen request `id`'s question (`Core::desk_withdraw_screen_ask`).
+    pub fn desk_withdraw_screen_ask(&self, id: String) -> usize {
+        self.on_owner(move |core| core.desk_withdraw_screen_ask(&id))
             .unwrap_or(0)
     }
 

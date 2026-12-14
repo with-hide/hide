@@ -41,8 +41,12 @@ export const MAX_ASKING = 4;
 export const MAX_OUTCOMES = 32;
 /** Requests whose answer this host already took, so an answer delivered again changes nothing (review S6). */
 const MAX_SETTLED = 64;
-/** How long a request waits for `hided` to say where it was asked; past it the request ends failed, nothing moved (review S5). */
-export const ASKED_WAIT_MS = 10_000;
+/**
+ * How long a request waits for `hided` to say where it was asked, which `hided` tries again until this host answers;
+ * past it `hided` is taken as gone, and the request ends failed, nothing moved. A note that comes after is answered as
+ * unknown, and `hided` takes the request's question down (review S5, S6).
+ */
+export const ASKED_WAIT_MS = 60_000;
 /** How long a step waits for the mini to draw its `화면 쓰는 중 · 멈추기` before it gives up, nothing moved (review S8). */
 export const SHOWING_WAIT_MS = 2_000;
 /** How long quitting waits for a running step to put the window and the pointer back (review O4). */
@@ -117,9 +121,10 @@ export class Takeover {
     const threadId = isRecord(raw) && typeof raw.threadId === "number" ? raw.threadId : null;
     if (result.status === "needs_physical") {
       const refused = stepRefusal(result.physical);
-      // A send is the operator's own: the result stays `needs_physical`, with no request (review S2, S3).
-      if (refused === "send") {
-        this.deps.log.event("ask.screen_refused", { reason: "send", kind: result.physical.kind });
+      // A send, and typing into a field whose value cannot be read, are the operator's own: the result stays
+      // `needs_physical`, with no request (review S2, S3).
+      if (refused === "send" || refused === "value_unreadable") {
+        this.deps.log.event("ask.screen_refused", { reason: refused, kind: result.physical.kind });
         return result;
       }
       if (refused === "line_break") {

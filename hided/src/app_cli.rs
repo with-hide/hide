@@ -563,10 +563,16 @@ pub(crate) fn format_result(result: &Value) -> String {
             }
             out.push('\n');
         }
-        if result["takeover"]["id"].is_null() && result["physical"]["kind"] == "submit" {
+        // The host leaves a send, and typing into a field whose text it could not
+        // read, to the operator (`stepRefusal` in the desktop host).
+        let physical = &result["physical"];
+        let operators = physical["kind"] == "submit"
+            || ((physical["kind"] == "fill" || physical["kind"] == "type")
+                && physical.get("valueMark").is_none());
+        if result["takeover"]["id"].is_null() && operators {
             let _ = writeln!(
                 out,
-                "screen: Hide never sends with the real mouse or keyboard. Ask the operator to send it themselves, then run `hide app read` to check; never send again."
+                "screen: Hide does not do this step with the real mouse or keyboard (it never sends that way, nor types into a field whose text it cannot read). Ask the operator to do it themselves, then run `hide app read` to check; never send again."
             );
         }
         if let Some(id) = result["takeover"]["id"].as_str() {
@@ -1003,7 +1009,7 @@ mod tests {
         // Review S2, S3: a send is the operator's own; no request is held.
         let send = json!({"status": "needs_physical", "reason": "no_background_action", "physical": {"kind": "submit", "label": "Send"}});
         let text = format_result(&send);
-        assert!(text.contains("Hide never sends"), "{text}");
+        assert!(text.contains("it never sends that way"), "{text}");
         assert!(text.contains("never send again"), "{text}");
 
         let mut ok = json!({"status": "ok", "changed": true, "takeover": {"id": "p-2"}});

@@ -17,6 +17,7 @@
 
 import type { LogFields } from "../../log";
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "../agentDesktop";
+import { addressOf } from "../bundle";
 import { pickable, type PickWindow } from "../pick";
 import { stackWindows, type MacStack } from "../stack";
 import type { HostCall } from "../../browserCdp";
@@ -159,6 +160,11 @@ function classifyError(error: unknown): Classified & { timedOut: boolean } {
 
 const isPermission = (error: unknown): boolean =>
   error instanceof PermissionDenied || (error instanceof AgentDesktopError && (error.reason === "permission" || error.code === "PERM_DENIED"));
+
+/** The field's value mark for a screen step (`valueMark`), none when its value could not be read (review S2). */
+function markOf(field: AdNode | null | undefined): { valueMark?: string } {
+  return typeof field?.value === "string" ? { valueMark: valueMark(field.value) } : {};
+}
 
 function physicalReasonFrom(attempts: readonly ActStepAttempt[]): ActPhysicalReason {
   if (attempts.some((a) => a.outcome === "denied")) return "policy_denied";
@@ -538,7 +544,8 @@ export class ActHost {
 
   private window(after: ReadSession) {
     // The title whole, as the window has it, for a screen step to tell the same conversation (the read's is cut).
-    return { app: after.window.app_name, windowId: after.window.id, windowTitle: after.window.title };
+    const address = addressOf(after.snapshot.tree);
+    return { app: after.window.app_name, windowId: after.window.id, windowTitle: after.window.title, ...(address ? { address } : {}) };
   }
 
   private async execute(request: ActRequest): Promise<ActResult> {
@@ -624,7 +631,7 @@ export class ActHost {
     return this.needsPhysical(
       "Background value write did not update the field; physical keyboard input is needed",
       attempts,
-      { kind: "fill", ...this.window(after), ...at, label: elementLabel(node, "input field"), text, valueMark: valueMark(findMatchingNode(after.snapshot.tree, node)?.value ?? "") },
+      { kind: "fill", ...this.window(after), ...at, label: elementLabel(node, "input field"), text, ...markOf(findMatchingNode(after.snapshot.tree, node)) },
       after,
     );
   }
@@ -857,7 +864,7 @@ export class ActHost {
     return this.needsPhysical(
       "Background typing did not update the field; physical keyboard input is needed",
       attempts,
-      { kind: "type", ...this.window(after), ...at, label: elementLabel(node, "input field"), text, valueMark: valueMark(findMatchingNode(after.snapshot.tree, node)?.value ?? "") },
+      { kind: "type", ...this.window(after), ...at, label: elementLabel(node, "input field"), text, ...markOf(findMatchingNode(after.snapshot.tree, node)) },
       after,
     );
   }

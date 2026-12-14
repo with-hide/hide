@@ -18,6 +18,7 @@
 // wheel and a key go once, and it never sends (`stepRefusal`).
 
 import type { AdNode, AdRect, AdSnapshot, AdWindow } from "../agentDesktop";
+import { addressOf } from "../bundle";
 import { hasLineBreak, valueMark, type PhysicalAction, type PhysicalPoint } from "../act/contract";
 import { elementLabel } from "../act/ladders";
 
@@ -49,7 +50,7 @@ export type StepOutcome = {
 };
 
 /** The step's own failure codes; anything else in `code` is agent-desktop's error code (`AgentDesktopError.code`) or `unknown`. */
-export const STEP_CODES = ["line_break", "send", "window_gone", "target_changed", "target_moved", "target_ambiguous", "not_front", "mini_unavailable", "stopped"] as const;
+export const STEP_CODES = ["line_break", "send", "value_unreadable", "window_gone", "target_changed", "target_moved", "target_ambiguous", "not_front", "mini_unavailable", "stopped"] as const;
 
 /** Characters typed by one `type` call, so a stop or a focus change is seen between them. */
 export const TYPE_CHUNK = 24;
@@ -83,9 +84,12 @@ export type ScreenAction = Exclude<PhysicalAction, { kind: "submit" }>;
  * type as Return and could send (review S1), and a send, which the operator makes themselves (review S2, S3). One rule
  * for the host, before anything is asked, and for the step.
  */
-export function stepRefusal(action: PhysicalAction): "line_break" | "send" | null {
+export function stepRefusal(action: PhysicalAction): "line_break" | "send" | "value_unreadable" | null {
   if (action.kind === "submit") return "send";
-  return (action.kind === "fill" || action.kind === "type") && hasLineBreak(action.text) ? "line_break" : null;
+  if (action.kind !== "fill" && action.kind !== "type") return null;
+  if (hasLineBreak(action.text)) return "line_break";
+  // A field whose value could not be read cannot be told apart from another's, nor its typing read back (review S2).
+  return action.valueMark === undefined ? "value_unreadable" : null;
 }
 
 class Halt extends Error {
@@ -205,6 +209,12 @@ export async function runScreenStep(action: PhysicalAction, tool: HeadedTool, op
       await tool.focusWindow(action.windowId);
     }
   };
+  /** The target window read again: a browser's must still show the page the step was asked on (review S2). */
+  const read = async (): Promise<AdNode> => {
+    const tree = (await tool.snapshot(action.windowId)).tree;
+    if (action.address !== undefined && addressOf(tree) !== action.address) throw new Halt("target_changed");
+    return tree;
+  };
   /** Finds the step's element again and moves the point to its center, then moves the mini off it. */
   const aim = async () => {
     check();
@@ -212,7 +222,7 @@ export async function runScreenStep(action: PhysicalAction, tool: HeadedTool, op
       if (!bounds) throw new Halt("window_gone");
       point = { ...point!, ...centerOf(bounds) };
     } else if (point) {
-      const found = findTarget((await tool.snapshot(action.windowId)).tree, action.label, point);
+      const found = findTarget(await read(), action.label, point);
       if (found === "ambiguous") throw new Halt("target_ambiguous");
       if (!found) throw new Halt("target_moved");
       point = found;
@@ -220,11 +230,13 @@ export async function runScreenStep(action: PhysicalAction, tool: HeadedTool, op
     if (point) await options.avoid?.(point);
     check();
   };
-  /** The field near the target's point holding the keyboard, when it is the target's; its value as read. */
+  /** The field near the target's point holding the keyboard, when it is the target's; its value as read, which it must have. */
   const targetField = async (): Promise<{ ref: string; value: string } | null> => {
-    const field = focusedNode((await tool.snapshot(action.windowId)).tree);
+    const field = focusedNode(await read());
     if (!field?.ref_id || elementLabel(field, "") !== action.label || !field.bounds || !point || !near(field.bounds, point)) return null;
-    return { ref: field.ref_id, value: field.value ?? "" };
+    // A value it cannot read is never taken for an empty one (review S2).
+    if (typeof field.value !== "string") throw new Halt("value_unreadable");
+    return { ref: field.ref_id, value: field.value };
   };
   /** The target field, clicked again when the keyboard left it, holding `expected` (S2): else nothing is typed. */
   const fieldHolding = async (expected: (value: string) => boolean) => {
@@ -259,7 +271,7 @@ export async function runScreenStep(action: PhysicalAction, tool: HeadedTool, op
       }
       case "press": {
         // The key goes to the element holding the keyboard, which must be the one it was asked for (S2).
-        const focused = focusedNode((await tool.snapshot(action.windowId)).tree);
+        const focused = focusedNode(await read());
         if (action.label && (!focused || elementLabel(focused, "") !== action.label)) throw new Halt("target_changed");
         await act(() => tool.press(action.key, action.windowId));
         result = { outcome: "unconfirmed", did: `pressed ${action.key} once; read the window for its effect`, typed: 0 };
