@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Actions } from "../actions";
-import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Slider } from "../components/ui/slider";
 import { Group, Note, Row, Value } from "../components/settings-rows";
@@ -22,7 +21,7 @@ import { useShellStore } from "../store";
 import { coreErrorText } from "../coreError";
 import { useErrorSince } from "../errorSince";
 import { composingKey } from "../keys";
-import { BACKGROUND_PRESETS, ColorRow, TEXT_PRESETS, TextSizeRow, useDrawnColors } from "./AppearanceRows";
+import { BACKGROUND_PRESETS, ColorRow, ResetButton, TEXT_PRESETS, TextSizeRow, useDrawnColors } from "./AppearanceRows";
 
 /**
  * The installed font terminals draw in, by name: it is sent when the field
@@ -131,11 +130,7 @@ export function TerminalGroup({ actions }: { actions: Actions }) {
           onValueCommit={([next]) => next !== undefined && setTerminalLineHeight(next === TERMINAL_LINE_HEIGHT_DEFAULT ? null : next)}
         />
         <Value>{lineDraft.toFixed(2)}</Value>
-        {terminal.lineHeight !== null ? (
-          <Button variant="ghost" size="sm" onClick={() => setTerminalLineHeight(null)} data-terminal-line-height-reset="true">
-            {t("settings.customAppearanceReset")}
-          </Button>
-        ) : null}
+        <ResetButton shown={terminal.lineHeight !== null} onReset={() => setTerminalLineHeight(null)} marker="data-terminal-line-height-reset" />
       </Row>
       <ColorRow
         label={t("settings.terminalBackground")}

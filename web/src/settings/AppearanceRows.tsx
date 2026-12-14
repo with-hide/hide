@@ -146,7 +146,8 @@ function ColorCodeField({ value, label, marker, invalid, onCommit, onInvalid }: 
       spellCheck={false}
       aria-label={label}
       aria-invalid={invalid || undefined}
-      className="w-(--size-number-field-w)"
+      // Seven monospace characters and the field's padding need more than a number field's width.
+      className="w-[calc(var(--size-number-field-w)*1.6)]"
       {...{ [marker]: "true" }}
       onChange={(event) => {
         setDraft(event.target.value);
@@ -161,6 +162,29 @@ function ColorCodeField({ value, label, marker, invalid, onCommit, onInvalid }: 
         }
       }}
     />
+  );
+}
+
+/**
+ * The reset button of a row that holds a custom value. While nothing is chosen
+ * an invisible copy keeps its place, so the controls beside it do not move
+ * when a choice is made or reset.
+ */
+export function ResetButton({ shown, onReset, marker }: { shown: boolean; onReset: () => void; marker: `data-${string}` }) {
+  const { t } = useInterfaceTranslation();
+  if (!shown) {
+    return (
+      <span aria-hidden="true" className="invisible">
+        <Button variant="ghost" size="sm" tabIndex={-1} disabled>
+          {t("settings.customAppearanceReset")}
+        </Button>
+      </span>
+    );
+  }
+  return (
+    <Button variant="ghost" size="sm" onClick={onReset} {...{ [marker]: "true" }}>
+      {t("settings.customAppearanceReset")}
+    </Button>
   );
 }
 
@@ -216,11 +240,7 @@ export function ColorRow({ label, row, chosen, shown, presets, pickerLabel, code
       </RadioGroup>
       <ColorPicker aria-label={pickerLabel} {...{ [pickerMarker]: "true" }} value={shown} onChange={(event) => onChange(event.target.value)} />
       <ColorCodeField value={shown} label={codeLabel} marker={codeMarker} invalid={invalid} onCommit={onChange} onInvalid={setInvalid} />
-      {chosen ? (
-        <Button variant="ghost" size="sm" onClick={() => onChange(null)} {...{ [resetMarker]: "true" }}>
-          {t("settings.customAppearanceReset")}
-        </Button>
-      ) : null}
+      <ResetButton shown={Boolean(chosen)} onReset={() => onChange(null)} marker={resetMarker} />
     </Row>
   );
 }
