@@ -3,13 +3,23 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("electron", () => ({ desktopCapturer: {} }));
 const { windowImage } = await import("./capture");
 
-/** A stand-in for a NativeImage of `width` by `height`, which encodes to the bytes "jpeg". */
-const picture = (width: number, height: number) => ({ getSize: () => ({ width, height }), resize: () => picture(width, height), toJPEG: () => Buffer.from("jpeg") });
+type Stand = { cuts: string[]; getSize(): { width: number; height: number }; crop(rect: { x: number; y: number; width: number; height: number }): Stand; resize(size: { width: number; height: number }): Stand; toJPEG(): Buffer };
+/** A stand-in for a NativeImage of `width` by `height` that records what was cut from it and encodes to the bytes "jpeg". */
+const picture = (width: number, height: number, cuts: string[] = []): Stand => ({
+  cuts,
+  getSize: () => ({ width, height }),
+  crop: (rect) => (cuts.push(`crop ${rect.x},${rect.y} ${rect.width}x${rect.height}`), picture(rect.width, rect.height, cuts)),
+  resize: (size) => (cuts.push(`resize ${size.width}x${size.height}`), picture(size.width, size.height, cuts)),
+  toJPEG: () => Buffer.from("jpeg"),
+});
+const pictures = (entries: [number, Stand][]) => new Map(entries) as unknown as Parameters<typeof windowImage>[0];
 
 describe("a window's picture", () => {
   it("is the press-time picture of that window alone, with its area and scale, or none", () => {
-    const pictures = new Map([[35883, picture(1568, 1176)]]) as unknown as Parameters<typeof windowImage>[0];
-    expect(windowImage(pictures, "w-35883", { x: 100, y: 50, width: 800, height: 600 }, 1_797_250_000_000)).toEqual({
+    // macOS: the listed bounds are the frame, in points; a 2x display holds more pixels than the bundle's long edge.
+    const macPicture = picture(1568, 1176);
+    const mac = pictures([[35883, macPicture]]);
+    expect(windowImage(mac, { id: "w-35883", bounds: { x: 100, y: 50, width: 800, height: 600 } }, { x: 100, y: 50, width: 800, height: 600 }, 2, 1_797_250_000_000)).toEqual({
       mime: "image/jpeg",
       data: Buffer.from("jpeg").toString("base64"),
       width: 1568,
@@ -20,8 +30,19 @@ describe("a window's picture", () => {
       takenAt: 1_797_250_000_000,
       complete: true,
     });
+    expect(macPicture.cuts).toEqual([]);
     // No picture of it at the press: nothing, never a cut of the screen with other windows in it.
-    expect(windowImage(pictures, "w-41", { x: 0, y: 0, width: 10, height: 10 }, 0)).toBeNull();
-    expect(windowImage(null, "w-35883", { x: 0, y: 0, width: 10, height: 10 }, 0)).toBeNull();
+    expect(windowImage(mac, { id: "w-41" }, { x: 0, y: 0, width: 10, height: 10 }, 1, 0)).toBeNull();
+    expect(windowImage(null, { id: "w-35883" }, { x: 0, y: 0, width: 10, height: 10 }, 1, 0)).toBeNull();
+  });
+
+  it("on Windows is cut to the visible frame, without the invisible resize border, at the window's own pixels", () => {
+    // The verifier's window at 150%: GetWindowRect [100,150 800x600], DWM's frame [109,150 782x591]; the system's picture
+    // of the whole rect came enlarged to the capture's 1568 box.
+    const stand = picture(1568, 1176);
+    const image = windowImage(pictures([[657970, stand]]), { id: "w-657970", bounds: { x: 100, y: 150, width: 800, height: 600 } }, { x: 109, y: 150, width: 782, height: 591 }, 1, 0);
+    expect(image).toMatchObject({ width: 782, height: 591, area: [109, 150, 782, 591], scale: 1 });
+    // 9 px of border at 1.96 picture pixels each left of the frame, none above it.
+    expect(stand.cuts).toEqual(["crop 18,0 1533x1158", "resize 782x591"]);
   });
 });

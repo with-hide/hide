@@ -1,15 +1,18 @@
 // Ask with a hotkey, the host's side (UI_BEHAVIOR.md, Ask with a hotkey).
 //
 // The press takes the screen as it is at that moment: agent-desktop's window
-// list, every window's own picture and one picture of every display. Then the
-// pick overlay shows on every display and the small window beside the
-// frontmost window, which is picked, and takes the keyboard at once (D3). The
+// list and one picture of every display, and starts every window's own
+// picture. Once the list and the displays are in, the pick overlay shows on
+// every display and the small window beside the frontmost window, which is
+// picked, and takes the keyboard at once (D3); the windows' pictures, which
+// took seconds on Windows, come in behind them, and the app's own windows are
+// kept out of every capture (`setContentProtection`). The
 // windows' text is read right after, the front window first and the others in
 // stacking order, each bundle saying when (operator decision, 2026-12-14). A
 // click on another window picks it, a drag picks a region, Escape closes both.
 //
 //   idle -> pressing  the hotkey; Escape is held from here, and cancels
-//   pressing -> picking   once the window list and the pictures are in
+//   pressing -> picking   once the window list and the displays' pictures are in
 //   picking -> idle   Escape, the small window's close, its endPicking,
 //                     the switch going off, quit, or a part failing to show
 //
@@ -76,8 +79,8 @@ type Session = {
   windows: PickWindow[];
   /** Each display's picture at the press, for a region. */
   shots: ScreenShot[] | null;
-  /** Each window's own picture at the press, for a window pick. */
-  pictures: WindowPictures | null;
+  /** Each window's own picture, taken from the press, for a window pick; it comes in after the pick shows. */
+  pictures: Promise<WindowPictures | null>;
   /** Windows' visible frames once read; macOS's bounds are the frames. */
   frames: Promise<Map<string, AdRect>> | null;
   displays: AdRect[];
@@ -186,12 +189,9 @@ export class AskHost {
     try {
       const coords = coordsFor(process.platform, screen);
       const displays = screen.getAllDisplays();
-      const [listed, shots, pictures, stack] = await Promise.all([
-        this.deps.reader.listWindows(),
-        captureScreens(displays),
-        captureWindowPictures(),
-        this.stack?.read().catch(() => null) ?? Promise.resolve(null),
-      ]);
+      // Started with the rest at the press, and not waited for: on Windows a dozen windows' pictures took about 3 s, and the keyboard is the small window's at once (D3).
+      const taking = captureWindowPictures();
+      const [listed, shots, stack] = await Promise.all([this.deps.reader.listWindows(), captureScreens(displays), this.stack?.read().catch(() => null) ?? Promise.resolve(null)]);
       if (generation !== this.generation) {
         this.deps.log.event("ask.press_cancelled", {});
         return;
@@ -202,7 +202,12 @@ export class AskHost {
       const front = frontWindow(windows, process.platform !== "darwin" || stack !== null);
       // Pictures are kept only for the windows a pick can take.
       const kept = new Set(windows.map((window) => Number(/^w-(\d+)$/.exec(window.id)?.[1])));
-      for (const number of [...(pictures?.keys() ?? [])]) if (!kept.has(number)) pictures!.delete(number);
+      const pictures = taking.then((taken) => {
+        for (const number of [...(taken?.keys() ?? [])]) if (!kept.has(number)) taken!.delete(number);
+        if (generation === this.generation) this.deps.log.event("ask.pictures", { window_pictures: taken?.size ?? 0, after_ms: Date.now() - capturedAt });
+        if (this.ask && !this.ask.isDestroyed()) this.ask.setContentProtection(false);
+        return taken;
+      });
       if (!front) {
         this.deps.log.event("ask.no_window", { listed: listed.length });
         this.releaseEscape();
@@ -214,7 +219,7 @@ export class AskHost {
       // The front window's text is the first read, whatever the list's order; every other window a pick can take follows in stacking order.
       this.readWindow(session, front);
       for (const window of windows) if (window !== front) this.readWindow(session, window);
-      this.deps.log.event("ask.pick_started", { windows: windows.length, left_out: stacked.length - windows.length, displays: displays.length, screen_picture: shots !== null, window_pictures: pictures?.size ?? 0 });
+      this.deps.log.event("ask.pick_started", { windows: windows.length, left_out: stacked.length - windows.length, displays: displays.length, screen_picture: shots !== null });
       this.deps.log.event("ask.windows", { order: windows.map((window) => window.app_name).join(" > "), listed: listed.length, stacked: stack !== null });
       void this.showOverlays(session, t);
       this.showAsk(pageUrl, coords.toDip(front.bounds));
@@ -269,13 +274,19 @@ export class AskHost {
     const ask = this.ask;
     this.ask = null;
     ask?.destroy();
-    const children = Promise.all([this.deps.reader.stop(), this.stack?.stop(), this.deps.frames?.stop()]).then(() => "done" as const);
+    // Every child is waited for, a refusal of one included, before the stop answers.
+    const children = Promise.allSettled([this.deps.reader.stop(), this.stack?.stop(), this.deps.frames?.stop()]).then((outcomes) => {
+      const refused = outcomes.find((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected");
+      if (refused) throw refused.reason;
+      return "done" as const;
+    });
     const deadline = new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), STOP_DEADLINE_MS));
     this.stopping = Promise.race([children, deadline]).then(
       (outcome) => {
         if (outcome === "timeout") this.deps.log.event("ask.stop_timeout", { after_ms: STOP_DEADLINE_MS });
       },
-      (error: unknown) => this.deps.log.event("ask.stop_failed", { detail: error instanceof Error ? error.name : "unknown" }),
+      // The reason is one of the children's fixed codes (`reader_state_left`), never a path or what was read.
+      (error: unknown) => this.deps.log.event("ask.stop_failed", { detail: error instanceof Error ? error.message : "unknown" }),
     );
     return this.stopping;
   }
@@ -328,7 +339,7 @@ export class AskHost {
     const pick = session.pick;
     const current = () => this.session === session && session.pick === pick && session.generation === this.generation;
     this.send({ session: session.id, picking: true, state: "reading", target: chip, bundle: null, failure: null });
-    const [read, frames] = await Promise.all([this.readWindow(session, target.window), session.frames ?? Promise.resolve(null)]);
+    const [read, frames, pictures] = await Promise.all([this.readWindow(session, target.window), session.frames ?? Promise.resolve(null), target.kind === "window" ? session.pictures : Promise.resolve(null)]);
     if (!current()) return;
     if (read.failure) this.deps.log.event("ask.read_failed", { reason: read.failure.reason, code: read.failure.code });
     if (read.failure?.reason === "permission") {
@@ -341,7 +352,7 @@ export class AskHost {
     const image: AskImage | null =
       target.kind === "region"
         ? session.shots ? cropShot(session.shots, session.coords.toDip(target.region), session.coords, session.capturedAt) : null
-        : windowImage(session.pictures, target.window.id, window.bounds, session.capturedAt);
+        : windowImage(pictures, target.window, window.bounds, this.pixelsPerUnit(session, window.bounds), session.capturedAt);
     // Neither text nor a picture says nothing about the pick: it failed, and another pick or press may do better.
     if (!read.snapshot && !image) {
       this.send({ session: session.id, picking: true, state: "failed", target: chip, bundle: null, failure: "read" });
@@ -359,7 +370,7 @@ export class AskHost {
       inFront: inFrontOf(session.windows, target.window.id),
       region: target.kind === "region" ? target.region : undefined,
       image,
-      imageState: image ? "captured" : (target.kind === "region" ? session.shots : session.pictures) === null && process.platform === "darwin" ? "permission" : "failed",
+      imageState: image ? "captured" : (target.kind === "region" ? session.shots : pictures) === null && process.platform === "darwin" ? "permission" : "failed",
       textState: read.snapshot ? "read" : "unavailable",
     });
     // After the region filter, nothing of the pick may be left (a region of empty desktop): that says nothing either.
@@ -369,6 +380,11 @@ export class AskHost {
     }
     this.deps.log.event("ask.read", { kind: target.kind, pieces: bundle.pieces.length, elements: bundle.elements.length, picture: image?.source ?? "none", text: bundle.completeness.text, frame: bundle.window.frame, read_after_ms: read.readAt - session.capturedAt });
     this.send({ session: session.id, picking: true, state: "ready", target: chip, bundle, failure: null });
+  }
+
+  /** A window's own pixels per bundle unit: 1 on Windows, whose unit is the pixel; its display's scale on macOS, whose unit is the point. */
+  private pixelsPerUnit(session: Session, frame: AdRect): number {
+    return session.coords.unit === "pixel" ? 1 : screen.getDisplayMatching(session.coords.toDip(frame)).scaleFactor;
   }
 
   /** Windows' frames arrived: the outline and the hits use what a person sees. */
@@ -460,6 +476,8 @@ export class AskHost {
     // Windows makes a new window no larger than the work area, which would leave the taskbar undimmed; set after, the bounds hold.
     if (process.platform === "win32") window.setBounds(display);
     window.setAlwaysOnTop(true, "pop-up-menu");
+    // The windows' pictures are still being taken while it shows; nothing of it may be in them.
+    window.setContentProtection(true);
     if (process.platform === "darwin") window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", (event) => event.preventDefault());
@@ -565,6 +583,8 @@ export class AskHost {
     }
     // Above the overlay while the pick is up (the overlay sits at pop-up-menu level).
     this.ask.setAlwaysOnTop(true, "screen-saver");
+    // Kept out of the windows' pictures still being taken (`press`), and shown to a screen share again once they are in.
+    this.ask.setContentProtection(true);
     if (this.deps.showInactive) this.ask.showInactive();
     else {
       this.ask.show();
