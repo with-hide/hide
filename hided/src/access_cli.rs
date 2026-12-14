@@ -1107,6 +1107,12 @@ mod tests {
             &["send", "hide", "--body", "x", "--intent", "k", "--file"],
             &["reply", "x12", "--body", "x", "--intent", "k"],
             &["reply", "3", "--body", "x", "--intent", "k", "--limit", "2"],
+            &[
+                "send", "hide", "--body", "x", "--intent", "k", "--from", "con",
+            ],
+            &[
+                "reply", "1", "--body", "x", "--intent", "k", "--from", "bad name",
+            ],
             &nine,
         ] {
             assert_eq!(
@@ -1121,6 +1127,7 @@ mod tests {
     /// in, since hided copies it from its own.
     #[test]
     fn a_relative_file_is_sent_as_its_absolute_path() {
+        let here = std::env::current_dir().unwrap();
         let sent = absolute_files(DeskThreadCommand::Reply {
             from: None,
             thread: 1,

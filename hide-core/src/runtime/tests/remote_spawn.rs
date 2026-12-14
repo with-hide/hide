@@ -868,7 +868,7 @@ fn a_direct_spawn_on_a_device_has_no_connection_as_its_origin() {
             .is_empty()
     );
 
-    let mut runtime = spawner.runtime.lock().unwrap();
+    let runtime = spawner.runtime.lock().unwrap();
     let ps = runtime
         .ps_rows(crate::node::TEST_NODE, "sender")
         .unwrap()

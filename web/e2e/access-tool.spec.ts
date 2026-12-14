@@ -1,25 +1,19 @@
-// An external tool's journey through the real `hide` (PRD
-// hide-external-control c1, B1-B4, B21): a program outside every pane, with
-// a home of its own and no pane identity, asks to connect, the operator's
-// window approves it at Act, and the tool starts a stand-in agent with no
-// parent, writes to it, reads the agent's reply in its inbox once, asks the
-// same letter again, types into the agent's pane and ends it.
+// A local program starts an agent, writes to it, reads its reply and ends it.
 
 import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { startFixture } from "./engine-fixture";
-import { connectControl, useControl } from "./hided-control.mjs";
+import { connectControl } from "./hided-control.mjs";
 import { startHided, type Daemon } from "./hided-fixture";
 import { claudeProjects, writeFixtureTranscript } from "./pane-fixture";
 import { ok, toolRunner, type Listed } from "./outside-tool";
 
 test.describe.configure({ timeout: 240_000 }); // wait-ok: a fixture with agent panes and a daemon, started and stopped whole
 
-// @platform: the tool's home (`USERPROFILE` on Windows), its owner-only key file and the
-// local stream it reaches the daemon over are written per system (`hide-platform`).
-test("a tool outside Hide's panes is approved at Act, starts an agent, writes to it, reads its reply once and ends it", { tag: "@platform" }, async () => {
+// @platform: home selection and local transport differ across systems.
+test("a local caller starts an agent directly, reads its reply once and ends it", { tag: "@platform" }, async () => {
   const fixture = await startFixture({ family: true });
   let daemon: Daemon | null = null;
   const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "hde-tool-")));
@@ -28,14 +22,9 @@ test("a tool outside Hide's panes is approved at Act, starts an agent, writes to
     const live = daemon;
     const tool = toolRunner(live, home);
 
-    // B1-B4, D-56: a request put up without waiting is pending, the window approves it, and the tool's next command holds the key.
-    const asked = ok(tool(["access", "request", "--name", "nightly", "--full", "--no-wait", "--json"]), "request");
-    expect(asked.state).toBe("pending");
-    await useControl(await connectControl({ origin: live.origin, token: live.token, clientKind: "web" }), async (window) => {
-      window.send("access_approve", { id: asked.id as string });
-      await expect.poll(() => tool(["access", "status", "--json"]).value?.state, { message: "the tool connected", timeout: 20_000 }).toBe("connected"); // wait-ok: the window's approval reached the core; the tool's next status reads it
-    });
-    expect(ok(tool(["access", "status", "--json"]), "status")).toMatchObject({ state: "connected", mode: { kind: "full" } });
+    const guidance = ok(tool(["bot", "request", "--full", "--json"]), "guidance");
+    expect(guidance.next_action).toContain("directly");
+    expect(ok(tool(["bot", "status", "--all", "--json"]), "status").connections).toEqual([]);
 
     // B21: an agent with no parent, its pane in the fixture's checkout, on a session the stand-in resumes.
     const repo = fs.realpathSync(path.join(fixture.root, "fixture"));
@@ -72,7 +61,7 @@ test("a tool outside Hide's panes is approved at Act, starts an agent, writes to
     const listed = ok(tool(["agent", "list"]), "agent list").items as Listed[];
     const helper = listed.find((agent) => agent.pane === pane);
     expect(helper, JSON.stringify(listed)).toBeDefined();
-    expect(helper?.origin_tool).toBe("nightly");
+    expect(helper?.origin_tool ?? null).toBeNull();
     const helperId = helper!.id;
 
     // A letter to it, and the same intent again is the same letter.

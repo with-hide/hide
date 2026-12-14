@@ -1484,32 +1484,13 @@ fn a_reply_file_on_the_device_reads_at_a_connection_as_this_machines_copy() -> R
         // takes a command only once the core has bound the socket `hide`
         // asks on (`supervisor`): until then `hide` answers
         // `hide_unavailable` and says to run it again.
-        let request = [
-            "bot",
-            "request",
-            "--name",
-            "hermes",
-            "--bot",
-            "hide",
-            "--no-wait",
-            "--json",
-        ];
-        let id = wait_for("the restarted daemon takes a request", || {
-            let ran = tool.run(&request);
+        let listed = wait_for("the restarted daemon answers a direct read", || {
+            let ran = tool.run(&["bot", "list", "hide", "--json"]);
             if !ran.ok && ran.out.contains("hide_unavailable") {
                 return Ok(None);
             }
-            ensure!(ran.ok, "{}", ran.out);
-            let value = &ran.json()["value"];
-            ensure!(value["state"] == "pending", "{}", ran.out);
-            Ok(value["id"].as_str().map(str::to_owned))
+            Ok(Some(ran))
         })?;
-        fixture.window_event("access_approve", serde_json::json!({"id": id}))?;
-        wait_for("the connection approved", || {
-            let ran = tool.run(&request);
-            Ok((ran.ok && ran.json()["value"]["state"] != "pending").then_some(()))
-        })?;
-        let listed = tool.run(&["thread", "list", "--json"]);
         ensure!(listed.ok, "{}", listed.out);
         let thread = listed.json()["value"]["threads"]
             .as_array()
