@@ -1,7 +1,8 @@
 // The one way this host starts a child process (process practice 1).
 //
 // Every child is short-lived: a `hide` CLI verb, the login shell asked for
-// its PATH, or VS Code being found or handed a folder (`editor.ts`). At most
+// its PATH, VS Code being found or handed a folder (`editor.ts`), or the
+// screen reader Ask with a hotkey runs (`ask/agentDesktop.ts`). At most
 // one runs at a time per runner, each has a hard timeout, and quitting the
 // host kills the one in flight. Only the child's own pid is signalled:
 // a daemon `hide connect` just started leads its own process group and is
@@ -32,6 +33,9 @@ export type ChildResult = {
 export class ChildRunner {
   private current: ChildProcess | null = null;
 
+  /** `maxOutputBytes` bounds each stream; a reader of a whole window's tree needs more than a verb's one line. */
+  constructor(private readonly maxOutputBytes = MAX_OUTPUT_BYTES) {}
+
   get busy(): boolean {
     return this.current !== null;
   }
@@ -50,7 +54,7 @@ export class ChildRunner {
       let stderr = "";
       let timedOut = false;
       let spawnError: string | null = null;
-      const keep = (buffer: string, chunk: Buffer) => (buffer.length < MAX_OUTPUT_BYTES ? buffer + chunk.toString("utf8") : buffer);
+      const keep = (buffer: string, chunk: Buffer) => (buffer.length < this.maxOutputBytes ? buffer + chunk.toString("utf8") : buffer);
       child.stdout?.on("data", (chunk: Buffer) => (stdout = keep(stdout, chunk)));
       child.stderr?.on("data", (chunk: Buffer) => (stderr = keep(stderr, chunk)));
       let settled = false;
