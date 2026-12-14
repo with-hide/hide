@@ -1433,14 +1433,14 @@ impl Runtime {
         // Each thread's bot, by its place in `by_bot`.
         let mut owners: HashMap<u64, usize> = HashMap::new();
         // The lines the section's lists were read from: a leaving bot's are not there.
-        // A source conversation stands in none of the list's rows and none
-        // of its project parts, whose rows a press filters the list to
-        // (mission-156, E3).
-        let shown =
-            self.desk.threads.lines().filter(|line| {
-                !self.desk.bots.leaving(line.bot.as_deref()) && line.source.is_none()
-            });
-        for (at, line) in shown.enumerate() {
+        let shown = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| !self.desk.bots.leaving(line.bot.as_deref()));
+        // The list's lines, counted as `newest` counts them.
+        let mut at = 0;
+        for line in shown {
             let owner = self.desk.bots.owner(line.bot.as_deref());
             let Some(index) = by_bot.iter().position(|entry| entry.bot == owner) else {
                 continue;
@@ -1449,7 +1449,15 @@ impl Runtime {
             let entry = &mut by_bot[index];
             entry.rows_rev = entry.rows_rev.max(self.desk.threads.rev(line.number));
             entry.unread |= calls && line.unread();
+            // A source conversation counts in its bot's dot, groups and
+            // revision, but stands in none of the list's rows and none of
+            // its project parts, whose rows a press filters the list to
+            // (mission-156, E3; review S5).
+            if line.source.is_some() {
+                continue;
+            }
             entry.more |= at < newest;
+            at += 1;
             parts_by_bot[index].add(line);
         }
         let filters = &self.desk.stored.lane.bot_filters;

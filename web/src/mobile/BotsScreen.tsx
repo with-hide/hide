@@ -8,7 +8,6 @@
 // desktop's.
 
 import type { TFunction } from "i18next";
-import { ChevronRightIcon, KeyboardIcon } from "lucide-react";
 import { goBack, openAddress, openPrPage } from "./connection";
 import { mentionWords } from "../desk";
 import { useContext, useEffect, useMemo, useRef } from "react";
@@ -38,7 +37,8 @@ import { missionListed } from "../notices";
 import { boxKey, readOlderRows, refreshRoomRows, sendBot } from "./botThreads";
 import { botLink } from "./hosts";
 import { ConnectionLine } from "./OfflineText";
-import { PageHead } from "./layout";
+import { PageHead, SectionHead } from "./layout";
+import { SourceRow } from "../components/desk/glance-connections";
 import type { Presence } from "./presence";
 import type { PhoneBot, PhoneBotAsk, PhoneMission, PhoneThreadRow } from "./protocol";
 import type { SessionPull } from "../snapshot";
@@ -119,33 +119,34 @@ function roomRows(bot: string, rows: readonly PhoneThreadRow[], older: readonly 
   return [...older.filter((row) => !shown.has(row.number)), ...live].sort((a, b) => a.number - b.number);
 }
 
-/** A bot's source conversations (mission-156, frame ⑨), which its room's list leaves out and its top line opens. */
-function roomSources(bot: string, rows: readonly PhoneThreadRow[]): PhoneThreadRow[] {
-  return rows.filter((row) => row.bot === bot && row.source);
+/**
+ * A bot's source conversations (mission-156, frame ⑨), which its room's list leaves out and its top line opens: by the
+ * numbers the bot carries, each as its row when the frame holds it, else by its place alone, still opened by its number
+ * (review S12); a Mac before the numbers names them by their rows.
+ */
+function roomSources(bot: PhoneBot, rows: readonly PhoneThreadRow[]): SourceLineRow[] {
+  const held = rows.filter((row) => row.bot === bot.id && row.source);
+  const numbers = bot.sources ?? held.map((row) => row.number);
+  return numbers.map((number) => {
+    const row = held.find((one) => one.number === number);
+    return row ? deskRowOf(row) : { number, source: "hotkey", title: "", unread: false, last_at_unix_ms: 0 };
+  });
 }
 
+type SourceLineRow = Parameters<typeof SourceRow>[0]["row"];
+
 /**
- * The room's top line `다른 곳에서 온 대화 n` (mission-156, Doop frame ⑨): where talk came from outside the room, its
- * hotkey's conversation as the line under it with its dot while an answer waits to be read; a press opens that
- * conversation, the one place it comes from today.
+ * The room's top part `다른 곳에서 온 대화 n` (mission-156, Doop frame ⑨): where talk came from outside the room, each
+ * place one row, the desktop 개요's own (`SourceRow`) at the phone's size; a press opens that conversation.
  */
-function SourcesLine({ rows, onOpen }: { rows: readonly PhoneThreadRow[]; onOpen: (thread: number) => void }) {
+function SourcesLine({ rows, onOpen }: { rows: readonly SourceLineRow[]; onOpen: (thread: number) => void }) {
   const { t } = useInterfaceTranslation();
-  const first = rows[0];
-  if (!first) return null;
-  const unread = rows.some((row) => row.unread);
+  if (rows.length === 0) return null;
   return (
-    <div className="px-lg pt-md" data-phone-bot-sources={rows.length}>
-      <Button variant="outline" className="h-auto min-h-(--size-touch-target) w-full justify-start gap-sm rounded-lg px-md py-sm text-left" aria-label={t("ask.overview.open", { name: t("ask.source.hotkey") })} onClick={() => onOpen(first.number)}>
-        <KeyboardIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-muted-foreground" />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-body font-semibold text-foreground">{t("ask.overview.title", { count: rows.length })}</span>
-          <span className="truncate text-caption text-muted-foreground">{`${t("ask.source.hotkey")} · ${first.title}`}</span>
-        </span>
-        {unread ? <span aria-hidden="true" className="size-(--size-rail-dot) shrink-0 rounded-full bg-success" data-phone-bot-sources-new="true" /> : null}
-        <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
-      </Button>
-    </div>
+    <section className="flex flex-col pt-md" aria-label={t("ask.overview.title", { count: rows.length })} data-phone-bot-sources={rows.length}>
+      <div className="px-lg"><SectionHead title={t("ask.overview.titleNone")} count={rows.length} /></div>
+      {rows.map((row) => <SourceRow key={row.number} row={row} size="phone" onOpen={() => onOpen(row.number)} />)}
+    </section>
   );
 }
 
@@ -166,7 +167,7 @@ export function BotRoom({ bot }: { bot: PhoneBot }) {
   const postBox = useMemo(() => ({ kind: "post" as const, bot: bot.id }), [bot.id]);
   const phoneRows = useMemo(() => roomRows(bot.id, frameRows ?? [], older?.rows ?? []), [bot.id, frameRows, older?.rows]);
   const rows = useMemo(() => phoneRows.map(deskRowOf), [phoneRows]);
-  const sources = useMemo(() => roomSources(bot.id, frameRows ?? []), [bot.id, frameRows]);
+  const sources = useMemo(() => roomSources(bot, frameRows ?? []), [bot, frameRows]);
   const prs = usePhone((s) => s.prs?.items ?? null);
   // Each bar's PR mark, as the thread's own head draws it (`BotThread`): what its sessions made that the phone's PR list
   // holds, a press opening that pull request's page.

@@ -33,6 +33,7 @@ export function deskRowOf(row: PhoneThreadRow): DeskThreadRow {
     number: row.number,
     bot: row.bot,
     opener: openerOf(row),
+    ...(row.source ? { source: row.source } : {}),
     at_unix_ms: row.at_unix_ms,
     last_at_unix_ms: row.last_at_unix_ms,
     ...(row.last_reply_at_unix_ms !== undefined ? { last_reply_at_unix_ms: row.last_reply_at_unix_ms } : {}),

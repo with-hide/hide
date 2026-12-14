@@ -4,16 +4,27 @@
 // room's thread in front (`desk_front`), so a room comes back as it was left
 // after another bot's, another screen and a restart.
 
-import { DEFAULT_BOT, DESK_ROOM_CLOSED, openBot, type DeskRoomWindow } from "./deskRoom";
+import { DEFAULT_BOT, DESK_ROOM_CLOSED, openBot, openThread, type DeskRoomWindow } from "./deskRoom";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
 /** What the window names to the core of its room: the bot and the thread at the room's right. */
 export type DeskRoomSide = Pick<DeskRoomWindow, "bot" | "thread">;
 
-/** `bot`'s room come forward with the right side the core keeps for it. */
+/** The thread each bot's room was last named with by this window (`installDeskRoom`), so a side the core moved since reads as moved. */
+const named = new Map<string, number | null>();
+
+/**
+ * `bot`'s room come forward with the right side the core keeps for it. A room already on `bot` keeps what this window
+ * left, unless the core's side moved to another thread since this window last named it: a hotkey message went to that
+ * bot's conversation, or another window moved it, and the conversation used last is the one the bot opens on (mission-156,
+ * E4; review S4).
+ */
 export function comeToBot(room: DeskRoomWindow, bot: string): DeskRoomWindow {
-  return openBot(room, bot, useShellStore.getState().desk?.lane.bot_sides?.[bot]);
+  const side = useShellStore.getState().desk?.lane.bot_sides?.[bot];
+  const moved = side?.thread ?? null;
+  if (room.bot === bot && moved !== null && moved !== room.thread && named.has(bot) && named.get(bot) !== moved) return openThread(room, moved, bot);
+  return openBot(room, bot, side);
 }
 
 /**
@@ -43,6 +54,7 @@ export function installDeskRoom(send: (room: DeskRoomSide) => void): () => void 
     const key = JSON.stringify([bot, thread]);
     if (key === sent) return;
     sent = key;
+    named.set(bot, thread);
     send({ bot, thread });
   };
   const unsubscribeShell = useShellStore.subscribe((state, previous) => {

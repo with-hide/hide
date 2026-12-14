@@ -12,7 +12,14 @@ import { AskApp } from "./AskApp";
 // opens it in Hide, hiding the window; Esc hides it; the chip's × sends with no attachment; a new press brings a new
 // chip. The host, the socket and the core are stood in for at their boundaries.
 
-const calls = vi.hoisted(() => ({ sends: [] as unknown[], staged: [] as unknown[], dispatched: [] as unknown[] }));
+const calls = vi.hoisted(() => ({
+  sends: [] as unknown[],
+  staged: [] as unknown[],
+  dispatched: [] as unknown[],
+  /** What the next sends answer, in order, then `{thread: 4}`; a function answers when the test says. */
+  answers: [] as unknown[],
+  page: null as unknown,
+}));
 vi.mock("../ws", async (original) => ({ ...(await original<typeof import("../ws")>()), connectShell: () => ({ dispatch: (event: unknown) => (calls.dispatched.push(event), true), sendBinary: () => undefined, open: () => true, close: () => undefined, drop: () => undefined }) }));
 vi.mock("../deskThreadCall", async (original) => ({
   ...(await original<typeof import("../deskThreadCall")>()),
@@ -20,9 +27,10 @@ vi.mock("../deskThreadCall", async (original) => ({
   callDeskThreads: async (call: { send?: unknown; read?: unknown }) => {
     if (call.send) {
       calls.sends.push(call.send);
-      return { ok: true, value: { thread: 4 } };
+      const next = calls.answers.shift() ?? { ok: true, value: { thread: 4 } };
+      return typeof next === "function" ? await (next as () => Promise<unknown>)() : next;
     }
-    return { ok: false, code: "thread_not_found" };
+    return calls.page ? { ok: true, value: calls.page } : { ok: false, code: "thread_not_found" };
   },
 }));
 vi.mock("../attachments", async (original) => ({
@@ -59,6 +67,8 @@ beforeEach(() => {
   calls.sends = [];
   calls.staged = [];
   calls.dispatched = [];
+  calls.answers = [];
+  calls.page = null;
   bridge = {
     onUpdate: (listener) => {
       push = listener;
@@ -171,4 +181,94 @@ it("sends a message pressed while the pick is read once the read ends", async ()
   expect(document.querySelector("[data-desk-composer-hint]")?.textContent).toBe("Sends once it is read");
   await act(async () => push(ready("p1")));
   expect(calls.sends[0]).toMatchObject({ text: "뭐야", stages: ["r-0"] });
+});
+
+// Review S1: a send waits on the pick it was pressed with; Esc, a new press or another target drops it.
+it("drops a send that waited on a pick once Esc, a new press or another target took its place", async () => {
+  await render();
+  await act(async () => push({ ...ready("p1"), state: "reading", bundle: null }));
+  await type("뭐야");
+  await press("Enter");
+  await press("Escape");
+  await act(async () => push(ready("p2")));
+  expect(calls.sends).toEqual([]);
+  await act(async () => push({ ...ready("p3"), state: "reading", bundle: null }));
+  await press("Enter");
+  await act(async () => push({ ...ready("p3", "KakaoTalk"), state: "reading", bundle: null }));
+  await act(async () => push(ready("p3", "KakaoTalk")));
+  expect(calls.sends).toEqual([]);
+  expect(box().value).toBe("뭐야");
+});
+
+// Review S1: a send's answer leaves words typed while it was on its way.
+it("keeps words typed while a send was on its way", async () => {
+  let release: () => void = () => undefined;
+  calls.answers.push(() => new Promise((resolve) => (release = () => resolve({ ok: true, value: { thread: 4, item: 2 } }))));
+  await render();
+  await act(async () => push(ready("p1")));
+  await type("첫 질문");
+  await press("Enter");
+  await type("다음 질문");
+  await act(async () => release());
+  expect(box().value).toBe("다음 질문");
+});
+
+// Review S10: a send asked again after its answer was lost carries the same key; new words take a new one.
+it("sends again under the same key after a lost answer, and under a new one for new words", async () => {
+  calls.answers.push({ ok: false, code: "socket_closed" });
+  await render();
+  await act(async () => push(ready("p1")));
+  await type("같은 질문");
+  await press("Enter");
+  await press("Enter");
+  await type("다른 질문");
+  await press("Enter");
+  const keys = calls.sends.map((send) => (send as { intent: string }).intent);
+  expect(keys[0]).toBe(keys[1]);
+  expect(keys[2]).not.toBe(keys[1]);
+});
+
+// Review S7, S9: the conversation starts at the message this window sent, earlier ones left out, and the bot's
+// question is answered here as a reply to that card.
+it("draws the conversation from the message it sent and answers the bot's question there", async () => {
+  useShellStore.setState({ deskThreads: { rows: [], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, reads: 0, active: 0 }, asking: [], active: [], unread: false, asks: [], unreadable: false, sources: [{ number: 4, bot: "hide", source: "hotkey", rev: 1, replies: 3, opener: { kind: "operator" }, agent: "claude", state: "done", title: "t" }] } as never });
+  calls.page = {
+    row: { number: 4 }, agent: "claude", model: null, effort: null, choice: {}, head: { item: 1, text: "옛 질문", mentions: [], attachments: [], at_unix_ms: 1 },
+    items: [
+      { kind: "user", id: 2, text: "옛 이어서", at_ms: 2, mentions: [], attachments: [] },
+      { kind: "user", id: 7, text: "새 질문", at_ms: 7, mentions: [], attachments: [] },
+      { kind: "ask", id: 8, question: "캘린더에 넣을까요?", choices: ["넣어 줘"], session: null, at_ms: 8, answer: null },
+    ],
+    more: false, queued: [], queued_max: 8, queued_paused: false, queued_held: false, spawned: [], cards: [], gone_threads: [],
+  };
+  calls.answers.push({ ok: true, value: { thread: 4, item: 7 } });
+  await render();
+  await act(async () => push(ready("p1")));
+  await type("새 질문");
+  await press("Enter");
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  const conversation = document.querySelector("[data-ask-conversation]")!;
+  expect(conversation.textContent).toContain("새 질문");
+  expect(conversation.textContent).not.toContain("옛");
+  await act(async () => conversation.querySelector<HTMLElement>('[data-desk-ask-choice="0"]')!.click());
+  expect(calls.sends.at(-1)).toEqual({ thread: 4, text: "넣어 줘", mentions: [], ask: 8, way: "choice" });
+});
+
+// Review S1: the answer to a send from before Esc and a new press touches nothing of the press in front.
+it("leaves the next press's words, pick and window alone when an earlier send's answer comes late", async () => {
+  let release: () => void = () => undefined;
+  calls.answers.push(() => new Promise((resolve) => (release = () => resolve({ ok: true, value: { thread: 4, item: 2 } }))));
+  await render();
+  await act(async () => push(ready("p1")));
+  await type("같은 글");
+  await press("Enter", { metaKey: true });
+  await press("Escape");
+  await act(async () => push(ready("p2", "KakaoTalk")));
+  await type("같은 글");
+  await act(async () => release());
+  expect(box().value).toBe("같은 글");
+  expect(document.querySelector("[data-ask-target-name]")?.textContent).toBe("KakaoTalk · window");
+  expect(bridge.endPicking).not.toHaveBeenCalled();
+  expect(bridge.openHide).not.toHaveBeenCalled();
+  expect(bridge.close).toHaveBeenCalledOnce();
 });

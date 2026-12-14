@@ -16,7 +16,7 @@ use crate::desk::thread_store::ThreadLine;
 use crate::model::{
     DESK_KEPT_MAX, DESK_KEPT_MS, DESK_QUEUED_MAX, DESK_THREAD_LIST_DEFAULT, DESK_THREAD_PAGE_BYTES,
     DESK_THREAD_PAGE_ITEMS, DESK_THREAD_READ_BYTES, DESK_THREAD_ROWS, DeskAttachment, DeskItem,
-    DeskMentionKind, DeskThreadCall, DeskThreadCancelled, DeskThreadCommand,
+    DeskMentionKind, DeskQueuedMessage, DeskThreadCall, DeskThreadCancelled, DeskThreadCommand,
     DeskThreadHeadSnapshot, DeskThreadListCall, DeskThreadListPage, DeskThreadNewest,
     DeskThreadPage, DeskThreadRead, DeskThreadSend, DeskThreadSent, DeskThreadSpawnedSnapshot,
     DeskThreadStopped,
@@ -50,7 +50,13 @@ impl Runtime {
     /// the lock before the call runs.
     pub(crate) fn desk_thread_call_target(&self, call: &DeskThreadCall) -> Option<u64> {
         match call {
-            DeskThreadCall::Send(send) => send.thread,
+            // A source message names no thread: its bot's conversation
+            // from that place is read in as a reply's thread is (review S2).
+            DeskThreadCall::Send(send) => send.thread.or_else(|| {
+                let source = send.source?;
+                let bot = self.desk.bots.live(send.bot.as_deref()).ok()?;
+                self.desk.threads.by_source(&bot.id, source)
+            }),
             DeskThreadCall::Read(read) => read.thread.or_else(|| {
                 read.pane
                     .as_deref()
@@ -207,8 +213,9 @@ impl Runtime {
         // external-connections B10).
         if let Some(mut sent) = self.desk_sent_before(&send) {
             // Only a connection reads on from its message (`hide bot read
-            // --after`); a window's answer names its thread alone.
-            if surface.is_some() {
+            // --after`) and a source send from its window; a window's
+            // post answers its thread alone.
+            if surface.is_some() && source.is_none() {
                 sent.item = None;
             }
             return Ok(sent);
@@ -230,7 +237,7 @@ impl Runtime {
             };
             self.desk_thread_admits(
                 send.thread,
-                send.bot.as_deref(),
+                (send.bot.as_deref(), source.is_some()),
                 &text,
                 &send.mentions,
                 files.len() + send.staged + again,
@@ -294,7 +301,11 @@ impl Runtime {
                 super::preload::DeskBox::Post(bot)
             }
         };
-        self.desk_preload_sent(from, thread);
+        // A source message is not the room box's: the seat the box opened
+        // ahead stays the box's next post's (review S3).
+        if source.is_none() {
+            self.desk_preload_sent(from, thread);
+        }
         self.desk_kept_files(&send.kept, false)?;
         // The conversation used last is the one its bot opens on (E4): a
         // source message is sent from outside the room, so its bot's kept
@@ -309,9 +320,11 @@ impl Runtime {
             });
         }
         self.desk_changed();
+        // A window learns the message a source send made, which the small
+        // window draws its conversation from (review S7).
         Ok(DeskThreadSent {
             thread,
-            item: item.filter(|_| surface.is_none()),
+            item: item.filter(|_| surface.is_none() || source.is_some()),
         })
     }
 
@@ -367,7 +380,7 @@ impl Runtime {
     fn desk_thread_admits(
         &self,
         thread: Option<u64>,
-        bot: Option<&str>,
+        (bot, source): (Option<&str>, bool),
         text: &str,
         mentions: &[crate::model::DeskMention],
         files: usize,
@@ -399,7 +412,14 @@ impl Runtime {
                 line.profile.clone(),
             ),
             None => {
-                let selection = self.desk_box_selection(&self.desk.bots.live(bot)?.id);
+                let bot = &self.desk.bots.live(bot)?.id;
+                // A source conversation runs on the bot's own settings, never
+                // the room box's pick for its next post (review S3).
+                let selection = if source {
+                    self.desk_post_selection(bot, None)
+                } else {
+                    self.desk_box_selection(bot)
+                };
                 (selection.agent, selection.profile.clone())
             }
         };
@@ -815,11 +835,17 @@ impl Runtime {
             },
             items: page_items,
             more: start > 0,
+            // What only the agent reads of a waiting message (an answer's
+            // question, a source message's context) stays in the thread's
+            // file and the seat, never in a read (review S11).
             queued: body
                 .queued
                 .iter()
                 .filter(|message| message.id != body.head.item)
-                .cloned()
+                .map(|message| DeskQueuedMessage {
+                    to_agent: None,
+                    ..message.clone()
+                })
                 .collect(),
             queued_max: DESK_QUEUED_MAX,
             queued_paused: line.paused && !body.queued.is_empty(),
@@ -1092,6 +1118,8 @@ impl Runtime {
                     .lines()
                     .rev()
                     .filter(|line| self.desk.bots.owner(line.bot.as_deref()) == bot)
+                    // The room's find holds what its list holds (review S6).
+                    .filter(|line| line.source.is_none())
                     .filter(|line| passes_filter(line, filter))
                     .filter_map(|line| {
                         let whole = if line.text_cut {
@@ -1988,10 +2016,7 @@ pub(super) mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
         let ask = |text: &str| json!({"send": {"text": text, "source": "hotkey", "context": "Slack · #general\nmessage \"배포 몇 시?\""}});
-        assert_eq!(
-            call(&mut runtime, ask("이거 뭐야?")),
-            Ok(json!({"thread": 1}))
-        );
+        assert_eq!(call(&mut runtime, ask("이거 뭐야?")).unwrap()["thread"], 1);
         let first = sent(&received);
         assert!(first.text.starts_with("이거 뭐야?"), "{}", first.text);
         assert!(
@@ -2004,8 +2029,8 @@ pub(super) mod tests {
             "the conversation shows the words alone"
         );
         assert_eq!(
-            call(&mut runtime, ask("이어서")),
-            Ok(json!({"thread": 1})),
+            call(&mut runtime, ask("이어서")).unwrap()["thread"],
+            1,
             "it joins the same thread"
         );
         assert_eq!(
@@ -2062,21 +2087,92 @@ pub(super) mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _received) = started(root.path());
         let ask = json!({"send": {"text": "처음", "source": "hotkey", "intent": "k1"}});
-        assert_eq!(call(&mut runtime, ask.clone()), Ok(json!({"thread": 1})));
+        let first = call(&mut runtime, ask.clone()).unwrap();
+        assert_eq!(first["thread"], 1);
+        // A window learns the message it made, which the small window draws from (review S7).
+        assert!(first["item"].is_u64(), "{first}");
         let check = json!({"send": {"text": "둘째", "source": "hotkey", "intent": "k2", "check": true, "staged": 1}});
         assert_eq!(
             call(&mut runtime, check),
             Ok(json!({"thread": 0})),
             "a check names no thread"
         );
-        assert_eq!(call(&mut runtime, ask), Ok(json!({"thread": 1})));
+        assert_eq!(call(&mut runtime, ask).unwrap(), first, "sent again it answers the same message");
         let page = call(&mut runtime, json!({"read": {"thread": 1}})).unwrap();
         assert_eq!(page["row"]["replies"], 0, "the retry added nothing");
+        // A later message waiting in the line answers its own item again too.
+        let later = json!({"send": {"text": "둘째", "source": "hotkey", "intent": "k3"}});
+        let queued = call(&mut runtime, later.clone()).unwrap();
+        assert_eq!(queued["thread"], 1);
+        assert!(queued["item"].as_u64() > first["item"].as_u64());
+        assert_eq!(call(&mut runtime, later).unwrap(), queued);
         let named = json!({"send": {"thread": 1, "text": "x", "source": "hotkey"}});
         assert_eq!(call(&mut runtime, named), Err("invalid_request".into()));
         let long = "가".repeat(crate::model::DESK_CONTEXT_BYTES);
         let past = json!({"send": {"text": "x", "source": "hotkey", "context": long}});
         assert_eq!(call(&mut runtime, past), Err("message_size".into()));
+    }
+
+    /// Mission-156 review S2: a hotkey message after another thread, with
+    /// its conversation's body let go (as after a restart), reads that
+    /// conversation in and joins it, never the newest thread.
+    #[test]
+    fn a_hotkey_message_reads_its_conversation_in_after_its_body_left() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let ask = json!({"send": {"text": "첫 질문", "source": "hotkey"}});
+        assert_eq!(call(&mut runtime, ask).unwrap()["thread"], 1);
+        assert_eq!(call(&mut runtime, json!({"send": {"text": "보통 글"}})), Ok(json!({"thread": 2})));
+        runtime.desk.threads.test_saved();
+        runtime.desk.threads.drop_body(1);
+        assert!(runtime.desk.threads.body(1).is_none(), "its body left memory");
+        let again = json!({"send": {"text": "이어서", "source": "hotkey"}});
+        assert_eq!(call(&mut runtime, again).unwrap()["thread"], 1);
+    }
+
+    /// Mission-156 review S3: the hotkey conversation takes the bot's own
+    /// settings, not the room box's pick for its next post, which stays.
+    #[test]
+    fn a_hotkey_conversation_takes_the_bot_s_settings_and_leaves_the_box_s_pick() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let own = json!({"bot_edit": {"id": "hide", "agent": "claude", "model": "bot-model"}});
+        call(&mut runtime, own).unwrap();
+        event(&mut runtime, "desk_select", json!({"agent": "claude", "model": "box-model"}));
+        let ask = json!({"send": {"text": "질문", "source": "hotkey"}});
+        assert_eq!(call(&mut runtime, ask).unwrap()["thread"], 1);
+        assert_eq!(runtime.desk.threads.line(1).unwrap().model.as_deref(), Some("bot-model"));
+        assert_eq!(runtime.desk.stored.selection.model.as_deref(), Some("box-model"), "the box keeps its pick");
+    }
+
+    /// Mission-156 review S5, S6, S11: the hotkey conversation counts in its
+    /// bot's dot while the list leaves it out, the room's find skips its
+    /// post, and a read never shows what only its agent reads.
+    #[test]
+    fn a_hotkey_conversation_counts_in_its_bot_and_hides_its_context_from_reads() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "다른 글"}})).unwrap();
+        sent(&received);
+        let ask = json!({"send": {"text": "고유한낱말 질문", "source": "hotkey", "context": "screen secret"}});
+        assert_eq!(call(&mut runtime, ask).unwrap()["thread"], 2);
+        // The context waits in the line behind the other thread's turn, where a read would show it.
+        let page = call(&mut runtime, json!({"read": {"thread": 2}})).unwrap();
+        assert!(!page.to_string().contains("screen secret"), "{page}");
+        let line = runtime.desk.threads.line_mut(2).unwrap();
+        line.last_reply = Some(9);
+        line.last_reply_to_read = Some(9);
+        line.seen = 0;
+        runtime.compose_desk_threads();
+        let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+        let hide = section.bots.iter().find(|bot| bot.bot == "hide").unwrap();
+        assert!(hide.unread, "its bot's dot says the unread answer");
+        let place = crate::model::BotConversation::Room("hide".into());
+        assert!(
+            matches!(runtime.desk_find_record(&place, "고유한낱말"), super::DeskFindRecord::Hits(hits) if hits.is_empty()),
+            "the room's find holds no hotkey post"
+        );
+        assert!(matches!(runtime.desk_find_record(&place, "다른"), super::DeskFindRecord::Hits(hits) if hits == [1]));
     }
 
     /// Review O6, B23: past eight new posts waiting for the one seat the

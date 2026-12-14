@@ -71,23 +71,25 @@ export function GlanceConnections({ bot, sources = [], connections, invites, mac
 const SOURCE_NAME: Record<DeskThreadSource, "ask.source.hotkey"> = { hotkey: "ask.source.hotkey" };
 
 /**
- * One source conversation of the bot (mission-156, E3): where it comes from, when it last moved, its title and `새 답`
- * while an answer waits to be read; a press opens it at the room's right, as a thread's row does.
+ * One source conversation of the bot (mission-156, E3; Doop frames ⑤ and ⑨): where it comes from, when it last moved,
+ * its title and `새 답` while an answer waits to be read; a press opens it, at the room's right in 개요 and as the
+ * thread on the phone, whose rows (`size="phone"`) are a finger's height with their words a step larger.
  */
-function SourceRow({ row, onOpen }: { row: DeskThreadRow; onOpen: () => void }) {
+export function SourceRow({ row, size = "desktop", onOpen }: { row: Pick<DeskThreadRow, "number" | "source" | "title" | "unread" | "last_at_unix_ms">; size?: "desktop" | "phone"; onOpen: () => void }) {
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
   const now = useMinuteClock();
   const name = t(SOURCE_NAME[row.source ?? "hotkey"]);
+  const phone = size === "phone";
   return (
-    <RowButton className={cn("items-start rounded-xs py-xs", GLANCE_ROW)} aria-label={t("ask.overview.open", { name })} onClick={onOpen} data-desk-glance-source={row.source} data-desk-glance-source-thread={row.number}>
+    <RowButton className={cn("items-start rounded-xs py-xs", phone ? "min-h-(--size-touch-target) px-lg" : GLANCE_ROW)} aria-label={t("ask.overview.open", { name })} onClick={onOpen} data-desk-glance-source={row.source} data-desk-glance-source-thread={row.number}>
       <GlanceSlot className="h-(--size-sidebar-line) text-muted-foreground [&_svg]:size-(--size-icon-sm)"><KeyboardIcon aria-hidden="true" /></GlanceSlot>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-center gap-xs">
           <span className="min-w-0 flex-1 truncate text-body font-semibold text-foreground">{name}</span>
-          <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{agoText(row.last_at_unix_ms, now, t, language)}</span>
+          {row.last_at_unix_ms > 0 ? <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{agoText(row.last_at_unix_ms, now, t, language)}</span> : null}
         </span>
-        <span className="flex min-w-0 items-center gap-xs text-caption text-subtle-foreground">
+        <span className={cn("flex min-w-0 items-center gap-xs text-subtle-foreground", phone ? "text-body" : "text-caption")}>
           <span className="min-w-0 truncate">{row.title}</span>
           {row.unread ? <span className="shrink-0 text-success" data-desk-glance-source-new="true">· {t("ask.overview.newReply")}</span> : null}
         </span>

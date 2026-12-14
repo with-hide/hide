@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createActions } from "../actions";
 import { SCENE_BOTS } from "../gallery/botFixtures";
 import { clientI18n } from "../i18n/translator";
-import type { DeskAsk, DeskThreadLine } from "../ownAsks";
+import { deskReads, type DeskAsk, type DeskThreadLine } from "../ownAsks";
 import type { DeskJobsSection, DeskSection, DeskThreadRow, DeskThreadsSection, Mission, SnapshotRest } from "../snapshot";
 import { missionsAsking } from "../../test/notices";
 import { useShellStore } from "../store";
@@ -221,4 +221,22 @@ it("wears the chips on the thread's 내 차례 line too, and none on a thread th
   expect(chips()).toEqual(["mission-1"]);
   await renderLine(ask("b2"), threadsWith(threadRowOf(true)), {}, () => true);
   expect(chips()).toEqual([]);
+});
+
+// Mission-156, E3 (review O2): a bot's hotkey conversation, which the room's list leaves out, stands as one line to read
+// like any thread (`deskReads` finds its row among the section's sources) and its press opens that same conversation.
+it("lists a hotkey conversation's answer as a line to read and opens that conversation from it", async () => {
+  const hotkey: DeskThreadRow = { ...finished, number: 12, source: "hotkey", title: "캘린더에 넣기" };
+  const section = { ...threadsWith(threadRowOf(false)), rows: [], sources: [hotkey], reads: [12] };
+  const [line] = deskReads(section, [12], "local");
+  expect(line?.row.number).toBe(12);
+  const actions = createActions(() => true);
+  const opened = vi.spyOn(actions, "openDeskThread").mockImplementation(() => undefined);
+  await act(async () => {
+    useShellStore.setState({ desk: { bots: SCENE_BOTS, settings: { enabled: true } } as DeskSection, deskThreads: section, deskJobs: jobsWith([]) });
+    root.render(<TooltipProvider><ul><SidebarDeskThreadRow line={line!} inset="0" actions={actions} /></ul></TooltipProvider>);
+  });
+  expect(document.querySelector("[data-desk-read='12'] [data-session-row-head]")?.textContent).toContain("#12 캘린더에 넣기");
+  await act(async () => document.querySelector<HTMLElement>("[data-desk-read='12'] button, [data-desk-read='12'] [role='button']")!.click());
+  expect(opened.mock.calls[0]?.[0]).toBe(12);
 });

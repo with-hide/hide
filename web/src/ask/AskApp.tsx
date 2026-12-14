@@ -20,6 +20,7 @@ import { laneCards, threadTurnLine } from "../desk";
 import { rowBotFace } from "../deskBots";
 import { DEFAULT_BOT } from "../deskRoom";
 import { callDeskThreads, configureDeskThreadCalls } from "../deskThreadCall";
+import { resendKey, STAGE_LOST } from "../resendKey";
 import { sourceRow } from "../deskThreads";
 import type { AskUpdate, HideAskBridge } from "../hostAsk";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -88,6 +89,15 @@ function useAskUpdate(bridge: HideAskBridge | null, onPress: () => void): AskUpd
   return update;
 }
 
+/** A target's identity: a pick read again or replaced while a send waited on it is another pick (review S1). */
+const targetKey = (update: AskUpdate) => JSON.stringify([update.session, update.target.kind, update.target.app, update.target.title]);
+
+/** What one send carries, fixed when it was pressed (review S1): the words, the pick it goes with (or none), Hide opened after. */
+type Pressed = { text: string; pick: string | null; open: boolean };
+
+/** Where the conversation drawn here starts: the thread and the first message this window sent into it (review S7). */
+type Shown = { thread: number; since: number };
+
 export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; platform: string }) {
   const { t } = useInterfaceTranslation();
   const dispatch = useAskConnection();
@@ -97,13 +107,15 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   const [draft, setDraft] = useState("");
   // The press whose pick goes with no message any more: its chip's × was pressed, or a message already took it.
   const [spent, setSpent] = useState<string | null>(null);
-  // A send pressed while the pick is still being read, which goes once the read ends (E1: nothing goes before a send).
-  const [pending, setPending] = useState<{ open: boolean } | null>(null);
+  // A send pressed while its pick is still being read, which goes once that pick's read ends (E1: nothing goes before a
+  // send); a new press, another target or Esc drops it.
+  const [pending, setPending] = useState<Pressed | null>(null);
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  // The conversation drawn here starts at the first message this window sent (E1: a short conversation).
-  const [since, setSince] = useState<number | null>(null);
-  const newest = useRef(0);
+  const [shown, setShown] = useState<Shown | null>(null);
+  // One key per thing sent, kept until the core took it, so a send asked again after a lost answer makes nothing twice
+  // (review S10).
+  const key = useRef(resendKey());
   const textRef = useRef<HTMLTextAreaElement>(null);
   const page = useRef<HTMLDivElement>(null);
   const update = useAskUpdate(bridge, () => {
@@ -113,12 +125,19 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     requestAnimationFrame(() => textRef.current?.focus());
   });
   const target = update && update.session !== spent ? update : null;
-  useShownHere(dispatch, since !== null ? (row?.number ?? null) : null, update?.session ?? null);
+  const pickKey = target ? targetKey(target) : null;
+  // The press the window shows now and how many times it hid, read when a send's answer comes: an answer to a send
+  // from before either moved touches nothing of the press in front (review S1).
+  const now = useRef<{ press: string | null; hid: number }>({ press: null, hid: 0 });
+  now.current.press = update?.session ?? null;
 
-  const send = async (open: boolean) => {
-    const text = draft.trim();
-    if (text === "" || sending) return;
-    if (target?.state === "reading") return setPending({ open });
+  // A waiting send whose pick is no longer the box's (a new press, another target picked, the chip's ×) is dropped.
+  useEffect(() => {
+    if (pending && pending.pick !== pickKey) setPending(null);
+  }, [pending, pickKey]);
+
+  const go = async (pressed: Pressed, retried = false) => {
+    const from = { ...now.current };
     setPending(null);
     setSending(true);
     setNotice(null);
@@ -128,34 +147,54 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
       setSending(false);
       return setNotice(t("ask.refused", { reason: staged === null ? t("ask.connecting") : staged.refused }));
     }
-    const intent = crypto.randomUUID();
-    const answer = await callDeskThreads(askCall({ bot: DEFAULT_BOT, text, bundle, stages: staged.stages, intent, open }));
+    const intent = key.current.of(JSON.stringify([pressed.text, pressed.pick, pressed.open]));
+    const answer = await callDeskThreads(askCall({ bot: DEFAULT_BOT, text: pressed.text, bundle, stages: staged.stages, intent, open: pressed.open }));
+    // Hided let its staging go (a restart): the same picture is staged again and goes with the same key, once.
+    if (!answer.ok && answer.code === STAGE_LOST && bundle && !retried) return go(pressed, true);
     setSending(false);
-    if (!answer.ok) return setNotice(deskSendRefusal(answer.code, row?.agent ?? null, t));
-    setDraft("");
-    if (since === null) setSince(newest.current + 1);
-    if (update) setSpent(update.session);
+    const current = now.current.press === from.press && now.current.hid === from.hid;
+    if (!answer.ok) return current ? setNotice(deskSendRefusal(answer.code, row?.agent ?? null, t)) : undefined;
+    key.current.taken();
+    const { thread, item } = answer.value as { thread: number; item?: number | null };
+    // The conversation drawn here starts at this window's first message in it, again when a new conversation took the
+    // place of the one shown (it was deleted).
+    setShown((shownNow) => (shownNow?.thread === thread ? shownNow : { thread, since: item ?? 0 }));
+    // The window hid or a new press came while it was on its way: the press in front keeps its words, pick and window.
+    if (!current) return;
+    // Words typed while it was on its way stay.
+    setDraft((words) => (words.trim() === pressed.text ? "" : words));
+    if (from.press !== null) setSpent(from.press);
     bridge?.endPicking();
-    if (open) {
+    if (pressed.open) {
       // A main window open now comes to the conversation by the `window_call` the send made; with none, the host opens one.
       bridge?.openHide();
       bridge?.close();
     }
   };
-  // A send pressed while the pick was read goes as soon as the read ends, read or failed.
+  const send = (open: boolean) => {
+    const text = draft.trim();
+    if (text === "" || sending) return;
+    const pressed = { text, pick: pickKey, open };
+    if (target?.state === "reading") return setPending(pressed);
+    void go(pressed);
+  };
+  // A send pressed while its pick was read goes as soon as that read ends, read or failed.
   useEffect(() => {
-    if (pending && target?.state !== "reading") void send(pending.open);
+    if (pending && !sending && pending.pick === pickKey && target?.state !== "reading") void go(pending);
   });
 
+  const hide = () => {
+    now.current.hid += 1;
+    setPending(null);
+    dispatch.current?.({ schema_version: 2, kind: "window_thread", payload: { thread: null } });
+    bridge?.close();
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    const key = askKey(event.nativeEvent, platform);
-    if (key === null) return;
+    const meaning = askKey(event.nativeEvent, platform);
+    if (meaning === null) return;
     event.preventDefault();
-    if (key === "hide") {
-      dispatch.current?.({ schema_version: 2, kind: "window_thread", payload: { thread: null } });
-      return bridge?.close();
-    }
-    void send(true);
+    if (meaning === "hide") return hide();
+    send(true);
   };
 
   // The window's height follows what the page holds, within the host's bounds.
@@ -167,9 +206,15 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     return () => observer.disconnect();
   }, [bridge]);
 
+  // What a press inside the conversation would open is Hide's: the main window comes forward on the bot's room, which
+  // the core keeps on this conversation (E4), and the small window hides.
+  const openHide = () => {
+    bridge?.openHide();
+    hide();
+  };
   return (
     <div ref={page} className="flex max-h-dvh min-h-0 flex-col gap-sm bg-background p-sm text-foreground" data-ask-page="true">
-      {row && since !== null ? <AskConversation row={row} since={since} onNewest={(id) => (newest.current = id)} /> : row ? <AskNewest row={row} onNewest={(id) => (newest.current = id)} /> : null}
+      {row && shown?.thread === row.number ? <AskConversation row={row} since={shown.since} dispatch={dispatch} press={update?.session ?? null} onOpenHide={openHide} /> : null}
       <AskBox
         update={target}
         draft={draft}
@@ -180,7 +225,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
         hint={pending ? t("ask.waiting") : !live ? t("ask.connecting") : null}
         onChange={setDraft}
         onKeyDown={onKeyDown}
-        onSend={() => void send(false)}
+        onSend={() => send(false)}
         onRemove={() => target && setSpent(target.session)}
       />
     </div>
@@ -249,20 +294,8 @@ function TargetChip({ update, onRemove }: { update: AskUpdate; onRemove: () => v
   );
 }
 
-/** Before this window sent anything: the hotkey conversation's newest item, which the conversation drawn here starts after. */
-function AskNewest({ row, onNewest }: { row: DeskThreadRow; onNewest: (id: number) => void }) {
-  const sweep = useShellStore((s) => s.deskThreads?.sweep_rev ?? null);
-  const read = useDeskThreadPage(row.number, row.rev, sweep);
-  useEffect(() => {
-    const page = read.page;
-    if (!page) return;
-    onNewest(Math.max(page.head.item, ...page.items.map((item) => item.id), ...page.queued.map((one) => one.id)));
-  }, [read.page, onNewest]);
-  return null;
-}
-
-/** The hotkey conversation from the first message this window sent (E1), its answer being written included. */
-function AskConversation({ row, since, onNewest }: { row: DeskThreadRow; since: number; onNewest: (id: number) => void }) {
+/** The hotkey conversation from the first message this window sent into it (E1), its answer being written included. */
+function AskConversation({ row, since, dispatch, press, onOpenHide }: { row: DeskThreadRow; since: number; dispatch: RefObject<DispatchFn | null>; press: string | null; onOpenHide: () => void }) {
   const { t } = useInterfaceTranslation();
   const sweep = useShellStore((s) => s.deskThreads?.sweep_rev ?? null);
   const read = useDeskThreadPage(row.number, row.rev, sweep);
@@ -276,13 +309,13 @@ function AskConversation({ row, since, onNewest }: { row: DeskThreadRow; since: 
   }, [read.page, section]);
   const liveTurn = useShellStore((s) => s.deskLive?.threads?.[String(row.number)] ?? null);
   const pageItems = read.page?.items;
-  const items = useMemo(() => (pageItems ?? []).filter((item) => item.id >= since && (item.kind !== "job" || cards[item.job_id] !== undefined)), [pageItems, since, cards]);
-  useEffect(() => {
-    const page = read.page;
-    if (page) onNewest(Math.max(page.head.item, ...page.items.map((item) => item.id)));
-  }, [read.page, onNewest]);
+  // A session the conversation started is Hide's to open, so its start line is left to Hide's window (review S9).
+  const items = useMemo(() => (pageItems ?? []).filter((item) => item.id >= since && item.kind !== "job"), [pageItems, since]);
   const head = read.page?.head;
   const first = head && head.item >= since ? { item: head.item, text: head.text, mentions: head.mentions, attachments: head.attachments, at_ms: head.at_unix_ms, replies: row.replies, author: row.opener } : null;
+  // Read only once its page holds what this window sent, so a page that failed or came late is never read for it.
+  const drawn = read.state === "ready" && (first !== null || items.length > 0);
+  useShownHere(dispatch, drawn ? row.number : null, press);
   const asks = items.some((item) => item.kind === "approval" && item.state === "waiting");
   const working = useMemo(() => threadTurnLine(liveTurn, row, asks, read.page?.queued[0]?.at_ms ?? null), [liveTurn, row, asks, read.page]);
   const liveAnswer = useMemo(() => (liveTurn ? { text: liveTurn.text, lines: liveTurn.lines, cut: liveTurn.lines_cut, compactions: liveTurn.compactions, mentions: liveTurn.mentions, missions: liveTurn.missions, automations: liveTurn.automations } : null), [liveTurn]);
@@ -290,17 +323,23 @@ function AskConversation({ row, since, onNewest }: { row: DeskThreadRow; since: 
   const writer = useMemo(() => ({ face, name: face.name || t("desk.name"), agent: read.page?.agent ?? row.agent }), [face, read.page?.agent, row.agent, t]);
   const scroller = useRef<HTMLDivElement>(null);
   useConversationFoot(scroller, `ask:${row.number}`, true);
-  // The small window answers no card and opens nothing: what it names is Hide's to open, by ⌘Enter.
+  // The bot's question is answered here as in its thread, a reply that answers that card; anything else a press would
+  // open is Hide's, which comes forward on this conversation (review S9).
   const actions: DeskChatActions = {
-    onAsk: async () => false,
+    onAsk: async (card, text, way) => {
+      const answer = await callDeskThreads({ send: { thread: row.number, text, mentions: [], ask: card, way } });
+      return answer.ok;
+    },
     onCopy: (text, what) => browserClipboard((message) => useShellStore.getState().noteDiagnostic(message)).write(text, what),
-    onMention: NOTHING,
-    onOpen: NOTHING,
-    onAnswer: NOTHING,
-    onCancel: NOTHING,
-    onRequeue: NOTHING,
-    onRetry: NOTHING,
-    onMission: NOTHING,
+    onMention: onOpenHide,
+    onOpen: onOpenHide,
+    onAnswer: onOpenHide,
+    onCancel: onOpenHide,
+    onRequeue: onOpenHide,
+    onRetry: onOpenHide,
+    onMission: onOpenHide,
+    onAutomation: onOpenHide,
+    onHanded: onOpenHide,
   };
   return (
     <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto" data-ask-conversation={row.number}>

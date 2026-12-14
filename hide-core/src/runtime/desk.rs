@@ -1382,7 +1382,13 @@ impl Runtime {
             context,
         } = from;
         let bot = self.desk.bots.live(bot)?.id.clone();
-        let selection = self.desk_box_selection(&bot);
+        // A source conversation runs on the bot's own settings and leaves
+        // the room box's pick for the box's next post (review S3).
+        let selection = if source.is_some() {
+            self.desk_post_selection(&bot, None)
+        } else {
+            self.desk_box_selection(&bot)
+        };
         let thread = self.desk_thread_from_post(Post {
             bot: &bot,
             text,
@@ -1397,7 +1403,9 @@ impl Runtime {
         })?;
         // The box's pick was for this post alone: the next one starts from
         // the bot's own agent, model and effort again (D-10, B8).
-        self.desk_selection_reset(&bot);
+        if source.is_none() {
+            self.desk_selection_reset(&bot);
+        }
         Ok(thread)
     }
 

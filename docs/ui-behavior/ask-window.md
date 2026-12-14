@@ -18,13 +18,15 @@ Under the box stand its keys as keycaps: `Enter 여기서 답`, `⌘ Enter Hide�
 | Presses Enter | The words go to the default bot's hotkey conversation, with the pick unless its `✕` was pressed; the overlay ends (`endPicking`), the window stays and the conversation from the first message this window sent reads above the box, the answer being written included (`DeskChat`) |
 | Presses ⌘Enter (Ctrl+Enter) | The same send with `open`: once it is taken, every window of this machine that opens bot rooms comes forward on the conversation (`window_call` `desk_thread`), and the small window hides |
 | Presses Esc | The window hides (`close`); the words stay for the next press and the conversation stays where it is |
-| Presses Enter while the pick is read | The send waits (`다 읽으면 보내요`) and goes once the read ends, read or failed |
+| Presses Enter while the pick is read | The send waits (`다 읽으면 보내요`) and goes once that pick's read ends, read or failed; a new press, another target picked, the chip's `✕` or Esc drops it |
 | Sends again in the same press | The pick went with the first message, so the chip is gone and the words continue the conversation with nothing attached |
 
 Nothing leaves the window before a send: the host's reads stay in the page until Enter or ⌘Enter.
+A send is fixed when it is pressed (its words, its pick, whether Hide opens), keyed so a send asked again after a lost answer makes nothing twice (`resendKey`); its answer clears the box only while the box still holds those words, and an answer that comes after Esc or a new press touches nothing of the press in front.
 A refusal says why under the box in the room box's words (`deskSendRefusal`) and keeps the words.
-While the conversation shows in a visible small window, the window reports it as the thread it shows (`window_thread`), so an answer read there is read, as one read in a room is ([status-model.md](../status-model.md#hide-owns-the-read-axis-at-pane-level)).
-The window is round 1's plain form, built from Desk's parts; it answers no card and opens nothing a reply names, which Hide's window does after ⌘Enter.
+The conversation drawn there starts at the first message this window sent into it, by the item the send's answer names, and starts again when a new conversation took the place of the one shown.
+While its page holds that message in a visible small window, the window reports it as the thread it shows (`window_thread`), so an answer read there is read, as one read in a room is ([status-model.md](../status-model.md#hide-owns-the-read-axis-at-pane-level)).
+The window is round 1's plain form, built from Desk's parts: the bot's question is answered there as in its thread, and anything else a press would open (a session, a mission, a chip) brings Hide's window forward on the conversation and hides the small one; a session's start line is left to Hide's window.
 
 Why: the operator asks about what is on screen without leaving the app they are in, and decides with one key whether the answer is read there or in Hide.
 
@@ -44,11 +46,11 @@ Check: `hotkey_messages_join_one_source_conversation_off_the_center_list` and `a
 
 ## Where it shows
 
-Rule: the room's center list keeps only the threads a person started in Hide: a source conversation is in none of `desk_threads.rows`, `live_rows` or a `list` page, and counts in none of the room's project parts; it rides in `desk_threads.sources`, which every reader of a thread by its number also searches (`threadRow` in `web/src/deskThreads.ts`).
+Rule: the room's center list keeps only the threads a person started in Hide: a source conversation is in none of `desk_threads.rows`, `live_rows` or a `list` page, in none of the room's project parts and not in the room's find; it rides in `desk_threads.sources`, which every reader of a thread by its number also searches (`threadRow` in `web/src/deskThreads.ts`), and it counts in its bot's dot, 내 차례 and 작업 중 as any thread does.
 In the bot's 개요 the part that listed its outside connections is `다른 곳에서 온 대화 n`, one row per place talk comes from ([external-connections.md](external-connections.md#a-bots-다른-곳에서-온-대화-part)): the hotkey's first, `단축키` with the keyboard in the icon's column, its last move at the right and the conversation's title under it with `· 새 답` while an answer waits to be read, a press opening the conversation at the room's right.
 In the sidebar it is one row of the 태스크 list as any thread is, standing in 읽을 것 once a finished answer waits, until it is read.
 Opening the bot opens the conversation used last (E4): a hotkey send moves the bot's kept side (`desk.lane.bot_sides`) to its conversation, as a window naming its room does ([room.md](hide-bot/room.md#the-room)).
-On the phone a bot's room has one line over its list, `다른 곳에서 온 대화 n` with `단축키 · <title>` under it and its green dot while an answer waits, which opens the conversation (`SourcesLine`); the computer sends the row with its `source`, and a phone before it lists the conversation as any thread.
+On the phone a bot's room has a part over its list, `다른 곳에서 온 대화 n` with 개요's own row at the phone's size (`SourceRow` `size="phone"`), which opens the conversation; the computer sends the row with its `source` and keeps it before the list's rows in the frame's budget, and the bot carries the conversation's number (`PhoneBot::sources`), so a row the budget still left out stands by its place and opens by its number; a phone before it lists the conversation as any thread.
 
 Why: a hotkey used many times a day would bury the threads the operator started in the room; the conversation still has one place to be found on every screen.
 

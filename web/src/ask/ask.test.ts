@@ -54,6 +54,7 @@ describe("targetWords", () => {
     expect(targetWords(update({ state: "failed", bundle: null, failure: "permission" }), t).detail).toBe("ask.target.permission");
     expect(targetWords(update({ state: "failed", bundle: null, failure: "read" }), t).detail).toBe("ask.target.failed");
     expect(targetWords(update({ bundle: { ...bundle, completeness: { ...bundle.completeness, text: "unavailable" } } }), t).detail).toBe("ask.target.pictureOnly");
+    expect(targetWords(update({ bundle: { ...bundle, image: null, completeness: { ...bundle.completeness, text: "unavailable" } } }), t).detail).toBe("ask.target.failed");
   });
 });
 

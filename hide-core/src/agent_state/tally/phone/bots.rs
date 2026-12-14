@@ -92,6 +92,12 @@ pub struct PhoneBot {
     pub counts: DeskThreadCounts,
     /// It has threads older than `rows`, which `list` with its id reads.
     pub more: bool,
+    /// Its source conversations by number (mission-156): the room's top
+    /// line opens each by its number, its row there or not, since a row the
+    /// budget dropped is read by no `list` (review S12); absent while none
+    /// and from a Mac before them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<u64>,
 }
 
 /// One thread as a room's row draws it (B36): no first-post words past its
@@ -304,8 +310,14 @@ impl PhoneBots {
         let bots: Vec<PhoneBot> = desk
             .bots
             .iter()
-            .map(|bot| {
-                phone_bot(
+            .map(|bot| PhoneBot {
+                sources: threads
+                    .sources
+                    .iter()
+                    .filter(|row| row.bot == bot.id)
+                    .map(|row| row.number)
+                    .collect(),
+                ..phone_bot(
                     bot,
                     &desk.agents,
                     threads.bots.iter().find(|of| of.bot == bot.id),
@@ -317,14 +329,22 @@ impl PhoneBots {
             .live_rows
             .iter()
             .chain(&threads.rows)
-            // A bot's source conversations, which its room's list leaves out
-            // and its one top line opens (mission-156, frame ⑨).
-            .chain(&threads.sources)
             .filter(|row| listed(&row.bot))
             .map(PhoneThreadRow::of)
             .collect();
         rows.sort_by_key(|row| row.number);
         rows.dedup_by_key(|row| row.number);
+        // A bot's source conversations, which its room's list leaves out and
+        // its top line opens (mission-156, frame ⑨): one a bot and place,
+        // they take the budget before the list's rows, since no list page
+        // reads them back; one past it still opens by its number, which its
+        // bot carries (`PhoneBot::sources`, review S12).
+        let mut sources: Vec<PhoneThreadRow> = threads
+            .sources
+            .iter()
+            .filter(|row| listed(&row.bot))
+            .map(PhoneThreadRow::of)
+            .collect();
         let lines = |asks: &[DeskThreadAsk]| -> Vec<PhoneBotAsk> {
             asks.iter()
                 .filter(|ask| listed(&ask.bot))
@@ -343,8 +363,18 @@ impl PhoneBots {
             })
             .collect();
         let beside = wire_len(&bots) + wire_len(&agents) + wire_len(&asks) + wire_len(&resting);
+        let budget = LIST_BUDGET.saturating_sub(beside);
+        let dropped_sources = fit(&mut sources, budget);
+        if dropped_sources > 0 {
+            crate::diagnostic!(serde_json::json!({
+                "component": "phone", "kind": "phone.source_rows_cut",
+                "dropped": dropped_sources,
+            }));
+        }
         let before: Vec<String> = rows.iter().map(|row| row.bot.clone()).collect();
-        let omitted = fit(&mut rows, LIST_BUDGET.saturating_sub(beside));
+        let omitted = fit(&mut rows, budget.saturating_sub(wire_len(&sources)));
+        rows.extend(sources);
+        rows.sort_by_key(|row| row.number);
         // A bot whose rows the budget dropped has older threads its room
         // reads by `list`, as one past the section's newest has.
         let mut bots = bots;
@@ -428,6 +458,7 @@ fn phone_bot(
         turn: threads.is_some_and(|of| of.turn),
         counts: threads.map(|of| of.counts).unwrap_or_default(),
         more: threads.is_some_and(|of| of.more),
+        sources: Vec::new(),
     }
 }
 
@@ -985,6 +1016,56 @@ mod tests {
         let numbers: Vec<u64> = bots.rows.iter().map(|row| row.number).collect();
         assert_eq!(numbers, [3, 4]);
         assert_eq!(bots.omitted, 2);
+        assert!(wire_len(&bots) <= super::super::FRAME_LIMIT);
+    }
+
+    /// Mission-156 review S12: a bot's hotkey conversation, however old its
+    /// number, reaches the phone before the list's rows take the budget,
+    /// since no list page reads it back.
+    #[test]
+    fn a_source_conversation_stays_past_the_budget() {
+        let mut long = row(2, "hide");
+        long.title = "가".repeat(LIST_BUDGET / 5);
+        let mut source = row(1, "hide");
+        source.source = Some(crate::model::DeskThreadSource::Hotkey);
+        let threads = DeskThreadsSection {
+            rows: vec![long.clone(), {
+                let mut next = long;
+                next.number = 3;
+                next
+            }],
+            sources: vec![source],
+            ..DeskThreadsSection::default()
+        };
+        let bots = PhoneBots::project(Some(&desk(true, vec![bot("hide", true)])), Some(&threads));
+        let numbers: Vec<u64> = bots.rows.iter().map(|row| row.number).collect();
+        assert_eq!(numbers, [1, 3], "the source row stays, the oldest list row goes");
+        assert_eq!(bots.row(1).and_then(|row| row.source), Some(crate::model::DeskThreadSource::Hotkey));
+        assert_eq!(bots.bot("hide").unwrap().sources, [1]);
+        assert!(wire_len(&bots) <= super::super::FRAME_LIMIT);
+    }
+
+    /// Review S12: source rows that alone pass the budget leave, newest
+    /// kept, and each still opens by the number its bot carries.
+    #[test]
+    fn source_rows_past_the_budget_still_open_by_their_number() {
+        let mut big = row(1, "hide");
+        big.source = Some(crate::model::DeskThreadSource::Hotkey);
+        big.title = "가".repeat(LIST_BUDGET / 2);
+        let mut next = big.clone();
+        next.number = 2;
+        next.bot = "deploy".into();
+        let threads = DeskThreadsSection {
+            sources: vec![big, next],
+            ..DeskThreadsSection::default()
+        };
+        let bots = PhoneBots::project(
+            Some(&desk(true, vec![bot("hide", true), bot("deploy", false)])),
+            Some(&threads),
+        );
+        let numbers: Vec<u64> = bots.rows.iter().map(|row| row.number).collect();
+        assert_eq!(numbers, [2]);
+        assert_eq!(bots.bot("hide").unwrap().sources, [1]);
         assert!(wire_len(&bots) <= super::super::FRAME_LIMIT);
     }
 

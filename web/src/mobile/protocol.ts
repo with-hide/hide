@@ -738,6 +738,8 @@ export type PhoneBot = {
   counts: { asking: number; active: number; reads?: number };
   /** It has threads older than the frame's rows, which `list` reads. */
   more: boolean;
+  /** Its source conversations by number (mission-156), which the room's top line opens whether or not the frame carries their rows; absent from a Mac before them. */
+  sources?: number[];
 };
 
 /** A thread's row in its bot's room (the desktop's `DeskThreadRow`, its first post cut to its title and its files to their count). */
