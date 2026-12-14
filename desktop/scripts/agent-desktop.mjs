@@ -59,6 +59,16 @@ async function download(entry, cache) {
   return archive;
 }
 
+/**
+ * Unpacks a .tar.gz into `into`. The archive is named relative to its own
+ * folder: GNU tar, first on a Windows runner's PATH through Git, reads
+ * `C:\…` as a remote host and fails ("Cannot connect to C: resolve failed"),
+ * while a plain name is a local file to it and to Windows' own bsdtar alike.
+ */
+export function extractArchive(archive, into) {
+  execFileSync("tar", ["-xzf", path.basename(archive), "-C", into], { cwd: path.dirname(archive), stdio: ["ignore", "ignore", "inherit"] });
+}
+
 /** Refuses an output folder holding anything but the reader's own files: the fetch replaces only those, never a folder's other contents. */
 export function checkOutput(out, files) {
   const names = new Set(Object.keys(files));
@@ -76,7 +86,7 @@ export async function fetchAgentDesktop(target, out) {
   const unpacked = fs.mkdtempSync(path.join(os.tmpdir(), "agent-desktop-"));
   try {
     // tar ships with macOS, Linux and Windows 10 and later.
-    execFileSync("tar", ["-xzf", archive, "-C", unpacked], { stdio: ["ignore", "ignore", "inherit"] });
+    extractArchive(archive, unpacked);
     for (const [name, sha] of Object.entries(entry.files)) {
       const file = path.join(unpacked, name);
       if (!fs.existsSync(file)) throw new Error(`agent-desktop archive has no ${name}`);
