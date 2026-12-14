@@ -133,6 +133,8 @@ pub struct PhoneThreadRow {
     /// author as it names an automation; an older phone reads past it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connection: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     pub files: u32,
     /// The last reply's line: Hide AI's one line about it, else its first
     /// line of words, else the letter it handed; none for a reply that only
@@ -449,14 +451,11 @@ impl PhoneThreadRow {
             text: crate::desk::thread_store::post_title(&row.opener, &row.text),
             automation: match &row.opener {
                 crate::model::DeskThreadOpener::Automation { name, .. } => Some(name.clone()),
-                crate::model::DeskThreadOpener::Operator
+                crate::model::DeskThreadOpener::Operator { .. }
                 | crate::model::DeskThreadOpener::Connection { .. } => None,
             },
-            connection: match &row.opener {
-                crate::model::DeskThreadOpener::Connection { name, .. } => Some(name.clone()),
-                crate::model::DeskThreadOpener::Operator
-                | crate::model::DeskThreadOpener::Automation { .. } => None,
-            },
+            from: row.opener.program().map(str::to_owned),
+            connection: row.opener.connection_name().map(str::to_owned),
             files: row.files,
             line,
             working_line: row.working_line.clone(),
@@ -605,7 +604,7 @@ mod tests {
         DeskThreadRow {
             number,
             bot: bot.into(),
-            opener: DeskThreadOpener::Operator,
+            opener: DeskThreadOpener::default(),
             at_unix_ms: number,
             last_at_unix_ms: number,
             moved_at_unix_ms: number,

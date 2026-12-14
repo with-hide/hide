@@ -590,7 +590,7 @@ impl ThreadLine {
             number: 0,
             bot: None,
             intent: None,
-            opener: ThreadOpener::Operator,
+            opener: ThreadOpener::default(),
             head_item: None,
             at_ms,
             last_at_ms: at_ms,

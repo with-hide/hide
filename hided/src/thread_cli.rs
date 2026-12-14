@@ -557,7 +557,7 @@ mod tests {
 
     /// The opener as the core writes it on a row.
     fn operator() -> Value {
-        serde_json::to_value(DeskThreadOpener::Operator).unwrap()
+        serde_json::to_value(DeskThreadOpener::default()).unwrap()
     }
 
     fn args(words: &[&str]) -> Vec<String> {

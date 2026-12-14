@@ -1167,7 +1167,7 @@ pub struct DeskQueuedMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_agent: Option<String>,
     /// Who wrote it (D-29); the operator when unsaid.
-    #[serde(default, skip_serializing_if = "DeskThreadOpener::is_operator")]
+    #[serde(default, skip_serializing_if = "DeskThreadOpener::is_plain_operator")]
     pub author: DeskThreadOpener,
     /// Its author's retry key (PRD external-connections D-31, B10): the same
     /// reply sent again with it answers this message.
@@ -1194,7 +1194,7 @@ pub enum DeskItem {
         attachments: Vec<DeskAttachment>,
         /// Who wrote it (PRD external-connections D-29); the operator when
         /// unsaid, as every message kept before authors were.
-        #[serde(default, skip_serializing_if = "DeskThreadOpener::is_operator")]
+        #[serde(default, skip_serializing_if = "DeskThreadOpener::is_plain_operator")]
         author: DeskThreadOpener,
         /// Its author's retry key, kept from its wait in the line (B10).
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1492,7 +1492,7 @@ pub struct DeskAskAnswer {
     #[serde(default)]
     pub message: u64,
     /// Who answered (D-29), which the card's answered line names.
-    #[serde(default, skip_serializing_if = "DeskThreadOpener::is_operator")]
+    #[serde(default, skip_serializing_if = "DeskThreadOpener::is_plain_operator")]
     pub author: DeskThreadOpener,
 }
 
@@ -2176,11 +2176,14 @@ pub enum DeskThreadBlocked {
 /// automation whose time wrote it (PRD bot-automation D-07), or an outside
 /// connection. A thread's opener (D-20) is its first post's author, which
 /// the threads' index keeps beside its title.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeskThreadOpener {
-    #[default]
-    Operator,
+    Operator {
+        /// Display attribution only. Older readers still see an operator.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+    },
     /// The automation `id`, with its name and the day it posted (`MM-DD` on
     /// the machine's wall clock) as they were then: the thread's title
     /// (D-16), which a later rename of the automation leaves as it was.
@@ -2194,25 +2197,49 @@ pub enum DeskThreadOpener {
     Connection { id: String, name: String },
 }
 
+impl Default for DeskThreadOpener {
+    fn default() -> Self {
+        Self::Operator { from: None }
+    }
+}
+
 impl DeskThreadOpener {
+    fn is_plain_operator(&self) -> bool {
+        matches!(self, Self::Operator { from: None })
+    }
+
+    pub(crate) fn program(&self) -> Option<&str> {
+        match self {
+            Self::Operator { from } => from.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn connection_name(&self) -> Option<&str> {
+        match self {
+            Self::Connection { name, .. } => Some(name),
+            _ => None,
+        }
+    }
+
     /// Its name as `hide thread` prints it (D-20).
     pub fn name(&self) -> &'static str {
         match self {
-            Self::Operator => "operator",
+            Self::Operator { .. } => "operator",
             Self::Automation { .. } => "automation",
             Self::Connection { .. } => "connection",
         }
     }
 
-    /// Whether the operator wrote it, which a post's record leaves unsaid.
+    /// Whether the operator wrote it, including through a local program.
     pub fn is_operator(&self) -> bool {
-        matches!(self, Self::Operator)
+        matches!(self, Self::Operator { .. })
     }
 
     /// Whether `other` is the same writer, whatever name each kept.
     pub fn same_writer(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Operator, Self::Operator) => true,
+            (Self::Operator { from: one }, Self::Operator { from: two }) => one == two,
             (Self::Automation { id: one, .. }, Self::Automation { id: two, .. })
             | (Self::Connection { id: one, .. }, Self::Connection { id: two, .. }) => one == two,
             _ => false,
@@ -2223,7 +2250,7 @@ impl DeskThreadOpener {
     pub fn connection(&self) -> Option<&str> {
         match self {
             Self::Connection { id, .. } => Some(id),
-            Self::Operator | Self::Automation { .. } => None,
+            Self::Operator { .. } | Self::Automation { .. } => None,
         }
     }
 
@@ -2231,7 +2258,7 @@ impl DeskThreadOpener {
     pub fn automation(&self) -> Option<&str> {
         match self {
             Self::Automation { id, .. } => Some(id),
-            Self::Operator | Self::Connection { .. } => None,
+            Self::Operator { .. } | Self::Connection { .. } => None,
         }
     }
 }

@@ -131,7 +131,7 @@ impl ThreadOpener {
     /// The kind of a thread's first post's author, its name left out.
     pub(crate) fn of(author: &crate::model::DeskThreadOpener) -> Self {
         match author {
-            crate::model::DeskThreadOpener::Operator => Self::Operator,
+            crate::model::DeskThreadOpener::Operator { .. } => Self::Operator,
             crate::model::DeskThreadOpener::Automation { .. } => Self::Automation,
             crate::model::DeskThreadOpener::Connection { .. } => Self::Connection,
         }

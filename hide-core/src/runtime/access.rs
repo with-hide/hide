@@ -854,6 +854,27 @@ mod tests {
     }
 
     #[test]
+    fn bot_screens_read_operator_attribution_and_an_empty_request_list() {
+        use crate::model::DeskThreadOpener;
+
+        let schema = schema();
+        let defs = &schema["$defs"];
+        let writer = DeskThreadOpener::Operator {
+            from: Some("Muse".into()),
+        };
+        let writer = serde_json::to_value(writer).unwrap();
+        let operator = &defs["deskThreadOpener"]["oneOf"][0];
+        assert!(fits(operator, &writer));
+        assert_eq!(writer, json!({"kind": "operator", "from": "Muse"}));
+        assert!(fits(operator, &json!({"kind": "operator"})));
+        assert_eq!(
+            defs["accessSnapshot"]["properties"]["pending"]["maxItems"],
+            0
+        );
+        assert!(mode_fits(defs, &json!({"kind": "bot", "bot": "b1"})));
+    }
+
+    #[test]
     fn the_access_section_and_its_events_are_the_shapes_the_wire_contract_names() {
         let schema = schema();
         let defs = &schema["$defs"];

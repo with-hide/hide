@@ -140,6 +140,7 @@ export type SnapshotSections =
   | AccessCall
   | AccessResult
   | AccessSnapshot
+  | DeskThreadOpener
   | AccessIdPayload
   | BotStarter
   | GuestPaneClosePayload
@@ -171,7 +172,7 @@ export type LinkOpen = "hide" | "browser";
  */
 export type HtmlForm = "page" | "source";
 /**
- * A connection's kind (PRD external-connections D-10): `bot` talks with Hide Bot bot `bot`, by its id, which a rename of the bot leaves as it is: its threads, posts, replies and files and nothing else of Hide; `full` runs every command the operator runs but adding or removing a device.
+ * A bot connection talks with one bot by id. Readers also accept full from an older core.
  */
 export type AccessMode =
   | {
@@ -180,6 +181,25 @@ export type AccessMode =
     }
   | {
       kind: "full";
+    };
+/**
+ * The opener of a bot thread and the author of posts, queued replies and answers. An absent author is the operator. A local program is optional attribution on that same operator.
+ */
+export type DeskThreadOpener =
+  | {
+      kind: "operator";
+      from?: string;
+    }
+  | {
+      kind: "automation";
+      id: string;
+      name: string;
+      day: string;
+    }
+  | {
+      kind: "connection";
+      id: string;
+      name: string;
     };
 
 export interface HideWireTypes {
@@ -1155,7 +1175,7 @@ export interface AccessResult {
   code?: string;
 }
 /**
- * The core's `access` section (PRD hide-external-control B2, B11, B17; PRD external-connections B1, B26): the requests waiting for the operator, the connections the operator made that wait for a program to join, and the approved connections. Absent until the connection list is restored at start.
+ * The core publishes bot invites and bot connections only. Older readers still get an empty pending list. A reader of an older core ignores requests and full connections.
  */
 export interface AccessSnapshot {
   /**
@@ -1167,7 +1187,9 @@ export interface AccessSnapshot {
    */
   limit: number;
   /**
-   * Requests waiting for the operator, oldest first.
+   * Empty on current cores. Kept for older screens.
+   *
+   * @maxItems 0
    */
   pending: AccessPending[];
   /**
@@ -1183,7 +1205,7 @@ export interface AccessPending {
   id: string;
   name: string;
   /**
-   * A connection's kind (PRD external-connections D-10): `bot` talks with Hide Bot bot `bot`, by its id, which a rename of the bot leaves as it is: its threads, posts, replies and files and nothing else of Hide; `full` runs every command the operator runs but adding or removing a device.
+   * A bot connection talks with one bot by id. Readers also accept full from an older core.
    */
   mode:
     | {

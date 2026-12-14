@@ -39,7 +39,7 @@ pub struct PhoneThreadPage {
     /// Older items exist before `items` (the core's, or the phone frame's
     /// budget left them out).
     pub more: bool,
-    /// The replies waiting their turn, each its words alone.
+    /// The replies waiting their turn, with their writer and words.
     pub queued: Vec<PhoneQueued>,
     /// How many of `queued` were cut to their start (`…`) to fit the
     /// phone's frame: every queued reply is listed, some not whole. Not
@@ -169,6 +169,10 @@ pub struct PhoneMention {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PhoneQueued {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connection: Option<String>,
     pub id: u64,
     pub text: String,
 }
@@ -209,6 +213,8 @@ pub enum PhoneItem {
         /// absent for the operator's and an older phone reads past it.
         #[serde(skip_serializing_if = "Option::is_none")]
         connection: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
     },
     /// The bot's reply: its words with `@session(<pane> <name>)` and
     /// `@mission(<id> <title>)` as the core read them.
@@ -376,6 +382,8 @@ struct FileIn {
 
 #[derive(Deserialize)]
 struct QueuedIn {
+    #[serde(default)]
+    author: crate::model::DeskThreadOpener,
     id: u64,
     text: String,
     #[serde(default)]
@@ -564,6 +572,8 @@ impl PhoneThreadPage {
                 .into_iter()
                 .map(|queued| PhoneQueued {
                     id: queued.id,
+                    from: queued.author.program().map(str::to_owned),
+                    connection: queued.author.connection_name().map(str::to_owned),
                     text: plain_mentions(&queued.text, &queued.mentions),
                 })
                 .collect(),
@@ -768,11 +778,8 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 at_ms,
                 mentions: phone_mentions(&mentions),
                 files: attachments.into_iter().map(PhoneFile::from).collect(),
-                connection: match author {
-                    crate::model::DeskThreadOpener::Connection { name, .. } => Some(name),
-                    crate::model::DeskThreadOpener::Operator
-                    | crate::model::DeskThreadOpener::Automation { .. } => None,
-                },
+                from: author.program().map(str::to_owned),
+                connection: author.connection_name().map(str::to_owned),
             }
         }
         ItemIn::Reply {
@@ -1051,6 +1058,23 @@ mod tests {
         );
         assert!(!wire.to_string().contains("/secret/tool"));
         assert_eq!(wire["items"][2]["command_finished"], true);
+    }
+
+    #[test]
+    fn a_local_program_is_named_on_the_phone_row_post_and_queue() {
+        let writer = json!({"kind": "operator", "from": "Muse"});
+        let mut wire = page(json!([
+            {"kind": "user", "id": 7, "text": "mine", "at_ms": 7, "author": writer},
+            {"kind": "user", "id": 8, "text": "plain", "at_ms": 8}
+        ]));
+        wire["row"]["opener"] = writer.clone();
+        wire["queued"][0]["author"] = writer.clone();
+        let wire = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
+        for field in [&wire["row"], &wire["items"][0], &wire["queued"][0]] {
+            assert_eq!(field["from"], "Muse");
+            assert!(field.get("connection").is_none());
+        }
+        assert!(wire["items"][1].get("from").is_none());
     }
 
     /// PRD external-connections B11, B38: a post an outside connection
