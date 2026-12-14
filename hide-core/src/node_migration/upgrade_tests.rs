@@ -384,7 +384,9 @@ fn connections_kept(fixture: &Path, state: &Path) -> Vec<String> {
                     && now.name == name
             }
             crate::access::Standing::Converted(ref key) => whole && key.name == name,
-            crate::access::Standing::Ended(crate::access::Ended::Reapprove) => !whole,
+            crate::access::Standing::Ended(crate::access::Ended::Reapprove) => {
+                connection["mode"]["kind"] == "own" || connection["level"] == "view"
+            }
             _ => false,
         };
         if !kept {
@@ -830,15 +832,13 @@ fn digest(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     files
 }
 
-/// The check of a released folder's connections holds this build to D-14
-/// and says so when it does not: a schema 2 store's `all` connection runs on
-/// as a full one and its `own` one asks again, and a store whose own-work
-/// connection still runs fails the check.
+/// A released broad key becomes a local default. An own-work key must
+/// remain ended even if the candidate accidentally granted it more.
 #[test]
 fn a_released_folders_connections_are_held_to_what_this_build_keeps() {
     let released = tempfile::tempdir().unwrap();
     let connection = |name: &str, kind: &str, key: char| {
-        serde_json::json!({"id": format!("c-{name}"), "name": name, "mode": {"kind": kind},
+        serde_json::json!({"id": key.to_string().repeat(16), "name": name, "mode": {"kind": kind},
             "created_ms": 1, "last_used_ms": 1, "key_sha256": key.to_string().repeat(64)})
     };
     let file = hide_kit::layout::access_store(released.path());

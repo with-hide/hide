@@ -23,7 +23,8 @@ use crate::pane_auth::Registry;
 mod origin;
 
 /// What a command refused because the connection is gone says to do.
-pub const REVOKED_NEXT_ACTION: &str = "The operator disconnected this tool; run hide bot request --name <name> (--bot <id|name> | --full) to ask again";
+pub const REVOKED_NEXT_ACTION: &str = "This bot connection has ended. Run hide bot leave to clear its key. To reconnect, get a new code from the bot overview and run hide bot join <code>.";
+const DIRECT_OR_JOIN: &str = "On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>.";
 
 /// Every refusal a tool's command can get, each with its `next_action`
 /// (`hide contract --json` lists them, B36).
@@ -64,20 +65,16 @@ pub fn next_action(reason: &str) -> Option<&'static str> {
         "access_from_pane" => {
             "An agent in a Hide pane acts as itself and reads Hide Bot's threads with hide thread; run hide bot from the tool, outside Hide's panes"
         }
-        "access_pending" => {
-            "Wait until the operator approves the request in Settings > External connections; the next hide command then runs as the tool"
-        }
-        "access_refused" => {
-            "The operator refused this tool; run hide bot request --name <name> (--bot <id|name> | --full) to ask again"
-        }
-        "access_request_expired" => {
-            "The request was dropped; run hide bot request --name <name> (--bot <id|name> | --full) to ask again"
-        }
+        "access_pending"
+        | "access_refused"
+        | "access_request_expired"
+        | "access_reapprove"
+        | "access_mode_required" => DIRECT_OR_JOIN,
         "access_limit" => {
-            "16 tools are connected; ask the operator to disconnect one in Settings > External connections, then run hide bot request again"
+            "All 16 places are taken. Disconnect a connection in its bot overview or run hide bot leave from its home."
         }
         "access_name_taken" => {
-            "A connection, or one the operator made, has this name; ask the operator to disconnect it in Settings > External connections, or choose another --name, then run hide bot request again"
+            "Choose a different name in the bot overview or disconnect the existing connection there."
         }
         "access_code_invalid" => {
             "The code is unknown, expired or used. On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>."
@@ -93,19 +90,13 @@ pub fn next_action(reason: &str) -> Option<&'static str> {
             "This home keeps several tools' keys; set HIDE_BOT=<name> to choose one"
         }
         "access_not_connected" => {
-            "Run hide bot request --name <name> (--bot <id|name> | --full) first"
+            "Check HIDE_BOT or unset it to run hide directly. To connect to a bot, run hide bot join <code> with a code from the bot overview."
         }
         "access_key_unreadable" => {
-            "This tool's key file cannot be read; run hide bot request --name <name> (--bot <id|name> | --full), which replaces it and asks the operator again"
-        }
-        "access_reapprove" => {
-            "A connection is now a bot connection or a full one, and this one was neither; request again with hide bot request --name <name> --bot <id|name> to talk with one bot, or --full to run every command"
+            "This key file cannot be read. Restore the account's private key file or disconnect in the bot overview and join from a clean home."
         }
         "access_bot_deleted" => {
-            "The operator deleted the bot this connection talked with; run hide bot request --name <name> (--bot <id|name> | --full) to ask again"
-        }
-        "access_mode_required" => {
-            "Run hide bot request --name <name> --bot <id|name> to talk with one Hide Bot bot, or --full to run every command as the operator does"
+            "The bot was deleted. Run hide bot leave to remove its key, then run hide directly or join another bot from its overview."
         }
         "access_bot_unknown" => {
             "This machine has no Hide Bot bot with that id or name; ask the operator for the bot's id or name, then run the same command with it"
@@ -118,7 +109,7 @@ pub fn next_action(reason: &str) -> Option<&'static str> {
             "Only the operator answers a card that allows a command or an edit, in Hide; wait for it with hide bot read <n> --wait, which ends once it is answered"
         }
         "access_in_flight" => {
-            "This connection has as many posts, replies and waits going as it may; send or wait again once one of them ends (hide bot read <n> --wait)"
+            "The post or wait limit has been reached. Try again after a turn or wait ends."
         }
         "access_operator_only" => {
             "Only the operator adds or removes a device, in Settings > Devices; ask the operator"
@@ -419,7 +410,11 @@ mod tests {
     #[test]
     fn every_tool_refusal_says_what_to_do() {
         for reason in REFUSALS {
-            assert!(next_action(reason).is_some(), "{reason}");
+            let action = next_action(reason).expect("guidance");
+            assert!(
+                !action.contains("bot request") && !action.contains("External connections"),
+                "{reason}"
+            );
         }
         assert_eq!(next_action("pane_changed"), None);
     }

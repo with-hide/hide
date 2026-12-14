@@ -86,8 +86,7 @@ pub fn valid_name(name: &str) -> bool {
 
 /// A name a new bot may take: a [`valid_name`] that is a file name on every
 /// system, since its key file is `<name>.key` (no `CON`, `NUL`, `COM1`, nor a
-/// trailing dot). Asked only where a name is taken anew, a request or a made
-/// bot, so a connection an earlier build saved keeps its name.
+/// trailing dot). Existing keys retain the name they were issued with.
 pub fn reservable_name(name: &str) -> bool {
     valid_name(name) && !hide_platform::path::win32_rewrites(name)
 }
@@ -227,8 +226,7 @@ pub enum Ended {
     Revoked,
     /// A connection of an earlier build that is no kind now: a View only
     /// one (mission-87 D4) or one of its own work (PRD external-connections
-    /// D-14). It asks again as a bot connection or a full one rather than
-    /// gain either unasked.
+    /// D-14). These keys stay ended.
     Reapprove,
     /// The operator deleted the bot a bot connection talked with (D-22).
     BotDeleted,
@@ -246,7 +244,7 @@ impl Ended {
     }
 }
 
-/// Where a key stands, as `hide bot request` and `status` answer it.
+/// Where a key stands on this core.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Standing {
     Converted(Converted),
@@ -837,7 +835,7 @@ pub enum Need {
     Agent,
     /// A spawn under a parent: a connection is never one (B23).
     Parent,
-    /// A parentless start is available to full connections and pane
+    /// A parentless start is available to the operator and pane
     /// agents. A thread must delegate under its own registration.
     Handoff,
     /// Makes a mission or changes one its caller conducts: an agent in a
@@ -887,19 +885,17 @@ pub fn admit(_: &Mode, need: Need) -> Result<(), &'static str> {
     }
 }
 
-/// The direct CLI has no pane, parent, mission role or device management.
+/// A terminal has no pane, parent or mission role.
 pub fn admit_local(need: Need) -> Result<(), &'static str> {
     match need {
-        Need::Talk | Need::Work | Need::Handoff => Ok(()),
-        Need::Operator => Ok(()),
+        Need::Talk | Need::Work | Need::Handoff | Need::Operator => Ok(()),
         Need::Agent | Need::Project | Need::Conduct => Err(NEEDS_AGENT),
         Need::Parent => Err(SPAWN_PARENT),
     }
 }
 
-/// Whether a Hide Bot seat's process runs a command that needs `need`: what
-/// a full connection runs, and a spawn under a parent besides, since the
-/// parent is the thread that asks, the seat the ledger, the letters and the
+/// A Hide Bot seat can delegate as a parent. The parent is the thread
+/// that asks, the seat the ledger, the letters and the
 /// asks of its sessions read (PRD Hide Bot 2 D-33). A parent the thread is
 /// not is refused by the ledger, as for any caller. It also reads its bot's
 /// default project's Memory, which the core resolves for the seat (ADR
@@ -916,8 +912,8 @@ pub fn admit_seat(need: Need) -> Result<(), &'static str> {
 }
 
 /// What a delivery command needs: listing, showing, spawning and ending
-/// agents and the connection's letters and watches need a full connection,
-/// a spawn under a parent never runs, and what names the caller's own pane
+/// agents and the operator's letters and watches are direct commands.
+/// A spawn under a parent and what names the caller's own pane
 /// (`here`, `--beside`, a plan node, registering, asking a person, a hook's
 /// reads) needs an agent. A spawn with a task is Hide's own, which the
 /// spawn's rule refuses any other caller (`coordination`).
@@ -957,9 +953,8 @@ pub fn delivery_need(command: &crate::delivery::Command) -> Need {
     }
 }
 
-/// What a pane command needs: reading a pane and typing into one need a
-/// full connection, and opening a pane beside the caller or naming its
-/// purpose needs the caller's own pane.
+/// A direct caller reads panes and types into them. Opening one beside
+/// the caller or naming its purpose needs the caller's own pane.
 pub fn pane_need(command: &crate::pane_command::PaneCommand) -> Need {
     use crate::pane_command::PaneCommand;
     match command {
@@ -971,8 +966,8 @@ pub fn pane_need(command: &crate::pane_command::PaneCommand) -> Need {
     }
 }
 
-/// What a mission command needs: reading missions needs a full connection;
-/// making one and conducting it needs its Conductor, a pane's agent or a
+/// The operator reads missions directly. Making a mission or
+/// conducting it needs its Conductor, a pane's agent or a
 /// Hide Bot thread (PRD bot-thread-conductor D-20); taking one over and a
 /// wait are a pane agent's alone, since a thread conducts only what it made
 /// and a wait wakes a pane's turn (PRD core-wait D-21).
@@ -1012,8 +1007,7 @@ pub fn memory_need(command: &crate::memory_command::MemoryCommand) -> Need {
     }
 }
 
-/// What a device command needs: a full connection lists and retries them,
-/// and adding or removing one is the operator's alone.
+/// Listing and retrying are work. Changes require the operator.
 pub fn device_need(command: &crate::device_command::DeviceCommand) -> Need {
     use crate::device_command::DeviceCommand;
     match command {
@@ -1026,13 +1020,10 @@ pub fn device_need(command: &crate::device_command::DeviceCommand) -> Need {
 
 /// How another machine's core stands toward this one (PRD
 /// device-connect-iroh D-72), read from the pairing facts hided tells the
-/// core (`crate::peer_machines`). Its agents' commands enter here as a
-/// full connection's do ([`Mode::Full`]), and the same table judges them: a
-/// machine is opened whole or not at all.
+/// core (`crate::peer_machines`). A paired machine still needs a grant.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CoreStanding {
-    /// It holds an active grant to open this machine: what it asks runs as
-    /// a bot of the whole Hide would run it.
+    /// It holds an active grant to open this machine.
     Opens,
     /// Only this machine opens it. It asked for nothing here, so it writes
     /// nothing first: it answers a letter it got and sends the result
@@ -1455,7 +1446,7 @@ mod tests {
     }
 
     /// PRD bot-thread-conductor D-20, B23: a Hide Bot seat makes and conducts
-    /// missions, which a full connection still does not, and taking one over
+    /// missions, which a direct caller cannot do, and taking one over
     /// or waiting stays a pane agent's.
     #[test]
     fn a_seat_conducts_missions_and_a_local_call_does_not() {

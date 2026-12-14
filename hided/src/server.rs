@@ -2214,10 +2214,7 @@ impl ScopedRequest {
     }
 }
 
-/// Judges `command` by the kind its caller runs as: a connection's own, and
-/// a full connection's for Desk (`Capability::reach`); a pane's or
-/// checkout's has none and is judged by the core where the command names its
-/// caller.
+/// Check the operator, bot connection or seat before the core sees a command.
 fn admit_command(
     cap: &crate::pane_auth::Capability,
     command: &ScopedRequest,

@@ -989,7 +989,7 @@ export interface AgentNotice {
      */
     state: "needs_you" | "done";
     /**
-     * What the line is: an agent's (`agent`, tag `<device id>|<pane id>`), a mission's (`mission`, tag `hide:mission|<mission id>`), a Hide Bot question's (`bot`, tag `hide:bot|<ask id>`, the ask id `desk:<thread>:<item>`), an automation's (`automation`, tag `hide:automation|<automation id>`), a connection request's (`connection`, tag `hide:connection|<line>`, the line a newer request of the same name keeps; its `title` the name that asks, its `detail` the bot it asks to talk with, absent for a full connection; only this machine's own, never in a `list` and never another machine's), or several lines at once (`list`, tag `hide:list|<id>`), which opens 내 차례. Absent on a notice an older machine handed over, which is an agent's.
+     * What the line is: an agent's (`agent`, tag `<device id>|<pane id>`), a mission's (`mission`, tag `hide:mission|<mission id>`), a Hide Bot question's (`bot`, tag `hide:bot|<ask id>`, the ask id `desk:<thread>:<item>`), an automation's (`automation`, tag `hide:automation|<automation id>`), a legacy request (`connection` on an older core), or several lines at once (`list`, tag `hide:list|<id>`), which opens 내 차례. Absent on a notice an older machine handed over, which is an agent's.
      */
     kind?: "agent" | "mission" | "bot" | "automation" | "connection" | "list";
     /**
@@ -1146,7 +1146,7 @@ export interface AutomationResult {
   code?: string;
 }
 /**
- * A client `access_call` event, taken only from this machine's own window: a call on the connections the operator makes whose answer carries a one-time code. `call` is tagged by `call`: `invite` {name, mode} makes a connection of kind `mode` (a bot connection names its bot by id or name) that a program joins with `hide bot join <code>` for ten minutes; `renew` {id} gives made connection `id` a new code and ten minutes; `code` {id} answers the live code again, for the sentence the window copies. hided draws the id and the code, asks the core on a blocking task and answers this window alone with an access_result frame under the same `request_id`; a call it cannot read is answered `access_call_invalid` without asking the core. Cancelling a made connection is the window event access_invite_cancel.
+ * A client `access_call` event, taken only from this machine's own window: a call on the connections the operator makes whose answer carries a one-time code. `call` is tagged by `call`: `invite` {name, mode} makes a bot connection (`mode` names the bot by id or name) that a program joins with `hide bot join <code>` for ten minutes; `renew` {id} gives made connection `id` a new code and ten minutes; `code` {id} answers the live code again, for the sentence the window copies. hided draws the id and the code, asks the core on a blocking task and answers this window alone with an access_result frame under the same `request_id`; a call it cannot read is answered `access_call_invalid` without asking the core. Cancelling a made connection is the window event access_invite_cancel.
  */
 export interface AccessCall {
   request_id: string;
@@ -1197,7 +1197,7 @@ export interface AccessSnapshot {
    */
   invites: AccessInvite[];
   /**
-   * Approved connections, in the order they were approved.
+   * Joined bot connections in join order.
    */
   connections: AccessConnection[];
 }
@@ -1261,7 +1261,7 @@ export interface AccessConnection {
   mission_count: number;
 }
 /**
- * Payload of access_approve (a waiting request `id`, which becomes a connection of the kind it asked for; a request gone, a full list or a taken name changes nothing), access_refuse (a waiting request `id`), access_revoke (a connection `id`, whose next command is refused and whose waiting read ends) and access_invite_cancel (a made connection `id` no program joined yet, whose code then joins nothing), taken only from this machine's own window.
+ * Payload of access_revoke (a connection `id`, whose next command is refused and whose waiting read ends) and access_invite_cancel (a made connection `id` no program joined yet, whose code then joins nothing), taken only from this machine's own window.
  */
 export interface AccessIdPayload {
   id: string;

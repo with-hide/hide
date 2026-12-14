@@ -293,7 +293,7 @@ fn bootstrap_tool(state_dir: &Path, key: Option<String>) -> Result<PathBuf, Stri
     read_bootstrap_answer(&mut stream, None)
 }
 
-/// `hide bot request|status|leave`: one ask on the bootstrap socket of the
+/// `hide bot join|status|leave`: one ask on the bootstrap socket of the
 /// daemon in `state_dir`, answered with the core's `access` value, or a
 /// refusal's code and the daemon's next action when it gave one.
 pub fn access_bootstrap(

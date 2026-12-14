@@ -94,10 +94,7 @@ pub fn next_action(code: &str) -> &'static str {
 }
 
 impl Ask {
-    /// What a connection's kind has to grant for this ask: reading the
-    /// phones is a full connection's, as `hide device list` is; pairing and
-    /// removing one is the operator's alone, as adding or removing a machine
-    /// is, and so is the code a pairing shows.
+    /// Phone changes require the operator. Bot keys cannot list phones either.
     fn bot_need(&self) -> hide_core::access::Need {
         match self {
             Self::List | Self::Language => hide_core::access::Need::Work,
@@ -418,10 +415,9 @@ mod tests {
         assert!(mobile.lock().pairing.is_none());
     }
 
-    /// A full connection reads the phones, a bot connection does not, and
-    /// neither pairs or removes one, each with its own refusal.
+    /// Bot keys can neither inspect nor manage phones.
     #[tokio::test]
-    async fn a_full_connection_lists_phones_and_pairs_or_removes_none() {
+    async fn a_bot_connection_cannot_inspect_or_manage_phones() {
         use hide_core::access::{BOT_TALK_ONLY, Mode};
         let directory = tempfile::tempdir().unwrap();
         let mobile = mobile(directory.path());

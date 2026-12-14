@@ -303,6 +303,8 @@ mod tests {
     #[test]
     fn the_guide_spells_hide_bot_as_the_command_parses_it() {
         assert!(TEXT.contains(crate::access_cli::USAGE));
+        assert!(TEXT.contains("hide bot send hide --from"));
+        assert!(!TEXT.contains("Settings > External connections"));
     }
 
     #[test]

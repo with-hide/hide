@@ -194,31 +194,38 @@ hide device switch <device> [--install] [--json]
 
 ```
 hide bot list [<bot>] [--limit <n>] [--json]
-hide bot send <bot> --body <text> [--file <path>]... --intent <key> [--json]
-hide bot reply <n> --body <text> [--file <path>]... --intent <key> [--json]
+hide bot send <bot> --body <text> [--from <name>] [--file <path>]... --intent <key> [--json]
+hide bot reply <n> --body <text> [--from <name>] [--file <path>]... --intent <key> [--json]
 hide bot read <n> [--after <item> | --before <item>] [--wait] [--json]
 hide bot join <code> [--json]
-hide bot request --name <name> (--bot <id|name> | --full) [--no-wait] [--json]
+hide bot request [--name <name>] (--bot <id|name> | --full) [--no-wait] [--json]
 hide bot status [--all] [--json]
 hide bot leave [--json]
 ```
 
-- A bot is one of Hide Bot's bots, such as `Hide`, each with its own room of threads. A program outside Hide's panes, on the machine where Hide's core runs, such as a messenger's assistant or a scheduler, connects to Hide in one of two kinds; an agent in a Hide pane acts as itself, reads threads with `hide thread`, and is refused `bot_from_pane` here.
-- Bot connection (`bot`): it talks with its one bot, by the bot's id, and nothing else of Hide: every other command is refused with `bot_talk_only`, which names the commands it may run. The bot it talks with can do anything in Hide, so whoever can talk to you can, through it, have Hide do anything.
-- Full connection (`full`): it works as the operator on every agent, pane and mission on every connected device, opens files, diffs and pages on the operator's screen (`--repo <path>` when it runs outside a checkout), lists devices and connections, makes and runs automations with `hide automation`, and talks with every bot; what it starts is the operator's work, marked with the connection's name.
-- `list` names the bots you talk with (a bot connection sees its own), and `list <bot>` that bot's threads, the newest first; a list cut at its limit says so. `read <n>` reads a thread: its first post, then each message, reply, question and card with its `id`, and each file a reply carries as a path on this machine, a file made on another device copied here first (a file that could not come says why in its place). `--before <item>` reads earlier replies, and `--after <item>` only the items placed after that item in the thread, in the order they stand (an item still waiting in the thread's line has nothing after it yet; an item the thread no longer holds is refused `item_not_found`).
-- `send <bot> --body <text>` opens a new thread in the bot's room and answers its number (`thread`) and your message's `item`; the bot starts its work as it does for the operator. `reply <n>` writes on in a thread, the operator's too, and answers the thread's question card when one waits. `--body` is at most 16 KiB, so send longer text as a file: `--file <path>` attaches a file of this machine, at most 8 and as large as a message's files may be; a file that cannot be read or is too large refuses the message, and nothing is sent.
-- `--intent <key>` is the retry key: sending the same `send` or `reply` again with the same key answers the first result, the same thread and item, and the message goes in once. Use a new key for each new message.
-- `read <n> --wait` waits, up to ten minutes, until the thread gives you something to act on, and says why in `ended`: `replied` (read the reply after the item you gave `--after`, or the newest), `question` (answer it with `reply`), `approval`, `stopped`, `bot_deleted`, `disconnected`, `hide_bot_off` or `timeout`. To wait for the answer to your own post or reply, give `--after` the `item` that `send` or `reply` answered: a reply to an earlier turn that lands before your message is not after it. To see everything new, give `--after` the last item you read. A connection has at most 8 posts, replies and waits going at once (`bot_in_flight`): send again once one ends.
-- A card that asks to run a command or edit a file is the operator's alone: a `reply` while one waits is refused with `bot_approval_operator_only`, and a wait ends with `approval`. Tell whoever asked you that the operator has to allow it in Hide, then wait again.
-- `join` takes a connection the operator already made, with the one-time code the operator gives you (`K7Q4-MZ2P-X3RD`): its name and kind are the ones the operator chose, and a code joins once, within ten minutes of being shown (`bot_code_invalid` otherwise: ask for a new code). The key is kept before it is sent, so a join whose answer was lost finishes when you run the same command again; a home finishes one join at a time (`bot_join_pending`), and a join never replaces another key of the connection's name in this home (`bot_key_exists`).
-- `request` asks the operator for one of the two kinds, which you name: `--bot <id|name>` to talk with one bot, or `--full` to run every command as the operator does (`bot_mode_required` with neither or both). A bot this machine does not have is refused with `bot_unknown`, and while Hide Bot is off with `bot_off`. The operator approves or refuses it, and it waits up to ten minutes for the answer (`--no-wait` answers at once); a request whose wait ended is picked up by the next `hide` command once approved, with no second `request`. Once joined or approved it writes the connection's key, private to its account, in `~/.hide/access` of its own home, and every later `hide` command of that home runs as the connection, without `HIDE_CAP_REF` or a pane; `status` says which kind it is, and `status --all` lists every connection and request (a full connection's or the operator's).
-- While Hide Bot is off a bot connection's commands are refused with `bot_off`, once the operator deletes its bot with `bot_deleted`, and once the operator disconnects it with `bot_revoked`; each ends a waiting `read --wait` too, and an ended connection answers its reason to every command until `hide bot request` asks again with a new key or `hide bot leave` takes it.
-- Adding, removing, pausing or resuming a device is refused with `bot_operator_only`, only the operator's window approves connections, and what only an agent in a pane can mean (mission and task commands, `--beside`, `agent ask-human`, `agent show here`) is refused with `bot_needs_agent`: start an agent and ask it in a letter instead.
-- Replies to a full connection's letters never come on their own: no agent writes to a connection first, so read the answers to your letters and your watches' warnings with `hide inbox`, take each with its `ack_command`, and check again every few seconds while you wait.
-- A home with several connections' keys chooses one with `HIDE_BOT=<name>`. Each refusal names its code and what to do; the operator can disconnect a connection at any time, which reaches its next command, and `leave` disconnects it from your side.
-- A key file that cannot be read refuses each command with `bot_key_unreadable`; run `request` again, which replaces it and asks anew, and while the old connection of that name stands the operator disconnects it first (`bot_name_taken`).
-- Any program running as the same account can read the key file and act as that connection, and a program of another account cannot reach Hide at all. Give each connection its own name, and `leave` when it is no longer used.
+Outside Hide's panes on the computer running Hide, run `hide` directly as the operator.
+No connection or approval is needed.
+Name the project with `--repo <path>` where a command needs it.
+A pane agent uses `hide thread` and keeps its own identity.
+
+- `hide bot list` lists the bots you can talk with. Give the id or name of a bot to list its threads, newest first.
+- `hide bot send hide --from Calendar --body "What is due today?" --intent due-1` starts a thread. Its answer gives the `thread` number and the `item` number of the post.
+- `hide bot reply 12 --from Calendar --body "Tomorrow" --intent date-2` adds a message or answers a question. Only the operator can approve a command or edit in Hide. A reply while approval is needed returns `bot_approval_operator_only`.
+- A local post is yours. Optional `--from` adds the program name for display. Use 1 to 64 ASCII letters, digits, dots, underscores or hyphens, beginning with a letter or digit. Avoid a trailing dot and reserved file names such as `CON`. A bot connection already has a name and refuses `--from`.
+- Keep the same `--intent` and writer when retrying a post or reply. Each new message needs a fresh intent. The body limit is 16 KiB. Attach up to eight local files with `--file`. An unreadable or oversized file stops the whole send.
+- `hide bot read 12` reads the post, replies, questions and cards. It copies a reply file from another device to this computer or gives the reason that file failed. Use `--before` to read earlier items and `--after` for items placed after one you have read.
+- `hide bot read 12 --after 7 --wait` waits up to ten minutes for an answer after item 7. Check `ended` for `replied`, `question`, `approval`, `stopped`, `bot_deleted`, `disconnected`, `hide_bot_off` or `timeout`. Each connection has eight simultaneous posts or replies and eight separate waits. Local callers share one set of limits across names. Hide allows sixteen waits in total.
+
+### Connect a program to one bot
+
+1. In the bot overview, make a connection and give its one-time code to the program. It can talk with this bot alone, including the threads you started. Anyone who can send messages through the program can ask that bot to do work in Hide.
+2. Run `hide bot join <code>` in the program's home within ten minutes. The code works once and disappears on restart. If the answer was lost, retry the same command. A home finishes one join at a time. An unknown code needs a new code from the overview.
+3. Hide keeps a private key in that home's `~/.hide/access`. Programs under the same account can read it. Later commands outside Hide's panes use the key. Choose among several keys with `HIDE_BOT=<name>`. A bot connection can list, send, reply and read for its bot, check `status` and `leave`.
+4. `hide bot status` shows the selected key. As the operator, `hide bot status --all` lists the bot connections. Disconnect in the bot overview or run `hide bot leave` in the program's home to disconnect and remove its key. When Hide Bot is off, turn it on to reach the overview or use `leave`. A revoked key or a deleted bot needs `leave` before you join again.
+
+The old `request --full` and `request --bot <bot>` commands only print guidance.
+A former full key runs directly and supplies the default `--from`.
+Override it per message or remove the default with `hide bot leave`.
 
 ## The operator's screen
 

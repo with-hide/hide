@@ -1,6 +1,6 @@
 //! The runtime's side of external tools (PRD hide-external-control): the
 //! connection list behind the runtime lock, its file saved off it, the
-//! calls hided makes for a tool (request, status, leave, a key's proof and
+//! calls hided makes (join, status, leave, a key's proof and
 //! each command's check), the operator's events from a window, and the
 //! `access` snapshot section.
 //!
@@ -604,13 +604,8 @@ impl Runtime {
 }
 
 impl Runtime {
-    /// The identity a command acts as when its caller is no pane and works
-    /// over the whole Hide: a connection's (`access_authority`), or a Hide
-    /// Bot seat's thread while its process runs, which the one table judges
-    /// as hided does (`crate::access::admit_seat`): what a full connection
-    /// runs and the missions its thread conducts, so what is the operator's
-    /// alone or means an agent in a pane is refused it. Any other caller is
-    /// no such caller.
+    /// An operator or a bot seat may work without a pane. Each command
+    /// checks the corresponding authority here and again at execution.
     pub(super) fn broad_authority(
         &self,
         device: &str,
