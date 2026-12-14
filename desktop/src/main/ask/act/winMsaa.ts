@@ -67,7 +67,9 @@ const MSAA_SCRIPT = [
   "      SetProcessDPIAware();",
   "      Guid iid = new Guid(\"618736e0-3c3d-11cf-810c-00aa00389b71\");",
   "      object rootObj;",
-  "      if (AccessibleObjectFromWindow(new IntPtr(hwndVal), 0xFFFFFFFCu, ref iid, out rootObj) != 0 || !(rootObj is IAccessible root)) return \"no_root\";",
+  "      if (AccessibleObjectFromWindow(new IntPtr(hwndVal), 0xFFFFFFFCu, ref iid, out rootObj) != 0) return \"no_root\";",
+  "      IAccessible root = rootObj as IAccessible;",
+  "      if (root == null) return \"no_root\";",
   "      var matches = new List<Tuple<IAccessible, object>>();",
   "      var stack = new Stack<Tuple<IAccessible, int>>();",
   "      stack.Push(Tuple.Create(root, 0));",
@@ -85,8 +87,9 @@ const MSAA_SCRIPT = [
   "        int got = 0;",
   "        if (AccessibleChildren(acc, 0, count, kids, out got) != 0) continue;",
   "        for (int i = 0; i < got; i++) {",
-  "          if (kids[i] is IAccessible childAcc) stack.Push(Tuple.Create(childAcc, depth + 1));",
-  "          else if (kids[i] is int childId && childId > 0) Check(acc, childId, x, y, w, h, tol, matches);",
+  "          IAccessible childAcc = kids[i] as IAccessible;",
+  "          if (childAcc != null) stack.Push(Tuple.Create(childAcc, depth + 1));",
+  "          else if (kids[i] is int && (int)kids[i] > 0) Check(acc, kids[i], x, y, w, h, tol, matches);",
   "        }",
   "      }",
   "      if (matches.Count != 1) return matches.Count == 0 ? \"no_match\" : \"ambiguous\";",
@@ -95,9 +98,9 @@ const MSAA_SCRIPT = [
   "    static void Check(IAccessible acc, object childId, int x, int y, int w, int h, int tol, List<Tuple<IAccessible, object>> matches) {",
   "      try {",
   "        object roleObj = acc.get_accRole(childId);",
-  "        if (!(roleObj is int role) || role != ROLE_TEXT) return;",
+  "        if (!(roleObj is int) || (int)roleObj != ROLE_TEXT) return;",
   "        object stateObj = acc.get_accState(childId);",
-  "        int state = stateObj is int s ? s : 0;",
+  "        int state = stateObj is int ? (int)stateObj : 0;",
   "        if ((state & (STATE_READONLY | STATE_INVISIBLE | STATE_UNAVAILABLE)) != 0) return;",
   "        int lx, ly, lw, lh;",
   "        acc.accLocation(out lx, out ly, out lw, out lh, childId);",
@@ -131,8 +134,14 @@ const WHEEL_SCRIPT = [
 const WM_MOUSEWHEEL = 0x020a;
 const WM_MOUSEHWHEEL = 0x020e;
 
+/** An MSAA write's answer: written, no editable element at that place, more than one, or the helper failed (logged). */
+export type MsaaOutcome = "ok" | "no_match" | "ambiguous" | "failed";
+
+/** What a failed helper run leaves in the log: its exit, whether it timed out, and how much it wrote to stderr, never the text. */
+type FallbackLog = (fields: { helper: "msaa" | "wheel"; code: number | null; timed_out: boolean; stderr_bytes: number; answer: string }) => void;
+
 export type WinBackgroundFallback = {
-  setMsaaValue(windowId: string, bounds: AdRect, value: string): Promise<"ok" | "no_match" | "ambiguous" | "failed">;
+  setMsaaValue(windowId: string, bounds: AdRect, value: string): Promise<MsaaOutcome>;
   postWheel(windowId: string, point: { x: number; y: number }, direction: ActDirection, amount: number): Promise<boolean>;
   stop(): Promise<void>;
 };
@@ -156,12 +165,25 @@ export function wheelCommand(handle: string, point: { x: number; y: number }, di
 export class WinMsaaFallback implements WinBackgroundFallback {
   private readonly child = new SerialChild();
   private readonly env: () => Record<string, string | undefined>;
+  private readonly failed: FallbackLog;
 
-  constructor(env: () => Record<string, string | undefined>) {
+  constructor(env: () => Record<string, string | undefined>, failed: FallbackLog) {
     this.env = env;
+    this.failed = failed;
   }
 
-  async setMsaaValue(windowId: string, bounds: AdRect, value: string): Promise<"ok" | "no_match" | "ambiguous" | "failed"> {
+  /** Logs a helper run that did not answer as expected (principle 10): the detail stays in the log, the act gets its outcome. */
+  private note(helper: "msaa" | "wheel", result: { code: number | null; timedOut: boolean; stdout: string; stderr: string } | null): void {
+    this.failed({
+      helper,
+      code: result?.code ?? null,
+      timed_out: result?.timedOut ?? false,
+      stderr_bytes: result ? Buffer.byteLength(result.stderr) : 0,
+      answer: result ? result.stdout.trim().slice(0, 32) : "no_start",
+    });
+  }
+
+  async setMsaaValue(windowId: string, bounds: AdRect, value: string): Promise<MsaaOutcome> {
     const handle = handleOf(windowId);
     if (!handle) return "failed";
     const encoded = Buffer.from(value, "utf8").toString("base64");
@@ -174,9 +196,9 @@ export class WinMsaaFallback implements WinBackgroundFallback {
         false,
       )
       .catch(() => null);
-    if (!result || result.code !== 0 || result.timedOut) return "failed";
-    const out = result.stdout.trim();
+    const out = result && result.code === 0 && !result.timedOut ? result.stdout.trim() : "";
     if (out === "ok" || out === "no_match" || out === "ambiguous") return out;
+    this.note("msaa", result);
     return "failed";
   }
 
@@ -192,7 +214,9 @@ export class WinMsaaFallback implements WinBackgroundFallback {
         false,
       )
       .catch(() => null);
-    return Boolean(result && result.code === 0 && !result.timedOut && result.stdout.trim() === "ok");
+    if (result && result.code === 0 && !result.timedOut && result.stdout.trim() === "ok") return true;
+    this.note("wheel", result);
+    return false;
   }
 
   stop(): Promise<void> {

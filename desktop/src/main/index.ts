@@ -161,7 +161,7 @@ if (!app.requestSingleInstanceLock()) {
           ownPid: process.pid,
           reader,
           stack,
-          winFallback: process.platform === "win32" ? new WinMsaaFallback(() => readerEnvironment(env.inherited)) : null,
+          winFallback: process.platform === "win32" ? new WinMsaaFallback(() => readerEnvironment(env.inherited), (fields) => log.event("ask.act_fallback_failed", fields)) : null,
           displays: () => {
             const coords = coordsFor(process.platform, screen);
             return screen.getAllDisplays().map((display) => coords.toNative(display.bounds));
@@ -219,7 +219,6 @@ if (!app.requestSingleInstanceLock()) {
           language: () => ({ code: language.language, t: language.t }),
           notify: (id, title, body) => host.notifyHost(id, title, body),
           windowsChanged: lastWindowCheck,
-          onPickedTarget: (target) => act?.setPickedTarget(target),
           distDir: __dirname,
           chord,
           background: __HIDE_BACKGROUND__,

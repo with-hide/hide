@@ -2490,9 +2490,10 @@ async fn scoped_client_loop(
                         Some("access_list") => Some(ScopedRequest::AccessList),
                         _ => None,
                     };
-                    // A plan carries its whole node list, and an automation
-                    // its task, so a mission, plan or automation command may
-                    // use the frame's full size like a letter.
+                    // A plan carries its whole node list, an automation its
+                    // task and an app act the text it writes, so a mission,
+                    // plan, automation or app act command may use the
+                    // frame's full size like a letter.
                     if command.is_none()
                         || (value["type"] != "delivery"
                             && value["type"] != "thread"
@@ -2500,6 +2501,7 @@ async fn scoped_client_loop(
                             && value["type"] != "plan"
                             && value["type"] != "automation"
                             && value["type"] != "pane"
+                            && value["type"] != "app_act"
                             && text.len() > 16 * 1024)
                         || request_id.is_empty()
                         || request_id.len() > 64
@@ -2744,16 +2746,13 @@ async fn scoped_client_loop(
                                         )?
                                     }
                                     ScopedRequest::AppAct(command) => {
-                                        let thread_id = core.desk_caller_thread(&cap.pane_id);
-                                        let conversation_id = thread_id.map_or_else(
-                                            || cap.pane_id.clone(),
-                                            |thread| format!("thread:{thread}"),
-                                        );
+                                        let conversation =
+                                            core.desk_caller_conversation(&cap.pane_id);
                                         let mut result = crate::app_cli::forward(
                                             &browser_control,
                                             &command,
-                                            &conversation_id,
-                                            thread_id,
+                                            &cap.pane_id,
+                                            conversation.as_ref(),
                                         )
                                         .map_err(|(reason, next)| (reason.to_owned(), next))?;
                                         // The host holds a screen request and shows its mini; a
@@ -2762,7 +2761,7 @@ async fn scoped_client_loop(
                                         // the host learns where it was asked.
                                         if let Some((id, asked)) = crate::app_cli::ask_for_screen(
                                             &mut result,
-                                            thread_id.is_some(),
+                                            conversation.is_some(),
                                             |id, line| {
                                                 core.desk_thread_screen_ask(
                                                     &cap.context.device_id,

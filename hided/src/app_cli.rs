@@ -31,8 +31,10 @@ const HOST_TIMEOUT: Duration = Duration::from_secs(18);
 /// The most of one act's answer read: a capped re-read and its attempts.
 const MAX_ANSWER_BYTES: u64 = 512 * 1024;
 
-/// Maximum text length accepted for `fill` / `type` (matches `ACT_MAX_TEXT_CHARS`).
-pub const MAX_TEXT_CHARS: usize = 16_000;
+/// Maximum text accepted for `fill` / `type`, in UTF-8 bytes (matches
+/// `ACT_MAX_TEXT_BYTES`): with JSON's escapes it fits the 64 KiB frame a
+/// command comes in.
+pub const MAX_TEXT_BYTES: usize = 16_000;
 /// Maximum scroll amount forwarded to the desktop host (matches `ACT_MAX_SCROLL_AMOUNT`).
 pub const MAX_SCROLL_AMOUNT: u32 = 50;
 
@@ -97,7 +99,7 @@ impl AppActCommand {
     pub fn valid(&self) -> bool {
         if let Some(target) = &self.target {
             if let Some(app) = &target.app
-                && !valid_text(app)
+                && (!valid_text(app) || app.trim().is_empty())
             {
                 return false;
             }
@@ -109,9 +111,7 @@ impl AppActCommand {
         }
         match &self.action {
             AppActAction::Read => true,
-            AppActAction::Fill { r#ref, text } => {
-                valid_ref(r#ref) && text.chars().count() <= MAX_TEXT_CHARS
-            }
+            AppActAction::Fill { r#ref, text } => valid_ref(r#ref) && valid_field_text(text),
             AppActAction::Click { r#ref } => valid_ref(r#ref),
             AppActAction::Scroll {
                 direction,
@@ -128,7 +128,9 @@ impl AppActCommand {
             }
             AppActAction::Type { text, r#ref } => {
                 !text.is_empty()
-                    && text.chars().count() <= MAX_TEXT_CHARS
+                    && !has_line_break(text)
+                    && !text.chars().any(char::is_control)
+                    && text.len() <= MAX_TEXT_BYTES
                     && r#ref.as_deref().is_none_or(valid_ref)
             }
             AppActAction::Press { key, r#ref } => {
@@ -142,14 +144,24 @@ impl AppActCommand {
         matches!(self.action, AppActAction::Submit { .. })
     }
 
-    /// Builds the `POST /app-act` JSON frame sent to the desktop host.
-    pub fn host_frame(&self, conversation_id: &str, thread_id: Option<u64>) -> Value {
+    /// Builds the `POST /app-act` JSON frame sent to the desktop host: the
+    /// caller's pane, or its Hide Bot thread and the window that
+    /// conversation was last asked over (`picked`, its default target).
+    pub fn host_frame(&self, pane: &str, conversation: Option<&Conversation>) -> Value {
         let mut frame = json!({
-            "conversationId": conversation_id,
+            "conversationId": conversation_id(pane, conversation),
             "action": self.action,
         });
-        if let Some(thread) = thread_id {
+        if let Some((thread, picked)) = conversation {
             frame["threadId"] = json!(thread);
+            if let Some(picked) = picked {
+                frame["picked"] = json!({
+                    "app": picked.app,
+                    "pid": picked.pid,
+                    "windowId": picked.window_id,
+                    "title": picked.title,
+                });
+            }
         }
         if let Some(target) = &self.target
             && !target.is_empty()
@@ -164,13 +176,25 @@ impl AppActCommand {
 /// thread `thread_id`, when the caller is one), to this machine's desktop
 /// host and returns its `ActResult`; a `submit` is logged with the
 /// conversation it was asked in, whatever its result (A4).
+/// A caller's Hide Bot thread and the window its conversation was last
+/// asked over with the hotkey (`Core::desk_caller_conversation`).
+pub type Conversation = (u64, Option<hide_core::DeskPicked>);
+
+/// The conversation an act is logged and routed under: its Hide Bot thread,
+/// or the caller's pane.
+fn conversation_id(pane: &str, conversation: Option<&Conversation>) -> String {
+    conversation.map_or_else(|| pane.to_owned(), |(thread, _)| format!("thread:{thread}"))
+}
+
 pub fn forward(
     control: &BrowserControl,
     command: &AppActCommand,
-    conversation_id: &str,
-    thread_id: Option<u64>,
+    pane: &str,
+    conversation: Option<&Conversation>,
 ) -> Result<Value, Failure> {
-    let frame = command.host_frame(conversation_id, thread_id);
+    let frame = command.host_frame(pane, conversation);
+    let conversation_id = conversation_id(pane, conversation);
+    let thread_id = conversation.map(|(thread, _)| *thread);
     let answer = control.host_call(HOST_PATH, &frame, HOST_TIMEOUT, MAX_ANSWER_BYTES);
     if command.is_submit() {
         let result = answer.as_ref().ok();
@@ -186,12 +210,19 @@ pub fn forward(
             "reason": result.map(|result| result["reason"].clone()),
         }));
     }
-    answer.map_err(refusal)
+    answer.map_err(|error| refusal(error, command.is_submit()))
 }
 
 /// What a `hide app` caller is told when the desktop host gave no answer.
-fn refusal(error: HostCallError) -> Failure {
+/// A send whose answer was lost may have gone, so it is never retried
+/// blind (principle 11): the caller reads the window first.
+fn refusal(error: HostCallError, submit: bool) -> Failure {
+    const SUBMIT_UNKNOWN: &str =
+        "It may have been sent: run `hide app read` and check before sending again";
     match error {
+        HostCallError::TimedOut | HostCallError::Unreachable if submit => {
+            ("unconfirmed", SUBMIT_UNKNOWN)
+        }
         HostCallError::NoWindow | HostCallError::Unreachable => (
             "host_unavailable",
             "Open the Hide desktop app on this computer and retry",
@@ -232,6 +263,33 @@ fn valid_key(value: &str) -> bool {
         && !value.chars().any(char::is_control)
 }
 
+/// Text a field may hold: within [`MAX_TEXT_BYTES`], line breaks and tabs
+/// kept, no other control character.
+fn valid_field_text(text: &str) -> bool {
+    text.len() <= MAX_TEXT_BYTES
+        && !text
+            .chars()
+            .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+}
+
+/// Why a scroll's `--amount` was refused.
+const AMOUNT_RANGE: &str = "--amount takes a whole number from 1 to 50";
+
+/// Why `fill` or `type` refused its text as too long.
+fn text_too_long() -> String {
+    format!("the text is at most {MAX_TEXT_BYTES} bytes (UTF-8); shorten it\n{USAGE}")
+}
+
+/// A line break `type` would play as Return, which sends in a chat (A4):
+/// text with line breaks is written with `fill`, which keeps them.
+fn has_line_break(text: &str) -> bool {
+    text.chars()
+        .any(|ch| matches!(ch, '\r' | '\n' | '\u{2028}' | '\u{2029}'))
+}
+
+/// Why `type` refused its text, with the command that writes it.
+const TYPE_LINE_BREAK: &str = "hide app type takes one line: a line break is a Return key, which sends; write text with line breaks with `hide app fill <ref> <text>`";
+
 pub(crate) fn valid_ref(value: &str) -> bool {
     value.starts_with('@')
         && value.len() >= 2
@@ -260,8 +318,11 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             "--" => after_dash = true,
             "--json" if !json_flag => json_flag = true,
             "--app" if app.is_none() => {
-                let value = args.next().filter(|v| valid_text(v)).ok_or(USAGE)?;
-                app = Some(value.clone());
+                let value = args
+                    .next()
+                    .filter(|v| valid_text(v) && !v.trim().is_empty())
+                    .ok_or(USAGE)?;
+                app = Some(value.trim().to_owned());
             }
             "--window" if window_id.is_none() => {
                 let value = args.next().filter(|v| valid_key(v)).ok_or(USAGE)?;
@@ -282,6 +343,9 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
     }
 
     let action = match verb {
+        "fill" | "type" if words.last().is_some_and(|text| text.len() > MAX_TEXT_BYTES) => {
+            return Err(text_too_long());
+        }
         "read" if words.is_empty() && amount.is_none() && ref_opt.is_none() => AppActAction::Read,
         "fill"
             if words.len() == 2 && amount.is_none() && ref_opt.is_none() && valid_ref(words[0]) =>
@@ -304,19 +368,28 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 AppActAction::Scroll {
                     direction: Some(target.to_owned()),
                     r#ref: None,
-                    amount: amount.map(|n| n.clamp(1, MAX_SCROLL_AMOUNT)),
+                    amount,
                 }
             } else if valid_ref(target) {
                 AppActAction::Scroll {
                     direction: None,
                     r#ref: Some(target.to_owned()),
-                    amount: amount.map(|n| n.clamp(1, MAX_SCROLL_AMOUNT)),
+                    amount,
                 }
             } else {
                 return Err(USAGE.to_owned());
             }
         }
-        "type" if words.len() == 1 && !words[0].is_empty() && amount.is_none() => {
+        "type" if words.len() == 1 && has_line_break(words[0]) => {
+            return Err(TYPE_LINE_BREAK.to_owned());
+        }
+        // A tab or another control character would be played as its key too.
+        "type"
+            if words.len() == 1
+                && !words[0].is_empty()
+                && !words[0].chars().any(char::is_control)
+                && amount.is_none() =>
+        {
             AppActAction::Type {
                 text: words[0].to_owned(),
                 r#ref: ref_opt,
@@ -356,6 +429,15 @@ pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
         );
         Err(reason.to_owned())
     };
+    // The contract takes any whole number; a scroll's own bounds are refused here, never clamped.
+    if let AppActAction::Scroll {
+        amount: Some(amount),
+        ..
+    } = cli.command.action
+        && !(1..=MAX_SCROLL_AMOUNT).contains(&amount)
+    {
+        return refusal("invalid_request", AMOUNT_RANGE);
+    }
     let mut credential = match crate::workspace_cli::Credential::acquire(env) {
         Ok(credential) => credential,
         Err(reason) => return refusal(&reason, crate::cli::bootstrap_next_action(&reason)),
@@ -549,6 +631,44 @@ pub(crate) fn format_result(result: &Value) -> String {
         let _ = writeln!(out, "screen step: {outcome} · {did}");
     }
     if let Some(read) = result.get("read") {
+        let cut: Vec<String> = read["dropped"]
+            .as_object()
+            .map(|dropped| {
+                dropped
+                    .iter()
+                    .filter_map(|(why, count)| Some(format!("{why} {}", count.as_u64()?)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let lists: Vec<String> = read["lists"]
+            .as_array()
+            .map(|lists| {
+                lists
+                    .iter()
+                    .map(|list| {
+                        let role = list["role"].as_str().unwrap_or("list");
+                        let shown = list["shown"].as_u64().unwrap_or(0);
+                        match list["total"].as_u64() {
+                            Some(total) => format!("{role} {shown} of {total} rows"),
+                            None => format!("{role} {shown} loaded rows"),
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if read["complete"].as_bool() == Some(false) || !cut.is_empty() || !lists.is_empty() {
+            let mut parts = Vec::new();
+            if read["complete"].as_bool() == Some(false) {
+                parts.push("tree not read to its end".to_owned());
+            }
+            if !cut.is_empty() {
+                parts.push(format!("left out: {}", cut.join(", ")));
+            }
+            if !lists.is_empty() {
+                parts.push(format!("partly read: {}", lists.join(", ")));
+            }
+            let _ = writeln!(out, "read cut: {}", parts.join("; "));
+        }
         let app = read["app"]["name"].as_str().unwrap_or("");
         let title = read["window"]["title"].as_str().unwrap_or("");
         let wid = read["window"]["id"].as_str().unwrap_or("");
@@ -617,10 +737,22 @@ mod tests {
         let read = parse(words(&["read", "--app", "캘린더", "--json"]).iter()).unwrap();
         assert!(read.json);
         assert_eq!(
-            read.command.host_frame("thread:7", Some(7)),
+            read.command.host_frame(
+                "h1:p1",
+                Some(&(
+                    7,
+                    Some(hide_core::DeskPicked {
+                        app: "Slack".to_owned(),
+                        pid: 42,
+                        window_id: "w-9".to_owned(),
+                        title: "DM".to_owned(),
+                    })
+                ))
+            ),
             json!({
                 "conversationId": "thread:7",
                 "threadId": 7,
+                "picked": {"app": "Slack", "pid": 42, "windowId": "w-9", "title": "DM"},
                 "target": {"app": "캘린더"},
                 "action": {"kind": "read"},
             })
@@ -699,6 +831,76 @@ mod tests {
     }
 
     #[test]
+    fn type_refuses_a_line_break_and_scroll_an_amount_out_of_range() {
+        for text in ["one\ntwo", "one\rtwo", "one\u{2028}two", "one\u{2029}two"] {
+            let refused = parse(words(&["type", text]).iter()).unwrap_err();
+            assert!(refused.contains("hide app fill"), "{refused}");
+            let command = AppActCommand {
+                target: None,
+                action: AppActAction::Type {
+                    text: text.to_owned(),
+                    r#ref: None,
+                },
+            };
+            assert!(!command.valid(), "{text:?}");
+        }
+        assert!(parse(words(&["fill", "@s1:e2", "one\ntwo"]).iter()).is_ok());
+        assert!(parse(words(&["type", "one\ttwo"]).iter()).is_err());
+        // An amount out of range is refused, never clamped: the parser takes the contract's whole number, the command refuses it before sending.
+        for amount in ["0", "51", "999"] {
+            let parsed = parse(words(&["scroll", "down", "--amount", amount]).iter()).unwrap();
+            assert!(!parsed.command.valid(), "{amount}");
+        }
+        assert!(AMOUNT_RANGE.contains(&MAX_SCROLL_AMOUNT.to_string()));
+    }
+
+    #[test]
+    fn caps_text_in_bytes_and_refuses_a_blank_app() {
+        // 6,000 Korean characters are 18,000 bytes: past the cap whatever the character count.
+        let long = "가".repeat(6_000);
+        let refused = parse(words(&["fill", "@s1:e2", &long]).iter()).unwrap_err();
+        assert!(refused.contains("16000 bytes"), "{refused}");
+        assert!(parse(words(&["fill", "@s1:e2", &"가".repeat(5_000)]).iter()).is_ok());
+        let command = AppActCommand {
+            target: None,
+            action: AppActAction::Fill {
+                r#ref: "@s1:e2".to_owned(),
+                text: long,
+            },
+        };
+        assert!(!command.valid());
+        let bell = AppActCommand {
+            target: None,
+            action: AppActAction::Fill {
+                r#ref: "@s1:e2".to_owned(),
+                text: "a\u{7}b".to_owned(),
+            },
+        };
+        assert!(!bell.valid());
+        assert!(parse(words(&["read", "--app", "  "]).iter()).is_err());
+        let trimmed = parse(words(&["read", "--app", " Slack "]).iter()).unwrap();
+        assert_eq!(
+            trimmed
+                .command
+                .target
+                .and_then(|target| target.app)
+                .as_deref(),
+            Some("Slack")
+        );
+    }
+
+    #[test]
+    fn a_send_whose_answer_was_lost_is_unconfirmed_never_retried_blind() {
+        for error in [HostCallError::TimedOut, HostCallError::Unreachable] {
+            let (code, next) = refusal(error, true);
+            assert_eq!(code, "unconfirmed");
+            assert!(next.contains("hide app read"), "{next}");
+        }
+        assert_eq!(refusal(HostCallError::TimedOut, false).0, "timed_out");
+        assert_eq!(refusal(HostCallError::Busy, true).0, "busy");
+    }
+
+    #[test]
     fn rejects_invalid_refs_and_unknown_verbs() {
         assert!(parse(words(&["click", "e3"]).iter()).is_err());
         assert!(parse(words(&["fill", "1", "hi"]).iter()).is_err());
@@ -726,6 +928,18 @@ mod tests {
         });
         let text = format_result(&ok);
         assert!(text.contains("status: ok  changed: true  via: set_value"));
+        assert!(!text.contains("read cut"), "{text}");
+        let mut cut = ok.clone();
+        cut["read"]["complete"] = json!(true);
+        cut["read"]["dropped"] = json!({"bytes": 12});
+        cut["read"]["lists"] =
+            json!([{"role": "list", "shown": 40, "total": 900, "range": "complete"}]);
+        assert!(
+            format_result(&cut)
+                .contains("read cut: left out: bytes 12; partly read: list 40 of 900 rows"),
+            "{}",
+            format_result(&cut)
+        );
         assert!(text.contains("window: Slack · Self DM (w-1, r-2)"));
         assert!(text.contains("field @s2:e2 \"Message\" = \"안녕\""));
 
