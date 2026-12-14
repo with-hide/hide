@@ -16,17 +16,26 @@ export const DRAG_THRESHOLD = 4;
 
 const inside = (rect: AdRect, point: Point) => point.x >= rect.x && point.y >= rect.y && point.x < rect.x + rect.width && point.y < rect.y + rect.height;
 
-/** The windows a person can pick: on the screen, not minimized, of a size, and not one of `excluded` (the small window itself). */
-export function pickable(windows: readonly AdWindow[], excluded: readonly AdRect[] = []): PickWindow[] {
+/**
+ * The windows a person can pick: on the screen, not minimized, of a size, and
+ * none of Hide's own (`ownPid`, the app's process, which owns every window it
+ * shows: the main window, the overlay, the small window), so a pick is always
+ * of something else on the screen.
+ */
+export function pickable(windows: readonly AdWindow[], ownPid: number): PickWindow[] {
   return windows.filter((window): window is PickWindow => {
     const b = window.bounds;
-    if (!b || b.width < MIN_SIDE || b.height < MIN_SIDE || window.minimized === true || window.visible === false) return false;
-    return !excluded.some((rect) => rect.x === b.x && rect.y === b.y && rect.width === b.width && rect.height === b.height);
+    return b !== undefined && b.width >= MIN_SIDE && b.height >= MIN_SIDE && window.minimized !== true && window.visible !== false && window.pid !== ownPid;
   });
 }
 
-/** The window picked at the press: the one with the keyboard, else the frontmost. */
-export function frontWindow(windows: readonly PickWindow[]): PickWindow | null {
+/**
+ * The window picked at the press: the frontmost when the list is in the
+ * screen's order (`stacked`, macOS's read of it, Windows' own list), else the
+ * one agent-desktop names as having the keyboard, else the first.
+ */
+export function frontWindow(windows: readonly PickWindow[], stacked = true): PickWindow | null {
+  if (stacked) return windows[0] ?? null;
   return windows.find((window) => window.is_focused) ?? windows[0] ?? null;
 }
 

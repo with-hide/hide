@@ -6,7 +6,7 @@ import { app, globalShortcut, Menu } from "electron";
 import { loadEnv } from "./env";
 import { DesktopHost } from "./host";
 import { HostLog } from "./log";
-import { SHOW_INACTIVE_SWITCH } from "./launchSwitches";
+import { ASK_PRESS_SWITCH, SHOW_INACTIVE_SWITCH } from "./launchSwitches";
 import { keySystemOf, systemRegistry, type Command } from "../../../web/src/shortcuts";
 import { menuBindings, menuTemplate } from "./menu";
 import { HostLanguage, languageFile } from "./language";
@@ -49,7 +49,15 @@ if (!app.requestSingleInstanceLock()) {
   const host = new DesktopHost(env, log, showInactive, language);
   log.event("host.start", { packaged: app.isPackaged, version: app.getVersion(), electron: process.versions.electron, show_inactive: showInactive });
 
-  app.on("second-instance", () => host.reopen("second-instance"));
+  app.on("second-instance", (_event, argv) => {
+    // An unpackaged build's live check presses the hotkey from a second launch; a packaged app takes only the chord.
+    if (!app.isPackaged && argv.includes(`--${ASK_PRESS_SWITCH}`)) {
+      log.event("ask.press_switch", {});
+      void ask?.press();
+      return;
+    }
+    host.reopen("second-instance");
+  });
   app.on("activate", () => host.reopen("activate"));
   // B7, D4: closing the last window leaves the app running on every system,
   // so Ask with a hotkey answers with no window open; Windows and Linux reopen
@@ -70,7 +78,11 @@ if (!app.requestSingleInstanceLock()) {
   let tray: HostTray | null = null;
   const askItem = (): AskHotkeyItem | undefined => (hotkey ? { on: hotkey.on, chord, toggle: (on) => setHotkey(on) } : undefined);
   const setHotkey = (on: boolean) => {
-    if (hotkey?.set(on) === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
+    const outcome = hotkey?.set(on);
+    if (outcome === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
+    // The overlay is kept ready only while the chord can open it.
+    if (outcome === "on") ask?.warm();
+    else ask?.cool();
     showMenu(current, true);
   };
   app.on("before-quit", () => {
@@ -133,7 +145,9 @@ if (!app.requestSingleInstanceLock()) {
           showInactive,
         });
         hotkey = new AskHotkey(globalShortcut, askAccelerator(process.platform), askHotkeyFile(app.getPath("userData")), log, () => void ask?.press());
-        if (hotkey.start() === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
+        const started = hotkey.start();
+        if (started === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
+        if (started === "on") ask.warm();
       }
       if (hasTray(process.platform)) tray = new HostTray(trayIconFile(path.join(__dirname, "static")), () => host.reopen("tray"));
       showMenu(current, true);

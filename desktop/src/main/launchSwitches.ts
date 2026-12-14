@@ -11,3 +11,11 @@
  * keyboard alone.
  */
 export const SHOW_INACTIVE_SWITCH = "hide-show-inactive";
+
+/**
+ * A second launch of an unpackaged build with this switch presses Ask with a
+ * hotkey in the running one, as the chord does, for a live check that cannot
+ * type the chord itself (docs/ui-behavior/ask-hotkey.md). A packaged app
+ * ignores it: there the chord is the only way in.
+ */
+export const ASK_PRESS_SWITCH = "hide-ask-press";

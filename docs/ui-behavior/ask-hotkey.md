@@ -9,7 +9,7 @@ Desktop owner: `desktop/src/main/ask/hotkey.ts` (`AskHotkey`), `desktop/src/main
 
 Ask with a hotkey lets the operator press a chord anywhere, pick what is on the screen and ask Hide about it.
 The chord is ⌘⇧Space on macOS and Ctrl+Shift+Space on Windows.
-It is off until the operator turns it on with the checkable `⌘⇧Space로 묻기` item under Settings in the app menu (Windows: the same item in the tray's menu too); the choice is kept in `ask-hotkey.json` in the profile and taken again at the next launch.
+It is off until the operator turns it on with the checkable `⌘⇧Space 단축키로 묻기` item under Settings in the app menu (Windows: the same item in the tray's menu too); the choice is kept in `ask-hotkey.json` in the profile and taken again at the next launch.
 When another app already holds the chord, the item stays unchecked, the stored choice is off, and a system notification says so (`ask.hotkey_taken` in the host log); nothing else changes.
 The app stays running when its last window closes on every system, so the chord answers with no window open: on macOS the Dock icon opens a window again, and on Windows and Linux a tray icon does, with `Hide 열기`, the switch and Quit in its menu.
 Quitting from the menu or the tray still quits, and a ready update is installed when the last window closes on macOS and Windows, as quitting would (a Linux package's install asks for a password, so it waits for the operator's own quit).
@@ -21,7 +21,11 @@ Desktop owner: `desktop/src/main/ask/askHost.ts` (`AskHost`), `desktop/src/main/
 
 A press reads the screen as it is at that moment, like a screenshot: the windows front to back (agent-desktop's `list-windows`) and one picture of every display, taken by the app before anything of its own is drawn.
 Everything a pick attaches comes from that moment, so nothing has to follow what the apps do after it.
-Then a dim covers every display, the frontmost window (the one with the keyboard, else the top one) stays clear with a thin accent edge, and the small window opens beside it (Doop page 단축키로 묻기, frames ① and ⑧).
+Then a dim covers every display, the frontmost window stays clear with a thin accent edge, and the small window opens beside it (Doop page 단축키로 묻기, frames ① and ⑧).
+Hide's own windows (the main window, the overlay, the small window) are never picked.
+Which window stands in front of which is the screen's own order: on Windows the order agent-desktop lists, on macOS CoreGraphics' on-screen list read by the system's `osascript` (numbers only), since agent-desktop's macOS list is not in stacking order and may name no window as focused.
+The overlay's windows are made when the switch is turned on and kept hidden between picks, so a press shows them in about 0.2 s; made at each press they took about 2 s on Windows, and a drag in that time reached the app under them.
+They are made again when a display is added, removed or changed, and go when the switch is turned off.
 
 | Operator does | What happens |
 | --- | --- |
@@ -36,6 +40,8 @@ While the overlay is up, the apps under it neither scroll nor resize, by design:
 Escape belongs to the pick while it is up, wherever the keyboard is, and is released when the pick ends.
 The pick ends when the page says the question went out (`endPicking`): the overlay goes and the small window stays for the answer.
 A press with no core attached does nothing but log `ask.refused`.
+Every press is an `ask.press` line in the host log, and the small window's keyboard an `ask.window_focus` line, so a press that changed nothing on the screen still shows there.
+A second launch of an unpackaged build with `--hide-ask-press` presses in the running one, for a live check that cannot type the chord; a packaged app ignores it.
 
 ## Reading the pick
 

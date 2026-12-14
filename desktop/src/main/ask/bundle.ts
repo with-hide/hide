@@ -28,6 +28,10 @@ const STRUCTURE = new Set(["list", "table", "grid", "outline", "toolbar", "tabli
 const ROW_LISTS = new Set(["list", "table", "grid", "outline", "feed"]);
 /** An address as an address field shows one: a scheme, or a host with a dot, then anything. */
 const URL_SHAPE = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/i;
+/** A web list shorter than this fits on the screen and is not worth a note; a longer one may have loaded only part of its rows. */
+const LOADED_LIST_ROWS = 10;
+/** Lists noted at most, the longest first; the rest are counted in `dropped.lists`. */
+const NOTED_LISTS = 10;
 /** report-round4-region's proposal: an element this much inside a region counts as picked whole. */
 const FULL_COVERAGE = 0.8;
 
@@ -116,7 +120,7 @@ export function buildBundle(input: BundleInput): AskBundle {
     if (node.children_count !== undefined && node.children_count > kids.length) {
       lists.push({ role: ROLES[role] ?? role, shown: kids.length, total: node.children_count, range: "complete" });
       drop("rows_not_loaded", node.children_count - kids.length);
-    } else if (inWeb && ROW_LISTS.has(role) && kids.length > 0) {
+    } else if (inWeb && ROW_LISTS.has(role) && kids.length >= LOADED_LIST_ROWS) {
       lists.push({ role: ROLES[role] ?? role, shown: kids.length, total: null, range: "loaded" });
     }
     let coverage: Pick<AskPiece, "coverage" | "covered" | "confidence"> = {};
@@ -207,6 +211,9 @@ export function buildBundle(input: BundleInput): AskBundle {
     shownElements = shownElements.slice(-ASK_LIMITS.elements);
   }
 
+  // A list the app reported its total for is noted before a web list, then the longest first.
+  const noted = [...lists].sort((a, b) => Number(b.total !== null) - Number(a.total !== null) || b.shown - a.shown);
+  if (noted.length > NOTED_LISTS) drop("lists", noted.length - NOTED_LISTS);
   const bundle: AskBundle = {
     v: ASK_BUNDLE_VERSION,
     kind: input.kind,
@@ -218,7 +225,7 @@ export function buildBundle(input: BundleInput): AskBundle {
     pieces: kept.map(published),
     elements: shownElements,
     image: input.image,
-    completeness: { source: "accessibility", complete: input.snapshot.complete, lists, dropped, text: input.textState, image: input.imageState },
+    completeness: { source: "accessibility", complete: input.snapshot.complete, lists: noted.slice(0, NOTED_LISTS), dropped, text: input.textState, image: input.imageState },
   };
   if (region) bundle.region = { screen: rect(region), window: rect({ ...region, x: region.x - win.x, y: region.y - win.y }) };
   return bundle;

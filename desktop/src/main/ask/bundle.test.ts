@@ -93,7 +93,7 @@ describe("the ask bundle", () => {
         { ref: "@s1:e3", role: "field", name: "Message", value: "draft", states: ["focused"], actions: ["set-value"], bounds: { screen: [110, 600, 600, 30], window: [10, 550, 600, 30] }, visible: true },
       ],
       image: null,
-      completeness: { source: "accessibility", complete: true, lists: [{ role: "list", shown: 2, total: null, range: "loaded" }], dropped: { empty: 1 }, text: "read", image: "failed" },
+      completeness: { source: "accessibility", complete: true, lists: [], dropped: { empty: 1 }, text: "read", image: "failed" },
     };
     expect(buildBundle(INPUT)).toEqual(expected);
   });
@@ -121,6 +121,20 @@ describe("the ask bundle", () => {
     // 16,000 characters hold the newest sixteen of the twenty shown.
     expect(bundle.pieces.map((piece) => piece.text.slice(0, 3))).toEqual(Array.from({ length: 16 }, (_, index) => String(index + 4).padStart(3, "0")));
     expect(bundle.completeness.dropped).toEqual({ offscreen: 5, over_budget: 4 });
+  });
+
+  it("notes a list the app gave a total for, and a long web list as loaded only, at most ten", () => {
+    const rows = (count: number): AdNode[] => Array.from({ length: count }, (_, index) => ({ role: "statictext", value: `row ${index}`, bounds: box(110, 100 + index, 100, 1) }));
+    // A table that says it has 80 rows and shows 5, then twelve web lists of 10 to 21 rows and one of 3.
+    const table: AdNode = { role: "table", children_count: 80, bounds: box(100, 100, 300, 200), children: rows(5) };
+    const lists: AdNode[] = Array.from({ length: 12 }, (_, index) => ({ role: "list", bounds: box(100, 100, 300, 200), children: rows(10 + index) }));
+    const web: AdNode = { role: "webarea", bounds: box(100, 90, 800, 560), children: [...lists, { role: "list", bounds: box(100, 100, 300, 200), children: rows(3) }] };
+    const bundle = buildBundle({ ...INPUT, snapshot: { ...SNAPSHOT, tree: { role: "window", bounds: box(100, 50, 800, 600), children: [table, web] } } });
+    expect(bundle.completeness.lists).toEqual([
+      { role: "table", shown: 5, total: 80, range: "complete" },
+      ...[21, 20, 19, 18, 17, 16, 15, 14, 13].map((shown) => ({ role: "list", shown, total: null, range: "loaded" })),
+    ]);
+    expect(bundle.completeness.dropped).toMatchObject({ rows_not_loaded: 75, lists: 3 });
   });
 
   it("is read back by the page's reader, and another version is refused", () => {
