@@ -38,6 +38,8 @@ export type AdWindow = {
 export type AdNode = {
   ref_id?: string;
   role: string;
+  /** What a role alone does not say, such as `heading` on Windows, where a web heading is `statictext`. */
+  subrole?: string;
   name?: string;
   value?: string;
   description?: string;

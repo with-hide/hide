@@ -8,8 +8,9 @@
 // elements with bounds, whether each showed on the screen, and, past a cap,
 // a fixed drop order with every drop counted.
 
-import { ASK_BUNDLE_VERSION, ASK_LIMITS, type AskBounds, type AskBundle, type AskElement, type AskImage, type AskList, type AskPiece, type AskRect } from "../../../../web/src/hostAsk";
+import { ASK_BUNDLE_VERSION, ASK_LIMITS, type AskBounds, type AskBundle, type AskElement, type AskImage, type AskList, type AskPickedElement, type AskPiece, type AskRect } from "../../../../web/src/hostAsk";
 import type { AdNode, AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
+import { findNodeByPath, type PickElement } from "./pick";
 import { area, contains, intersect } from "./rect";
 
 /** agent-desktop's action names as the bundle spells them. */
@@ -37,7 +38,7 @@ const NOTED_LISTS = 10;
 const FULL_COVERAGE = 0.8;
 
 export type BundleInput = {
-  kind: "window" | "region";
+  kind: "window" | "region" | "element";
   unit: "point" | "pixel";
   capturedAt: number;
   /** When the window's tree was read. */
@@ -52,6 +53,8 @@ export type BundleInput = {
   inFront: readonly AdRect[];
   /** Region picks only, on the whole screen, in `unit`. */
   region?: AdRect;
+  /** Element picks only: the hit-tested element resolved from `snapshot.tree`. */
+  picked?: PickElement;
   image: AskImage | null;
   imageState: AskBundle["completeness"]["image"];
   textState: AskBundle["completeness"]["text"];
@@ -93,9 +96,23 @@ function addressOf(tree: AdNode): string | null {
 
 type Drafted = AskPiece & { structural: boolean };
 
+/** Whether any ancestor along `path` in `tree` is a `webarea` (so element subtrees keep web-list semantics). */
+function ancestorInWeb(tree: AdNode, id: string): boolean {
+  if (!id) return tree.role === "webarea";
+  let current: AdNode | undefined = tree;
+  if (current.role === "webarea") return true;
+  for (const part of id.split(".")) {
+    current = current?.children?.[Number(part)];
+    if (!current) return false;
+    if (current.role === "webarea") return true;
+  }
+  return false;
+}
+
 export function buildBundle(input: BundleInput): AskBundle {
   const win = input.window.bounds;
   const region = input.region;
+  const picked = input.kind === "element" ? input.picked : undefined;
   const dropped: Record<string, number> = {};
   const drop = (reason: string, count = 1) => (dropped[reason] = (dropped[reason] ?? 0) + count);
   const lists: AskList[] = [];
@@ -181,7 +198,11 @@ export function buildBundle(input: BundleInput): AskBundle {
     const below = piece ? depth + 1 : depth;
     for (const child of kids) visit(child, below, control ? text : "", web);
   };
-  visit(input.snapshot.tree, 0, "", false);
+  const root = picked ? findNodeByPath(input.snapshot.tree, picked.id) : input.snapshot.tree;
+  // The element was found in this same snapshot, so its path always resolves; one that does not is a host bug, not a smaller pick.
+  if (!root) throw new Error("the picked element is not in the snapshot it was found in");
+  const rootInWeb = picked ? ancestorInWeb(input.snapshot.tree, picked.id) : false;
+  visit(root, 0, "", rootInWeb);
 
   let kept = prune(pieces);
   // Over the cap: what did not show goes first, from the top, then the oldest lines from the top, never the newest at
@@ -240,6 +261,21 @@ export function buildBundle(input: BundleInput): AskBundle {
     completeness: { source: "accessibility", complete: input.snapshot.complete, lists: noted.slice(0, NOTED_LISTS), dropped, text: input.textState, image: input.imageState },
   };
   if (region) bundle.region = { screen: rect(region), window: rect({ ...region, x: region.x - win.x, y: region.y - win.y }) };
+  if (picked) {
+    const lines = kept
+      .map((piece) => (piece.value && piece.value !== piece.text ? (piece.text ? `${piece.text}: ${piece.value}` : piece.value) : piece.text))
+      .filter((line) => line.length > 0);
+    const subtreeText = lines.length > 0 ? lines.join("\n") : picked.snippet || picked.name;
+    const pickedElement: AskPickedElement = {
+      ...(picked.ref ? { ref: picked.ref } : {}),
+      role: picked.role,
+      name: cut(picked.name, ASK_LIMITS.nameChars),
+      text: cut(subtreeText, ASK_LIMITS.textChars),
+      bounds: { screen: rect(picked.bounds), window: rect({ ...picked.bounds, x: picked.bounds.x - win.x, y: picked.bounds.y - win.y }) },
+      fullyVisible: picked.fullyVisible,
+    };
+    bundle.picked = pickedElement;
+  }
   return bundle;
 }
 

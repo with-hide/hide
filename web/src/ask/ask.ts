@@ -3,7 +3,7 @@
 // the chip says, and what one send carries to the bot's hotkey
 // conversation. The page (`AskApp.tsx`) draws them.
 
-import { askBundleText, type AskBundle, type AskUpdate } from "../hostAsk";
+import { askBundleText, askRoleKey, type AskBundle, type AskUpdate } from "../hostAsk";
 import type { AttachmentInput } from "../attachments";
 import type { DeskThreadCall } from "../deskThreadCall";
 import type { TFunction } from "i18next";
@@ -26,13 +26,32 @@ export function modKey(platform: string): string {
   return platform === "darwin" ? "⌘" : "Ctrl";
 }
 
-/** The chip's two lines: `<app> · 창` or `<app> · 고른 영역`, then what was read of it, or why nothing was. */
+const CHIP_SNIPPET_CHARS = 28;
+const clipSnippet = (text: string): string => {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length <= CHIP_SNIPPET_CHARS ? flat : `${flat.slice(0, CHIP_SNIPPET_CHARS - 1)}…`;
+};
+
+/** The chip's two lines: `<app> · 창`, `<app> · 고른 영역`, or `<app> · <요소>` (I4, Doop ①), then what was read of it, or why nothing was. */
 export function targetWords(update: AskUpdate, t: TFunction<"translation">): { name: string; detail: string } {
-  const name = t(update.target.kind === "region" ? "ask.target.region" : "ask.target.window", { app: update.target.app });
+  let name: string;
+  if (update.target.kind === "element" && update.target.element) {
+    const roleWord = t(`ask.role.${askRoleKey(update.target.element.role)}`);
+    const element = update.target.element.name
+      ? t("ask.target.elementNamed", { role: roleWord, name: update.target.element.name })
+      : roleWord;
+    name = t("ask.target.element", { app: update.target.app, element });
+  } else {
+    name = t(update.target.kind === "region" ? "ask.target.region" : "ask.target.window", { app: update.target.app });
+  }
   if (update.state === "reading") return { name, detail: t("ask.target.reading") };
   if (update.state === "failed" || !update.bundle) return { name, detail: t(update.failure === "permission" ? "ask.target.permission" : "ask.target.failed") };
   // The text could not be read: the picture stands for the window, and with none either nothing was read (review S8).
   if (update.bundle.completeness.text === "unavailable") return { name, detail: t(update.bundle.image ? "ask.target.pictureOnly" : "ask.target.failed") };
+  if (update.target.kind === "element") {
+    const snippet = clipSnippet(update.target.element?.snippet || update.bundle.picked?.text || update.bundle.picked?.name || "");
+    if (snippet) return { name, detail: t("ask.target.elementQuote", { text: snippet }) };
+  }
   const count = update.bundle.pieces.filter((piece) => piece.text.trim() !== "").length;
   return { name, detail: t(update.bundle.image ? "ask.target.read" : "ask.target.readNoPicture", { count }) };
 }
