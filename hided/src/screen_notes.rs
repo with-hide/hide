@@ -94,7 +94,11 @@ impl ScreenNotes {
             Job::Note { id, .. } => Some(id.clone()),
             Job::Withdraw => None,
         };
-        if !self.jobs.as_ref().is_some_and(|jobs| jobs.send(job).is_ok()) {
+        if !self
+            .jobs
+            .as_ref()
+            .is_some_and(|jobs| jobs.send(job).is_ok())
+        {
             hide_core::diagnostic!(json!({
                 "component": "ask_act",
                 "kind": "app.screen_note_unsent",
