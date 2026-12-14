@@ -17,10 +17,7 @@ use super::Runtime;
 use super::desk::DeskPosts;
 use crate::access::{Access, Call, Ended, Invite, Mode, Standing, Stored};
 use crate::latest_file::{LatestFile, read_capped};
-use crate::model::{
-    AccessConnectionSnapshot, AccessInviteSnapshot, AccessPendingSnapshot, AccessSnapshot,
-};
-use crate::product_analytics::BotWay;
+use crate::model::{AccessConnectionSnapshot, AccessInviteSnapshot, AccessSnapshot};
 
 #[derive(Default)]
 pub(crate) struct AccessRuntime {
@@ -60,18 +57,9 @@ pub(crate) fn restore(path: PathBuf) -> (LatestFile<Stored>, Stored) {
     (file, stored)
 }
 
-/// The operator's answer to a connection, from a window's Settings (D-31);
-/// a pane's scoped connection and the CLI cannot send one (B8). A request
-/// is approved for what it asked, so an approval names nothing else
-/// (PRD external-connections D-13).
+/// Bot overview actions accepted from the operator window.
 #[derive(Debug)]
 pub(crate) enum AccessEvent {
-    Approve {
-        id: String,
-    },
-    Refuse {
-        id: String,
-    },
     Revoke {
         id: String,
     },
@@ -89,21 +77,10 @@ struct ById {
 }
 
 impl AccessEvent {
-    pub(super) const KINDS: [&'static str; 4] = [
-        "access_approve",
-        "access_refuse",
-        "access_revoke",
-        "access_invite_cancel",
-    ];
+    pub(super) const KINDS: [&'static str; 2] = ["access_revoke", "access_invite_cancel"];
 
     pub(super) fn decode(kind: &str, payload: Value) -> Option<Self> {
         Some(match kind {
-            "access_approve" => Self::Approve {
-                id: serde_json::from_value::<ById>(payload).ok()?.id,
-            },
-            "access_refuse" => Self::Refuse {
-                id: serde_json::from_value::<ById>(payload).ok()?.id,
-            },
             "access_revoke" => Self::Revoke {
                 id: serde_json::from_value::<ById>(payload).ok()?.id,
             },
@@ -117,7 +94,7 @@ impl AccessEvent {
 
 fn standing_answer(standing: &Standing) -> Result<Value, String> {
     match standing {
-        Standing::Pending { id, name } => Ok(json!({"state": "pending", "id": id, "name": name})),
+        Standing::Converted(key) => Ok(json!({"state":"operator","name":key.name})),
         Standing::Connected(connection) => Ok(json!({
             "state": "connected",
             "id": connection.id,
@@ -198,11 +175,6 @@ impl Runtime {
     }
 
     /// The list changed: saved off the lock, and the section made again.
-    /// Every step that ends a request or a connection saves, so the file
-    /// keeps why it ended through a restart ([`Stored::ended`]), but a
-    /// waiting request's own `Leave`: it removes the tool's key file, so no
-    /// tool is left to read the record, and the record goes out with the
-    /// next save.
     fn access_changed(&mut self, save: bool) {
         if save && let Some(store) = &self.access.store {
             store.save(self.access.state.stored());
@@ -222,79 +194,6 @@ impl Runtime {
     fn access_answer(&mut self, call: Call) -> Result<Value, String> {
         let now = super::unix_milliseconds();
         match call {
-            Call::Request { id, .. } if !crate::access::valid_id(&id) => {
-                Err("invalid_request".to_owned())
-            }
-            Call::Request {
-                name,
-                key_sha256,
-                program,
-                id,
-                mode,
-            } => {
-                // What a new key asks for is judged against the bots now; a
-                // known key is answered where it stands (engineering 11).
-                let mode = match mode {
-                    Some(mode) if self.access.state.standing(&key_sha256) == Standing::Unknown => {
-                        match self.access_mode_asked(mode) {
-                            Ok(mode) => Some(mode),
-                            Err(reason) => {
-                                self.note_access(
-                                    "access.request_refused",
-                                    None,
-                                    None,
-                                    Some(reason),
-                                );
-                                return Err(reason.to_owned());
-                            }
-                        }
-                    }
-                    mode => mode,
-                };
-                match self
-                    .access
-                    .state
-                    .request(&name, &key_sha256, program, now, id, mode)
-                {
-                    Ok(requested) => {
-                        if let Some(expired) = &requested.expired {
-                            self.note_access(
-                                "access.request_expired",
-                                Some(expired),
-                                None,
-                                Some("pending_limit"),
-                            );
-                        }
-                        match &requested.standing {
-                            Standing::Pending { id, .. } if requested.put_up => {
-                                self.note_access("access.requested", Some(id), None, None);
-                                // Saved for the request it may have ended (B9),
-                                // as every end is (d3).
-                                self.access_changed(true);
-                            }
-                            Standing::Connected(connection) => {
-                                self.note_access(
-                                    "access.key_issued",
-                                    Some(&connection.id),
-                                    Some(&connection.mode),
-                                    None,
-                                );
-                            }
-                            _ => {}
-                        }
-                        standing_answer(&requested.standing)
-                    }
-                    Err(refusal) => {
-                        self.note_access(
-                            "access.request_refused",
-                            None,
-                            None,
-                            Some(refusal.reason()),
-                        );
-                        Err(refusal.reason().to_owned())
-                    }
-                }
-            }
             Call::Join {
                 code,
                 key_sha256,
@@ -302,18 +201,16 @@ impl Runtime {
             } => match self.access.state.join(&code, &key_sha256, program, now) {
                 Ok(joined) => {
                     if let Standing::Connected(connection) = &joined.standing {
-                        let kind = if joined.put_up {
+                        let kind = if joined.created {
                             "access.joined"
                         } else {
                             "access.key_issued"
                         };
                         self.note_access(kind, Some(&connection.id), Some(&connection.mode), None);
                     }
-                    if joined.put_up {
+                    if joined.created {
                         self.access_changed(true);
-                        if let Standing::Connected(connection) = &joined.standing {
-                            self.bot_connected(BotWay::Made, &connection.mode);
-                        }
+                        self.capture_connection_used(crate::product_analytics::Event::BotConnected);
                     }
                     standing_answer(&joined.standing)
                 }
@@ -367,6 +264,9 @@ impl Runtime {
                 standing_answer(&self.access.state.standing(&key_sha256))
             }
             Call::Prove { key_sha256 } => match self.access.state.standing(&key_sha256) {
+                Standing::Converted(key) => Ok(
+                    json!({"id":format!("{}{}",crate::access::LOCAL,key.id),"name":key.name,"state":"operator"}),
+                ),
                 Standing::Connected(connection) => Ok(json!({
                     "id": connection.id,
                     "name": connection.name,
@@ -374,7 +274,6 @@ impl Runtime {
                 })),
                 standing => {
                     let reason = match standing {
-                        Standing::Pending { .. } => "access_pending",
                         Standing::Ended(ended) => ended.reason(),
                         // A key this core never approved, or one it let go
                         // of: connections outlive a restart, so it is gone.
@@ -396,15 +295,8 @@ impl Runtime {
                 if connection.mode.bot().is_some() && self.desk_posts() == DeskPosts::Off {
                     return Err(crate::access::BOT_OFF.to_owned());
                 }
-                // Its last use moves at most once a minute (B34), and a full
-                // connection's use is counted on the same beat (D-23).
                 if self.access.state.used(&id, now) {
                     self.access_changed(true);
-                    if connection.mode == Mode::Full {
-                        self.capture_connection_used(
-                            crate::product_analytics::Event::FullConnectionUsed,
-                        );
-                    }
                 }
                 Ok(json!({"id": connection.id, "name": connection.name, "mode": connection.mode}))
             }
@@ -418,13 +310,7 @@ impl Runtime {
                     self.access_changed(true);
                     Ok(json!({"state": "left", "id": connection.id}))
                 }
-                Standing::Pending { id, .. } => {
-                    self.access.state.refuse(&id).map_err(str::to_owned)?;
-                    self.note_access("access.left", Some(&id), None, Some("pending"));
-                    // No save: its tool removed the key file with this call.
-                    self.access_changed(false);
-                    Ok(json!({"state": "left", "id": id}))
-                }
+                Standing::Converted(_) => Ok(json!({"state":"left"})),
                 Standing::Ended(_) | Standing::Unknown => Ok(json!({"state": "left"})),
             },
             Call::List => {
@@ -435,13 +321,9 @@ impl Runtime {
         }
     }
 
-    /// The kind a request or a made connection asks for, as this machine
-    /// holds it: a bot named by its id or its name, as Hide Bot's rooms list
-    /// it, held by its id, which a rename leaves as it is (D-32), while Hide
-    /// Bot is on (D-13); the full Hide as it is.
+    /// Resolve the bot once so a rename keeps the connection.
     fn access_mode_asked(&self, mode: Mode) -> Result<Mode, &'static str> {
         match mode {
-            Mode::Full => Ok(Mode::Full),
             Mode::Bot { bot } => {
                 if self.desk_posts() == DeskPosts::Off {
                     return Err(crate::access::BOT_OFF);
@@ -454,18 +336,7 @@ impl Runtime {
     }
 
     pub(super) fn access_event(&mut self, event: AccessEvent) -> bool {
-        let now = super::unix_milliseconds();
         let outcome = match &event {
-            AccessEvent::Approve { id } => self
-                .access
-                .state
-                .approve(id, now)
-                .map(|connection| ("access.approved", id, Some(connection.mode.clone()), true)),
-            AccessEvent::Refuse { id } => self
-                .access
-                .state
-                .refuse(id)
-                .map(|_| ("access.refused", id, None, true)),
             AccessEvent::Revoke { id } => self
                 .access
                 .state
@@ -481,19 +352,11 @@ impl Runtime {
             Ok((kind, id, mode, save)) => {
                 self.note_access(kind, Some(id), mode.as_ref(), None);
                 self.access_changed(save);
-                if let (AccessEvent::Approve { .. }, Some(mode)) = (&event, &mode) {
-                    self.bot_connected(BotWay::Asked, mode);
-                }
                 true
             }
             Err(reason) => {
-                // Two windows may answer one request; the second finds it
-                // gone, which nothing on the screen needs to say.
                 let id = match &event {
-                    AccessEvent::Approve { id }
-                    | AccessEvent::Refuse { id }
-                    | AccessEvent::Revoke { id }
-                    | AccessEvent::Cancel { id } => id,
+                    AccessEvent::Revoke { id } | AccessEvent::Cancel { id } => id,
                 };
                 self.note_access("access.event_refused", Some(id), None, Some(reason));
                 false
@@ -508,7 +371,6 @@ impl Runtime {
     pub(in crate::runtime) fn access_bot_deleted(&mut self, bot: &str) {
         let before = (
             self.access.state.connections().len(),
-            self.access.state.pending().len(),
             self.access.state.invites().len(),
         );
         let ended = self.access.state.bot_deleted(bot);
@@ -522,22 +384,10 @@ impl Runtime {
         }
         let after = (
             self.access.state.connections().len(),
-            self.access.state.pending().len(),
             self.access.state.invites().len(),
         );
         if before != after {
             self.access_changed(true);
-        }
-    }
-
-    /// A connection was made: the usage statistics count it with how it came
-    /// in and its kind, and nothing of its name, key, program or bot.
-    fn bot_connected(&self, way: BotWay, mode: &Mode) {
-        if let Some(sink) = &self.product_analytics {
-            sink.capture(crate::product_analytics::Event::BotConnected {
-                way,
-                kind: crate::product_analytics::ConnectionKind::of(mode),
-            });
         }
     }
 
@@ -566,6 +416,10 @@ impl Runtime {
 
     /// Connection `id` while it stands: its name and the bot a bot
     /// connection talks with, as Hide Bot's threads hold it to them.
+    pub(crate) fn converted_key(&self, caller: &str) -> Option<&crate::access::Converted> {
+        self.access.state.converted(caller)
+    }
+
     pub(crate) fn access_talker(&self, id: &str) -> Option<(String, Option<String>)> {
         self.access.state.connection(id).map(|connection| {
             (
@@ -698,19 +552,7 @@ impl Runtime {
         let next = AccessSnapshot {
             machine: self.node.as_str().to_owned(),
             limit: crate::access::MAX_CONNECTIONS,
-            pending: self
-                .access
-                .state
-                .pending()
-                .iter()
-                .map(|pending| AccessPendingSnapshot {
-                    id: pending.id.clone(),
-                    name: pending.name.clone(),
-                    mode: pending.mode.clone(),
-                    program: pending.program.clone(),
-                    requested_ms: pending.requested_ms,
-                })
-                .collect(),
+            pending: [],
             invites: self
                 .access
                 .state
@@ -742,13 +584,17 @@ impl Runtime {
         device: &str,
         connection: &str,
         need: crate::access::Need,
-    ) -> Result<(crate::delivery::Actor, Mode), String> {
+    ) -> Result<crate::delivery::Actor, String> {
+        if crate::access::is_local(connection) && device == self.node.as_str() {
+            crate::access::admit_local(need)?;
+            return Ok(crate::delivery::Actor::operator(device));
+        }
         let (mode, actor) = self
             .access_actor(connection)
             .filter(|_| device == self.node.as_str())
             .ok_or(Ended::Revoked.reason())?;
         crate::access::admit(&mode, need)?;
-        Ok((actor, mode))
+        Ok(actor)
     }
 }
 
@@ -765,14 +611,14 @@ impl Runtime {
         device: &str,
         caller: crate::workspace_control::Caller<'_>,
         need: crate::access::Need,
-    ) -> Result<(crate::delivery::Actor, Mode), String> {
+    ) -> Result<crate::delivery::Actor, String> {
         use crate::workspace_control::Caller;
         match caller {
             Caller::Access { connection, .. } => self.access_authority(device, connection, need),
             Caller::Desk { grant } => {
                 let (_, actor) = self.desk_authority(device, grant)?;
                 crate::access::admit_seat(need)?;
-                Ok((actor, Mode::Full))
+                Ok(actor)
             }
             Caller::Pane(_) | Caller::Checkout { .. } => Err("broad_caller_required".into()),
         }
@@ -787,9 +633,7 @@ mod tests {
 
     use super::AccessEvent;
     use crate::access::Mode;
-    use crate::model::{
-        AccessConnectionSnapshot, AccessInviteSnapshot, AccessPendingSnapshot, AccessSnapshot,
-    };
+    use crate::model::{AccessConnectionSnapshot, AccessInviteSnapshot, AccessSnapshot};
 
     fn schema() -> Value {
         serde_json::from_str(include_str!("../../../contracts/hided-ws.schema.json")).unwrap()
@@ -853,28 +697,19 @@ mod tests {
         let section = serde_json::to_value(AccessSnapshot {
             machine: "this-mac".into(),
             limit: crate::access::MAX_CONNECTIONS,
-            pending: vec![AccessPendingSnapshot {
-                id: "00000000000000a1".into(),
-                name: "orca".into(),
-                mode: Mode::Bot {
-                    bot: "bot-2".into(),
-                },
-                program: None,
-                requested_ms: 1,
-            }],
+            pending: [],
             invites: vec![AccessInviteSnapshot {
                 id: "00000000000000c1".into(),
                 name: "hermes".into(),
-                mode: Mode::Full,
+                mode: Mode::Bot {
+                    bot: "bot-2".into(),
+                },
                 created_ms: 1,
                 expires_ms: 600_001,
             }],
-            connections: [
-                Mode::Full,
-                Mode::Bot {
-                    bot: "bot-2".into(),
-                },
-            ]
+            connections: [Mode::Bot {
+                bot: "bot-2".into(),
+            }]
             .into_iter()
             .enumerate()
             .map(|(n, mode)| AccessConnectionSnapshot {
@@ -892,8 +727,7 @@ mod tests {
         })
         .unwrap();
         assert!(fits(&defs["accessSnapshot"], &section), "{section}");
-        assert!(fits(&defs["accessPending"], &section["pending"][0]));
-        assert!(mode_fits(defs, &section["pending"][0]["mode"]));
+        assert_eq!(section["pending"], json!([]));
         assert!(fits(&defs["accessInvite"], &section["invites"][0]));
         assert!(mode_fits(defs, &section["invites"][0]["mode"]));
         for connection in section["connections"].as_array().unwrap() {
@@ -901,16 +735,11 @@ mod tests {
             assert!(mode_fits(defs, &connection["mode"]), "{connection}");
         }
 
-        // Each event the contract declares decodes from its payload, and a
-        // level or a mode, earlier wires, decodes into nothing: an approval
-        // gives the request what it asked for (D-13).
         let by_id = json!({"id": "00000000000000a1"});
         assert!(fits(&defs["accessIdPayload"], &by_id));
-        assert!(matches!(
-            AccessEvent::decode("access_approve", by_id.clone()),
-            Some(AccessEvent::Approve { .. })
-        ));
-        assert!(AccessEvent::decode("access_refuse", by_id.clone()).is_some());
+        for old in ["access_approve", "access_refuse"] {
+            assert!(AccessEvent::decode(old, by_id.clone()).is_none());
+        }
         assert!(AccessEvent::decode("access_revoke", by_id.clone()).is_some());
         assert!(matches!(
             AccessEvent::decode("access_invite_cancel", by_id),
@@ -939,12 +768,7 @@ mod tests {
         assert!(fits(&defs["botStarter"], &starter), "{starter}");
         assert_eq!(
             AccessEvent::KINDS,
-            [
-                "access_approve",
-                "access_refuse",
-                "access_revoke",
-                "access_invite_cancel"
-            ]
+            ["access_revoke", "access_invite_cancel"]
         );
     }
 }

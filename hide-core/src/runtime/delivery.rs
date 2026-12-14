@@ -2055,7 +2055,7 @@ impl Runtime {
             }
             // What its kind does not allow, a pane agent's own asks among
             // them, is refused before any of it is read (B20-B23).
-            let (actor, _) =
+            let actor =
                 self.access_authority(device, connection, crate::access::delivery_need(&command))?;
             (expected.clone(), actor)
         } else {
@@ -3042,7 +3042,10 @@ impl Runtime {
     /// The authority a code-owned caller acts with: a Factory host's own
     /// recipient, or Hide's own identity for one of its roles; never a pane's.
     pub(crate) fn code_owned_authority_current(&self, caller: &str, actor: &Actor) -> bool {
-        // A bot's identity holds while its connection stands, for the
+        if matches!(Caller::parse(caller), Caller::Access {connection,..} if crate::access::is_local(connection))
+        {
+            return *actor == Actor::operator(self.node.as_str());
+        }
         // credential of that same connection (B12, B13).
         if let Some(connection) = actor.access_connection() {
             return matches!(

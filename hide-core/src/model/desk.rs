@@ -3299,6 +3299,8 @@ pub enum DeskThreadCommand {
     /// Hide Bot's files before the core sees the post (B14). The same
     /// `intent` from the same connection answers the first post (B10).
     Send {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
         #[serde(default)]
         bot: Option<String>,
         text: String,
@@ -3311,6 +3313,8 @@ pub enum DeskThreadCommand {
     /// its waiting question card (B12) and never a card only the operator
     /// answers (B13).
     Reply {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
         thread: u64,
         text: String,
         #[serde(default)]

@@ -35,8 +35,7 @@ impl Runtime {
         // live registration.
         let desk_authority = match Caller::parse(caller) {
             Caller::Access { connection, .. } => {
-                let (actor, _) =
-                    self.access_authority(device, connection, crate::access::Need::Full)?;
+                let actor = self.access_authority(device, connection, crate::access::Need::Work)?;
                 Some((expected.clone(), actor))
             }
             Caller::Desk { grant } if desk_may_act => Some(self.desk_authority(device, grant)?),

@@ -3198,11 +3198,9 @@ impl Runtime {
             return None;
         };
         let actor = match Caller::parse(caller) {
-            broad @ (Caller::Access { .. } | Caller::Desk { .. }) => {
-                self.broad_authority(device, broad, crate::access::mission_need(command))
-                    .ok()?
-                    .0
-            }
+            broad @ (Caller::Access { .. } | Caller::Desk { .. }) => self
+                .broad_authority(device, broad, crate::access::mission_need(command))
+                .ok()?,
             Caller::Pane(pane) => {
                 let pane = crate::address::named_pane_id(self.node.as_str(), device, pane);
                 self.delivery_observations.get(&pane)?.actor.clone()
@@ -3318,7 +3316,7 @@ impl Runtime {
         // commands of its thread's own mission (`access::mission_need`);
         // neither names a pane.
         let (context, actor, pane) = match tool {
-            Some((actor, _)) => (expected.clone(), actor.clone(), actor.pane_id),
+            Some(actor) => (expected.clone(), actor.clone(), actor.pane_id),
             None => {
                 let context = self
                     .workspace_control_query(device, caller, Query::Info)

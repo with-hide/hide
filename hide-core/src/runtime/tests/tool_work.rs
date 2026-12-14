@@ -457,39 +457,12 @@ fn a_bot_sessions_delegated_child_never_reaches_the_operators_lists() {
     }
 }
 
-/// The tool `nightly` asks to connect under `id` with a key of `digit`s as
-/// `mode`, and the operator approves it; its connection's id. A revoked key
-/// is refused, so a new connection comes with a new key.
-pub(super) fn connect(
-    runtime: &mut Runtime,
-    id: &str,
-    digit: &str,
-    mode: crate::access::Mode,
-) -> String {
-    let (asked, _) = runtime.access_call(crate::access::Call::Request {
-        name: "nightly".into(),
-        key_sha256: crate::access::key_hash(&digit.repeat(64)),
-        program: None,
-        id: id.into(),
-        mode: Some(mode),
-    });
-    let connection = asked.unwrap()["id"].as_str().unwrap().to_owned();
-    assert!(
-        runtime.access_event(crate::runtime::access::AccessEvent::Approve {
-            id: connection.clone(),
-        })
-    );
-    connection
-}
-
 /// PRD external-connections D-12: a full connection's agent is the
 /// operator's work from the start, naming the connection that started it,
 /// and stays the operator's once the connection ends; a new connection under
 /// the same name takes nothing.
 #[test]
 fn a_connections_work_is_the_operators_and_names_the_connection() {
-    use crate::access::Mode;
-    use crate::runtime::access::AccessEvent;
     let mut runtime = runtime();
     runtime.snapshot.navigator.workspaces = vec![workspace(
         "project",
@@ -505,7 +478,7 @@ fn a_connections_work_is_the_operators_and_names_the_connection() {
     let mut agent = row(Owner::Operator, Doing::Working);
     agent.lineage_session = Some("tool-session".into());
     runtime.snapshot.navigator.agents = vec![agent];
-    let connection = connect(&mut runtime, "00000000000000a7", "7", Mode::Full);
+    let connection = "00000000000000a7".to_owned();
     runtime.hide_started.tool_work = vec![crate::coordination::started::ToolWork {
         connection: connection.clone(),
         name: "nightly".into(),
@@ -534,16 +507,26 @@ fn a_connections_work_is_the_operators_and_names_the_connection() {
     let operators = (Some("nightly".to_owned()), true);
     assert_eq!(listed(&mut runtime), operators, "the operator's, naming it");
 
-    assert!(runtime.access_event(AccessEvent::Revoke {
-        id: connection.clone(),
-    }));
-    assert_eq!(
-        listed(&mut runtime),
-        operators,
-        "a disconnect changes nothing"
+    let before = serde_json::json!({"schema_version":3,"connections":[{"id":connection,"name":"nightly","mode":{"kind":"full"},"key_sha256":"7".repeat(64)}]});
+    let mut access = crate::access::Access::restored(
+        crate::access::decode(&serde_json::to_vec(&before).unwrap()).unwrap(),
     );
-    let again = connect(&mut runtime, "00000000000000a8", "8", Mode::Full);
-    assert_ne!(again, connection);
+    assert!(access.connections().is_empty());
+    access
+        .invite(
+            "00000000000000a8".into(),
+            "K7Q4MZ2PX3RD".into(),
+            "nightly",
+            crate::access::Mode::Bot { bot: "hide".into() },
+            0,
+        )
+        .unwrap();
+    access
+        .join("K7Q4MZ2PX3RD", &"8".repeat(64), None, 1)
+        .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let (store, _) = crate::runtime::access::restore(temp.path().join("access.json"));
+    runtime.install_access_store(store, access.stored());
     assert_eq!(
         listed(&mut runtime),
         operators,
@@ -558,12 +541,7 @@ fn a_connections_work_is_the_operators_and_names_the_connection() {
 fn a_connections_checkout_is_the_operators_and_not_listed_with_hide_ais() {
     use crate::coordination::started::{CheckoutTool, StartedCheckout};
     let mut runtime = runtime();
-    let connection = connect(
-        &mut runtime,
-        "00000000000000a7",
-        "7",
-        crate::access::Mode::Full,
-    );
+    let connection = "00000000000000a7".to_owned();
     runtime.hide_started.checkouts = vec![
         StartedCheckout {
             machine: crate::node::TEST_NODE.into(),

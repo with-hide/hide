@@ -594,12 +594,7 @@ fn a_childs_unseen_view_turns_its_ancestors_unread_until_one_reads_it_or_the_ope
 fn a_tools_direct_open_is_the_operators_own_open() {
     let (_root, runtime) = fixture(false);
     let mut guard = runtime.lock().unwrap();
-    let connection = super::tool_work::connect(
-        &mut guard,
-        "00000000000000ba",
-        "a",
-        crate::access::Mode::Full,
-    );
+    let connection = crate::access::LOCAL.to_owned();
     keyboard(&mut guard, Some("sender"));
     let caller = crate::workspace_control::access_caller_id(&connection, None);
     let view = open(&mut guard, &caller, "src/hello.html");

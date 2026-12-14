@@ -820,29 +820,13 @@ fn a_spawn_desk_asks_for_starts_with_no_record_made_beforehand_and_the_next_besi
     );
 }
 
-/// An external tool's spawn (PRD hide-external-control B21, B31, c3),
-/// asked as hided hands a tool's command over: it starts on the device
-/// with no parent, under the record the tool's connection registers, and
-/// the start record, the agent's own view, `hide ps` and the snapshot's
-/// connection all name the tool.
 #[test]
-fn a_spawn_a_tool_asks_for_starts_as_its_connection_and_names_the_tool_as_origin() {
-    use crate::access::{Call as AccessCall, Mode, key_hash};
-    use crate::runtime::access::AccessEvent;
+fn a_direct_spawn_on_a_device_has_no_connection_as_its_origin() {
     let spawner = spawner();
     let connection = {
         let mut runtime = spawner.runtime.lock().unwrap();
         runtime.install_delivery_client(spawner.client.clone());
-        let (asked, _) = runtime.access_call(AccessCall::Request {
-            name: "nightly".into(),
-            key_sha256: key_hash(&"7".repeat(64)),
-            program: None,
-            id: "00000000000000a7".into(),
-            mode: Some(Mode::Full),
-        });
-        let id = asked.unwrap()["id"].as_str().unwrap().to_owned();
-        assert!(runtime.access_event(AccessEvent::Approve { id: id.clone() }));
-        id
+        crate::access::LOCAL.to_owned()
     };
     let mut command = match desk_command(DEVICE, "nightly-run") {
         crate::delivery::Command::Agents { command } => command,
@@ -871,28 +855,17 @@ fn a_spawn_a_tool_asks_for_starts_as_its_connection_and_names_the_tool_as_origin
         Value::Null,
         "a tool's start is a handoff"
     );
-    assert_eq!(started["origin_tool"], "nightly");
-
+    assert!(started["origin_tool"].is_null());
     let ledger = spawner.published();
-    let tool = Actor::access(&connection, "nightly", crate::node::TEST_NODE);
-    let origin = ledger
-        .agents
-        .iter()
-        .find(|agent| agent.actor.same_identity(&tool))
-        .expect("the tool's record, registered by its spawn");
     let child = ledger
         .agents
         .iter()
         .find(|agent| Some(agent.id.as_str()) == started["id"].as_str())
         .expect("the child's record");
-    assert_eq!(child.origin.as_deref(), Some(origin.id.as_str()));
-    let hide_started = crate::coordination::started::hide_started(&ledger);
     assert!(
-        hide_started
+        crate::coordination::started::hide_started(&ledger)
             .access
-            .iter()
-            .any(|start| start.connection == connection && start.agent.agent_id == child.id),
-        "the start record names the connection"
+            .is_empty()
     );
 
     let mut runtime = spawner.runtime.lock().unwrap();
@@ -907,15 +880,7 @@ fn a_spawn_a_tool_asks_for_starts_as_its_connection_and_names_the_tool_as_origin
         .chain(&ps.agents)
         .find(|agent| agent.id.as_deref() == Some(child.id.as_str()))
         .expect("the child's row");
-    assert_eq!(row.origin_tool.as_deref(), Some("nightly"));
-
-    runtime.refresh_access();
-    let access = runtime.snapshot.access.clone().unwrap();
-    let shown = &access.connections[0];
-    assert_eq!(
-        (shown.id.as_str(), shown.agent_count),
-        (connection.as_str(), 1)
-    );
+    assert!(row.origin_tool.is_none());
 }
 
 /// `--machine` may name a dialed device by the SSH alias it was added with,
