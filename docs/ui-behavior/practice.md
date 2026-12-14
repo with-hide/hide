@@ -144,7 +144,8 @@ A world names in `examples` what it invented that could pass for a real record (
 A tool only one chapter needs stays in that chapter's world file, and moves to `kit.ts` when a second chapter needs it.
 A world's data is the practice window's own, invented for it: no world imports the gallery's fixtures.
 `worlds/tour.ts` plays on `data/tour.json`, a whole snapshot kept with each time written as how long before now it was (`$msAgo`, `$sAgo`, `$isoAgo`, `$daysAgo`).
-Bump a chapter's `version` when its steps change, so a learner's old progress reads as `바뀜`.
+Bump a chapter's `version` when its steps change.
+Old progress reads as `바뀜` unless the chapter supplies `resumeStep` to map earlier steps and keep completed lessons complete.
 `web/e2e/practice.spec.ts` plays each chapter once to its end with ⏎ alone, one test per chapter file, so a new chapter is played there without a change to the spec; a step whose ⏎ moves nothing stops it.
 It plays the agents chapter again by the guide's button, and starts it over from the list, which the model cannot show: the button, and the shell's screen coming back as it began.
 `web/src/practice/worlds.test.ts` sends every chapter's world, at each step the shell's commands and pane focus can reach, every command the keyboard runs and every pane focus, and fails when the world, its snapshot or a pane's screen throws; a step only a drag, typing or a palette reaches is checked from the state before it.

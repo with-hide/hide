@@ -9,6 +9,9 @@ export default chapter<BotsModel>({
   id: "bots",
   number: 8,
   version: 3,
+  // In v2, steps 2 through 9 ran from opening the dialog through joining.
+  // The Settings steps and the tour after joining no longer have a counterpart.
+  resumeStep: (version, step) => version === 2 && step >= 2 && step <= 9 ? step - 2 : 0,
   since: "1.2.12",
   world: BOTS_WORLD,
   quest: true,

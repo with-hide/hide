@@ -18,15 +18,6 @@ export const PRACTICE_CHANNEL = "hide-practice";
 export type ChapterProgress = { version: number; step: number; finished: boolean };
 export type PracticeProgress = Record<string, ChapterProgress>;
 
-/** In chapter 8 v2, steps 2 through 9 ran from opening the dialog through joining.
- * The two Settings steps and the tour after joining have no counterpart in v3. */
-export function currentProgress(progress: PracticeProgress): PracticeProgress {
-  const old = progress.bots;
-  if (!old || old.version >= 3) return progress;
-  const step = old.version === 2 && old.step >= 2 && old.step <= 9 ? old.step - 2 : 0;
-  return { ...progress, bots: { version: 3, step, finished: old.finished } };
-}
-
 type UiState = NonNullable<SnapshotRest["ui_state"]>;
 
 /** What the shell answers: everything the practice page needs from the operator's Hide. */

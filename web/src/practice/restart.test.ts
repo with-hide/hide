@@ -21,14 +21,13 @@
 // which is the state its events are checked from.
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { currentProgress } from "./channel";
 import type { AccessCall } from "../accessCall";
 import type { DeskThreadCall } from "../deskThreadCall";
 import type { AutomationCall } from "../automationCall";
 import { clientI18n } from "../i18n/translator";
 import type { MessageKey } from "../i18n/catalogs";
 import type { PracticeChapter } from "./chapter";
-import { CHAPTERS } from "./chapters";
+import { CHAPTERS, currentProgress } from "./chapters";
 import { installStandInHost, NOW, removeStandInHost, stage, type StageInput } from "./stage";
 import type { AgentsModel } from "./worlds/agents";
 import { CONVERSATION_PANE } from "./worlds/conversation";
