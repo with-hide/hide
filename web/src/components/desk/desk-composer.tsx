@@ -274,6 +274,10 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
       <Button variant={inline && !blocked ? "default" : "secondary"} size="icon-sm" className="rounded-full" aria-label={t("desk.composer.send")} disabled={blocked} data-desk-composer-send="true" onClick={onSend}><ArrowUpIcon /></Button>
     </Hint>
   );
+  // The plain box, in its own row or beside send in the one-line form (`inline`).
+  const plain = (
+    <Textarea ref={textRef} bare rows={1} value={value} aria-label={label} aria-autocomplete={menuIds ? "list" : undefined} aria-controls={menuIds?.list} aria-activedescendant={menuIds?.option ?? undefined} onSelect={(event) => onCaret?.(event.currentTarget.selectionStart)} placeholder={placeholder} className={cn("field-sizing-content overflow-y-auto py-xxs", inline && "min-w-0 flex-1", text)} onScroll={scrolled} autoFocus={focused} onChange={(event) => onChange(event.target.value, event.target.selectionStart)} data-desk-composer-input="true" onKeyDown={keyDown} />
+  );
   const under = notice ? <p role="status" className="px-xs text-caption text-warning" data-desk-composer-notice="true">{notice}</p> : hint ? <p role="status" className="px-xs text-caption text-muted-foreground" data-desk-composer-hint="true">{hint}</p> : null;
   // A notice in the window's corner stands above the box, never over it.
   useNoticeFloor(box);
@@ -301,7 +305,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
             {inline ? (
               <>
                 <div className="flex min-w-0 items-end gap-xs">
-                  <Textarea ref={textRef} bare rows={1} value={value} aria-label={label} placeholder={placeholder} className={cn("min-w-0 flex-1 field-sizing-content overflow-y-auto py-xxs", text)} onScroll={scrolled} autoFocus={focused} onChange={(event) => onChange(event.target.value, event.target.selectionStart)} data-desk-composer-input="true" onKeyDown={keyDown} />
+                  {plain}
                   {sendButton}
                 </div>
                 {under}
@@ -309,7 +313,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
             ) : draft ? (
               <MentionInput ref={inputRef} draft={draft} label={label} menuIds={menuIds} placeholder={placeholder} autoFocus={focused} className={text} onScroll={scrolled} onChange={onChange} onCaret={onCaret} onKeyDown={keyDown} />
             ) : (
-              <Textarea ref={textRef} bare rows={1} value={value} aria-label={label} aria-autocomplete={menuIds ? "list" : undefined} aria-controls={menuIds?.list} aria-activedescendant={menuIds?.option ?? undefined} onSelect={(event) => onCaret?.(event.currentTarget.selectionStart)} placeholder={placeholder} className={cn("field-sizing-content overflow-y-auto py-xxs", text)} onScroll={scrolled} autoFocus={focused} onChange={(event) => onChange(event.target.value, event.target.selectionStart)} data-desk-composer-input="true" onKeyDown={keyDown} />
+              plain
             )}
             {inline ? null : <div className="flex min-w-0 items-center gap-xs">
               {tray ? (

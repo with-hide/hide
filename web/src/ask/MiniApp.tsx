@@ -6,11 +6,10 @@
 //
 // The page is the shell's own (`?mini=1`) on a connection of its own to
 // Hide. A request from a thread is that thread's question too (`screen` on
-// its card): the mini answers it as the thread's card and the phone do, and
-// reports the answer to the host, which runs or drops the step; an answer
-// given on another screen settles the mini the same way, so either answer
-// settles both. A request with no thread (a pane's agent) is answered here
-// alone.
+// its card): the mini answers it as the card and the phone do, and the core
+// hands whichever answer came first to the host, which runs or drops the
+// step, so either answer settles both. A request with no thread (a pane's
+// agent, or a thread that refused the question) is answered here alone.
 
 import { Maximize2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -116,31 +115,22 @@ export function MiniApp({ bridge }: { bridge: HideMiniBridge | null }) {
   if (!view || view.kind === "idle") return null;
   return (
     <div className="flex h-screen items-start p-xs">
-      {view.threadId !== null ? <ThreadMini key={view.id} view={view} thread={view.threadId} bridge={bridge} /> : <MiniBody key={view.id} view={view} card={null} thread={null} bridge={bridge} ready />}
+      {view.kind === "asking" && view.asked === "thread" && view.threadId !== null ? (
+        <ThreadMini key={view.id} view={view} thread={view.threadId} bridge={bridge} />
+      ) : (
+        <MiniBody key={view.id} view={view} card={null} thread={view.threadId} bridge={bridge} />
+      )}
     </div>
   );
 }
 
-/** How long a thread's request waits for its card before the mini answers it alone (the thread refused the question). */
-const CARD_WAIT_MS = 3_000;
-
-function ThreadMini({ view, thread, bridge }: { view: Exclude<MiniView, { kind: "idle" }>; thread: number; bridge: HideMiniBridge | null }) {
+/** A thread's request: its card is the one answer, which the mini presses as the card's own choice. */
+function ThreadMini({ view, thread, bridge }: { view: Extract<MiniView, { kind: "asking" }>; thread: number; bridge: HideMiniBridge | null }) {
   const card = useScreenCard(thread, view.id);
-  // Answered here before its card is read, the question would stay standing on the phone; the buttons wait for it a moment.
-  const [waited, setWaited] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setWaited(true), CARD_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, []);
-  // An answer given anywhere (the thread's card, Needs You, the phone, this mini) settles the request once.
-  const answered = card?.answer ?? null;
-  useEffect(() => {
-    if (view.kind === "asking" && answered) bridge?.settle(view.id, answered.choice === 0);
-  }, [answered, bridge, view.id, view.kind]);
-  return <MiniBody view={view} card={card} thread={thread} bridge={bridge} ready={card !== null || waited} />;
+  return <MiniBody view={view} card={card} thread={thread} bridge={bridge} />;
 }
 
-function MiniBody({ view, card, thread, bridge, ready }: { view: Exclude<MiniView, { kind: "idle" }>; card: AskCard | null; thread: number | null; bridge: HideMiniBridge | null; ready: boolean }) {
+function MiniBody({ view, card, thread, bridge }: { view: Exclude<MiniView, { kind: "idle" }>; card: AskCard | null; thread: number | null; bridge: HideMiniBridge | null }) {
   const { t } = useInterfaceTranslation();
   const title = useShellStore((s) => (thread !== null ? (threadRow(thread, s.deskThreads)?.title ?? null) : null));
   const [sending, setSending] = useState(false);
@@ -154,12 +144,17 @@ function MiniBody({ view, card, thread, bridge, ready }: { view: Exclude<MiniVie
     if (thread !== null) await callDeskThreads({ open: { thread } });
     bridge?.expand();
   };
+  // Who takes the answer (review O3): a thread's request only its card, which the core hands back to the host (the mini,
+  // Needs You and the phone all press it); a request only the mini asks, the host itself. Until `hided` said which, none.
+  const asked = view.kind === "asking" ? view.asked : null;
+  const ready = asked === "mini" || (asked === "thread" && card !== null && !card.answer);
   const answer = async (allow: boolean) => {
-    if (sending) return;
+    if (sending || !ready) return;
+    if (asked === "mini") return bridge?.settle(view.id, allow);
     setSending(true);
-    // The thread's question is answered as its card answers it, so the agent hears the same words wherever it was answered.
-    if (card && thread !== null && !card.answer) await callDeskThreads({ send: { thread, text: card.choices[allow ? 0 : 1] ?? "", mentions: [], ask: card.id, way: "choice" } });
-    bridge?.settle(view.id, allow);
+    const sent = await callDeskThreads({ send: { thread: thread!, text: card!.choices[allow ? 0 : 1] ?? "", mentions: [], ask: card!.id, way: "choice" } });
+    // A refused answer leaves the question standing: the buttons come back for another press (principle 4).
+    if (!sent.ok) setSending(false);
   };
   if (view.kind === "asking") {
     return (

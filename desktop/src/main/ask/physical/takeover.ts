@@ -3,33 +3,43 @@
 // Wraps the act host's `POST /app-act`: when a step comes back
 // `needs_physical`, a screen request opens with an id and one line of what
 // the step will do, the mini shows "화면 잠깐 써도 될까요?", and the result
-// carries `takeover: {id, line}`, which `hided` raises as the thread's own
-// question so Needs You and the phone ask too. Nothing moves until the
-// operator answers; either answer settles both (the mini binds to the
-// thread's card and reports the answer here, `settle`).
+// carries `takeover: {id, line}`. `hided` raises it as the caller's thread
+// question, so Needs You and the phone ask too, and tells this host where it
+// was asked (`note`, `asked`). Nothing moves until the operator answers.
+//
+// The request lives here alone; its answer has one authority. A thread's
+// request is answered on its card (the mini, Needs You and the phone all
+// answer the card), and the core hands the answer back through `hided`
+// (`note`, `answer`); a request with no thread (a pane's agent, or a thread
+// that refused the question) is answered in the mini (`settleFromMini`).
+// `hided` takes a thread's question down when this host quits or starts
+// again, so no question outlives the request it asks about; an answer for
+// a request this host no longer holds reaches its conversation as expired.
 //
 // Allowed, the step runs in the act host's one queue (`ActHost.exclusive`),
 // so one screen user at a time for the whole app and no background step
 // beside it; the mini shows "화면 쓰는 중 · 멈추기" while it runs, then the
-// step's line for 3 s. How it ended rides once on that conversation's next
-// act result (`screen`), which is how an agent that waits on the answer
-// learns what Hide did.
+// step's line for 3 s. The conversation's act results carry where its step
+// stands (`screen`: asking, running) and, once, how it ended.
 //
-//   asking -> running   allowed (mini, card, phone)
-//   asking -> gone      "직접 할게요", or pushed out past MAX_ASKING (expired)
+//   asking -> running   allowed
+//   asking -> gone      declined (직접 할게요, the operator's own words, the agent asking something else)
 //   running -> gone     done, stopped (멈추기) or failed; the outcome is kept for the conversation
 
 import type { LogFields } from "../../log";
 import type { ActResult, ActScreenOutcome, PhysicalAction } from "../act/contract";
-import { MINI_DONE_MS, type MiniView } from "../../../../../web/src/ask/hostMini";
+import { MINI_DONE_MS, SCREEN_ID_MAX, SCREEN_LINE_MAX, type MiniAsked, type MiniView } from "../../../../../web/src/ask/hostMini";
 import type { StepOutcome, StopSignal } from "./step";
 
 type Log = { event(name: string, fields: LogFields): void };
 
-/** Screen requests waiting for an answer at once; past it the oldest expires (principle 15). */
+/** Screen requests waiting for an answer at once; past it a new one is refused, since a waiting one is a question standing on the operator's screens (principle 15). */
 export const MAX_ASKING = 4;
 /** Conversations whose last screen outcome waits for their next act result. */
 export const MAX_OUTCOMES = 32;
+
+/** The host call `hided` makes with a request's news (`hided/src/app_cli.rs`, `SCREEN_PATH`). */
+export const SCREEN_PATH = "/app-screen";
 
 export type TakeoverDeps = {
   act: { handle(raw: unknown): Promise<unknown>; exclusive<T>(job: () => Promise<T>): Promise<T> };
@@ -45,7 +55,10 @@ export type TakeoverDeps = {
   setTimer?: (run: () => void, ms: number) => { cancel(): void };
 };
 
-type Request = { id: string; conversationId: string; threadId: number | null; action: PhysicalAction; line: string; openedAt: number };
+type Request = { id: string; conversationId: string; threadId: number | null; action: PhysicalAction; line: string; openedAt: number; asked: MiniAsked };
+
+/** A step's stop: 멈추기 sets `stopped`; the step sets `restoring` while it puts the front window and the pointer back, which a stop no longer cuts. */
+type Stop = { stopped: boolean; restoring: boolean };
 
 const defaultTimer = (run: () => void, ms: number) => {
   const timer = setTimeout(run, ms);
@@ -55,11 +68,18 @@ const defaultTimer = (run: () => void, ms: number) => {
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** Text the real keyboard would turn into Return, which sends a chat: refused for a physical fill or type (review S1). */
+const hasLineBreak = (action: PhysicalAction) => (action.kind === "fill" || action.kind === "type") && /[\r\n]/.test(action.text);
+
+const refusal = (code: "invalid_request" | "busy", message: string, nextAction: string): ActResult => ({ status: "refused", changed: false, code, message, nextAction });
+
 export class Takeover {
   private seq = 0;
   /** Waiting for an answer, oldest first. */
   private readonly asking: Request[] = [];
-  private running: { request: Request; stop: { stopped: boolean } } | null = null;
+  private running: { request: Request; stop: Stop } | null = null;
+  /** Allowed, waiting in the act host's queue behind another step. */
+  private readonly allowed: Request[] = [];
   private done: { view: MiniView; timer: { cancel(): void } } | null = null;
   private readonly outcomes = new Map<string, ActScreenOutcome>();
   private readonly setTimer: NonNullable<TakeoverDeps["setTimer"]>;
@@ -69,18 +89,25 @@ export class Takeover {
     this.setTimer = deps.setTimer ?? defaultTimer;
   }
 
-  /** `POST /app-act`: the act host's answer, with a screen request opened for `needs_physical` and the conversation's last screen outcome. */
+  /** `POST /app-act`: the act host's answer, with a screen request opened for `needs_physical` and where the conversation's step stands. */
   async handle(raw: unknown): Promise<unknown> {
     const result = (await this.deps.act.handle(raw)) as ActResult;
     const conversationId = isRecord(raw) && typeof raw.conversationId === "string" ? raw.conversationId : null;
     if (!conversationId || !isRecord(result)) return result;
     const threadId = isRecord(raw) && typeof raw.threadId === "number" ? raw.threadId : null;
-    const earlier = this.outcomes.get(conversationId);
-    let answer: Record<string, unknown> = result;
-    if (earlier) {
-      this.outcomes.delete(conversationId);
-      answer = { ...answer, screen: earlier };
+    if (result.status === "needs_physical") {
+      if (hasLineBreak(result.physical)) {
+        this.deps.log.event("ask.screen_refused", { reason: "line_break", kind: result.physical.kind });
+        return refusal("invalid_request", "The text has a line break, which the real keyboard would type as Return and could send it", "Fill one line at a time, or ask the operator how to go on");
+      }
+      if (this.asking.length >= MAX_ASKING) {
+        this.deps.log.event("ask.screen_refused", { reason: "busy", waiting: this.asking.length });
+        return refusal("busy", `Hide already waits for the operator's answer to ${this.asking.length} screen requests`, "Tell the operator what you need and try again once they answered");
+      }
     }
+    let answer: Record<string, unknown> = result;
+    const stands = this.standing(conversationId);
+    if (stands) answer = { ...answer, screen: stands };
     if (result.status === "needs_physical") {
       const request = this.open(conversationId, threadId, result.physical);
       answer = { ...answer, takeover: { id: request.id, line: request.line } };
@@ -88,51 +115,108 @@ export class Takeover {
     return answer;
   }
 
-  /** The operator's answer to request `id`, from the mini, the thread's card or the phone; a second answer does nothing. */
-  settle(id: string, allow: boolean): void {
-    const at = this.asking.findIndex((request) => request.id === id);
-    if (at < 0) return;
-    const [request] = this.asking.splice(at, 1);
-    this.deps.log.event("ask.screen_answered", { request: id, allow, thread_id: request!.threadId ?? undefined, waited_ms: Date.now() - request!.openedAt });
-    if (!allow) {
-      this.keep(request!, { id, outcome: "declined", did: "the operator chose to do this step themselves" });
+  /**
+   * `POST /app-screen` from `hided`: where request `id` was asked (`asked`), or how its thread's question settled
+   * (`answer`). Answers whether this host holds the request; an answer for one it no longer holds reaches its
+   * conversation as expired.
+   */
+  note(raw: unknown): { known: boolean } {
+    if (!isRecord(raw) || typeof raw.id !== "string" || raw.id === "" || raw.id.length > SCREEN_ID_MAX) return { known: false };
+    const id = raw.id;
+    const request = this.asking.find((one) => one.id === id);
+    if (raw.asked === "thread" || raw.asked === "mini") {
+      if (!request) return { known: false };
+      request.asked = raw.asked;
       this.refresh();
-      return;
+      return { known: true };
     }
-    void this.deps.act.exclusive(() => this.runStep(request!));
+    const answer = isRecord(raw.answer) ? raw.answer : null;
+    if (!answer || typeof answer.allow !== "boolean") return { known: false };
+    if (!request) {
+      const thread = typeof raw.thread === "number" && Number.isInteger(raw.thread) && raw.thread > 0 ? raw.thread : null;
+      this.deps.log.event("ask.screen_answer_unknown", { request: id, thread_id: thread ?? undefined });
+      if (thread !== null) this.keepFor(`thread:${thread}`, { id, outcome: "expired", did: "the answer came after Hide let the request go (the app quit or started again); nothing was done" });
+      return { known: false };
+    }
+    this.settle(request, answer.allow, answer.how === "words" ? "words" : answer.how === "replaced" ? "replaced" : "choice");
+    return { known: true };
   }
 
-  /** 멈추기: the running step ends at once. */
+  /** The mini's own answer, taken only for a request the mini alone asks; a thread's request is answered on its card. */
+  settleFromMini(id: string, allow: boolean): void {
+    const request = this.asking.find((one) => one.id === id);
+    if (!request || request.asked !== "mini") return;
+    this.settle(request, allow, "choice");
+  }
+
+  /** 멈추기: the running step ends at once; once it is putting the window and the pointer back, that finishes. */
   stop(): void {
-    if (!this.running) return;
+    if (!this.running || this.running.stop.restoring) return;
     this.running.stop.stopped = true;
     this.deps.cancel();
+  }
+
+  /** On quit: a step cut mid-way leaves the window and the pointer where it took them, which is logged. */
+  quit(): void {
+    if (this.running) this.deps.log.event("ask.screen_quit_mid_step", { request: this.running.request.id, restoring: this.running.stop.restoring });
   }
 
   /** What the mini shows now: a running step, else the oldest question, else a finished step's line. */
   view(): MiniView {
     if (this.running) return { kind: "using", id: this.running.request.id, threadId: this.running.request.threadId, line: this.running.request.line };
     const first = this.asking[0];
-    if (first) return { kind: "asking", id: first.id, threadId: first.threadId, line: first.line };
+    if (first) return { kind: "asking", id: first.id, threadId: first.threadId, line: first.line, asked: first.asked };
     return this.done?.view ?? { kind: "idle" };
+  }
+
+  /** Where the conversation's step stands for its next result: still asked or running, else how it ended (once). */
+  private standing(conversationId: string): ActScreenOutcome | null {
+    if (this.running?.request.conversationId === conversationId) return { id: this.running.request.id, outcome: "running", did: "Hide is doing the step now" };
+    const next = this.allowed.find((request) => request.conversationId === conversationId);
+    if (next) return { id: next.id, outcome: "running", did: "allowed; Hide does it once the screen step before it ends" };
+    const asked = this.asking.find((request) => request.conversationId === conversationId);
+    if (asked) return { id: asked.id, outcome: "asking", did: "the operator has not answered yet" };
+    const ended = this.outcomes.get(conversationId);
+    if (ended) this.outcomes.delete(conversationId);
+    return ended ?? null;
+  }
+
+  private settle(request: Request, allow: boolean, how: "choice" | "words" | "replaced"): void {
+    const at = this.asking.indexOf(request);
+    if (at < 0) return;
+    this.asking.splice(at, 1);
+    this.deps.log.event("ask.screen_answered", { request: request.id, allow, how, thread_id: request.threadId ?? undefined, waited_ms: Date.now() - request.openedAt });
+    if (!allow) {
+      const did = how === "words" ? "the operator answered in their own words; the step did not run" : how === "replaced" ? "you asked the operator something else first; the step did not run" : "the operator chose to do this step themselves";
+      this.keepFor(request.conversationId, { id: request.id, outcome: "declined", did });
+      this.refresh();
+      return;
+    }
+    this.allowed.push(request);
+    void this.deps.act.exclusive(() => this.runStep(request));
   }
 
   private open(conversationId: string, threadId: number | null, action: PhysicalAction): Request {
     this.seq += 1;
-    const request: Request = { id: `s-${Date.now().toString(36)}-${this.seq}`, conversationId, threadId, action, line: this.deps.line(action).slice(0, 200), openedAt: Date.now() };
+    const request: Request = {
+      id: `s-${Date.now().toString(36)}-${this.seq}`.slice(0, SCREEN_ID_MAX),
+      conversationId,
+      threadId,
+      action,
+      line: this.deps.line(action).slice(0, SCREEN_LINE_MAX),
+      openedAt: Date.now(),
+      // A pane's request has no thread to ask, so only the mini asks it.
+      asked: threadId === null ? "mini" : "pending",
+    };
     this.asking.push(request);
-    while (this.asking.length > MAX_ASKING) {
-      const old = this.asking.shift()!;
-      this.keep(old, { id: old.id, outcome: "expired", did: "a newer screen request took its place before the operator answered" });
-      this.deps.log.event("ask.screen_expired", { request: old.id });
-    }
     this.deps.log.event("ask.screen_asked", { request: request.id, kind: action.kind, thread_id: threadId ?? undefined });
     this.refresh();
     return request;
   }
 
   private async runStep(request: Request): Promise<void> {
-    const stop = { stopped: false };
+    const stop: Stop = { stopped: false, restoring: false };
+    this.allowed.splice(this.allowed.indexOf(request), 1);
     this.running = { request, stop };
     this.clearDone();
     this.refresh();
@@ -141,11 +225,12 @@ export class Takeover {
     try {
       outcome = await this.deps.run(request.action, stop);
     } catch (error) {
-      outcome = { outcome: stop.stopped ? "stopped" : "failed", did: `failed (${error instanceof Error ? error.message : "unknown"})`, typed: 0, restored: false, refocused: 0, code: error instanceof Error ? error.message : "unknown" };
+      const code = error instanceof Error ? error.message : "unknown";
+      outcome = { outcome: stop.stopped ? "stopped" : "failed", did: `failed (${code})`, typed: 0, restored: false, refocused: 0, code };
     }
     this.running = null;
     this.deps.log.event("ask.screen_ran", { request: request.id, outcome: outcome.outcome, restored: outcome.restored, refocused: outcome.refocused, typed: outcome.typed, elapsed_ms: Date.now() - started, ...(outcome.code ? { code: outcome.code } : {}) });
-    this.keep(request, { id: request.id, outcome: outcome.outcome, did: outcome.restored ? outcome.did : `${outcome.did}; the window in front or the pointer could not be put back` });
+    this.keepFor(request.conversationId, { id: request.id, outcome: outcome.outcome, did: outcome.restored ? outcome.did : `${outcome.did}; the window in front or the pointer could not be put back` });
     const action = request.action;
     const view: MiniView = {
       kind: "done",
@@ -162,9 +247,9 @@ export class Takeover {
     this.refresh();
   }
 
-  private keep(request: Request, outcome: ActScreenOutcome): void {
-    this.outcomes.delete(request.conversationId);
-    this.outcomes.set(request.conversationId, outcome);
+  private keepFor(conversationId: string, outcome: ActScreenOutcome): void {
+    this.outcomes.delete(conversationId);
+    this.outcomes.set(conversationId, outcome);
     while (this.outcomes.size > MAX_OUTCOMES) this.outcomes.delete(this.outcomes.keys().next().value!);
   }
 

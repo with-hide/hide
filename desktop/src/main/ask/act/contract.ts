@@ -259,8 +259,8 @@ export type ActResult =
 /** A screen request `takeover` opened for a `needs_physical` result: its id and what the step will do, in the operator's language. */
 export type ActTakeover = { id: string; line: string };
 
-/** How an earlier screen step of the same conversation ended, carried once on its next result (`../physical/`). */
-export type ActScreenOutcome = { id: string; outcome: "done" | "stopped" | "failed" | "declined" | "expired"; did: string };
+/** Where the conversation's screen step stands: still asked or running on each result, then how it ended, carried once (`../physical/`). */
+export type ActScreenOutcome = { id: string; outcome: "asking" | "running" | "done" | "stopped" | "failed" | "declined" | "expired"; did: string };
 
 export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
   "no_target",

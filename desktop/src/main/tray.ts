@@ -5,7 +5,7 @@
 
 import { Menu, nativeImage, Tray, type MenuItemConstructorOptions } from "electron";
 import type { TFunction } from "i18next";
-import { askHotkeyItem, type AskHotkeyItem } from "./menu";
+import { askHotkeyItem, QUIT_CHORD_PC, type AskHotkeyItem } from "./menu";
 import { staticFile } from "./statusPage";
 
 /** Whether this system gets the tray icon. */
@@ -23,7 +23,7 @@ export function trayTemplate(options: { appName: string; t: TFunction<"translati
     { id: "tray_open", label: t("native.tray.open"), click: options.open },
     ...(options.askHotkey ? [askHotkeyItem(options.askHotkey, t)] : []),
     { type: "separator" },
-    { id: "tray_quit", label: t("native.menu.quit", { appName }), accelerator: "Control+Shift+Q", registerAccelerator: false, click: options.quit },
+    { id: "tray_quit", label: t("native.menu.quit", { appName }), accelerator: QUIT_CHORD_PC, registerAccelerator: false, click: options.quit },
   ];
 }
 

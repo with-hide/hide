@@ -17,7 +17,7 @@ import { AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from 
 import { ACT_PATH, ActHost, actHostCall, WinMsaaFallback } from "./ask/act";
 import { AskHost } from "./ask/askHost";
 import { MiniWindow } from "./ask/mini/miniWindow";
-import { HeadedAgentDesktop, runScreenStep, screenLine, selectAllChord, Takeover } from "./ask/physical";
+import { HeadedAgentDesktop, runScreenStep, screenLine, SCREEN_PATH, selectAllChord, Takeover } from "./ask/physical";
 import { coordsFor } from "./ask/coords";
 import { AskHotkey, askAccelerator, askChord, askHotkeyFile, askSupported } from "./ask/hotkey";
 import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
@@ -99,6 +99,7 @@ if (!app.requestSingleInstanceLock()) {
     hotkey?.stop();
     // The quit waits (bounded) for the pick's children to exit and the reader's state to go; the host's own hold carries it.
     if (act) host.holdQuitFor(act.stop());
+    screenControl?.quit();
     mini?.destroy();
     if (headed) host.holdQuitFor(headed.stop());
     if (ask) host.holdQuitFor(ask.stop());
@@ -148,6 +149,8 @@ if (!app.requestSingleInstanceLock()) {
       // A step that comes back `needs_physical` asks for the screen first (`ask/physical/`), where the reader runs.
       const actCall = actHostCall(() => act);
       host.setHostCall(ACT_PATH, { ...actCall, run: (body) => screenControl?.handle(body) ?? actCall.run(body) });
+      // Where a screen request was asked and how its thread's question settled, from `hided` (`ask/physical/takeover.ts`).
+      host.setHostCall(SCREEN_PATH, { maxBodyBytes: 4 * 1024, timeoutMs: 4_000, run: async (body) => screenControl?.note(body) ?? { known: false } });
       if (readerFile) {
         const reader = new AgentDesktop(readerFile, () => readerEnvironment(env.inherited), readerHome(app.getPath("userData")), {
           cleanupFailed: (fields) => log.event("ask.reader_cleanup_failed", fields),
@@ -175,7 +178,7 @@ if (!app.requestSingleInstanceLock()) {
           language: () => language.language,
           distDir: __dirname,
           log,
-          settle: (id, allow) => takeover?.settle(id, allow),
+          settle: (id, allow) => takeover?.settleFromMini(id, allow),
           stop: () => takeover?.stop(),
           expand: () => host.openHideBot(),
         });

@@ -5,7 +5,7 @@
 import type { TFunction } from "i18next";
 import type { PhysicalAction } from "../act/contract";
 
-export { Takeover, MAX_ASKING, type TakeoverDeps } from "./takeover";
+export { Takeover, MAX_ASKING, SCREEN_PATH, type TakeoverDeps } from "./takeover";
 export { runScreenStep, type HeadedTool, type StepOutcome } from "./step";
 export { HeadedAgentDesktop } from "./headed";
 

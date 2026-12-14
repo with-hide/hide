@@ -132,6 +132,9 @@ function items(layout: readonly (CommandId | null)[], send: (id: CommandId) => v
   });
 }
 
+/** Quit's chord on Windows and Linux, which the app menu holds and the tray shows beside its own Quit (`tray.ts`). */
+export const QUIT_CHORD_PC = "Control+Shift+Q";
+
 /** Ask with a hotkey's switch as a menu shows it; the tray draws the same item (`tray.ts`). */
 export type AskHotkeyItem = { on: boolean; chord: string; toggle: (on: boolean) => void };
 
@@ -189,7 +192,7 @@ export function menuTemplate(options: {
         ...(options.askHotkey ? [askHotkeyItem(options.askHotkey, t)] : []),
         { type: "separator" },
         ...macOnly,
-        { role: "quit", label: t("native.menu.quit", { appName }), ...pcKeys("Control+Shift+Q") },
+        { role: "quit", label: t("native.menu.quit", { appName }), ...pcKeys(QUIT_CHORD_PC) },
       ],
     },
     { label: t("native.menu.file"), submenu: items(MENU_LAYOUT.File, send, registry, t) },

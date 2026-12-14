@@ -32,6 +32,8 @@ export class MiniWindow {
   private window: BrowserWindow | null = null;
   private url: string | null = null;
   private view: MiniView = { kind: "idle" };
+  /** The display a request's mini stands on, picked once when it first shows (review m4): a step that moves the pointer never moves the mini. */
+  private placed: { id: string; workArea: Rectangle } | null = null;
 
   constructor(private readonly deps: MiniDeps) {
     ipcMain.on(MINI_GET_CHANNEL, (event) => {
@@ -71,8 +73,8 @@ export class MiniWindow {
       return;
     }
     if (this.window && (this.window.isDestroyed() || this.url !== url)) this.drop();
-    const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-    const bounds = miniBounds(process.platform, display.workArea);
+    if (this.placed?.id !== view.id) this.placed = { id: view.id, workArea: screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea };
+    const bounds = miniBounds(process.platform, this.placed.workArea);
     if (!this.window) this.window = this.make(url, bounds);
     else this.window.setBounds(bounds);
     this.window.webContents.send(MINI_VIEW_CHANNEL, view);

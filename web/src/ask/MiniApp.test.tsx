@@ -11,14 +11,14 @@ import { MiniApp } from "./MiniApp";
 // does, settles when the request was answered on another screen, says 화면 쓰는 중 with 멈추기, then what Hide did.
 // The host, the socket and the core are stood in for at their boundaries.
 
-const calls = vi.hoisted(() => ({ sends: [] as unknown[], opens: [] as unknown[], page: null as unknown }));
+const calls = vi.hoisted(() => ({ sends: [] as unknown[], opens: [] as unknown[], page: null as unknown, refuse: false }));
 vi.mock("../ws", async (original) => ({ ...(await original<typeof import("../ws")>()), connectShell: () => ({ dispatch: () => true, sendBinary: () => undefined, open: () => true, close: () => undefined, drop: () => undefined }) }));
 vi.mock("../deskThreadCall", async (original) => ({
   ...(await original<typeof import("../deskThreadCall")>()),
   configureDeskThreadCalls: () => null,
   callDeskThreads: async (call: { send?: unknown; open?: unknown }) => {
     if (call.open) return (calls.opens.push(call.open), { ok: true, value: call.open });
-    if (call.send) return (calls.sends.push(call.send), { ok: true, value: { thread: 4 } });
+    if (call.send) return (calls.sends.push(call.send), calls.refuse ? { ok: false, code: "thread_not_found" } : { ok: true, value: { thread: 4 } });
     return calls.page ? { ok: true, value: calls.page } : { ok: false, code: "thread_not_found" };
   },
 }));
@@ -42,6 +42,7 @@ beforeEach(() => {
   calls.sends = [];
   calls.opens = [];
   calls.page = null;
+  calls.refuse = false;
   bridge = {
     onView: (listener) => ((show = listener), () => undefined),
     settle: vi.fn(),
@@ -70,9 +71,9 @@ async function render(view: MiniView) {
 const press = async (selector: string) => act(async () => document.querySelector<HTMLElement>(selector)!.click());
 const text = (selector: string) => document.querySelector(selector)?.textContent;
 
-const asking: MiniView = { kind: "asking", id: "s-1", threadId: 4, line: "카카오톡 ‘검색’ 버튼을 직접 눌러야 해요" };
+const asking: MiniView = { kind: "asking", id: "s-1", threadId: 4, line: "카카오톡 ‘검색’ 버튼을 직접 눌러야 해요", asked: "thread" };
 
-it("asks with the step's line and answers the thread's question with its own choice before the host runs it", async () => {
+it("asks with the step's line and answers the thread's question as its card, leaving the run to the core's answer", async () => {
   threadPage();
   await render(asking);
   expect(text("[data-mini-title]")).toBe("May Hide use your screen?");
@@ -80,36 +81,41 @@ it("asks with the step's line and answers the thread's question with its own cho
   expect(text("[data-mini-allow]")).toBe("허락");
   await press("[data-mini-allow]");
   expect(calls.sends).toEqual([{ thread: 4, text: "허락", mentions: [], ask: 9, way: "choice" }]);
-  expect(bridge.settle).toHaveBeenCalledWith("s-1", true);
+  // The host runs the step on the core's answer, never on the mini's own press (review O3).
+  expect(bridge.settle).not.toHaveBeenCalled();
 });
 
-it("settles when the question was answered on another screen, 직접 할게요 dropping it", async () => {
-  threadPage({ choice: 1, text: "직접 할게요", at_ms: 10, message: 11, author: { kind: "operator" } });
-  await render(asking);
-  expect(bridge.settle).toHaveBeenCalledWith("s-1", false);
-  expect(calls.sends).toEqual([]);
-});
-
-it("waits for the thread's card before it answers, then answers alone when the card never comes", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const host = document.createElement("div");
-  document.body.append(host);
-  root = createRoot(host);
-  await act(async () => root!.render(<TooltipProvider><MiniApp bridge={bridge} /></TooltipProvider>));
-  await act(async () => show(asking));
+it("offers nothing to press until hided says where the request was asked, nor on a card answered elsewhere", async () => {
+  threadPage();
+  await render({ ...asking, asked: "pending" });
   expect(document.querySelector<HTMLButtonElement>("[data-mini-allow]")!.disabled).toBe(true);
-  await act(async () => vi.advanceTimersByTime(3_000));
+  await act(async () => show({ ...asking }));
   expect(document.querySelector<HTMLButtonElement>("[data-mini-allow]")!.disabled).toBe(false);
-  await press("[data-mini-myself]");
-  expect(calls.sends).toEqual([]);
-  expect(bridge.settle).toHaveBeenCalledWith("s-1", false);
+  threadPage({ choice: 1, text: "직접 할게요", at_ms: 10, message: 11, author: { kind: "operator" } }, 2);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(document.querySelector<HTMLButtonElement>("[data-mini-allow]")!.disabled).toBe(true);
+  expect(bridge.settle).not.toHaveBeenCalled();
 });
 
-it("answers a pane's request here alone", async () => {
-  await render({ ...asking, threadId: null });
+it("gives the buttons back when the card's answer is refused", async () => {
+  threadPage();
+  calls.refuse = true;
+  await render(asking);
   await press("[data-mini-allow]");
-  expect(calls.sends).toEqual([]);
-  expect(bridge.settle).toHaveBeenCalledWith("s-1", true);
+  expect(calls.sends).toHaveLength(1);
+  expect(document.querySelector<HTMLButtonElement>("[data-mini-allow]")!.disabled).toBe(false);
+});
+
+it("answers a request only the mini asks here alone: a pane's, or a thread's that refused the question", async () => {
+  for (const view of [{ ...asking, threadId: null, asked: "mini" as const }, { ...asking, asked: "mini" as const }]) {
+    bridge.settle.mockClear();
+    await render(view);
+    await press("[data-mini-allow]");
+    expect(calls.sends).toEqual([]);
+    expect(bridge.settle).toHaveBeenCalledWith("s-1", true);
+    await act(async () => root!.unmount());
+    root = null;
+  }
 });
 
 it("says it is using the screen with 멈추기, then what it did, and opens the conversation from the arrow", async () => {
@@ -131,5 +137,6 @@ it("reads only a view of the contract's shape", () => {
   expect(readMiniView(asking)).toEqual(asking);
   expect(readMiniView({ ...asking, id: "" })).toBeNull();
   expect(readMiniView({ ...asking, threadId: 0 })).toBeNull();
+  expect(readMiniView({ ...asking, asked: "later" })).toBeNull();
   expect(readMiniView({ kind: "done", id: "s", threadId: null, line: "", outcome: "won", action: "click", label: "", key: null, typed: 0 })).toBeNull();
 });

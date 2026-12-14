@@ -13,6 +13,7 @@
 
 import type { AdNode, AdRect, AdSnapshot, AdWindow } from "../agentDesktop";
 import type { PhysicalAction, PhysicalPoint } from "../act/contract";
+import { elementLabel } from "../act/ladders";
 
 /** What a screen step drives: agent-desktop's headed commands, in its own unit (points on macOS, pixels on Windows). */
 export type HeadedTool = {
@@ -45,8 +46,14 @@ export const TYPE_CHUNK = 24;
 /** Times the target is brought to the front again within one step before it fails. */
 export const REFOCUS_LIMIT = 4;
 
-/** A stop the operator pressed: checked between the parts of a step; the part in flight is ended by the tool's owner. */
-export type StopSignal = { readonly stopped: boolean };
+/**
+ * A stop the operator pressed: checked between the parts of a step; the part in flight is ended by the tool's owner.
+ * The step sets `restoring` while it puts the window and the pointer back, which a stop then leaves to finish.
+ */
+export type StopSignal = { readonly stopped: boolean; restoring: boolean };
+
+/** How far, in the tool's unit, a re-read target may stand from where the step was asked before it counts as gone. */
+export const TARGET_DRIFT = 48;
 
 class Stopped extends Error {}
 
@@ -70,6 +77,25 @@ function focusedNode(node: AdNode, point: PhysicalPoint | undefined): AdNode | n
   return best;
 }
 
+/**
+ * The step's target read again (review O2): the element named `label` at or nearest `point`, within `TARGET_DRIFT`,
+ * with its center to act at; null when the window no longer shows it there, so a late answer never presses
+ * whatever moved under the old point.
+ */
+export function findTarget(tree: AdNode, label: string, point: PhysicalPoint): PhysicalPoint | null {
+  let best: { at: PhysicalPoint; distance: number } | null = null;
+  const visit = (node: AdNode) => {
+    if (node.bounds && elementLabel(node, "") === label) {
+      const center = { x: node.bounds.x + node.bounds.width / 2, y: node.bounds.y + node.bounds.height / 2 };
+      const distance = inside(node.bounds, point) ? 0 : Math.hypot(center.x - point.x, center.y - point.y);
+      if (distance <= TARGET_DRIFT && (!best || distance < best.distance)) best = { at: { ...point, ...center }, distance };
+    }
+    for (const child of node.children ?? []) visit(child);
+  };
+  visit(tree);
+  return (best as { at: PhysicalPoint } | null)?.at ?? null;
+}
+
 const inside = (rect: AdRect, point: { x: number; y: number }) => point.x >= rect.x && point.x <= rect.x + rect.width && point.y >= rect.y && point.y <= rect.y + rect.height;
 
 /** Splits `text` into `TYPE_CHUNK`-character parts, never inside a surrogate pair. */
@@ -87,6 +113,10 @@ export function chunks(text: string): string[] {
  */
 export async function runScreenStep(action: PhysicalAction, tool: HeadedTool, options: { cursor: () => PhysicalPoint; selectAll: string; stop: StopSignal }): Promise<StepOutcome> {
   const { stop } = options;
+  // Return would send a chat: a line break is never typed with the real keyboard (review S1).
+  if ((action.kind === "fill" || action.kind === "type") && /[\r\n]/.test(action.text)) {
+    return { outcome: "failed", did: "failed (line_break): nothing was done", typed: 0, restored: true, refocused: 0, code: "line_break" };
+  }
   const cursor = options.cursor();
   const before = await tool.windows();
   const front = before.find((window) => window.is_focused) ?? null;
@@ -148,9 +178,19 @@ export async function runScreenStep(action: PhysicalAction, tool: HeadedTool, op
     return refocused > before;
   };
 
+  /** Reads the window again and moves the point to the target where it stands now, or fails `target_moved`. */
+  const resolve = async () => {
+    if (!point || !action.label) return;
+    check();
+    const found = findTarget((await tool.snapshot(action.windowId)).tree, action.label, point);
+    if (!found) throw new Error("target_moved");
+    point = found;
+  };
+
   let result: Omit<StepOutcome, "restored" | "refocused">;
   try {
     await ensureFront(true);
+    if (action.kind !== "press" && !(action.kind === "submit" && action.method === "press")) await resolve();
     check();
     switch (action.kind) {
       case "click":
@@ -193,6 +233,7 @@ export async function runScreenStep(action: PhysicalAction, tool: HeadedTool, op
         ? { outcome: "stopped", did: `stopped by the operator: ${what}`, typed }
         : { outcome: "failed", did: `failed (${failureCode(error)}): ${what}`, typed, code: failureCode(error) };
   }
+  stop.restoring = true;
   const restored = await restore(tool, front, action.windowId, cursor);
   return { ...result, restored, refocused };
 }
