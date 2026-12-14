@@ -140,6 +140,11 @@ impl AppActCommand {
         }
     }
 
+    /// Whether the command changes the window: anything but a read.
+    pub fn acts(&self) -> bool {
+        !matches!(self.action, AppActAction::Read)
+    }
+
     pub fn is_submit(&self) -> bool {
         matches!(self.action, AppActAction::Submit { .. })
     }
@@ -210,18 +215,19 @@ pub fn forward(
             "reason": result.map(|result| result["reason"].clone()),
         }));
     }
-    answer.map_err(|error| refusal(error, command.is_submit()))
+    answer.map_err(|error| refusal(error, command.acts()))
 }
 
+/// What the caller of an act whose answer was lost is told: it may have
+/// run, so it is never retried blind (principle 11); the window is read first.
+const ACT_UNKNOWN: &str =
+    "It may have run (a send may have gone): run `hide app read` and check before acting again";
+
 /// What a `hide app` caller is told when the desktop host gave no answer.
-/// A send whose answer was lost may have gone, so it is never retried
-/// blind (principle 11): the caller reads the window first.
-fn refusal(error: HostCallError, submit: bool) -> Failure {
-    const SUBMIT_UNKNOWN: &str =
-        "It may have been sent: run `hide app read` and check before sending again";
+fn refusal(error: HostCallError, acts: bool) -> Failure {
     match error {
-        HostCallError::TimedOut | HostCallError::Unreachable if submit => {
-            ("unconfirmed", SUBMIT_UNKNOWN)
+        HostCallError::TimedOut | HostCallError::Unreachable if acts => {
+            ("unconfirmed", ACT_UNKNOWN)
         }
         HostCallError::NoWindow | HostCallError::Unreachable => (
             "host_unavailable",
@@ -444,6 +450,9 @@ pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
     };
     let answer = match crate::workspace_cli::request_app_act(&mut credential, &cli.command) {
         Ok(answer) => answer,
+        // The command may have reached `hided` before the connection ended:
+        // an act is never told to run again blind, only to read first.
+        Err(reason) if cli.command.acts() => return refusal(&reason, ACT_UNKNOWN),
         Err(reason) => return refusal(&reason, crate::cli::request_next_action(&reason)),
     };
     if answer["ok"] != true {
@@ -861,7 +870,7 @@ mod tests {
     }
 
     #[test]
-    fn a_send_whose_answer_was_lost_is_unconfirmed_never_retried_blind() {
+    fn an_act_whose_answer_was_lost_is_unconfirmed_never_retried_blind() {
         for error in [HostCallError::TimedOut, HostCallError::Unreachable] {
             let (code, next) = refusal(error, true);
             assert_eq!(code, "unconfirmed");
@@ -869,6 +878,10 @@ mod tests {
         }
         assert_eq!(refusal(HostCallError::TimedOut, false).0, "timed_out");
         assert_eq!(refusal(HostCallError::Busy, true).0, "busy");
+        let click = parse(words(&["click", "@s1:e3"]).iter()).unwrap();
+        let read = parse(words(&["read"]).iter()).unwrap();
+        assert!(click.command.acts() && !read.command.acts());
+        assert!(ACT_UNKNOWN.contains("hide app read") && !ACT_UNKNOWN.contains("retry"));
     }
 
     #[test]

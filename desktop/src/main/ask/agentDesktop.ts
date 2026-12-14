@@ -17,7 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ASK_LIMITS } from "../../../../web/src/hostAsk";
 import type { ChildResult } from "../spawn";
-import { Cancelled, SerialChild } from "./serial";
+import { Cancelled, NotStarted, SerialChild } from "./serial";
 
 /** agent-desktop's rectangle, in points on macOS and physical pixels on Windows. */
 export type AdRect = { x: number; y: number; width: number; height: number };
@@ -381,7 +381,14 @@ export class AgentDesktop {
     return readEnvelope(result);
   }
 
+  /**
+   * One act child, bounded from when it was asked for: the act's time left
+   * is fixed now, so one that waits behind a pick's reads starts only with
+   * what is left, and not at all once it ran out (`not_started`, nothing
+   * done).
+   */
   private async runAct(args: readonly string[], deadlineMs: number, homeDir: string): Promise<unknown> {
+    const until = Date.now() + deadlineMs + CHILD_SLACK_MS;
     let result: ChildResult;
     try {
       result = await this.child.run(
@@ -393,9 +400,11 @@ export class AgentDesktop {
           return { ...this.env(), AGENT_DESKTOP_HOME: homeDir };
         },
         false,
+        until,
       );
     } catch (error) {
       if (error instanceof Cancelled) throw new AgentDesktopError("read", "stopped");
+      if (error instanceof NotStarted) throw new AgentDesktopError("read", "not_started");
       throw new AgentDesktopError("read", error instanceof Error ? error.message : String(error));
     }
     return readEnvelope(result);

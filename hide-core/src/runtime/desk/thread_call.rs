@@ -318,12 +318,26 @@ impl Runtime {
                 (thread, item)
             }
         };
-        // The window a source message was asked over is its conversation's
-        // for `hide app` until the next one (mission-156 round 2, A2).
+        // The window a source message was asked over becomes its
+        // conversation's for `hide app` when that message's turn starts,
+        // never while it waits behind a turn under way (mission-156 round 2,
+        // A2, review N1).
         if source.is_some()
             && let Some(picked) = send.picked.take()
         {
-            self.desk_keep_picked(thread, picked);
+            // The message just taken is the last in its thread's line (no
+            // turn starts before `desk_dispatch` below); a reply that did
+            // not join the line (a command left out) holds nothing.
+            let waiting = self
+                .desk
+                .threads
+                .body(thread)
+                .and_then(|body| body.queued.last())
+                .map(|message| message.id)
+                .filter(|last| send.thread.is_none() || item == Some(*last));
+            if let Some(message) = waiting {
+                self.desk_hold_picked(thread, message, picked);
+            }
         }
         // The box it was written in is sent from: the seat it opened ahead
         // is the message's now (mission-132).
@@ -2044,13 +2058,14 @@ pub(super) mod tests {
         assert_eq!(left["row"]["state"], "stopped");
     }
 
-    /// Mission-156 round 2, A2: a hotkey message's picked window is its
-    /// conversation's for `hide app` until the next hotkey message, an
-    /// ordinary reply leaves it, and a field past its cap is refused.
+    /// Mission-156 round 2, A2 and review N1: a hotkey message's window
+    /// becomes its conversation's when that message's turn starts: one that
+    /// waits behind a turn under way changes nothing for that turn, an
+    /// ordinary reply never names one, and a field past its cap is refused.
     #[test]
-    fn a_hotkey_message_s_picked_window_is_its_conversation_s_until_the_next() {
+    fn a_hotkey_message_s_window_is_its_conversation_s_from_its_own_turn() {
         let root = tempfile::tempdir().unwrap();
-        let (mut runtime, _received) = started(root.path());
+        let (mut runtime, received) = started(root.path());
         let picked =
             |window: &str| json!({"app": "Slack", "pid": 42, "window_id": window, "title": "DM"});
         let ask = |text: &str, window: &str| json!({"send": {"text": text, "source": "hotkey", "picked": picked(window)}});
@@ -2063,14 +2078,32 @@ pub(super) mod tests {
                 .map(|(_, picked)| picked.window_id.clone())
         };
         assert_eq!(call(&mut runtime, ask("써줘", "w-1")).unwrap()["thread"], 1);
+        let first = sent(&received);
         assert_eq!(kept(&runtime, 1).as_deref(), Some("w-1"));
-        call(&mut runtime, ask("보내줘", "w-2")).unwrap();
-        assert_eq!(kept(&runtime, 1).as_deref(), Some("w-2"));
+        // Asked over another window while the first turn runs: it waits, and the turn under way keeps acting on w-1.
+        call(&mut runtime, ask("이것도 봐줘", "w-2")).unwrap();
+        assert_eq!(
+            kept(&runtime, 1).as_deref(),
+            Some("w-1"),
+            "a waiting message moves no turn's window"
+        );
         call(
             &mut runtime,
             json!({"send": {"thread": 1, "text": "그리고", "picked": picked("w-9")}}),
         )
         .unwrap();
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Done,
+        });
+        // The waiting hotkey message's turn starts: its window is the conversation's now.
+        let second = sent(&received);
+        assert_eq!(kept(&runtime, 1).as_deref(), Some("w-2"));
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: second.tag,
+            outcome: TurnOutcome::Done,
+        });
         assert_eq!(
             kept(&runtime, 1).as_deref(),
             Some("w-2"),

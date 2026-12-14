@@ -38,6 +38,16 @@ type FakeWorld = {
   sendMovesFocusOnly: boolean;
   /** Buttons drawn above the composer, enough to push it past a read's element cap. */
   manyButtons: number;
+  /** The send button's name and description, as apps label it. */
+  sendName: string;
+  sendDescription?: string;
+  /** A second box of the composer's name appears beside it after the first act child. */
+  twinAfterAct: boolean;
+  twin: boolean;
+  /** The operator rewrites the box while a background write runs. */
+  editDuringSetValue?: string;
+  /** The first act child waits past its time behind a pick's reads and never starts. */
+  firstNotStarted: boolean;
   setValueMode: Mode | "policy_denied" | "perm_denied";
   clickMode: Mode | "unverified_but_applied";
   scrollToMode: "ok" | "unsupported";
@@ -82,6 +92,10 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     focus: "field",
     sendMovesFocusOnly: false,
     manyButtons: 0,
+    sendName: "Send",
+    twinAfterAct: false,
+    twin: false,
+    firstNotStarted: false,
     setValueMode: "ok",
     clickMode: "ok",
     scrollToMode: "ok",
@@ -141,7 +155,8 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
       children: [
         ...(world.composerGone ? [] : [{ ref_id: `@${s}:e2`, role: "textfield", name: "Message", value: world.fieldValue, states: world.focus === "field" ? ["focused"] : [], available_actions: ["SetValue", "TypeText"], bounds: { x: 20, y: row, width: 600, height: 40 } }]),
         { ref_id: `@${s}:e3`, role: "button", name: "Emoji", states: world.buttonPressed ? ["expanded"] : [], available_actions: world.clickMode === "unsupported" ? [] : ["Click"], bounds: { x: 640, y: row, width: 40, height: 40 } },
-        { ref_id: `@${s}:e4`, role: "button", name: "Send", states: world.focus === "send" ? ["focused"] : [], available_actions: ["Click"], bounds: { x: 700, y: row, width: 60, height: 40 } },
+        ...(world.twin ? [{ ref_id: `@${s}:e5`, role: "textfield", name: "Message", value: "", available_actions: ["SetValue"], bounds: { x: 30, y: row, width: 600, height: 40 } }] : []),
+        { ref_id: `@${s}:e4`, role: "button", name: world.sendName, ...(world.sendDescription ? { description: world.sendDescription } : {}), states: world.focus === "send" ? ["focused"] : [], available_actions: ["Click"], bounds: { x: 700, y: row, width: 60, height: 40 } },
       ],
     },
   ];
@@ -182,6 +197,11 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
     world.childBudgets.push({ at: clock.now, ms });
     clock.now += world.actCost;
     if (world.shiftAfterAct && !world.shifted) world.shifted = world.shiftAfterAct;
+    if (world.twinAfterAct) world.twin = true;
+    if (world.firstNotStarted) {
+      world.firstNotStarted = false;
+      throw new AgentDesktopError("read", "not_started");
+    }
   };
   const reader: ActReader = {
     actFolder: (seq) => `/tmp/act-${seq}`,
@@ -207,6 +227,7 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
       if (world.setValueMode === "perm_denied") throw new AgentDesktopError("permission", "PERM_DENIED");
       if (world.setValueMode === "unsupported") throw new AgentDesktopError("read", "ACTION_NOT_SUPPORTED");
       if (world.setValueMode === "policy_denied") throw new AgentDesktopError("read", "POLICY_DENIED");
+      if (world.editDuringSetValue !== undefined) world.fieldValue = world.editDuringSetValue;
       if (world.setValueMode === "ok") world.fieldValue = world.oneLineField ? value.replace(/[\r\n]/g, "") : value;
       return {};
     },
@@ -527,6 +548,56 @@ describe("ActHost", () => {
     const { act } = makeHarness();
     const read = ok(await act({ conversationId: "thread:4", action: { kind: "read" } }));
     expect(ok(await act({ conversationId: "thread:4", action: { kind: "click", ref: refOf(read.read, "Message") } }))).toMatchObject({ changed: false, observed: "the field has the focus" });
+  });
+
+  it("reads the box again before pressing Return into it, and refuses when the focus moved away since the agent's read", async () => {
+    const { act, world } = makeHarness({ fieldValue: "초안" });
+    const read = ok(await act({ conversationId: "thread:9", action: { kind: "read" } }));
+    world.focus = "send";
+    expect(await act({ conversationId: "thread:9", action: { kind: "submit", ref: refOf(read.read, "Message") } })).toMatchObject({ status: "refused", code: "use_send_button" });
+    expect(world.pressCalls).toEqual([]);
+    expect(world.messages).toEqual(["hello"]);
+  });
+
+  it("refuses a click or an activating key on any control whose name or description speaks of sending", async () => {
+    for (const label of [{ sendName: "Send (Enter)" }, { sendName: "메시지 전송" }, { sendName: "↑", sendDescription: "Send message" }]) {
+      const { act, world } = makeHarness({ fieldValue: "초안", ...label });
+      const read = ok(await act({ conversationId: "thread:4", action: { kind: "read" } }));
+      const send = read.read.elements.find((element) => element.role === "button" && element.name !== "Emoji")!.ref;
+      expect(await act({ conversationId: "thread:4", action: { kind: "click", ref: send } }), JSON.stringify(label)).toMatchObject({ status: "refused", code: "use_submit" });
+      expect(await act({ conversationId: "thread:4", action: { kind: "press", key: "space", ref: send } }), JSON.stringify(label)).toMatchObject({ status: "refused", code: "use_submit" });
+      expect(world.clickCalls).toEqual([]);
+      expect(world.pressCalls).toEqual([]);
+      expect(world.messages).toEqual(["hello"]);
+    }
+  });
+
+  it("never takes the send button's own focus for a send when the box held no text", async () => {
+    const { act, world } = makeHarness({ fieldValue: "", sendMovesFocusOnly: true });
+    const read = ok(await act({ conversationId: "thread:9", action: { kind: "read" } }));
+    expect(await act({ conversationId: "thread:9", action: { kind: "submit", ref: refOf(read.read, "Send") } })).toMatchObject({ status: "refused", code: "unconfirmed" });
+    expect(world.messages).toEqual(["hello"]);
+  });
+
+  it("calls a step whose child never started (its time ran out in the line) timed out, not unconfirmed", async () => {
+    const { act, world } = makeHarness({ firstNotStarted: true });
+    const read = ok(await act({ conversationId: "thread:6", action: { kind: "read" } }));
+    expect(await act({ conversationId: "thread:6", action: { kind: "fill", ref: refOf(read.read, "Message"), text: "글" } })).toMatchObject({ status: "refused", code: "timed_out" });
+    expect(world.fieldValue).toBe("");
+  });
+
+  it("stops a background write over the whole field when the operator changed the field meanwhile", async () => {
+    const { act, world } = makeHarness({ fieldValue: "앞", typeMode: "unsupported", setValueMode: "silent_noop", editDuringSetValue: "사람이 고친 글" }, "win32");
+    expect(await act({ conversationId: "thread:11", action: { kind: "type", text: "뒤" } })).toMatchObject({ status: "refused", code: "unconfirmed" });
+    expect(world.msaaBounds).toEqual([]);
+    expect(world.fieldValue).toBe("사람이 고친 글");
+  });
+
+  it("sends no write and no point to a box it cannot tell apart from another of the same name", async () => {
+    const { act, world } = makeHarness({ setValueMode: "silent_noop", twinAfterAct: true });
+    const read = ok(await act({ conversationId: "thread:2", action: { kind: "read" } }));
+    expect(world.twin).toBe(false);
+    expect(await act({ conversationId: "thread:2", action: { kind: "fill", ref: refOf(read.read, "Message"), text: "글" } })).toMatchObject({ status: "refused", code: "element_not_found" });
   });
 
   it("reads the window again before a ref-less action, so it never acts on the agent's older read", async () => {
