@@ -552,7 +552,7 @@ export const PaneView = memo(function PaneView({
       {/* ⌘F's bar is the pane's own, at its width (docs/ui-behavior/agent-panes.md): under the head over the terminal, under the turn row over the conversation. */}
       {focused && !conversation ? <FindBar actions={actions} paneId={paneId} /> : null}
       <div className="relative min-h-0 flex-1">
-        <div ref={setHost} className="absolute inset-0 overflow-hidden" data-terminal-host={paneId} onContextMenu={openTerminalMenu} />
+        <div ref={setHost} className="absolute inset-0 overflow-hidden bg-(--terminal-ground,var(--background))" data-terminal-host={paneId} onContextMenu={openTerminalMenu} />
         {refusal?.pane_id === paneId ? (
           <div className="absolute inset-x-0 top-0 flex items-center gap-sm bg-card px-sm py-xxs text-caption text-destructive" data-pane-attachment-refusal="true">
             <span className="min-w-0 flex-1 truncate">{refusalText(refusal.reason, t)}</span>
