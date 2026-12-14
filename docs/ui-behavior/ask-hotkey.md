@@ -9,7 +9,7 @@ Desktop owner: `desktop/src/main/ask/hotkey.ts` (`AskHotkey`), `desktop/src/main
 
 Ask with a hotkey lets the operator press a chord anywhere, pick what is on the screen and ask Hide about it.
 The chord is ⌘⇧Space on macOS and Ctrl+Shift+Space on Windows.
-It is off until the operator turns it on with the checkable `⌘⇧Space로 묻기` item under Settings in the app menu (Windows: the same item in the tray's menu too); the choice is kept in `ask-hotkey.json` in the profile and taken again at the next launch.
+It is off until the operator turns it on with the checkable `⌘⇧Space 단축키로 묻기` item under Settings in the app menu (Windows: the same item in the tray's menu too); the choice is kept in `ask-hotkey.json` in the profile and taken again at the next launch.
 When another app already holds the chord, the item stays unchecked, the stored choice is off, and a system notification says so (`ask.hotkey_taken` in the host log); nothing else changes.
 The app stays running when its last window closes on every system, so the chord answers with no window open: on macOS the Dock icon opens a window again, and on Windows and Linux a tray icon does, with `Hide 열기`, the switch and Quit in its menu.
 Quitting from the menu or the tray still quits, and a ready update is installed when the last window closes on macOS and Windows, as quitting would (a Linux package's install asks for a password, so it waits for the operator's own quit).
