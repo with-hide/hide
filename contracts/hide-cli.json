@@ -13660,9 +13660,313 @@
             ],
             "repeats_at_most": null,
             "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [],
+            "command": "app read",
+            "options": [
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "ref",
+                    "value": {
+                        "type": "ref"
+                    }
+                },
+                {
+                    "name": "text",
+                    "value": {
+                        "type": "any"
+                    }
+                }
+            ],
+            "command": "app fill",
+            "options": [
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "ref",
+                    "value": {
+                        "type": "ref"
+                    }
+                }
+            ],
+            "command": "app click",
+            "options": [
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "target",
+                    "value": {
+                        "of": [
+                            {
+                                "type": "one_of",
+                                "values": [
+                                    "up",
+                                    "down",
+                                    "left",
+                                    "right"
+                                ]
+                            },
+                            {
+                                "type": "ref"
+                            }
+                        ],
+                        "type": "either"
+                    }
+                }
+            ],
+            "command": "app scroll",
+            "options": [
+                {
+                    "name": "--amount",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned32"
+                    }
+                },
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "text",
+                    "value": {
+                        "type": "filled"
+                    }
+                }
+            ],
+            "command": "app type",
+            "options": [
+                {
+                    "name": "--ref",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "ref"
+                    }
+                },
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "key",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "app press",
+            "options": [
+                {
+                    "name": "--ref",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "ref"
+                    }
+                },
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "ref",
+                    "required": false,
+                    "value": {
+                        "type": "ref"
+                    }
+                }
+            ],
+            "command": "app submit",
+            "options": [
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
         }
     ],
-    "digest": "sha256:a65afee42958df00f7dea8f4d405513719a5e32d5f5dc1661218d5dcec0df004",
+    "digest": "sha256:c468431646e0adf1cf6b65033078e638beb66f1003a0fcaffcbc897a545b0bac",
     "envelopes": {
         "access": {
             "answer": "value",
@@ -13670,6 +13974,11 @@
             "ok": "ok"
         },
         "agent": {
+            "answer": "value",
+            "code": "error.code",
+            "ok": "ok"
+        },
+        "app": {
             "answer": "value",
             "code": "error.code",
             "ok": "ok"

@@ -858,15 +858,6 @@ fn revoke_agent() -> ureq::Agent {
         .into()
 }
 
-fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(REQUEST_TIMEOUT))
-        .max_redirects(0)
-        .proxy(None)
-        .build()
-        .into()
-}
-
 /// Every question hided asks this machine's window: a JSON body posted to
 /// `path` of its gateway with the control token, which the window checks in
 /// one place (`BrowserCdpGateway.controlled`).
