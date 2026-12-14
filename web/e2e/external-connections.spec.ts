@@ -8,7 +8,7 @@ import { startFixture } from "./engine-fixture";
 import { prepareBotSeat } from "./bot-seat";
 import { startHided } from "./hided-fixture";
 import { ok, toolRunner } from "./outside-tool";
-import { enterWorkspace } from "./wire";
+import { enterWorkspace, showTasks } from "./wire";
 
 test.describe.configure({ timeout: 180_000 }); // wait-ok: a fixture and a daemon, started and stopped whole
 
@@ -40,9 +40,12 @@ test("old requests leave no row, corner notice, Overview entry or route to a ful
     }
     await page.locator("[data-sidebar-overview]").click();
     await expect(page.locator("[data-overview-page]")).toBeVisible();
-    await expect(page.locator("[data-graph-connection-ask]")).toHaveCount(0);
+    // Old requests named the program in Overview, the sidebar and the corner notice.
+    await expect(page.locator("[data-overview-page]")).not.toContainText("nightly");
     await page.keyboard.press("Escape");
-    await expect(page.locator("[data-connection-ask], [data-connection-notice]")).toHaveCount(0);
+    const tasks = await showTasks(page);
+    await expect(tasks).not.toContainText("nightly");
+    await expect(page.getByText(/nightly/)).not.toBeVisible();
     await page.locator("[data-open-settings]").click();
     await page.locator('[data-settings-tab="bots"]').click();
     await expect(page.locator('[data-settings-tab="externalTools"], [data-access-create-dialog="full"], [data-access-create="full"]')).toHaveCount(0);

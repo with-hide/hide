@@ -44,7 +44,7 @@ export const HIDE_BOT_SCENES = [
   { state: "mission-done", label: "미션 완료 (with-hide/hide issue 3802 ②, mission-149): the operator's answer as the conversation's one line `M140 물음: … → 나: …`, where it was given, with the bot's reply after it, then the completion card with what waits to merge, 보고서 보기 and PR 목록" },
   { state: "child-work", label: "답글줄 둘째 줄 (operator 2026-12-10, child-working-9 B): sessions at work, a mission running, a mission and sessions, a session asking for approval, a mission's turn, a merge wait, the bot thinking over a session, and a thread whose work all ended" },
   { state: "running", label: "도는 중 (mission-135 running-tray-bot): a thread whose session still works and whose agent still runs a subagent and a background command, one line in the tray over its box, unfolded a row each" },
-  { state: "connection", label: "외부 연결 ③: a thread Hermes opened from outside, its posts under Hermes and 외부 연결, its question answered by Hermes and the approval saying only Hide answers it (PRD external-connections B11-B13; final3.html ③)" },
+  { state: "connection", label: "외부 연결 ③: a local post marked 나 · Muse에서 beside a thread Hermes opened from outside, its posts under Hermes and 외부 연결, its question answered by Hermes and the approval saying only Hide answers it (PRD external-connections B11-B13; final3.html ③)" },
   { state: "room-quote", label: "인용해 말하기 (mission-135): thread 43's last reply quoted over the room's box with the thread's band and ✕, the box taking the keyboard" },
   { state: "room-quoted", label: "인용해 말하기: the new post sent with the quote, its row in the room and its thread's first post each under the quote, which opens thread 43" },
   { state: "delete-plain", label: "스레드 지우기 (with-hide/hide issue 3784): a thread that started no session, one 지우기 and nothing running on" },
@@ -599,7 +599,11 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     const cards = [jobs.mention!, jobs["1a"]!, ...extra.map((id) => jobs[id]!)].map((card) => ({ ...card, thread, ...(tabbed && card.id in WORKSPACE_MARKS ? { mark: WORKSPACE_MARKS[card.id]! } : {}), ...(card.id === "conductor" ? { outputs: [OUTPUTS.notes, OUTPUTS.light3], mission: { ...MISSION, id: "mission-124" } } : {}) }));
     const sessions = many ? sessionRows(now, cards) : null;
     const connected = state === "connection";
-    const shownList = connected ? list.map((one) => (one.number === thread ? { ...one, opener: HERMES } : one))
+    const shownList = connected ? list.map((one) => {
+      if (one.number === thread) return { ...one, opener: HERMES };
+      if (one.number === 42) return { ...one, opener: { kind: "operator" as const, from: "Muse" } };
+      return one;
+    })
       : state === "running" ? list.map((one) => (one.number === thread ? { ...one, ...runningWork(now) } : one)) : list;
     const opened = shownList.find((one) => one.number === thread);
     configureDeskThreadCalls((event) => {

@@ -1,4 +1,5 @@
-// Check the phone bundle with the computer's optional author fields through the room and opened thread.
+// Only the bundled phone page exercises the computer's optional writer fields
+// through frame decoding, a tap on the room row and rendering the waiting posts.
 import { expect } from "@playwright/test";
 import { pairRelay, relayTest as test } from "./phone-relay-fixture";
 

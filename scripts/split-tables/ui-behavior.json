@@ -194,6 +194,8 @@
         "web/src/externalTools.ts",
         "web/src/components/desk/glance-connections.tsx",
         "web/src/components/desk/post-author.tsx",
+        "web/src/mobile/BotThread.tsx",
+        "web/src/mobile/botDesk.ts",
         "hide-core/src/runtime/access.rs"
       ],
       "sections": []
