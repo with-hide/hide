@@ -55,6 +55,7 @@ import {
   findScrollContainer,
   findScrollbar,
   fitReadView,
+  heldOnOneLine,
   indexNodes,
   isNodeVisible,
   nextScrollbarValue,
@@ -567,7 +568,10 @@ export class ActHost {
     // The field must still be there and hold exactly the text: a field gone is never an empty one.
     const judge = (after: ReadSession): string | null => {
       const matched = findMatchingNode(after.snapshot.tree, node);
-      return matched && fieldValueMatches(readFieldText(matched), text) ? "field value verified" : null;
+      if (!matched) return null;
+      const held = readFieldText(matched);
+      if (fieldValueMatches(held, text)) return "field value verified";
+      return heldOnOneLine(held, text) ? "field value verified on one line: the field keeps no line breaks" : null;
     };
     const changed = !fieldValueMatches(readFieldText(node), text);
 

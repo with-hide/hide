@@ -30,6 +30,8 @@ type FakeWorld = {
   /** Clearing closes the composer instead of emptying it: the field leaves the window. */
   clearRemovesField: boolean;
   composerGone: boolean;
+  /** The composer keeps one line, as a browser's `<input>` does: a line break written into it is dropped. */
+  oneLineField: boolean;
   setValueMode: Mode | "policy_denied" | "perm_denied";
   clickMode: Mode | "unverified_but_applied";
   scrollToMode: "ok" | "unsupported";
@@ -70,6 +72,7 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     shifted: 0,
     clearRemovesField: false,
     composerGone: false,
+    oneLineField: false,
     setValueMode: "ok",
     clickMode: "ok",
     scrollToMode: "ok",
@@ -187,7 +190,7 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
       if (world.setValueMode === "perm_denied") throw new AgentDesktopError("permission", "PERM_DENIED");
       if (world.setValueMode === "unsupported") throw new AgentDesktopError("read", "ACTION_NOT_SUPPORTED");
       if (world.setValueMode === "policy_denied") throw new AgentDesktopError("read", "POLICY_DENIED");
-      if (world.setValueMode === "ok") world.fieldValue = value;
+      if (world.setValueMode === "ok") world.fieldValue = world.oneLineField ? value.replace(/[\r\n]/g, "") : value;
       return {};
     },
     actClear: async (_ref, _home, ms) => {
@@ -332,6 +335,14 @@ describe("ActHost", () => {
     expect(winFill).toMatchObject({ changed: true, via: "msaa_value" });
     expect(winFill.attempts.map((a) => [a.step, a.outcome])).toEqual([["set_value", "unchanged"], ["msaa_value", "verified"]]);
     expect(win.world.msaaBounds).toEqual([{ x: 20, y: 550, width: 600, height: 40 }]);
+  });
+
+  it("takes a one-line field that dropped the line breaks as written, and says so", async () => {
+    const { act, world } = makeHarness({ oneLineField: true });
+    const read = ok(await act({ conversationId: "thread:1", action: { kind: "read" } }));
+    const filled = ok(await act({ conversationId: "thread:1", action: { kind: "fill", ref: refOf(read.read, "Message"), text: "첫 줄\n둘째 줄" } }));
+    expect(filled.observed).toContain("one line");
+    expect(world.fieldValue).toBe("첫 줄둘째 줄");
   });
 
   it("never takes a field that is gone for an emptied one", async () => {
