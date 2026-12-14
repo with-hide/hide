@@ -263,7 +263,8 @@ export type ActRefusalCode =
   | "read_failed"
   | "invalid_request"
   | "ambiguous_target"
-  | "unconfirmed";
+  | "unconfirmed"
+  | "use_send_button";
 
 export type ActResult =
   | {
@@ -308,6 +309,7 @@ export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
   "invalid_request",
   "ambiguous_target",
   "unconfirmed",
+  "use_send_button",
 ]);
 
 export const ACT_PHYSICAL_REASONS: ReadonlySet<ActPhysicalReason> = new Set([
