@@ -46,19 +46,18 @@ export const ACT_MAX_SCROLL_AMOUNT = 50;
 export const ACT_MAX_ATTEMPTS = 8;
 
 /**
- * Keys that submit a message or form, with any modifiers before them
- * (`return`, `cmd+enter`, `alt+shift+return`), which belong to `hide app
- * submit`, never `hide app press` (A4: "써줘" stops at the box; only "보내줘"
- * sends).
+ * Keys that send a message or submit a form, with any modifiers before them
+ * (`return`, `cmd+enter`, `alt+shift+return`): `hide app press` refuses
+ * them (`send_by_user`). This round, writing stops at the box ("써줘") and
+ * sending is the operator's own (the operator's decision of 2026-12-15).
  */
-const SUBMIT_KEYS: ReadonlySet<string> = new Set(["return", "enter", "kp_enter", "numpadenter"]);
+const SEND_KEYS: ReadonlySet<string> = new Set(["return", "enter", "kp_enter", "numpadenter"]);
 
 /**
- * Words that name sending in a control's name or description: `click` and an
- * activating key on such a control are refused (`use_submit`), since sending
- * is `submit` alone, logged with its conversation (A4). A label that only
- * might send ("보내기 예약", "Send (Enter)", "메시지 전송") counts: an
- * unclear send goes through `submit` too.
+ * Words that name sending in a control's name or description: `click`, and
+ * Space while such a control has the focus, are refused (`send_by_user`),
+ * since sending is the operator's own. A label that only might send
+ * ("보내기 예약", "Send (Enter)", "메시지 전송") counts too.
  */
 const SEND_WORDS = /(^|[^a-z])(send|submit|post|reply)([^a-z]|$)|보내|전송|게시|제출|답장|送信|发送|發送/;
 
@@ -114,8 +113,7 @@ export type ActAction =
   | { kind: "click"; ref: string }
   | { kind: "scroll"; direction?: ActDirection; ref?: string; amount?: number }
   | { kind: "type"; text: string; ref?: string }
-  | { kind: "press"; key: string; ref?: string }
-  | { kind: "submit"; ref?: string };
+  | { kind: "press"; key: string; ref?: string };
 
 /** Host call frame sent by `hided` over `POST /app-act`. */
 export type ActRequest = {
@@ -199,19 +197,6 @@ export type PhysicalAction =
       amount: number;
       /** No list to scroll was found: the wheel goes to the whole window, at its center where it stands then. */
       whole?: true;
-    }
-  | {
-      kind: "submit";
-      method: "click" | "press";
-      app: string;
-      windowId: string;
-      windowTitle: string;
-      /** The page's address when the window is a browser's, read with the step (`addressOf`): a screen step acts only on the same page. */
-      address?: string;
-      ref?: string;
-      label: string;
-      point?: PhysicalPoint;
-      key?: string;
     };
 
 export type ActReadElement = {
@@ -275,7 +260,7 @@ export type ActRefusalCode =
   | "window_not_found"
   | "stale_ref"
   | "element_not_found"
-  | "use_submit"
+  | "send_by_user"
   | "use_fill"
   | "permission_denied"
   | "unsupported_os"
@@ -286,7 +271,7 @@ export type ActRefusalCode =
   | "invalid_request"
   | "ambiguous_target"
   | "unconfirmed"
-  | "use_send_button";
+  | "not_focused";
 
 export type ActResult =
   | {
@@ -328,7 +313,7 @@ export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
   "window_not_found",
   "stale_ref",
   "element_not_found",
-  "use_submit",
+  "send_by_user",
   "use_fill",
   "permission_denied",
   "unsupported_os",
@@ -339,7 +324,7 @@ export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
   "invalid_request",
   "ambiguous_target",
   "unconfirmed",
-  "use_send_button",
+  "not_focused",
 ]);
 
 export const ACT_PHYSICAL_REASONS: ReadonlySet<ActPhysicalReason> = new Set([
@@ -376,13 +361,13 @@ export function normalizeKeyCombo(key: string): string {
 }
 
 /**
- * Whether `key` is a submit key combo refused on `hide app press` (must use
- * `hide app submit`): its key, the last part as agent-desktop reads it,
- * whatever the modifiers before it, is Return or Enter.
+ * Whether `key` sends, refused on `hide app press` (`send_by_user`): its key,
+ * the last part as agent-desktop reads it, whatever the modifiers before it,
+ * is Return or Enter.
  */
-export function isSubmitKey(key: string): boolean {
+export function isSendKey(key: string): boolean {
   const parts = normalizeKeyCombo(key).split("+");
-  return SUBMIT_KEYS.has(parts[parts.length - 1] ?? "");
+  return SEND_KEYS.has(parts[parts.length - 1] ?? "");
 }
 
 /** A control character a field's text may not hold: anything below space but a line break or a tab, and DEL. */
@@ -446,9 +431,6 @@ function parseAction(value: unknown): ActAction | null {
       if (!isNonEmptyLine(value.key, 64)) return null;
       if (value.ref !== undefined && !isActRef(value.ref)) return null;
       return { kind: "press", key: value.key, ...(value.ref === undefined ? {} : { ref: value.ref }) };
-    case "submit":
-      if (value.ref !== undefined && !isActRef(value.ref)) return null;
-      return { kind: "submit", ...(value.ref === undefined ? {} : { ref: value.ref }) };
     default:
       return null;
   }
@@ -507,8 +489,6 @@ function isPhysicalAction(value: unknown): value is PhysicalAction {
       return typeof value.key === "string" && (value.point === undefined || isPoint(value.point));
     case "scroll":
       return isPoint(value.point) && typeof value.direction === "string" && DIRECTIONS.has(value.direction) && typeof value.amount === "number" && Number.isInteger(value.amount) && value.amount >= 1;
-    case "submit":
-      return (value.method === "click" || value.method === "press") && (value.point === undefined || isPoint(value.point)) && (value.key === undefined || typeof value.key === "string");
     default:
       return false;
   }

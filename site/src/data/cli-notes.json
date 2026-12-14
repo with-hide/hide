@@ -697,11 +697,7 @@
     "example": "hide app type 'notes' --ref @s1:e2"
   },
   "app press": {
-    "line": "Sends a non-submit key combo (such as escape or tab) to the target app window and re-reads to confirm; Return/Enter is refused so sending goes through hide app submit.",
+    "line": "Sends a key combo (such as escape or tab) to the target app window and re-reads to confirm; Return/Enter, and Space on a send control, are refused: sending is the operator's own.",
     "example": "hide app press escape"
-  },
-  "app submit": {
-    "line": "Sends a message or submits a form in the target app window (clicking a send button ref or sending Return once) when the operator's latest message explicitly asked to send; logged with the conversation id.",
-    "example": "hide app submit @s1:e4"
   }
 }

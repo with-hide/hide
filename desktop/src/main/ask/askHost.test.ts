@@ -303,7 +303,7 @@ describe("a press", () => {
 
   // Round 3, O4: an overlay that could not be remade at a pick's end, and again at the next press, left a pick with no overlay.
   it("ends the next press's pick and says so when its overlay cannot be made either", async () => {
-    const { host, closePick, logged } = setup();
+    const { host, closePick, logged, updates } = setup();
     host.warm();
     await host.press();
     await flush();
@@ -314,6 +314,10 @@ describe("a press", () => {
     await flush();
     expect(world.notified).toEqual(["ask-failed"]);
     expect(logged.some(([event, fields]) => event === "ask.pick_failed" && (fields as { reason: string }).reason === "overlay")).toBe(true);
+    // Recheck O4: the failed pick's small window opened again after the notice and stayed reading.
+    const ask = world.windows.find((window) => String((window.options.webPreferences as { preload?: string } | undefined)?.preload).endsWith("ask-preload.js"))!;
+    expect(ask.visible).toBe(false);
+    expect((updates().at(-1) as unknown as { picking: boolean }).picking).toBe(false);
     world.overlaysFail = false;
     host.cool();
   });

@@ -178,6 +178,38 @@ describe("inspector hit-testing (I2, I5)", () => {
     expect(elementAt(extractPickElements(unnamed, WIN, DISPLAYS, []), { x: 800, y: 600 })).toMatchObject({ role: "table" });
   });
 
+  // Recheck F1: a web page's unnamed wrapper carries an action, so its blank space picked the whole page as one element.
+  it("drops an unnamed page-sized group even when it has an action, and keeps what is inside it", () => {
+    // The shape of the Aside test page: the wrapper about 82 % of the window, a smaller clickable card, a table and a button inside.
+    const page = box(130, 160, 720, 540);
+    const tree: AdNode = {
+      role: "window",
+      bounds: WIN,
+      children: [
+        {
+          role: "group",
+          available_actions: ["Click"],
+          bounds: page,
+          children: [
+            { role: "group", available_actions: ["Click"], bounds: box(140, 170, 300, 200), children: [{ role: "statictext", value: "카드", bounds: box(150, 180, 40, 20) }] },
+            { role: "table", bounds: box(460, 170, 380, 300), children: [{ role: "cell", bounds: box(470, 180, 100, 30), children: [{ role: "statictext", value: "1", bounds: box(472, 182, 20, 20) }] }] },
+            { role: "button", name: "보내기", available_actions: ["Click"], bounds: box(140, 600, 80, 30) },
+          ],
+        },
+      ],
+    };
+    const elements = extractPickElements(tree, WIN, DISPLAYS, []);
+    // Blank space on the page picks no element (the click then takes the window), and nothing listed is the page.
+    expect(elementAt(elements, { x: 600, y: 600 })).toBeNull();
+    expect(elements.some((element) => element.id === "0")).toBe(false);
+    expect(elementAt(elements, { x: 300, y: 300 })).toMatchObject({ role: "group", id: "0.0" });
+    expect(elementAt(elements, { x: 800, y: 450 })).toMatchObject({ role: "table" });
+    expect(elementAt(elements, { x: 150, y: 610 })).toMatchObject({ role: "button", name: "보내기" });
+    // A named one of the same size is a real element and stays.
+    const named = { ...tree, children: [{ ...tree.children![0]!, name: "본문" }] };
+    expect(elementAt(extractPickElements(named, WIN, DISPLAYS, []), { x: 600, y: 600 })).toMatchObject({ id: "0" });
+  });
+
   it("reads a Windows web heading, a statictext with the subrole heading, as the heading over its own text", () => {
     // The shape Windows' reader gave for an <h2> in Aside: the heading's text again as a smaller statictext inside it.
     const tree: AdNode = {

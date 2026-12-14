@@ -30,7 +30,7 @@ import {
   hasLineBreak,
   isActivatingKey,
   isSendControl,
-  isSubmitKey,
+  isSendKey,
   parseActRequest,
   type ActAction,
   type ActDirection,
@@ -52,7 +52,6 @@ import {
   directionToward,
   elementLabel,
   fieldValueMatches,
-  detectSendEffect,
   findComposer,
   findSameNode,
   isEditable,
@@ -178,7 +177,20 @@ function attemptOf(step: string, attempted: Attempted, unchanged: string): ActSt
   return { step, outcome: "unchanged", detail: unchanged };
 }
 
-const gone = (): ActResult => refused("element_not_found", "The element is no longer in the window", "Run `hide app read` and act on a fresh ref");
+/**
+ * Sending is the operator's own this round (the operator's decision of
+ * 2026-12-15): writing stops at the box, and anything that would send is
+ * refused with the line the agent passes on.
+ */
+const sendByUser = (why: string): ActResult =>
+  refused("send_by_user", `${why}: Hide does not send for you`, "Tell the operator the text is in the box and ask them to press send themselves");
+
+const gone = (): ActResult => refused("element_not_found", "The element is no longer in the window, or another element took its place", "Run `hide app read` and act on a fresh ref");
+
+const noListAround = (): ActResult =>
+  refused("element_not_found", "No list around the element scrolls it into view", "Run `hide app read` and scroll the list it is in by direction, or by a ref inside that list");
+
+const listGone = (): ActResult => refused("element_not_found", "The list it scrolled is no longer in the window", "Run `hide app read` and scroll by a fresh ref");
 
 export class ActHost {
   /** The running act's default window, deadline and whether it started a step that acts: acts run one at a time (`queue`). */
@@ -240,13 +252,7 @@ export class ActHost {
     if ((this.deps.platform !== "darwin" && this.deps.platform !== "win32") || !this.deps.reader) {
       return refused("unsupported_os", "App actions are supported on macOS and Windows only", "See docs/INSTALL.md for system support");
     }
-    if (request.action.kind === "press" && isSubmitKey(request.action.key)) {
-      return refused(
-        "use_submit",
-        "Return/Enter submits a message or form and cannot be sent via press",
-        "Use `hide app submit` only when the operator's latest message explicitly asked to send",
-      );
-    }
+    if (request.action.kind === "press" && isSendKey(request.action.key)) return sendByUser("Return/Enter sends a message or submits a form");
     // A line break in `type` is a Return keystroke, which sends in a chat: text with line breaks is written with `fill`.
     if (request.action.kind === "type" && hasLineBreak(request.action.text)) {
       return refused("use_fill", "Typed text cannot hold a line break, which the app reads as Return", "Use `hide app fill <ref> <text>`, which keeps line breaks in the field");
@@ -326,7 +332,7 @@ export class ActHost {
     } else {
       base.code = result.code;
     }
-    this.deps.log.event(request.action.kind === "submit" ? "ask.act_submit" : "ask.act", base);
+    this.deps.log.event("ask.act", base);
   }
 
   /** Whether one more child fits in the act's time left. */
@@ -466,7 +472,7 @@ export class ActHost {
 
   /**
    * Reads the target now for a ref-less action (`scroll <dir>`, `type`,
-   * `press`, `submit`): the window may have changed since the agent's last
+   * `press`): the window may have changed since the agent's last
    * read, and the change check compares against this read.
    */
   private async baseline(request: ActRequest): Promise<{ session: ReadSession } | { refusal: ActResult }> {
@@ -568,8 +574,6 @@ export class ActHost {
         return this.runType(action.text, action.ref, request);
       case "press":
         return this.runPress(action.key, action.ref, request);
-      case "submit":
-        return this.runSubmit(action.ref, request);
     }
   }
 
@@ -648,7 +652,7 @@ export class ActHost {
     if ("refusal" in found) return found.refusal;
     const { session, node } = found;
     if (isSendControl(node.name, node.description)) {
-      return refused("use_submit", "This control sends; sending is `hide app submit` alone", "Use `hide app submit <ref>` only when the operator's latest message explicitly asked to send");
+      return sendByUser("This control sends");
     }
     const before = { tree: session.snapshot.tree, view: session.view };
     const pressed = await this.attempt(
@@ -703,7 +707,11 @@ export class ActHost {
       }
       current = scrolled.after;
       const matchedTarget = findMatchingNode(current.snapshot.tree, target);
-      container = (container && findMatchingNode(current.snapshot.tree, container)) ?? findScrollContainer(current.snapshot.tree);
+      // The list the element sits in, fixed before the first step and found again for sure; with none around it, or once it left the window, no other list and no window point is ever guessed.
+      if (!container) return noListAround();
+      const kept = findSameNode(current.snapshot.tree, container);
+      if (!kept) return listGone();
+      container = kept;
       direction = directionToward(matchedTarget?.bounds, container?.bounds ?? current.window.bounds);
     } else {
       const base = await this.baseline(request);
@@ -759,7 +767,11 @@ export class ActHost {
         );
         last = attempted;
         current = attempted.after;
-        container = box ? findMatchingNode(current.snapshot.tree, box) ?? null : null;
+        if (box) {
+          const kept = findSameNode(current.snapshot.tree, box);
+          if (!kept) return listGone();
+          container = kept;
+        }
         if (attempted.observed) {
           attempts.push({ ...attemptOf(rung.step, attempted, ""), ...(moves > 0 ? { detail: `in view after ${moves + 1} moves` } : {}) });
           return this.ok(rung.step, true, attempted.observed, attempts, current);
@@ -800,7 +812,7 @@ export class ActHost {
   private inView(after: ReadSession, target: AdNode, container: AdNode | null): string | null {
     const matched = findMatchingNode(after.snapshot.tree, target);
     if (!matched || !isNodeVisible(matched, after.window.bounds)) return null;
-    const box = container ? findMatchingNode(after.snapshot.tree, container) : undefined;
+    const box = container ? findSameNode(after.snapshot.tree, container) : undefined;
     if (container && (!box?.bounds || !isNodeVisible(matched, box.bounds))) return null;
     return "element is in view";
   }
@@ -887,24 +899,21 @@ export class ActHost {
     );
   }
 
-  // --- press (non-submit keys only) -------------------------------------------
+  // --- press (keys that do not send) ------------------------------------------
 
   private async runPress(key: string, ref: string | undefined, request: ActRequest): Promise<ActResult> {
-    let session: ReadSession;
-    let node: AdNode | undefined;
-    if (ref) {
-      const found = await this.requireLatestRef(ref, request);
-      if ("refusal" in found) return found.refusal;
-      ({ session, node } = found);
-    } else {
-      const base = await this.baseline(request);
-      if ("refusal" in base) return base.refusal;
-      session = base.session;
-      // A key goes to what has the focus: its change is the key's effect.
-      node = session.view.focus ? session.nodesByRef.get(session.view.focus.ref) : undefined;
+    // A key goes to what has the focus now, whatever ref names: the window is read now, and the focused element is the key's receiver (review S4).
+    const named = ref ? await this.requireLatestRef(ref, request) : null;
+    if (named && "refusal" in named) return named.refusal;
+    const base = named ? { session: await this.readWindow(named.session.window, request.conversationId) } : await this.baseline(request);
+    if ("refusal" in base) return base.refusal;
+    const session: ReadSession = base.session;
+    const node: AdNode | undefined = session.view.focus ? session.nodesByRef.get(session.view.focus.ref) : undefined;
+    if (named && (!node || findSameNode(session.snapshot.tree, named.node) !== node)) {
+      return refused("not_focused", "The key would go to the element that has the focus, not to the one named", "Click the element first, or press the key with no ref");
     }
     if (node && isActivatingKey(key) && isSendControl(node.name, node.description)) {
-      return refused("use_submit", "That key presses a control that sends; sending is `hide app submit` alone", "Use `hide app submit <ref>` only when the operator's latest message explicitly asked to send");
+      return sendByUser("That key presses the control that sends, which has the focus");
     }
     const before = { tree: session.snapshot.tree, view: session.view };
     const pressed = await this.attempt(
@@ -921,75 +930,6 @@ export class ActHost {
       attempts,
       { kind: "press", ...this.window(pressed.after), ...(at ?? {}), label: node ? elementLabel(node, key) : key, key },
       pressed.after,
-    );
-  }
-
-  // --- submit (A4: explicit send action, never retried) ------------------------
-
-  /**
-   * Sends once: by pressing the send control `ref`, or Return in the box
-   * that has the focus (`ref` naming that box, or none). Return goes to the
-   * focused control, so a box without the focus is refused rather than
-   * pressing Return wherever the focus is. It is judged by what a sent
-   * message leaves (`detectSendEffect`), never by a focus change. A send the
-   * system refused outright did nothing and asks for the physical step; one
-   * that ran and showed no send may have sent, so it ends `unconfirmed` and
-   * is never repeated.
-   */
-  private async runSubmit(ref: string | undefined, request: ActRequest): Promise<ActResult> {
-    let session: ReadSession;
-    let control: AdNode | undefined;
-    let composer: AdNode | null;
-    const noSendTarget = (why: string) =>
-      refused("use_send_button", why, "Pass the send button's ref to `hide app submit`, or click into the message box first and run `hide app submit` with no ref");
-    if (ref) {
-      const found = await this.requireLatestRef(ref, request);
-      if ("refusal" in found) return found.refusal;
-      session = found.session;
-      if (isEditable(found.node)) {
-        // The focus may have moved since the agent's read: read the window now, and press Return only while this same box has it (review N2).
-        if (!isFocused(found.node)) return noSendTarget("That box does not have the focus, so Return would go elsewhere");
-        session = await this.readWindow(found.session.window, request.conversationId);
-        const now = findSameNode(session.snapshot.tree, found.node);
-        if (!now || !isFocused(now)) return noSendTarget("That box does not have the focus now, so Return would go elsewhere");
-        composer = now;
-      } else {
-        control = found.node;
-        composer = findComposer(session.snapshot.tree, session.window.bounds);
-      }
-    } else {
-      const base = await this.baseline(request);
-      if ("refusal" in base) return base.refusal;
-      session = base.session;
-      composer = findComposer(session.snapshot.tree, session.window.bounds);
-      if (!composer || !isFocused(composer)) return noSendTarget("No message box has the focus, so Return would go elsewhere");
-    }
-    const before = { tree: session.snapshot.tree, view: session.view };
-    const step = control ? "submit_click" : "submit_press";
-    const sent = await this.attempt(
-      (ms) => (control ? this.deps.reader!.actClick(control.ref_id!, session.homeDir, ms) : this.deps.reader!.actPress("return", session.homeDir, { windowId: session.window.id }, ms)),
-      session.window,
-      request.conversationId,
-      (after) => detectSendEffect(before, { tree: after.snapshot.tree, view: after.view }, composer, control),
-    );
-    const attempts = [attemptOf(step, sent, "ran but the read after showed no send")];
-    if (sent.observed) return this.ok(step, true, sent.observed, attempts, sent.after);
-    if (!sent.error || sent.error.outcome === "failed") {
-      return refused(
-        "unconfirmed",
-        "The send ran but the read after it showed no send: it may or may not have gone",
-        "Run `hide app read` and check whether the message went before anything else; never send twice",
-      );
-    }
-    const at = this.locate(sent.after, control ?? composer!);
-    if (control && !at) return gone();
-    return this.needsPhysical(
-      control ? "Background press of the send control did nothing; physical click is needed" : "Background Return did nothing; physical key press is needed",
-      attempts,
-      control
-        ? { kind: "submit", method: "click", ...this.window(sent.after), ...at!, label: elementLabel(control, "Send") }
-        : { kind: "submit", method: "press", ...this.window(sent.after), ...(at ?? {}), label: elementLabel(composer!, "Send"), key: "return" },
-      sent.after,
     );
   }
 }

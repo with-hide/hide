@@ -211,11 +211,10 @@ describe("screen control asks before anything moves", () => {
     }
   });
 
-  // Operator decision: the real keyboard is not used in this round, and a send never is: no request opens for them.
-  it("leaves typing, a key and a send to the operator: no request, no mini", async () => {
-    const send = { kind: "submit", method: "click", app: "KakaoTalk", windowId: "w-1", windowTitle: "Friends", label: "Send", point: { x: 1, y: 2, unit: "point" } };
+  // Operator decision: the real keyboard is not used in this round: no request opens for typing or a key.
+  it("leaves typing and a key to the operator: no request, no mini", async () => {
     const typing = [{ ...PHYSICAL, kind: "type", text: "hi" }, { ...PHYSICAL, kind: "fill", text: "one\ntwo" }, { ...PHYSICAL, kind: "press", key: "tab" }];
-    for (const physical of [send, ...typing]) {
+    for (const physical of typing) {
       const h = harness([needsPhysical(physical as never)]);
       const result = (await h.takeover.handle(request())) as Record<string, unknown>;
       expect(result).toMatchObject({ status: "needs_physical" });

@@ -252,6 +252,8 @@ export class AskHost {
       this.deps.log.event("ask.pick_started", { windows: windows.length, left_out: stacked.length - windows.length, displays: displays.length, screen_picture: shots !== null });
       this.deps.log.event("ask.windows", { order: windows.map((window) => window.app_name).join(" > "), listed: listed.length, stacked: stack !== null });
       void this.showOverlays(session, t);
+      // An overlay that could not be made ended the pick and said so: the small window stays hidden, with nothing to read.
+      if (this.session !== session) return;
       this.showAsk(pageUrl, coords.toDip(front.bounds));
       void this.read(session, session.target);
       // Windows' frames come later than the list; the outline and the hits follow them once they are in.

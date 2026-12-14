@@ -18,10 +18,9 @@ pub const USAGE: &str = "hide app read [--app <name>] [--window <id>] [--json]\n
      hide app click <ref> [--app <name>] [--window <id>] [--json]\n\
      hide app scroll (up|down|left|right|<ref>) [--amount <n>] [--app <name>] [--window <id>] [--json]\n\
      hide app type <text> [--ref <ref>] [--app <name>] [--window <id>] [--json]\n\
-     hide app press <key> [--ref <ref>] [--app <name>] [--window <id>] [--json]\n\
-     hide app submit [<ref>] [--app <name>] [--window <id>] [--json]";
+     hide app press <key> [--ref <ref>] [--app <name>] [--window <id>] [--json]";
 
-pub const NOTE: &str = "These commands act on another desktop app's window through Hide's desktop host (macOS and Windows): by default the window picked with the hotkey, or the frontmost window of `--app <name>`. Element refs are valid only for the latest read; every action re-reads the window. Use `fill` to put text in a box and stop there; use `submit` only when the operator's latest message explicitly asked to send.";
+pub const NOTE: &str = "These commands act on another desktop app's window through Hide's desktop host (macOS and Windows): by default the window picked with the hotkey, or the frontmost window of `--app <name>`. Element refs are valid only for the latest read; every action re-reads the window. Use `fill` to put text in a box and stop there: sending is the operator's own, and Hide refuses a send (`send_by_user`).";
 
 /// The desktop host's call for `hide app` (`ACT_PATH`, `desktop/src/main/ask/act/contract.ts`).
 const HOST_PATH: &str = "/app-act";
@@ -81,10 +80,6 @@ pub enum AppActAction {
         #[serde(skip_serializing_if = "Option::is_none")]
         r#ref: Option<String>,
     },
-    Submit {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        r#ref: Option<String>,
-    },
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
@@ -136,17 +131,12 @@ impl AppActCommand {
             AppActAction::Press { key, r#ref } => {
                 valid_text(key) && key.len() <= 64 && r#ref.as_deref().is_none_or(valid_ref)
             }
-            AppActAction::Submit { r#ref } => r#ref.as_deref().is_none_or(valid_ref),
         }
     }
 
     /// Whether the command changes the window: anything but a read.
     pub fn acts(&self) -> bool {
         !matches!(self.action, AppActAction::Read)
-    }
-
-    pub fn is_submit(&self) -> bool {
-        matches!(self.action, AppActAction::Submit { .. })
     }
 
     /// Builds the `POST /app-act` JSON frame sent to the desktop host: the
@@ -179,8 +169,7 @@ impl AppActCommand {
 
 /// Hands one `hide app` command, run in `conversation_id` (and Hide Bot
 /// thread `thread_id`, when the caller is one), to this machine's desktop
-/// host and returns its `ActResult`; a `submit` is logged with the
-/// conversation it was asked in, whatever its result (A4).
+/// host and returns its `ActResult`.
 /// A caller's Hide Bot thread and the window its conversation was last
 /// asked over with the hotkey (`Core::desk_caller_conversation`).
 pub type Conversation = (u64, Option<hide_core::DeskPicked>);
@@ -198,30 +187,13 @@ pub fn forward(
     conversation: Option<&Conversation>,
 ) -> Result<Value, Failure> {
     let frame = command.host_frame(pane, conversation);
-    let conversation_id = conversation_id(pane, conversation);
-    let thread_id = conversation.map(|(thread, _)| *thread);
     let answer = control.host_call(HOST_PATH, &frame, HOST_TIMEOUT, MAX_ANSWER_BYTES);
-    if command.is_submit() {
-        let result = answer.as_ref().ok();
-        hide_core::diagnostic!(json!({
-            "component": "ask_act",
-            "kind": "app.submit",
-            "conversation_id": conversation_id,
-            "thread_id": thread_id,
-            "status": result.map_or(json!("no_answer"), |result| result["status"].clone()),
-            "changed": result.map(|result| result["changed"].clone()),
-            "via": result.map(|result| result["via"].clone()),
-            "code": result.map(|result| result["code"].clone()),
-            "reason": result.map(|result| result["reason"].clone()),
-        }));
-    }
     answer.map_err(|error| refusal(error, command.acts()))
 }
 
 /// What the caller of an act whose answer was lost is told: it may have
 /// run, so it is never retried blind (principle 11); the window is read first.
-const ACT_UNKNOWN: &str =
-    "It may have run (a send may have gone): run `hide app read` and check before acting again";
+const ACT_UNKNOWN: &str = "It may have run: run `hide app read` and check before acting again";
 
 /// What a `hide app` caller is told when the desktop host gave no answer.
 fn refusal(error: HostCallError, acts: bool) -> Failure {
@@ -407,14 +379,6 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 r#ref: ref_opt,
             }
         }
-        "submit" if words.len() <= 1 && amount.is_none() && ref_opt.is_none() => {
-            let r#ref = match words.first().copied() {
-                Some(word) if valid_ref(word) => Some(word.to_owned()),
-                Some(_) => return Err(USAGE.to_owned()),
-                None => None,
-            };
-            AppActAction::Submit { r#ref }
-        }
         _ => return Err(USAGE.to_owned()),
     };
 
@@ -578,7 +542,7 @@ pub(crate) fn format_result(result: &Value) -> String {
         if result["takeover"]["id"].is_null() && !mouse {
             let _ = writeln!(
                 out,
-                "screen: Hide does not type, press keys or send with the real keyboard. Ask the operator to do this step themselves (for typing, say exactly what to enter where), then run `hide app read` to check; never send again."
+                "screen: Hide does not type or press keys with the real keyboard. Ask the operator to do this step themselves (for typing, say exactly what to enter where), then run `hide app read` to check."
             );
         }
         if let Some(id) = result["takeover"]["id"].as_str() {
@@ -791,20 +755,9 @@ mod tests {
             }
         );
 
-        let submit_key = parse(words(&["submit"]).iter()).unwrap();
-        assert!(submit_key.command.is_submit());
-        assert_eq!(
-            submit_key.command.action,
-            AppActAction::Submit { r#ref: None }
-        );
-
-        let submit_ref = parse(words(&["submit", "@s1:e4"]).iter()).unwrap();
-        assert_eq!(
-            submit_ref.command.action,
-            AppActAction::Submit {
-                r#ref: Some("@s1:e4".to_owned()),
-            }
-        );
+        // Sending is the operator's own this round: there is no command for it.
+        assert!(parse(words(&["submit"]).iter()).is_err());
+        assert!(!USAGE.contains("submit"));
     }
 
     #[test]
@@ -1016,11 +969,10 @@ mod tests {
         assert!(text.contains("could not ask the operator"), "{text}");
         assert!(text.contains("never retry"), "{text}");
 
-        // Review S2, S3: a send is the operator's own; no request is held.
-        let send = json!({"status": "needs_physical", "reason": "no_background_action", "physical": {"kind": "submit", "label": "Send"}});
+        // Operator decision: typing and keys are the operator's own; no request is held.
+        let send = json!({"status": "needs_physical", "reason": "no_background_action", "physical": {"kind": "type", "label": "Message"}});
         let text = format_result(&send);
-        assert!(text.contains("does not type, press keys or send"), "{text}");
-        assert!(text.contains("never send again"), "{text}");
+        assert!(text.contains("does not type or press keys"), "{text}");
 
         let mut ok = json!({"status": "ok", "changed": true, "takeover": {"id": "p-2"}});
         assert_eq!(

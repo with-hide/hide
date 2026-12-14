@@ -208,13 +208,6 @@ pub(super) struct Desk {
     /// acts on it by default); never stored, since a window's id does not
     /// outlive its app.
     picked: std::collections::VecDeque<(u64, crate::model::DeskPicked)>,
-    /// A hotkey message's window while the message waits in its thread's
-    /// line, by thread and message: it becomes the conversation's window
-    /// when that message's turn starts (`desk_start_queued_head`), never
-    /// before, so a turn under way keeps acting on its own message's window
-    /// (mission-156 round 2, review N1); the oldest let go past
-    /// [`PICKED_KEPT`].
-    picked_waiting: std::collections::VecDeque<(u64, u64, crate::model::DeskPicked)>,
     /// What the label pipeline reads of the threads and says back
     /// (`labels.rs`, PRD bot-thread-analysis).
     labels: labels::DeskLabels,
@@ -725,7 +718,7 @@ pub(super) fn with_context(text: &str, context: &str) -> String {
         text
     };
     format!(
-        "{words}\n\n<asked-over>\nThe operator asked this with the hotkey over another app. What was on the screen when they asked, as accessibility read it (a picture of it is among the attached files when one was taken):\n{context}\n\nTo read again or act inside this app (or another app the operator names, with `--app <name>`), run `hide app` in your shell—never call `agent-desktop` or OS automation tools directly:\n- `hide app read [--app <name>]` — read the window now and get fresh `@ref`s (refs are valid only for the latest read).\n- `hide app fill <ref> <text>` — put text in an input field and stop there.\n- `hide app click <ref>` — press a button or element (never the send button: that is `submit`).\n- `hide app scroll (up|down|left|right|<ref>) [--amount <n>]` — scroll a list or bring an element into view; to reach a row, pass the ref of something in it.\n- `hide app type <text> [--ref <ref>]` / `hide app press <key> [--ref <ref>]` — type one line of text or press a non-submit key; text with line breaks goes with `fill`.\n- `hide app submit [<ref>]` — send a message or submit a form: the send button's ref, or no ref (or the box's ref) while the message box has the focus.\nRules:\n- Run `hide app read` before acting by ref, and check the re-read result (`changed`, new text, fresh refs) after every step instead of assuming an action worked.\n- Write vs send: when the operator asks to write or draft (e.g. \"써줘\"), use `hide app fill` and stop at the input box. Use `hide app submit` only when the operator's latest message explicitly asks to send (e.g. \"보내줘\").\n- If an action returns `needs_physical`, Hide itself asks the operator to let it click or scroll with the real mouse for that step; its `screen:` line says how their answer reaches you. Never retry the step on your own: if they allow, Hide does it, and `hide app read` shows the result and its `screen step` line. Hide does not type, press keys or send with the real keyboard: for those, its `screen:` line says to ask the operator.\n- If an action is refused `unconfirmed`, it may have taken effect: run `hide app read` and check before anything else, and never send twice.\n- `--app` takes an app's exact name; a refusal lists the open apps' names to pick from.\n- If you are unsure which window, chat, or element is meant, ask the operator first instead of guessing.\n- Act in apps only through `hide app`, not through a browser automation tool or another app's command line.\n</asked-over>"
+        "{words}\n\n<asked-over>\nThe operator asked this with the hotkey over another app. What was on the screen when they asked, as accessibility read it (a picture of it is among the attached files when one was taken):\n{context}\n\nTo read again or act inside this app (or another app the operator names, with `--app <name>`), run `hide app` in your shell—never call `agent-desktop` or OS automation tools directly:\n- `hide app read [--app <name>]` — read the window now and get fresh `@ref`s (refs are valid only for the latest read).\n- `hide app fill <ref> <text>` — put text in an input field and stop there.\n- `hide app click <ref>` — press a button or element (never a send button: sending is the operator's own).\n- `hide app scroll (up|down|left|right|<ref>) [--amount <n>]` — scroll a list or bring an element into view; to reach a row, pass the ref of something in it.\n- `hide app type <text> [--ref <ref>]` / `hide app press <key> [--ref <ref>]` — type one line of text or press a key that does not send; text with line breaks goes with `fill`.\nRules:\n- Run `hide app read` before acting by ref, and check the re-read result (`changed`, new text, fresh refs) after every step instead of assuming an action worked.\n- Write, never send: when the operator asks to write or draft (e.g. \"써줘\"), use `hide app fill` and stop at the input box. Hide does not send for you (a send button, Return or Space on it is refused `send_by_user`): when the operator asks to send (e.g. \"보내줘\"), tell them the text is in the box and ask them to press send themselves.\n- If an action returns `needs_physical`, Hide itself asks the operator to let it click or scroll with the real mouse for that step; its `screen:` line says how their answer reaches you. Never retry the step on your own: if they allow, Hide does it, and `hide app read` shows the result and its `screen step` line. Hide does not type or press keys with the real keyboard: for those, its `screen:` line says to ask the operator.\n- If an action is refused `unconfirmed`, it may have taken effect: run `hide app read` and check before anything else.\n- `--app` takes an app's exact name; a refusal lists the open apps' names to pick from.\n- If you are unsure which window, chat, or element is meant, ask the operator first instead of guessing.\n- Act in apps only through `hide app`, not through a browser automation tool or another app's command line.\n</asked-over>"
     )
 }
 
@@ -1665,6 +1658,7 @@ impl Runtime {
             author: opener,
             // A post's key is its thread's line's (`ThreadLine::intent`).
             intent: None,
+            hotkey: None,
         });
         let thread = self.desk.threads.create(line, body);
         self.desk_fetch_adapter(thread, agent);
@@ -1834,6 +1828,7 @@ impl Runtime {
             to_agent,
             author,
             intent,
+            hotkey: None,
         });
         self.desk.threads.changed(thread);
         self.desk_fetch_adapter(thread, agent);
@@ -1963,6 +1958,7 @@ impl Runtime {
                 to_agent,
                 author,
                 intent,
+                hotkey: None,
             },
         );
     }
@@ -7835,6 +7831,7 @@ mod tests {
                 to_agent: None,
                 author: Default::default(),
                 intent: None,
+                hotkey: None,
             });
         runtime.desk.threads.changed(thread);
         let ready = |runtime: &mut Runtime, state: DeskAgentState| {

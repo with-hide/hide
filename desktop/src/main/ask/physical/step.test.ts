@@ -141,8 +141,8 @@ describe("a screen step the operator allowed", () => {
 });
 
 describe("what a screen step never does", () => {
-  // Operator decision: the real keyboard is not used in this round; a send never is.
-  it("runs only a click or a wheel scroll; typing, a key and a send are the operator's", () => {
+  // Operator decision: the real keyboard is not used in this round.
+  it("runs only a click or a wheel scroll; typing and a key are the operator's", () => {
     const base = { app: "KakaoTalk", windowId: TARGET.id, windowTitle: "Friends", label: "Message", point: { x: 1, y: 2, unit: "point" as const } };
     expect(screenStep(click)).toBe(click);
     expect(screenStep(scroll)).toBe(scroll);
@@ -150,7 +150,6 @@ describe("what a screen step never does", () => {
       { ...base, kind: "fill", text: "hi" },
       { ...base, kind: "type", text: "hi" },
       { ...base, kind: "press", key: "tab" },
-      { ...base, kind: "submit", method: "press", key: "return" },
     ] as PhysicalAction[]) {
       expect(screenStep(action)).toBeNull();
     }

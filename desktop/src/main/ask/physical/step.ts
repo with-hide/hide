@@ -2,8 +2,7 @@
 // the real mouse for the exact `PhysicalAction` an act call came back with, a
 // click or a wheel scroll, through `agent-desktop --headed` (`headed.ts`).
 // Real keyboard input is not done in this round (operator decision): a step
-// that types or presses a key, and a send, stay with the operator
-// (`screenStep`).
+// that types or presses a key stays with the operator (`screenStep`).
 //
 // Before anything moves it records the window in front and the pointer, and
 // it puts both back on every way out, a stop and a failure included. It acts
@@ -76,8 +75,8 @@ export type StepOptions = {
 
 /**
  * The step a `needs_physical` result asks for when the real mouse may run it, or null when the operator does it
- * themselves: typing, a key and a send are not done with the real keyboard in this round (operator decision; a send
- * also goes out whatever the draft or the conversation became while the operator was asked, review S2, S3).
+ * themselves: typing and a key are not done with the real keyboard in this round (operator decision, review S2, S3:
+ * keys go out whatever the draft or the conversation became while the operator was asked). Hide never sends at all.
  */
 export function screenStep(action: PhysicalAction): ScreenAction | null {
   return action.kind === "click" || action.kind === "scroll" ? action : null;

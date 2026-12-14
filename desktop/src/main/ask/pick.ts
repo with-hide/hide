@@ -31,6 +31,12 @@ const PREVIEW_CHARS = 48;
  * Aside page of I1 had 507, so the cap is met only by a page far longer, and a cut is logged (`ask.elements_cut`).
  */
 export const MAX_PICK_ELEMENTS = 2000;
+/**
+ * An unnamed group covering at least this share of its window is the page's layout wrapper, not an element, even
+ * when it has an action (a web page's wrappers often take a click): its blank space then picks the window. Measured on
+ * the recheck's Aside test page, where such wrappers covered 70 % of the window and more.
+ */
+const WRAPPER_SHARE = 0.7;
 /** Minimum side (in native units) for an unnamed image (e.g. a chat photo) to stand as a pickable element. */
 const MIN_UNNAMED_IMAGE_SIDE = 24;
 
@@ -298,7 +304,8 @@ export function extractPickElements(
   displays: readonly AdRect[],
   inFront: readonly AdRect[],
 ): PickElement[] {
-  if (area(windowBounds) <= 0) return [];
+  const windowArea = area(windowBounds);
+  if (windowArea <= 0) return [];
   const out: PickElement[] = [];
 
   const visit = (node: AdNode, path: string, depth: number, absorbed: boolean) => {
@@ -321,7 +328,7 @@ export function extractPickElements(
     // Whether it showed is decided as the bundle decides it for its pieces (`roles.ts`).
     if (b && hitBounds && hitBounds.width > 1 && hitBounds.height > 1 && shownAtPress(b, states, windowBounds, displays, inFront)) {
       // Every semantic block counts whatever its size, a table or a main area as large as its window included;
-      // only layout (a group with no action and no words of its own) is passed through.
+      // only layout (a group with no action and no words of its own, or with no words and as large as the page) is passed through.
       let meaningful: boolean;
       if (isControl) {
         meaningful = true;
@@ -332,7 +339,8 @@ export function extractPickElements(
       } else if (isSemantic) {
         meaningful = ownText.length > 0 || hasActions || kids.length > 0;
       } else if (isGroup) {
-        meaningful = !absorbed && (hasActions || (ownText.length > 0 && !repeatsInnerText(node, ownText)));
+        const pageWrapper = ownText.length === 0 && area(hitBounds) >= windowArea * WRAPPER_SHARE;
+        meaningful = !absorbed && !pageWrapper && (hasActions || (ownText.length > 0 && !repeatsInnerText(node, ownText)));
       } else {
         // Other non-skipped roles: meaningful only when carrying text or an action.
         meaningful = !absorbed && (hasActions || ownText.length > 0);
