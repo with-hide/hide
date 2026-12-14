@@ -28,14 +28,29 @@ function overlaps(rect) {
   return rect.x < d.x + d.width && rect.x + rect.width > d.x && rect.y < d.y + d.height && rect.y + rect.height > d.y;
 }
 
+const dims = ["top", "bottom", "left", "right"].map((side) => document.getElementById(`dim-${side}`));
+
+/** The four panels around the clear rectangle, in this display's own pixels; with nothing picked here, the top one covers it all. */
+function dimAround(clear) {
+  const w = state.display.width;
+  const h = state.display.height;
+  if (!clear) return [[0, 0, w, h], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+  const x = Math.max(0, clear.x - state.display.x);
+  const y = Math.max(0, clear.y - state.display.y);
+  const right = Math.min(w, clear.x + clear.width - state.display.x);
+  const bottom = Math.min(h, clear.y + clear.height - state.display.y);
+  return [[0, 0, w, y], [0, bottom, w, h - bottom], [0, y, x, bottom - y], [right, y, w - right, bottom - y]];
+}
+
 function draw() {
   const picked = state.target;
   const shown = picked && overlaps(picked.rect);
   target.hidden = !shown;
   target.dataset.kind = picked ? picked.kind : "";
   if (shown) place(target, picked.rect);
-  if (shown) delete document.body.dataset.empty;
-  else document.body.dataset.empty = "";
+  dimAround(shown ? picked.rect : null).forEach(([x, y, width, height], index) => {
+    Object.assign(dims[index].style, { left: `${x}px`, top: `${y}px`, width: `${Math.max(0, width)}px`, height: `${Math.max(0, height)}px` });
+  });
 }
 
 function windowAt(x, y) {

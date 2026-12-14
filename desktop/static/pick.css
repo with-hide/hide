@@ -2,8 +2,9 @@
    screenshot tool dims it, the picked window or region left clear with a thin
    accent edge, a hovered window outlined with its name, a drag drawn dashed.
    Every color is a generated token (tokens.css beside this file); the font
-   stack is the web shell's. The page holds no pixel of its own: it is
-   transparent, and the dim is the picked target's shadow. */
+   stack is the web shell's. The page is transparent, and the dim is four
+   panels around the picked target (a shadow spread over the whole display
+   did not draw in a transparent window on macOS). */
 html,
 body {
   height: 100%;
@@ -25,18 +26,18 @@ body {
   background: rgb(0 0 0 / 0.01);
   border: 2px solid var(--primary);
   border-radius: var(--radius-sm);
-  box-shadow: 0 0 0 100vmax var(--scrim);
+  pointer-events: none;
+}
+
+.dim {
+  position: fixed;
+  background: var(--scrim);
   pointer-events: none;
 }
 
 #target[data-kind="region"] {
   border-style: dashed;
   border-radius: 0;
-}
-
-/* With nothing picked on this display, the dim covers it whole. */
-body[data-empty] {
-  background: var(--scrim);
 }
 
 #hover,

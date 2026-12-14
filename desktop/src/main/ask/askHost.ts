@@ -25,6 +25,7 @@ import type { LogFields } from "../log";
 import { captureScreens, cropShot, type ScreenShot } from "./capture";
 import { coordsFor, type Coords } from "./coords";
 import { dragRegion, frontWindow, inFrontOf, pickable, windowAt, type PickWindow } from "./pick";
+import { MacStack, stackWindows } from "./stack";
 
 type Log = { event(name: string, fields: LogFields): void };
 
@@ -79,6 +80,7 @@ export class AskHost {
   private overlays: { window: BrowserWindow; display: Rectangle }[] = [];
   private escape = false;
   private last: AskUpdate | null = null;
+  private readonly stack = process.platform === "darwin" ? new MacStack() : null;
   /** macOS asks for its permissions once per launch, at the first press that lacks them (D6). */
   private asked = false;
 
@@ -129,10 +131,10 @@ export class AskHost {
     try {
       const coords = coordsFor(process.platform, screen);
       const displays = screen.getAllDisplays();
-      const [listed, shots] = await Promise.all([this.deps.reader.listWindows(), captureScreens(displays).catch(() => null)]);
-      const excluded = this.ask?.isVisible() ? [coords.toNative(this.ask.getBounds())] : [];
-      const windows = pickable(listed, excluded);
-      const front = frontWindow(windows);
+      const [listed, shots, stack] = await Promise.all([this.deps.reader.listWindows(), captureScreens(displays).catch(() => null), this.stack?.read().catch(() => null) ?? Promise.resolve(null)]);
+      if (this.stack && !stack) this.deps.log.event("ask.stack_unread", {});
+      const windows = stackWindows(pickable(listed, process.pid), stack);
+      const front = frontWindow(windows, process.platform !== "darwin" || stack !== null);
       if (!front) {
         this.deps.log.event("ask.no_window", { listed: listed.length });
         return;
@@ -140,6 +142,8 @@ export class AskHost {
       const session: Session = { id, capturedAt, coords, windows, shots, displays: displays.map((display) => coords.toNative(display.bounds)), target: { kind: "window", window: front }, reads: new Map() };
       this.session = session;
       this.deps.log.event("ask.pick_started", { windows: windows.length, displays: displays.length, picture: shots !== null });
+      // The windows a pick can take, front to back, by app only: which stood in front of which.
+      this.deps.log.event("ask.windows", { order: windows.slice(0, 16).map((window) => window.app_name).join(" > "), listed: listed.length, stacked: stack !== null });
       this.showOverlays(session, t);
       this.showAsk(pageUrl, coords.toDip(front.bounds));
       this.holdEscape();
@@ -159,6 +163,7 @@ export class AskHost {
     this.ask?.destroy();
     this.ask = null;
     this.deps.reader.stop();
+    this.stack?.stop();
   }
 
   // --- the pick ---------------------------------------------------------------
