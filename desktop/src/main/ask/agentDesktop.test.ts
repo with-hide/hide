@@ -20,7 +20,7 @@ describe("the reader", () => {
   });
 
   it("gets the account's folders, PATH and language, and nothing of Hide's or another tool's", () => {
-    expect(readerEnvironment({ PATH: "/usr/bin", HOME: "/Users/a", LANG: "ko_KR.UTF-8", HIDE_STATE_DIR: "/s", HIDE_INSTALL_CLI: "/x", AGENT_DESKTOP_SESSION: "s1", AGENT_DESKTOP_HOME: "/shared" })).toEqual({ PATH: "/usr/bin", HOME: "/Users/a", LANG: "ko_KR.UTF-8" });
+    expect(readerEnvironment({ PATH: "/usr/bin", HOME: "/account-home", LANG: "ko_KR.UTF-8", HIDE_STATE_DIR: "/s", HIDE_INSTALL_CLI: "/x", AGENT_DESKTOP_SESSION: "s1", AGENT_DESKTOP_HOME: "/shared" })).toEqual({ PATH: "/usr/bin", HOME: "/account-home", LANG: "ko_KR.UTF-8" });
   });
 
   // A shell script stands in for agent-desktop; Windows runs no shebang, and the rule under test is the same there.
