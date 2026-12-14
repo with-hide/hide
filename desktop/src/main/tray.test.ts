@@ -13,6 +13,9 @@ describe("the tray", () => {
   it("opens a window, switches Ask with a hotkey, and quits, each doing its own", () => {
     const done: string[] = [];
     const template = trayTemplate({ appName: "hide", t: korean, open: () => done.push("open"), quit: () => done.push("quit"), askHotkey: { on: false, chord: "Ctrl+Shift+Space", toggle: (on) => done.push(`hotkey:${on}`) } });
+    // Doop ⑦: the switch sits right under open, one line parts them from quit, which shows the app menu's chord.
+    expect(template.map((item) => item.id ?? item.type)).toEqual(["tray_open", "ask_hotkey", "separator", "tray_quit"]);
+    expect(template.at(-1)).toMatchObject({ accelerator: "Control+Shift+Q", registerAccelerator: false });
     const items = template.filter((item) => item.type !== "separator");
     expect(items.map((item) => [item.label, item.type ?? "normal", item.checked])).toEqual([
       ["Hide 열기", "normal", undefined],

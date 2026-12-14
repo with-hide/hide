@@ -13,14 +13,17 @@ export function hasTray(platform: NodeJS.Platform): boolean {
   return platform === "win32" || platform === "linux";
 }
 
-/** The tray's menu: open a window, Ask with a hotkey's switch where the system has it, quit. */
+/**
+ * The tray's menu (Doop ⑦): open a window and Ask with a hotkey's switch where the system has it, then quit with the
+ * app menu's chord beside it, which the app menu already holds (so the tray only shows it).
+ */
 export function trayTemplate(options: { appName: string; t: TFunction<"translation">; open: () => void; quit: () => void; askHotkey?: AskHotkeyItem }): MenuItemConstructorOptions[] {
   const { appName, t } = options;
   return [
     { id: "tray_open", label: t("native.tray.open"), click: options.open },
-    ...(options.askHotkey ? [{ type: "separator" } as const, askHotkeyItem(options.askHotkey, t)] : []),
+    ...(options.askHotkey ? [askHotkeyItem(options.askHotkey, t)] : []),
     { type: "separator" },
-    { id: "tray_quit", label: t("native.menu.quit", { appName }), click: options.quit },
+    { id: "tray_quit", label: t("native.menu.quit", { appName }), accelerator: "Control+Shift+Q", registerAccelerator: false, click: options.quit },
   ];
 }
 
