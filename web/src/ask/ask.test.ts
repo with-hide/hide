@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AskBundle, AskUpdate } from "../hostAsk";
-import { askCall, askKey, bundleFiles, targetWords } from "./ask";
+import { askCall, askKey, bundleFiles, KEY_HINT_PRESSES, keyHintsFor, targetWords } from "./ask";
 
 // Mission-156, E1 and E2 (the brief's decisions): ⌘Enter on macOS and Ctrl+Enter elsewhere opens Hide, Esc hides, the
 // chip says `<app> · 창` or `<app> · 고른 영역`, and one send carries the words, the picture as its file and the
@@ -51,7 +51,7 @@ describe("targetWords", () => {
   it("names a window or a picked area by its app, then what was read or why nothing was", () => {
     expect(targetWords(update({ state: "reading", bundle: null, target: { kind: "window", app: "Slack", title: "" } }), t)).toEqual({ name: 'ask.target.window:{"app":"Slack"}', detail: "ask.target.reading" });
     expect(targetWords(update({}), t)).toEqual({ name: 'ask.target.region:{"app":"Slack"}', detail: 'ask.target.read:{"count":1}' });
-    expect(targetWords(update({ state: "failed", bundle: null, failure: "permission" }), t).detail).toBe("ask.target.permission");
+    expect(targetWords(update({ state: "failed", bundle: null, failure: "permission" }), t)).toMatchObject({ detail: "ask.target.failed", reason: "ask.target.permission" });
     expect(targetWords(update({ state: "failed", bundle: null, failure: "read" }), t).detail).toBe("ask.target.failed");
     expect(targetWords(update({ bundle: { ...bundle, completeness: { ...bundle.completeness, text: "unavailable" } } }), t).detail).toBe("ask.target.pictureOnly");
     expect(targetWords(update({ bundle: { ...bundle, image: null, completeness: { ...bundle.completeness, text: "unavailable" } } }), t).detail).toBe("ask.target.failed");
@@ -74,4 +74,12 @@ describe("one send", () => {
     const bare = askCall({ bot: "hide", text: "이어서", bundle: null, stages: [], intent: "k2", open: true });
     expect(bare.send).toEqual({ bot: "hide", text: "이어서", mentions: [], source: "hotkey", intent: "k2", open: true });
   });
+});
+
+it("shows the keys under the box only for the first few presses", () => {
+  const kept = new Map<string, string>();
+  const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) };
+  const shown = Array.from({ length: KEY_HINT_PRESSES + 2 }, () => keyHintsFor(storage));
+  expect(shown).toEqual([...Array(KEY_HINT_PRESSES).fill(true), false, false]);
+  expect(keyHintsFor(null)).toBe(true);
 });

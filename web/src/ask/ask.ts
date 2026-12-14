@@ -26,13 +26,16 @@ export function modKey(platform: string): string {
   return platform === "darwin" ? "⌘" : "Ctrl";
 }
 
-/** The chip's two lines: `<app> · 창` or `<app> · 고른 영역`, then what was read of it, or why nothing was. */
-export function targetWords(update: AskUpdate, t: TFunction<"translation">): { name: string; detail: string } {
+/**
+ * The chip's words (Doop ②): `<app> · 창` or `<app> · 고른 영역`, then what was read of it, or that nothing was; and why,
+ * when the operator can do something about it (Accessibility), for the line under the words.
+ */
+export function targetWords(update: AskUpdate, t: TFunction<"translation">): { name: string; detail: string; failed?: true; reason?: string } {
   const name = t(update.target.kind === "region" ? "ask.target.region" : "ask.target.window", { app: update.target.app });
   if (update.state === "reading") return { name, detail: t("ask.target.reading") };
-  if (update.state === "failed" || !update.bundle) return { name, detail: t(update.failure === "permission" ? "ask.target.permission" : "ask.target.failed") };
+  if (update.state === "failed" || !update.bundle) return update.failure === "permission" ? { name, detail: t("ask.target.failed"), failed: true, reason: t("ask.target.permission") } : { name, detail: t("ask.target.failed"), failed: true };
   // The text could not be read: the picture stands for the window, and with none either nothing was read (review S8).
-  if (update.bundle.completeness.text === "unavailable") return { name, detail: t(update.bundle.image ? "ask.target.pictureOnly" : "ask.target.failed") };
+  if (update.bundle.completeness.text === "unavailable") return update.bundle.image ? { name, detail: t("ask.target.pictureOnly") } : { name, detail: t("ask.target.failed"), failed: true };
   const count = update.bundle.pieces.filter((piece) => piece.text.trim() !== "").length;
   return { name, detail: t(update.bundle.image ? "ask.target.read" : "ask.target.readNoPicture", { count }) };
 }
@@ -69,4 +72,21 @@ export function askCall({ bot, text, bundle, stages, intent, open }: { bot: stri
       ...(open ? { open: true } : {}),
     },
   };
+}
+
+/** Presses whose small window still shows the keys under the box (mission-156 round 2: shown only the first few times). */
+export const KEY_HINT_PRESSES = 5;
+const KEY_HINT_STORE = "hide.ask.keyHints";
+
+/** Whether this press's window shows the keys, counting the press; a store that cannot be read shows them. */
+export function keyHintsFor(storage: Pick<Storage, "getItem" | "setItem"> | null): boolean {
+  try {
+    const seen = Number(storage?.getItem(KEY_HINT_STORE) ?? "0");
+    const count = Number.isFinite(seen) ? seen : 0;
+    if (count >= KEY_HINT_PRESSES) return false;
+    storage?.setItem(KEY_HINT_STORE, String(count + 1));
+    return true;
+  } catch {
+    return true;
+  }
 }
