@@ -15,16 +15,16 @@ Under the box stand its keys as keycaps: `Enter 여기서 답`, `⌘ Enter Hide�
 | The operator | What happens |
 | --- | --- |
 | Presses Enter with no words | Nothing is sent and nothing moves |
-| Presses ⌘Enter (Ctrl+Enter) with no words | Nothing is sent; with a conversation drawn in the window, Hide's window comes forward on it (`openHide`) and the small window hides |
+| Presses ⌘Enter (Ctrl+Enter) with no words | Nothing is sent; with a conversation drawn in the window, the core takes its number (`desk_thread_call` `open`, which moves the bot's kept side to it), Hide's windows come forward on it (`window_call`, `openHide`) and the small window hides; a refusal (it left) keeps the window and says why |
 | Presses Enter | The words go to the default bot's hotkey conversation, with the pick unless its `✕` was pressed; the overlay ends (`endPicking`), the window stays and the conversation from the first message this window sent reads above the box, the answer being written included (`DeskChat`) |
 | Presses ⌘Enter (Ctrl+Enter) | The same send with `open`: once it is taken, every window of this machine that opens bot rooms comes forward on the conversation (`window_call` `desk_thread`), and the small window hides |
 | Presses Esc | The window hides (`close`); the words stay for the next press and the conversation stays where it is |
-| Presses Enter while the pick is read | The send waits (`다 읽으면 보내요`) and goes once that pick's read ends, read or failed; a new press, another target picked, the chip's `✕` or Esc drops it |
+| Presses Enter while the pick is read | The send waits (`다 읽으면 보내요`) and goes once that read ends, read or failed; any new read (a new press, another target, the same window picked again), the chip's `✕` or the window hiding drops it |
 | Sends again in the same press | The pick went with the first message, so the chip is gone and the words continue the conversation with nothing attached |
 
 Nothing leaves the window before a send: the host's reads stay in the page until Enter or ⌘Enter.
 The window asks the host for the height its page needs, the conversation taken whole (`askHeight`), so it grows with an answer up to `ASK_WINDOW.maxHeight` and scrolls past it.
-A send is fixed when it is pressed (its words, its pick, whether Hide opens), keyed so a send asked again after a lost answer makes nothing twice (`resendKey`); its answer clears the box only while the box still holds those words, and an answer that comes after Esc or a new press touches nothing of the press in front.
+A send is fixed when it is pressed (its words, its pick, whether Hide opens), keyed by its words and its pick so a send asked again after a lost answer makes nothing twice, Enter or ⌘Enter (`resendKey`); its answer clears the box only while the box still holds those words, and an answer that comes after the window hid, a new press or another read touches nothing of what is in front.
 A refusal says why under the box in the room box's words (`deskSendRefusal`) and keeps the words.
 The conversation drawn there starts at the first message this window sent into it, by the item the send's answer names, and starts again when a new conversation took the place of the one shown.
 While its page holds that message in a visible small window, the window reports it as the thread it shows (`window_thread`), so an answer read there is read, as one read in a room is ([status-model.md](../status-model.md#hide-owns-the-read-axis-at-pane-level)).

@@ -295,7 +295,18 @@ it("asks for the page's height with its conversation whole", () => {
 });
 
 // Verify round 1, finding 4: ⌘Enter on an empty box sends nothing, and opens the conversation drawn here in Hide.
+/** The store holding the default bot's hotkey conversation #4, and its page as the core reads it. */
+function withConversation() {
+  useShellStore.setState({ deskThreads: { rows: [], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, reads: 0, active: 0 }, asking: [], active: [], unread: false, asks: [], unreadable: false, sources: [{ number: 4, bot: "hide", source: "hotkey", rev: 1, replies: 1, opener: { kind: "operator" }, agent: "claude", state: "done", title: "t" }] } as never });
+  calls.page = {
+    row: { number: 4 }, agent: "claude", model: null, effort: null, choice: {}, head: { item: 1, text: "질문", mentions: [], attachments: [], at_unix_ms: 1 },
+    items: [], more: false, queued: [], queued_max: 8, queued_paused: false, queued_held: false, spawned: [], cards: [], gone_threads: [],
+  };
+}
+
 it("opens the conversation in Hide on ⌘Enter with an empty box once one is drawn, and does nothing before", async () => {
+  withConversation();
+  calls.answers.push({ ok: true, value: { thread: 4, item: 1 } });
   await render();
   await act(async () => push(ready("p1")));
   await press("Enter", { metaKey: true });
@@ -308,4 +319,72 @@ it("opens the conversation in Hide on ⌘Enter with an empty box once one is dra
   expect(calls.opens).toEqual([{ thread: 4 }]);
   expect(bridge.openHide).toHaveBeenCalledOnce();
   expect(bridge.close).toHaveBeenCalledOnce();
+});
+
+// Review round 2, S13: a conversation no longer drawn (it left) is not opened, and a refused open keeps the window and
+// says why.
+it("keeps the window and says why when the conversation to open was refused", async () => {
+  withConversation();
+  calls.answers.push({ ok: true, value: { thread: 4, item: 1 } });
+  await render();
+  await act(async () => push(ready("p1")));
+  await type("질문");
+  await press("Enter");
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  const open = vi.fn(async () => ({ ok: false, code: "thread_not_found" }));
+  calls.opens = [];
+  const before = bridge.close.mock.calls.length;
+  // The open is refused by the core.
+  const deskThreadCall = await import("../deskThreadCall");
+  vi.spyOn(deskThreadCall, "callDeskThreads").mockImplementationOnce(open as never);
+  await press("Enter", { metaKey: true });
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(open).toHaveBeenCalledWith({ open: { thread: 4 } });
+  expect(bridge.openHide).not.toHaveBeenCalled();
+  expect(bridge.close.mock.calls.length).toBe(before);
+  expect(document.querySelector("[data-desk-composer-notice]")).not.toBeNull();
+});
+
+// Review round 2, S1, S10: another read of the same window drops a send that waited on the first; the same words and
+// pick keep their key whether sent with Enter or ⌘Enter, and another pick takes a new one.
+it("drops a waiting send when the same window is read again before its read ends", async () => {
+  await render();
+  await act(async () => push({ ...ready("p1"), state: "reading", bundle: null }));
+  await type("뭐야");
+  await press("Enter");
+  // The same window picked again: the host starts a new read under the same press and name.
+  await act(async () => push({ ...ready("p1"), state: "reading", bundle: null }));
+  await act(async () => push(ready("p1")));
+  expect(calls.sends).toEqual([]);
+  expect(box().value).toBe("뭐야");
+});
+
+it("keys a send by its words and pick, never by Enter or ⌘Enter", async () => {
+  calls.answers.push({ ok: false, code: "socket_closed" }, { ok: false, code: "socket_closed" });
+  await render();
+  await act(async () => push(ready("p1")));
+  await type("같은 질문");
+  await press("Enter");
+  await press("Enter", { metaKey: true });
+  await act(async () => push({ ...ready("p1"), state: "reading", bundle: null }));
+  await act(async () => push(ready("p1")));
+  await press("Enter");
+  const keys = calls.sends.map((send) => (send as { intent: string }).intent);
+  expect(keys[1]).toBe(keys[0]);
+  expect(keys[2]).not.toBe(keys[1]);
+});
+
+// Review round 2, S1: an answer to a send made before another pick of the same press leaves that pick's chip and the
+// window alone.
+it("leaves a new pick of the same press alone when an earlier send's answer comes", async () => {
+  let release: () => void = () => undefined;
+  calls.answers.push(() => new Promise((resolve) => (release = () => resolve({ ok: true, value: { thread: 4, item: 2 } }))));
+  await render();
+  await act(async () => push(ready("p1")));
+  await type("첫 질문");
+  await press("Enter");
+  await act(async () => push({ ...ready("p1", "KakaoTalk"), state: "reading", bundle: null }));
+  await act(async () => release());
+  expect(document.querySelector("[data-ask-target-name]")?.textContent).toBe("KakaoTalk · window");
+  expect(bridge.endPicking).not.toHaveBeenCalled();
 });

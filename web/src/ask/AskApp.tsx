@@ -80,27 +80,32 @@ function useShownHere(dispatch: RefObject<DispatchFn | null>, thread: number | n
   }, [dispatch, live, thread, press]);
 }
 
-/** The newest update of the pick the host sent, one of an earlier press dropped. */
-function useAskUpdate(bridge: HideAskBridge | null, onPress: () => void): AskUpdate | null {
-  const [update, setUpdate] = useState<AskUpdate | null>(null);
+/** A target as the chip names it. */
+const targetKey = (update: AskUpdate) => JSON.stringify([update.target.kind, update.target.app, update.target.title]);
+
+/**
+ * The newest update of the pick the host sent, one of an earlier press dropped, and the pick it is: each read the host
+ * starts is a pick of its own (it sends `reading` at the press and at each new target, and `ready` or `failed` once
+ * read), so a send waiting on one never goes with the next, however alike their names (review round 2, S1).
+ */
+function useAskUpdate(bridge: HideAskBridge | null, onPress: () => void): { update: AskUpdate | null; pick: string | null } {
+  const [held, setHeld] = useState<{ update: AskUpdate | null; pick: string | null }>({ update: null, pick: null });
   const press = useRef(onPress);
   press.current = onPress;
   useEffect(() => {
     if (!bridge) return;
-    let session: string | null = null;
+    let before: AskUpdate | null = null;
+    let reads = 0;
     return bridge.onUpdate((next) => {
-      if (next.session !== session) {
-        session = next.session;
-        press.current();
-      }
-      setUpdate(next);
+      if (next.session !== before?.session) press.current();
+      const another = next.state === "reading" || next.session !== before?.session || targetKey(next) !== targetKey(before!);
+      if (another) reads += 1;
+      before = next;
+      setHeld({ update: next, pick: `${next.session}:${reads}` });
     });
   }, [bridge]);
-  return update;
+  return held;
 }
-
-/** A target's identity: a pick read again or replaced while a send waited on it is another pick (review S1). */
-const targetKey = (update: AskUpdate) => JSON.stringify([update.session, update.target.kind, update.target.app, update.target.title]);
 
 /** What one send carries, fixed when it was pressed (review S1): the words, the pick it goes with (or none), Hide opened after. */
 type Pressed = { text: string; pick: string | null; open: boolean };
@@ -128,26 +133,36 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   const key = useRef(resendKey());
   const textRef = useRef<HTMLTextAreaElement>(null);
   const page = useRef<HTMLDivElement>(null);
-  const update = useAskUpdate(bridge, () => {
+  const { update, pick } = useAskUpdate(bridge, () => {
     setSpent(null);
     setNotice(null);
     // The box has the keyboard at once on each press (E1).
     requestAnimationFrame(() => textRef.current?.focus());
   });
   const target = update && update.session !== spent ? update : null;
-  const pickKey = target ? targetKey(target) : null;
-  // The press the window shows now and how many times it hid, read when a send's answer comes: an answer to a send
-  // from before either moved touches nothing of the press in front (review S1).
-  const now = useRef<{ press: string | null; hid: number }>({ press: null, hid: 0 });
+  const pickKey = target ? pick : null;
+  // The press and the pick the window shows now and how many times it hid, read when a send's answer comes: an answer
+  // to a send from before any of them moved touches nothing of what is in front (review S1).
+  const now = useRef<{ press: string | null; pick: string | null; hid: number }>({ press: null, pick: null, hid: 0 });
   now.current.press = update?.session ?? null;
+  now.current.pick = pickKey;
+  // The window hid, by Esc here or the host's own (its Escape over the pick): a send waiting on the pick goes nowhere.
+  useEffect(() => {
+    const hidden = () => {
+      if (document.visibilityState !== "hidden") return;
+      now.current.hid += 1;
+      setPending(null);
+    };
+    document.addEventListener("visibilitychange", hidden);
+    return () => document.removeEventListener("visibilitychange", hidden);
+  }, []);
 
   // A waiting send whose pick is no longer the box's (a new press, another target picked, the chip's ×) is dropped.
   useEffect(() => {
     if (pending && pending.pick !== pickKey) setPending(null);
   }, [pending, pickKey]);
 
-  const go = async (pressed: Pressed, retried = false) => {
-    const from = { ...now.current };
+  const go = async (pressed: Pressed, retried = false, from = { ...now.current }) => {
     setPending(null);
     setSending(true);
     setNotice(null);
@@ -157,12 +172,13 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
       setSending(false);
       return setNotice(t("ask.refused", { reason: staged === null ? t("ask.connecting") : staged.refused }));
     }
-    const intent = key.current.of(JSON.stringify([pressed.text, pressed.pick, pressed.open]));
+    // The same words with the same pick are the same thing sent, Enter or ⌘Enter; another pick is another (review S10).
+    const intent = key.current.of(JSON.stringify([pressed.text, pressed.pick]));
     const answer = await callDeskThreads(askCall({ bot: DEFAULT_BOT, text: pressed.text, bundle, stages: staged.stages, intent, open: pressed.open }));
     // Hided let its staging go (a restart): the same picture is staged again and goes with the same key, once.
-    if (!answer.ok && answer.code === STAGE_LOST && bundle && !retried) return go(pressed, true);
+    if (!answer.ok && answer.code === STAGE_LOST && bundle && !retried) return go(pressed, true, from);
     setSending(false);
-    const current = now.current.press === from.press && now.current.hid === from.hid;
+    const current = now.current.press === from.press && now.current.pick === from.pick && now.current.hid === from.hid;
     if (!answer.ok) return current ? setNotice(deskSendRefusal(answer.code, row?.agent ?? null, t)) : undefined;
     key.current.taken();
     const { thread, item } = answer.value as { thread: number; item?: number | null };
@@ -184,8 +200,14 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   // What a press inside the conversation would open is Hide's: the windows of this machine come forward on that
   // conversation by its number (a window open on another thread since included), the host shows one when none is open,
   // and the small window hides (verify round 1, finding 4).
-  const openHide = () => {
-    if (shown) void callDeskThreads({ open: { thread: shown.thread } });
+  // Only the conversation drawn here is opened, and only once the core took its number (it may have left): a refusal
+  // keeps the window and says why (review round 2, S13). The core also moves the bot's kept side to it, so a main window
+  // the host makes now lands on it.
+  const drawn = row !== null && shown?.thread === row.number ? row.number : null;
+  const openHide = async () => {
+    if (drawn === null) return;
+    const answer = await callDeskThreads({ open: { thread: drawn } });
+    if (!answer.ok) return setNotice(deskSendRefusal(answer.code, row?.agent ?? null, t));
     bridge?.openHide();
     hide();
   };
@@ -193,7 +215,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     const text = draft.trim();
     // ⌘Enter on an empty box sends nothing; with a conversation drawn here it opens that conversation in Hide (verify
     // round 1, finding 4), as Enter on an empty box does nothing at all.
-    if (text === "" && open && shown !== null && !sending) return openHide();
+    if (text === "" && open && drawn !== null && !sending) return void openHide();
     if (text === "" || sending) return;
     const pressed = { text, pick: pickKey, open };
     if (target?.state === "reading") return setPending(pressed);
@@ -244,7 +266,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
 
   return (
     <div ref={page} className="flex max-h-dvh min-h-0 flex-col gap-sm bg-background p-sm text-foreground" data-ask-page="true">
-      {row && shown?.thread === row.number ? <AskConversation row={row} since={shown.since} dispatch={dispatch} press={update?.session ?? null} onOpenHide={openHide} /> : null}
+      {row && shown?.thread === row.number ? <AskConversation row={row} since={shown.since} dispatch={dispatch} press={update?.session ?? null} onOpenHide={() => void openHide()} /> : null}
       <AskBox
         update={target}
         draft={draft}

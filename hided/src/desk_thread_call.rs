@@ -457,27 +457,6 @@ const INVALID: &str = "desk_thread_call_invalid";
 
 /// The call; `committed` turns true once its stages are committed.
 fn run(mut call: Value, calls: &impl Calls, committed: &Cell<bool>) -> Result<Value, Refused> {
-    // `open` {thread}: this machine's windows come forward on a thread that
-    // stands (mission-156, verify round 1): hided's alone, answered with the
-    // thread once the core says it is not gone, and `spawn` sends the
-    // `window_call`.
-    if let Some(open) = call.get("open") {
-        let thread = open
-            .get("thread")
-            .and_then(Value::as_u64)
-            .filter(|thread| *thread > 0)
-            .ok_or(INVALID)?;
-        let gone = serde_json::from_value(json!({"gone": {"threads": [thread]}}))
-            .map_err(|_| Refused::from(INVALID))?;
-        let answer = calls.call(gone)?;
-        if answer["gone"]
-            .as_array()
-            .is_some_and(|gone| !gone.is_empty())
-        {
-            return Err("thread_not_found".into());
-        }
-        return Ok(json!({ "thread": thread }));
-    }
     for kind in ["bot_create", "bot_edit"] {
         if let Some(edit) = call.get_mut(kind) {
             // A create sent again with its key answers the bot the first one
@@ -1107,19 +1086,17 @@ mod tests {
     }
 
     /// Verify round 1 of mission-156: a window names a thread to open with
-    /// nothing to send; the windows come forward on it while it stands, and
-    /// a gone one or a malformed call brings nothing.
+    /// nothing to send (`open`, the core's to judge); once the core took it,
+    /// the windows come forward on it, and a refusal brings nothing.
     #[test]
-    fn a_named_thread_calls_the_windows_to_it_while_it_stands() {
-        let core = Recorded::default();
+    fn a_named_thread_calls_the_windows_to_it_once_taken() {
         let event = json!({"payload": {"request_id": "r1", "call": {"open": {"thread": 5}}}});
-        let frame = answer(&event, &core);
-        assert_eq!(frame["payload"]["value"], json!({"thread": 5}), "{frame}");
+        let taken = result("r1", Ok(json!({"thread": 5})));
         assert_eq!(
-            opens(&event).and_then(|bot| window_call(&frame, bot)),
+            opens(&event).and_then(|bot| window_call(&taken, bot)),
             Some(json!({"desk_thread": {"thread": 5, "bot": null}}))
         );
-        let bad = json!({"payload": {"request_id": "r2", "call": {"open": {"thread": 0}}}});
-        assert_eq!(answer(&bad, &core)["payload"]["ok"], false);
+        let gone = result("r1", Err("thread_not_found".into()));
+        assert_eq!(opens(&event).and_then(|bot| window_call(&gone, bot)), None);
     }
 }

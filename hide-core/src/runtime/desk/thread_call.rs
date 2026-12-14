@@ -65,6 +65,7 @@ impl Runtime {
             DeskThreadCall::Cancel(cancel) => Some(cancel.thread),
             DeskThreadCall::Stop(stop) => Some(stop.thread),
             DeskThreadCall::Delete(_)
+            | DeskThreadCall::Open(_)
             | DeskThreadCall::Gone(_)
             | DeskThreadCall::List(_)
             | DeskThreadCall::BotCreate(_)
@@ -154,6 +155,10 @@ impl Runtime {
                 let gone = self.desk_threads_gone(&gone.threads)?;
                 Ok((json!({"gone": gone}), false, Vec::new()))
             }
+            DeskThreadCall::Open(open) => {
+                let changed = self.desk_thread_open(open.thread)?;
+                Ok((json!({"thread": open.thread}), changed, Vec::new()))
+            }
             DeskThreadCall::Delete(delete) => {
                 let saving = self
                     .desk_thread_delete(delete.thread, delete.end_sessions)
@@ -161,6 +166,29 @@ impl Runtime {
                 Ok((json!({"thread": delete.thread}), true, saving))
             }
         }
+    }
+
+    /// A thread named to open with nothing sent (mission-156): one that left
+    /// is refused, and its bot's kept side moves to it, the conversation the
+    /// bot opens on next (E4); whether the side moved.
+    fn desk_thread_open(&mut self, thread: u64) -> Result<bool, &'static str> {
+        let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
+        if self.desk.bots.leaving(line.bot.as_deref()) {
+            return Err("thread_not_found");
+        }
+        let bot = self.desk.bots.owner(line.bot.as_deref()).to_owned();
+        let before = self.desk.stored.lane.bot_sides.get(&bot).cloned();
+        self.desk.stored.lane.change_side(bot.clone(), |side| {
+            side.thread = Some(thread);
+            side.session = None;
+            side.from = None;
+        });
+        if self.desk.stored.lane.bot_sides.get(&bot) == before.as_ref() {
+            return Ok(false);
+        }
+        self.save_desk();
+        self.compose_desk();
+        Ok(true)
     }
 
     /// A post or a reply. `check` admits it and changes nothing, so hided
@@ -2196,6 +2224,25 @@ pub(super) mod tests {
         assert!(
             matches!(runtime.desk_find_record(&place, "다른"), super::DeskFindRecord::Hits(hits) if hits == [1])
         );
+    }
+
+    /// Mission-156 review S13: a thread named to open moves its bot's kept
+    /// side to it, so a window made after the call lands there; a gone one
+    /// is refused and moves nothing.
+    #[test]
+    fn a_thread_named_to_open_becomes_its_bot_s_side() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let ask = json!({"send": {"text": "질문", "source": "hotkey"}});
+        assert_eq!(call(&mut runtime, ask).unwrap()["thread"], 1);
+        call(&mut runtime, json!({"send": {"text": "보통 글"}})).unwrap();
+        let side = |runtime: &Runtime| runtime.desk.stored.lane.bot_sides.get("hide").and_then(|side| side.thread);
+        assert_eq!(call(&mut runtime, json!({"open": {"thread": 2}})), Ok(json!({"thread": 2})));
+        assert_eq!(side(&runtime), Some(2));
+        assert_eq!(call(&mut runtime, json!({"open": {"thread": 1}})), Ok(json!({"thread": 1})));
+        assert_eq!(side(&runtime), Some(1));
+        assert_eq!(call(&mut runtime, json!({"open": {"thread": 99}})), Err("thread_not_found".into()));
+        assert_eq!(side(&runtime), Some(1));
     }
 
     /// Review O6, B23: past eight new posts waiting for the one seat the

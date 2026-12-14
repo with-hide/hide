@@ -2874,6 +2874,11 @@ pub enum DeskThreadCall {
     /// A thread deleted for good with its conversation; the sessions it
     /// started keep running as the operator's own.
     Delete(DeskThreadDelete),
+    /// A thread a window names to open with nothing sent (the small window's
+    /// ⌘Enter on an empty box, mission-156): refused for a gone one, and its
+    /// bot's kept side moves to it, so a window opened after this lands on
+    /// it; hided brings this machine's windows forward on it.
+    Open(DeskThreadOpen),
     /// Which of the threads named are gone, at most
     /// [`DESK_THREAD_GONE_MAX`]: a window checks the chips of the replies
     /// it holds after a sweep, older ones the core no longer keeps too
@@ -3126,6 +3131,12 @@ pub struct DeskThreadDelete {
     /// same event; false, its sessions run on as the operator's own.
     #[serde(default)]
     pub end_sessions: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadOpen {
+    pub thread: u64,
 }
 
 #[derive(Clone, Debug, Deserialize)]
