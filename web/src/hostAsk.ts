@@ -142,6 +142,8 @@ export type AskBundle = {
     lists: AskList[];
     /** What the caps and the region left out, by reason. */
     dropped: Record<string, number>;
+    /** Whether the window's text was read; `unavailable` when the reader failed, and the picture alone stands for the window (report-round3-context: an app not ready in time). */
+    text: "read" | "unavailable";
     /** Why there is no picture, when there is none. */
     image: "captured" | "permission" | "failed";
   };
@@ -245,6 +247,7 @@ export function askBundleText(bundle: AskBundle): string {
   }
   const dropped = Object.entries(bundle.completeness.dropped).filter(([, count]) => count > 0);
   if (dropped.length > 0) notes.push(`left out: ${dropped.map(([reason, count]) => `${count} ${reason}`).join(", ")}`);
-  if (!bundle.completeness.complete) notes.push("the read stopped before the end of the window");
+  if (bundle.completeness.text === "unavailable") notes.push("the window's text could not be read; only its picture is attached");
+  else if (!bundle.completeness.complete) notes.push("the read stopped before the end of the window");
   return [...head, ...lines, ...notes.map((note) => `(${note})`)].join("\n");
 }

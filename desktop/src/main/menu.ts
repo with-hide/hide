@@ -132,6 +132,14 @@ function items(layout: readonly (CommandId | null)[], send: (id: CommandId) => v
   });
 }
 
+/** Ask with a hotkey's switch as a menu shows it; the tray draws the same item (`tray.ts`). */
+export type AskHotkeyItem = { on: boolean; chord: string; toggle: (on: boolean) => void };
+
+/** The checkable Ask with a hotkey item: its words name the chord, and a click hands the new state to the switch. */
+export function askHotkeyItem(item: AskHotkeyItem, t: TFunction<"translation">): MenuItemConstructorOptions {
+  return { id: "ask_hotkey", type: "checkbox", label: t("native.menu.askHotkey", { chord: item.chord }), checked: item.on, click: (menuItem) => item.toggle(menuItem.checked) };
+}
+
 /** What a menu item sends the shell: a registry command, or the host's own Set up Hide and Check for Updates…. */
 export type MenuCommand = CommandId | typeof SETUP_COMMAND | typeof CHECK_UPDATES_COMMAND;
 
@@ -145,6 +153,8 @@ export function menuTemplate(options: {
   registry?: readonly Command[];
   /** Desk availability, retained for callers of the host menu. */
   desk?: boolean;
+  /** Ask with a hotkey's switch, where the system has the feature: a checkable item under Settings, off by default. */
+  askHotkey?: AskHotkeyItem;
 }): MenuItemConstructorOptions[] {
   const { appName, send, developer, system, t } = options;
   const registry = options.registry ?? systemRegistry(system);
@@ -176,6 +186,7 @@ export function menuTemplate(options: {
         ...(mac ? [checkForUpdates] : []),
         { type: "separator" },
         ...items(MENU_LAYOUT.app, send, registry, t),
+        ...(options.askHotkey ? [askHotkeyItem(options.askHotkey, t)] : []),
         { type: "separator" },
         ...macOnly,
         { role: "quit", label: t("native.menu.quit", { appName }), ...pcKeys("Control+Shift+Q") },

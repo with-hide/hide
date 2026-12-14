@@ -45,6 +45,7 @@ export type BundleInput = {
   region?: AdRect;
   image: AskImage | null;
   imageState: AskBundle["completeness"]["image"];
+  textState: AskBundle["completeness"]["text"];
 };
 
 const clean = (text: string | undefined): string => (text ?? "").replace(/[\u200b\ufeff]/g, "").trim();
@@ -217,7 +218,7 @@ export function buildBundle(input: BundleInput): AskBundle {
     pieces: kept.map(published),
     elements: shownElements,
     image: input.image,
-    completeness: { source: "accessibility", complete: input.snapshot.complete, lists, dropped, image: input.imageState },
+    completeness: { source: "accessibility", complete: input.snapshot.complete, lists, dropped, text: input.textState, image: input.imageState },
   };
   if (region) bundle.region = { screen: rect(region), window: rect({ ...region, x: region.x - win.x, y: region.y - win.y }) };
   return bundle;

@@ -283,8 +283,8 @@ export class DesktopHost {
     void this.discover("launch");
   }
 
-  /** A second launch or a Dock click: bring the window back, and look again when nothing is attached. */
-  reopen(trigger: "second-instance" | "activate"): void {
+  /** A second launch, a Dock click or the tray's Open Hide: bring the window back, and look again when nothing is attached. */
+  reopen(trigger: "second-instance" | "activate" | "tray"): void {
     this.log.event("host.reopen", { trigger, state: this.state.kind, had_window: this.window !== null });
     if (!this.window) this.openWindow();
     else {
@@ -762,7 +762,29 @@ export class DesktopHost {
     });
   }
 
-  /** The last window closed: true when a ready macOS update should be installed by quitting now. */
+  /** The daemon URL the main window loads (its token in the hash), while a core is attached or being looked for again. */
+  daemonUrl(): string | null {
+    return this.state.kind === "attached" || this.state.kind === "lost" ? this.state.url : null;
+  }
+
+  /**
+   * A notice of the host's own (Ask with a hotkey's: a chord another app
+   * holds, a macOS permission still missing), shown through the system's
+   * notifications; its click does nothing but bring the notice away. A
+   * notice that fails is a log line, as an agent's is.
+   */
+  notifyHost(id: string, title: string, body: string): void {
+    if (!Notification.isSupported()) {
+      this.log.event("notify.host_unsupported", { id });
+      return;
+    }
+    const shown = new Notification({ title, body });
+    shown.on("failed", (_event, error) => this.log.event("notify.host_failed", { id, detail: error }));
+    shown.show();
+    this.log.event("notify.host_shown", { id });
+  }
+
+  /** The last window closed: true when a ready update should be installed by quitting now. */
   installOnWindowClose(): boolean {
     return this.updates?.installOnWindowClose() ?? false;
   }

@@ -1,0 +1,80 @@
+/* The pick overlay (Ask with a hotkey, Doop ⑧): the screen dimmed as a
+   screenshot tool dims it, the picked window or region left clear with a thin
+   accent edge, a hovered window outlined with its name, a drag drawn dashed.
+   Every color is a generated token (tokens.css beside this file); the font
+   stack is the web shell's. The page holds no pixel of its own: it is
+   transparent, and the dim is the picked target's shadow. */
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+  cursor: crosshair;
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  font-size: var(--text-caption);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Fully clear pixels let a press through to the app under them on macOS, so
+   the clear target keeps the faintest fill and the overlay takes every press. */
+#target {
+  position: fixed;
+  box-sizing: border-box;
+  background: rgb(0 0 0 / 0.01);
+  border: 2px solid var(--primary);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 100vmax var(--scrim);
+  pointer-events: none;
+}
+
+#target[data-kind="region"] {
+  border-style: dashed;
+  border-radius: 0;
+}
+
+/* With nothing picked on this display, the dim covers it whole. */
+body[data-empty] {
+  background: var(--scrim);
+}
+
+#hover,
+#drag {
+  position: fixed;
+  box-sizing: border-box;
+  border-radius: var(--radius-sm);
+  pointer-events: none;
+}
+
+#hover {
+  border: 1px solid var(--primary);
+  background: rgb(0 0 0 / 0.01);
+}
+
+#drag {
+  border: 2px dashed var(--primary);
+  border-radius: 0;
+}
+
+#hover-label,
+#drag-label {
+  position: absolute;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--popover);
+  color: var(--foreground);
+  white-space: nowrap;
+}
+
+#hover-label {
+  right: var(--spacing-sm);
+  bottom: var(--spacing-sm);
+}
+
+#drag-label {
+  left: 0;
+  top: calc(100% + var(--spacing-xs));
+  font-variant-numeric: tabular-nums;
+}

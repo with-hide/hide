@@ -61,6 +61,7 @@ const INPUT: BundleInput = {
   inFront: [box(600, 400, 400, 300)],
   image: null,
   imageState: "failed",
+  textState: "read",
 };
 
 describe("the ask bundle", () => {
@@ -92,7 +93,7 @@ describe("the ask bundle", () => {
         { ref: "@s1:e3", role: "field", name: "Message", value: "draft", states: ["focused"], actions: ["set-value"], bounds: { screen: [110, 600, 600, 30], window: [10, 550, 600, 30] }, visible: true },
       ],
       image: null,
-      completeness: { source: "accessibility", complete: true, lists: [{ role: "list", shown: 2, total: null, range: "loaded" }], dropped: { empty: 1 }, image: "failed" },
+      completeness: { source: "accessibility", complete: true, lists: [{ role: "list", shown: 2, total: null, range: "loaded" }], dropped: { empty: 1 }, text: "read", image: "failed" },
     };
     expect(buildBundle(INPUT)).toEqual(expected);
   });
