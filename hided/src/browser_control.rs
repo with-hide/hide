@@ -884,11 +884,13 @@ fn post_window_with(
     body: &Value,
     timeout: Duration,
 ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
-    ureq::Agent::config_builder()
+    let client: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
         .max_redirects(0)
         .proxy(None)
         .build()
+        .into();
+    client
         .post(format!("{}{path}", host.endpoint))
         .header("Authorization", format!("Bearer {}", host.token))
         .header("Content-Type", "application/json")
