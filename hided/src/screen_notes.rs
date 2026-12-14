@@ -202,7 +202,7 @@ fn run(
 
 /// Takes one more note of where a request was asked, unless `MAX_ASKED` wait.
 fn admit(held: &AtomicUsize) -> bool {
-    held.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |now| {
+    held.try_update(Ordering::SeqCst, Ordering::SeqCst, |now| {
         (now < MAX_ASKED).then_some(now + 1)
     })
     .is_ok()
