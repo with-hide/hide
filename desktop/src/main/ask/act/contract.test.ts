@@ -7,7 +7,7 @@ import {
   isActRef,
   isActResult,
   isSendControl,
-  isSubmitKey,
+  isSendKey,
   parseActRequest,
   type ActReadView,
   type ActResult,
@@ -60,14 +60,8 @@ describe("act contract", () => {
       conversationId: "local",
       action: { kind: "press", key: "escape" },
     });
-    expect(parseActRequest({ conversationId: "thread:7", action: { kind: "submit" } })).toEqual({
-      conversationId: "thread:7",
-      action: { kind: "submit" },
-    });
-    expect(parseActRequest({ conversationId: "thread:7", action: { kind: "submit", ref: "@s1:e4" } })).toEqual({
-      conversationId: "thread:7",
-      action: { kind: "submit", ref: "@s1:e4" },
-    });
+    // Sending is the operator's own this round: no request sends.
+    expect(parseActRequest({ conversationId: "thread:7", action: { kind: "submit" } })).toBeNull();
   });
 
   it("rejects malformed requests, bad refs, and out-of-bound caps", () => {
@@ -94,18 +88,18 @@ describe("act contract", () => {
     expect(isActRef("@a b")).toBe(false);
   });
 
-  it("flags submit key combos so press cannot bypass submit", () => {
-    // Shift+Return breaks a line in most chats but sends in some apps: every Return or Enter is `submit`'s, and line breaks are written with `fill`.
+  it("flags the keys that send, whatever the modifiers and spaces", () => {
+    // Shift+Return breaks a line in most chats but sends in some apps: every Return or Enter is refused, and line breaks are written with `fill`.
     for (const key of ["Return", "enter", "cmd+return", "Ctrl+Enter", "META+ENTER", "shift+return", "alt+shift+enter", "kp_enter", "re turn", "cmd + shift + en ter"]) {
-      expect(isSubmitKey(key), key).toBe(true);
+      expect(isSendKey(key), key).toBe(true);
     }
     for (const key of ["escape", "tab", "cmd+n", "up", "down", "shift+tab"]) {
-      expect(isSubmitKey(key), key).toBe(false);
+      expect(isSendKey(key), key).toBe(false);
     }
   });
 
   it("names the controls that send", () => {
-    // A label that only might send counts too: an unclear send goes through `submit`.
+    // A label that only might send counts too: an unclear send is the operator's.
     for (const label of ["Send", "send now", "보내기", "전송", " Submit ", "Send (Enter)", "메시지 전송", "보내기 예약 목록"]) expect(isSendControl(label), label).toBe(true);
     for (const label of ["Emoji", "Sender", "Postpone", "Posts", ""]) expect(isSendControl(label), label).toBe(false);
     // The description counts when the name says nothing of it.
@@ -152,10 +146,9 @@ describe("act contract", () => {
     expect(isActResult({ ...physical, changed: true })).toBe(false);
     expect(isActResult({ ...refused, code: "unknown_code" })).toBe(false);
     expect(ACT_REFUSAL_CODES.has("stale_ref")).toBe(true);
-    expect(ACT_REFUSAL_CODES.has("use_submit")).toBe(true);
+    expect(ACT_REFUSAL_CODES.has("send_by_user")).toBe(true);
     expect(isActResult({ ...refused, code: "unconfirmed" })).toBe(true);
     expect(isActResult({ ...refused, code: "ambiguous_target" })).toBe(true);
-    expect(isActResult({ ...refused, code: "use_send_button" })).toBe(true);
     expect(isActResult({ ...ok, read: { ...READ, lists: undefined } })).toBe(false);
     expect(ACT_PHYSICAL_REASONS.has("no_background_action")).toBe(true);
     expect(ACT_PHYSICAL_REASONS.has("unchanged_after_background")).toBe(true);

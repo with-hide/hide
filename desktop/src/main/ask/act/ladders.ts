@@ -354,7 +354,7 @@ function topLevel(tree: AdNode): string {
 const focusKey = (view: ActReadView): string => (view.focus ? `${view.focus.role}:${view.focus.name}:${view.focus.value}` : "");
 
 /**
- * The one judge of whether a press, a key or a submit took effect, scoped to
+ * The one judge of whether a press or a key took effect, scoped to
  * what was acted on: the window's title or address, a sheet or popup opening
  * or closing, the focus, and, with an element, the element itself (gone, its
  * state, its value) and the content of the container it sits in
@@ -379,41 +379,6 @@ export function detectUiChange(
   if (statesOf(beforeNode, options.focus) !== statesOf(afterNode, options.focus)) return "element state changed";
   if (normalizeFieldValue(readFieldText(beforeNode)) !== normalizeFieldValue(readFieldText(afterNode))) return "element value changed";
   if (contentOf(scope, options.focus) !== contentOf(afterScope, options.focus)) return "content changed around the element";
-  return null;
-}
-
-/** The words of a draft as a send leaves them in the conversation: line breaks and runs of spaces as one space. */
-const draftWords = (text: string): string => normalizeFieldValue(text).replace(/\s+/g, " ").trim();
-
-/** How many nodes of `tree` outside `skip` hold `words` in their name or value. */
-function linesHolding(tree: AdNode, words: string, skip: AdNode | undefined): number {
-  let count = 0;
-  const walk = (node: AdNode) => {
-    if (node === skip) return;
-    if ([node.name, node.value].some((text) => text !== undefined && draftWords(text).includes(words))) count += 1;
-    for (const child of node.children ?? []) walk(child);
-  };
-  walk(tree);
-  return count;
-}
-
-/**
- * The judge of a send, and its only evidence (review S5): a draft the box
- * held left it (the same box, found again, no longer holds it), or a new
- * line holding the draft appeared in the window. A focus change, a control
- * changing, a part of the window opening or closing, or a box that held
- * nothing is no send seen: the act ends `unconfirmed`.
- */
-export function detectSendEffect(
-  before: { tree: AdNode; view: ActReadView },
-  after: { tree: AdNode; view: ActReadView },
-  composer: AdNode | null,
-): string | null {
-  const draft = composer ? draftWords(readFieldText(composer)) : "";
-  if (!composer || draft === "") return null;
-  const box = findSameNode(after.tree, composer);
-  if (box && !draftWords(readFieldText(box)).includes(draft)) return "the text left the composer";
-  if (linesHolding(after.tree, draft, box) > linesHolding(before.tree, draft, composer)) return "a new line holds the sent text";
   return null;
 }
 
