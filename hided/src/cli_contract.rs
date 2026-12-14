@@ -717,12 +717,6 @@ const APP_REF_ARG: Arg = Arg {
     required: true,
     value_with: None,
 };
-const APP_OPT_REF_ARG: Arg = Arg {
-    name: "ref",
-    value: Ref,
-    required: false,
-    value_with: None,
-};
 const REF_OR_POINT: Input = Either(&Ref, &Point);
 const SPACE: Input = OneOf(&["css", "image"]);
 
@@ -3789,12 +3783,6 @@ pub const COMMANDS: &[Spec] = &[
         APP_REF_OPTIONS,
         &[],
     ),
-    spec(
-        &["app", "submit"],
-        &[APP_OPT_REF_ARG],
-        APP_BASE_OPTIONS,
-        &[],
-    ),
 ];
 
 /// A topic inside a topic: its next word is the command's verb.
@@ -3944,10 +3932,6 @@ pub const VERBS: &[(&str, &str)] = &[
         "show where a connection stands, or every connection",
     ),
     ("stop", "stop a watch"),
-    (
-        "submit",
-        "send a message or submit a form in an app when the operator asked to send",
-    ),
     ("switch", "switch a device to another connection"),
     ("take", "take a mission over as its Conductor"),
     ("type", "type text into a page or an app window"),

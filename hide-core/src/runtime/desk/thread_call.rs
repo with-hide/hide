@@ -2373,14 +2373,13 @@ pub(super) mod tests {
             "hide app fill",
             "hide app click",
             "hide app scroll",
-            "hide app submit",
             "never call `agent-desktop`",
             "re-read",
             "써줘",
             "보내줘",
             "needs_physical",
             "ask the operator",
-            "the send button's ref",
+            "send_by_user",
             "not through a browser automation tool",
         ] {
             assert!(prompt.contains(phrase), "missing {phrase:?} in:\n{prompt}");

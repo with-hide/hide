@@ -2137,7 +2137,7 @@ enum ScopedRequest {
     /// `hide bot list`: an external tool reads the tools connected and
     /// the requests waiting (PRD hide-external-control B17).
     AccessList,
-    /// `hide app read|fill|click|scroll|type|press|submit`: read or act inside
+    /// `hide app read|fill|click|scroll|type|press`: read or act inside
     /// another desktop app's window through the desktop host (mission-156 round 2).
     AppAct(crate::app_cli::AppActCommand),
 }
