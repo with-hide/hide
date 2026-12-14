@@ -400,3 +400,21 @@ it("drops a waiting send when the host ends the pick on its own", async () => {
   expect(calls.sends).toEqual([]);
   expect(box().value).toBe("뭐야");
 });
+
+// Verify round 2, finding 5: the page asks the host for a height only when it changes, since each ask moves the window.
+it("asks the host for a height only when it changes", async () => {
+  vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => (run(0), 0));
+  const heights: number[] = [];
+  bridge.setHeight = (height) => heights.push(height);
+  await render();
+  const page = document.querySelector<HTMLElement>("[data-ask-page]")!;
+  let tall = 200;
+  page.getBoundingClientRect = () => ({ height: tall }) as DOMRect;
+  await act(async () => push(ready("p1")));
+  await type("한 글자씩");
+  await type("한 글자씩 더");
+  tall = 260;
+  await act(async () => push(ready("p2", "KakaoTalk")));
+  expect(heights.filter((height) => height === 200)).toHaveLength(1);
+  expect(heights.at(-1)).toBe(260);
+});

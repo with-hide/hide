@@ -269,9 +269,17 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     const element = page.current;
     if (!element || !bridge) return;
     let frame = 0;
+    // Asked only when it changes: every ask moves the window, and a display's scale can round its width on each move
+    // (verify round 2, finding 5).
+    let asked = -1;
     const measure = () => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => bridge.setHeight(askHeight(element)));
+      frame = requestAnimationFrame(() => {
+        const height = askHeight(element);
+        if (height === asked) return;
+        asked = height;
+        bridge.setHeight(height);
+      });
     };
     const resized = new ResizeObserver(measure);
     resized.observe(element);
