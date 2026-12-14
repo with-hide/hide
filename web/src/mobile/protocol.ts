@@ -751,6 +751,8 @@ export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last
   connection?: string;
   /** Optional program name on an operator post. */
   from?: string;
+  /** The place it is its bot's source conversation of (`DeskThreadRow::source`, mission-156): the room's list leaves it out and its top line opens it; absent from an older computer. */
+  source?: "hotkey";
   /**
    * Its first post's first line, the title it had before Hide AI named it, which the room's list shows as the post while
    * `title` is Hide AI's (PRD bot-thread-analysis B5, B22); absent from a Mac before it, whose title is that line.

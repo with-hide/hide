@@ -57,6 +57,7 @@ import { issuesCatalogs, issuesEnglish } from "./resources/issues";
 import { mobileCatalogs, mobileEnglish } from "./resources/mobile";
 import { mobileSetupCatalogs, mobileSetupEnglish } from "./resources/mobileSetup";
 import { externalToolsCatalogs, externalToolsEnglish } from "./resources/externalTools";
+import { askCatalogs, askEnglish } from "./resources/ask";
 import { storeCatalogs, storeEnglish } from "./resources/store";
 import { pairingCatalogs, pairingEnglish } from "./resources/pairing";
 import { coreLinkCatalogs, coreLinkEnglish } from "./resources/coreLink";
@@ -140,6 +141,7 @@ export const english = {
   ...wakeReasonsEnglish,
   ...mobileSetupEnglish,
   ...externalToolsEnglish,
+  ...askEnglish,
   ...storeEnglish,
   ...pairingEnglish,
   ...coreLinkEnglish,
@@ -230,6 +232,7 @@ export const catalogs = {
     ...wakeReasonsCatalogs.ko,
     ...mobileSetupCatalogs.ko,
     ...externalToolsCatalogs.ko,
+    ...askCatalogs.ko,
     ...storeCatalogs.ko,
     ...pairingCatalogs.ko,
     ...coreLinkCatalogs.ko,
@@ -315,6 +318,7 @@ export const catalogs = {
     ...wakeReasonsCatalogs["zh-CN"],
     ...mobileSetupCatalogs["zh-CN"],
     ...externalToolsCatalogs["zh-CN"],
+    ...askCatalogs["zh-CN"],
     ...storeCatalogs["zh-CN"],
     ...pairingCatalogs["zh-CN"],
     ...coreLinkCatalogs["zh-CN"],
@@ -400,6 +404,7 @@ export const catalogs = {
     ...wakeReasonsCatalogs.ja,
     ...mobileSetupCatalogs.ja,
     ...externalToolsCatalogs.ja,
+    ...askCatalogs.ja,
     ...storeCatalogs.ja,
     ...pairingCatalogs.ja,
     ...coreLinkCatalogs.ja,

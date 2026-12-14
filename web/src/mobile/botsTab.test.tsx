@@ -606,6 +606,28 @@ it("draws a room with the desktop's list: one dot per thread, the core's mark le
   }
 });
 
+// Mission-156, E3 and Doop frame ⑨: a bot's hotkey conversation is no post of its room's list; one line over the list
+// names where talk came from, its dot lit while an answer waits, and a press opens that conversation.
+it("keeps a bot's hotkey conversation off its room's list and opens it from the line over the list", async () => {
+  const { q, all, serve, click, calls, unmount } = await connect();
+  try {
+    await serve({ ...BOTS, rows: [row(11, { state: "done", mark: "done" }), row(15, { source: "hotkey", title: "캘린더에 넣기", unread: true, state: "done", mark: "done" })] });
+    await click('[data-phone-tab="agents"]');
+    await click('[data-phone-bot="deploy"] button');
+    expect(all("[data-desk-thread-row]").map((one) => one.getAttribute("data-desk-thread-row"))).toEqual(["11"]);
+    const line = q("[data-phone-bot-sources]")!;
+    expect(line.getAttribute("data-phone-bot-sources")).toBe("1");
+    expect(line.textContent).toContain("From elsewhere 1");
+    expect(line.textContent).toContain("Hotkey · 캘린더에 넣기");
+    expect(line.querySelector("[data-phone-bot-sources-new]")).not.toBeNull();
+    await click("[data-phone-bot-sources] button");
+    expect(q("[data-phone-bot-thread]")!.getAttribute("data-phone-bot-thread")).toBe("15");
+    expect(calls().at(-1)!.call).toEqual({ read: { thread: 15 } });
+  } finally {
+    await unmount();
+  }
+});
+
 // PRD bot-thread-analysis B1, B5, B6, B22: the phone names a thread by Hide AI's title in its head, keeps the post's own
 // words in the room's list, and says Hide AI's turn line on the reply bar and at the conversation's foot while it works.
 it("keeps the post in the room, the AI title in the head, and Hide AI's turn line while the bot answers", async () => {

@@ -3,6 +3,7 @@ import { catalogWorkspaces, checkoutOfPane, type Checkout, type DeskBot, type De
 import { useMemo } from "react";
 import { useShellStore } from "./store";
 import { threadListed, type Notices } from "./notices";
+import { threadRow } from "./deskThreads";
 
 /**
  * A bot's group: the reserved group its thread tabs stand in (`role` desk), named after the bot by the core. It is

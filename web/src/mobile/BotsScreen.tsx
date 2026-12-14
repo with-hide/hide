@@ -8,6 +8,7 @@
 // desktop's.
 
 import type { TFunction } from "i18next";
+import { ChevronRightIcon, KeyboardIcon } from "lucide-react";
 import { goBack, openAddress, openPrPage } from "./connection";
 import { mentionWords } from "../desk";
 import { useContext, useEffect, useMemo, useRef } from "react";
@@ -111,11 +112,41 @@ function BotTile({ bot, computer, room, onOpen }: { bot: BotTileOf; computer: st
   );
 }
 
-/** A bot's threads: the frame's own with any older ones read on a press, oldest first, each once. */
+/** A bot's threads: the frame's own with any older ones read on a press, oldest first, each once; its source conversations stand apart (`roomSources`). */
 function roomRows(bot: string, rows: readonly PhoneThreadRow[], older: readonly PhoneThreadRow[]): PhoneThreadRow[] {
-  const live = rows.filter((row) => row.bot === bot);
+  const live = rows.filter((row) => row.bot === bot && !row.source);
   const shown = new Set(live.map((row) => row.number));
   return [...older.filter((row) => !shown.has(row.number)), ...live].sort((a, b) => a.number - b.number);
+}
+
+/** A bot's source conversations (mission-156, frame ⑨), which its room's list leaves out and its top line opens. */
+function roomSources(bot: string, rows: readonly PhoneThreadRow[]): PhoneThreadRow[] {
+  return rows.filter((row) => row.bot === bot && row.source);
+}
+
+/**
+ * The room's top line `다른 곳에서 온 대화 n` (mission-156, Doop frame ⑨): where talk came from outside the room, its
+ * hotkey's conversation as the line under it with its dot while an answer waits to be read; a press opens that
+ * conversation, the one place it comes from today.
+ */
+function SourcesLine({ rows, onOpen }: { rows: readonly PhoneThreadRow[]; onOpen: (thread: number) => void }) {
+  const { t } = useInterfaceTranslation();
+  const first = rows[0];
+  if (!first) return null;
+  const unread = rows.some((row) => row.unread);
+  return (
+    <div className="px-lg pt-md" data-phone-bot-sources={rows.length}>
+      <Button variant="outline" className="h-auto min-h-(--size-touch-target) w-full justify-start gap-sm rounded-lg px-md py-sm text-left" aria-label={t("ask.overview.open", { name: t("ask.source.hotkey") })} onClick={() => onOpen(first.number)}>
+        <KeyboardIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-muted-foreground" />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-body font-semibold text-foreground">{t("ask.overview.title", { count: rows.length })}</span>
+          <span className="truncate text-caption text-muted-foreground">{`${t("ask.source.hotkey")} · ${first.title}`}</span>
+        </span>
+        {unread ? <span aria-hidden="true" className="size-(--size-rail-dot) shrink-0 rounded-full bg-success" data-phone-bot-sources-new="true" /> : null}
+        <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
+      </Button>
+    </div>
+  );
 }
 
 const ROOM_REFRESH_RETRY_MS = 350;
@@ -135,6 +166,7 @@ export function BotRoom({ bot }: { bot: PhoneBot }) {
   const postBox = useMemo(() => ({ kind: "post" as const, bot: bot.id }), [bot.id]);
   const phoneRows = useMemo(() => roomRows(bot.id, frameRows ?? [], older?.rows ?? []), [bot.id, frameRows, older?.rows]);
   const rows = useMemo(() => phoneRows.map(deskRowOf), [phoneRows]);
+  const sources = useMemo(() => roomSources(bot.id, frameRows ?? []), [bot.id, frameRows]);
   const prs = usePhone((s) => s.prs?.items ?? null);
   // Each bar's PR mark, as the thread's own head draws it (`BotThread`): what its sessions made that the phone's PR list
   // holds, a press opening that pull request's page.
@@ -191,6 +223,7 @@ export function BotRoom({ bot }: { bot: PhoneBot }) {
             <Button variant="outline" size="sm" className="min-h-(--size-touch-target)" disabled={!connected} data-phone-bot-room-retry onClick={() => refreshRoomRows(bot.id, rev)}>{t("common.retry")}</Button>
           </div>
         ) : null}
+        <SourcesLine rows={sources} onOpen={(thread) => openThread(bot.id, thread)} />
         {rows.length === 0 && older?.reading ? (
           <p role="status" className="px-xl py-lg text-body text-muted-foreground" data-phone-bot-room-reading="true">{t("mobile.bots.reading")}</p>
         ) : (

@@ -59,7 +59,7 @@ test("a bot's overview connects the bot, the program joins with the sentence's c
   try {
     await page.locator('[data-sidebar-bot="hide"]').click();
     const part = page.locator('[data-desk-glance-part="connections"]');
-    await expect(part.locator("h3")).toHaveText("External connectionsConnect");
+    await expect(part.locator("h3")).toHaveText("From elsewhereConnect");
     await expect(part.locator("[data-desk-glance-connections-empty]")).toHaveText("An outside AI talks to this bot");
 
     // B2-B4: the short dialog, a name the core takes, then the sentence with the one-time code.
@@ -81,7 +81,7 @@ test("a bot's overview connects the bot, the program joins with the sentence's c
     ok(stack.tool(["bot", "join", code!, "--json"]), "join");
     const row = part.locator("[data-desk-glance-connection]");
     await expect(row).toContainText("Hermes");
-    await expect(part).toContainText("External connections 1");
+    await expect(part).toContainText("From elsewhere 1");
     await expect(part.locator("[data-access-invite]")).toHaveCount(0);
 
     await part.locator("[data-desk-glance-connection-new]").click();

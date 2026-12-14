@@ -1556,6 +1556,8 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
   const read = useMemo(() => botWeekRead(node, bot), [node, bot]);
   const weekOpen = useUiStore((s) => s.deskRoom.week);
   const parts = botThreads(threads, bot)?.parts ?? NO_PARTS;
+  // The bot's source conversations (mission-156, E3), its hotkey's, which 개요 lists where the center list does not.
+  const sources = useMemo(() => (threads?.sources ?? NO_ROWS).filter((row) => rowBot(row) === bot), [threads, bot]);
   // 개요's projects (decision 2): the core's parts of the bot, composed from every thread of it, then where its missions
   // and files lie.
   const rows = useMemo(() => {
@@ -1625,13 +1627,15 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
           onAdd={() => actions.openAddProject(device, { purpose: "bot_start_folder", onAdded: (project) => saveStart(project.id) })}
         />
       ) : null}
-      connections={own && access ? (
+      connections={own && (access || sources.length > 0) ? (
         <GlanceConnections
           bot={{ id: bot, face: own }}
+          sources={sources}
           connections={reach.connections}
           invites={reach.invites}
           machine={coreMachineOwnName(rest?.navigator?.devices, t)}
           own={ownWindowOnly}
+          connectable={access !== null && access !== undefined}
           actions={actions}
         />
       ) : null}
