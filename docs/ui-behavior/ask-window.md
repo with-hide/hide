@@ -77,7 +77,7 @@ Background-first ladders run in order through one step runner: each step gets th
 
 | Action | Judged by | Background ladder | Fallback |
 | --- | --- | --- | --- |
-| `fill` | the field, still there, holds exactly the text | Accessibility `set-value` (or `clear` for empty) → on Windows, MSAA `accValue` at the field's place in the latest read | `needs_physical` (`fill` with point and text) |
+| `fill` | the field, still there, holds exactly the text (a one-line field that dropped the text's line breaks counts, and the answer says it keeps one line) | Accessibility `set-value` (or `clear` for empty) → on Windows, MSAA `accValue` at the field's place in the latest read | `needs_physical` (`fill` with point and text) |
 | `click` | the element (gone, its state or value), the container it sits in, the focus, the window's title or address, a sheet or popup | Headless accessibility press (`click`); the send control is refused `use_submit` | `needs_physical` (`click` with point and label) |
 | `scroll` | with `@ref`, the element in view inside its list; with a direction, the list itself moved | `scroll-to` (with `@ref`) → that list's `scroll` → that list's scroll bar `set-value` → on Windows, background `WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL`; with `@ref`, each rung repeats while the list moves, up to 6 times | `needs_physical` (`scroll` with point, direction and amount) |
 | `type` | the field changed and holds the text | Headless `type` → `set-value` of the field's text now plus the text, only when the field is untouched → on Windows, MSAA `accValue`; one line only (`use_fill`) | `needs_physical` (`type` with point and text) |
@@ -89,6 +89,7 @@ Every `needs_physical` point and ref come from the latest read; an element no lo
 
 Time and size: one act has 14 s from when the desktop host takes it, its wait behind earlier acts included; one that waited past it does nothing (`timed_out`), and one whose step ran but whose read after did not fit is refused `unconfirmed` (it may have taken effect: read before acting again).
 A send whose answer `hided` did not get in its 18 s is refused `unconfirmed` the same way.
+Each step's child gets the act's time left (`--timeout-ms` on the verbs that take it; agent-desktop's `press` takes none and is bounded by its child's deadline alone), and the Windows helpers reach PowerShell as `-EncodedCommand`, so no command line quoting touches their script.
 Text for `fill` and `type` is at most 16,000 UTF-8 bytes and holds no control character but line breaks and tabs; a read is cut to 256 KiB of JSON, lines that did not show first, then the oldest, and says so (`dropped.bytes`, and a `read cut:` line in the text answer with the lists read only in part).
 
 "써줘" vs "보내줘": `hide app fill` stops at the input box; `hide app press` refuses Return/Enter and `hide app click` the send control (`use_submit`); sending goes only through `hide app submit`, which Hide logs with the conversation id and which the agent-neutral hotkey prompt (`with_context` in `hide-core/src/runtime/desk.rs`, `hide-desk/src/instructions.md`) limits to when the operator's latest message explicitly asks to send.
