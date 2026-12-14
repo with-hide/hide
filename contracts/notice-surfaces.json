@@ -412,6 +412,25 @@
         "push": "counted",
         "app_badge": "counted",
         "device_tile": "needs_you",
+        "screen_mini": null
+      }
+    },
+    {
+      "kind": "bot_thread_screen_asks",
+      "says": "Hide asks, in a Hide Bot thread, to use the screen for a step of its agent",
+      "shows": {
+        "sidebar": "needs_you",
+        "tasks": "needs_you",
+        "row_mark": "needs_you",
+        "bot_tile": "needs_you",
+        "automation_count": null,
+        "missions": null,
+        "phone_missions": null,
+        "phone": "needs_you",
+        "phone_tab": "counted",
+        "push": "counted",
+        "app_badge": "counted",
+        "device_tile": "needs_you",
         "screen_mini": "needs_you"
       }
     },
