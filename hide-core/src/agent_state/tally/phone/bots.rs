@@ -1039,8 +1039,15 @@ mod tests {
         };
         let bots = PhoneBots::project(Some(&desk(true, vec![bot("hide", true)])), Some(&threads));
         let numbers: Vec<u64> = bots.rows.iter().map(|row| row.number).collect();
-        assert_eq!(numbers, [1, 3], "the source row stays, the oldest list row goes");
-        assert_eq!(bots.row(1).and_then(|row| row.source), Some(crate::model::DeskThreadSource::Hotkey));
+        assert_eq!(
+            numbers,
+            [1, 3],
+            "the source row stays, the oldest list row goes"
+        );
+        assert_eq!(
+            bots.row(1).and_then(|row| row.source),
+            Some(crate::model::DeskThreadSource::Hotkey)
+        );
         assert_eq!(bots.bot("hide").unwrap().sources, [1]);
         assert!(wire_len(&bots) <= super::super::FRAME_LIMIT);
     }

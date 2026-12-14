@@ -2097,7 +2097,11 @@ pub(super) mod tests {
             Ok(json!({"thread": 0})),
             "a check names no thread"
         );
-        assert_eq!(call(&mut runtime, ask).unwrap(), first, "sent again it answers the same message");
+        assert_eq!(
+            call(&mut runtime, ask).unwrap(),
+            first,
+            "sent again it answers the same message"
+        );
         let page = call(&mut runtime, json!({"read": {"thread": 1}})).unwrap();
         assert_eq!(page["row"]["replies"], 0, "the retry added nothing");
         // A later message waiting in the line answers its own item again too.
@@ -2122,10 +2126,16 @@ pub(super) mod tests {
         let (mut runtime, _received) = started(root.path());
         let ask = json!({"send": {"text": "첫 질문", "source": "hotkey"}});
         assert_eq!(call(&mut runtime, ask).unwrap()["thread"], 1);
-        assert_eq!(call(&mut runtime, json!({"send": {"text": "보통 글"}})), Ok(json!({"thread": 2})));
+        assert_eq!(
+            call(&mut runtime, json!({"send": {"text": "보통 글"}})),
+            Ok(json!({"thread": 2}))
+        );
         runtime.desk.threads.test_saved();
         runtime.desk.threads.drop_body(1);
-        assert!(runtime.desk.threads.body(1).is_none(), "its body left memory");
+        assert!(
+            runtime.desk.threads.body(1).is_none(),
+            "its body left memory"
+        );
         let again = json!({"send": {"text": "이어서", "source": "hotkey"}});
         assert_eq!(call(&mut runtime, again).unwrap()["thread"], 1);
     }
@@ -2138,11 +2148,22 @@ pub(super) mod tests {
         let (mut runtime, _received) = started(root.path());
         let own = json!({"bot_edit": {"id": "hide", "agent": "claude", "model": "bot-model"}});
         call(&mut runtime, own).unwrap();
-        event(&mut runtime, "desk_select", json!({"agent": "claude", "model": "box-model"}));
+        event(
+            &mut runtime,
+            "desk_select",
+            json!({"agent": "claude", "model": "box-model"}),
+        );
         let ask = json!({"send": {"text": "질문", "source": "hotkey"}});
         assert_eq!(call(&mut runtime, ask).unwrap()["thread"], 1);
-        assert_eq!(runtime.desk.threads.line(1).unwrap().model.as_deref(), Some("bot-model"));
-        assert_eq!(runtime.desk.stored.selection.model.as_deref(), Some("box-model"), "the box keeps its pick");
+        assert_eq!(
+            runtime.desk.threads.line(1).unwrap().model.as_deref(),
+            Some("bot-model")
+        );
+        assert_eq!(
+            runtime.desk.stored.selection.model.as_deref(),
+            Some("box-model"),
+            "the box keeps its pick"
+        );
     }
 
     /// Mission-156 review S5, S6, S11: the hotkey conversation counts in its
@@ -2172,7 +2193,9 @@ pub(super) mod tests {
             matches!(runtime.desk_find_record(&place, "고유한낱말"), super::DeskFindRecord::Hits(hits) if hits.is_empty()),
             "the room's find holds no hotkey post"
         );
-        assert!(matches!(runtime.desk_find_record(&place, "다른"), super::DeskFindRecord::Hits(hits) if hits == [1]));
+        assert!(
+            matches!(runtime.desk_find_record(&place, "다른"), super::DeskFindRecord::Hits(hits) if hits == [1])
+        );
     }
 
     /// Review O6, B23: past eight new posts waiting for the one seat the
