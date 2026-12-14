@@ -563,20 +563,22 @@ impl BrowserControl {
             "host_unavailable",
             "Open the Hide desktop app on this computer and retry",
         ))?;
-        let response = post_window_with(&host, "/app-act", request, ACT_REQUEST_TIMEOUT)
-            .map_err(|error| match error {
-                ureq::Error::StatusCode(503) => (
-                    "host_unavailable",
-                    "Open the Hide desktop app on this computer and retry",
-                ),
-                ureq::Error::Timeout(_) => (
-                    "timed_out",
-                    "Run `hide app read` to check the window's current state",
-                ),
-                _ => (
-                    "host_unavailable",
-                    "Reconnect the Hide desktop app and retry",
-                ),
+        let response =
+            post_window_with(&host, "/app-act", request, ACT_REQUEST_TIMEOUT).map_err(|error| {
+                match error {
+                    ureq::Error::StatusCode(503) => (
+                        "host_unavailable",
+                        "Open the Hide desktop app on this computer and retry",
+                    ),
+                    ureq::Error::Timeout(_) => (
+                        "timed_out",
+                        "Run `hide app read` to check the window's current state",
+                    ),
+                    _ => (
+                        "host_unavailable",
+                        "Reconnect the Hide desktop app and retry",
+                    ),
+                }
             })?;
         json_answer_limit(response, MAX_ACT_ANSWER_BYTES)
     }

@@ -222,10 +222,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
     let action = match verb {
         "read" if words.is_empty() && amount.is_none() && ref_opt.is_none() => AppActAction::Read,
         "fill"
-            if words.len() == 2
-                && amount.is_none()
-                && ref_opt.is_none()
-                && valid_ref(words[0]) =>
+            if words.len() == 2 && amount.is_none() && ref_opt.is_none() && valid_ref(words[0]) =>
         {
             AppActAction::Fill {
                 r#ref: words[0].to_owned(),
@@ -233,10 +230,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             }
         }
         "click"
-            if words.len() == 1
-                && amount.is_none()
-                && ref_opt.is_none()
-                && valid_ref(words[0]) =>
+            if words.len() == 1 && amount.is_none() && ref_opt.is_none() && valid_ref(words[0]) =>
         {
             AppActAction::Click {
                 r#ref: words[0].to_owned(),
@@ -322,7 +316,9 @@ pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
             .or_else(|| result["message"].as_str())
             .unwrap_or(code);
         if cli.json {
-            crate::cli_answer::print(&json!({"ok": false, "reason": code, "next_action": next, "value": result}));
+            crate::cli_answer::print(
+                &json!({"ok": false, "reason": code, "next_action": next, "value": result}),
+            );
         } else {
             eprintln!("refused ({code}): {next}");
         }
@@ -351,7 +347,10 @@ pub(crate) fn format_result(result: &Value) -> String {
     } else if status == "needs_physical" {
         let reason = result["reason"].as_str().unwrap_or("no_background_action");
         let message = result["message"].as_str().unwrap_or("");
-        let _ = writeln!(out, "status: needs_physical  changed: false  reason: {reason}");
+        let _ = writeln!(
+            out,
+            "status: needs_physical  changed: false  reason: {reason}"
+        );
         if !message.is_empty() {
             let _ = writeln!(out, "message: {message}");
         }
@@ -516,7 +515,10 @@ mod tests {
 
         let submit_key = parse(words(&["submit"]).iter()).unwrap();
         assert!(submit_key.command.is_submit());
-        assert_eq!(submit_key.command.action, AppActAction::Submit { r#ref: None });
+        assert_eq!(
+            submit_key.command.action,
+            AppActAction::Submit { r#ref: None }
+        );
 
         let submit_ref = parse(words(&["submit", "@s1:e4"]).iter()).unwrap();
         assert_eq!(
@@ -577,7 +579,10 @@ mod tests {
             }
         });
         let phys_text = format_result(&phys);
-        assert!(phys_text.contains("status: needs_physical  changed: false  reason: no_background_action"));
+        assert!(
+            phys_text
+                .contains("status: needs_physical  changed: false  reason: no_background_action")
+        );
         assert!(phys_text.contains("physical: click \"Emoji\" at (420, 680 point)"));
     }
 }
