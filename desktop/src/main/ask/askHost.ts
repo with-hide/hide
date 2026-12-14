@@ -14,7 +14,7 @@
 // window from the first key while the mouse picks (D3).
 
 import path from "node:path";
-import { BrowserWindow, globalShortcut, ipcMain, screen, systemPreferences, type IpcMainEvent, type Rectangle } from "electron";
+import { app, BrowserWindow, globalShortcut, ipcMain, screen, systemPreferences, type IpcMainEvent, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
 import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import type { AskTarget, AskUpdate } from "../../../../web/src/hostAsk";
@@ -356,6 +356,8 @@ export class AskHost {
     this.ask.setAlwaysOnTop(true, "screen-saver");
     if (this.deps.showInactive) this.ask.showInactive();
     else {
+      // The press asked for the small window, so the app takes the keyboard from whatever had it; macOS needs the app active for that.
+      if (process.platform === "darwin") app.focus({ steal: true });
       this.ask.show();
       this.ask.focus();
     }
