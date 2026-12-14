@@ -379,6 +379,8 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
     // again sends that key.
     let kept = "7".repeat(64);
     put_join(&tool, &code, &kept);
+    tool.run(&["bot", "join", "0123456789AB", "--json"])
+        .refused("access_join_pending");
     let joined = tool.run(&["access", "join", &code.to_lowercase(), "--json"]);
     assert!(joined.ok, "{}", joined.out);
     let value = &joined.json()["value"];
@@ -425,11 +427,19 @@ async fn a_local_terminal_keeps_its_registered_checkouts_memory() {
     let env = daemon_env(root.path());
     let tool = Tool::new(root.path(), "local");
     let project = hide_platform::fs::identity::canonical(&tool.home).unwrap();
+    let device = hide_platform::host::machine_id().unwrap();
+    let id = hide_project::project_id(&device, &project);
+    {
+        let mut store =
+            hide_memory::MemoryStore::open(&hide_memory::database_path(&env.state_dir)).unwrap();
+        store.ensure_project(&id, &project, &device).unwrap();
+        store.set_enabled(&id, true, true).unwrap();
+    }
     std::fs::write(
         env.state_dir.join(hide_core::node_migration::CORE_STATE),
         json!({"schema_version":1,"expanded_paths":[], "workspace_registrations":[
             {"id":"workspace:local","label":"local","path":project,
-            "device_id":hide_platform::host::machine_id().unwrap(),"pinned":true}
+            "device_id":device,"pinned":true}
         ]})
         .to_string(),
     )
@@ -566,9 +576,13 @@ async fn earlier_keys_convert_on_the_first_command_without_claiming_a_bot_seat()
         let key = "a".repeat(64);
         let hash = hide_core::access::key_hash(&key);
         let bot_key = "b".repeat(64);
-        let mut rows = vec![
-            json!({"id":"0000000000000001","name":"nightly","level":kind,"mode":{"kind":kind},"created_ms":1,"last_used_ms":1,"key_sha256":hash}),
-        ];
+        let mut row = json!({"id":"0000000000000001","name":"nightly","created_ms":1,"last_used_ms":1,"key_sha256":hash});
+        if schema == 1 {
+            row["level"] = json!(kind);
+        } else {
+            row["mode"] = json!({"kind":kind});
+        }
+        let mut rows = vec![row];
         if schema == 3 {
             rows.push(json!({"id":"0000000000000002","name":"daily","mode":{"kind":"bot","bot":"hide"},"created_ms":1,"last_used_ms":2,"posts":5,"key_sha256":hide_core::access::key_hash(&bot_key)}));
         }
@@ -609,6 +623,11 @@ async fn earlier_keys_convert_on_the_first_command_without_claiming_a_bot_seat()
         let phones = tool.run(&["phone", "list", "--json"]);
         assert!(phones.ok, "{}", phones.out);
         if schema == 3 {
+            // Recovery must neither overwrite a complete key nor prevent
+            // its home using it while a different request is recoverable.
+            put_key(&tool, "nightly", &bot_key, "request");
+            assert!(tool.run(&["agent", "list"]).ok);
+            assert!(tool.key_file("nightly", "request").exists());
             put_key(&tool, "daily", &bot_key, "request");
             tool.run(&["agent", "list"]).refused("access_ambiguous");
             assert!(
@@ -624,6 +643,12 @@ async fn earlier_keys_convert_on_the_first_command_without_claiming_a_bot_seat()
         }
         assert!(tool.run(&["bot", "leave", "--json"]).ok);
         assert!(!tool.key_file("nightly", "key").exists());
+        if schema == 3 {
+            let retry = Tool::new(root.path(), "retry-home");
+            retry
+                .run(&["bot", "status", "--json"])
+                .refused("access_revoked");
+        }
         assert!(tool.run(&["agent", "list"]).ok);
         drop(running);
     }
@@ -635,6 +660,8 @@ async fn bot_keys_are_private_stay_scoped_and_end_on_disconnect_or_leave() {
     let env = daemon_env(root.path());
     let running = hided::start_daemon(env.clone()).await.unwrap();
     let mut window = Window::open(&running).await;
+    let old = Tool::new(root.path(), "morning-home");
+    put_join(&old, "K7Q4MZ2PX3RD", &"3".repeat(64));
     let (tool, id) = joined(
         root.path(),
         &mut window,

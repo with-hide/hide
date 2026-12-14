@@ -271,8 +271,10 @@ pub const BOT_TALK_ONLY: &str = "access_bot_talk_only";
 /// (PRD external-connections D-28, B13): only Hide answers a card that
 /// allows a command or an edit.
 pub const APPROVAL_OPERATOR_ONLY: &str = "access_approval_operator_only";
-/// A connection's post or reply, or its wait on a thread, past
+/// A program's post, reply or read wait past
 /// [`crate::model::DESK_CONNECTION_IN_FLIGHT`] going at once (D-30, B17).
+/// Local programs share one count including the operator's window posts.
+/// Only programs receive this refusal. A window can still post.
 pub const IN_FLIGHT: &str = "access_in_flight";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -320,6 +322,8 @@ pub fn access_context(node: &str, connection: &str) -> crate::workspace_control:
 pub enum Call {
     /// `hide bot status`: where the key stands, putting nothing up.
     Status { key_sha256: String },
+    /// Looks up an interrupted join without redeeming the code.
+    JoinStatus { code: String, key_sha256: String },
     /// `hide bot join <code>`: the bot the operator made with this code
     /// becomes the connection of this key, or a key already joined answers
     /// where it stands.
@@ -690,6 +694,17 @@ impl Access {
         Ok(self.invites.remove(index))
     }
 
+    /// Inspect every entry even on a match, as for key lookup.
+    pub(crate) fn live_invite(&self, code: &str, now_ms: u64) -> Option<usize> {
+        let mut found = None;
+        for (index, invite) in self.invites.iter().enumerate() {
+            if same_hash(&invite.code, code) & invite.live(now_ms) {
+                found = Some(index);
+            }
+        }
+        found
+    }
+
     /// `hide bot join <code>` with the key whose hash is `key_sha256`. A
     /// key already known answers where it stands, so a join whose answer was
     /// lost converges when run again (engineering 11); otherwise the made
@@ -710,13 +725,9 @@ impl Access {
                 created: false,
             });
         }
-        let mut found = None;
-        for (index, invite) in self.invites.iter().enumerate() {
-            if same_hash(&invite.code, code) & invite.live(now_ms) {
-                found = Some(index);
-            }
-        }
-        let index = found.ok_or("access_code_invalid")?;
+        let index = self
+            .live_invite(code, now_ms)
+            .ok_or("access_code_invalid")?;
         // A live code holds its seat, so the list has room for it.
         let invite = self.invites.remove(index);
         self.connections.push(Connection {
@@ -734,6 +745,13 @@ impl Access {
             standing: Standing::Connected(connection),
             created: true,
         })
+    }
+
+    /// Leaving a converted key drops the default program name, even when
+    /// an older copy of the key turns up again.
+    pub(crate) fn forget_converted(&mut self, key: Converted) {
+        self.converted.retain(|old| old != &key);
+        self.end(key.key_sha256, Some(key.id), Ended::Revoked);
     }
 
     /// Ends connection `id`: the operator's disconnect, or the tool's own
@@ -870,7 +888,7 @@ pub const DESK_NO_PROMPT_NEXT: &str = "This session no longer shows the approval
 pub const OPERATOR_ONLY: &str = "access_operator_only";
 /// What a connection refused [`BOT_TALK_ONLY`] is told, by the core's
 /// refusals and hided's alike.
-pub const BOT_TALK_ONLY_NEXT_ACTION: &str = "This bot connection talks with its own bot only: list it with hide bot list, read its threads with hide bot list <bot> and hide bot read <n>, post with hide bot send <bot> and answer with hide bot reply <n>, see where it stands with hide bot status and end it with hide bot leave; for anything else run hide directly on this computer";
+pub const BOT_TALK_ONLY_NEXT_ACTION: &str = "This bot connection talks with its own bot only: list it with hide bot list, read its threads with hide bot list <bot> and hide bot read <n>, post with hide bot send <bot> and answer with hide bot reply <n>, omit --from on both, see where it stands with hide bot status and end it with hide bot leave; for anything else run hide directly on this computer";
 /// A command only an agent in a Hide pane can mean (B22).
 pub const NEEDS_AGENT: &str = "access_needs_agent";
 /// A connection's spawn named a parent (B23).
@@ -1486,7 +1504,19 @@ mod tests {
         use serde_json::json;
         for (version, kind, limited) in [(1, "act", "view"), (2, "all", "own"), (3, "full", "bot")]
         {
-            let row = |n, name, kind| json!({"id":id(n),"name":name,"level":kind,"mode":{"kind":kind,"bot":"b1"},"key_sha256":key(n),"created_ms":10,"last_used_ms":11,"posts":7});
+            let row = |n, name, kind: &str| {
+                let mut row = json!({"id":id(n),"name":name,"key_sha256":key(n),"created_ms":10,"last_used_ms":11,"posts":7});
+                if version == 1 {
+                    row["level"] = json!(kind);
+                } else {
+                    row["mode"] = if kind == "bot" {
+                        json!({"kind":kind,"bot":"b1"})
+                    } else {
+                        json!({"kind":kind})
+                    };
+                }
+                row
+            };
             let bytes = serde_json::to_vec(&json!({"schema_version":version,"connections":[row(1,"old",kind),row(2,"second",limited)],"pending":[row(3,"never",kind)],"ended":[{"key_sha256":key(4),"ended":"revoked"}]})).unwrap();
             let mut access = Access::restored(decode(&bytes).unwrap());
             assert_eq!(access.standing(&key(3)), Standing::Unknown);
