@@ -406,7 +406,8 @@ function parseAction(value: unknown): ActAction | null {
       return { kind: "scroll", ref: value.ref, ...(amount === undefined ? {} : { amount }) };
     }
     case "type":
-      if (typeof value.text !== "string" || value.text.length === 0 || utf8Bytes(value.text) > ACT_MAX_TEXT_BYTES || hasStrayControl(value.text)) return null;
+      // A tab would be played as the Tab key; a line break is refused `use_fill` by the host, with the command that writes it.
+      if (typeof value.text !== "string" || value.text.length === 0 || utf8Bytes(value.text) > ACT_MAX_TEXT_BYTES || hasStrayControl(value.text) || value.text.includes("\t")) return null;
       if (value.ref !== undefined && !isActRef(value.ref)) return null;
       return { kind: "type", text: value.text, ...(value.ref === undefined ? {} : { ref: value.ref }) };
     case "press":

@@ -3767,7 +3767,7 @@ pub const COMMANDS: &[Spec] = &[
         words: &["app", "type"],
         arguments: &[Arg {
             name: "text",
-            value: Filled,
+            value: Text,
             required: true,
             value_with: None,
         }],

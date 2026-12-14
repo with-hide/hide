@@ -83,6 +83,7 @@ describe("act contract", () => {
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "a\n\tb" } })).not.toBeNull();
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "a\u0007b" } })).toBeNull();
     expect(parseActRequest({ conversationId: "thread:1", target: { app: "  " }, action: { kind: "read" } })).toBeNull();
+    expect(parseActRequest({ conversationId: "thread:1", action: { kind: "type", text: "a\tb" } })).toBeNull();
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "scroll", direction: "down", ref: "@e1" } })).toBeNull();
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "scroll", direction: "down", amount: ACT_MAX_SCROLL_AMOUNT + 1 } })).toBeNull();
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "type", text: "" } })).toBeNull();

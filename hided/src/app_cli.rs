@@ -129,7 +129,8 @@ impl AppActCommand {
             AppActAction::Type { text, r#ref } => {
                 !text.is_empty()
                     && !has_line_break(text)
-                    && valid_field_text(text)
+                    && !text.chars().any(char::is_control)
+                    && text.len() <= MAX_TEXT_BYTES
                     && r#ref.as_deref().is_none_or(valid_ref)
             }
             AppActAction::Press { key, r#ref } => {
@@ -382,7 +383,13 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
         "type" if words.len() == 1 && has_line_break(words[0]) => {
             return Err(TYPE_LINE_BREAK.to_owned());
         }
-        "type" if words.len() == 1 && !words[0].is_empty() && amount.is_none() => {
+        // A tab or another control character would be played as its key too.
+        "type"
+            if words.len() == 1
+                && !words[0].is_empty()
+                && !words[0].chars().any(char::is_control)
+                && amount.is_none() =>
+        {
             AppActAction::Type {
                 text: words[0].to_owned(),
                 r#ref: ref_opt,
@@ -727,6 +734,7 @@ mod tests {
             assert!(!command.valid(), "{text:?}");
         }
         assert!(parse(words(&["fill", "@s1:e2", "one\ntwo"]).iter()).is_ok());
+        assert!(parse(words(&["type", "one\ttwo"]).iter()).is_err());
         // An amount out of range is refused, never clamped: the parser takes the contract's whole number, the command refuses it before sending.
         for amount in ["0", "51", "999"] {
             let parsed = parse(words(&["scroll", "down", "--amount", amount]).iter()).unwrap();

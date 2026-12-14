@@ -13840,7 +13840,7 @@
                 {
                     "name": "text",
                     "value": {
-                        "type": "filled"
+                        "type": "text"
                     }
                 }
             ],
