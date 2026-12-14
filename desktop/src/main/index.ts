@@ -17,7 +17,7 @@ import { AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from 
 import { AskHost } from "./ask/askHost";
 import { AskHotkey, askAccelerator, askChord, askHotkeyFile, askSupported } from "./ask/hotkey";
 import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
-import { lastWindowClosed } from "./resident";
+import { watchLastWindow } from "./resident";
 import { WindowFrames } from "./ask/winFrames";
 import { MacStack } from "./ask/stack";
 import type { AskHotkeyItem } from "./menu";
@@ -68,11 +68,7 @@ if (!app.requestSingleInstanceLock()) {
   // (macOS and Windows), and the core and its agents keep running.
   // Ask with a hotkey's own windows waiting hidden do not count, so they never keep a ready update from installing (`resident.ts`).
   let ask: AskHost | null = null;
-  const lastWindowCheck = () => {
-    if (lastWindowClosed(BrowserWindow.getAllWindows(), (window) => ask?.owns(window) ?? false) && host.installOnWindowClose()) app.quit();
-  };
-  app.on("browser-window-created", (_event, window) => window.on("closed", () => setImmediate(lastWindowCheck)));
-  app.on("window-all-closed", lastWindowCheck);
+  const lastWindowCheck = watchLastWindow(app, () => BrowserWindow.getAllWindows(), (window) => ask?.owns(window) ?? false, () => host.installOnWindowClose(), () => app.quit());
 
   // Ask with a hotkey (D1, D5): the reader the app ships, the switch, and the session they drive; none on a system without the feature.
   const readerFile = askSupported(process.platform)
@@ -93,7 +89,8 @@ if (!app.requestSingleInstanceLock()) {
   };
   app.on("before-quit", () => {
     hotkey?.stop();
-    ask?.stop();
+    // The quit waits (bounded) for the pick's children to exit and the reader's state to go; the host's own hold carries it.
+    if (ask) host.holdQuitFor(ask.stop());
     tray?.destroy();
     globalShortcut.unregisterAll();
     host.quit();
@@ -147,7 +144,7 @@ if (!app.requestSingleInstanceLock()) {
           openHide: () => host.openHideBot(),
           language: () => ({ code: language.language, t: language.t }),
           notify: (id, title, body) => host.notifyHost(id, title, body),
-          windowsChanged: () => setImmediate(lastWindowCheck),
+          windowsChanged: lastWindowCheck,
           distDir: __dirname,
           chord,
           background: __HIDE_BACKGROUND__,

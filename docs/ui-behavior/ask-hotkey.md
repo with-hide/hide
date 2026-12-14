@@ -21,9 +21,10 @@ Desktop owner: `desktop/src/main/ask/askHost.ts` (`AskHost`), `desktop/src/main/
 
 A press takes the screen as it is at that moment, like a screenshot: the windows front to back (agent-desktop's `list-windows`), every window's own picture in one capture, and one picture of every display, all taken by the app before anything of its own is drawn.
 A window pick's picture is that window alone as it was drawn at the press, whatever stood in front of it; a window the press took no picture of has none, never a cut of the screen with other windows in it; a region's picture is the screen there at the press.
-The windows' text is read right after the press, the front window first and the next three in stacking order after it, while the small window already has the keyboard (operator decision, 2026-12-14): each bundle says when its text was read (`readAt`) beside the press (`capturedAt`), since what changed in between is in the text and not in the picture.
+The windows' text is read right after the press, the front window first and every other window a pick can take in stacking order after it, while the small window already has the keyboard (operator decision, 2026-12-14): each bundle says when its text was read (`readAt`) beside the press (`capturedAt`), since what changed in between is in the text and not in the picture.
 Then a dim covers every display, the frontmost window stays clear with a thin accent edge, and the small window opens beside it (Doop page 단축키로 묻기, frames ① and ⑧).
-Hide's own windows (the main window, the overlay, the small window) are never picked.
+Hide's own windows (the main window, the overlay, the small window) are never picked, and a pick offers the 16 frontmost windows at most (the rest are counted in the log); pictures are kept only for those.
+A capture that has not answered in four seconds holds no press, and while one hangs no other of its kind starts, so a stalled capture never stacks up or gives a later press its picture.
 Which window stands in front of which is the screen's own order: on Windows the order agent-desktop lists, on macOS CoreGraphics' on-screen list read by the system's `osascript` (numbers only), since agent-desktop's macOS list is not in stacking order and may name no window as focused.
 The overlay's windows are made when the switch is turned on and kept hidden between picks, so a press shows them in about 0.2 s; made at each press they took about 2 s on Windows, and a drag in that time reached the app under them.
 They are made again when a display is added, removed or changed, and go when the switch is turned off.
@@ -41,7 +42,8 @@ While the overlay is up, the apps under it neither scroll nor resize, by design:
 Escape belongs to the pick from the press until the pick ends, wherever the keyboard is: one pressed while the screen is still being taken cancels the press, and nothing shows.
 Every end of a pick (Escape, the small window's close or its `endPicking`, the switch going off, quit) stops what is still being read for it.
 When the overlay or the small window's page cannot be shown, the pick ends, a system notification says so, and the next press makes them again.
-The small window follows the pick: another window or a region places it beside the new target by the same rule.
+The small window follows the pick: another window or a region places it beside the new target by the same rule, on the display the new target is on.
+A quit waits, at most three seconds, for the pick's children to exit and the reader's state to go, in the same wait the browser control's cleanup holds; a stop that runs out of time is logged and the next start clears what it left.
 The pick ends when the page says the question went out (`endPicking`): the overlay goes and the small window stays for the answer.
 A press with no core attached does nothing but log `ask.refused`.
 Every press is an `ask.press` line in the host log, and the small window's keyboard an `ask.window_focus` line, so a press that changed nothing on the screen still shows there.
@@ -58,7 +60,7 @@ On Windows the window list's bounds include the invisible resize border, so the 
 The read becomes one bundle (`web/src/hostAsk.ts`, `AskBundle`): the app and window title, the page's address when an address field shows one, the element with the keyboard and its draft, the text in reading order with its role and its bounds on the screen and in the window, the elements that can be pressed or typed into with their refs and actions, whether each piece showed on the screen at the press, and the picture (the window's own or the region's, with the screen area it shows, its scale, where it came from, when it was taken and whether it shows all of the pick).
 A region adds its rectangle in screen and window coordinates and keeps only what lies in it, each piece marked `full` or `partial` with the share it covers; a partly covered element is given whole at confidence 0.5, since this round reads no word positions.
 A list the app reports rows of says how many were read of how many, and a list inside web content says it holds only what the app has loaded, since a virtualized list has more beyond it.
-In a region, an element with no place on the screen cannot be shown to lie in it and is left out (`dropped.unplaced`).
+In a region, an element with no place on the screen cannot be shown to lie in it and is left out (`dropped.unplaced`); a region where nothing is left and with no picture is `failed` with `read`.
 Past its caps (16,000 characters of text, 80 elements) the bundle drops what did not show first, from the top of the text and the end of the elements, then the oldest lines and the last elements, and counts each drop; a text past its own cap keeps its start within the cap, and the cut is counted.
 A window whose text cannot be read in time is still sent, with its picture alone and `text: unavailable`; with neither text nor a picture the pick is `failed` with `read`.
 

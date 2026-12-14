@@ -188,6 +188,11 @@ describe("the ask bundle", () => {
     expect(readAskUpdate({ ...update, bundle: { ...bundle, completeness: { complete: true } } })).toBeNull();
     expect(readAskUpdate({ ...update, bundle: { ...bundle, readAt: undefined } })).toBeNull();
     expect(readAskUpdate({ ...update, bundle: { ...bundle, image: { mime: "image/jpeg", data: "x" } } })).toBeNull();
+    // Optional fields are checked by kind and type, so the page never meets one it cannot read.
+    expect(readAskUpdate({ ...update, bundle: { ...bundle, region: {} } })).toBeNull();
+    expect(readAskUpdate({ ...update, bundle: { ...bundle, pieces: [{ ...bundle.pieces[0], states: "active" }] } })).toBeNull();
+    expect(readAskUpdate({ ...update, bundle: { ...bundle, pieces: [{ ...bundle.pieces[0], coverage: "full" }] } })).toBeNull();
+    expect(readAskUpdate({ ...update, bundle: { ...bundle, elements: [{ ...bundle.elements[0], value: 3 }] } })).toBeNull();
     // Neither text nor a picture is no bundle.
     expect(readAskUpdate({ ...update, bundle: { ...bundle, completeness: { ...bundle.completeness, text: "unavailable" } } })).toBeNull();
   });
