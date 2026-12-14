@@ -5,6 +5,7 @@
 
 import type { AdNode, AdRect, AdSnapshot } from "../agentDesktop";
 import { buildBundle } from "../bundle";
+import { isTextRole, ownText } from "../roles";
 import type { PickWindow } from "../pick";
 import {
   ACT_READ_LIMITS,
@@ -184,26 +185,34 @@ export function elementLabel(node: AdNode | undefined, fallback: string): string
 }
 
 /**
- * Reads an editable node's effective text: its own `value`, or (for rich
- * editors such as Slack/Chromium contenteditable) concatenated descendant
- * static text when `value` is absent or empty.
+ * What a box holds and whether that was read: its own `value`, or (for rich
+ * editors such as Slack/Chromium contenteditable) its text runs' words, read
+ * as a bundle reads them (`ownText`), when the value holds none. `read` is
+ * false when neither gave words and the box has no value of its own to say
+ * it is empty: such a box is unread, never taken for an empty one.
  */
-export function readFieldText(node: AdNode | undefined): string {
-  if (!node) return "";
-  if (typeof node.value === "string" && node.value.length > 0) return node.value;
+export function readBox(node: AdNode | undefined): { text: string; read: boolean } {
+  if (!node) return { text: "", read: false };
+  if (typeof node.value === "string" && node.value.length > 0) return { text: node.value, read: true };
   const parts: string[] = [];
   const walk = (current: AdNode) => {
     for (const child of current.children ?? []) {
-      if (child.role === "statictext" || child.role === "text") {
-        const piece = child.value ?? child.name ?? "";
-        if (piece) parts.push(piece);
+      if (isTextRole(child.role)) {
+        const piece = ownText(child);
+        if (piece.replace(/[\u200b\ufeff]/g, "").trim()) parts.push(piece);
       } else {
         walk(child);
       }
     }
   };
   walk(node);
-  return parts.length > 0 ? parts.join("") : (node.value ?? "");
+  if (parts.length > 0) return { text: parts.join(""), read: true };
+  return { text: node.value ?? "", read: typeof node.value === "string" };
+}
+
+/** A box's text as `readBox` reads it. */
+export function readFieldText(node: AdNode | undefined): string {
+  return readBox(node).text;
 }
 
 /**
@@ -410,9 +419,9 @@ export function boxesHold(snapshot: AdSnapshot): "empty" | "text" | "unknown" {
     if (held === "text") return;
     if (cut(node)) held = "unknown";
     if (isEditable(node)) {
-      const inner = (node.children ?? []).length > 0;
-      if (typeof node.value !== "string" && (!inner || cut(node))) held = "unknown";
-      else if (normalizeFieldValue(readFieldText(node)).trim() !== "") held = "text";
+      const box = readBox(node);
+      if (normalizeFieldValue(box.text).trim() !== "") held = "text";
+      else if (!box.read || cut(node)) held = "unknown";
     }
     for (const child of node.children ?? []) walk(child);
   };
