@@ -2332,6 +2332,8 @@ pub(super) mod tests {
             "보내줘",
             "needs_physical",
             "ask the operator",
+            "the send button's ref",
+            "not through a browser automation tool",
         ] {
             assert!(prompt.contains(phrase), "missing {phrase:?} in:\n{prompt}");
         }
