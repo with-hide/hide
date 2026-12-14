@@ -2120,7 +2120,15 @@ pub(super) mod tests {
             json!({"send": {"text": "칩 없이", "source": "hotkey"}}),
         )
         .unwrap();
-        let _third = sent(&received);
+        // It waits behind the plain reply's turn, which keeps w-2.
+        let reply = sent(&received);
+        assert_eq!(kept(&runtime, 1).as_deref(), Some("w-2"));
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: reply.tag,
+            outcome: TurnOutcome::Done,
+        });
+        let third = sent(&received);
+        assert!(third.text.contains("칩 없이"), "{}", third.text);
         assert_eq!(kept(&runtime, 1), None);
     }
 
