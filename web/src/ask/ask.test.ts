@@ -12,9 +12,9 @@ const bundle: AskBundle = {
   v: 1,
   kind: "region",
   unit: "point",
-  capturedAt: 0,
+  capturedAt: 0, readAt: 0,
   app: { name: "Slack", pid: 1 },
-  window: { id: "w1", title: "#general", bounds: [0, 0, 800, 600], url: null },
+  window: { id: "w1", title: "#general", bounds: [0, 0, 800, 600], frame: "visible", url: null },
   focus: null,
   pieces: [
     { role: "text", text: "배포 몇 시?", depth: 0, bounds: null, visible: true },
@@ -22,7 +22,7 @@ const bundle: AskBundle = {
   ],
   elements: [],
   region: { screen: [0, 0, 10, 10], window: [0, 0, 10, 10] },
-  image: { mime: "image/jpeg", data: btoa("jpeg"), width: 10, height: 10, area: [0, 0, 10, 10], scale: 1 },
+  image: { mime: "image/jpeg", data: btoa("jpeg"), width: 10, height: 10, area: [0, 0, 10, 10], scale: 1, source: "window", takenAt: 0, complete: true },
   completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, text: "read", image: "captured" },
 };
 const update = (over: Partial<AskUpdate>): AskUpdate => ({ session: "s1", picking: true, state: "ready", target: { kind: "region", app: "Slack", title: "#general" }, bundle, failure: null, ...over });

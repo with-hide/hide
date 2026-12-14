@@ -483,7 +483,7 @@ function sceneAutomations(): Automation[] {
 /** A bot connection the 개요 scene lists while it has work to show, used three minutes ago. */
 /** A region pick's bundle as the host reads it (mission-156): three lines of a chat and no picture. */
 const SCENE_BUNDLE: AskBundle = {
-  v: 1, kind: "region", unit: "point", capturedAt: 0, app: { name: "카카오톡", pid: 1 }, window: { id: "w1", title: "민지", bounds: [0, 0, 400, 600], url: null }, focus: null,
+  v: 1, kind: "region", unit: "point", capturedAt: 0, readAt: 0, app: { name: "카카오톡", pid: 1 }, window: { id: "w1", title: "민지", bounds: [0, 0, 400, 600], frame: "visible", url: null }, focus: null,
   pieces: ["다음 주 화요일 7시에 강남에서 저녁 어때?", "역 근처 그 파스타집!", "좋아"].map((text) => ({ role: "text", text, depth: 0, bounds: null, visible: true })),
   elements: [], region: { screen: [0, 0, 300, 120], window: [0, 0, 300, 120] }, image: null,
   completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, text: "read", image: "failed" },
