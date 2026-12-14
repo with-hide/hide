@@ -192,5 +192,5 @@ function MiniBody({ view, card, thread, bridge }: { view: Exclude<MiniView, { ki
       />
     );
   }
-  return <MiniLine tone={view.outcome === "unconfirmed" ? "stopped" : view.outcome} title={doneTitle(view, t)} line={title ?? view.line} onExpand={() => void expand()} faded={faded} />;
+  return <MiniLine tone={view.outcome === "unconfirmed" ? (view.action === "fill" || view.action === "type" ? "stopped" : "done") : view.outcome} title={doneTitle(view, t)} line={title ?? view.line} onExpand={() => void expand()} faded={faded} />;
 }

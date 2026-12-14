@@ -157,6 +157,11 @@ it("says when it could not read back what it typed", async () => {
   threadPage();
   await render({ kind: "done", id: "s-1", threadId: 4, line: "x", outcome: "unconfirmed", action: "fill", label: "메시지", key: null, typed: 3 });
   expect(text("[data-mini-title]")).toBe("Could not read back what it typed");
+  expect(document.querySelector("[data-mini]")!.getAttribute("data-mini")).toBe("stopped");
+  // A press Hide made is said as done; whether it did what was meant is the agent's read.
+  await act(async () => show({ kind: "done", id: "s-2", threadId: 4, line: "x", outcome: "unconfirmed", action: "click", label: "검색", key: null, typed: 0 }));
+  expect(text("[data-mini-title]")).toBe("Pressed “검색”");
+  expect(document.querySelector("[data-mini]")!.getAttribute("data-mini")).toBe("done");
 });
 
 it("reads only a view of the contract's shape", () => {
