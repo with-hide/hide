@@ -32,11 +32,11 @@ Regression owners: `a_hide_started_row_follows_its_attempts_pull_request_into_an
 
 ## Work an external tool keeps
 
-Since PRD external-connections D-12 no outside connection ([ARCHITECTURE.md: Bots](../ARCHITECTURE.md#bots)) keeps work of its own: a bot connection starts no agent, and what a full connection starts is the operator's own work from the start, in the operator's scopes, lists and Needs You, its rows carrying the `tool` mark `{connection, name}`, naming the connection as the starter (mission-87).
+A [bot connection](../ARCHITECTURE.md#bots) starts no agent. A direct start is the operator's own work. Earlier work keeps its starter's `tool` mark `{connection, name}`.
 The coordination ledger is the only source of that mark: `coordination::started` collects, from the connection's handoff spawns and the registrations whose responsibility parent is already one of them, each registration with its connection's id and name (`HideStarted::tool_work`), ended ones included, and the runtime lays the mark on each live row of them by its pane and the session the registration holds, as it lays Hide AI's.
 A disconnect or the connection's `hide bot leave` moves nothing: the work was the operator's already.
 No ownership value, scope or cell is a connection's: the tool's cell, its ownership value and its grouping are gone (B35), and a stored Overview place that still names a tool's graph (`GraphScope::tool`) is read and kept, never written.
-Regression owners: `a_tools_work_holds_what_its_agent_delegates_however_deep_and_ends_nothing` and `a_tools_spawn_lists_only_the_checkout_it_made` in `coordination/started.rs`, and `a_connections_agent_reaches_the_operators_lists_as_their_own` in `runtime/tests/tool_work.rs`.
+Regression owners: `a_tools_work_holds_what_its_agent_delegates_however_deep_and_ends_nothing` and `a_tools_spawn_lists_only_the_checkout_it_made` in `coordination/started.rs`, and `a_connections_work_is_the_operators_and_names_the_connection` in `runtime/tests/tool_work.rs`.
 
 ## Work a Hide Bot thread keeps
 
@@ -103,7 +103,7 @@ The hold is the card's, not the agent's: it decides only what the hooks give, an
 ## A mission adds no status
 
 A Conductor and its workers are ordinary agents: a Conductor's row, its workers' rows and their delegated tabs read and group as any agent's do, and a mission adds no attention state, group, badge or notification (PRD software-factory-conductor D-14).
-A mission whose Conductor a full connection started (Work an external tool keeps above; `Runtime::mission_tool`, by the Conductor's registration) is the operator's from the start and names the connection (PRD hide-external-control B30, D-36, mission-87, PRD external-connections D-12; [hide-private missions.md: A mission a bot conducts](../delivery.md#missions)).
+An existing mission whose Conductor was started by a former connection stays the operator's and keeps its recorded starter (`Runtime::mission_tool`).
 Its view carries `tool`, the rows' `{connection, name}` mark, and it is listed, counted and asks as any of the operator's missions; once the connection is disconnected the mark stays, as where the work came from (D-14, D-15).
 The mission's own states (`planning`, `running`, `merge_wait`, `done`, `cancelled`) and each node's live only in the mission record and are drawn only on the map and the row's mission chip ([hide-private tasks-and-pr-list.md: A mission's map](../UI_BEHAVIOR.md#tasks-card-tabs-and-the-pr-list)).
 A node carries its worker's life as `hide agent show` gives it (`agent_runtime`, from `coordination::life`), so a node the Conductor still records as working whose worker Hide put to sleep is drawn asleep, never at work, on its card, the head, the pane chip and the summary's `지금`.
