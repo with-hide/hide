@@ -10,7 +10,7 @@
 export const MINI_PARAM = "mini";
 
 /** The mini's size in DIPs, its shadow's room included (Doop ③: one line, about 370 wide, with room for a long Korean line). */
-export const MINI_WINDOW = { width: 440, height: 84, margin: 12 } as const;
+export const MINI_WINDOW = { width: 440, height: 100, margin: 12 } as const;
 
 /** The longest screen request id and step line; `hide-core/src/runtime/desk/ask.rs` holds the same two for its question. */
 export const SCREEN_ID_MAX = 64;

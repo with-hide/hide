@@ -79,8 +79,9 @@ export function sceneProjects(glance: Pick<BotGlance, "missions">, parts: readon
  * 개요, a bot room's right side while no thread or session is open there (PRD Hide Bot 2 D-28, D-47, B21, B50, B51;
  * mission-134, drawing `2MhprVVwTe`): its head with `▯|`, which folds the whole panel so the room's list takes the room
  * (the bot's `⚙` is the room head's, operator 2026-12-13); then, while a thread of the bot stands in one, its 내 차례, 읽을 것 and 작업 중 line
- * (`GlanceNowLine`, operator decision 2026-12-10, thread #85), the bot's `최근 7일` line, its projects one row each, its automations, its external
- * connections, its missions with the ended ones behind `› 끝남 n`, and its files, each name after its kind's icon. A part
+ * (`GlanceNowLine`, operator decision 2026-12-10, thread #85), the bot's `최근 7일` line, its conversations from elsewhere (its
+ * hotkey and external connections, first so a new answer there is seen; Doop page 단축키로 묻기 리디자인 ④), its projects one row
+ * each, its automations, its missions with the ended ones behind `› 끝남 n`, and its files, each name after its kind's icon. A part
  * with something to start (`＋`) stands with nothing and says one quiet line; the missions and files, which offer
  * nothing to do while empty, stand only once they list something (operator 2026-12-06).
  */
@@ -94,7 +95,7 @@ export function GlancePanel({ now = null, week, projects, start = null, automati
   start?: ReactNode;
   /** The bot's automations (`GlanceAutomations`), drawn whether it has any or not. */
   automations: ReactNode;
-  /** The bot's external connections (`GlanceConnections`), drawn right under its automations (mission-133). */
+  /** The bot's conversations from elsewhere (`GlanceConnections`), drawn first after the top line (Doop ④). */
   connections?: ReactNode;
   glance: BotGlance;
   /** A thread as a row names it, `#9 1.3.1 릴리스 준비됐어?`. */
@@ -121,12 +122,12 @@ export function GlancePanel({ now = null, week, projects, start = null, automati
           {now}
           <div className="-mx-xs">{week}</div>
         </div>
+        {connections}
         <Part head={<PartHead icon={<FolderIcon />} label={projects.rows.length > 0 ? <CountedName phrase={(options) => t("desk.glance.projects", options)} count={projects.rows.length} /> : t("desk.glance.projectsNone")} />} label={projects.rows.length > 0 ? t("desk.glance.projects", { count: projects.rows.length }) : t("desk.glance.projectsNone")} kind="projects">
           {projects.rows.map((row) => <ProjectRow key={row.project?.id ?? NO_PROJECT_ROW} row={row} projects={projects} />)}
           {start}
         </Part>
         {automations}
-        {connections}
         {missions.length > 0 ? (
           <Part head={<PartHead icon={<KindIcon kind="mission" />} label={<CountedName phrase={(options) => t("desk.glance.missions", options)} count={missions.length} />} />} label={t("desk.glance.missions", { count: missions.length })} kind="missions">
             <Folded rows={missions} ended={(card) => MISSION_ENDED.has(card.mission.status)} more={(count) => t("desk.glance.ended", { count })} data="missions">

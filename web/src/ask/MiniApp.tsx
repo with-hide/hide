@@ -62,7 +62,8 @@ export function MiniLine({ tone, title, line, actions, onExpand, faded = false }
       <span aria-hidden="true" className={cn("size-(--size-tab-status-dot) shrink-0 rounded-full", DOT[tone])} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-body font-semibold text-foreground" data-mini-title>{title}</span>
-        <span className="truncate text-caption text-subtle-foreground" data-mini-line>{line}</span>
+        {/* What is asked is read whole: the line wraps to a second line before it is cut (verify O-V1). */}
+        <span className="line-clamp-2 break-keep text-caption text-subtle-foreground" title={line} data-mini-line>{line}</span>
       </span>
       {actions ? <span className="flex shrink-0 items-center gap-xs">{actions}</span> : null}
       <Hint label={t("ask.mini.expand")}>

@@ -16,7 +16,7 @@ import { RowButton } from "../ui/row-button";
 import { CountedName, GLANCE_ROW, GlanceEmpty, GlanceSlot, PartHead } from "./glance-panel";
 
 // A bot's 개요 `다른 곳에서 온 대화` part (mission-156, E3, Doop frame ⑤; before it PRD external-connections B1, B3,
-// B5, final3.html ①, Doop final ⑧), right under its automations and drawn by the same parts (operator 2026-12-06):
+// B5, final3.html ①, Doop final ⑧), first after the top line (redesign ④) and drawn by the same parts (operator 2026-12-06):
 // one row per place its talk comes from, `다른 곳에서 온 대화 n` counting them. First the bot's source conversations,
 // its hotkey's (`단축키`, the keyboard in the icon's column, its last move at the right, the conversation's title under
 // it with `· 새 답` while an answer waits to be read), a press opening that conversation at the room's right; then a row
