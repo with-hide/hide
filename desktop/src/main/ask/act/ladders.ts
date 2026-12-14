@@ -295,16 +295,17 @@ function samePlace(a: AdRect | undefined, b: AdRect | undefined): boolean {
 
 /**
  * The element acted on, found again in a fresh read: the one node of its
- * role and name that covers the same place. Anything else (it is gone, it
+ * role, name and description that covers the same place. Anything else (it is gone, it
  * moved away, another of the same name covers the place too, or a box of
  * another name took its place) is undefined, and no write, Return or
  * physical point goes to it (review N2, S9).
  */
 export function findSameNode(afterTree: AdNode, before: AdNode): AdNode | undefined {
   const name = (before.name ?? "").trim();
+  const description = (before.description ?? "").trim();
   const found: AdNode[] = [];
   const walk = (node: AdNode) => {
-    if (node.role === before.role && (node.name ?? "").trim() === name && samePlace(node.bounds, before.bounds)) found.push(node);
+    if (node.role === before.role && (node.name ?? "").trim() === name && (node.description ?? "").trim() === description && samePlace(node.bounds, before.bounds)) found.push(node);
     for (const child of node.children ?? []) walk(child);
   };
   walk(afterTree);
@@ -393,24 +394,29 @@ export function isEditable(node: AdNode): boolean {
 
 /**
  * What the writable boxes of a window hold now, whoever wrote it: `text`
- * when one holds any, `unknown` when one's value cannot be read (no value
- * and nothing inside it), else `empty`. While a box holds a draft, a click
+ * when one holds any; `unknown` when that cannot be told: the read stopped
+ * short (its tree incomplete, or any part of it cut at the depth limit, where
+ * a box could sit unseen) or a box's value cannot be read (no value, and
+ * nothing or only a cut part inside it); `empty` only when every box was
+ * read whole and holds nothing. While a box holds a draft, a click
  * or a key in that window could send it (an unlabelled send button, Space,
  * an app's shortcut), and this round sending is the operator's own
  * (review S4): neither runs then, nor when it cannot be told.
  */
-export function boxesHold(tree: AdNode): "empty" | "text" | "unknown" {
-  let held: "empty" | "text" | "unknown" = "empty";
+export function boxesHold(snapshot: AdSnapshot): "empty" | "text" | "unknown" {
+  let held: "empty" | "text" | "unknown" = snapshot.complete ? "empty" : "unknown";
+  const cut = (node: AdNode) => node.subtree_truncated === true || (node.children_count ?? 0) > (node.children ?? []).length;
   const walk = (node: AdNode) => {
     if (held === "text") return;
+    if (cut(node)) held = "unknown";
     if (isEditable(node)) {
       const inner = (node.children ?? []).length > 0;
-      if (typeof node.value !== "string" && !inner) held = "unknown";
+      if (typeof node.value !== "string" && (!inner || cut(node))) held = "unknown";
       else if (normalizeFieldValue(readFieldText(node)).trim() !== "") held = "text";
     }
     for (const child of node.children ?? []) walk(child);
   };
-  walk(tree);
+  walk(snapshot.tree);
   return held;
 }
 

@@ -650,7 +650,9 @@ export class ActHost {
     const session = await this.readWindow(found.session.window, request.conversationId);
     const node = findSameNode(session.snapshot.tree, found.node);
     if (!node?.ref_id) return gone();
-    const pending = boxesHold(session.snapshot.tree);
+    // What is pressed is the node read now: its own words are checked again.
+    if (isSendControl(node.name, node.description)) return sendByUser("This control sends");
+    const pending = boxesHold(session.snapshot);
     if (pending !== "empty") return draftPending(pending);
     const before = { tree: session.snapshot.tree, view: session.view };
     const pressed = await this.attempt(
@@ -912,7 +914,7 @@ export class ActHost {
     if (node && isActivatingKey(key) && isSendControl(node.name, node.description)) {
       return sendByUser("That key presses the control that sends, which has the focus");
     }
-    const pending = boxesHold(session.snapshot.tree);
+    const pending = boxesHold(session.snapshot);
     if (pending !== "empty") return draftPending(pending);
     const before = { tree: session.snapshot.tree, view: session.view };
     const pressed = await this.attempt(

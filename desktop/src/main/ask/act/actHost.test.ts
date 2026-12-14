@@ -52,6 +52,8 @@ type FakeWorld = {
   rowOutsideList: boolean;
   /** The composer's value cannot be read (no value, nothing inside). */
   fieldUnread: boolean;
+  /** The composer, with no value of its own, sits in a group the read cut at its depth limit. */
+  fieldCut: boolean;
   /** After the first act child, the message list is replaced by another list in another place. */
   listSwapAfterAct: boolean;
   listSwapped: boolean;
@@ -114,6 +116,7 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     listSwapAfterAct: false,
     rowOutsideList: false,
     fieldUnread: false,
+    fieldCut: false,
     listSwapped: false,
     manyButtonsOnSend: 0,
     setValueMode: "ok",
@@ -173,7 +176,7 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
       name: "Composer",
       bounds: { x: 20, y: row, width: 760, height: 40 },
       children: [
-        ...(world.composerGone ? [] : [{ ref_id: `@${s}:e2`, role: "textfield", name: "Message", ...(world.fieldUnread ? {} : { value: world.fieldValue }), states: world.focus === "field" ? ["focused"] : [], available_actions: ["SetValue", "TypeText"], bounds: { x: 20, y: row, width: 600, height: 40 } }]),
+        ...(world.composerGone ? [] : [{ ref_id: `@${s}:e2`, role: "textfield", name: "Message", ...(world.fieldUnread || world.fieldCut ? {} : { value: world.fieldValue }), ...(world.fieldCut ? { subtree_truncated: true, children: [{ role: "group" }] } : {}), states: world.focus === "field" ? ["focused"] : [], available_actions: ["SetValue", "TypeText"], bounds: { x: 20, y: row, width: 600, height: 40 } }]),
         { ref_id: `@${s}:e3`, role: "button", name: "Emoji", states: world.buttonPressed ? ["expanded"] : [], available_actions: world.clickMode === "unsupported" ? [] : ["Click"], bounds: { x: 640, y: row, width: 40, height: 40 } },
         ...(world.impostor ? [{ ref_id: `@${s}:e6`, role: "textfield", name: "검색", value: "", states: ["focused"], available_actions: ["SetValue"], bounds: { x: 20, y: row, width: 600, height: 40 } }] : []),
         ...(world.twin ? [{ ref_id: `@${s}:e5`, role: "textfield", name: "Message", value: "", available_actions: ["SetValue"], bounds: { x: 30, y: row, width: 600, height: 40 } }] : []),
@@ -582,6 +585,22 @@ describe("ActHost", () => {
     const r6 = ok(await unread.act({ conversationId: "thread:9", action: { kind: "read" } }));
     expect(await unread.act({ conversationId: "thread:9", action: { kind: "click", ref: refOf(r6.read, "Emoji") } })).toMatchObject({ status: "refused", code: "draft_pending" });
     for (const harness of [own, late, moved, unread]) expect(harness.world.clickCalls).toEqual([]);
+  });
+
+  it("takes a box the read cut at its depth limit for an unread one: nothing is pressed", async () => {
+    const { act, world } = makeHarness({ sendName: "↑", fieldCut: true, fieldValue: "숨은 초안" });
+    const read = ok(await act({ conversationId: "thread:9", action: { kind: "read" } }));
+    expect(await act({ conversationId: "thread:9", action: { kind: "click", ref: refOf(read.read, "↑") } })).toMatchObject({ status: "refused", code: "draft_pending" });
+    expect(world.clickCalls).toEqual([]);
+  });
+
+  it("presses nothing whose words changed since the agent's read: the node read now is the one checked", async () => {
+    const { act, world } = makeHarness({ sendName: "↑" });
+    const read = ok(await act({ conversationId: "thread:9", action: { kind: "read" } }));
+    world.sendDescription = "Send message";
+    expect(await act({ conversationId: "thread:9", action: { kind: "click", ref: refOf(read.read, "↑") } })).toMatchObject({ status: "refused" });
+    expect(world.clickCalls).toEqual([]);
+    expect(world.messages).toEqual(["hello"]);
   });
 
   it("scrolls an element in no list only by scroll-to-visible, and refuses without moving anything when that fails", async () => {
