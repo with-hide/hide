@@ -294,7 +294,7 @@ export function App() {
   const storedTheme = useShellStore((s) => s.rest?.ui_state?.theme);
   const storedColorTheme = useShellStore((s) => s.rest?.ui_state?.color_theme);
   const customAppearance = useCustomAppearance();
-  const terminalLineHeight = customAppearance.terminalLineHeight ?? TERMINAL_LINE_HEIGHT_DEFAULT;
+  const terminalLineHeight = customAppearance.terminal.lineHeight ?? TERMINAL_LINE_HEIGHT_DEFAULT;
   useEffect(() => applyTerminalLineHeight(terminalLineHeight), [terminalLineHeight]);
   useEffect(() => {
     const { choice, unknown } = readTheme(storedTheme);

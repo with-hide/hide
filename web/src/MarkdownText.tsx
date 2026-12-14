@@ -30,7 +30,7 @@ import { useShellStore } from "./store";
 // listed later loses to an earlier one, hence the precedence.
 const prose = EditorView.theme({
   "&": { backgroundColor: "transparent", height: "auto" },
-  "&.cm-editor .cm-content": { fontFamily: "var(--font-sans)", fontSize: "var(--text-body)", lineHeight: "1.5", padding: "0" },
+  "&.cm-editor .cm-content": { fontFamily: "var(--markdown-font, var(--font-sans))", fontSize: "var(--text-body)", lineHeight: "1.5", padding: "0" },
   ".cm-line": { padding: "0" },
   "&.cm-focused": { outline: "none" },
   // A chip in a line of words keeps room from the words beside it.

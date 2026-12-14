@@ -266,11 +266,14 @@ const ANSI = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "whi
 
 /** The terminal's colors from the current theme's tokens, ANSI 16 included. */
 function terminalTheme(): ITheme {
+  // The colors Appearance's Terminal section chose, else the page's own (which its App section may have chosen).
+  const ground = token("--terminal-ground") || token("--background");
+  const text = token("--terminal-text") || token("--foreground");
   const theme: Record<string, string> = {
-    background: token("--background"),
-    foreground: token("--foreground"),
-    cursor: token("--foreground"),
-    cursorAccent: token("--background"),
+    background: ground,
+    foreground: text,
+    cursor: text,
+    cursorAccent: ground,
     selectionBackground: token("--terminal-selection"),
   };
   for (const name of ANSI) {

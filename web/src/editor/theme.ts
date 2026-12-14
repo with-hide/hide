@@ -137,7 +137,7 @@ export const liveDocumentTheme = EditorView.theme({
   // The comment gutter keeps the text off the left edge; the right keeps a margin of its own in a narrow display.
   "& .cm-scroller": { paddingLeft: COLUMN_INSET, paddingRight: `max(var(--spacing-lg), ${COLUMN_INSET})` },
   "&.cm-editor .cm-content": {
-    fontFamily: "var(--font-sans)",
+    fontFamily: "var(--markdown-font, var(--font-sans))",
     lineHeight: "var(--document-leading)",
     paddingTop: "var(--spacing-xxxl)",
     paddingBottom: "calc(2 * var(--spacing-xxxl))",
@@ -286,7 +286,7 @@ export const liveTheme = EditorView.theme({
   // Drawn HTML and images. The page's reset makes an image a block and strips
   // list and table styling, so each of those is put back to what HTML means.
   // The editor keeps a text's newlines (`pre-wrap`); HTML collapses them.
-  ".cm-md-html": { fontFamily: "var(--font-sans)", lineHeight: "1.5", whiteSpace: "normal" },
+  ".cm-md-html": { fontFamily: "var(--markdown-font, var(--font-sans))", lineHeight: "1.5", whiteSpace: "normal" },
   ".cm-md-html pre": { whiteSpace: "pre-wrap" },
   ".cm-md-html-block": { display: "block" },
   ".cm-md-html img": { display: "inline-block", maxWidth: "100%", height: "auto", verticalAlign: "middle" },
@@ -315,13 +315,13 @@ export const liveTheme = EditorView.theme({
   // a word no line can break would make the table wider than the column; the
   // table never widens the column for it (`contain`), it scrolls sideways in
   // its own box, and every other line keeps wrapping at the column's edge.
-  ".cm-md-table": { display: "block", contain: "inline-size", padding: "var(--spacing-xs) 0", fontFamily: "var(--font-sans)", lineHeight: "1.5", whiteSpace: "normal" },
+  ".cm-md-table": { display: "block", contain: "inline-size", padding: "var(--spacing-xs) 0", fontFamily: "var(--markdown-font, var(--font-sans))", lineHeight: "1.5", whiteSpace: "normal" },
   ".cm-md-table a[href]": { color: "var(--file-blue)", textDecoration: "underline" },
   ".cm-md-table code": { fontSize: "calc(var(--code-scale) * 1em)" },
   // A Mermaid diagram: centred in the column and never wider than it; it
   // takes no room until it is drawn, and one that is not shows its source as
   // a code block would.
-  ".cm-md-mermaid": { display: "block", textAlign: "center", padding: "var(--spacing-sm) 0", fontFamily: "var(--font-sans)", whiteSpace: "normal" },
+  ".cm-md-mermaid": { display: "block", textAlign: "center", padding: "var(--spacing-sm) 0", fontFamily: "var(--markdown-font, var(--font-sans))", whiteSpace: "normal" },
   ".cm-md-mermaid[data-state='loading']": { display: "none" },
   ".cm-md-mermaid[data-state='failed']": { textAlign: "left" },
   ".cm-md-mermaid svg": { display: "inline-block" },

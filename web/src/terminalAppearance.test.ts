@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterAll, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
-import { applyTerminalLineHeight, attachTerminal, terminalFor } from "./terminals";
+import { applyTerminalLineHeight, applyTerminalTheme, attachTerminal, terminalFor } from "./terminals";
 
 // docs/UI_BEHAVIOR.md, The pane floor: the program in a pane is told the grid
 // the pane fits, so a Terminal line height that changes the cell's height
@@ -70,4 +70,27 @@ it("refits every terminal and sends its new rows when the Terminal line height m
   expect(term.options.lineHeight).toBe(1);
   expect(term.rows).toBe(24);
   expect(sent.filter((event) => event.kind === "terminal_resize").map((event) => event.payload.rows)).toContain(24);
+});
+
+it("draws a terminal in the colors its own section chose, else the page's", () => {
+  const root = document.documentElement;
+  const sent: Sent[] = [];
+  attach(sent, "p3");
+  const term = terminalFor("p3")!;
+  root.style.setProperty("--background", "#112233");
+  root.style.setProperty("--foreground", "#ddeeff");
+  applyTerminalTheme();
+  // Only the app's colors are chosen: the terminal follows them.
+  expect(term.options.theme?.background).toBe("#112233");
+  expect(term.options.theme?.foreground).toBe("#ddeeff");
+  expect(term.options.theme?.cursor).toBe("#ddeeff");
+
+  root.style.setProperty("--terminal-ground", "#000000");
+  root.style.setProperty("--terminal-text", "#cccccc");
+  applyTerminalTheme();
+  expect(term.options.theme?.background).toBe("#000000");
+  expect(term.options.theme?.foreground).toBe("#cccccc");
+  expect(term.options.theme?.cursorAccent).toBe("#000000");
+
+  for (const name of ["--background", "--foreground", "--terminal-ground", "--terminal-text"]) root.style.removeProperty(name);
 });

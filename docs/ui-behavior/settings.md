@@ -44,12 +44,13 @@ A failure the operator cannot act on stays in the diagnostic log; the screen sen
 
 ### General
 
-General has the Appearance group and, under it, the Opening group (`열기`).
-Appearance contains Language, Color theme, Mode, Accent, Interface text, Terminal text, Terminal font, Terminal line height, Background color, Text color and `도구 아이콘의 숫자`; Accent shows its swatches and no hex value (PRD settings-left-nav B5; hide-color-theme B1).
+General has the Appearance group (the app's look), under it the Terminal group (the terminals' look), and under that the Opening group (`열기`).
+Appearance contains Language, Color theme, Mode, Accent, Background color, Text color, Text tone, Markdown font, Interface text and `도구 아이콘의 숫자`; Accent shows its swatches and no hex value (PRD settings-left-nav B5; hide-color-theme B1).
 Interface text, 11 to 17 pt with 13 the default, sizes every text outside the terminals and the editor's code, the sidebar included.
 Text outside the terminals and the editor's code is drawn in faces the app ships, so every system draws the same letters: Inter for Latin, and Pretendard, made to sit beside Inter, for Hangul and for circled numbers and letters (① to ⑳, Ⓐ), which it draws at 125% so the digit inside reads at the smallest size; Inter's own ① is nearly twice the capital height and stops at ⑨.
 Kana and Han characters, and any character neither face has, come from the system's own face for the language Language chose, so a Han character takes the form its reader expects.
 On macOS that text is drawn with grayscale smoothing, so light text on a dark ground keeps the face's weight; the terminals keep the system's smoothing.
+The Terminal group holds Terminal text, Terminal font, Terminal line height, Terminal background and Terminal text color, in that order.
 Terminal text, 10 to 24 pt with 14 the default, is every terminal's size; it carries one note that a single pane is sized with Larger text and Smaller text in that pane (⌘= and ⌘- on macOS) and the editor's text with the same keys in a document.
 A pane's own size multiplies Terminal text, so moving the slider resizes every terminal and keeps a zoomed pane that much larger than the rest; each terminal takes its new rows and columns at once.
 The core keeps both sizes in its ui state, where they survive a reload and a relaunch, and refuses a size outside its range into the diagnostic log, keeping the last one.
@@ -59,9 +60,15 @@ Every terminal draws in that font first, then in the default monospace font, and
 Whatever the font, Nerd Font icons come from the bundled Symbols Nerd Font Mono shrunk to one cell, and a chosen font that has its own icons keeps them.
 Korean, Japanese and Chinese text is drawn by the system's fallback at the terminal's own size, not enlarged to fill its two cells: filling them left too little room between rows to read.
 Terminal line height, 1.00 to 1.60 in steps of 0.05 with 1.00 the default, sets the height of every terminal's cell as a multiple of its character box; xterm draws no cell shorter than 1, and each pane takes its new rows at once and sends them as the grid.
-Background color and Text color are each the system's color picker and a `#rrggbb` code field (`rrggbb` and `#rgb` are read too; a code that is not a color puts the color in use back), with a reset that shows only while one is chosen.
-A chosen background also lifts the sidebar, cards, dialogs and muted surfaces from it, a chosen text color sets the page's text and the terminals' text, and menus and popovers keep the theme's own.
-The three are kept in this browser's local storage, not in the core's ui state: with none chosen nothing is set and every screen draws as the theme does.
+Background color and Text color (the app's) and Terminal background and Terminal text color are each chosen three ways that share one value: a row of six swatches, the system's color picker and a `#rrggbb` code field.
+Choosing by one moves the other two, and a reset shows only while a color is chosen.
+The swatches are steps of the palette the themes already draw (`--gray-*` and `--slate-*`, named by lightness, such as Gray 17), and none is a new color.
+A code is read as `#rrggbb`, `rrggbb` or `#rgb`; a code that is not a color is not saved, stays in the field marked invalid with a line saying so, and the color in use stays until the code is corrected or Escape puts it back.
+Text tone, 0 to 100, is the text color's OKLCH lightness with its hue kept, set by a slider or a typed number (a number outside the range is kept inside it); it moves the chosen color, or the theme's when none is chosen.
+Markdown font is the face of rendered Markdown in conversations and documents: the theme's own, Pretendard, Inter, SF Pro or Apple SD Gothic Neo.
+A chosen background also lifts the sidebar, cards, dialogs and muted surfaces from it and a chosen text color sets the page's text; menus and popovers keep the theme's own.
+A terminal follows the app's background and text color until its own are chosen, and the terminal's own win; the terminal's pane is drawn on the terminal's background.
+These choices are kept in this browser's local storage as two sections, `ui` (app colors, Markdown font) and `terminal` (line height, colors), not in the core's ui state, whereas the terminal's text size and font stay the core's `terminal_font_size` and `terminal_font_family`: with none chosen nothing is set and every screen draws as the theme does.
 Color theme chooses the palette every window draws in, Hide or Neutral, as a segmented toggle like Mode's, each name led by a small swatch of its brand color, the same in Light and Dark (Hide the owl mark's blue-grey, Neutral a grey), and no color code; it waits for a live connection, as Language does.
 Hide is the landing page's Owl Field palette and the default, including for an install that never chose; Neutral is the grey chrome.
 Both have their own sixteen terminal colors, each readable at 4.5:1 on its background, and the choice changes the sidebar, tabs, pane headers, terminals, editors, sheets and popovers at once, keeping a terminal's content, scroll position, half-typed line and selection.

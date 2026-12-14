@@ -58,9 +58,10 @@ test("Settings lists its pages in two groups with About apart", async ({ page })
     await expect(sheet.locator("[data-kind-help]")).toHaveCount(0);
     await sheet.locator('[data-settings-tab="general"]').click();
 
-    // General keeps Appearance, then Opening; the usage switch has its own Privacy page.
+    // General keeps Appearance (the app's look), then Terminal (the terminals' look), then Opening; the usage switch has its own Privacy page.
     const appearance = sheet.locator('[data-settings-group="appearance"]');
-    expect(await sheet.locator("[data-settings-page] [data-settings-group]").evaluateAll((groups) => groups.map((group) => group.getAttribute("data-settings-group")))).toEqual(["appearance", "opening"]);
+    const terminal = sheet.locator('[data-settings-group="terminal"]');
+    expect(await sheet.locator("[data-settings-page] [data-settings-group]").evaluateAll((groups) => groups.map((group) => group.getAttribute("data-settings-group")))).toEqual(["appearance", "terminal", "opening"]);
     // A store that never chose opens a clicked link in Hide.
     const opening = sheet.locator('[data-settings-group="opening"] [data-link-open-choice]');
     await expect(opening).toHaveAttribute("data-link-open-choice", "hide");
@@ -83,11 +84,23 @@ test("Settings lists its pages in two groups with About apart", async ({ page })
       "color-theme",
       "mode",
       "accent",
+      "background-color",
+      "text-color",
+      "text-tone",
+      "markdown-font",
       "interface-text",
-      "terminal-text",
-      "terminal-font",
       "rail-counts",
     ]);
+    // The terminals' text size and font stay the core's settings, now in their own group beside Appearance.
+    expect(await terminal.locator("[data-appearance-row]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-appearance-row")))).toEqual([
+      "terminal-text",
+      "terminal-font",
+      "terminal-line-height",
+      "terminal-background",
+      "terminal-text-color",
+    ]);
+    await expect(terminal.locator("[data-terminal-font-size]")).toBeVisible();
+    await expect(terminal.locator("[data-terminal-font]")).toBeVisible();
     await expect(appearance.locator("[data-color-theme-option]")).toHaveText(["Hide", "Neutral"]);
     await expect(appearance.locator("[data-color-theme-choice]")).toHaveAttribute("data-color-theme-choice", "hide");
     await expect(appearance.locator('[data-appearance-row="mode"]')).toContainText("Mode");
