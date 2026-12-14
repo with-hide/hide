@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AskBundle, AskUpdate, HideAskBridge } from "../hostAsk";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { useShellStore } from "../store";
-import { AskApp } from "./AskApp";
+import { AskApp, askHeight } from "./AskApp";
 
 // Mission-156, E1 (the brief's decisions): the box has the keyboard at once with the pick as its chip; an empty Enter
 // sends nothing; Enter sends to the bot's hotkey conversation and keeps the window for the answer; ⌘Enter sends and
@@ -270,5 +270,34 @@ it("leaves the next press's words, pick and window alone when an earlier send's 
   expect(document.querySelector("[data-ask-target-name]")?.textContent).toBe("KakaoTalk · window");
   expect(bridge.endPicking).not.toHaveBeenCalled();
   expect(bridge.openHide).not.toHaveBeenCalled();
+  expect(bridge.close).toHaveBeenCalledOnce();
+});
+
+// Verify round 1, finding 1: the window grows with its answer: the page as drawn plus what its conversation holds past
+// the room it has now.
+it("asks for the page's height with its conversation whole", () => {
+  const page = document.createElement("div");
+  const scroller = document.createElement("div");
+  scroller.setAttribute("data-ask-conversation", "4");
+  page.append(scroller);
+  page.getBoundingClientRect = () => ({ height: 200 }) as DOMRect;
+  Object.defineProperty(scroller, "scrollHeight", { value: 500 });
+  Object.defineProperty(scroller, "clientHeight", { value: 100 });
+  expect(askHeight(page)).toBe(600);
+  scroller.remove();
+  expect(askHeight(page)).toBe(200);
+});
+
+// Verify round 1, finding 4: ⌘Enter on an empty box sends nothing, and opens the conversation drawn here in Hide.
+it("opens the conversation in Hide on ⌘Enter with an empty box once one is drawn, and does nothing before", async () => {
+  await render();
+  await act(async () => push(ready("p1")));
+  await press("Enter", { metaKey: true });
+  expect(bridge.openHide).not.toHaveBeenCalled();
+  await type("질문");
+  await press("Enter");
+  await press("Enter", { metaKey: true });
+  expect(calls.sends).toHaveLength(1);
+  expect(bridge.openHide).toHaveBeenCalledOnce();
   expect(bridge.close).toHaveBeenCalledOnce();
 });

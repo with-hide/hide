@@ -27,15 +27,16 @@ class PackageTypecheck(unittest.TestCase):
         self.repo = Path(self.temp.name)
         scripts = self.repo / "desktop/scripts"
         scripts.mkdir(parents=True)
-        for name in ("package", "app-identity", "build-identity", "copy-tree", "device-helpers", "fuses", "installers", "macos-signing",
-                     "release-binaries"):
+        for name in ("package", "agent-desktop", "app-identity", "build-identity", "copy-tree", "device-helpers", "fuses", "installers",
+                     "macos-signing", "release-binaries"):
             shutil.copyfile(ROOT / f"desktop/scripts/{name}.mjs", scripts / f"{name}.mjs")
         (self.repo / "scripts").mkdir()
         shutil.copyfile(ROOT / "scripts/check-release-assets.mjs", self.repo / "scripts/check-release-assets.mjs")
-        # device-helpers.mjs reads every device kit from its contract, and
-        # app-identity.mjs the Mac app's identity from its own.
+        # device-helpers.mjs reads every device kit from its contract,
+        # app-identity.mjs the Mac app's identity from its own, and
+        # agent-desktop.mjs the pinned screen reader from its.
         (self.repo / "contracts").mkdir()
-        for name in ("device-kits", "app-identity"):
+        for name in ("device-kits", "app-identity", "agent-desktop"):
             shutil.copyfile(ROOT / f"contracts/{name}.json", self.repo / f"contracts/{name}.json")
         (self.repo / "web").mkdir()
         shutil.copyfile(ROOT / "web/package.json", self.repo / "web/package.json")

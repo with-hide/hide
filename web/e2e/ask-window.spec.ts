@@ -16,7 +16,7 @@ test.describe.configure({ timeout: 180_000 }); // wait-ok: a fixture, a daemon a
 async function standInHost(page: Page) {
   await page.addInitScript(() => {
     const listeners: ((update: unknown) => void)[] = [];
-    const host = { calls: [] as string[], current: null as unknown, push: (update: unknown) => { host.current = update; for (const one of listeners) one(update); } };
+    const host = { calls: [] as string[], heights: [] as number[], current: null as unknown, push: (update: unknown) => { host.current = update; for (const one of listeners) one(update); } };
     (window as unknown as { __ask: typeof host }).__ask = host;
     (window as unknown as { hideAsk: unknown }).hideAsk = {
       onUpdate: (listener: (update: unknown) => void) => {
@@ -27,12 +27,13 @@ async function standInHost(page: Page) {
       endPicking: () => host.calls.push("endPicking"),
       close: () => host.calls.push("close"),
       openHide: () => host.calls.push("openHide"),
-      setHeight: () => undefined,
+      setHeight: (height: number) => host.heights.push(height),
     };
   });
   return {
     push: (update: AskUpdate) => page.evaluate((one) => (window as unknown as { __ask: { push: (update: unknown) => void } }).__ask.push(one), update),
     calls: () => page.evaluate(() => (window as unknown as { __ask: { calls: string[] } }).__ask.calls),
+    heights: () => page.evaluate(() => (window as unknown as { __ask: { heights: number[] } }).__ask.heights),
   };
 }
 
@@ -82,6 +83,9 @@ test("a question from the small window joins the hotkey conversation, answers th
     await expect(conversation).toContainText("What does this ask?");
     await expect(conversation).toContainText("Done");
     expect(await host.calls()).toEqual(["endPicking"]);
+    // The window grows with its answer: the height asked for takes in the whole conversation over the box.
+    const boxHeight = (await ask.locator("[data-ask-page] > [data-desk-composer]").boundingBox())!.height;
+    await expect.poll(async () => Math.max(...(await host.heights()))).toBeGreaterThan(boxHeight + (await conversation.evaluate((one) => one.scrollHeight)));
     const prompt = fs.readFileSync(path.join(prepared.seat, "last-prompt.txt"), "utf8");
     expect(prompt).toContain("What does this ask?");
     expect(prompt).toContain("<asked-over>");

@@ -33,6 +33,16 @@ import { askCall, askKey, bundleFiles, modKey, targetWords } from "./ask";
 
 const NOTHING = () => undefined;
 
+/**
+ * The height the small window's page needs: the page as it stands, with its conversation's scroller taken at the height
+ * of all it holds rather than the room it has now; the host keeps it within `ASK_WINDOW` and on the screen.
+ */
+export function askHeight(page: HTMLElement): number {
+  const scroller = page.querySelector<HTMLElement>("[data-ask-conversation]");
+  const hidden = scroller ? Math.max(0, scroller.scrollHeight - scroller.clientHeight) : 0;
+  return Math.ceil(page.getBoundingClientRect().height + hidden);
+}
+
 
 /** The page's own link to Hide: the shell's connection, which brings the store its snapshot, and the calls Hide Bot's threads and files ride on. */
 function useAskConnection(): RefObject<DispatchFn | null> {
@@ -171,8 +181,17 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
       bridge?.close();
     }
   };
+  // What a press inside the conversation would open is Hide's: the main window comes forward on the bot's room, which
+  // the core keeps on this conversation (E4), and the small window hides.
+  const openHide = () => {
+    bridge?.openHide();
+    hide();
+  };
   const send = (open: boolean) => {
     const text = draft.trim();
+    // ⌘Enter on an empty box sends nothing; with a conversation drawn here it opens that conversation in Hide (verify
+    // round 1, finding 4), as Enter on an empty box does nothing at all.
+    if (text === "" && open && shown !== null && !sending) return openHide();
     if (text === "" || sending) return;
     const pressed = { text, pick: pickKey, open };
     if (target?.state === "reading") return setPending(pressed);
@@ -197,21 +216,30 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     send(true);
   };
 
-  // The window's height follows what the page holds, within the host's bounds.
+  // The window's height follows what the page holds, within the host's bounds: the page as drawn, plus what its
+  // conversation holds past the room the window gives it now, so an answer makes the window grow rather than scroll in
+  // the height it had (verify round 1, finding 1).
   useEffect(() => {
     const element = page.current;
     if (!element || !bridge) return;
-    const observer = new ResizeObserver(() => bridge.setHeight(element.scrollHeight));
-    observer.observe(element);
-    return () => observer.disconnect();
+    let frame = 0;
+    const measure = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => bridge.setHeight(askHeight(element)));
+    };
+    const resized = new ResizeObserver(measure);
+    resized.observe(element);
+    // The conversation's rows grow inside its scroller, whose own box keeps its size.
+    const changed = new MutationObserver(measure);
+    changed.observe(element, { childList: true, subtree: true, characterData: true });
+    measure();
+    return () => {
+      cancelAnimationFrame(frame);
+      resized.disconnect();
+      changed.disconnect();
+    };
   }, [bridge]);
 
-  // What a press inside the conversation would open is Hide's: the main window comes forward on the bot's room, which
-  // the core keeps on this conversation (E4), and the small window hides.
-  const openHide = () => {
-    bridge?.openHide();
-    hide();
-  };
   return (
     <div ref={page} className="flex max-h-dvh min-h-0 flex-col gap-sm bg-background p-sm text-foreground" data-ask-page="true">
       {row && shown?.thread === row.number ? <AskConversation row={row} since={shown.since} dispatch={dispatch} press={update?.session ?? null} onOpenHide={openHide} /> : null}

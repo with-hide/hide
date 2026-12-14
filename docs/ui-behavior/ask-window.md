@@ -15,6 +15,7 @@ Under the box stand its keys as keycaps: `Enter 여기서 답`, `⌘ Enter Hide�
 | The operator | What happens |
 | --- | --- |
 | Presses Enter with no words | Nothing is sent and nothing moves |
+| Presses ⌘Enter (Ctrl+Enter) with no words | Nothing is sent; with a conversation drawn in the window, Hide's window comes forward on it (`openHide`) and the small window hides |
 | Presses Enter | The words go to the default bot's hotkey conversation, with the pick unless its `✕` was pressed; the overlay ends (`endPicking`), the window stays and the conversation from the first message this window sent reads above the box, the answer being written included (`DeskChat`) |
 | Presses ⌘Enter (Ctrl+Enter) | The same send with `open`: once it is taken, every window of this machine that opens bot rooms comes forward on the conversation (`window_call` `desk_thread`), and the small window hides |
 | Presses Esc | The window hides (`close`); the words stay for the next press and the conversation stays where it is |
@@ -22,6 +23,7 @@ Under the box stand its keys as keycaps: `Enter 여기서 답`, `⌘ Enter Hide�
 | Sends again in the same press | The pick went with the first message, so the chip is gone and the words continue the conversation with nothing attached |
 
 Nothing leaves the window before a send: the host's reads stay in the page until Enter or ⌘Enter.
+The window asks the host for the height its page needs, the conversation taken whole (`askHeight`), so it grows with an answer up to `ASK_WINDOW.maxHeight` and scrolls past it.
 A send is fixed when it is pressed (its words, its pick, whether Hide opens), keyed so a send asked again after a lost answer makes nothing twice (`resendKey`); its answer clears the box only while the box still holds those words, and an answer that comes after Esc or a new press touches nothing of the press in front.
 A refusal says why under the box in the room box's words (`deskSendRefusal`) and keeps the words.
 The conversation drawn there starts at the first message this window sent into it, by the item the send's answer names, and starts again when a new conversation took the place of the one shown.
