@@ -5,13 +5,10 @@
 
 import type { Rectangle } from "electron";
 import type { TFunction } from "i18next";
-import { askRoleKey } from "../../../../web/src/hostAsk";
-import type { AdRect } from "./agentDesktop";
+import { askElementLabel } from "../../../../web/src/hostAsk";
 import type { Coords } from "./coords";
-import type { PickElement, PickWindow } from "./pick";
+import type { PickElement, PickTargetState, PickWindow } from "./pick";
 
-/** Short name limit inside a hover tag so the pill stays compact beside the element. */
-const HOVER_NAME_CHARS = 24;
 
 export type OverlayElement = {
   id: string;
@@ -51,28 +48,12 @@ export type OverlayState = {
   unit: "point" | "pixel";
 };
 
-export type PickTargetState =
-  | { kind: "window"; window: PickWindow }
-  | { kind: "region"; window: PickWindow; region: AdRect }
-  | { kind: "element"; window: PickWindow; element: PickElement };
-
-const clip = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
-
-/** The localized role + short name for an element (`버튼 · 보내기`, `글`, `문단`). */
-export function formatElementLabel(element: Pick<PickElement, "role" | "name" | "named">, t: TFunction<"translation">): string {
-  const roleWord = t(`ask.role.${askRoleKey(element.role)}`);
-  if (element.named && element.name) {
-    return t("ask.target.elementNamed", { role: roleWord, name: clip(element.name, HOVER_NAME_CHARS) });
-  }
-  return roleWord;
-}
-
 /**
  * Hover pill text for an element (Doop ① `TstLuqYm_B.png` & I3): the label
  * when it names the element (`버튼 · 보내기`), else `<종류> · 누르면 이것만`.
  */
 export function formatHoverTag(element: Pick<PickElement, "role" | "name" | "named">, t: TFunction<"translation">): string {
-  const label = formatElementLabel(element, t);
+  const label = askElementLabel({ role: element.role, name: element.named ? element.name : "" }, t);
   return element.named && element.name ? label : `${label} · ${t("native.pick.element")}`;
 }
 
@@ -96,10 +77,10 @@ export function buildOverlayState(input: {
         : coords.toDip(target.window.bounds);
   const targetTag =
     target.kind === "region"
-      ? t("native.pick.regionTag", { app: target.window.app_name })
+      ? t("ask.target.region", { app: target.window.app_name })
       : target.kind === "element"
-        ? t("ask.target.element", { app: target.window.app_name, element: formatElementLabel(target.element, t) })
-        : t("native.pick.windowTag", { app: target.window.app_name });
+        ? t("ask.target.element", { app: target.window.app_name, element: askElementLabel({ role: target.element.role, name: target.element.named ? target.element.name : "" }, t) })
+        : t("ask.target.window", { app: target.window.app_name });
 
   return {
     session,

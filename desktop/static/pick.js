@@ -10,7 +10,6 @@
 
 // A press that moves less than this many DIPs is a click; the main process takes the page's call (`ask/pick.ts`).
 const DRAG_THRESHOLD = 4;
-const TAG_HEIGHT = 20;
 const TAG_GAP = 6;
 const EDGE_PAD = 4;
 
@@ -66,6 +65,11 @@ function setDims(clear) {
   });
 }
 
+/** A tag's laid-out height, which pick.css sets (`--pick-tag-height`); a tag is shown before it is placed. */
+function tagHeight(el) {
+  return el && el.offsetHeight > 0 ? el.offsetHeight : 0;
+}
+
 function tagWidth(el) {
   return (el && typeof el.offsetWidth === "number" && el.offsetWidth > 0) ? el.offsetWidth : 120;
 }
@@ -73,7 +77,7 @@ function tagWidth(el) {
 function clampPos(el, x, y) {
   const w = tagWidth(el);
   const maxX = Math.max(EDGE_PAD, state.display.width - w - EDGE_PAD);
-  const maxY = Math.max(EDGE_PAD, state.display.height - TAG_HEIGHT - EDGE_PAD);
+  const maxY = Math.max(EDGE_PAD, state.display.height - tagHeight(el) - EDGE_PAD);
   el.style.left = `${Math.round(Math.min(Math.max(x, EDGE_PAD), maxX))}px`;
   el.style.top = `${Math.round(Math.min(Math.max(y, EDGE_PAD), maxY))}px`;
 }
@@ -89,8 +93,9 @@ function placeTargetTag(picked) {
   targetTag.hidden = false;
   const rx = picked.rect.x - state.display.x;
   const ry = picked.rect.y - state.display.y;
-  const preferBelow = picked.kind === "region" || ry - TAG_HEIGHT - TAG_GAP < EDGE_PAD;
-  const y = preferBelow ? ry + picked.rect.height + TAG_GAP : ry - TAG_HEIGHT - TAG_GAP;
+  const height = tagHeight(targetTag);
+  const preferBelow = picked.kind === "region" || ry - height - TAG_GAP < EDGE_PAD;
+  const y = preferBelow ? ry + picked.rect.height + TAG_GAP : ry - height - TAG_GAP;
   clampPos(targetTag, rx, y);
 }
 
@@ -100,20 +105,21 @@ function placeHoverTag(rect, kind) {
   const rx = rect.x - state.display.x;
   const ry = rect.y - state.display.y;
   const w = tagWidth(hoverLabel);
+  const height = tagHeight(hoverLabel);
   if (kind === "window") {
-    const y = ry - TAG_HEIGHT - TAG_GAP >= EDGE_PAD ? ry - TAG_HEIGHT - TAG_GAP : ry + TAG_GAP;
+    const y = ry - height - TAG_GAP >= EDGE_PAD ? ry - height - TAG_GAP : ry + TAG_GAP;
     clampPos(hoverLabel, rx + TAG_GAP, y);
     return;
   }
   const rightX = rx + rect.width + TAG_GAP;
   const leftX = rx - w - TAG_GAP;
-  const midY = ry + (rect.height - TAG_HEIGHT) / 2;
+  const midY = ry + (rect.height - height) / 2;
   if (rightX + w + EDGE_PAD <= state.display.width) {
     clampPos(hoverLabel, rightX, midY);
   } else if (leftX >= EDGE_PAD) {
     clampPos(hoverLabel, leftX, midY);
   } else {
-    const y = ry - TAG_HEIGHT - TAG_GAP >= EDGE_PAD ? ry - TAG_HEIGHT - TAG_GAP : ry + rect.height + TAG_GAP;
+    const y = ry - height - TAG_GAP >= EDGE_PAD ? ry - height - TAG_GAP : ry + rect.height + TAG_GAP;
     clampPos(hoverLabel, rx, y);
   }
 }

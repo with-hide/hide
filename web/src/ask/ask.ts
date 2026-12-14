@@ -3,7 +3,7 @@
 // the chip says, and what one send carries to the bot's hotkey
 // conversation. The page (`AskApp.tsx`) draws them.
 
-import { askBundleText, askRoleKey, type AskBundle, type AskUpdate } from "../hostAsk";
+import { askBundleText, askElementLabel, type AskBundle, type AskUpdate } from "../hostAsk";
 import type { AttachmentInput } from "../attachments";
 import type { DeskThreadCall } from "../deskThreadCall";
 import type { TFunction } from "i18next";
@@ -36,11 +36,7 @@ const clipSnippet = (text: string): string => {
 export function targetWords(update: AskUpdate, t: TFunction<"translation">): { name: string; detail: string } {
   let name: string;
   if (update.target.kind === "element" && update.target.element) {
-    const roleWord = t(`ask.role.${askRoleKey(update.target.element.role)}`);
-    const element = update.target.element.name
-      ? t("ask.target.elementNamed", { role: roleWord, name: update.target.element.name })
-      : roleWord;
-    name = t("ask.target.element", { app: update.target.app, element });
+    name = t("ask.target.element", { app: update.target.app, element: askElementLabel(update.target.element, t) });
   } else {
     name = t(update.target.kind === "region" ? "ask.target.region" : "ask.target.window", { app: update.target.app });
   }

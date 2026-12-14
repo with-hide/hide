@@ -13,6 +13,12 @@ import { CONTROL_ROLES, foldRole, nodeRole, repeatsInnerText, shownAtPress } fro
 export type Point = { x: number; y: number };
 export type PickWindow = AdWindow & { bounds: AdRect };
 
+/** What a pick has picked: a window, a region of the screen over a window, or one element in a window. */
+export type PickTargetState =
+  | { kind: "window"; window: PickWindow }
+  | { kind: "region"; window: PickWindow; region: AdRect }
+  | { kind: "element"; window: PickWindow; element: PickElement };
+
 /** Below this a window is a sliver (a status item, a hidden helper), not something a person picks. */
 const MIN_SIDE = 40;
 

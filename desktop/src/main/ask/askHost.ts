@@ -35,8 +35,8 @@ import { askWindowBounds, askWindowResized, askWindowUrl } from "./askWindow";
 import { buildBundle } from "./bundle";
 import { captureScreens, captureWindowPictures, cropShot, windowImage, type ScreenShot, type WindowPictures } from "./capture";
 import { coordsFor, type Coords } from "./coords";
-import { dragRegion, extractPickElements, frontWindow, MAX_PICK_ELEMENTS, inFrontOf, pickable, windowAt, type PickElement, type PickWindow } from "./pick";
-import { buildOverlayState, type PickTargetState } from "./pickPage";
+import { dragRegion, extractPickElements, frontWindow, MAX_PICK_ELEMENTS, inFrontOf, pickable, windowAt, type PickElement, type PickTargetState, type PickWindow } from "./pick";
+import { buildOverlayState } from "./pickPage";
 import { stackWindows, type MacStack } from "./stack";
 import type { WindowFrames } from "./winFrames";
 

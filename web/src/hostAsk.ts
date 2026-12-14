@@ -200,6 +200,20 @@ const ROLE_KEYS: Readonly<Record<string, AskRoleKey>> = {
   landmark: "landmark",
 };
 
+/** An element's name inside a label stays this short, so the hover tag and the chip stay one short line. */
+const LABEL_NAME_CHARS = 24;
+
+/**
+ * An element as the overlay's tag and the small window's chip both name it: the role word, and its short name
+ * after it when it has one (`버튼 · 보내기`, `문단`, `글`). `t` is the interface's or the host's translation.
+ */
+export function askElementLabel(element: { role: string; name: string }, t: (key: string, values?: Record<string, string>) => string): string {
+  const role = t(`ask.role.${askRoleKey(element.role)}`);
+  if (!element.name) return role;
+  const name = element.name.length <= LABEL_NAME_CHARS ? element.name : `${element.name.slice(0, LABEL_NAME_CHARS - 1)}…`;
+  return t("ask.target.elementNamed", { role, name });
+}
+
 /** The localized role bucket for an element's role as the bundle tells it (folded in `desktop/src/main/ask/roles.ts`), shared by the pick overlay and the small window's chip. */
 export function askRoleKey(role: string): AskRoleKey {
   return ROLE_KEYS[role] ?? "element";

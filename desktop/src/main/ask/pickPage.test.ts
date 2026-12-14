@@ -8,7 +8,7 @@ import { buildOverlayState } from "./pickPage";
 
 /** The overlay page's script run against a stand-in page: its elements, the document's listeners and the bridge. */
 function loadPage() {
-  const element = () => ({ hidden: false, dataset: {} as Record<string, string>, style: {} as Record<string, string>, textContent: "", offsetWidth: 100 });
+  const element = () => ({ hidden: false, dataset: {} as Record<string, string>, style: {} as Record<string, string>, textContent: "", offsetWidth: 100, offsetHeight: 20 });
   const elements = new Map<string, ReturnType<typeof element>>();
   const listeners = new Map<string, (event: unknown) => void>();
   const sent: unknown[][] = [];
@@ -202,7 +202,7 @@ describe("the pick overlay page", () => {
         "native.pick.element": "누르면 이것만",
       };
       if (key === "ask.target.elementNamed") return `${values!.role} · ${values!.name}`;
-      if (key === "native.pick.windowTag") return `${values!.app} · 창`;
+      if (key === "ask.target.window") return `${values!.app} · 창`;
       return map[key] ?? key;
     }) as never;
 

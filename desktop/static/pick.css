@@ -1,9 +1,15 @@
 /* The pick overlay (Ask with a hotkey, Doop redesign ①):
    - OS theme matching via `.dark` on `<html>` (Light scrim 0.32, Dark scrim 0.6)
    - Picked window: outside 2px --primary border (--radius-lg on macOS, --radius-md on Windows) + primary PickTag
-   - Hovered element: --primary 1.5px border + --primary at --opacity-selected-fill + quiet PickTag beside it
+   - Hovered element: --primary --pick-hover-edge border + --primary at --opacity-selected-fill + quiet PickTag beside it
    - Dragging: live clear cutout with 2px dashed --primary border + quiet size PickTag
    Every color, radius, shadow and text size comes from generated tokens.css beside this file. */
+:root {
+  /* The overlay's own two measures (Doop ①), named once: the hover's edge, thinner than a pick's, and a tag's height. */
+  --pick-hover-edge: 1.5px;
+  --pick-tag-height: 20px;
+}
+
 html,
 body {
   height: 100%;
@@ -59,14 +65,14 @@ html[data-platform="win32"] #target[data-kind="window"] {
 }
 
 #hover[data-kind="element"] {
-  border: 1.5px solid var(--primary);
+  border: var(--pick-hover-edge) solid var(--primary);
   border-radius: var(--radius-sm);
   /* The shell's selected fill (`--color-selected` in web/src/index.css), which tokens.css alone does not carry. */
   background: color-mix(in oklab, var(--primary) calc(var(--opacity-selected-fill) * 100%), transparent);
 }
 
 #hover[data-kind="window"] {
-  border: 1.5px solid var(--primary);
+  border: var(--pick-hover-edge) solid var(--primary);
   border-radius: var(--radius-lg);
   background: rgb(0 0 0 / 0.01);
 }
@@ -86,7 +92,7 @@ html[data-platform="win32"] #hover[data-kind="window"] {
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
-  height: 20px;
+  height: var(--pick-tag-height);
   padding: 0 var(--spacing-sm);
   border-radius: var(--radius-xs);
   font-size: var(--text-micro);
