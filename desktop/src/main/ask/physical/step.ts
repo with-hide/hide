@@ -17,8 +17,8 @@
 
 import type { AdNode, AdRect, AdSnapshot, AdWindow } from "../agentDesktop";
 import { addressOf } from "../bundle";
-import type { PhysicalAction, PhysicalPoint } from "../act/contract";
-import { elementLabel } from "../act/ladders";
+import { isSendControl, type PhysicalAction, type PhysicalPoint } from "../act/contract";
+import { boxesHold, elementLabel } from "../act/ladders";
 
 /** What a screen step drives: agent-desktop's headed commands, in its own unit (points on macOS, pixels on Windows). */
 export type HeadedTool = {
@@ -53,7 +53,7 @@ export const STEP_CHECKS = ["title", "address"] as const;
 export type StepCheck = (typeof STEP_CHECKS)[number];
 
 /** The step's own failure codes; anything else in `code` is agent-desktop's error code (`AgentDesktopError.code`) or `unknown`. */
-export const STEP_CODES = ["window_gone", "target_changed", "target_moved", "target_ambiguous", "not_front", "mini_unavailable", "stopped"] as const;
+export const STEP_CODES = ["window_gone", "target_changed", "target_moved", "target_ambiguous", "not_front", "mini_unavailable", "draft_pending", "send_by_user", "stopped"] as const;
 
 /** Times the target is brought to the front again within one step before it fails. */
 export const REFOCUS_LIMIT = 4;
@@ -103,9 +103,14 @@ const near = (rect: AdRect, point: { x: number; y: number }) => inside(rect, poi
  * elements stand there, which the step cannot tell apart.
  */
 export function findTarget(tree: AdNode, label: string, point: PhysicalPoint): PhysicalPoint | "ambiguous" | null {
-  const found: PhysicalPoint[] = [];
+  const found = targetOf(tree, label, point);
+  return found === null || found === "ambiguous" ? found : found.point;
+}
+
+function targetOf(tree: AdNode, label: string, point: PhysicalPoint): { point: PhysicalPoint; node: AdNode } | "ambiguous" | null {
+  const found: { point: PhysicalPoint; node: AdNode }[] = [];
   const visit = (node: AdNode) => {
-    if (node.bounds && elementLabel(node, "") === label && near(node.bounds, point)) found.push({ ...point, ...centerOf(node.bounds) });
+    if (node.bounds && elementLabel(node, "") === label && near(node.bounds, point)) found.push({ point: { ...point, ...centerOf(node.bounds) }, node });
     for (const child of node.children ?? []) visit(child);
   };
   visit(tree);
@@ -147,16 +152,24 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
   /** Finds the step's element again on the page it was asked on and moves the point to its center, then the mini off it. */
   const aim = async () => {
     check();
-    const tree = (await tool.snapshot(action.windowId)).tree;
+    const snapshot = await tool.snapshot(action.windowId);
+    const tree = snapshot.tree;
     if (action.address !== undefined && addressOf(tree) !== action.address) throw new Halt("target_changed", "address");
     if (whole) {
       if (!bounds) throw new Halt("window_gone");
       point = { ...point, ...centerOf(bounds) };
     } else {
-      const found = findTarget(tree, action.label, point);
+      const found = targetOf(tree, action.label, point);
       if (found === "ambiguous") throw new Halt("target_ambiguous");
       if (!found) throw new Halt("target_moved");
-      point = found;
+      point = found.point;
+      // A click goes by the act's own rules, on the window as it is right before it (review S1, round 4): never a
+      // control that sends, by its words or its description, and never while a box of the window holds a draft, one
+      // written while the operator was asked among them, or while that cannot be told (`boxesHold`).
+      if (action.kind === "click") {
+        if (isSendControl(found.node.name, found.node.description)) throw new Halt("send_by_user");
+        if (boxesHold(snapshot) !== "empty") throw new Halt("draft_pending");
+      }
     }
     await options.avoid?.(point);
     check();

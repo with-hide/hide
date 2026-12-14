@@ -107,13 +107,30 @@ describe("screen control asks before anything moves", () => {
     }
   });
 
-  it("answers a pane's request in the mini alone", async () => {
+  it("answers a pane's request in the mini alone, once hided said it asked there", async () => {
     const h = harness([needsPhysical()]);
     const id = await opened(h, "pane:h1:p2", null);
+    expect(h.takeover.note({ id, asked: "mini" })).toEqual({ known: true });
     expect(h.shown.at(-1)).toMatchObject({ kind: "asking", threadId: null, asked: "mini" });
     h.takeover.settleFromMini(id, true);
     await tick();
     expect(h.runs).toHaveLength(1);
+  });
+
+  // Review round 4: a pane's request hided refused (too many waiting: the agent was told it could not be asked) is
+  // never answered in the mini, and ends failed.
+  it("runs no pane request hided refused, whatever the mini is pressed", async () => {
+    const h = harness([needsPhysical()]);
+    const id = await opened(h, "pane:h1:p2", null);
+    expect(h.shown.at(-1)).toMatchObject({ kind: "asking", asked: "pending" });
+    h.takeover.settleFromMini(id, true);
+    await tick();
+    expect(h.runs).toHaveLength(0);
+    h.fire(ASKED_WAIT_MS);
+    h.takeover.settleFromMini(id, true);
+    await tick();
+    expect(h.runs).toHaveLength(0);
+    expect(((await h.takeover.handle(request("pane:h1:p2", null))) as Record<string, unknown>).screen).toMatchObject({ id, outcome: "failed" });
   });
 
   // Review conditions on O3: an answer for a request this host no longer holds reaches its conversation as expired.

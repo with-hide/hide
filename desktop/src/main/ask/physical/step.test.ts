@@ -25,13 +25,17 @@ type World = {
   pointerStuck: boolean;
   /** The page a browser window shows now. */
   address: string | null;
+  /** What the window's message box holds: words, nothing, or nothing that can be read (no value and no words). */
+  draft: string | null | "unread";
+  /** The Search button's description, which may say it sends. */
+  description: string | null;
 };
 
 const TARGET: AdWindow = { id: "w-kakao", title: "Friends", app_name: "KakaoTalk", pid: 11, bounds: { x: 100, y: 100, width: 400, height: 640 }, is_focused: false };
 const OTHER: AdWindow = { id: "w-hide", title: "Hide", app_name: "Hide", pid: 12, bounds: { x: 600, y: 0, width: 800, height: 900 }, is_focused: true };
 
 function world(overrides: Partial<World> = {}): World {
-  return { windows: [TARGET, OTHER], front: OTHER.id, cursor: { x: 5, y: 6, unit: "point" }, log: [], stealAfterReads: null, stuck: false, stopOn: null, cutOn: null, gone: false, twin: false, pointerStuck: false, address: null, ...overrides };
+  return { windows: [TARGET, OTHER], front: OTHER.id, cursor: { x: 5, y: 6, unit: "point" }, log: [], stealAfterReads: null, stuck: false, stopOn: null, cutOn: null, gone: false, twin: false, pointerStuck: false, address: null, draft: "", description: null, ...overrides };
 }
 
 /** The target window's tree where the window stands now: the Search button and a list move with it. */
@@ -40,7 +44,8 @@ function tree(w: World): AdNode {
   const dx = at.x - TARGET.bounds!.x, dy = at.y - TARGET.bounds!.y;
   const nodes: AdNode[] = [
     ...(w.address ? [{ role: "webarea", value: w.address }] : []),
-    { role: "button", name: "Search", ref_id: "@s1:e2", bounds: { x: 455 + dx, y: 115 + dy, width: 30, height: 30 } },
+    { role: "button", name: "Search", ...(w.description ? { description: w.description } : {}), ref_id: "@s1:e2", bounds: { x: 455 + dx, y: 115 + dy, width: 30, height: 30 } },
+    { role: "textfield", name: "Message", ref_id: "@s1:e5", ...(w.draft === "unread" ? {} : { value: w.draft ?? "" }), bounds: { x: 120 + dx, y: 700 + dy, width: 300, height: 24 } },
     ...(w.twin ? [{ role: "button", name: "Search", ref_id: "@s1:e3", bounds: { x: 488 + dx, y: 115 + dy, width: 30, height: 30 } }] : []),
     { role: "list", name: "Chats", ref_id: "@s1:e4", bounds: { x: 120 + dx, y: 200 + dy, width: 360, height: 400 } },
   ];
@@ -168,6 +173,23 @@ describe("what a screen step never does", () => {
       expect(outcome).toMatchObject({ outcome: "failed", code, restored: true });
       expect(w.log.filter((line) => line.startsWith("click"))).toEqual([]);
     }
+  });
+
+  // Review round 4 (S1): a click goes by the act's own rules on the window as it is right before it.
+  it("clicks nothing while a box holds a draft, written before the ask or while the operator was asked, or one it cannot read", async () => {
+    for (const draft of ["a draft", "unread"] as const) {
+      const w = world({ draft });
+      expect(await run(click, w)).toMatchObject({ outcome: "failed", code: "draft_pending", restored: true });
+      expect(w.log.filter((line) => line.startsWith("click"))).toEqual([]);
+    }
+    // A scroll sends nothing: it goes on whatever the box holds.
+    expect((await run(scroll, world({ draft: "a draft" }))).outcome).toBe("unconfirmed");
+  });
+
+  it("clicks no control whose description says it sends, whatever its name", async () => {
+    const w = world({ description: "Send" });
+    expect(await run(click, w)).toMatchObject({ outcome: "failed", code: "send_by_user" });
+    expect(w.log.filter((line) => line.startsWith("click"))).toEqual([]);
   });
 
   it("fails without input when the target never comes forward, and restores", async () => {

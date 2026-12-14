@@ -295,20 +295,19 @@ export class Takeover {
       action,
       line: this.deps.line(action).slice(0, SCREEN_LINE_MAX),
       openedAt: Date.now(),
-      // A pane's request has no thread to ask, so only the mini asks it.
-      asked: threadId === null ? "mini" : "pending",
+      // Every request waits for `hided` to say where it was asked, a pane's too (only the mini asks it): one `hided`
+      // refused is never answered in the mini (review round 4).
+      asked: "pending",
     };
     this.asking.push(request);
     // `hided` says where it asked once it has; past the wait no screen decides in its place (review S5).
-    if (request.asked === "pending") {
-      this.askedTimers.set(
-        request.id,
-        this.setTimer(() => {
-          this.askedTimers.delete(request.id);
-          if (request.asked === "pending" && this.asking.includes(request)) this.unplaced(request, "unheard");
-        }, ASKED_WAIT_MS),
-      );
-    }
+    this.askedTimers.set(
+      request.id,
+      this.setTimer(() => {
+        this.askedTimers.delete(request.id);
+        if (request.asked === "pending" && this.asking.includes(request)) this.unplaced(request, "unheard");
+      }, ASKED_WAIT_MS),
+    );
     this.deps.log.event("ask.screen_asked", { request: request.id, kind: action.kind, thread_id: threadId ?? undefined });
     this.refresh();
     return request;
