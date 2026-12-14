@@ -13,17 +13,20 @@ export function hasTray(platform: NodeJS.Platform): boolean {
   return platform === "win32" || platform === "linux";
 }
 
+/** The name the tray says, as its `Hide 열기` does: the brand, not the bundle's lower-case product name (verify O-V4). */
+const TRAY_NAME = "Hide";
+
 /**
  * The tray's menu (Doop ⑦): open a window and Ask with a hotkey's switch where the system has it, then quit with the
  * app menu's chord beside it, which the app menu already holds (so the tray only shows it).
  */
-export function trayTemplate(options: { appName: string; t: TFunction<"translation">; open: () => void; quit: () => void; askHotkey?: AskHotkeyItem }): MenuItemConstructorOptions[] {
-  const { appName, t } = options;
+export function trayTemplate(options: { t: TFunction<"translation">; open: () => void; quit: () => void; askHotkey?: AskHotkeyItem }): MenuItemConstructorOptions[] {
+  const { t } = options;
   return [
     { id: "tray_open", label: t("native.tray.open"), click: options.open },
     ...(options.askHotkey ? [askHotkeyItem(options.askHotkey, t)] : []),
     { type: "separator" },
-    { id: "tray_quit", label: t("native.menu.quit", { appName }), accelerator: QUIT_CHORD_PC, registerAccelerator: false, click: options.quit },
+    { id: "tray_quit", label: t("native.menu.quit", { appName: TRAY_NAME }), accelerator: QUIT_CHORD_PC, registerAccelerator: false, click: options.quit },
   ];
 }
 

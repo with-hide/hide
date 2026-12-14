@@ -124,7 +124,7 @@ if (!app.requestSingleInstanceLock()) {
     Menu.setApplicationMenu(
       Menu.buildFromTemplate(menuTemplate({ appName: app.getName(), send: (id) => host.sendCommand(id), developer: !app.isPackaged, system, registry, desk, t: language.t, askHotkey: askItem() })),
     );
-    tray?.show(trayTemplate({ appName: app.getName(), t: language.t, open: () => host.reopen("tray"), quit: () => app.quit(), askHotkey: askItem() }));
+    tray?.show(trayTemplate({ t: language.t, open: () => host.reopen("tray"), quit: () => app.quit(), askHotkey: askItem() }));
   };
   host.listenDesk((on) => {
     desk = on;
