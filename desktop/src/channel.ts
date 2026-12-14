@@ -216,7 +216,7 @@ export const REMOTE_PAIRED_CHANNEL = "hide:remote-paired";
  * Ask with a hotkey's small window (`web/src/hostAsk.ts`): the pick's state,
  * main -> renderer on every change and once more when the page asks
  * (`ASK_GET_CHANNEL`); the page's end of the pick after it sent, its close,
- * and the height its content needs, renderer -> main. The main process hears
+ * the height its content needs and its ask for Hide's own window, renderer -> main. The main process hears
  * them only from the small window's own top frame on the daemon origin.
  */
 export const ASK_UPDATE_CHANNEL = "hide-ask:update";
@@ -224,6 +224,7 @@ export const ASK_GET_CHANNEL = "hide-ask:get";
 export const ASK_END_PICKING_CHANNEL = "hide-ask:end-picking";
 export const ASK_CLOSE_CHANNEL = "hide-ask:close";
 export const ASK_HEIGHT_CHANNEL = "hide-ask:height";
+export const ASK_OPEN_HIDE_CHANNEL = "hide-ask:open-hide";
 
 /**
  * The pick overlay (`desktop/static/pick.html`), one per display: what it

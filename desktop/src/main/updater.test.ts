@@ -419,19 +419,19 @@ describe("the updater's states (D-17 to D-21)", () => {
     expect(updates.status().phase).toEqual({ kind: "ready", version: "0.5.1" });
   });
 
-  it("installs a ready update when the last window closes on macOS, and only then", async () => {
+  it("installs a ready update when the last window closes on macOS and Windows, where the app stays running, and only then", async () => {
     const idle = harness();
     expect(idle.updates.installOnWindowClose()).toBe(false);
-    for (const system of ["macos", "windows"] as const) {
+    for (const system of ["macos", "windows", "deb"] as const) {
       const { updates, updater, events } = harness({ system, releases: [release("v0.5.0")] });
       updater.available = "0.5.0";
       const check = updates.check("operator");
       await settle(() => updater.download !== null);
       updater.download!.resolve([]);
       await check;
-      // Windows already quits with its last window; only macOS needs the answer.
-      expect(updates.installOnWindowClose()).toBe(system === "macos");
-      if (system === "macos") expect(events.at(-1)).toEqual(["update.install", { version: "0.5.0", trigger: "window_closed" }]);
+      // A Linux package's install asks for a password, so it waits for the operator's own quit.
+      expect(updates.installOnWindowClose()).toBe(system !== "deb");
+      if (system !== "deb") expect(events.at(-1)).toEqual(["update.install", { version: "0.5.0", trigger: "window_closed" }]);
     }
   });
 

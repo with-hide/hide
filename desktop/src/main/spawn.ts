@@ -33,8 +33,13 @@ export type ChildResult = {
 export class ChildRunner {
   private current: ChildProcess | null = null;
 
-  /** `maxOutputBytes` bounds each stream; a reader of a whole window's tree needs more than a verb's one line. */
-  constructor(private readonly maxOutputBytes = MAX_OUTPUT_BYTES) {}
+  /** Bytes kept from each stream; a reader of a whole window's tree needs more than a verb's one line. */
+  private readonly maxOutputBytes: number;
+
+  // A plain field, not a parameter property: a test imports this file with Node's type stripping, which takes no TypeScript-only syntax.
+  constructor(maxOutputBytes = MAX_OUTPUT_BYTES) {
+    this.maxOutputBytes = maxOutputBytes;
+  }
 
   get busy(): boolean {
     return this.current !== null;

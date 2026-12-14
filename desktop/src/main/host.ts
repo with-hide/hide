@@ -14,7 +14,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, Notification, powerMonitor, screen, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type NativeImage } from "electron";
 import { DebUpdater, MacUpdater, NsisUpdater, RpmUpdater } from "electron-updater";
-import { CHECK_UPDATES_COMMAND, SETUP_COMMAND, type ExternalGrant } from "../../../web/src/host";
+import { CHECK_UPDATES_COMMAND, OPEN_HIDE_BOT_COMMAND, SETUP_COMMAND, type ExternalGrant } from "../../../web/src/host";
 import { keySystemOf, pageKeepsKeyboard, systemRegistry } from "../../../web/src/shortcuts";
 import type { MenuCommand } from "./menu";
 import { COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, EDITOR_OPEN_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_PEER_STATE_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_FORGOT_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, EXTERNAL_REFUSED_CHANNEL, EXTERNAL_WAKE_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_DIAGNOSTICS_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL } from "../channel";
@@ -195,6 +195,8 @@ export class DesktopHost {
   private readonly permission: NotificationPermissionReader;
   /** Notification clicks, held until the shell reports its count, which it does once it holds a live snapshot to open them in. */
   private readonly clicks = new ClickGate();
+  /** Ask with a hotkey's Open Hide, held as a click is until the shell holds a live snapshot. */
+  private readonly heldCommands = new ClickGate();
   /** The app icon's count as last shown. */
   private badge = 0;
   private overlay: NativeImage | null = null;
@@ -283,8 +285,8 @@ export class DesktopHost {
     void this.discover("launch");
   }
 
-  /** A second launch or a Dock click: bring the window back, and look again when nothing is attached. */
-  reopen(trigger: "second-instance" | "activate"): void {
+  /** A second launch, a Dock click or the tray's Open Hide: bring the window back, and look again when nothing is attached. */
+  reopen(trigger: "second-instance" | "activate" | "tray"): void {
     this.log.event("host.reopen", { trigger, state: this.state.kind, had_window: this.window !== null });
     if (!this.window) this.openWindow();
     else {
@@ -614,6 +616,8 @@ export class DesktopHost {
       if (count !== this.badge) this.showBadge(count);
       const held = this.clicks.shellLive();
       if (held !== null) event.sender.send(NOTIFY_OPEN_CHANNEL, held);
+      const command = this.heldCommands.shellLive();
+      if (command !== null) event.sender.send(COMMAND_CHANNEL, command);
     });
     ipcMain.on(NOTIFY_SETTINGS_CHANNEL, (event: IpcMainEvent) => {
       if (!this.fromShell(event)) {
@@ -626,6 +630,24 @@ export class DesktopHost {
         (error: unknown) => this.log.event("notify.settings_failed", { detail: String(error) }),
       );
     });
+  }
+
+  /**
+   * Ask with a hotkey's small window asked for Hide (`hideAsk.openHide`): the
+   * window comes forward, made again when the operator closed it, as the
+   * Dock's or the tray's Open Hide makes it, and the shell opens Hide Bot's
+   * room; a window whose shell holds no live snapshot yet (just made, or the
+   * daemon lost) gets the command at the shell's next count, as a click does.
+   */
+  openHideBot(): void {
+    this.log.event("ask.open_hide", { had_window: this.window !== null });
+    if (!this.window) this.openWindow();
+    const window = this.window;
+    if (!window || window.isDestroyed()) return;
+    if (window.isMinimized()) window.restore();
+    this.present(window, true);
+    const now = this.heldCommands.click(OPEN_HIDE_BOT_COMMAND);
+    if (now !== null) window.webContents.send(COMMAND_CHANNEL, now);
   }
 
   /**
@@ -762,7 +784,29 @@ export class DesktopHost {
     });
   }
 
-  /** The last window closed: true when a ready macOS update should be installed by quitting now. */
+  /** The daemon URL the main window loads (its token in the hash), while a core is attached or being looked for again. */
+  daemonUrl(): string | null {
+    return this.state.kind === "attached" || this.state.kind === "lost" ? this.state.url : null;
+  }
+
+  /**
+   * A notice of the host's own (Ask with a hotkey's: a chord another app
+   * holds, a macOS permission still missing), shown through the system's
+   * notifications; its click does nothing but bring the notice away. A
+   * notice that fails is a log line, as an agent's is.
+   */
+  notifyHost(id: string, title: string, body: string): void {
+    if (!Notification.isSupported()) {
+      this.log.event("notify.host_unsupported", { id });
+      return;
+    }
+    const shown = new Notification({ title, body });
+    shown.on("failed", (_event, error) => this.log.event("notify.host_failed", { id, detail: error }));
+    shown.show();
+    this.log.event("notify.host_shown", { id });
+  }
+
+  /** The last window closed: true when a ready update should be installed by quitting now. */
   installOnWindowClose(): boolean {
     return this.updates?.installOnWindowClose() ?? false;
   }
@@ -1010,7 +1054,7 @@ export class DesktopHost {
   sendCommand(id: MenuCommand): void {
     // Check for Updates… looks whatever the window shows; the shell opens About for its outcome.
     if (id === CHECK_UPDATES_COMMAND) void this.updates?.check("operator");
-    const command = id === SETUP_COMMAND || id === CHECK_UPDATES_COMMAND ? null : id;
+    const command = id === SETUP_COMMAND || id === CHECK_UPDATES_COMMAND || id === OPEN_HIDE_BOT_COMMAND ? null : id;
     // A page's popup window holding the keyboard answers the command itself,
     // whatever the shell's state.
     if (command && this.browsers?.popupCommand(command)) return;
@@ -1314,6 +1358,7 @@ export class DesktopHost {
     this.state = next;
     if (next.kind === "attached") return;
     this.clicks.shellGone();
+    this.heldCommands.shellGone();
     if (this.badge !== 0) this.showBadge(0);
   }
 
@@ -1842,6 +1887,7 @@ export class DesktopHost {
     contents.on("did-start-navigation", (details) => {
       if (details.isMainFrame && !details.isSameDocument) {
         this.clicks.shellGone();
+        this.heldCommands.shellGone();
         this.statusScreen = null;
       }
     });

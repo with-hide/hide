@@ -67,5 +67,5 @@ Use [UI_BEHAVIOR.md](UI_BEHAVIOR.md) for shell behavior.
 
 ## Pet, deep links and other retired native-only features
 
-The removed native shell had a pet window, its own deep-link scheme, global shortcuts, a menu bar item and Dock badges; none of that exists in this host.
+The removed native shell had a pet window, its own deep-link scheme, global shortcuts, a menu bar item and Dock badges; of those, this host has the app badge and one global shortcut, Ask with a hotkey ([UI_BEHAVIOR.md](UI_BEHAVIOR.md), Ask with a hotkey), and none of the rest.
 See the electron backlog issue (issue 184) for what of it, if anything, is still wanted.

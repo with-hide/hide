@@ -7,3 +7,5 @@ e2e-report.json
 playwright-report/
 blob-report/
 playwright/.cache/
+# The pinned agent-desktop scripts/agent-desktop.mjs fetches for a run unpackaged.
+vendor/

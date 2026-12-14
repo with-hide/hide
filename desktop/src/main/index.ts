@@ -1,7 +1,8 @@
 // The desktop host's entry: one instance per profile, one host, one menu.
 
+import fs from "node:fs";
 import path from "node:path";
-import { app, Menu } from "electron";
+import { app, globalShortcut, Menu } from "electron";
 import { loadEnv } from "./env";
 import { DesktopHost } from "./host";
 import { HostLog } from "./log";
@@ -12,6 +13,13 @@ import { HostLanguage, languageFile } from "./language";
 import { recordUncaught } from "./uncaught";
 import { APP_ID } from "./notificationPermission";
 import { registerRemoteScheme } from "./remoteScreens";
+import { AgentDesktop, locateAgentDesktop } from "./ask/agentDesktop";
+import { AskHost } from "./ask/askHost";
+import { AskHotkey, askAccelerator, askChord, askHotkeyFile, askSupported } from "./ask/hotkey";
+import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
+import type { AskHotkeyItem } from "./menu";
+
+declare const __HIDE_BACKGROUND__: string;
 
 const env = loadEnv(process.env);
 // Pinned before anything reads it: the single-instance lock, web storage and
@@ -43,13 +51,35 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on("second-instance", () => host.reopen("second-instance"));
   app.on("activate", () => host.reopen("activate"));
-  // B7: closing the last window leaves the app running, as macOS apps do,
-  // unless an update is ready: quitting then installs it, and the core and
-  // its agents keep running.
+  // B7, D4: closing the last window leaves the app running on every system,
+  // so Ask with a hotkey answers with no window open; Windows and Linux reopen
+  // and quit from the tray. A ready update is installed by quitting then
+  // (macOS and Windows), and the core and its agents keep running.
   app.on("window-all-closed", () => {
-    if (process.platform !== "darwin" || host.installOnWindowClose()) app.quit();
+    if (host.installOnWindowClose()) app.quit();
   });
-  app.on("before-quit", () => host.quit());
+
+  // Ask with a hotkey (D1, D5): the reader the app ships, the switch, and the session they drive; none on a system without the feature.
+  const readerFile = askSupported(process.platform)
+    ? locateAgentDesktop({ override: env.agentDesktopPath, packaged: app.isPackaged, resourcesPath: process.resourcesPath, desktopDir: path.resolve(__dirname, ".."), platform: process.platform, arch: process.arch, exists: (file) => fs.existsSync(file) })
+    : null;
+  if (askSupported(process.platform) && !readerFile) log.event("ask.reader_missing", { packaged: app.isPackaged });
+  const chord = askChord(process.platform);
+  let ask: AskHost | null = null;
+  let hotkey: AskHotkey | null = null;
+  let tray: HostTray | null = null;
+  const askItem = (): AskHotkeyItem | undefined => (hotkey ? { on: hotkey.on, chord, toggle: (on) => setHotkey(on) } : undefined);
+  const setHotkey = (on: boolean) => {
+    if (hotkey?.set(on) === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
+    showMenu(current, true);
+  };
+  app.on("before-quit", () => {
+    hotkey?.stop();
+    ask?.stop();
+    tray?.destroy();
+    globalShortcut.unregisterAll();
+    host.quit();
+  });
 
   // The menu is rebuilt only when the chords it shows or its language change.
   const system = keySystemOf(process.platform);
@@ -57,14 +87,15 @@ if (!app.requestSingleInstanceLock()) {
   let current: readonly Command[] = systemRegistry(system);
   // Desk is off until the page reports otherwise (D-76): its command is then left out.
   let desk = false;
-  const showMenu = (registry: readonly Command[]) => {
+  const showMenu = (registry: readonly Command[], force = false) => {
     current = registry;
-    const key = JSON.stringify([language.language, desk, registry.map((command) => command.electron)]);
-    if (key === shown) return;
+    const key = JSON.stringify([language.language, desk, registry.map((command) => command.electron), hotkey?.on]);
+    if (key === shown && !force) return;
     shown = key;
     Menu.setApplicationMenu(
-      Menu.buildFromTemplate(menuTemplate({ appName: app.getName(), send: (id) => host.sendCommand(id), developer: !app.isPackaged, system, registry, desk, t: language.t })),
+      Menu.buildFromTemplate(menuTemplate({ appName: app.getName(), send: (id) => host.sendCommand(id), developer: !app.isPackaged, system, registry, desk, t: language.t, askHotkey: askItem() })),
     );
+    tray?.show(trayTemplate({ appName: app.getName(), t: language.t, open: () => host.reopen("tray"), quit: () => app.quit(), askHotkey: askItem() }));
   };
   host.listenDesk((on) => {
     desk = on;
@@ -87,7 +118,25 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(
     () => {
-      showMenu(current);
+      if (readerFile) {
+        const reader = new AgentDesktop(readerFile, () => env.inherited);
+        ask = new AskHost({
+          log,
+          reader,
+          daemonUrl: () => host.daemonUrl(),
+          openHide: () => host.openHideBot(),
+          language: () => ({ code: language.language, t: language.t }),
+          notify: (id, title, body) => host.notifyHost(id, title, body),
+          distDir: __dirname,
+          chord,
+          background: __HIDE_BACKGROUND__,
+          showInactive,
+        });
+        hotkey = new AskHotkey(globalShortcut, askAccelerator(process.platform), askHotkeyFile(app.getPath("userData")), log, () => void ask?.press());
+        if (hotkey.start() === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
+      }
+      if (hasTray(process.platform)) tray = new HostTray(trayIconFile(path.join(__dirname, "static")), () => host.reopen("tray"));
+      showMenu(current, true);
       host.start();
     },
     (error: unknown) => {

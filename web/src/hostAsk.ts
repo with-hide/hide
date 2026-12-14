@@ -142,6 +142,8 @@ export type AskBundle = {
     lists: AskList[];
     /** What the caps and the region left out, by reason. */
     dropped: Record<string, number>;
+    /** Whether the window's text was read; `unavailable` when the reader failed, and the picture alone stands for the window (report-round3-context: an app not ready in time). */
+    text: "read" | "unavailable";
     /** Why there is no picture, when there is none. */
     image: "captured" | "permission" | "failed";
   };
@@ -174,6 +176,11 @@ export type HideAskBridge = {
   endPicking(): void;
   /** Hide the small window and the overlay; the page keeps its draft for the next press. */
   close(): void;
+  /**
+   * Hide's own window, brought forward (made again when the operator closed it, as the Dock's or the tray's Open Hide
+   * makes it) and showing Hide Bot's room, where the conversation the small window asked in is kept (⌘Enter).
+   */
+  openHide(): void;
   /** The height the page's content needs, in CSS pixels; the host keeps it within `ASK_WINDOW`'s heights and on the screen. */
   setHeight(height: number): void;
 };
@@ -245,6 +252,7 @@ export function askBundleText(bundle: AskBundle): string {
   }
   const dropped = Object.entries(bundle.completeness.dropped).filter(([, count]) => count > 0);
   if (dropped.length > 0) notes.push(`left out: ${dropped.map(([reason, count]) => `${count} ${reason}`).join(", ")}`);
-  if (!bundle.completeness.complete) notes.push("the read stopped before the end of the window");
+  if (bundle.completeness.text === "unavailable") notes.push("the window's text could not be read; only its picture is attached");
+  else if (!bundle.completeness.complete) notes.push("the read stopped before the end of the window");
   return [...head, ...lines, ...notes.map((note) => `(${note})`)].join("\n");
 }

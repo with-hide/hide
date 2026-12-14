@@ -397,6 +397,21 @@
       ]
     },
     {
+      "name": "ask-hotkey",
+      "title": "Ask with a hotkey: the press, the pick and the small window",
+      "code": [
+        "desktop/src/main/ask/",
+        "desktop/src/main/tray.ts",
+        "desktop/src/preload/ask.ts",
+        "desktop/src/preload/pick.ts",
+        "desktop/static/pick.html",
+        "desktop/static/pick.js",
+        "desktop/static/pick.css",
+        "web/src/hostAsk.ts"
+      ],
+      "sections": []
+    },
+    {
       "name": "navigation",
       "title": "Navigation, search, keyboard shortcuts and overlays",
       "code": [
