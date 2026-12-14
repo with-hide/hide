@@ -1,0 +1,436 @@
+#!/bin/sh
+# Install only the `hide` CLI binary for this user from the latest stable
+# with-hide/hide release's device bundle. Starts no app, daemon or service.
+#
+# Environment overrides (for tests and release candidates):
+#   HIDE_CLI_DIR         destination folder (default: ~/.local/bin)
+#   HIDE_CLI_VERSION     release version to install (e.g. 1.4.3 or v1.4.3)
+#   HIDE_CLI_BUNDLE_DIR  local folder with device-bundles.json and the bundle archive
+#   HIDE_CLI_BASE_URL    release host base URL (default: https://github.com/with-hide/hide)
+
+set -eu
+
+DEFAULT_BASE_URL="https://github.com/with-hide/hide"
+MANIFEST_NAME="device-bundles.json"
+MANIFEST_FORMAT="4"
+
+WORK_DIR=""
+STAGED_BIN=""
+
+fail() {
+  printf 'hide install: %s\n' "$*" >&2
+  exit 1
+}
+
+cleanup() {
+  if [ -n "${STAGED_BIN:-}" ] && [ -e "$STAGED_BIN" ]; then
+    rm -f "$STAGED_BIN" 2>/dev/null || true
+  fi
+  if [ -n "${WORK_DIR:-}" ] && [ -d "$WORK_DIR" ]; then
+    rm -rf "$WORK_DIR" 2>/dev/null || true
+  fi
+}
+
+trap cleanup EXIT INT TERM
+
+detect_platform() {
+  raw_os="$(uname -s 2>/dev/null || true)"
+  raw_arch="$(uname -m 2>/dev/null || true)"
+
+  case "$raw_os" in
+    Darwin) os="macos" ;;
+    Linux) os="linux" ;;
+    *) fail "unsupported operating system: ${raw_os:-unknown} (supported: macOS Apple Silicon, Linux x86_64/aarch64; on Windows use https://withhide.dev/cli.ps1)" ;;
+  esac
+
+  case "$raw_arch" in
+    arm64|aarch64)
+      arch="aarch64"
+      ;;
+    x86_64|amd64)
+      if [ "$os" = "macos" ]; then
+        translated="$(sysctl -n sysctl.proc_translated 2>/dev/null || printf '0')"
+        if [ "$translated" = "1" ]; then
+          arch="aarch64"
+        else
+          fail "Intel Macs are not supported; hide ships for Apple Silicon Macs only"
+        fi
+      else
+        arch="x86_64"
+      fi
+      ;;
+    *)
+      fail "unsupported architecture: ${raw_arch:-unknown} on ${os}"
+      ;;
+  esac
+
+  printf '%s-%s\n' "$os" "$arch"
+}
+
+validate_version() {
+  ver="$1"
+  strict_stable="$2"
+
+  if [ -z "$ver" ]; then
+    fail "empty release version"
+  fi
+  case "$ver" in
+    *..*|*/*|*\\*|*[[:space:]]*)
+      fail "invalid release version: ${ver}"
+      ;;
+  esac
+  if [ "$strict_stable" = "1" ]; then
+    if ! printf '%s\n' "$ver" | awk '/^[0-9]+\.[0-9]+\.[0-9]+$/ { ok = 1 } END { exit ok ? 0 : 1 }'; then
+      fail "latest release version is not a stable version: ${ver}"
+    fi
+  else
+    if ! printf '%s\n' "$ver" | awk '/^[0-9][0-9A-Za-z._-]*$/ { ok = 1 } END { exit ok ? 0 : 1 }'; then
+      fail "invalid release version: ${ver}"
+    fi
+  fi
+}
+
+is_sha256_hex() {
+  printf '%s\n' "$1" | awk '/^[0-9a-f]{64}$/ { ok = 1 } END { exit ok ? 0 : 1 }'
+}
+
+sha256_file() {
+  target="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$target" | awk '{ print tolower($1) }'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$target" | awk '{ print tolower($1) }'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 "$target" | awk '{ print tolower($NF) }'
+  else
+    fail "need sha256sum, shasum, or openssl to verify download checksums"
+  fi
+}
+
+download_file() {
+  url="$1"
+  dest="$2"
+  allow_http="$3"
+
+  case "$url" in
+    https://*) ;;
+    http://*)
+      if [ "$allow_http" != "1" ]; then
+        fail "refusing non-HTTPS download URL: ${url}"
+      fi
+      ;;
+    *)
+      fail "unsupported download URL: ${url}"
+      ;;
+  esac
+
+  if command -v curl >/dev/null 2>&1; then
+    if [ "$allow_http" = "1" ]; then
+      curl -fsSL --connect-timeout 30 --max-time 600 -o "$dest" "$url" || fail "download failed: ${url}"
+    else
+      curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 30 --max-time 600 -o "$dest" "$url" || fail "download failed: ${url}"
+    fi
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q --timeout=30 -O "$dest" "$url" || fail "download failed: ${url}"
+  else
+    fail "need curl or wget to download hide"
+  fi
+}
+
+parse_manifest() {
+  manifest_file="$1"
+  target_platform="$2"
+
+  awk -v plat="$target_platform" -v bin="hide" '
+    BEGIN { raw = "" }
+    { raw = raw $0 "\n" }
+    END {
+      len = length(raw)
+      pos = 1
+      depth = 0
+      in_arr = 0
+      expect_val = 0
+      saw_obj = 0
+      fmt = ""
+      ver = ""
+      has_plat = "0"
+      asset = ""
+      archive_sha = ""
+      bin_sha = ""
+      err = 0
+
+      while (pos <= len) {
+        c = substr(raw, pos, 1)
+        if (c == " " || c == "\t" || c == "\r" || c == "\n") {
+          pos++
+          continue
+        }
+        if (in_arr > 0) {
+          if (c == "[") { in_arr++; pos++; continue }
+          if (c == "]") { in_arr--; pos++; continue }
+          if (c == "\"") {
+            pos++
+            closed = 0
+            while (pos <= len) {
+              ch = substr(raw, pos, 1)
+              if (ch == "\\") { pos += 2; continue }
+              if (ch == "\"") { closed = 1; pos++; break }
+              pos++
+            }
+            if (!closed) { err = 1; break }
+            continue
+          }
+          pos++
+          continue
+        }
+        if (c == "{") {
+          saw_obj = 1
+          depth++
+          path[depth] = ""
+          expect_val = 0
+          pos++
+          continue
+        }
+        if (c == "}") {
+          if (depth <= 0) { err = 1; break }
+          path[depth] = ""
+          depth--
+          expect_val = 0
+          pos++
+          continue
+        }
+        if (c == "[") {
+          in_arr = 1
+          expect_val = 0
+          pos++
+          continue
+        }
+        if (c == ":") {
+          expect_val = 1
+          pos++
+          continue
+        }
+        if (c == ",") {
+          expect_val = 0
+          pos++
+          continue
+        }
+        if (c == "\"") {
+          pos++
+          str = ""
+          closed = 0
+          while (pos <= len) {
+            ch = substr(raw, pos, 1)
+            if (ch == "\\") {
+              pos++
+              if (pos > len) { err = 1; break }
+              esc = substr(raw, pos, 1)
+              if (esc == "\"" || esc == "\\" || esc == "/") str = str esc
+              else if (esc == "n") str = str "\n"
+              else if (esc == "r") str = str "\r"
+              else if (esc == "t") str = str "\t"
+              else str = str esc
+              pos++
+              continue
+            }
+            if (ch == "\"") {
+              closed = 1
+              pos++
+              break
+            }
+            str = str ch
+            pos++
+          }
+          if (!closed) { err = 1; break }
+          if (!expect_val) {
+            path[depth] = str
+            if (depth == 2 && path[1] == "platforms" && str == plat) {
+              has_plat = "1"
+            }
+          } else {
+            expect_val = 0
+            if (depth == 1 && path[1] == "version") ver = str
+            else if (depth == 3 && path[1] == "platforms" && path[2] == plat && path[3] == "asset") asset = str
+            else if (depth == 3 && path[1] == "platforms" && path[2] == plat && path[3] == "sha256") archive_sha = str
+            else if (depth == 5 && path[1] == "platforms" && path[2] == plat && path[3] == "files" && path[4] == bin && path[5] == "sha256") bin_sha = str
+          }
+          continue
+        }
+        tok = ""
+        while (pos <= len) {
+          ch = substr(raw, pos, 1)
+          if (ch == " " || ch == "\t" || ch == "\r" || ch == "\n" || ch == "," || ch == "}" || ch == "]") break
+          tok = tok ch
+          pos++
+        }
+        if (tok == "") { err = 1; break }
+        if (expect_val) {
+          expect_val = 0
+          if (depth == 1 && path[1] == "format") fmt = tok
+        }
+      }
+
+      if (err || !saw_obj || depth != 0 || in_arr != 0) exit 1
+      if (index(fmt, "\n") || index(ver, "\n") || index(asset, "\n") || index(archive_sha, "\n") || index(bin_sha, "\n")) exit 1
+      printf "%s\n%s\n%s\n%s\n%s\n%s\n", fmt, ver, has_plat, asset, archive_sha, bin_sha
+    }
+  ' "$manifest_file"
+}
+
+dir_in_path() {
+  needle="${1%/}"
+  case ":${PATH:-}:" in
+    *":${needle}:"*|*":${needle}/:"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+print_path_hint() {
+  dir="$1"
+  display_dir="$dir"
+  if [ -n "${HOME:-}" ]; then
+    case "$dir" in
+      "${HOME}"/*) display_dir="\$HOME/${dir#"${HOME}"/}" ;;
+      "${HOME}") display_dir="\$HOME" ;;
+    esac
+  fi
+
+  profile=""
+  case "${SHELL:-}" in
+    */zsh) profile="~/.zshrc" ;;
+    */bash) profile="~/.bashrc" ;;
+    */fish) profile="~/.config/fish/config.fish" ;;
+    *) profile="your shell profile" ;;
+  esac
+
+  printf '\n%s is not on your PATH.\n' "$dir"
+  if [ "$profile" = "~/.config/fish/config.fish" ]; then
+    printf 'Run this or add it to %s:\n  fish_add_path "%s"\n' "$profile" "$display_dir"
+  else
+    printf 'Run this or add it to %s:\n  export PATH="%s:$PATH"\n' "$profile" "$display_dir"
+  fi
+}
+
+main() {
+  command -v tar >/dev/null 2>&1 || fail "need tar to extract hide"
+  command -v awk >/dev/null 2>&1 || fail "need awk to read ${MANIFEST_NAME}"
+
+  platform="$(detect_platform)"
+
+  if [ -n "${HIDE_CLI_DIR:-}" ]; then
+    install_dir="$HIDE_CLI_DIR"
+  else
+    [ -n "${HOME:-}" ] || fail "HOME is not set; set HOME or HIDE_CLI_DIR"
+    install_dir="${HOME}/.local/bin"
+  fi
+
+  req_version=""
+  if [ -n "${HIDE_CLI_VERSION:-}" ]; then
+    req_version="${HIDE_CLI_VERSION#v}"
+    validate_version "$req_version" "0"
+  fi
+
+  bundle_dir="${HIDE_CLI_BUNDLE_DIR:-}"
+  base_url="${HIDE_CLI_BASE_URL:-$DEFAULT_BASE_URL}"
+  base_url="${base_url%/}"
+  allow_http="0"
+  if [ -n "${HIDE_CLI_BASE_URL:-}" ]; then
+    allow_http="1"
+  fi
+
+  WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hide-install.XXXXXX")"
+  manifest_path="${WORK_DIR}/${MANIFEST_NAME}"
+
+  if [ -n "$bundle_dir" ]; then
+    local_manifest="${bundle_dir}/${MANIFEST_NAME}"
+    [ -f "$local_manifest" ] || fail "manifest not found in bundle folder: ${local_manifest}"
+    cp "$local_manifest" "$manifest_path"
+  else
+    if [ -n "$req_version" ]; then
+      manifest_url="${base_url}/releases/download/v${req_version}/${MANIFEST_NAME}"
+    else
+      manifest_url="${base_url}/releases/latest/download/${MANIFEST_NAME}"
+    fi
+    download_file "$manifest_url" "$manifest_path" "$allow_http"
+  fi
+
+  parsed_file="${WORK_DIR}/parsed.txt"
+  parse_manifest "$manifest_path" "$platform" > "$parsed_file" || fail "could not parse ${MANIFEST_NAME}"
+
+  {
+    IFS= read -r manifest_format
+    IFS= read -r manifest_version
+    IFS= read -r has_platform
+    IFS= read -r asset_name
+    IFS= read -r expected_archive_sha
+    IFS= read -r expected_bin_sha
+  } < "$parsed_file"
+
+  if [ "$manifest_format" != "$MANIFEST_FORMAT" ]; then
+    fail "unsupported ${MANIFEST_NAME} format: ${manifest_format:-missing} (expected ${MANIFEST_FORMAT})"
+  fi
+
+  if [ -n "$bundle_dir" ] || [ -n "$req_version" ]; then
+    validate_version "$manifest_version" "0"
+  else
+    validate_version "$manifest_version" "1"
+  fi
+
+  if [ -n "$req_version" ] && [ "$manifest_version" != "$req_version" ]; then
+    fail "${MANIFEST_NAME} version (${manifest_version}) does not match requested version (${req_version})"
+  fi
+
+  if [ "$has_platform" != "1" ]; then
+    fail "no hide bundle for ${platform} in release ${manifest_version}"
+  fi
+
+  expected_asset="hide-device-${platform}-${manifest_version}.tar.gz"
+  if [ "$asset_name" != "$expected_asset" ]; then
+    fail "unexpected bundle filename in ${MANIFEST_NAME}: ${asset_name:-missing} (expected ${expected_asset})"
+  fi
+
+  is_sha256_hex "$expected_archive_sha" || fail "invalid archive sha256 in ${MANIFEST_NAME}"
+  is_sha256_hex "$expected_bin_sha" || fail "invalid hide sha256 in ${MANIFEST_NAME}"
+
+  if [ -n "$bundle_dir" ]; then
+    archive_path="${bundle_dir}/${asset_name}"
+    [ -f "$archive_path" ] || fail "bundle archive not found: ${archive_path}"
+  else
+    archive_path="${WORK_DIR}/${asset_name}"
+    archive_url="${base_url}/releases/download/v${manifest_version}/${asset_name}"
+    download_file "$archive_url" "$archive_path" "$allow_http"
+  fi
+
+  actual_archive_sha="$(sha256_file "$archive_path")"
+  if [ "$actual_archive_sha" != "$expected_archive_sha" ]; then
+    fail "checksum mismatch for ${asset_name} (expected ${expected_archive_sha}, got ${actual_archive_sha:-none})"
+  fi
+
+  extract_dir="${WORK_DIR}/extract"
+  mkdir -p "$extract_dir"
+  tar -xzf "$archive_path" -C "$extract_dir" hide || fail "failed to extract hide from ${asset_name}"
+
+  extracted_bin="${extract_dir}/hide"
+  if [ ! -f "$extracted_bin" ] || [ -L "$extracted_bin" ]; then
+    fail "extracted hide is missing or not a regular file"
+  fi
+
+  actual_bin_sha="$(sha256_file "$extracted_bin")"
+  if [ "$actual_bin_sha" != "$expected_bin_sha" ]; then
+    fail "checksum mismatch for extracted hide (expected ${expected_bin_sha}, got ${actual_bin_sha:-none})"
+  fi
+
+  mkdir -p "$install_dir"
+  STAGED_BIN="${install_dir}/.hide.tmp.$$"
+  cp "$extracted_bin" "$STAGED_BIN"
+  chmod 755 "$STAGED_BIN"
+  mv -f "$STAGED_BIN" "${install_dir}/hide"
+  STAGED_BIN=""
+
+  printf 'Installed hide %s to %s/hide\n' "$manifest_version" "$install_dir"
+  if ! dir_in_path "$install_dir"; then
+    print_path_hint "$install_dir"
+  fi
+}
+
+main "$@"
