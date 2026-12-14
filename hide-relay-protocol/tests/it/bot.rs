@@ -232,7 +232,11 @@ fn invite_validation_checks_prefix_version_lengths_room_nonzero_key_code_and_cap
     ] {
         let mut mutated = valid.clone();
         mutated.code = bad_code.to_owned();
-        assert_eq!(mutated.validate(), Err(Error::InvalidInvite), "{bad_code:?}");
+        assert_eq!(
+            mutated.validate(),
+            Err(Error::InvalidInvite),
+            "{bad_code:?}"
+        );
     }
 
     // Wrong prefix, extra JSON field, non-base64url and over-cap text.
