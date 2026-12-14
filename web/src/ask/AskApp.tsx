@@ -88,16 +88,23 @@ const targetKey = (update: AskUpdate) => JSON.stringify([update.target.kind, upd
  * starts is a pick of its own (it sends `reading` at the press and at each new target, and `ready` or `failed` once
  * read), so a send waiting on one never goes with the next, however alike their names (review round 2, S1).
  */
-function useAskUpdate(bridge: HideAskBridge | null, onPress: () => void): { update: AskUpdate | null; pick: string | null } {
+function useAskUpdate(bridge: HideAskBridge | null, onPress: () => void, onHostEnd: () => void, ending: RefObject<boolean>): { update: AskUpdate | null; pick: string | null } {
   const [held, setHeld] = useState<{ update: AskUpdate | null; pick: string | null }>({ update: null, pick: null });
   const press = useRef(onPress);
   press.current = onPress;
+  const hostEnd = useRef(onHostEnd);
+  hostEnd.current = onHostEnd;
   useEffect(() => {
     if (!bridge) return;
     let before: AskUpdate | null = null;
     let reads = 0;
     return bridge.onUpdate((next) => {
       if (next.session !== before?.session) press.current();
+      // The pick ended without this page asking (the host's own Escape over it): the window is going (review round 2).
+      else if (before?.picking && !next.picking) {
+        if (ending.current) ending.current = false;
+        else hostEnd.current();
+      }
       const another = next.state === "reading" || next.session !== before?.session || targetKey(next) !== targetKey(before!);
       if (another) reads += 1;
       before = next;
@@ -133,12 +140,22 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   const key = useRef(resendKey());
   const textRef = useRef<HTMLTextAreaElement>(null);
   const page = useRef<HTMLDivElement>(null);
-  const { update, pick } = useAskUpdate(bridge, () => {
-    setSpent(null);
-    setNotice(null);
-    // The box has the keyboard at once on each press (E1).
-    requestAnimationFrame(() => textRef.current?.focus());
-  });
+  // This page asked the host to end the pick (a send went out), which its next update reports.
+  const ending = useRef(false);
+  const { update, pick } = useAskUpdate(
+    bridge,
+    () => {
+      setSpent(null);
+      setNotice(null);
+      // The box has the keyboard at once on each press (E1).
+      requestAnimationFrame(() => textRef.current?.focus());
+    },
+    () => {
+      now.current.hid += 1;
+      setPending(null);
+    },
+    ending,
+  );
   const target = update && update.session !== spent ? update : null;
   const pickKey = target ? pick : null;
   // The press and the pick the window shows now and how many times it hid, read when a send's answer comes: an answer
@@ -190,6 +207,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     // Words typed while it was on its way stay.
     setDraft((words) => (words.trim() === pressed.text ? "" : words));
     if (from.press !== null) setSpent(from.press);
+    // Only a pick still up reports its end, which then is this page's.
+    if (update?.picking) ending.current = true;
     bridge?.endPicking();
     if (pressed.open) {
       // A main window open now comes to the conversation by the `window_call` the send made; with none, the host opens one.
@@ -206,7 +225,10 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   const drawn = row !== null && shown?.thread === row.number ? row.number : null;
   const openHide = async () => {
     if (drawn === null) return;
+    const from = { ...now.current };
     const answer = await callDeskThreads({ open: { thread: drawn } });
+    // The window hid, a new press or another read came while it was on its way: what is in front stays as it is.
+    if (now.current.press !== from.press || now.current.pick !== from.pick || now.current.hid !== from.hid) return;
     if (!answer.ok) return setNotice(deskSendRefusal(answer.code, row?.agent ?? null, t));
     bridge?.openHide();
     hide();

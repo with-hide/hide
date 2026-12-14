@@ -388,3 +388,15 @@ it("leaves a new pick of the same press alone when an earlier send's answer come
   expect(document.querySelector("[data-ask-target-name]")?.textContent).toBe("KakaoTalk · window");
   expect(bridge.endPicking).not.toHaveBeenCalled();
 });
+
+// Review round 2, S1: the host ending the pick on its own (its Escape over the overlay) drops a waiting send and
+// leaves the next press alone, before the page hears its window hide.
+it("drops a waiting send when the host ends the pick on its own", async () => {
+  await render();
+  await act(async () => push({ ...ready("p1"), state: "reading", bundle: null }));
+  await type("뭐야");
+  await press("Enter");
+  await act(async () => push({ ...ready("p1"), picking: false }));
+  expect(calls.sends).toEqual([]);
+  expect(box().value).toBe("뭐야");
+});
