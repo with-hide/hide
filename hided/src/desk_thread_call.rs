@@ -27,12 +27,15 @@ pub fn spawn(
     keyed: &Arc<KeyedCalls>,
     event: Value,
     frames: tokio::sync::mpsc::Sender<String>,
+    window_calls: &tokio::sync::broadcast::Sender<Value>,
 ) {
     let core = Arc::clone(core);
     let attachments = Arc::clone(attachments);
     let keyed = Arc::clone(keyed);
+    let window_calls = window_calls.clone();
     tokio::spawn(async move {
         let request_id = request_id(&event);
+        let open = opens(&event);
         let frame = tokio::task::spawn_blocking(move || {
             answer(
                 &event,
@@ -54,8 +57,33 @@ pub fn spawn(
                 Err("desk_thread_unavailable".to_owned().into()),
             )
         });
+        if let Some(call) = open.and_then(|bot| window_call(&frame, bot)) {
+            // No window receives it when none is open.
+            let _ = window_calls.send(call);
+        }
         let _ = frames.send(frame.to_string()).await;
     });
+}
+
+/// A send that asks this machine's windows to come forward on its thread
+/// once taken (`open`, the small window's ⌘Enter, mission-156): the bot it
+/// names, if it names one.
+fn opens(event: &Value) -> Option<Option<String>> {
+    let send = event.pointer("/payload/call/send")?;
+    send.get("open")
+        .and_then(Value::as_bool)
+        .filter(|open| *open)
+        .map(|_| send.get("bot").and_then(Value::as_str).map(str::to_owned))
+}
+
+/// The `window_call` that brings the windows forward on the thread a taken
+/// send answered (`{"desk_thread": {"thread", "bot"}}`); none for a refusal.
+fn window_call(frame: &Value, bot: Option<String>) -> Option<Value> {
+    if frame.pointer("/payload/ok").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let thread = frame.pointer("/payload/value/thread")?.as_u64().filter(|thread| *thread > 0)?;
+    Some(json!({"desk_thread": {"thread": thread, "bot": bot}}))
 }
 
 /// The most keyed calls that run at once, and the most finished answers

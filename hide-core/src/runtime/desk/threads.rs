@@ -691,6 +691,18 @@ impl Threads {
             .map(|line| line.number)
     }
 
+    /// Bot `bot`'s source conversation from `source`, if it has one: the
+    /// one thread every message from there joins (mission-156, E2).
+    pub(super) fn by_source(&self, bot: &str, source: crate::model::DeskThreadSource) -> Option<u64> {
+        self.lines
+            .values()
+            .find(|line| {
+                line.source == Some(source)
+                    && line.bot.as_deref().unwrap_or(crate::desk::DEFAULT_BOT) == bot
+            })
+            .map(|line| line.number)
+    }
+
     /// What only memory held of thread `number`, which left.
     fn forget(&mut self, number: u64) {
         self.revs.remove(&number);
@@ -851,7 +863,9 @@ impl Threads {
         let gone: Vec<u64> = self
             .lines
             .values()
-            .filter(|line| !works(line))
+            // A source conversation is one per bot and source, so it never
+            // makes the index grow and never goes (mission-156, E2).
+            .filter(|line| line.source.is_none() && !works(line))
             .take(over)
             .map(|line| line.number)
             .collect();
@@ -1804,6 +1818,7 @@ impl Runtime {
             number: line.number,
             bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
             opener: line.opener.clone(),
+            source: line.source,
             at_unix_ms: line.at_ms,
             last_at_unix_ms: line.last_at_ms,
             moved_at_unix_ms: line.last_at_ms,
@@ -1898,17 +1913,22 @@ impl Runtime {
             .lines()
             .filter(|line| !self.desk.bots.leaving(line.bot.as_deref()))
             .collect();
+        // The center list's rows are counted among the threads a person
+        // started in Hide; a source conversation rides in `sources` (E3).
+        let listed = shown.iter().filter(|line| line.source.is_none()).count();
+        let newest = listed.saturating_sub(DESK_THREAD_ROWS);
         let total = shown.len();
-        let newest = total.saturating_sub(DESK_THREAD_ROWS);
         let mut rows = Vec::new();
         let mut live = Vec::new();
+        let mut sources = Vec::new();
+        let mut at = 0;
         let mut states = Vec::with_capacity(total);
         let mut asks = Vec::new();
         let mut resting = Vec::new();
         let mut reads = Vec::new();
         let mut active = Vec::new();
         let calls = self.desk_threads_call();
-        for (at, line) in shown.iter().copied().enumerate() {
+        for line in shown.iter().copied() {
             let facts = fact(line.number);
             let ask = self.desk_thread_ask(line, facts);
             let row = self.desk_thread_row_with_ask(line, facts, ask.as_ref(), calls);
@@ -1934,12 +1954,18 @@ impl Runtime {
                 Some((ask, Some(_))) => resting.push(ask),
                 None => {}
             }
+            if line.source.is_some() {
+                sources.push(row);
+                continue;
+            }
             if at >= newest {
                 rows.push(row);
             } else if has_work(line, facts) || row.unread || row.state == DeskThreadState::Asking {
                 live.push((has_work(line, facts), row));
             }
+            at += 1;
         }
+        sources.sort_by(|a: &DeskThreadRow, b: &DeskThreadRow| (&a.bot, a.source).cmp(&(&b.bot, b.source)));
         // Past the cap, rows that only read unread or ask leave first,
         // oldest first; a row with work never leaves.
         let mut live_more = 0;
@@ -1985,6 +2011,7 @@ impl Runtime {
             rows,
             live_rows: live.into_iter().map(|(_, row)| row).collect(),
             live_more,
+            sources,
             sweep_rev: threads.sweep_rev(),
             counts,
             asking,

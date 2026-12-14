@@ -372,6 +372,7 @@ fn thread_bot(section: &DeskThreadsSection, number: u64) -> Option<String> {
         .rows
         .iter()
         .chain(&section.live_rows)
+        .chain(&section.sources)
         .find(|row| row.number == number)
         .map(|row| row.bot.clone())
         .or_else(|| {
@@ -448,6 +449,7 @@ fn thread_items(section: &DeskThreadsSection, device: &str) -> Vec<Notice> {
         .rows
         .iter()
         .chain(&section.live_rows)
+        .chain(&section.sources)
         .filter(|row| {
             matches!(
                 row.state,

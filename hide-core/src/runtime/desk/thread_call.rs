@@ -161,11 +161,29 @@ impl Runtime {
     /// commits the box's files only for a message that will go.
     pub(super) fn desk_thread_send(
         &mut self,
-        send: DeskThreadSend,
+        mut send: DeskThreadSend,
         surface: Option<ActiveSurface>,
     ) -> Result<DeskThreadSent, &'static str> {
         if !self.desk.stored.settings.enabled {
             return Err("desk_off");
+        }
+        if send
+            .context
+            .as_ref()
+            .is_some_and(|context| context.len() > crate::model::DESK_CONTEXT_BYTES)
+        {
+            return Err("message_size");
+        }
+        // A source message joins its bot's one conversation from there,
+        // which the first one makes (mission-156, E2); it names no thread.
+        let source = send.source;
+        if let Some(source) = source {
+            if send.thread.is_some() {
+                return Err("invalid_request");
+            }
+            let bot = self.desk.bots.live(send.bot.as_deref())?.id.clone();
+            send.thread = self.desk.threads.by_source(&bot, source);
+            send.bot = Some(bot);
         }
         // A deleted bot's thread is leaving and takes no message (B28).
         if let Some(thread) = send.thread
@@ -217,8 +235,11 @@ impl Runtime {
                 &send.mentions,
                 files.len() + send.staged + again,
             )?;
+            // A source message's thread is found again on its send, so a
+            // check names none: a check naming a thread answers a post sent
+            // again (hided's `run`).
             return Ok(DeskThreadSent {
-                thread: send.thread.unwrap_or(0),
+                thread: send.thread.filter(|_| source.is_none()).unwrap_or(0),
                 item: None,
             });
         }
@@ -236,6 +257,7 @@ impl Runtime {
                         surface,
                         author: send.author,
                         intent: send.intent,
+                        context: send.context,
                     },
                 )?;
                 (thread, Some(item))
@@ -248,6 +270,7 @@ impl Runtime {
                     files,
                     send.intent,
                     (send.author, surface),
+                    (source, send.context.as_deref()),
                 )?;
                 let item = self.desk.threads.body(thread).map(|body| body.head.item);
                 (thread, item)
@@ -269,6 +292,18 @@ impl Runtime {
         };
         self.desk_preload_sent(from, thread);
         self.desk_kept_files(&send.kept, false)?;
+        // The conversation used last is the one its bot opens on (E4): a
+        // source message is sent from outside the room, so its bot's kept
+        // side moves to it here, as a window's room names its own.
+        if source.is_some()
+            && let Some(bot) = send.bot.clone()
+        {
+            self.desk.stored.lane.change_side(bot, |side| {
+                side.thread = Some(thread);
+                side.session = None;
+                side.from = None;
+            });
+        }
         self.desk_changed();
         Ok(DeskThreadSent {
             thread,
@@ -291,6 +326,17 @@ impl Runtime {
                 Some(DeskThreadSent { thread, item })
             }
             Some(thread) => {
+                // A source message's first one made its thread: sent again,
+                // it finds the thread by its source and answers its head.
+                if let Some(line) = self.desk.threads.line(thread)
+                    && line.intent.as_deref() == Some(intent)
+                    && line.opener.same_writer(&send.author)
+                {
+                    return Some(DeskThreadSent {
+                        thread,
+                        item: line.head_item,
+                    });
+                }
                 let item = self
                     .desk
                     .threads
@@ -800,7 +846,8 @@ impl Runtime {
             .desk
             .threads
             .lines()
-            .filter(|line| line.number < list.before)
+            // The center list's pages hold no source conversation (E3).
+            .filter(|line| line.number < list.before && line.source.is_none())
             .filter(|line| {
                 list.bot
                     .as_deref()

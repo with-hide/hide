@@ -1514,7 +1514,7 @@ async fn screen_loop(
                                 crate::automation_screen::spawn(&state.core, event, look_screen.clone(), device_frames_tx.clone());
                             }
                             Ok(ClientAction::DeskThread(event)) => {
-                                crate::desk_thread_call::spawn(&state.core, &state.attachments, &state.desk_calls, event, device_frames_tx.clone());
+                                crate::desk_thread_call::spawn(&state.core, &state.attachments, &state.desk_calls, event, device_frames_tx.clone(), &state.window_calls);
                             }
                             Ok(ClientAction::Access(event)) => {
                                 crate::access_screen::spawn(&state.core, event, device_frames_tx.clone());

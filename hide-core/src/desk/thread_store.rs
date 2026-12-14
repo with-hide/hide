@@ -221,6 +221,13 @@ pub(crate) struct ThreadLine {
     pub intent: Option<String>,
     #[serde(default)]
     pub opener: ThreadOpener,
+    /// The place it is its bot's source conversation of (mission-156, E2):
+    /// every message from there joins it, it stays off the room's center
+    /// list and no sweep takes it, being at most one per bot and source.
+    /// None for an ordinary thread and for every line an older Hide wrote,
+    /// which reads past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::model::DeskThreadSource>,
     /// The first post's item id, which its body's head holds too: the index
     /// keeps its copy so a post sent again with its `intent` answers the
     /// same item with no body read in (PRD external-connections B10). None
@@ -591,6 +598,7 @@ impl ThreadLine {
             bot: None,
             intent: None,
             opener: ThreadOpener::default(),
+            source: None,
             head_item: None,
             at_ms,
             last_at_ms: at_ms,

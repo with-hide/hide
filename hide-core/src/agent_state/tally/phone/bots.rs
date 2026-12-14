@@ -135,6 +135,12 @@ pub struct PhoneThreadRow {
     pub connection: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// The place it is its bot's source conversation of
+    /// (`DeskThreadRow::source`, mission-156): the room's list leaves it out
+    /// and its top line `다른 곳에서 온 대화` opens it; an older phone reads
+    /// past it and lists it as any thread.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::model::DeskThreadSource>,
     pub files: u32,
     /// The last reply's line: Hide AI's one line about it, else its first
     /// line of words, else the letter it handed; none for a reply that only
@@ -311,6 +317,9 @@ impl PhoneBots {
             .live_rows
             .iter()
             .chain(&threads.rows)
+            // A bot's source conversations, which its room's list leaves out
+            // and its one top line opens (mission-156, frame ⑨).
+            .chain(&threads.sources)
             .filter(|row| listed(&row.bot))
             .map(PhoneThreadRow::of)
             .collect();
@@ -455,6 +464,7 @@ impl PhoneThreadRow {
                 | crate::model::DeskThreadOpener::Connection { .. } => None,
             },
             from: row.opener.program().map(str::to_owned),
+            source: row.source,
             connection: row.opener.connection_name().map(str::to_owned),
             files: row.files,
             line,
@@ -605,6 +615,7 @@ mod tests {
             number,
             bot: bot.into(),
             opener: DeskThreadOpener::default(),
+            source: None,
             at_unix_ms: number,
             last_at_unix_ms: number,
             moved_at_unix_ms: number,

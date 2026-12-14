@@ -85,6 +85,8 @@ struct Post<'a> {
     opener: crate::model::DeskThreadOpener,
     /// What reaches its agent in place of its words.
     to_agent: Option<String>,
+    /// The place it is its bot's source conversation of (mission-156).
+    source: Option<crate::model::DeskThreadSource>,
     /// Where the operator posted it from; none for an automation's.
     surface: Option<crate::product_analytics::ActiveSurface>,
 }
@@ -681,6 +683,16 @@ pub(super) struct Answering {
     pub author: crate::model::DeskThreadOpener,
     /// Its author's retry key (B10).
     pub intent: Option<String>,
+    /// What its agent alone reads after the words (`DeskThreadSend::context`).
+    pub context: Option<String>,
+}
+
+/// What reaches a source message's agent (mission-156, E2): its words, then
+/// where it was asked, which the conversation never draws; its picture is
+/// among the message's files.
+pub(super) fn with_context(text: &str, context: &str) -> String {
+    let words = if text.is_empty() { "(no words: read what was on screen)" } else { text };
+    format!("{words}\n\n<asked-over>\nThe operator asked this with the hotkey over another app. What was on the screen when they asked, as accessibility read it (a picture of it is among the attached files when one was taken):\n{context}\n</asked-over>")
 }
 
 impl Runtime {
@@ -1347,6 +1359,7 @@ impl Runtime {
             crate::model::DeskThreadOpener,
             Option<crate::product_analytics::ActiveSurface>,
         ),
+        (source, context): (Option<crate::model::DeskThreadSource>, Option<&str>),
     ) -> Result<u64, &'static str> {
         let bot = self.desk.bots.live(bot)?.id.clone();
         let selection = self.desk_box_selection(&bot);
@@ -1358,7 +1371,8 @@ impl Runtime {
             intent,
             selection,
             opener,
-            to_agent: None,
+            to_agent: context.map(|context| with_context(text, context)),
+            source,
             surface,
         })?;
         // The box's pick was for this post alone: the next one starts from
@@ -1410,6 +1424,7 @@ impl Runtime {
             selection,
             opener: post.opener,
             to_agent: Some(post.to_agent),
+            source: None,
             surface: None,
         })?;
         // As a window's post does: the room shows it and its seat line moves.
@@ -1491,6 +1506,7 @@ impl Runtime {
             selection,
             opener,
             to_agent,
+            source,
             surface,
         } = post;
         if self.desk.threads.unreadable() {
@@ -1508,7 +1524,7 @@ impl Runtime {
         // An automation's post may wait for its agent to be read or set up
         // (`desk_automation_post`); the operator's and a connection's go to
         // one that is ready, or whose adapter they fetch (B44).
-        if to_agent.is_none() && !Self::desk_takes_message(self.desk_agent_state(agent)) {
+        if opener.automation().is_none() && !Self::desk_takes_message(self.desk_agent_state(agent)) {
             return Err("agent_not_ready");
         }
         // A command Hide Bot keeps from this agent never goes (B32).
@@ -1569,6 +1585,7 @@ impl Runtime {
             // the line holds the index's copy of both, so a listing and a
             // post sent again read no body (D-29).
             opener: opener.clone(),
+            source,
             head_item: Some(id),
             model: selection.model,
             effort: selection.effort,
@@ -1668,6 +1685,7 @@ impl Runtime {
             surface,
             author,
             intent,
+            context,
         } = answering;
         let selected = self.desk.stored.selection.agent;
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
@@ -1744,6 +1762,12 @@ impl Runtime {
             self.desk_answer_ask(thread, text, id, way, surface, author.clone())
         } else {
             None
+        };
+        // Where it was asked reaches the agent after what it reads of the
+        // words, an answer's question included (mission-156).
+        let to_agent = match context {
+            Some(context) => Some(with_context(to_agent.as_deref().unwrap_or(text), &context)),
+            None => to_agent,
         };
         let Some(body) = self.desk.threads.body_mut(thread) else {
             return Err("thread_not_found");
