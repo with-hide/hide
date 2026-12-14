@@ -584,11 +584,12 @@ impl BrowserControl {
             .own_host()
             .map_err(HostCallError::Window)?
             .ok_or(HostCallError::NoWindow)?;
-        let response = post_window_with(&host, path, body, timeout).map_err(|error| match error {
-            ureq::Error::Timeout(_) => HostCallError::TimedOut,
-            ureq::Error::StatusCode(404) => HostCallError::NotServed,
-            _ => HostCallError::Unreachable,
-        })?;
+        let response =
+            post_window_with(&host, path, body, timeout).map_err(|error| match error {
+                ureq::Error::Timeout(_) => HostCallError::TimedOut,
+                ureq::Error::StatusCode(404) => HostCallError::NotServed,
+                _ => HostCallError::Unreachable,
+            })?;
         json_answer_limit(response, limit).map_err(|_| HostCallError::Unreachable)
     }
 
