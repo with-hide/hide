@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en" class="dark palette-hide">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <title>hide pick</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="pick.css" />
+  </head>
+  <body>
+    <div class="dim" id="dim-top"></div>
+    <div class="dim" id="dim-bottom"></div>
+    <div class="dim" id="dim-left"></div>
+    <div class="dim" id="dim-right"></div>
+    <div id="target" hidden></div>
+    <div id="hover" hidden><span id="hover-label"></span></div>
+    <div id="drag" hidden><span id="drag-label"></span></div>
+    <script src="pick.js"></script>
+  </body>
+</html>

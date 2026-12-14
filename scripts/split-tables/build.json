@@ -72,6 +72,8 @@
       "title": "The desktop app and device helper bundles",
       "code": [
         "desktop/scripts/package.mjs",
+        "contracts/agent-desktop.json",
+        "desktop/scripts/agent-desktop.mjs",
         "desktop/scripts/device-helpers.mjs",
         "desktop/src/main/",
         "contracts/device-kits.json",

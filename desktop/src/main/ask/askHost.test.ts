@@ -1,0 +1,197 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL } from "../../channel";
+import type { AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
+
+// A stand-in Electron: windows that record what they are sent, the IPC handlers the host registers, one display.
+const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null }));
+type FakeWindow = { options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; webContents: unknown };
+vi.mock("electron", () => {
+  class BrowserWindow {
+    options: Record<string, unknown>;
+    sent: [string, unknown][] = [];
+    visible = false;
+    destroyed = false;
+    bounds: AdRect;
+    webContents = { send: (channel: string, payload: unknown) => this.sent.push([channel, payload]), on: () => undefined, once: () => undefined, setWindowOpenHandler: () => undefined };
+    constructor(options: Record<string, unknown>) {
+      this.options = options;
+      this.bounds = { x: 0, y: 0, width: 380, height: 176, ...(options as Partial<AdRect>) };
+      world.windows.push(this as unknown as FakeWindow);
+    }
+    loadFile = () => Promise.resolve();
+    loadURL = () => Promise.resolve();
+    on() {}
+    once() {}
+    setBounds(bounds: AdRect) { this.bounds = bounds; }
+    getBounds() { return this.bounds; }
+    setAlwaysOnTop() {}
+    setContentProtection() {}
+    setVisibleOnAllWorkspaces() {}
+    showInactive() { this.visible = true; }
+    show() { this.visible = true; }
+    focus() {}
+    blur() {}
+    hide() { this.visible = false; }
+    moveTop() {}
+    isVisible() { return this.visible; }
+    isDestroyed() { return this.destroyed; }
+    destroy() { this.destroyed = true; }
+  }
+  const display = { id: 1, bounds: { x: 0, y: 0, width: 1728, height: 1117 }, workArea: { x: 0, y: 25, width: 1728, height: 1092 }, scaleFactor: 2 };
+  const same = (_window: unknown, rect: AdRect) => rect;
+  return {
+    BrowserWindow,
+    ipcMain: { on: (channel: string, handler: (...args: unknown[]) => void) => world.ipc.set(channel, handler) },
+    screen: { getAllDisplays: () => [display], getDisplayMatching: () => display, on: () => undefined, screenToDipRect: same, dipToScreenRect: same },
+    globalShortcut: { register: () => true, unregister: () => undefined },
+    systemPreferences: { isTrustedAccessibilityClient: () => true, getMediaAccessStatus: () => "granted" },
+    shell: { openExternal: () => Promise.resolve() },
+    // Windows' own pictures answer when a test says so (`world.windowSources`), else at once with none.
+    desktopCapturer: { getSources: (options: { types: string[] }) => (options.types[0] === "window" && world.windowSources) || Promise.resolve([]) },
+  };
+});
+const { AskHost } = await import("./askHost");
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => (resolve = done));
+  return { promise, resolve };
+}
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+const win = (id: string, app: string, bounds: AdRect, focused = false): AdWindow & { bounds: AdRect } => ({ id, title: app, app_name: app, pid: 100, is_focused: focused, bounds });
+const tree = (text: string): AdSnapshot => ({ app: "App", snapshot_id: "s", complete: true, tree: { role: "window", bounds: { x: 0, y: 0, width: 1728, height: 1117 }, children: [{ role: "statictext", value: text, bounds: { x: 120, y: 120, width: 100, height: 20 } }] } });
+
+// Front to back: Chat over Browser. The list names Browser first and focused, so the stack, not the list, says Chat is in front.
+const CHAT = win("w-1", "Chat", { x: 100, y: 100, width: 600, height: 400 });
+const BROWSER = win("w-2", "Browser", { x: 800, y: 100, width: 600, height: 600 }, true);
+
+function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<void> } = {}) {
+  const logged: [string, unknown][] = [];
+  const reads = new Map<string, ReturnType<typeof deferred<AdSnapshot>>>();
+  const order: string[] = [];
+  const frames = deferred<Map<string, AdRect>>();
+  const reader = {
+    listWindows: () => Promise.resolve([BROWSER, CHAT]),
+    snapshot: (id: string) => {
+      order.push(id);
+      const read = deferred<AdSnapshot>();
+      reads.set(id, read);
+      return read.promise;
+    },
+    cancel: vi.fn(),
+    stop: stops.reader ?? (() => Promise.resolve()),
+  };
+  const host = new AskHost({
+    log: { event: (event: string, fields: unknown) => void logged.push([event, fields]) },
+    reader,
+    frames: { read: () => frames.promise, cancel: vi.fn(), stop: stops.frames ?? (() => Promise.resolve()) },
+    stack: { read: () => Promise.resolve([1, 2]), cancel: vi.fn(), stop: () => Promise.resolve() },
+    daemonUrl: () => "http://127.0.0.1:4100/#token=t",
+    language: () => ({ code: "en", t: ((key: string) => key) as never }),
+    openHide: () => undefined,
+    notify: () => undefined,
+    windowsChanged: () => undefined,
+    distDir: "/app/dist",
+    chord: "⌘⇧Space",
+    background: "#000",
+    showInactive: true,
+  });
+  const ask = () => world.windows.find((window) => String(window.options.webPreferences && (window.options.webPreferences as { preload: string }).preload).endsWith("ask-preload.js"))!;
+  const updates = () => ask().sent.filter(([channel]) => channel === ASK_UPDATE_CHANNEL).map(([, update]) => update as { state: string; target: { app: string; kind: string }; bundle: { pieces: { text: string }[] } | null });
+  const overlay = () => world.windows.find((window) => window.options.focusable === false)!;
+  const click = (x: number, y: number) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "click", x, y);
+  const drag = (x: number, y: number, x2: number, y2: number) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "region", x, y, x2, y2);
+  return { host, reads, order, frames, updates, click, drag, logged };
+}
+
+beforeEach(() => {
+  world.windows.length = 0;
+  world.ipc.clear();
+  world.windowSources = null;
+});
+
+describe("a press", () => {
+  it("gives the small window the keyboard and shows the overlay before the windows' pictures are in, and the window's bundle carries its picture once they are", async () => {
+    const sources = deferred<unknown[]>();
+    world.windowSources = sources.promise;
+    const { host, reads, frames, updates } = setup();
+    await host.press();
+    await flush();
+    // The pictures took about 3 s on Windows; nothing waits for them but the bundle.
+    const ask = world.windows.find((window) => String((window.options.webPreferences as { preload?: string } | undefined)?.preload).endsWith("ask-preload.js"))!;
+    expect([ask.visible, world.windows.filter((window) => window.options.focusable === false).every((window) => window.visible)]).toEqual([true, true]);
+    reads.get("w-1")!.resolve(tree("hello"));
+    frames.resolve(new Map());
+    await flush();
+    expect(updates().map((update) => update.state)).toEqual(["reading"]);
+    const thumbnail = { isEmpty: () => false, getSize: () => ({ width: 1200, height: 800 }), crop: () => thumbnail, resize: () => thumbnail, toJPEG: () => Buffer.from("jpeg") };
+    sources.resolve([{ id: "window:1:0", thumbnail }]);
+    await flush();
+    expect(updates().map((update) => update.state)).toEqual(["reading", "ready"]);
+    expect((updates()[1]!.bundle as unknown as { image: { source: string } }).image.source).toBe("window");
+  });
+
+  it("reads the front window first, by the screen's order, then every other window in that order", async () => {
+    const { host, order } = setup();
+    await host.press();
+    expect(order).toEqual(["w-1", "w-2"]);
+  });
+
+  for (const first of ["text", "frames"] as const) {
+    it(`finishes the front pick once when its ${first} come${first === "text" ? "s" : ""} first`, async () => {
+      const { host, reads, frames, updates } = setup();
+      await host.press();
+      if (first === "text") reads.get("w-1")!.resolve(tree("hello"));
+      else frames.resolve(new Map([["w-1", { x: 101, y: 100, width: 598, height: 399 }]]));
+      await flush();
+      if (first === "text") frames.resolve(new Map([["w-1", { x: 101, y: 100, width: 598, height: 399 }]]));
+      else reads.get("w-1")!.resolve(tree("hello"));
+      await flush();
+      expect(updates().map((update) => [update.state, update.target.app])).toEqual([["reading", "Chat"], ["ready", "Chat"]]);
+      expect(updates()[1]!.bundle!.pieces.map((piece) => piece.text)).toEqual(["hello"]);
+    });
+  }
+
+  it("finishes only the pick the operator made last when they pick again before the frames arrive", async () => {
+    const { host, reads, frames, updates, click } = setup();
+    await host.press();
+    click(1000, 300);
+    await flush();
+    frames.resolve(new Map());
+    reads.get("w-1")!.resolve(tree("chat"));
+    reads.get("w-2")!.resolve(tree("page"));
+    await flush();
+    expect(updates().map((update) => [update.state, update.target.app])).toEqual([["reading", "Chat"], ["reading", "Browser"], ["ready", "Browser"]]);
+  });
+
+  it("finishes a region drawn before the frames arrived, and a click on the same window after it picks the whole window", async () => {
+    const { host, reads, frames, updates, drag, click } = setup();
+    await host.press();
+    drag(110, 110, 300, 200);
+    await flush();
+    frames.resolve(new Map([["w-1", { x: 101, y: 100, width: 598, height: 399 }]]));
+    reads.get("w-1")!.resolve(tree("inside"));
+    await flush();
+    click(400, 300);
+    await flush();
+    expect(updates().map((update) => [update.state, update.target.kind])).toEqual([["reading", "window"], ["reading", "region"], ["ready", "region"], ["reading", "window"], ["ready", "window"]]);
+  });
+});
+
+describe("a quit", () => {
+  it("is clean when every child stops, and when one refuses still waits for the others before it says so", async () => {
+    const clean = setup();
+    await clean.host.stop();
+    expect(clean.logged.filter(([event]) => event.startsWith("ask.stop"))).toEqual([]);
+
+    const frames = deferred<void>();
+    const { host, logged } = setup({ reader: () => Promise.reject(new Error("reader_state_left")), frames: () => frames.promise });
+    let answered = false;
+    const stopping = host.stop().then(() => (answered = true));
+    await flush();
+    expect(answered).toBe(false);
+    frames.resolve();
+    await stopping;
+    expect(logged.filter(([event]) => event.startsWith("ask.stop"))).toEqual([["ask.stop_failed", { detail: "reader_state_left" }]]);
+  });
+});

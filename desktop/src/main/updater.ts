@@ -305,13 +305,15 @@ export class AppUpdates {
   }
 
   /**
-   * The last window closed on macOS, where the app would otherwise keep
-   * running with a ready update nobody installs. True when the caller should
+   * The last window closed on macOS or Windows, where the app keeps running
+   * without a window (Ask with a hotkey's resident app) and a ready update
+   * would otherwise wait for an explicit quit. True when the caller should
    * quit, which installs it (`autoInstallOnAppQuit`); the next launch is the
-   * new version. Any other system already quits with its last window.
+   * new version. A Linux package's install asks for a password, so it waits
+   * for the operator's own quit there.
    */
   installOnWindowClose(): boolean {
-    if (this.system !== "macos" || this.phase.kind !== "ready" || this.installing || this.stopped) return false;
+    if ((this.system !== "macos" && this.system !== "windows") || this.phase.kind !== "ready" || this.installing || this.stopped) return false;
     this.log.event("update.install", { version: this.phase.version, trigger: "window_closed" });
     return true;
   }

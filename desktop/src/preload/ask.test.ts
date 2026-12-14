@@ -1,0 +1,47 @@
+import { describe, expect, it, vi } from "vitest";
+import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_UPDATE_CHANNEL } from "../channel";
+import type { HideAskBridge } from "../../../web/src/hostAsk";
+
+type Listener = (event: unknown, value: unknown) => void;
+/** What the preload exposed under which name, what it sent the main process, and the channels it listens to. */
+const world = vi.hoisted(() => ({ name: "", api: null as unknown, sent: [] as unknown[][], channels: new Map<string, Listener[]>() }));
+vi.mock("electron", () => ({
+  contextBridge: { exposeInMainWorld: (name: string, api: unknown) => Object.assign(world, { name, api }) },
+  ipcRenderer: {
+    on: (channel: string, listener: Listener) => world.channels.set(channel, [...(world.channels.get(channel) ?? []), listener]),
+    removeListener: (channel: string, listener: Listener) => world.channels.set(channel, (world.channels.get(channel) ?? []).filter((each) => each !== listener)),
+    send: (...args: unknown[]) => world.sent.push(args),
+  },
+}));
+
+describe("the small window's preload", () => {
+  it("exposes window.hideAsk with exactly the contract's calls, each on its own channel", async () => {
+    await import("./ask");
+    const api = world.api as HideAskBridge;
+    expect(world.name).toBe("hideAsk");
+    expect(Object.keys(api).sort()).toEqual(["close", "endPicking", "onUpdate", "openHide", "setHeight"]);
+    api.endPicking();
+    api.close();
+    api.openHide();
+    api.setHeight(300);
+    api.setHeight(Number.NaN);
+    expect(world.sent).toEqual([[ASK_END_PICKING_CHANNEL], [ASK_CLOSE_CHANNEL], [ASK_OPEN_HIDE_CHANNEL], [ASK_HEIGHT_CHANNEL, 300]]);
+  });
+
+  it("asks for the current state once it listens, and hands on only updates the contract reads", async () => {
+    await import("./ask");
+    const api = world.api as HideAskBridge;
+    world.sent.length = 0;
+    const heard: unknown[] = [];
+    const stop = api.onUpdate((update) => heard.push(update));
+    expect(world.sent).toEqual([[ASK_GET_CHANNEL]]);
+    const tell = (value: unknown) => world.channels.get(ASK_UPDATE_CHANNEL)?.forEach((listener) => listener({}, value));
+    const reading = { session: "p1", picking: true, state: "reading", target: { kind: "window", app: "Chat", title: "Chat" }, bundle: null, failure: null };
+    tell(reading);
+    tell({ ...reading, state: "ready" });
+    expect(heard).toEqual([reading]);
+    stop();
+    tell(reading);
+    expect(heard).toHaveLength(1);
+  });
+});
