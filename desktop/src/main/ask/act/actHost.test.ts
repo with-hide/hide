@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWindow } from "../agentDesktop";
 import { ActHost, actHostCall, type ActReader } from "./actHost";
 import { isActResult, type ActPicked, type ActReadView, type ActResult } from "./contract";
-import { findScrollbar, fitReadView, nextScrollbarValue, resolveTargetWindow } from "./ladders";
+import { findScrollContainer, findScrollbar, fitReadView, nextScrollbarValue, resolveTargetWindow } from "./ladders";
 import { msaaCommand, powershellArgs, wheelCommand, type WinBackgroundFallback } from "./winMsaa";
 
 const WINDOW_SLACK: AdWindow = { id: "w-100", title: "Self DM", app_name: "Slack", pid: 500, bounds: { x: 0, y: 0, width: 800, height: 600 }, is_focused: false, visible: true };
@@ -32,6 +32,12 @@ type FakeWorld = {
   composerGone: boolean;
   /** The composer keeps one line, as a browser's `<input>` does: a line break written into it is dropped. */
   oneLineField: boolean;
+  /** Which control has the keyboard focus. */
+  focus: "field" | "send" | "none";
+  /** The send button takes the focus when pressed and sends nothing, as a page whose form ignores the press does. */
+  sendMovesFocusOnly: boolean;
+  /** Buttons drawn above the composer, enough to push it past a read's element cap. */
+  manyButtons: number;
   setValueMode: Mode | "policy_denied" | "perm_denied";
   clickMode: Mode | "unverified_but_applied";
   scrollToMode: "ok" | "unsupported";
@@ -73,6 +79,9 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     clearRemovesField: false,
     composerGone: false,
     oneLineField: false,
+    focus: "field",
+    sendMovesFocusOnly: false,
+    manyButtons: 0,
     setValueMode: "ok",
     clickMode: "ok",
     scrollToMode: "ok",
@@ -130,12 +139,20 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
       name: "Composer",
       bounds: { x: 20, y: row, width: 760, height: 40 },
       children: [
-        ...(world.composerGone ? [] : [{ ref_id: `@${s}:e2`, role: "textfield", name: "Message", value: world.fieldValue, states: ["focused"], available_actions: ["SetValue", "TypeText"], bounds: { x: 20, y: row, width: 600, height: 40 } }]),
+        ...(world.composerGone ? [] : [{ ref_id: `@${s}:e2`, role: "textfield", name: "Message", value: world.fieldValue, states: world.focus === "field" ? ["focused"] : [], available_actions: ["SetValue", "TypeText"], bounds: { x: 20, y: row, width: 600, height: 40 } }]),
         { ref_id: `@${s}:e3`, role: "button", name: "Emoji", states: world.buttonPressed ? ["expanded"] : [], available_actions: world.clickMode === "unsupported" ? [] : ["Click"], bounds: { x: 640, y: row, width: 40, height: 40 } },
-        { ref_id: `@${s}:e4`, role: "button", name: "Send", available_actions: ["Click"], bounds: { x: 700, y: row, width: 60, height: 40 } },
+        { ref_id: `@${s}:e4`, role: "button", name: "Send", states: world.focus === "send" ? ["focused"] : [], available_actions: ["Click"], bounds: { x: 700, y: row, width: 60, height: 40 } },
       ],
     },
   ];
+  if (world.manyButtons > 0) {
+    children.splice(2, 0, {
+      role: "toolbar",
+      name: "Tools",
+      bounds: { x: 20, y: 470, width: 760, height: 20 },
+      children: Array.from({ length: world.manyButtons }, (_, index) => ({ ref_id: `@${s}:t${index}`, role: "button", name: `Tool ${index}`, available_actions: ["Click"], bounds: { x: 20 + (index % 70) * 10, y: 470, width: 9, height: 20 } })),
+    });
+  }
   if (world.noisyStrip) {
     // As a browser draws it: the page in a web area, the browser's own tab strip beside it.
     const page: AdNode = { ref_id: `@${s}:page`, role: "webarea", name: "Page", bounds: { x: 0, y: 30, width: 770, height: 570 }, children: children.splice(0) };
@@ -211,9 +228,13 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
         throw new AgentDesktopError("read", "UNVERIFIED");
       }
       if (world.clickMode === "ok") {
-        if (ref.endsWith(":e4")) {
+        if (ref.endsWith(":e4") && world.sendMovesFocusOnly) {
+          world.focus = "send";
+        } else if (ref.endsWith(":e4")) {
           if (world.fieldValue) world.messages.push(world.fieldValue);
           world.fieldValue = "";
+        } else if (ref.endsWith(":e2")) {
+          world.focus = "field";
         } else {
           world.buttonPressed = true;
         }
@@ -468,6 +489,46 @@ describe("ActHost", () => {
     expect(byControl.world.messages).toEqual(["hello", "초안"]);
   });
 
+  it("never takes a focus change for a send: a send button that only took the focus is unconfirmed", async () => {
+    const { act, world, events } = makeHarness({ fieldValue: "초안", sendMovesFocusOnly: true });
+    const read = ok(await act({ conversationId: "thread:9", action: { kind: "read" } }));
+    expect(await act({ conversationId: "thread:9", action: { kind: "submit", ref: refOf(read.read, "Send") } })).toMatchObject({ status: "refused", code: "unconfirmed" });
+    expect(world.messages).toEqual(["hello"]);
+    expect(world.fieldValue).toBe("초안");
+    expect(events.find((e) => e.name === "ask.act_submit")?.fields).toMatchObject({ status: "refused", code: "unconfirmed" });
+  });
+
+  it("presses Return for a box only while it has the focus, and refuses a submit that would press it elsewhere", async () => {
+    // The box named, without the focus (the focus is on another control): refused, nothing pressed.
+    const away = makeHarness({ fieldValue: "초안", focus: "send" });
+    const read = ok(await away.act({ conversationId: "thread:9", action: { kind: "read" } }));
+    expect(await away.act({ conversationId: "thread:9", action: { kind: "submit", ref: refOf(read.read, "Message") } })).toMatchObject({ status: "refused", code: "use_send_button" });
+    expect(await away.act({ conversationId: "thread:9", action: { kind: "submit" } })).toMatchObject({ status: "refused", code: "use_send_button" });
+    expect(away.world.pressCalls).toEqual([]);
+    expect(away.world.clickCalls).toEqual([]);
+    expect(away.world.messages).toEqual(["hello"]);
+    // The box named while it has the focus: Return into it, judged by the text leaving it.
+    const here = makeHarness({ fieldValue: "초안" });
+    const read2 = ok(await here.act({ conversationId: "thread:9", action: { kind: "read" } }));
+    expect(ok(await here.act({ conversationId: "thread:9", action: { kind: "submit", ref: refOf(read2.read, "Message") } }))).toMatchObject({ via: "submit_press", observed: "the text left the composer" });
+    expect(here.world.messages).toEqual(["hello", "초안"]);
+    expect(here.world.clickCalls).toEqual([]);
+  });
+
+  it("finds the message box in the whole read, past the element cap of what the agent is shown", async () => {
+    const { act, world } = makeHarness({ manyButtons: 120 });
+    const read = ok(await act({ conversationId: "thread:11", action: { kind: "read" } }));
+    expect(read.read.elements.some((element) => element.name === "Message")).toBe(false);
+    expect(ok(await act({ conversationId: "thread:11", action: { kind: "type", text: "!" } }))).toMatchObject({ via: "type_text" });
+    expect(world.fieldValue).toBe("!");
+  });
+
+  it("answers a click on a box that already has the focus as done, with nothing changed", async () => {
+    const { act } = makeHarness();
+    const read = ok(await act({ conversationId: "thread:4", action: { kind: "read" } }));
+    expect(ok(await act({ conversationId: "thread:4", action: { kind: "click", ref: refOf(read.read, "Message") } }))).toMatchObject({ changed: false, observed: "the field has the focus" });
+  });
+
   it("reads the window again before a ref-less action, so it never acts on the agent's older read", async () => {
     const { act, world } = makeHarness();
     ok(await act({ conversationId: "thread:11", action: { kind: "read" } }));
@@ -585,6 +646,15 @@ describe("ActHost", () => {
     const tree = buildSnapshot(world, "w-100").tree;
     const messages = tree.children![0]!;
     expect(findScrollbar(tree, messages, "down")?.name).toBe("Vertical");
+    // A browser on Windows: the renderer's own scrolling pane holds the document; a directional scroll means the list in the page.
+    const list: AdNode = { ref_id: "@s9:l", role: "list", name: "긴 목록", bounds: { x: 10, y: 300, width: 900, height: 200 } };
+    const renderer: AdNode = {
+      ref_id: "@s9:root",
+      role: "window",
+      bounds: { x: 0, y: 0, width: 1900, height: 1100 },
+      children: [{ ref_id: "@s9:pane", role: "pane", name: "Chrome Legacy Window", available_actions: ["Scroll"], bounds: { x: 0, y: 80, width: 1900, height: 1000 }, children: [{ ref_id: "@s9:doc", role: "document", bounds: { x: 0, y: 80, width: 1900, height: 1000 }, children: [list] }] }],
+    };
+    expect(findScrollContainer(renderer)).toBe(list);
     expect(() => msaaCommand("not-digits", { x: 0, y: 0, width: 10, height: 10 })).toThrow();
     expect(wheelCommand("12345", { x: 100, y: 200 }, "down", 3)).toContain("12345");
     // The script reaches PowerShell encoded: the command line holds no quote for Windows' quoting to strip.

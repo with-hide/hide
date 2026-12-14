@@ -83,10 +83,12 @@ Background-first ladders run in order through one step runner: each step gets th
 | `scroll` | with `@ref`, the element in view inside its list; with a direction, the list itself moved | `scroll-to` (with `@ref`) → that list's `scroll` → that list's scroll bar `set-value` → on Windows, background `WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL`; with `@ref`, each rung repeats while the list moves, up to 6 times | `needs_physical` (`scroll` with point, direction and amount) |
 | `type` | the field changed and holds the text | Headless `type` → `set-value` of the field's text now plus the text, only when the field is untouched → on Windows, MSAA `accValue`; one line only (`use_fill`) | `needs_physical` (`type` with point and text) |
 | `press` | as `click`, on the ref or the focused element | Headless `press` (refuses Return/Enter, whatever the modifiers and spaces, with `use_submit`) | `needs_physical` (`press` with key) |
-| `submit` | the composer the message was written in, else as `click` on the control | One `click <ref>` or `press return`, never repeated; logged with `conversation_id` | refused by the system: `needs_physical`; ran with no change read: refused `unconfirmed` |
+| `submit` | what a sent message leaves: the text left the box it was written in (or the box closed); with no box holding text, the window's title or address, a sheet, or the send control and its container; never a focus change | One `click <send button ref>`, or `press return` into the message box while it has the focus (no ref, or the box's ref; a box without the focus is refused `use_send_button`); never repeated; logged with `conversation_id` | refused by the system: `needs_physical`; ran with no send read: refused `unconfirmed` |
 
 A change elsewhere in the window (a browser's tab strip, a new chat message, a typing line) is never taken for an act's effect.
 Every `needs_physical` point and ref come from the latest read; an element no longer there is refused `element_not_found`.
+The message box for `type` and `submit` without a ref is found in the whole read tree (the focused writable box, else the lowest one shown), not only among the elements an agent is shown, which stop at their cap.
+A directional scroll in a browser moves the list in the page (a web area on macOS, a document on Windows) before any other scrolling part.
 
 Time and size: one act has 14 s from when the desktop host takes it, its wait behind earlier acts included; one that waited past it does nothing (`timed_out`), and one whose step ran but whose read after did not fit is refused `unconfirmed` (it may have taken effect: read before acting again).
 A send whose answer `hided` did not get in its 18 s is refused `unconfirmed` the same way.

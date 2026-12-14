@@ -52,7 +52,10 @@ import {
   directionToward,
   elementLabel,
   fieldValueMatches,
-  findComposerElement,
+  detectSendEffect,
+  findComposer,
+  isEditable,
+  isFocused,
   findMatchingNode,
   findScrollContainer,
   findScrollbar,
@@ -656,6 +659,12 @@ export class ActHost {
     if (pressed.observed) return this.ok("ax_press", true, pressed.observed, attempts, pressed.after);
     const at = this.locate(pressed.after, node);
     if (!at) return gone();
+    // A box that has the focus now was the click's whole effect when it already had it before.
+    const now = findMatchingNode(pressed.after.snapshot.tree, node);
+    if (now && isEditable(now) && isFocused(now)) {
+      attempts[0] = { step: "ax_press", outcome: "verified", detail: "the field has the focus" };
+      return this.ok("ax_press", false, "the field has the focus", attempts, pressed.after);
+    }
     return this.needsPhysical(
       "Background accessibility press did not activate the element; physical click is needed",
       attempts,
@@ -806,12 +815,12 @@ export class ActHost {
       const base = await this.baseline(request);
       if ("refusal" in base) return base.refusal;
       session = base.session;
-      const composer = findComposerElement(session.view, session.nodesByRef);
-      if (!composer) {
+      const composer = findComposer(session.snapshot.tree, session.window.bounds);
+      if (!composer?.ref_id) {
         return refused("element_not_found", "No focused or writable input field found in the window", "Run `hide app read` and pass `--ref <@ref>`");
       }
-      node = composer.node;
-      targetRef = composer.element.ref;
+      node = composer;
+      targetRef = composer.ref_id;
     }
     const { window } = session;
     const id = request.conversationId;
@@ -906,51 +915,64 @@ export class ActHost {
   // --- submit (A4: explicit send action, never retried) ------------------------
 
   /**
-   * Sends once: by pressing the send control `ref`, or Return in the window.
-   * It is judged by the composer the message was written in (cleared or
-   * changed), else around the control. A send the system refused outright
-   * did nothing and asks for the physical step; one that ran and showed no
-   * change may have sent, so it ends `unconfirmed` and is never repeated.
+   * Sends once: by pressing the send control `ref`, or Return in the box
+   * that has the focus (`ref` naming that box, or none). Return goes to the
+   * focused control, so a box without the focus is refused rather than
+   * pressing Return wherever the focus is. It is judged by what a sent
+   * message leaves (`detectSendEffect`), never by a focus change. A send the
+   * system refused outright did nothing and asks for the physical step; one
+   * that ran and showed no send may have sent, so it ends `unconfirmed` and
+   * is never repeated.
    */
   private async runSubmit(ref: string | undefined, request: ActRequest): Promise<ActResult> {
     let session: ReadSession;
     let control: AdNode | undefined;
+    let composer: AdNode | null;
+    const noSendTarget = (why: string) =>
+      refused("use_send_button", why, "Pass the send button's ref to `hide app submit`, or click into the message box first and run `hide app submit` with no ref");
     if (ref) {
       const found = await this.requireLatestRef(ref, request);
       if ("refusal" in found) return found.refusal;
-      ({ session, node: control } = found);
+      session = found.session;
+      if (isEditable(found.node)) {
+        if (!isFocused(found.node)) return noSendTarget("That box does not have the focus, so Return would go elsewhere");
+        composer = found.node;
+      } else {
+        control = found.node;
+        composer = findComposer(session.snapshot.tree, session.window.bounds);
+      }
     } else {
       const base = await this.baseline(request);
       if ("refusal" in base) return base.refusal;
       session = base.session;
+      composer = findComposer(session.snapshot.tree, session.window.bounds);
+      if (!composer || !isFocused(composer)) return noSendTarget("No message box has the focus, so Return would go elsewhere");
     }
-    const composer = findComposerElement(session.view, session.nodesByRef)?.node;
-    const judged = composer ?? control;
     const before = { tree: session.snapshot.tree, view: session.view };
     const step = control ? "submit_click" : "submit_press";
     const sent = await this.attempt(
-      (ms) => (control ? this.deps.reader!.actClick(ref!, session.homeDir, ms) : this.deps.reader!.actPress("return", session.homeDir, { windowId: session.window.id }, ms)),
+      (ms) => (control ? this.deps.reader!.actClick(control.ref_id!, session.homeDir, ms) : this.deps.reader!.actPress("return", session.homeDir, { windowId: session.window.id }, ms)),
       session.window,
       request.conversationId,
-      (after) => detectUiChange(before, { tree: after.snapshot.tree, view: after.view }, judged),
+      (after) => detectSendEffect(before, { tree: after.snapshot.tree, view: after.view }, composer, control),
     );
-    const attempts = [attemptOf(step, sent, "ran but the read after showed no change")];
+    const attempts = [attemptOf(step, sent, "ran but the read after showed no send")];
     if (sent.observed) return this.ok(step, true, sent.observed, attempts, sent.after);
     if (!sent.error || sent.error.outcome === "failed") {
       return refused(
         "unconfirmed",
-        "The send ran but the read after it showed no change: it may have been sent",
+        "The send ran but the read after it showed no send: it may or may not have gone",
         "Run `hide app read` and check whether the message went before anything else; never send twice",
       );
     }
-    const at = judged ? this.locate(sent.after, control ?? judged) : null;
+    const at = this.locate(sent.after, control ?? composer!);
     if (control && !at) return gone();
     return this.needsPhysical(
       control ? "Background press of the send control did nothing; physical click is needed" : "Background Return did nothing; physical key press is needed",
       attempts,
       control
         ? { kind: "submit", method: "click", ...this.window(sent.after), ...at!, label: elementLabel(control, "Send") }
-        : { kind: "submit", method: "press", ...this.window(sent.after), ...(at ?? {}), label: composer ? elementLabel(composer, "Send") : "Send", key: "return" },
+        : { kind: "submit", method: "press", ...this.window(sent.after), ...(at ?? {}), label: elementLabel(composer!, "Send"), key: "return" },
       sent.after,
     );
   }

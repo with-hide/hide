@@ -196,13 +196,16 @@ describe("screen control asks before anything moves", () => {
   });
 
   // Review S2, S3: a send is the operator's own, so no request opens for it.
-  it("leaves a send to the operator: no request, no mini", async () => {
+  it("leaves a send, and typing into a field it cannot read, to the operator: no request, no mini", async () => {
     const send = { kind: "submit", method: "click", app: "KakaoTalk", windowId: "w-1", windowTitle: "Friends", label: "Send", point: { x: 1, y: 2, unit: "point" } };
-    const h = harness([needsPhysical(send as never)]);
-    const result = (await h.takeover.handle(request())) as Record<string, unknown>;
-    expect(result).toMatchObject({ status: "needs_physical" });
-    expect(result.takeover).toBeUndefined();
-    expect(h.shown).toEqual([]);
+    const blind = { ...PHYSICAL, kind: "type", text: "hi" };
+    for (const physical of [send, blind]) {
+      const h = harness([needsPhysical(physical as never)]);
+      const result = (await h.takeover.handle(request())) as Record<string, unknown>;
+      expect(result).toMatchObject({ status: "needs_physical" });
+      expect(result.takeover).toBeUndefined();
+      expect(h.shown).toEqual([]);
+    }
   });
 
   // Review S8: 멈추기 must be within reach before anything moves.

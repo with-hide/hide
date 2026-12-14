@@ -152,6 +152,7 @@ describe("act contract", () => {
     expect(ACT_REFUSAL_CODES.has("use_submit")).toBe(true);
     expect(isActResult({ ...refused, code: "unconfirmed" })).toBe(true);
     expect(isActResult({ ...refused, code: "ambiguous_target" })).toBe(true);
+    expect(isActResult({ ...refused, code: "use_send_button" })).toBe(true);
     expect(isActResult({ ...ok, read: { ...READ, lists: undefined } })).toBe(false);
     expect(ACT_PHYSICAL_REASONS.has("no_background_action")).toBe(true);
     expect(ACT_PHYSICAL_REASONS.has("unchanged_after_background")).toBe(true);

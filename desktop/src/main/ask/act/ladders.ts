@@ -10,7 +10,6 @@ import {
   ACT_READ_LIMITS,
   utf8Bytes,
   type ActDirection,
-  type ActReadElement,
   type ActReadView,
   type ActTargetSelector,
   type PhysicalPoint,
@@ -330,11 +329,12 @@ export function detectUiChange(
   before: { tree: AdNode; view: ActReadView },
   after: { tree: AdNode; view: ActReadView },
   beforeNode?: AdNode,
+  options: { focus: boolean } = { focus: true },
 ): string | null {
   if (before.view.window.title !== after.view.window.title) return "window title changed";
   if (before.view.window.url !== after.view.window.url) return "window url changed";
   if (topLevel(before.tree) !== topLevel(after.tree)) return "a sheet or popup opened or closed";
-  if (focusKey(before.view) !== focusKey(after.view)) return "focus changed";
+  if (options.focus && focusKey(before.view) !== focusKey(after.view)) return "focus changed";
   if (!beforeNode) return null;
   const scope = effectScope(before.tree, beforeNode);
   const afterScope = scope === before.tree ? after.tree : findMatchingNode(after.tree, scope);
@@ -346,6 +346,60 @@ export function detectUiChange(
   if (normalizeFieldValue(readFieldText(beforeNode)) !== normalizeFieldValue(readFieldText(afterNode))) return "element value changed";
   if (contentOf(scope) !== contentOf(afterScope)) return "content changed around the element";
   return null;
+}
+
+/**
+ * The judge of a send: what a sent message leaves behind, never a focus
+ * change. With a composer that held text, the text left it (it emptied or
+ * now holds other text) or the composer closed; with none, or an empty one,
+ * the window's title or address, a sheet or popup, or the send control and
+ * the container it sits in changed. Anything else is no send seen.
+ */
+export function detectSendEffect(
+  before: { tree: AdNode; view: ActReadView },
+  after: { tree: AdNode; view: ActReadView },
+  composer: AdNode | null,
+  control?: AdNode,
+): string | null {
+  const held = composer ? normalizeFieldValue(readFieldText(composer)) : "";
+  if (composer && held !== "") {
+    const now = findMatchingNode(after.tree, composer);
+    if (!now) return "the composer closed";
+    const left = normalizeFieldValue(readFieldText(now));
+    return left !== held && !left.includes(held) ? "the text left the composer" : null;
+  }
+  return control ? detectUiChange(before, after, control, { focus: false }) : null;
+}
+
+/** Roles a person writes into (a composer, a form's box); a picker or a menu is not one. */
+const EDITABLE_ROLES: ReadonlySet<string> = new Set(["textfield", "textarea", "edit", "searchfield"]);
+
+/** Whether `node` is a box a person can write into now. */
+export function isEditable(node: AdNode): boolean {
+  const states = node.states ?? [];
+  return EDITABLE_ROLES.has(node.role) && !states.includes("readonly") && !states.includes("disabled");
+}
+
+/** Whether `node` has the keyboard focus in the read it is from. */
+export const isFocused = (node: AdNode): boolean => (node.states ?? []).includes("focused");
+
+/**
+ * The box a message is written in, looked for in the whole read tree (a
+ * read's element list stops at its cap): the focused editable box, else the
+ * bottom-most one shown.
+ */
+export function findComposer(tree: AdNode, windowBounds: AdRect): AdNode | null {
+  let focused: AdNode | null = null;
+  let bottom: AdNode | null = null;
+  const walk = (node: AdNode) => {
+    if (node.ref_id && isEditable(node)) {
+      if (isFocused(node) && !focused) focused = node;
+      if (isNodeVisible(node, windowBounds) && (!bottom || (node.bounds?.y ?? 0) >= (bottom.bounds?.y ?? 0))) bottom = node;
+    }
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(tree);
+  return focused ?? bottom;
 }
 
 /**
@@ -382,6 +436,9 @@ export function detectScrollChange(beforeTree: AdNode, afterTree: AdNode, scope?
   }
   return moved > 0 ? `content shifted (${moved} items moved)` : null;
 }
+
+/** Containers of rows, which a scroll in a page means before any other scrolling part. */
+const LIST_ROLES: ReadonlySet<string> = new Set(["list", "table", "grid", "outline", "feed", "scrollarea"]);
 
 const SCROLL_CONTAINER_ROLES = new Set(["scrollarea", "list", "table", "grid", "outline", "feed", "webarea", "document"]);
 
@@ -427,8 +484,11 @@ export function findScrollContainer(tree: AdNode): AdNode | null {
     walk(root);
     return best;
   };
-  const page = largest(tree, (node) => node.role === "webarea");
-  return (page ? largest(page, (node) => node !== page && isScrollContainer(node)) ?? (page.ref_id ? page : null) : null)
+  // A browser's page is a web area (macOS) or a document (Windows, inside the renderer's own scrolling pane); inside it a list is what a scroll means.
+  const page = largest(tree, (node) => node.role === "webarea" || node.role === "document");
+  return (page
+    ? largest(page, (node) => node !== page && Boolean(node.ref_id) && LIST_ROLES.has(node.role)) ?? largest(page, (node) => node !== page && isScrollContainer(node)) ?? (page.ref_id ? page : null)
+    : null)
     ?? largest(tree, isScrollContainer)
     ?? (tree.ref_id ? tree : null);
 }
@@ -495,25 +555,6 @@ export function directionToward(target: AdRect | undefined, windowBounds: AdRect
   if (target.x < windowBounds.x) return "left";
   if (target.x + target.width > windowBounds.x + windowBounds.width) return "right";
   return "down";
-}
-
-/** Picks the likely composer / input field in a read view (focused field first, else bottom-most editable field). */
-export function findComposerElement(view: ActReadView, nodesByRef: ReadonlyMap<string, AdNode>): { element: ActReadElement; node: AdNode } | null {
-  if (view.focus) {
-    const el = view.elements.find((e) => e.ref === view.focus!.ref && e.role === "field");
-    const node = el ? nodesByRef.get(el.ref) : undefined;
-    if (el && node) return { element: el, node };
-  }
-  let bottom: { element: ActReadElement; node: AdNode; y: number } | null = null;
-  for (const el of view.elements) {
-    if (el.role !== "field") continue;
-    if (el.states?.includes("readonly") || el.states?.includes("disabled")) continue;
-    const node = nodesByRef.get(el.ref);
-    if (!node) continue;
-    const y = node.bounds?.y ?? 0;
-    if (!bottom || y >= bottom.y) bottom = { element: el, node, y };
-  }
-  return bottom ? { element: bottom.element, node: bottom.node } : null;
 }
 
 /** Checks whether `node` is currently visible within `windowBounds` and not marked offscreen. */

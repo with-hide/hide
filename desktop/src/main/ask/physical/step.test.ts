@@ -33,13 +33,17 @@ type World = {
   cutOn: string | null;
   /** The operator types into the field after this many of the step's characters landed. */
   operatorTypesAfter: number | null;
+  /** The page a browser window shows now. */
+  address: string | null;
+  /** The field's value cannot be read. */
+  unreadable: boolean;
 };
 
 const TARGET: AdWindow = { id: "w-kakao", title: "Friends", app_name: "KakaoTalk", pid: 11, bounds: { x: 100, y: 100, width: 400, height: 640 }, is_focused: false };
 const OTHER: AdWindow = { id: "w-hide", title: "Hide", app_name: "Hide", pid: 12, bounds: { x: 600, y: 0, width: 800, height: 900 }, is_focused: true };
 
 function world(overrides: Partial<World> = {}): World {
-  return { windows: [TARGET, OTHER], front: OTHER.id, cursor: { x: 5, y: 6, unit: "point" }, log: [], value: "", fieldFocused: false, stealAfterReads: null, blurAfter: null, stuck: false, stopOn: null, gone: false, twin: false, drops: false, pointerStuck: false, cutOn: null, operatorTypesAfter: null, ...overrides };
+  return { windows: [TARGET, OTHER], front: OTHER.id, cursor: { x: 5, y: 6, unit: "point" }, log: [], value: "", fieldFocused: false, stealAfterReads: null, blurAfter: null, stuck: false, stopOn: null, gone: false, twin: false, drops: false, pointerStuck: false, cutOn: null, operatorTypesAfter: null, address: null, unreadable: false, ...overrides };
 }
 
 /** The target window's tree where the window stands now: the Search button and the Message field move with it. */
@@ -49,7 +53,8 @@ function tree(w: World): AdNode {
   const nodes: AdNode[] = [
     { role: "button", name: "Search", ref_id: "@s1:e2", bounds: { x: 455 + dx, y: 115 + dy, width: 30, height: 30 } },
     ...(w.twin ? [{ role: "button", name: "Search", ref_id: "@s1:e3", bounds: { x: 488 + dx, y: 115 + dy, width: 30, height: 30 } }] : []),
-    { role: "textfield", name: "Message", ref_id: "@s1:e4", value: w.value, states: w.fieldFocused ? ["focused"] : [], bounds: { x: 120 + dx, y: 700 + dy, width: 300, height: 24 } },
+    ...(w.address ? [{ role: "webarea", value: w.address }] : []),
+    { role: "textfield", name: "Message", ref_id: "@s1:e4", ...(w.unreadable ? {} : { value: w.value }), states: w.fieldFocused ? ["focused"] : [], bounds: { x: 120 + dx, y: 700 + dy, width: 300, height: 24 } },
   ];
   return { role: "window", children: w.gone ? [] : nodes };
 }
@@ -242,6 +247,19 @@ describe("what a screen step never does", () => {
     const outcome = await run(message("type", "hi", "draft"), w);
     expect(outcome).toMatchObject({ outcome: "failed", code: "target_changed", typed: 0 });
     expect(w.log.filter((line) => line.startsWith("type") || line.startsWith("press"))).toEqual([]);
+  });
+
+  // Review S2: a browser window now on another page, or a field whose text cannot be read, takes nothing.
+  it("acts on nothing in a browser window now on another page, and types into no field it cannot read", async () => {
+    const page = world({ address: "https://example.test/b" });
+    expect(await run({ ...click, address: "https://example.test/a" }, page)).toMatchObject({ outcome: "failed", code: "target_changed" });
+    expect(page.log.filter((line) => line.startsWith("click"))).toEqual([]);
+    const unread = { ...message("type", "hi") } as Extract<PhysicalAction, { kind: "type" }>;
+    delete unread.valueMark;
+    expect(stepRefusal(unread)).toBe("value_unreadable");
+    const blind = world({ unreadable: true });
+    expect(await run(message("type", "hi"), blind)).toMatchObject({ outcome: "failed", code: "value_unreadable" });
+    expect(blind.log.filter((line) => line.startsWith("type"))).toEqual([]);
   });
 
   it("types no further part once the field holds more than what was typed so far", async () => {
