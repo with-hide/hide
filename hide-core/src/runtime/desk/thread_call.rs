@@ -2082,7 +2082,11 @@ pub(super) mod tests {
         assert_eq!(kept(&runtime, 1).as_deref(), Some("w-1"));
         // Asked over another window while the first turn runs: it waits, and the turn under way keeps acting on w-1.
         call(&mut runtime, ask("이것도 봐줘", "w-2")).unwrap();
-        assert_eq!(kept(&runtime, 1).as_deref(), Some("w-1"), "a waiting message moves no turn's window");
+        assert_eq!(
+            kept(&runtime, 1).as_deref(),
+            Some("w-1"),
+            "a waiting message moves no turn's window"
+        );
         call(
             &mut runtime,
             json!({"send": {"thread": 1, "text": "그리고", "picked": picked("w-9")}}),
@@ -2100,7 +2104,11 @@ pub(super) mod tests {
             tag: second.tag,
             outcome: TurnOutcome::Done,
         });
-        assert_eq!(kept(&runtime, 1).as_deref(), Some("w-2"), "only a hotkey message names the window");
+        assert_eq!(
+            kept(&runtime, 1).as_deref(),
+            Some("w-2"),
+            "only a hotkey message names the window"
+        );
         let long = "x".repeat(crate::model::DESK_PICKED_BYTES + 1);
         assert_eq!(
             call(&mut runtime, ask("길어", &long)).unwrap_err(),

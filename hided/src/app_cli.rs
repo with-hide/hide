@@ -226,7 +226,9 @@ const ACT_UNKNOWN: &str =
 /// What a `hide app` caller is told when the desktop host gave no answer.
 fn refusal(error: HostCallError, acts: bool) -> Failure {
     match error {
-        HostCallError::TimedOut | HostCallError::Unreachable if acts => ("unconfirmed", ACT_UNKNOWN),
+        HostCallError::TimedOut | HostCallError::Unreachable if acts => {
+            ("unconfirmed", ACT_UNKNOWN)
+        }
         HostCallError::NoWindow | HostCallError::Unreachable => (
             "host_unavailable",
             "Open the Hide desktop app on this computer and retry",

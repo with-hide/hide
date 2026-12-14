@@ -2946,8 +2946,15 @@ impl Runtime {
     /// Holds `picked` for message `message` of `thread` until its turn
     /// starts (`desk_start_queued_head`), the oldest let go past
     /// `PICKED_KEPT`.
-    pub(super) fn desk_hold_picked(&mut self, thread: u64, message: u64, picked: crate::model::DeskPicked) {
-        self.desk.picked_waiting.push_back((thread, message, picked));
+    pub(super) fn desk_hold_picked(
+        &mut self,
+        thread: u64,
+        message: u64,
+        picked: crate::model::DeskPicked,
+    ) {
+        self.desk
+            .picked_waiting
+            .push_back((thread, message, picked));
         while self.desk.picked_waiting.len() > super::PICKED_KEPT {
             self.desk.picked_waiting.pop_front();
         }
