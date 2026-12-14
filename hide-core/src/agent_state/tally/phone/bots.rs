@@ -1058,7 +1058,8 @@ mod tests {
     fn source_rows_past_the_budget_still_open_by_their_number() {
         let mut big = row(1, "hide");
         big.source = Some(crate::model::DeskThreadSource::Hotkey);
-        big.title = "가".repeat(LIST_BUDGET / 2);
+        // Three bytes a character: each source row is three fifths of the budget, so one fits.
+        big.title = "가".repeat(LIST_BUDGET / 5);
         let mut next = big.clone();
         next.number = 2;
         next.bot = "deploy".into();
