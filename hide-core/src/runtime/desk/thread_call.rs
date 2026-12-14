@@ -2236,12 +2236,29 @@ pub(super) mod tests {
         let ask = json!({"send": {"text": "질문", "source": "hotkey"}});
         assert_eq!(call(&mut runtime, ask).unwrap()["thread"], 1);
         call(&mut runtime, json!({"send": {"text": "보통 글"}})).unwrap();
-        let side = |runtime: &Runtime| runtime.desk.stored.lane.bot_sides.get("hide").and_then(|side| side.thread);
-        assert_eq!(call(&mut runtime, json!({"open": {"thread": 2}})), Ok(json!({"thread": 2})));
+        let side = |runtime: &Runtime| {
+            runtime
+                .desk
+                .stored
+                .lane
+                .bot_sides
+                .get("hide")
+                .and_then(|side| side.thread)
+        };
+        assert_eq!(
+            call(&mut runtime, json!({"open": {"thread": 2}})),
+            Ok(json!({"thread": 2}))
+        );
         assert_eq!(side(&runtime), Some(2));
-        assert_eq!(call(&mut runtime, json!({"open": {"thread": 1}})), Ok(json!({"thread": 1})));
+        assert_eq!(
+            call(&mut runtime, json!({"open": {"thread": 1}})),
+            Ok(json!({"thread": 1}))
+        );
         assert_eq!(side(&runtime), Some(1));
-        assert_eq!(call(&mut runtime, json!({"open": {"thread": 99}})), Err("thread_not_found".into()));
+        assert_eq!(
+            call(&mut runtime, json!({"open": {"thread": 99}})),
+            Err("thread_not_found".into())
+        );
         assert_eq!(side(&runtime), Some(1));
     }
 
