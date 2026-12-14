@@ -271,6 +271,9 @@ fn valid_field_text(text: &str) -> bool {
             .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
 }
 
+/// Why a scroll's `--amount` was refused.
+const AMOUNT_RANGE: &str = "--amount takes a whole number from 1 to 50";
+
 /// Why `fill` or `type` refused its text as too long.
 fn text_too_long() -> String {
     format!("the text is at most {MAX_TEXT_BYTES} bytes (UTF-8); shorten it\n{USAGE}")
@@ -326,11 +329,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             }
             "--amount" if amount.is_none() => {
                 let raw = args.next().ok_or(USAGE)?;
-                let parsed = raw
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|n| (1..=MAX_SCROLL_AMOUNT).contains(n))
-                    .ok_or_else(|| format!("--amount takes 1 to {MAX_SCROLL_AMOUNT}\n{USAGE}"))?;
+                let parsed = raw.parse::<u32>().map_err(|_| USAGE.to_owned())?;
                 amount = Some(parsed);
             }
             "--ref" if ref_opt.is_none() => {
@@ -343,6 +342,9 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
     }
 
     let action = match verb {
+        "fill" | "type" if words.last().is_some_and(|text| text.len() > MAX_TEXT_BYTES) => {
+            return Err(text_too_long());
+        }
         "read" if words.is_empty() && amount.is_none() && ref_opt.is_none() => AppActAction::Read,
         "fill"
             if words.len() == 2 && amount.is_none() && ref_opt.is_none() && valid_ref(words[0]) =>
@@ -379,9 +381,6 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
         }
         "type" if words.len() == 1 && has_line_break(words[0]) => {
             return Err(TYPE_LINE_BREAK.to_owned());
-        }
-        "fill" | "type" if words.last().is_some_and(|text| text.len() > MAX_TEXT_BYTES) => {
-            return Err(text_too_long());
         }
         "type" if words.len() == 1 && !words[0].is_empty() && amount.is_none() => {
             AppActAction::Type {
@@ -423,6 +422,15 @@ pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
         );
         Err(reason.to_owned())
     };
+    // The contract takes any whole number; a scroll's own bounds are refused here, never clamped.
+    if let AppActAction::Scroll {
+        amount: Some(amount),
+        ..
+    } = cli.command.action
+        && !(1..=MAX_SCROLL_AMOUNT).contains(&amount)
+    {
+        return refusal("invalid_request", AMOUNT_RANGE);
+    }
     let mut credential = match crate::workspace_cli::Credential::acquire(env) {
         Ok(credential) => credential,
         Err(reason) => return refusal(&reason, crate::cli::bootstrap_next_action(&reason)),
@@ -719,9 +727,12 @@ mod tests {
             assert!(!command.valid(), "{text:?}");
         }
         assert!(parse(words(&["fill", "@s1:e2", "one\ntwo"]).iter()).is_ok());
+        // An amount out of range is refused, never clamped: the parser takes the contract's whole number, the command refuses it before sending.
         for amount in ["0", "51", "999"] {
-            assert!(parse(words(&["scroll", "down", "--amount", amount]).iter()).is_err());
+            let parsed = parse(words(&["scroll", "down", "--amount", amount]).iter()).unwrap();
+            assert!(!parsed.command.valid(), "{amount}");
         }
+        assert!(AMOUNT_RANGE.contains(&MAX_SCROLL_AMOUNT.to_string()));
     }
 
     #[test]
