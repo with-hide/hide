@@ -415,6 +415,57 @@ A code either scanner reads that is not this URL closes the scanner and never re
 Each app registers no custom URL scheme, so no other app can hand it a pairing link; a link it is given is held in memory for one minute, handed to the page once, and shown to the person, who presses Connect, so it never pairs a phone without a tap.
 Whether iOS passes the fragment of a universal link to the app is a platform behavior to confirm on a device with the deployed association file; the simulator run in this repository cannot show it.
 
+## Bot connections
+
+An outside `hide` command talks to one Hide Bot bot over the same memory-only relay and `Noise_NK_25519_ChaChaPoly_BLAKE2b` session a phone uses; the relay server does not change.
+The outside command joins the room as a phone-shaped peer (`phone {version: 1, room}`), completes the empty-payload Noise NK handshake against the Mac's static X25519 key, and sends one encrypted application message whose `client_kind` is `"bot"`.
+`hide-relay-protocol::bot` owns the invite code, message types, field bounds and validation.
+Nothing in a bot session reaches the phone command set (`client_kind: "phone"`), and nothing in a phone session reaches these calls; hided accepts `"client_kind": "bot"` only on the relay road, never on the Tailscale direct door.
+
+### Bot invite code
+
+A copyable invite code is `hb1-<base64url JSON>`, using unpadded base64url (RFC 4648 section 5) and capped at 512 bytes (`bot::MAX_INVITE_LEN`).
+The JSON is `{v: 1, device_key, noise_key, room, code}` with unknown fields rejected:
+
+- `v`: `1` (`bot::INVITE_VERSION`; any other version returns `unsupported_version`).
+- `device_key`: raw 32-byte Ed25519 public key in base64url, validated as a `VerifyingKey`.
+- `noise_key`: raw 32-byte X25519 static public key in base64url, nonzero.
+- `room`: base64url of SHA-256 of the raw `device_key`; the decoder checks `room == room_id(device_key)` as QR v2 does.
+- `code`: the Mac's one-time 12-character Crockford base32 code (`0123456789ABCDEFGHJKMNPQRSTVWXYZ`, uppercase, 60 random bits), valid for ten minutes in the Mac's memory only and spent on first join.
+
+The invite carries no secret other than the single-use `code`; neither the code nor the invite reaches the relay's control messages, logs or error strings.
+
+### Application messages inside Noise
+
+Each outside command uses one WebSocket and one fresh Noise session: one encrypted client message (`BotClientMessage`, capped at 128 KiB, `bot::MAX_REQUEST`), one encrypted server answer (`BotServerMessage`, capped at `noise::MAX_MESSAGE`, 256 KiB), then close.
+Unknown fields are rejected at every level (`deny_unknown_fields`).
+The first encrypted message authenticates the caller; nothing is answered before authentication succeeds.
+
+| Message | Shape | Bounds and rules |
+| --- | --- | --- |
+| Join | `{"client_kind":"bot","v":1,"code":"<12 Crockford>","key":"<64 hex>"}` | Redeems the one-time `code` and binds a fresh 32-byte lowercase-hex `key` (whose SHA-256 alone the Mac stores). Retrying with the same `key` after a lost answer returns the existing connection. Must not carry `call`. |
+| Call | `{"client_kind":"bot","v":1,"key":"<64 hex>","call":{...}}` | Authenticates with the standing `key` and runs one command below. Must not carry `code`. |
+| `list` | `{"type":"list","bot":"<id\|name>","limit":<1..=100>}` | Both `bot` and `limit` optional; `limit` requires `bot` (`bot` absent lists this connection's bot; `bot` present lists its threads). `bot` nonblank, at most 256 bytes, no control characters. |
+| `send` | `{"type":"send","bot":"<id\|name>","body":"<text>","intent":"<key>"}` | Text only (no `files` or `from` field). `body` nonblank, at most 64 KiB; `intent` nonblank, at most 256 bytes, no leading `-`, no control characters. |
+| `read` | `{"type":"read","thread":<u64>,"after":<u64>,"before":<u64>,"wait":<bool>}` | `thread > 0`; `after` and `before` are mutually exclusive and optional; `wait` defaults to `false` and is bounded on the Mac to 30 seconds (`bot::RELAY_WAIT_MAX_MS`). |
+| `reply` | `{"type":"reply","thread":<u64>,"body":"<text>","intent":"<key>"}` | Text only. `thread > 0`; `body` and `intent` follow `send`. |
+| `status` | `{"type":"status"}` | Returns this connection's standing (`state`, `id`, `name`, `mode`). Never lists other connections. |
+| `leave` | `{"type":"leave"}` | Ends this connection on the Mac (`{"state":"left",...}`). |
+
+The Mac answers with one `BotServerMessage` and closes the session immediately after queuing it:
+
+| Answer | Shape | Meaning |
+| --- | --- | --- |
+| `answer` | `{"type":"answer","value":{...}}` | Command succeeded; `value` is a JSON object in the same shape the local `hide bot` command returns, with Mac filesystem paths scrubbed from `read` replies. |
+| `error` | `{"type":"error","code":"<snake_case>","message":"<text>"}` | Authenticated command failed (`access_bot_off`, `access_bot_talk_only`, `access_in_flight`, `thread_not_found`, etc.). `code` is 1–64 lowercase ASCII/digit/underscore characters; `message` is 1–1,024 bytes without control characters. |
+| `refused` | `{"type":"refused","reason":"unauthorized"\|"busy"\|"invalid_request"}` | Refused before running a command. A wrong, used or expired `code` and an unknown, revoked, deleted-bot or legacy non-bot `key` all answer `unauthorized` identically, without revealing which failed. |
+
+An authenticated bot connection may hold at most two concurrent relay sessions (`bot::MAX_SESSIONS_PER_CONNECTION`), and all bot connections together at most two concurrent authenticated relay sessions (`bot::MAX_RELAY_SESSIONS`), leaving seats in the four-peer room for phones; crossing either cap answers `refused {reason: "busy"}`.
+Revoking a connection (`끊기`), deleting its bot or running `leave` immediately closes its open relay sessions.
+When the Mac is not registered in the room, the relay answers `refused {reason: "device_offline"}` before Noise begins, and the outside `hide` command fails immediately with `hide_offline`.
+
+`hide-relay-protocol/tests/fixtures/bot-relay.json` pins the copyable invite and every client and server message byte for byte, checked by `hide-relay-protocol/tests/it/bot.rs` on native Rust and WASM.
+
 ## Build and evidence
 
 [BUILD.md](BUILD.md#the-hosted-phone-release) owns the hosted phone release: main CI uploads the matching `/p/<phone_protocol>/` before desktop release preparation, keeps every older protocol bundle and stops the release on upload or production-check failure.
