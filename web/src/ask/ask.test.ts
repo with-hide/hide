@@ -53,6 +53,8 @@ describe("targetWords", () => {
     expect(targetWords(update({ state: "reading", bundle: null, target: { kind: "window", app: "Slack", title: "" } }), t)).toEqual({ name: 'ask.target.window:{"app":"Slack"}', detail: "ask.target.reading" });
     expect(targetWords(update({}), t)).toEqual({ name: 'ask.target.region:{"app":"Slack"}', detail: 'ask.target.read:{"count":1}' });
     expect(targetWords(update({ state: "failed", bundle: null, failure: "permission" }), t).detail).toBe("ask.target.permission");
+    // The element pointed at left the window's list before it was picked: the chip asks to pick again.
+    expect(targetWords(update({ state: "failed", bundle: null, failure: "gone" }), t).detail).toBe("ask.target.gone");
     expect(targetWords(update({ state: "failed", bundle: null, failure: "read" }), t).detail).toBe("ask.target.failed");
     expect(targetWords(update({ bundle: { ...bundle, completeness: { ...bundle.completeness, text: "unavailable" } } }), t).detail).toBe("ask.target.pictureOnly");
     expect(targetWords(update({ bundle: { ...bundle, image: null, completeness: { ...bundle.completeness, text: "unavailable" } } }), t).detail).toBe("ask.target.failed");

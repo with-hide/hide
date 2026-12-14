@@ -3,7 +3,7 @@ import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_UPDATE_CHANNEL, PICK_PO
 import type { AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 
 // A stand-in Electron: windows that record what they are sent, the IPC handlers the host registers, one display.
-const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null }));
+const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, displays: 1, overlayFailsAt: 0, overlaysMade: 0 }));
 type FakeWindow = { options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; webContents: unknown };
 vi.mock("electron", () => {
   class BrowserWindow {
@@ -14,6 +14,8 @@ vi.mock("electron", () => {
     bounds: AdRect;
     webContents = { send: (channel: string, payload: unknown) => this.sent.push([channel, payload]), on: () => undefined, once: () => undefined, setWindowOpenHandler: () => undefined };
     constructor(options: Record<string, unknown>) {
+      // An overlay the test says fails to make (`world.overlayFailsAt`, counted from 1) throws as Electron would.
+      if (options.focusable === false && ++world.overlaysMade === world.overlayFailsAt) throw new Error("overlay");
       this.options = options;
       this.bounds = { x: 0, y: 0, width: 380, height: 176, ...(options as Partial<AdRect>) };
       world.windows.push(this as unknown as FakeWindow);
@@ -43,7 +45,7 @@ vi.mock("electron", () => {
     BrowserWindow,
     ipcMain: { on: (channel: string, handler: (...args: unknown[]) => void) => world.ipc.set(channel, handler) },
     nativeTheme: { shouldUseDarkColors: false },
-    screen: { getAllDisplays: () => [display], getDisplayMatching: () => display, on: () => undefined, screenToDipRect: same, dipToScreenRect: same },
+    screen: { getAllDisplays: () => Array.from({ length: world.displays }, (_, index) => ({ ...display, id: index + 1, bounds: { ...display.bounds, x: index * display.bounds.width } })), getDisplayMatching: () => display, on: () => undefined, screenToDipRect: same, dipToScreenRect: same },
     globalShortcut: { register: () => true, unregister: () => undefined },
     systemPreferences: { isTrustedAccessibilityClient: () => true, getMediaAccessStatus: () => "granted" },
     shell: { openExternal: () => Promise.resolve() },
@@ -100,7 +102,7 @@ function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<voi
   const ask = () => world.windows.find((window) => String(window.options.webPreferences && (window.options.webPreferences as { preload: string }).preload).endsWith("ask-preload.js"))!;
   const updates = () => ask().sent.filter(([channel]) => channel === ASK_UPDATE_CHANNEL).map(([, update]) => update as { state: string; target: { app: string; kind: string }; bundle: { pieces: { text: string }[] } | null });
   const overlay = () => world.windows.filter((window) => window.options.focusable === false && !window.destroyed).at(-1)!;
-  const hover = (x: number, y: number) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "hover", x, y);
+  const hover = (x: number, y: number, window: string) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "hover", x, y, window);
   // A click names what the overlay outlined there: its window's id and its element's, as the page sends them.
   const click = (x: number, y: number, window: string | null = null, element: string | null = null) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "click", x, y, window, element);
   const drag = (x: number, y: number, x2: number, y2: number) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "region", x, y, x2, y2);
@@ -111,6 +113,9 @@ function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<voi
 }
 
 beforeEach(() => {
+  world.displays = 1;
+  world.overlayFailsAt = 0;
+  world.overlaysMade = 0;
   world.windows.length = 0;
   world.ipc.clear();
   world.windowSources = null;
@@ -141,8 +146,8 @@ describe("a press", () => {
     const { host, order, hover } = setup();
     await host.press();
     expect(order).toEqual(["w-1"]);
-    hover(1000, 300);
-    hover(1020, 310);
+    hover(1000, 300, "w-2");
+    hover(1020, 310, "w-2");
     expect(order).toEqual(["w-1", "w-2"]);
   });
 
@@ -172,13 +177,10 @@ describe("a press", () => {
     click(500, 400, "w-1", null);
     await flush();
     expect(updates().at(-1)!.target.kind).toBe("window");
-    // A click naming an element no longer in the list picks nothing, not the window in its place.
-    click(150, 135, "w-1", "0");
-    await flush();
-    const before = updates().length;
+    // A click naming an element no longer in the list voids the pick: the small window is told to pick again.
     click(150, 135, "w-1", "9.9");
     await flush();
-    expect(updates()).toHaveLength(before);
+    expect(updates().at(-1)).toMatchObject({ state: "failed", failure: "gone", bundle: null });
   });
 
   // Review S1: once Windows' frames replaced the windows' bounds, an element was cut from the window's picture as if the
@@ -228,6 +230,67 @@ describe("a press", () => {
         host.cool();
       }
     }
+  });
+
+  // Review round 2, S1/S3: an element gone from the list between the outline and the click, or left nowhere by Windows'
+  // frames, made the earlier pick (the front window's) go with the question, or kept the element's old bounds.
+  it("voids the pick when the element pointed at is gone, so neither the earlier pick nor the window is sent for it", async () => {
+    for (const how of ["click", "frames"] as const) {
+      world.windows.length = 0;
+      world.ipc.clear();
+      const { host, reads, frames, updates, click } = setup();
+      await host.press();
+      reads.get("w-1")!.resolve({
+        app: "Chat",
+        snapshot_id: "s1",
+        complete: true,
+        // Inside the listed bounds (right edge 700), wholly past the frame's (691).
+        tree: { role: "window", bounds: CHAT.bounds, children: [{ role: "button", ref_id: "@s1:e1", name: "More", available_actions: ["Click"], bounds: { x: 692, y: 150, width: 6, height: 20 } }] },
+      });
+      await flush();
+      if (how === "click") click(695, 160, "w-1", "9.9");
+      else click(695, 160, "w-1", "0");
+      frames.resolve(new Map([["w-1", { x: 109, y: 100, width: 582, height: 391 }]]));
+      await flush();
+      await flush();
+      const last = updates().at(-1)! as unknown as { state: string; failure: string; target: { kind: string } };
+      expect([how, last.state, last.failure, last.target.kind]).toEqual([how, "failed", "gone", "element"]);
+      // Nothing is ready for this pick afterwards: the front window's read, finished, is not sent in its place.
+      expect(updates().filter((update) => update.state === "ready")).toEqual([]);
+      host.cool();
+    }
+  });
+
+  it("picks nothing for a click the overlay found no window under", async () => {
+    const { host, reads, frames, updates, click } = setup();
+    await host.press();
+    reads.get("w-1")!.resolve(tree("hello"));
+    frames.resolve(new Map());
+    await flush();
+    const before = updates().length;
+    click(1600, 1000, null, null);
+    await flush();
+    expect(updates()).toHaveLength(before);
+  });
+
+  // Review round 2, O4: the second display's overlay failing left the first made and the next warm making none.
+  it("makes every display's overlay or none, and a pick ends even when remaking them fails", async () => {
+    world.displays = 2;
+    world.overlayFailsAt = 2;
+    const { host, closePick, updates } = setup();
+    const live = () => world.windows.filter((window) => window.options.focusable === false && !window.destroyed);
+    expect(() => host.warm()).toThrow("overlay");
+    expect(live()).toHaveLength(0);
+    host.warm();
+    expect(live()).toHaveLength(2);
+    await host.press();
+    await flush();
+    world.overlayFailsAt = world.overlaysMade + 2;
+    closePick();
+    expect(live()).toHaveLength(0);
+    expect((updates().at(-1) as unknown as { picking: boolean }).picking).toBe(false);
+    world.overlayFailsAt = 0;
+    host.cool();
   });
 
   // Review O4: opening in Hide sends endPicking and then close; the second end remade the overlay just made for the next press.
@@ -298,7 +361,7 @@ describe("a press", () => {
   it("finishes only the pick the operator made last when they pick again before the frames arrive", async () => {
     const { host, reads, frames, updates, click } = setup();
     await host.press();
-    click(1000, 300);
+    click(1000, 300, "w-2");
     await flush();
     frames.resolve(new Map());
     reads.get("w-1")!.resolve(tree("chat"));
@@ -315,7 +378,7 @@ describe("a press", () => {
     frames.resolve(new Map([["w-1", { x: 101, y: 100, width: 598, height: 399 }]]));
     reads.get("w-1")!.resolve(tree("inside"));
     await flush();
-    click(400, 300);
+    click(400, 300, "w-1");
     await flush();
     expect(updates().map((update) => [update.state, update.target.kind])).toEqual([["reading", "window"], ["reading", "region"], ["ready", "region"], ["reading", "window"], ["ready", "window"]]);
   });

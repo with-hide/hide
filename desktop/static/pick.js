@@ -172,7 +172,7 @@ function updateHover(point) {
   // I1: lazily trigger a snapshot once when the pointer enters an unread window.
   if (under.id && under.loaded === false && !requestedWindows.has(under.id)) {
     requestedWindows.add(under.id);
-    window.hidePick.pointer("hover", point.x, point.y);
+    window.hidePick.pointer("hover", point.x, point.y, under.id);
   }
   const el = elementAt(under, point.x, point.y);
   if (el) {

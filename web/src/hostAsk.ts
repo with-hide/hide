@@ -292,7 +292,8 @@ export type AskUpdate = {
   target: AskTarget;
   bundle: AskBundle | null;
   /** Why the read failed: `permission` (macOS Accessibility missing), `read` (the reader answered with an error or nothing). */
-  failure: "permission" | "read" | null;
+  /** `gone`: the element pointed at left its window's list before it was picked (a frame or a redraw crossed the click). */
+  failure: "permission" | "read" | "gone" | null;
 };
 
 /** What the small window's preload exposes; nothing else of the host reaches that page. */
@@ -343,7 +344,7 @@ export function readAskUpdate(value: unknown): AskUpdate | null {
   if (state === "reading" && !(bundle === null && failure === null)) return null;
   // A ready bundle is of the pick its chip names: an element chip over a whole window's bundle would send what it does not show.
   if (state === "ready" && !(failure === null && isAskBundle(bundle) && bundle.kind === target.kind)) return null;
-  if (state === "failed" && !(bundle === null && (failure === "permission" || failure === "read"))) return null;
+  if (state === "failed" && !(bundle === null && (failure === "permission" || failure === "read" || failure === "gone"))) return null;
   if (state !== "reading" && state !== "ready" && state !== "failed") return null;
   return value as AskUpdate;
 }

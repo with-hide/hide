@@ -41,7 +41,7 @@ export function targetWords(update: AskUpdate, t: TFunction<"translation">): { n
     name = t(update.target.kind === "region" ? "ask.target.region" : "ask.target.window", { app: update.target.app });
   }
   if (update.state === "reading") return { name, detail: t("ask.target.reading") };
-  if (update.state === "failed" || !update.bundle) return { name, detail: t(update.failure === "permission" ? "ask.target.permission" : "ask.target.failed") };
+  if (update.state === "failed" || !update.bundle) return { name, detail: t(update.failure === "permission" ? "ask.target.permission" : update.failure === "gone" ? "ask.target.gone" : "ask.target.failed") };
   // The text could not be read: the picture stands for the window, and with none either nothing was read (review S8).
   if (update.bundle.completeness.text === "unavailable") return { name, detail: t(update.bundle.image ? "ask.target.pictureOnly" : "ask.target.failed") };
   if (update.target.kind === "element") {

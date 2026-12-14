@@ -160,7 +160,7 @@ describe("the pick overlay page", () => {
     page.mouse("mousemove", 700, 200);
     page.mouse("mousemove", 710, 205);
     // Only one lazy hover request for w-2, with window outline fallback while loading.
-    expect(page.sent).toEqual([["hover", 700, 200]]);
+    expect(page.sent).toEqual([["hover", 700, 200, "w-2"]]);
     expect(page.elements.get("hover")!.dataset.kind).toBe("window");
     // When w-2's snapshot arrives, the element under the stationary cursor lights up immediately.
     page.state({

@@ -107,6 +107,14 @@ const PRIVACY_PANES: Record<Missing, string> = {
   screenRecording: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
 };
 
+/**
+ * A reader failure's code as the log keeps it: agent-desktop's own codes and the reader's (`timed_out`,
+ * `PERM_DENIED`) are words, while a thrown message may hold a path or what was read, so anything else is `other`.
+ */
+function loggedCode(code: string): string {
+  return /^[A-Za-z_]{1,40}$/.test(code) ? code : "other";
+}
+
 /** Windows a pick offers and reads at most, front to back: more would keep more trees and pictures than a pick needs; the rest are counted in the log. */
 const MAX_WINDOWS = 16;
 /** A quit waits this long at most for the pick's children to exit and their state to go. */
@@ -162,10 +170,11 @@ export class AskHost {
     ipcMain.on(PICK_POINTER_CHANNEL, (event, kind: unknown, x: unknown, y: unknown, x2: unknown, y2: unknown) => {
       if (!this.overlays.some((overlay) => overlay.window.webContents === event.sender) || !this.session) return;
       if (![x, y].every((n) => typeof n === "number" && Number.isFinite(n))) return;
-      // A click names what the overlay outlined under it: its window's id and its element's, each or null.
+      // A click names what the overlay outlined under it, its window's id and its element's, each or null; a hover names
+      // the window it entered.
       const id = (value: unknown) => (typeof value === "string" ? value : null);
-      if (kind === "click") this.clicked({ x: x as number, y: y as number }, { window: id(x2), element: id(y2) });
-      else if (kind === "hover") this.hovered({ x: x as number, y: y as number });
+      if (kind === "click") this.clicked({ window: id(x2), element: id(y2) });
+      else if (kind === "hover" && typeof x2 === "string") this.hovered(x2);
       else if (kind === "region" && [x2, y2].every((n) => typeof n === "number" && Number.isFinite(n))) this.dragged({ x: x as number, y: y as number }, { x: x2 as number, y: y2 as number });
     });
   }
@@ -240,7 +249,7 @@ export class AskHost {
       void frames?.then((map) => this.applyFrames(session, map));
     } catch (error) {
       const failure = error instanceof AgentDesktopError ? error : null;
-      this.deps.log.event("ask.press_failed", { reason: failure?.reason ?? "read", code: failure?.code ?? String(error) });
+      this.deps.log.event("ask.press_failed", { reason: failure?.reason ?? "read", code: failure ? loggedCode(failure.code) : "other" });
       if (generation === this.generation) this.endPicking("failed");
       if (failure?.reason === "permission") this.askPermissions(["accessibility"], t);
     } finally {
@@ -262,8 +271,16 @@ export class AskHost {
       screen.on("display-removed", remake);
       screen.on("display-metrics-changed", remake);
     }
-    // Each overlay is owned as soon as it is made, so one display's failing leaves the others to `destroyOverlays`.
-    if (this.overlays.length === 0) for (const display of screen.getAllDisplays()) this.overlays.push(this.makeOverlay(display.bounds));
+    if (this.overlays.length > 0) return;
+    // Every display's overlay or none: one display failing takes down those made before it, so the next warm makes all.
+    const made: Overlay[] = [];
+    try {
+      for (const display of screen.getAllDisplays()) made.push(this.makeOverlay(display.bounds));
+    } catch (error) {
+      for (const overlay of made) overlay.window.destroy();
+      throw error;
+    }
+    this.overlays = made;
   }
 
   /** The hotkey is off, or the displays changed: the pick ends and the overlay's windows go. */
@@ -312,32 +329,25 @@ export class AskHost {
 
   // --- the pick ---------------------------------------------------------------
 
-  private hovered(dip: { x: number; y: number }): void {
+  /** The pointer entered a window the overlay names: its tree is read once, on that first visit (I1). */
+  private hovered(windowId: string): void {
     const session = this.session!;
-    const window = windowAt(session.windows, session.coords.toNative({ ...dip, width: 1, height: 1 }));
-    if (!window || session.reads.has(window.id)) return;
-    // I1: lazily read another window's tree on first hover so its elements highlight once loaded.
-    this.readWindow(session, window);
+    const window = session.windows.find((candidate) => candidate.id === windowId);
+    if (window && !session.reads.has(window.id)) this.readWindow(session, window);
   }
 
   /**
    * A click picks what the overlay outlined under it, by the ids it names: the
    * page tests the point against what it drew, in DIPs, and testing it again
    * here in native units could land on a neighbour at an edge (125 %, 150 %).
-   * Only a click the overlay named no window for is found by the point.
+   * A click on no window (the desktop) picks nothing.
    */
-  private clicked(dip: { x: number; y: number }, shown: { window: string | null; element: string | null }): void {
+  private clicked(shown: { window: string | null; element: string | null }): void {
     const session = this.session!;
-    const window = shown.window !== null ? session.windows.find((candidate) => candidate.id === shown.window) : windowAt(session.windows, session.coords.toNative({ ...dip, width: 1, height: 1 }));
+    const window = shown.window !== null ? session.windows.find((candidate) => candidate.id === shown.window) : undefined;
     if (!window) return;
     const hit = shown.element !== null ? session.elements.get(window.id)?.find((element) => element.id === shown.element) : undefined;
-    if (shown.element !== null && !hit) {
-      // The element the page outlined is no longer in the window's list (a redraw crossed the click): nothing is
-      // picked, never the whole window in its place, and the page redraws for the operator to point again.
-      this.deps.log.event("ask.pick_stale", {});
-      this.drawOverlays(session, this.deps.language().t);
-      return;
-    }
+    if (shown.element !== null && !hit) return this.voidPick(session, window, "");
     if (hit) {
       if (session.target.kind === "element" && session.target.window.id === window.id && session.target.element.id === hit.id) return;
       this.retarget(session, { kind: "element", window, element: hit });
@@ -345,6 +355,19 @@ export class AskHost {
     }
     if (session.target.kind === "window" && session.target.window.id === window.id) return;
     this.retarget(session, { kind: "window", window });
+  }
+
+  /**
+   * The element the operator pointed at is gone from its window's list (a frame or a redraw crossed the click): the
+   * pick is void until they point again. The read under way is dropped, the small window says so, and nothing is
+   * sent for it, neither the earlier pick nor the window in its place; the overlay keeps only the window's edge.
+   */
+  private voidPick(session: Session, window: PickWindow, role: string): void {
+    session.pick += 1;
+    session.target = { kind: "window", window };
+    this.deps.log.event("ask.pick_stale", {});
+    this.drawOverlays(session, this.deps.language().t);
+    this.send({ session: session.id, picking: true, state: "failed", target: { kind: "element", app: window.app_name, title: window.title, element: { role, name: "", snippet: "" } }, bundle: null, failure: "gone" });
   }
 
   private dragged(from: { x: number; y: number }, to: { x: number; y: number }): void {
@@ -393,7 +416,7 @@ export class AskHost {
         session.elements.set(window.id, this.elementsOf(session, latest, result.snapshot, true));
       } else {
         // An app that lists no elements has an empty tree, not a failure; a failed read is logged here, once per window and pick, by its fixed code.
-        this.deps.log.event("ask.read_failed", { reason: result.failure!.reason, code: result.failure!.code });
+        this.deps.log.event("ask.read_failed", { reason: result.failure!.reason, code: loggedCode(result.failure!.code) });
         session.elements.set(window.id, []);
       }
       this.drawOverlays(session, this.deps.language().t);
@@ -475,7 +498,9 @@ export class AskHost {
     if (target.kind === "window") {
       session.target = { kind: "window", window };
     } else if (target.kind === "element") {
-      const refreshed = session.elements.get(window.id)?.find((el) => el.id === target.element.id) ?? target.element;
+      // The frame may leave the picked element nowhere on the screen: then the pick is void, never its old bounds.
+      const refreshed = session.elements.get(window.id)?.find((el) => el.id === target.element.id);
+      if (!refreshed) return this.voidPick(session, window, target.element.role);
       session.target = { kind: "element", window, element: refreshed };
     } else {
       session.target = { ...target, window };
@@ -509,6 +534,9 @@ export class AskHost {
         this.destroyOverlays();
         if (this.warmed && why !== "closed" && why !== "quit" && why !== "load_failed") this.warm();
       }
+    } catch (error) {
+      // The pick still ends; the next press makes the overlay again (`showOverlays`), and fails that pick if it cannot.
+      this.deps.log.event("ask.overlay_remake_failed", { code: error instanceof Error ? error.name : "other" });
     } finally {
       this.releaseEscape();
     }
