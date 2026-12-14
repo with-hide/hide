@@ -23,7 +23,7 @@ import path from "node:path";
 import { BrowserWindow, globalShortcut, ipcMain, screen, shell, systemPreferences, type IpcMainEvent, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
 import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
-import type { AskImage, AskTarget, AskUpdate } from "../../../../web/src/hostAsk";
+import { ASK_WINDOW, type AskImage, type AskTarget, type AskUpdate } from "../../../../web/src/hostAsk";
 import { loadFailureFields, type LogFields } from "../log";
 import { staticFile } from "../statusPage";
 import { AgentDesktopError, type AdRect, type AdSnapshot, type AgentDesktop } from "./agentDesktop";
@@ -32,16 +32,18 @@ import { buildBundle } from "./bundle";
 import { captureScreens, captureWindowPictures, cropShot, windowImage, type ScreenShot, type WindowPictures } from "./capture";
 import { coordsFor, type Coords } from "./coords";
 import { dragRegion, frontWindow, inFrontOf, pickable, windowAt, type PickWindow } from "./pick";
-import { MacStack, stackWindows } from "./stack";
+import { stackWindows, type MacStack } from "./stack";
 import type { WindowFrames } from "./winFrames";
 
 type Log = { event(name: string, fields: LogFields): void };
 
 export type AskHostDeps = {
   log: Log;
-  reader: AgentDesktop;
+  reader: Pick<AgentDesktop, "listWindows" | "snapshot" | "cancel" | "stop">;
   /** Windows' visible frames (`winFrames.ts`); null on macOS, whose bounds are the frame. */
-  frames: WindowFrames | null;
+  frames: Pick<WindowFrames, "read" | "cancel" | "stop"> | null;
+  /** macOS's stacking order (`stack.ts`); null on Windows, whose list is in that order. */
+  stack: Pick<MacStack, "read" | "cancel" | "stop"> | null;
   /** The daemon URL the main window loads (its token in the hash), or null while no core answers. */
   daemonUrl: () => string | null;
   language: () => { code: string; t: TFunction<"translation"> };
@@ -80,6 +82,8 @@ type Session = {
   frames: Promise<Map<string, AdRect>> | null;
   displays: AdRect[];
   target: Target;
+  /** Bumped by each click or drag of the operator's, never by a frame arriving: a read finishes only for the pick it began for. */
+  pick: number;
   reads: Map<string, Promise<WindowRead>>;
 };
 
@@ -92,10 +96,10 @@ const PRIVACY_PANES: Record<Missing, string> = {
   screenRecording: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
 };
 
-/** Windows a pick offers and reads at most, front to back: more would keep more trees than a pick needs. */
+/** Windows a pick offers and reads at most, front to back: more would keep more trees and pictures than a pick needs; the rest are counted in the log. */
 const MAX_WINDOWS = 16;
-/** Windows read right after the press besides the front one; the rest are read when picked. */
-const READ_AHEAD = 3;
+/** A quit waits this long at most for the pick's children to exit and their state to go. */
+const STOP_DEADLINE_MS = 3_000;
 
 let sessions = 0;
 
@@ -105,6 +109,8 @@ export class AskHost {
   private generation = 0;
   private pressing = false;
   private ask: BrowserWindow | null = null;
+  /** The height the small window's page last asked for: kept here, never read back from the window, whose size a scaled display rounds. */
+  private askHeight: number = ASK_WINDOW.initialHeight;
   private askUrl: string | null = null;
   /**
    * The pick overlay, one window per display, made while the hotkey is on and
@@ -114,12 +120,13 @@ export class AskHost {
   private overlays: Overlay[] = [];
   private escape = false;
   private last: AskUpdate | null = null;
-  private readonly stack = process.platform === "darwin" ? new MacStack() : null;
+  private readonly stack: AskHostDeps["stack"];
   private watchingDisplays = false;
   /** macOS asks for its permissions once per launch, at the first press that lacks them (D6). */
   private asked = false;
 
   constructor(private readonly deps: AskHostDeps) {
+    this.stack = deps.stack;
     ipcMain.on(ASK_GET_CHANNEL, (event) => {
       if (this.fromAsk(event) && this.last) event.sender.send(ASK_UPDATE_CHANNEL, this.last);
     });
@@ -135,7 +142,9 @@ export class AskHost {
     ipcMain.on(ASK_HEIGHT_CHANNEL, (event, height: unknown) => {
       if (!this.fromAsk(event) || !this.ask) return;
       const bounds = askWindowResized(this.ask.getBounds(), height, screen.getDisplayMatching(this.ask.getBounds()).workArea);
-      if (bounds) this.ask.setBounds(bounds);
+      if (!bounds) return;
+      this.askHeight = bounds.height;
+      this.ask.setBounds(bounds);
     });
     ipcMain.on(PICK_POINTER_CHANNEL, (event, kind: unknown, x: unknown, y: unknown, x2: unknown, y2: unknown) => {
       if (!this.overlays.some((overlay) => overlay.window.webContents === event.sender) || !this.session) return;
@@ -188,19 +197,24 @@ export class AskHost {
         return;
       }
       if (this.stack && !stack) this.deps.log.event("ask.stack_unread", {});
-      const windows = stackWindows(pickable(listed, process.pid), stack).slice(0, MAX_WINDOWS);
+      const stacked = stackWindows(pickable(listed, process.pid), stack);
+      const windows = stacked.slice(0, MAX_WINDOWS);
       const front = frontWindow(windows, process.platform !== "darwin" || stack !== null);
+      // Pictures are kept only for the windows a pick can take.
+      const kept = new Set(windows.map((window) => Number(/^w-(\d+)$/.exec(window.id)?.[1])));
+      for (const number of [...(pictures?.keys() ?? [])]) if (!kept.has(number)) pictures!.delete(number);
       if (!front) {
         this.deps.log.event("ask.no_window", { listed: listed.length });
         this.releaseEscape();
         return;
       }
       const frames = this.deps.frames ? this.deps.frames.read(windows.map((window) => window.id)) : null;
-      const session: Session = { id, generation, capturedAt, coords, windows, shots, pictures, frames, displays: displays.map((display) => coords.toNative(display.bounds)), target: { kind: "window", window: front }, reads: new Map() };
+      const session: Session = { id, generation, capturedAt, coords, windows, shots, pictures, frames, displays: displays.map((display) => coords.toNative(display.bounds)), target: { kind: "window", window: front }, pick: 0, reads: new Map() };
       this.session = session;
-      // The front window's text first, before anything else is read; the next windows right after it.
-      for (const window of windows.slice(0, 1 + READ_AHEAD)) this.readWindow(session, window);
-      this.deps.log.event("ask.pick_started", { windows: windows.length, displays: displays.length, screen_picture: shots !== null, window_pictures: pictures?.size ?? 0 });
+      // The front window's text is the first read, whatever the list's order; every other window a pick can take follows in stacking order.
+      this.readWindow(session, front);
+      for (const window of windows) if (window !== front) this.readWindow(session, window);
+      this.deps.log.event("ask.pick_started", { windows: windows.length, left_out: stacked.length - windows.length, displays: displays.length, screen_picture: shots !== null, window_pictures: pictures?.size ?? 0 });
       this.deps.log.event("ask.windows", { order: windows.map((window) => window.app_name).join(" > "), listed: listed.length, stacked: stack !== null });
       void this.showOverlays(session, t);
       this.showAsk(pageUrl, coords.toDip(front.bounds));
@@ -240,15 +254,30 @@ export class AskHost {
     this.overlays = [];
   }
 
-  /** On quit: the pick, its reads, the overlay, the small window and Escape go with the app, and no read starts after. */
-  stop(): void {
+  private stopping: Promise<void> | null = null;
+
+  /**
+   * On quit: the pick, the overlay, the small window and Escape go at once,
+   * no read starts after, and the answer comes once the pick's children have
+   * exited and the reader's state folder is gone, or after `STOP_DEADLINE_MS`,
+   * logged; a second quit gets the same answer. The next start clears what a
+   * stop that ran out of time left.
+   */
+  stop(): Promise<void> {
+    if (this.stopping) return this.stopping;
     this.cool();
     const ask = this.ask;
     this.ask = null;
     ask?.destroy();
-    this.deps.reader.stop();
-    this.stack?.stop();
-    this.deps.frames?.stop();
+    const children = Promise.all([this.deps.reader.stop(), this.stack?.stop(), this.deps.frames?.stop()]).then(() => "done" as const);
+    const deadline = new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), STOP_DEADLINE_MS));
+    this.stopping = Promise.race([children, deadline]).then(
+      (outcome) => {
+        if (outcome === "timeout") this.deps.log.event("ask.stop_timeout", { after_ms: STOP_DEADLINE_MS });
+      },
+      (error: unknown) => this.deps.log.event("ask.stop_failed", { detail: error instanceof Error ? error.name : "unknown" }),
+    );
+    return this.stopping;
   }
 
   // --- the pick ---------------------------------------------------------------
@@ -271,10 +300,13 @@ export class AskHost {
 
   private retarget(session: Session, target: Target): void {
     session.target = target;
+    session.pick += 1;
     this.deps.log.event("ask.target", { kind: target.kind });
     this.drawOverlays(session, this.deps.language().t);
     // The small window follows the pick, beside it as at the press (D8).
-    if (this.ask && !this.ask.isDestroyed()) this.ask.setBounds(askWindowBounds(session.coords.toDip(target.kind === "region" ? target.region : target.window.bounds), screen.getDisplayMatching(session.coords.toDip(target.window.bounds)).workArea, this.ask.getBounds().height));
+    // The screen it opens on is the pick's own: a region drawn on another display takes the small window there.
+    const dip = session.coords.toDip(target.kind === "region" ? target.region : target.window.bounds);
+    if (this.ask && !this.ask.isDestroyed()) this.ask.setBounds(askWindowBounds(dip, screen.getDisplayMatching(dip).workArea, this.askHeight));
     void this.read(session, target);
   }
 
@@ -292,7 +324,9 @@ export class AskHost {
 
   private async read(session: Session, target: Target): Promise<void> {
     const chip: AskTarget = { kind: target.kind, app: target.window.app_name, title: target.window.title };
-    const current = () => this.session === session && session.target === target && session.generation === this.generation;
+    // Current while the pick it began for is the session's pick: a frame arriving redraws the target without making it another pick.
+    const pick = session.pick;
+    const current = () => this.session === session && session.pick === pick && session.generation === this.generation;
     this.send({ session: session.id, picking: true, state: "reading", target: chip, bundle: null, failure: null });
     const [read, frames] = await Promise.all([this.readWindow(session, target.window), session.frames ?? Promise.resolve(null)]);
     if (!current()) return;
@@ -328,6 +362,11 @@ export class AskHost {
       imageState: image ? "captured" : (target.kind === "region" ? session.shots : session.pictures) === null && process.platform === "darwin" ? "permission" : "failed",
       textState: read.snapshot ? "read" : "unavailable",
     });
+    // After the region filter, nothing of the pick may be left (a region of empty desktop): that says nothing either.
+    if (bundle.pieces.length === 0 && bundle.elements.length === 0 && !bundle.focus && !bundle.image) {
+      this.send({ session: session.id, picking: true, state: "failed", target: chip, bundle: null, failure: "read" });
+      return;
+    }
     this.deps.log.event("ask.read", { kind: target.kind, pieces: bundle.pieces.length, elements: bundle.elements.length, picture: image?.source ?? "none", text: bundle.completeness.text, frame: bundle.window.frame, read_after_ms: read.readAt - session.capturedAt });
     this.send({ session: session.id, picking: true, state: "ready", target: chip, bundle, failure: null });
   }
@@ -353,6 +392,8 @@ export class AskHost {
     this.session = null;
     this.generation += 1;
     this.deps.reader.cancel();
+    this.stack?.cancel();
+    this.deps.frames?.cancel();
     for (const overlay of this.overlays) if (!overlay.window.isDestroyed()) overlay.window.hide();
     this.releaseEscape();
     if (!session) return;
@@ -460,6 +501,8 @@ export class AskHost {
     if (overlay.window.isDestroyed()) return;
     const target = session.target;
     overlay.window.webContents.send(PICK_STATE_CHANNEL, {
+      // The page starts afresh only for a new session; a redraw of the same pick (a frame arriving) keeps a press in progress.
+      session: session.id,
       display: overlay.display,
       windows: session.windows.map((window) => ({ rect: session.coords.toDip(window.bounds), app: window.app_name })),
       target: { kind: target.kind, rect: session.coords.toDip(target.kind === "region" ? target.region : target.window.bounds), app: target.window.app_name },
@@ -470,7 +513,7 @@ export class AskHost {
 
   private showAsk(url: string, target: Rectangle): void {
     if (this.ask && (this.ask.isDestroyed() || this.askUrl !== url)) this.dropAsk();
-    const bounds = askWindowBounds(target, screen.getDisplayMatching(target).workArea, this.ask?.getBounds().height);
+    const bounds = askWindowBounds(target, screen.getDisplayMatching(target).workArea, this.ask ? this.askHeight : undefined);
     if (!this.ask) {
       const window = new BrowserWindow({
         ...bounds,
@@ -534,6 +577,7 @@ export class AskHost {
     const ask = this.ask;
     this.ask = null;
     this.askUrl = null;
+    this.askHeight = ASK_WINDOW.initialHeight;
     if (ask && !ask.isDestroyed()) ask.destroy();
   }
 

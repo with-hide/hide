@@ -29,5 +29,9 @@ describe("the small window", () => {
     expect(askWindowResized({ x: 512, y: 200, width: 380, height: 176 }, 5000, SCREEN)?.height).toBe(640);
     expect(askWindowResized({ x: 512, y: 200, width: 380, height: 176 }, 10, SCREEN)?.height).toBe(120);
     expect(askWindowResized({ x: 512, y: 200, width: 380, height: 176 }, "tall", SCREEN)).toBeNull();
+    // A 150% display answers a rounded width; resizing again and again never carries it on.
+    let bounds = { x: 512, y: 200, width: 381, height: 177 };
+    for (const height of [200, 260, 320, 260]) bounds = { ...askWindowResized(bounds, height, SCREEN)!, width: bounds.width + 1 };
+    expect(askWindowResized(bounds, 300, SCREEN)).toEqual({ x: 512, y: 200, width: 380, height: 300 });
   });
 });

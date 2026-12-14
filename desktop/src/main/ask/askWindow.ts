@@ -38,10 +38,16 @@ export function askWindowBounds(target: Rectangle, workArea: Rectangle, height: 
   return { x: Math.round(Math.max(workArea.x, Math.min(x, workArea.x + workArea.width - width))), y: Math.round(y), width, height: tall };
 }
 
-/** The small window grown or shrunk to the height its page asked for, keeping its top where it is unless the bottom would leave the screen. */
+/**
+ * The small window grown or shrunk to the height its page asked for, keeping
+ * its top where it is unless the bottom would leave the screen. Only the
+ * window's place is read from `current`: its size is always the contract's,
+ * since a scaled display rounds what `getBounds` answers and a size read back
+ * and set again would grow by that rounding on every resize.
+ */
 export function askWindowResized(current: Rectangle, height: unknown, workArea: Rectangle): Rectangle | null {
   if (typeof height !== "number" || !Number.isFinite(height)) return null;
   const tall = Math.round(Math.min(Math.max(height, ASK_WINDOW.minHeight), ASK_WINDOW.maxHeight, workArea.height));
   const y = Math.min(current.y, workArea.y + workArea.height - tall);
-  return { ...current, y: Math.max(workArea.y, y), height: tall };
+  return { x: current.x, y: Math.max(workArea.y, y), width: Math.min(ASK_WINDOW.width, workArea.width), height: tall };
 }

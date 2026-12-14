@@ -296,6 +296,14 @@ export class DesktopHost {
     if (this.state.kind === "failed" || this.state.kind === "lost") void this.discover(trigger);
   }
 
+  /** Work a quit waits for besides the host's own (Ask with a hotkey's children and their state, `ask/askHost.ts`), each bounded by its owner. */
+  private readonly quitWork: Promise<unknown>[] = [];
+
+  /** Holds the quit until `work` settles, through the same wait as the browser control's, so a second quit or an update's install waits too. */
+  holdQuitFor(work: Promise<unknown>): void {
+    this.quitWork.push(work.catch(() => undefined));
+  }
+
   quit(): void {
     if (this.quitting) return;
     this.quitting = true;
@@ -309,7 +317,7 @@ export class DesktopHost {
     // Revoke sockets and debugger leases immediately; hold quit only for
     // the bounded authenticated unregister, never for the operator daemon.
     const close = this.browserCdp?.close() ?? Promise.resolve();
-    this.browserControlShutdown = Promise.all([close, this.browserControlFlight]).then(async () => {
+    this.browserControlShutdown = Promise.all([close, this.browserControlFlight, ...this.quitWork]).then(async () => {
       const registration = this.browserControlRegistration;
       this.browserControlRegistration = null;
       if (registration) await this.unregisterBrowserControl(registration);

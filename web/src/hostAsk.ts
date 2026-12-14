@@ -111,11 +111,11 @@ export type AskImage = {
   /** Picture pixels per `unit`: `image px = (screen - area origin) * scale`. */
   scale: number;
   /**
-   * `window`: the picked window alone, as it is drawn, whatever stood in front of it.
-   * `screen`: the screen as it showed at the press (a region, or a window whose own picture could not be taken), other windows included.
+   * `window`: the picked window alone, as it was drawn at the press, whatever stood in front of it.
+   * `screen`: a region, as the screen showed it at the press, other windows included. A window with no picture of its own has none.
    */
   source: "window" | "screen";
-  /** When the picture was taken, in Unix milliseconds: the press for the front window and a region, the click for another window. */
+  /** When the picture was taken, in Unix milliseconds: always the press, for every window and a region alike. */
   takenAt: number;
   /** False when the picture shows only part of what was picked (a region across two displays, a window partly off every display). */
   complete: boolean;
@@ -238,6 +238,24 @@ export function readAskUpdate(value: unknown): AskUpdate | null {
 
 const isCount = (value: unknown): boolean => typeof value === "number" && Number.isInteger(value) && value >= 0;
 const isBounds = (value: unknown): boolean => value === null || (isRecord(value) && isRect(value.screen) && isRect(value.window));
+const isStrings = (value: unknown): boolean => Array.isArray(value) && value.every((item) => typeof item === "string");
+/** An optional field: absent, or of its type. */
+const optional = (value: unknown, check: (value: unknown) => boolean): boolean => value === undefined || check(value);
+const isText = (value: unknown): boolean => typeof value === "string";
+const isShare = (value: unknown): boolean => typeof value === "number" && value >= 0 && value <= 1;
+
+function isPiece(value: unknown, region: boolean): boolean {
+  if (!isRecord(value) || typeof value.role !== "string" || typeof value.text !== "string" || !isCount(value.depth) || typeof value.visible !== "boolean" || !isBounds(value.bounds)) return false;
+  if (!optional(value.ref, isText) || !optional(value.value, isText) || !optional(value.states, isStrings)) return false;
+  // Coverage belongs to a region's pieces only.
+  if (!region) return value.coverage === undefined && value.covered === undefined && value.confidence === undefined;
+  return optional(value.coverage, (coverage) => coverage === "full" || coverage === "partial") && optional(value.covered, isShare) && optional(value.confidence, isShare);
+}
+
+function isElement(value: unknown): boolean {
+  return isRecord(value) && typeof value.ref === "string" && typeof value.role === "string" && typeof value.name === "string" && isStrings(value.actions) && typeof value.visible === "boolean" && isBounds(value.bounds)
+    && optional(value.value, isText) && optional(value.states, isStrings);
+}
 
 function isImage(value: unknown): boolean {
   if (value === null) return true;
@@ -262,9 +280,10 @@ function isAskBundle(value: unknown): value is AskBundle {
   if (!isRecord(app) || typeof app.name !== "string" || typeof app.pid !== "number") return false;
   if (!isRecord(window) || typeof window.id !== "string" || typeof window.title !== "string" || !isRect(window.bounds) || (window.frame !== "visible" && window.frame !== "approximate") || (window.url !== null && typeof window.url !== "string")) return false;
   if (focus !== null && !(isRecord(focus) && typeof focus.ref === "string" && typeof focus.role === "string" && typeof focus.name === "string" && typeof focus.value === "string")) return false;
-  if (!Array.isArray(pieces) || !pieces.every((piece) => isRecord(piece) && typeof piece.role === "string" && typeof piece.text === "string" && isCount(piece.depth) && typeof piece.visible === "boolean" && isBounds(piece.bounds))) return false;
-  if (!Array.isArray(elements) || !elements.every((element) => isRecord(element) && typeof element.ref === "string" && typeof element.role === "string" && typeof element.name === "string" && Array.isArray(element.actions) && typeof element.visible === "boolean" && isBounds(element.bounds))) return false;
-  if (kind === "region" && !(isRecord(value.region) && isRect(value.region.screen) && isRect(value.region.window))) return false;
+  if (!Array.isArray(pieces) || !pieces.every((piece) => isPiece(piece, kind === "region"))) return false;
+  if (!Array.isArray(elements) || !elements.every(isElement)) return false;
+  // A region has its rectangle, and a window pick none.
+  if (kind === "region" ? !(isRecord(value.region) && isRect(value.region.screen) && isRect(value.region.window)) : value.region !== undefined) return false;
   if (!isImage(value.image)) return false;
   // A bundle with neither text nor a picture says nothing; the host sends `failed` for it.
   if (isRecord(completeness) && completeness.text === "unavailable" && value.image === null) return false;

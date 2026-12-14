@@ -24,7 +24,7 @@ describe("the reader", () => {
   });
 
   // A shell script stands in for agent-desktop; Windows runs no shebang, and the rule under test is the same there.
-  it.skipIf(process.platform === "win32")("ends the read in flight and refuses the queued ones on cancel, removes that pick's state after its child exits and never the next pick's, and starts nothing after stop", async () => {
+  it.skipIf(process.platform === "win32")("ends the read in flight and refuses the queued ones on cancel, removes that pick's state after its child exits and never the next pick's, and on stop waits for its child and starts nothing after", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "reader-"));
     dirs.push(dir);
     const file = path.join(dir, "agent-desktop");
@@ -46,7 +46,13 @@ describe("the reader", () => {
     await expect(next).resolves.toEqual([]);
     expect(fs.existsSync(path.join(home, "0"))).toBe(false);
     expect(fs.existsSync(path.join(home, "1", "refs"))).toBe(true);
-    reader.stop();
+    // Stopping during a read answers only once that child has exited and its pick's folder is gone (a quit waits for this).
+    fs.rmSync(path.join(home, "1", "refs"));
+    const reading = reader.listWindows();
+    await vi.waitFor(() => expect(fs.existsSync(path.join(home, "1", "refs"))).toBe(true), { timeout: 5_000 });
+    await reader.stop();
+    await expect(reading).rejects.toBeInstanceOf(AgentDesktopError);
+    expect(fs.existsSync(path.join(home, "1"))).toBe(false);
     await expect(reader.listWindows()).rejects.toMatchObject({ code: "stopped" });
   });
 });

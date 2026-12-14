@@ -67,11 +67,14 @@ function region(from, to) {
 }
 
 window.hidePick.onState((next) => {
+  // A new pick session starts with no hover and no drag of the last one; a redraw of the same pick (a
+  // window's frame arriving, a new target) keeps a press in progress, so the drag still ends as a region.
+  if (!state || state.session !== next.session) {
+    press = null;
+    hover.hidden = true;
+    drag.hidden = true;
+  }
   state = next;
-  // A new pick starts with no hover and no drag of the last one.
-  press = null;
-  hover.hidden = true;
-  drag.hidden = true;
   draw();
 });
 

@@ -23,8 +23,23 @@ const JPEG_QUALITY = 82;
 /** All windows' pictures measured 0.22 to 0.27 s on a Mac with seven windows; past this the pick goes on without one. */
 const CAPTURE_DEADLINE_MS = 4_000;
 
-/** `work`, or null when it has not answered by the deadline: a capture that never answers does not hold the press. */
-function withDeadline<T>(work: Promise<T>): Promise<T | null> {
+/** The capture of each kind still running, a stalled one included; while one runs, no other of its kind starts. */
+const running: Record<"screen" | "window", Promise<unknown> | null> = { screen: null, window: null };
+
+/**
+ * The capture `start` begins, or null when it has not answered by the
+ * deadline, or when one of its kind is still running from an earlier press:
+ * a stalled capture holds no press, never piles up, and its picture, when it
+ * comes, belongs to no later press.
+ */
+function bounded<T>(kind: "screen" | "window", start: () => Promise<T>): Promise<T | null> {
+  if (running[kind]) return Promise.resolve(null);
+  const work = start();
+  const settled = work.then(() => undefined, () => undefined);
+  running[kind] = settled;
+  void settled.then(() => {
+    if (running[kind] === settled) running[kind] = null;
+  });
   return Promise.race([work.catch(() => null), new Promise<null>((resolve) => setTimeout(() => resolve(null), CAPTURE_DEADLINE_MS))]);
 }
 
@@ -32,7 +47,7 @@ function withDeadline<T>(work: Promise<T>): Promise<T | null> {
 export async function captureScreens(displays: readonly Display[]): Promise<ScreenShot[] | null> {
   const width = Math.max(...displays.map((display) => Math.round(display.bounds.width * display.scaleFactor)));
   const height = Math.max(...displays.map((display) => Math.round(display.bounds.height * display.scaleFactor)));
-  const sources = await withDeadline(desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width, height } }));
+  const sources = await bounded("screen", () => desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width, height } }));
   if (!sources) return null;
   const shots: ScreenShot[] = [];
   for (const display of displays) {
@@ -95,7 +110,7 @@ export type WindowPictures = Map<number, NativeImage>;
  */
 export async function captureWindowPictures(): Promise<WindowPictures | null> {
   const edge = ASK_LIMITS.imageLongEdge;
-  const sources = await withDeadline(desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: edge, height: edge }, fetchWindowIcons: false }));
+  const sources = await bounded("window", () => desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: edge, height: edge }, fetchWindowIcons: false }));
   if (!sources) return null;
   const pictures: WindowPictures = new Map();
   for (const source of sources) {
