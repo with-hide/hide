@@ -258,10 +258,16 @@ export class AgentDesktop {
     return this.runAction(["type"], [ref, text], homeDir, ms);
   }
 
-  /** Headless key combo press (`escape`, `cmd+n`, ...) targeting a window or app without focusing it. */
+  /**
+   * Headless key combo press (`escape`, `cmd+n`, ...) targeting a window or
+   * app without focusing it. agent-desktop 1.4.1's `press` takes no
+   * `--timeout-ms` (its `PressArgs` has none, and it refuses the flag), so
+   * the child's own deadline alone bounds it.
+   */
   async actPress(key: string, homeDir: string, options?: { windowId?: string; app?: string }, ms = ACTION_DEADLINE_MS): Promise<unknown> {
     const target = options?.windowId ? ["--window-id", options.windowId] : options?.app ? ["--app", options.app] : [];
-    return this.runAction(["press", ...target], [key], homeDir, ms);
+    const t = within(ms, ACTION_DEADLINE_MS);
+    return this.runAct(["press", ...target, "--", key], t, homeDir);
   }
 
   /** One act verb with its options, then `--` and its words, bounded by `ms` (at most `ACTION_DEADLINE_MS`). */

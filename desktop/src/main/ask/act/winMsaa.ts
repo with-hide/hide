@@ -5,8 +5,11 @@
 //      window that exposes no UIA ScrollPattern or scrollbar (report-round4-apps.md).
 //
 // Both run through the system PowerShell via `SerialChild` -> `spawn.ts` with a
-// tight deadline, passing text via a base64 environment variable so no quoting
-// or injection can occur. Nothing here runs outside Windows.
+// tight deadline. The script goes as `-EncodedCommand` (UTF-16LE, base64) and
+// the text as a base64 environment variable, so no command line quoting or
+// code page touches either: a `-Command` string lost the C# helper's quotes
+// on the way (seen on a Windows 11 laptop, 2026-12-15). Nothing here runs
+// outside Windows.
 
 import type { AdRect } from "../agentDesktop";
 import { SerialChild } from "../serial";
@@ -146,6 +149,11 @@ export type WinBackgroundFallback = {
   stop(): Promise<void>;
 };
 
+/** PowerShell's arguments for `script`: no profile, no prompt, and the script encoded so the command line carries no quote. */
+export function powershellArgs(script: string): string[] {
+  return ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")];
+}
+
 export function msaaCommand(handle: string, bounds: AdRect): string {
   if (!/^\d+$/.test(handle)) throw new Error("a window handle is digits only");
   const args = [handle, Math.round(bounds.x), Math.round(bounds.y), Math.round(bounds.width), Math.round(bounds.height), BOUNDS_TOLERANCE_PX];
@@ -190,7 +198,7 @@ export class WinMsaaFallback implements WinBackgroundFallback {
     const result = await this.child
       .run(
         "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", msaaCommand(handle, bounds)],
+        powershellArgs(msaaCommand(handle, bounds)),
         WIN_ACT_DEADLINE_MS,
         () => ({ ...this.env(), HIDE_ACT_VALUE_B64: encoded }),
         false,
@@ -208,7 +216,7 @@ export class WinMsaaFallback implements WinBackgroundFallback {
     const result = await this.child
       .run(
         "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", wheelCommand(handle, point, direction, amount)],
+        powershellArgs(wheelCommand(handle, point, direction, amount)),
         WIN_ACT_DEADLINE_MS,
         this.env,
         false,

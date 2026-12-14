@@ -228,6 +228,17 @@ export function fieldValueMatches(observed: string, expected: string): boolean {
   return false;
 }
 
+/**
+ * Whether a one-line field holds `expected` with its line breaks dropped or
+ * turned into spaces, as a browser's `<input>` and a native one-line field
+ * do: the write took, and the agent is told the field keeps one line.
+ */
+export function heldOnOneLine(observed: string, expected: string): boolean {
+  if (!/[\r\n\u2028\u2029]/.test(expected)) return false;
+  const seen = normalizeFieldValue(observed);
+  return [expected.replace(/\r\n|[\r\n\u2028\u2029]/g, ""), expected.replace(/\r\n|[\r\n\u2028\u2029]/g, " ")].some((one) => seen === normalizeFieldValue(one));
+}
+
 function rectDistance(a: AdRect | undefined, b: AdRect | undefined): number {
   if (!a || !b) return Number.POSITIVE_INFINITY;
   return Math.abs(a.x - b.x) + Math.abs(a.y - b.y) + Math.abs(a.width - b.width) + Math.abs(a.height - b.height);

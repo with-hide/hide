@@ -3,7 +3,7 @@ import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWi
 import { ActHost, actHostCall, type ActReader } from "./actHost";
 import { isActResult, type ActPicked, type ActReadView, type ActResult } from "./contract";
 import { findScrollbar, fitReadView, nextScrollbarValue, resolveTargetWindow } from "./ladders";
-import { msaaCommand, wheelCommand, type WinBackgroundFallback } from "./winMsaa";
+import { msaaCommand, powershellArgs, wheelCommand, type WinBackgroundFallback } from "./winMsaa";
 
 const WINDOW_SLACK: AdWindow = { id: "w-100", title: "Self DM", app_name: "Slack", pid: 500, bounds: { x: 0, y: 0, width: 800, height: 600 }, is_focused: false, visible: true };
 const WINDOW_CALENDAR: AdWindow = { id: "w-200", title: "Calendar", app_name: "Calendar", pid: 600, bounds: { x: 100, y: 50, width: 900, height: 700 }, is_focused: false, visible: true };
@@ -30,6 +30,8 @@ type FakeWorld = {
   /** Clearing closes the composer instead of emptying it: the field leaves the window. */
   clearRemovesField: boolean;
   composerGone: boolean;
+  /** The composer keeps one line, as a browser's `<input>` does: a line break written into it is dropped. */
+  oneLineField: boolean;
   setValueMode: Mode | "policy_denied" | "perm_denied";
   clickMode: Mode | "unverified_but_applied";
   scrollToMode: "ok" | "unsupported";
@@ -70,6 +72,7 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     shifted: 0,
     clearRemovesField: false,
     composerGone: false,
+    oneLineField: false,
     setValueMode: "ok",
     clickMode: "ok",
     scrollToMode: "ok",
@@ -187,7 +190,7 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
       if (world.setValueMode === "perm_denied") throw new AgentDesktopError("permission", "PERM_DENIED");
       if (world.setValueMode === "unsupported") throw new AgentDesktopError("read", "ACTION_NOT_SUPPORTED");
       if (world.setValueMode === "policy_denied") throw new AgentDesktopError("read", "POLICY_DENIED");
-      if (world.setValueMode === "ok") world.fieldValue = value;
+      if (world.setValueMode === "ok") world.fieldValue = world.oneLineField ? value.replace(/[\r\n]/g, "") : value;
       return {};
     },
     actClear: async (_ref, _home, ms) => {
@@ -350,6 +353,14 @@ describe("ActHost", () => {
     expect(winFill).toMatchObject({ changed: true, via: "msaa_value" });
     expect(winFill.attempts.map((a) => [a.step, a.outcome])).toEqual([["set_value", "unchanged"], ["msaa_value", "verified"]]);
     expect(win.world.msaaBounds).toEqual([{ x: 20, y: 550, width: 600, height: 40 }]);
+  });
+
+  it("takes a one-line field that dropped the line breaks as written, and says so", async () => {
+    const { act, world } = makeHarness({ oneLineField: true });
+    const read = ok(await act({ conversationId: "thread:1", action: { kind: "read" } }));
+    const filled = ok(await act({ conversationId: "thread:1", action: { kind: "fill", ref: refOf(read.read, "Message"), text: "첫 줄\n둘째 줄" } }));
+    expect(filled.observed).toContain("one line");
+    expect(world.fieldValue).toBe("첫 줄둘째 줄");
   });
 
   it("never takes a field that is gone for an emptied one", async () => {
@@ -576,6 +587,11 @@ describe("ActHost", () => {
     expect(findScrollbar(tree, messages, "down")?.name).toBe("Vertical");
     expect(() => msaaCommand("not-digits", { x: 0, y: 0, width: 10, height: 10 })).toThrow();
     expect(wheelCommand("12345", { x: 100, y: 200 }, "down", 3)).toContain("12345");
+    // The script reaches PowerShell encoded: the command line holds no quote for Windows' quoting to strip.
+    const args = powershellArgs(msaaCommand("42", { x: 1, y: 2, width: 3, height: 4 }));
+    expect(args.slice(0, 5)).toEqual(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand"]);
+    expect(args.join(" ")).not.toMatch(/["']/);
+    expect(Buffer.from(args[5]!, "base64").toString("utf16le")).toBe(msaaCommand("42", { x: 1, y: 2, width: 3, height: 4 }));
   });
 
   it("cuts a read to its byte cap, keeping the newest lines and saying how many went", () => {
