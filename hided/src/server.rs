@@ -2137,6 +2137,9 @@ enum ScopedRequest {
     /// `hide bot list`: an external tool reads the tools connected and
     /// the requests waiting (PRD hide-external-control B17).
     AccessList,
+    /// `hide app read|fill|click|scroll|type|press|submit`: read or act inside
+    /// another desktop app's window through the desktop host (mission-156 round 2).
+    AppAct(crate::app_cli::AppActCommand),
 }
 
 impl ScopedRequest {
@@ -2166,6 +2169,7 @@ impl ScopedRequest {
                 | Self::ProjectOpen(..)
                 | Self::WorktreeRemove(..)
                 | Self::AccessList
+                | Self::AppAct(..)
         )
     }
 
@@ -2205,7 +2209,8 @@ impl ScopedRequest {
             | Self::Store(..)
             | Self::AgentProfile(..)
             | Self::Automation(..)
-            | Self::ProjectOpen(..) => Need::Work,
+            | Self::ProjectOpen(..)
+            | Self::AppAct(..) => Need::Work,
             Self::Memory(command) => access::memory_need(command),
             Self::Plan(..) | Self::FoldAsk { .. } | Self::MemoryHook(..) => Need::Agent,
         }
@@ -2333,6 +2338,12 @@ async fn scoped_client_loop(
                         )
                         .ok()
                         .map(ScopedRequest::Thread),
+                        Some("app_act") => serde_json::from_value::<crate::app_cli::AppActCommand>(
+                            value["command"].clone(),
+                        )
+                        .ok()
+                        .filter(crate::app_cli::AppActCommand::valid)
+                        .map(ScopedRequest::AppAct),
                         Some("delivery") => {
                             hide_core::delivery::Command::from_wire(value["command"].clone())
                                 .ok()
@@ -2709,6 +2720,31 @@ async fn scoped_client_loop(
                                                 (code, next)
                                             },
                                         )?
+                                    }
+                                    ScopedRequest::AppAct(command) => {
+                                        let thread_id = core.desk_caller_thread(&cap.pane_id);
+                                        let conversation_id = thread_id.map_or_else(
+                                            || cap.pane_id.clone(),
+                                            |thread| format!("thread:{thread}"),
+                                        );
+                                        let frame = command.host_frame(&conversation_id, thread_id);
+                                        let result = browser_control
+                                            .app_act(&frame)
+                                            .map_err(|(reason, next)| (reason.to_owned(), next))?;
+                                        if command.is_submit() {
+                                            hide_core::diagnostic!(json!({
+                                                "component": "ask_act",
+                                                "kind": "app.submit",
+                                                "conversation_id": conversation_id,
+                                                "thread_id": thread_id,
+                                                "status": result["status"],
+                                                "changed": result["changed"],
+                                                "via": result["via"],
+                                                "code": result["code"],
+                                                "reason": result["reason"],
+                                            }));
+                                        }
+                                        result
                                     }
                                     ScopedRequest::Memory(command) => core
                                         .prepare_memory(

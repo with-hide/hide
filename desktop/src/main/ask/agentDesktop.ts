@@ -61,12 +61,13 @@ export class AgentDesktopError extends Error {
 /** agent-desktop's own deadlines, under the child's. */
 const LIST_DEADLINE_MS = 4_000;
 const SNAPSHOT_DEADLINE_MS = 4_000;
+const ACTION_DEADLINE_MS = 4_000;
 /** The child's deadline: agent-desktop's plus its start. */
 const CHILD_SLACK_MS = 2_000;
 /** A long web page's tree measured 289 KB; a window's read is refused past this rather than cut into broken JSON. */
 const OUTPUT_CAP_BYTES = 8 * 1024 * 1024;
-/** Reads waiting behind the one in flight: a press lists the windows and reads each pickable one (`ask/askHost.ts`, 16 at most). */
-const MAX_WAITING = 17;
+/** Reads and act calls waiting behind the one in flight (a press queues up to 17). */
+const MAX_WAITING = 24;
 
 /** The packaged file name of each system's reader; Linux has none this round. */
 export function agentDesktopFile(platform: NodeJS.Platform): string | null {
@@ -189,6 +190,71 @@ export class AgentDesktop {
     return parseSnapshot(await this.run(["snapshot", "--window-id", windowId, "--include-bounds", "--max-depth", String(ASK_LIMITS.depth), "--timeout-ms", String(SNAPSHOT_DEADLINE_MS)], SNAPSHOT_DEADLINE_MS));
   }
 
+  /** State folder path for one act read session (`<home>-act-<seq>`), owned and cleaned on release or quit. */
+  actFolder(seq: number): string {
+    return `${this.home}-act-${seq}`;
+  }
+
+  /** Releases an earlier act read's state folder once the runner is idle. */
+  releaseActFolder(folder: string): void {
+    void this.child.idle().then(() => this.remove(folder, 0));
+  }
+
+  /** Window list for an act call (not cancelled by a hotkey pick ending). */
+  async actListWindows(homeDir: string): Promise<AdWindow[]> {
+    return parseWindows(await this.runAct(["list-windows", "--timeout-ms", String(LIST_DEADLINE_MS)], LIST_DEADLINE_MS, homeDir));
+  }
+
+  /** Window snapshot for an act call, storing its refs in `homeDir` for follow-up actions. */
+  async actSnapshot(windowId: string, homeDir: string): Promise<AdSnapshot> {
+    return parseSnapshot(
+      await this.runAct(
+        ["snapshot", "--window-id", windowId, "--include-bounds", "--max-depth", String(ASK_LIMITS.depth), "--timeout-ms", String(SNAPSHOT_DEADLINE_MS)],
+        SNAPSHOT_DEADLINE_MS,
+        homeDir,
+      ),
+    );
+  }
+
+  /** Headless accessibility set-value on a ref from `homeDir`'s latest snapshot. */
+  async actSetValue(ref: string, value: string, homeDir: string): Promise<unknown> {
+    return this.runAct(["set-value", "--timeout-ms", String(ACTION_DEADLINE_MS), "--", ref, value], ACTION_DEADLINE_MS, homeDir);
+  }
+
+  /** Headless accessibility clear on a ref from `homeDir`'s latest snapshot. */
+  async actClear(ref: string, homeDir: string): Promise<unknown> {
+    return this.runAct(["clear", "--timeout-ms", String(ACTION_DEADLINE_MS), "--", ref], ACTION_DEADLINE_MS, homeDir);
+  }
+
+  /** Headless accessibility click/press on a ref from `homeDir`'s latest snapshot. */
+  async actClick(ref: string, homeDir: string): Promise<unknown> {
+    return this.runAct(["click", "--timeout-ms", String(ACTION_DEADLINE_MS), "--", ref], ACTION_DEADLINE_MS, homeDir);
+  }
+
+  /** Headless scroll-into-view on a ref from `homeDir`'s latest snapshot. */
+  async actScrollTo(ref: string, homeDir: string): Promise<unknown> {
+    return this.runAct(["scroll-to", "--timeout-ms", String(ACTION_DEADLINE_MS), "--", ref], ACTION_DEADLINE_MS, homeDir);
+  }
+
+  /** Headless directional scroll on a container ref from `homeDir`'s latest snapshot. */
+  async actScroll(ref: string, direction: "up" | "down" | "left" | "right", amount: number, homeDir: string): Promise<unknown> {
+    return this.runAct(["scroll", "--direction", direction, "--amount", String(amount), "--timeout-ms", String(ACTION_DEADLINE_MS), "--", ref], ACTION_DEADLINE_MS, homeDir);
+  }
+
+  /** Headless text typing into a ref from `homeDir`'s latest snapshot. */
+  async actType(ref: string, text: string, homeDir: string): Promise<unknown> {
+    return this.runAct(["type", "--timeout-ms", String(ACTION_DEADLINE_MS), "--", ref, text], ACTION_DEADLINE_MS, homeDir);
+  }
+
+  /** Headless key combo press (`return`, `escape`, `cmd+n`, ...) targeting a window or app without focusing it. */
+  async actPress(key: string, homeDir: string, options?: { windowId?: string; app?: string }): Promise<unknown> {
+    const args = ["press"];
+    if (options?.windowId) args.push("--window-id", options.windowId);
+    else if (options?.app) args.push("--app", options.app);
+    args.push("--", key);
+    return this.runAct(args, ACTION_DEADLINE_MS, homeDir);
+  }
+
   /**
    * A pick ended: the read in flight is ended, every queued one refused, and
    * the pick's state folder removed once its last child has exited, so the
@@ -246,7 +312,9 @@ export class AgentDesktop {
       return;
     }
     for (const entry of entries) {
-      if (entry !== name && !(entry.startsWith(`${name}-`) && /^\d+$/.test(entry.slice(name.length + 1)))) continue;
+      const suffix = entry.startsWith(`${name}-`) ? entry.slice(name.length + 1) : null;
+      const owned = entry === name || (suffix !== null && (/^\d+$/.test(suffix) || /^act-\d+$/.test(suffix)));
+      if (!owned) continue;
       try {
         this.removeFolder(path.join(parent, entry));
       } catch (error) {
@@ -285,6 +353,26 @@ export class AgentDesktop {
       });
     } catch (error) {
       if (error instanceof Cancelled) throw new AgentDesktopError("read", this.stopped ? "stopped" : "cancelled");
+      throw new AgentDesktopError("read", error instanceof Error ? error.message : String(error));
+    }
+    return readEnvelope(result);
+  }
+
+  private async runAct(args: readonly string[], deadlineMs: number, homeDir: string): Promise<unknown> {
+    let result: ChildResult;
+    try {
+      result = await this.child.run(
+        this.file,
+        args,
+        deadlineMs + CHILD_SLACK_MS,
+        () => {
+          if (!this.owned.has(homeDir)) this.owned.set(homeDir, null);
+          return { ...this.env(), AGENT_DESKTOP_HOME: homeDir };
+        },
+        false,
+      );
+    } catch (error) {
+      if (error instanceof Cancelled) throw new AgentDesktopError("read", "stopped");
       throw new AgentDesktopError("read", error instanceof Error ? error.message : String(error));
     }
     return readEnvelope(result);

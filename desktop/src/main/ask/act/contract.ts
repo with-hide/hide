@@ -1,0 +1,467 @@
+// Ask with a hotkey, round 2: the contract between `hided` (`hide app`) and
+// the desktop host's act module (`desktop/src/main/ask/act/`), and the
+// `needs_physical` payload that `takeover` turns into the permission mini.
+//
+// Every app action crosses the existing loopback host gateway (`POST /app-act`,
+// Bearer-authenticated by `BrowserCdpGateway`) and answers one `ActResult`:
+//   - `ok`             background read/act finished; `changed` says whether the
+//                      re-read observed a change, and `read` holds fresh refs
+//   - `needs_physical` background ladder could not achieve the effect; `reason`
+//                      and `physical` name the exact physical step to ask for
+//   - `refused`        precondition or system error, with a stable `code`
+
+import { ASK_LIMITS } from "../../../../../web/src/hostAsk";
+
+/** One act call's overall deadline in the desktop host (bounded, principle 15). */
+export const ACT_DEADLINE_MS = 14_000;
+
+/** Maximum request body accepted on `POST /app-act`, in bytes. */
+export const ACT_MAX_BODY_BYTES = 64 * 1024;
+
+/** Maximum text length accepted for `fill` / `type`, in characters. */
+export const ACT_MAX_TEXT_CHARS = 16_000;
+
+/** Maximum scroll amount accepted in one `scroll` call. */
+export const ACT_MAX_SCROLL_AMOUNT = 50;
+
+/** Maximum number of attempts recorded in one ladder trace. */
+export const ACT_MAX_ATTEMPTS = 8;
+
+/**
+ * Keys that submit a message or form and therefore belong to `hide app submit`,
+ * never `hide app press` (A4: "써줘" stops at the box; only "보내줘" sends).
+ */
+export const ACT_SUBMIT_KEYS: ReadonlySet<string> = new Set([
+  "return",
+  "enter",
+  "kp_enter",
+  "numpadenter",
+  "cmd+return",
+  "cmd+enter",
+  "ctrl+return",
+  "ctrl+enter",
+  "meta+return",
+  "meta+enter",
+  "command+return",
+  "command+enter",
+  "control+return",
+  "control+enter",
+]);
+
+/** Reused caps for each `ActReadView` so results stay bounded like `AskBundle`. */
+export const ACT_READ_LIMITS = {
+  textChars: ASK_LIMITS.textChars,
+  pieceChars: ASK_LIMITS.pieceChars,
+  elements: ASK_LIMITS.elements,
+  nameChars: ASK_LIMITS.nameChars,
+  valueChars: ASK_LIMITS.valueChars,
+  depth: ASK_LIMITS.depth,
+} as const;
+
+export type ActDirection = "up" | "down" | "left" | "right";
+
+export type ActTargetSelector = {
+  /** Named app (e.g. "Calendar", "캘린더"); resolved to its frontmost window. Omit to use the picked window. */
+  app?: string;
+  /** Specific agent-desktop window id (e.g. "w-12345"). */
+  windowId?: string;
+};
+
+export type ActAction =
+  | { kind: "read" }
+  | { kind: "fill"; ref: string; text: string }
+  | { kind: "click"; ref: string }
+  | { kind: "scroll"; direction?: ActDirection; ref?: string; amount?: number }
+  | { kind: "type"; text: string; ref?: string }
+  | { kind: "press"; key: string; ref?: string }
+  | { kind: "submit"; ref?: string };
+
+/** Host call frame sent by `hided` over `POST /app-act`. */
+export type ActRequest = {
+  /** Conversation or pane id for audit logging and takeover routing (e.g. "thread:42", "pane:h1:p1", "local"). */
+  conversationId: string;
+  /** Numeric Hide Bot thread id when called from a Hide Bot seat; used by `takeover` for phone 내 차례. */
+  threadId?: number;
+  target?: ActTargetSelector;
+  action: ActAction;
+};
+
+/** Screen coordinates in the bundle's `unit` (`point` on macOS, `pixel` on Windows). */
+export type PhysicalPoint = {
+  x: number;
+  y: number;
+  unit: "point" | "pixel";
+};
+
+/** Exact physical action `takeover` asks permission for and runs via `--headed`. */
+export type PhysicalAction =
+  | {
+      kind: "click";
+      app: string;
+      windowId: string;
+      windowTitle: string;
+      ref?: string;
+      label: string;
+      point: PhysicalPoint;
+    }
+  | {
+      kind: "fill";
+      app: string;
+      windowId: string;
+      windowTitle: string;
+      ref?: string;
+      label: string;
+      point: PhysicalPoint;
+      text: string;
+    }
+  | {
+      kind: "type";
+      app: string;
+      windowId: string;
+      windowTitle: string;
+      ref?: string;
+      label: string;
+      point: PhysicalPoint;
+      text: string;
+    }
+  | {
+      kind: "press";
+      app: string;
+      windowId: string;
+      windowTitle: string;
+      ref?: string;
+      label: string;
+      point?: PhysicalPoint;
+      key: string;
+    }
+  | {
+      kind: "scroll";
+      app: string;
+      windowId: string;
+      windowTitle: string;
+      ref?: string;
+      label: string;
+      point: PhysicalPoint;
+      direction: ActDirection;
+      amount: number;
+    }
+  | {
+      kind: "submit";
+      method: "click" | "press";
+      app: string;
+      windowId: string;
+      windowTitle: string;
+      ref?: string;
+      label: string;
+      point?: PhysicalPoint;
+      key?: string;
+    };
+
+export type ActReadElement = {
+  /** Fresh ref from this read; valid only until the next read. */
+  ref: string;
+  role: string;
+  name: string;
+  value?: string;
+  states?: string[];
+  actions: string[];
+  visible: boolean;
+};
+
+export type ActReadPiece = {
+  role: string;
+  text: string;
+  depth: number;
+  ref?: string;
+  value?: string;
+  states?: string[];
+  visible: boolean;
+};
+
+export type ActReadView = {
+  /** Monotonic read id for this session; its refs become stale once a newer read runs. */
+  readId: string;
+  readAt: number;
+  unit: "point" | "pixel";
+  app: { name: string; pid: number };
+  window: { id: string; title: string; url: string | null };
+  focus: { ref: string; role: string; name: string; value: string } | null;
+  pieces: ActReadPiece[];
+  elements: ActReadElement[];
+  complete: boolean;
+  dropped: Record<string, number>;
+};
+
+export type ActStepOutcome = "verified" | "unchanged" | "unsupported" | "denied" | "failed";
+
+export type ActStepAttempt = {
+  step: string;
+  outcome: ActStepOutcome;
+  detail?: string;
+};
+
+export type ActPhysicalReason =
+  | "no_background_action"
+  | "unchanged_after_background"
+  | "policy_denied"
+  | "no_scrollable_container";
+
+export type ActRefusalCode =
+  | "no_target"
+  | "app_not_found"
+  | "window_not_found"
+  | "stale_ref"
+  | "element_not_found"
+  | "use_submit"
+  | "permission_denied"
+  | "unsupported_os"
+  | "host_unavailable"
+  | "busy"
+  | "timed_out"
+  | "read_failed"
+  | "invalid_request";
+
+export type ActResult =
+  | {
+      status: "ok";
+      changed: boolean;
+      via: string;
+      observed: string;
+      attempts: ActStepAttempt[];
+      read: ActReadView;
+    }
+  | {
+      status: "needs_physical";
+      changed: false;
+      reason: ActPhysicalReason;
+      message: string;
+      attempts: ActStepAttempt[];
+      physical: PhysicalAction;
+      read: ActReadView;
+    }
+  | {
+      status: "refused";
+      changed: false;
+      code: ActRefusalCode;
+      message: string;
+      nextAction: string;
+    };
+
+export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
+  "no_target",
+  "app_not_found",
+  "window_not_found",
+  "stale_ref",
+  "element_not_found",
+  "use_submit",
+  "permission_denied",
+  "unsupported_os",
+  "host_unavailable",
+  "busy",
+  "timed_out",
+  "read_failed",
+  "invalid_request",
+]);
+
+export const ACT_PHYSICAL_REASONS: ReadonlySet<ActPhysicalReason> = new Set([
+  "no_background_action",
+  "unchanged_after_background",
+  "policy_denied",
+  "no_scrollable_container",
+]);
+
+const DIRECTIONS: ReadonlySet<string> = new Set(["up", "down", "left", "right"]);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+const isNonEmptyLine = (value: unknown, max: number): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= max && !hasControlChar(value);
+
+/** Whether `ref` has the `@<id>` shape used by agent-desktop and `hide app`. */
+export function isActRef(value: unknown): value is string {
+  return typeof value === "string" && value.length >= 2 && value.length <= 128 && value.startsWith("@") && !/\s/.test(value) && !hasControlChar(value);
+}
+
+/** Normalizes a key combo string to lowercase trimmed form for submit-key checks. */
+export function normalizeKeyCombo(key: string): string {
+  return key
+    .trim()
+    .toLowerCase()
+    .split("+")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join("+");
+}
+
+/** Whether `key` is a submit key combo refused on `hide app press` (must use `hide app submit`). */
+export function isSubmitKey(key: string): boolean {
+  return ACT_SUBMIT_KEYS.has(normalizeKeyCombo(key));
+}
+
+function parseTarget(value: unknown): ActTargetSelector | undefined | null {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) return null;
+  const target: ActTargetSelector = {};
+  if (value.app !== undefined) {
+    if (!isNonEmptyLine(value.app, 256)) return null;
+    target.app = value.app;
+  }
+  if (value.windowId !== undefined) {
+    if (!isNonEmptyLine(value.windowId, 128)) return null;
+    target.windowId = value.windowId;
+  }
+  return target;
+}
+
+function parseAction(value: unknown): ActAction | null {
+  if (!isRecord(value) || typeof value.kind !== "string") return null;
+  switch (value.kind) {
+    case "read":
+      return { kind: "read" };
+    case "fill":
+      if (!isActRef(value.ref) || typeof value.text !== "string" || value.text.length > ACT_MAX_TEXT_CHARS) return null;
+      return { kind: "fill", ref: value.ref, text: value.text };
+    case "click":
+      if (!isActRef(value.ref)) return null;
+      return { kind: "click", ref: value.ref };
+    case "scroll": {
+      const hasDirection = value.direction !== undefined;
+      const hasRef = value.ref !== undefined;
+      if (hasDirection === hasRef) return null;
+      let amount: number | undefined;
+      if (value.amount !== undefined) {
+        if (typeof value.amount !== "number" || !Number.isInteger(value.amount) || value.amount < 1 || value.amount > ACT_MAX_SCROLL_AMOUNT) return null;
+        amount = value.amount;
+      }
+      if (hasDirection) {
+        if (typeof value.direction !== "string" || !DIRECTIONS.has(value.direction)) return null;
+        return { kind: "scroll", direction: value.direction as ActDirection, ...(amount === undefined ? {} : { amount }) };
+      }
+      if (!isActRef(value.ref)) return null;
+      return { kind: "scroll", ref: value.ref, ...(amount === undefined ? {} : { amount }) };
+    }
+    case "type":
+      if (typeof value.text !== "string" || value.text.length === 0 || value.text.length > ACT_MAX_TEXT_CHARS) return null;
+      if (value.ref !== undefined && !isActRef(value.ref)) return null;
+      return { kind: "type", text: value.text, ...(value.ref === undefined ? {} : { ref: value.ref }) };
+    case "press":
+      if (!isNonEmptyLine(value.key, 64)) return null;
+      if (value.ref !== undefined && !isActRef(value.ref)) return null;
+      return { kind: "press", key: value.key, ...(value.ref === undefined ? {} : { ref: value.ref }) };
+    case "submit":
+      if (value.ref !== undefined && !isActRef(value.ref)) return null;
+      return { kind: "submit", ...(value.ref === undefined ? {} : { ref: value.ref }) };
+    default:
+      return null;
+  }
+}
+
+/** Validates an incoming `POST /app-act` body from `hided`, or returns null. */
+export function parseActRequest(value: unknown): ActRequest | null {
+  if (!isRecord(value)) return null;
+  if (!isNonEmptyLine(value.conversationId, 256)) return null;
+  let threadId: number | undefined;
+  if (value.threadId !== undefined && value.threadId !== null) {
+    if (typeof value.threadId !== "number" || !Number.isInteger(value.threadId) || value.threadId <= 0) return null;
+    threadId = value.threadId;
+  }
+  const target = parseTarget(value.target);
+  if (target === null) return null;
+  const action = parseAction(value.action);
+  if (!action) return null;
+  return {
+    conversationId: value.conversationId,
+    ...(threadId === undefined ? {} : { threadId }),
+    ...(target === undefined ? {} : { target }),
+    action,
+  };
+}
+
+function isPoint(value: unknown): value is PhysicalPoint {
+  return (
+    isRecord(value) &&
+    typeof value.x === "number" &&
+    Number.isFinite(value.x) &&
+    typeof value.y === "number" &&
+    Number.isFinite(value.y) &&
+    (value.unit === "point" || value.unit === "pixel")
+  );
+}
+
+function isPhysicalAction(value: unknown): value is PhysicalAction {
+  if (!isRecord(value) || typeof value.kind !== "string") return false;
+  if (typeof value.app !== "string" || typeof value.windowId !== "string" || typeof value.windowTitle !== "string" || typeof value.label !== "string") return false;
+  if (value.ref !== undefined && typeof value.ref !== "string") return false;
+  switch (value.kind) {
+    case "click":
+      return isPoint(value.point);
+    case "fill":
+    case "type":
+      return isPoint(value.point) && typeof value.text === "string";
+    case "press":
+      return typeof value.key === "string" && (value.point === undefined || isPoint(value.point));
+    case "scroll":
+      return isPoint(value.point) && typeof value.direction === "string" && DIRECTIONS.has(value.direction) && typeof value.amount === "number" && Number.isInteger(value.amount) && value.amount >= 1;
+    case "submit":
+      return (value.method === "click" || value.method === "press") && (value.point === undefined || isPoint(value.point)) && (value.key === undefined || typeof value.key === "string");
+    default:
+      return false;
+  }
+}
+
+function isReadView(value: unknown): value is ActReadView {
+  if (!isRecord(value)) return false;
+  if (typeof value.readId !== "string" || typeof value.readAt !== "number" || (value.unit !== "point" && value.unit !== "pixel")) return false;
+  if (!isRecord(value.app) || typeof value.app.name !== "string" || typeof value.app.pid !== "number") return false;
+  if (!isRecord(value.window) || typeof value.window.id !== "string" || typeof value.window.title !== "string" || (value.window.url !== null && typeof value.window.url !== "string")) return false;
+  if (value.focus !== null && !(isRecord(value.focus) && typeof value.focus.ref === "string" && typeof value.focus.role === "string" && typeof value.focus.name === "string" && typeof value.focus.value === "string")) return false;
+  return Array.isArray(value.pieces) && Array.isArray(value.elements) && typeof value.complete === "boolean" && isRecord(value.dropped);
+}
+
+function isAttempt(value: unknown): value is ActStepAttempt {
+  return (
+    isRecord(value) &&
+    typeof value.step === "string" &&
+    (value.outcome === "verified" || value.outcome === "unchanged" || value.outcome === "unsupported" || value.outcome === "denied" || value.outcome === "failed") &&
+    (value.detail === undefined || typeof value.detail === "string")
+  );
+}
+
+/** Validates an `ActResult` envelope against the contract. */
+export function isActResult(value: unknown): value is ActResult {
+  if (!isRecord(value) || typeof value.status !== "string" || typeof value.changed !== "boolean") return false;
+  if (value.status === "ok") {
+    return typeof value.via === "string" && typeof value.observed === "string" && Array.isArray(value.attempts) && value.attempts.every(isAttempt) && isReadView(value.read);
+  }
+  if (value.status === "needs_physical") {
+    return (
+      value.changed === false &&
+      typeof value.reason === "string" &&
+      ACT_PHYSICAL_REASONS.has(value.reason as ActPhysicalReason) &&
+      typeof value.message === "string" &&
+      Array.isArray(value.attempts) &&
+      value.attempts.every(isAttempt) &&
+      isPhysicalAction(value.physical) &&
+      isReadView(value.read)
+    );
+  }
+  if (value.status === "refused") {
+    return (
+      value.changed === false &&
+      typeof value.code === "string" &&
+      ACT_REFUSAL_CODES.has(value.code as ActRefusalCode) &&
+      typeof value.message === "string" &&
+      typeof value.nextAction === "string"
+    );
+  }
+  return false;
+}

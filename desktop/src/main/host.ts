@@ -182,6 +182,7 @@ export class DesktopHost {
    */
   private readonly externals: ExternalFiles;
   private browserCdp: BrowserCdpGateway | null = null;
+  private appActHandler: ((request: unknown) => Promise<unknown>) | null = null;
   private browserControlAddress: { endpoint: string; token: string } | null = null;
   private browserControlRegistration: { daemon: Attached; credential: string } | null = null;
   private browserControlEpoch = 0;
@@ -298,6 +299,11 @@ export class DesktopHost {
 
   /** Work a quit waits for besides the host's own (Ask with a hotkey's children and their state, `ask/askHost.ts`), each bounded by its owner. */
   private readonly quitWork: Promise<unknown>[] = [];
+
+  /** Registers the desktop app-action handler (`desktop/src/main/ask/act/`) on the loopback host gateway. */
+  setAppActHandler(handler: ((request: unknown) => Promise<unknown>) | null): void {
+    this.appActHandler = handler;
+  }
 
   /** Holds the quit until `work` settles, through the same wait as the browser control's, so a second quit or an update's install waits too. */
   holdQuitFor(work: Promise<unknown>): void {
@@ -1384,6 +1390,16 @@ export class DesktopHost {
       externalOpen: (reported, page) => this.agentExternalOpen(reported, page),
       externalRead: (grant, file, limit) => this.externals.readPart(grant, file, limit),
       still: (scope) => browsers.still(scope),
+      appAct: (request) =>
+        this.appActHandler
+          ? this.appActHandler(request)
+          : Promise.resolve({
+              status: "refused",
+              changed: false,
+              code: "unsupported_os",
+              message: "App actions are not available on this system",
+              nextAction: "See docs/INSTALL.md for system support",
+            }),
       chromeVersion,
       log: (event, fields) => this.log.event(event, fields),
     });

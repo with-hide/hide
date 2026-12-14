@@ -56,6 +56,8 @@ export type AskHostDeps = {
   notify: (id: string, title: string, body: string) => void;
   /** The small window was hidden or closed: whether the app's last window closed is asked again (`index.ts`). */
   windowsChanged: () => void;
+  /** Called when a pick settles on a window so `ActHost` knows the default target for `hide app`. */
+  onPickedTarget?: (target: { app: string; pid: number; windowId: string; title: string }) => void;
   /** `dist/`, where the preloads are; the overlay page is in its `static/`. */
   distDir: string;
   chord: string;
@@ -379,6 +381,7 @@ export class AskHost {
       return;
     }
     this.deps.log.event("ask.read", { kind: target.kind, pieces: bundle.pieces.length, elements: bundle.elements.length, picture: image?.source ?? "none", text: bundle.completeness.text, frame: bundle.window.frame, read_after_ms: read.readAt - session.capturedAt });
+    this.deps.onPickedTarget?.({ app: bundle.app.name, pid: bundle.app.pid, windowId: bundle.window.id, title: bundle.window.title });
     this.send({ session: session.id, picking: true, state: "ready", target: chip, bundle, failure: null });
   }
 
@@ -413,6 +416,10 @@ export class AskHost {
     for (const overlay of this.overlays) if (!overlay.window.isDestroyed()) overlay.window.hide();
     this.releaseEscape();
     if (!session) return;
+    if (why === "sent") {
+      const picked = session.target.window;
+      this.deps.onPickedTarget?.({ app: picked.app_name, pid: picked.pid, windowId: picked.id, title: picked.title });
+    }
     this.deps.log.event("ask.pick_ended", { why });
     if (this.last?.session === session.id) this.send({ ...this.last, picking: false });
     if (this.ask && !this.ask.isDestroyed()) this.ask.setAlwaysOnTop(false);

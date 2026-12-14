@@ -77,6 +77,7 @@ const TOPICS: &[&str] = &[
     "session",
     "memory",
     "thread",
+    "app",
 ];
 
 /// What a value must be for the command's parser to take it.
@@ -691,6 +692,37 @@ const BROWSER_TARGET: &[Arg] = &[
 
 const UP_DOWN: Input = OneOf(&["up", "down"]);
 const UP_DOWN_OR_REF: Input = Either(&UP_DOWN, &Ref);
+const DIRECTIONS: Input = OneOf(&["up", "down", "left", "right"]);
+const DIRECTION_OR_REF: Input = Either(&DIRECTIONS, &Ref);
+const APP_BASE_OPTIONS: &[Opt] = &[
+    optional("--app", Text),
+    optional("--window", Key),
+    switch("--json"),
+];
+const APP_SCROLL_OPTIONS: &[Opt] = &[
+    optional("--amount", Unsigned32),
+    optional("--app", Text),
+    optional("--window", Key),
+    switch("--json"),
+];
+const APP_REF_OPTIONS: &[Opt] = &[
+    optional("--ref", Ref),
+    optional("--app", Text),
+    optional("--window", Key),
+    switch("--json"),
+];
+const APP_REF_ARG: Arg = Arg {
+    name: "ref",
+    value: Ref,
+    required: true,
+    value_with: None,
+};
+const APP_OPT_REF_ARG: Arg = Arg {
+    name: "ref",
+    value: Ref,
+    required: false,
+    value_with: None,
+};
 const REF_OR_POINT: Input = Either(&Ref, &Point);
 const SPACE: Input = OneOf(&["css", "image"]);
 
@@ -3698,6 +3730,71 @@ pub const COMMANDS: &[Spec] = &[
     spec(&["memory", "stale"], CARD_AND_REASON, &[], &[]),
     spec(&["memory", "release"], CARD, &[switch("--json")], &[]),
     spec(&["memory", "recheck"], CARD, &[switch("--json")], &[]),
+    // `hide app`: read and act inside another desktop app's window through the
+    // desktop host (mission-156 round 2).
+    spec(&["app", "read"], &[], APP_BASE_OPTIONS, &[]),
+    Spec {
+        words: &["app", "fill"],
+        arguments: &[
+            APP_REF_ARG,
+            Arg {
+                name: "text",
+                value: Any,
+                required: true,
+                value_with: None,
+            },
+        ],
+        repeats: None,
+        needs_one_of: &[],
+        options: APP_BASE_OPTIONS,
+        rest: Some(Rest::Arguments),
+        answers: &[],
+        refusals: &[],
+    },
+    spec(&["app", "click"], &[APP_REF_ARG], APP_BASE_OPTIONS, &[]),
+    spec(
+        &["app", "scroll"],
+        &[Arg {
+            name: "target",
+            value: DIRECTION_OR_REF,
+            required: true,
+            value_with: None,
+        }],
+        APP_SCROLL_OPTIONS,
+        &[],
+    ),
+    Spec {
+        words: &["app", "type"],
+        arguments: &[Arg {
+            name: "text",
+            value: Filled,
+            required: true,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: APP_REF_OPTIONS,
+        rest: Some(Rest::Arguments),
+        answers: &[],
+        refusals: &[],
+    },
+    spec(
+        &["app", "press"],
+        &[Arg {
+            name: "key",
+            value: Text,
+            required: true,
+            value_with: None,
+        }],
+        APP_REF_OPTIONS,
+        &[],
+    ),
+    spec(
+        &["app", "submit"],
+        &[APP_OPT_REF_ARG],
+        APP_BASE_OPTIONS,
+        &[],
+    ),
 ];
 
 /// A topic inside a topic: its next word is the command's verb.
@@ -3841,6 +3938,10 @@ pub const VERBS: &[(&str, &str)] = &[
         "show where a connection stands, or every connection",
     ),
     ("stop", "stop a watch"),
+    (
+        "submit",
+        "send a message or submit a form in an app when the operator asked to send",
+    ),
     ("switch", "switch a device to another connection"),
     ("take", "take a mission over as its Conductor"),
     ("type", "type text into a page"),
@@ -4179,6 +4280,7 @@ const ENVELOPE_TOPICS: &[&str] = &[
     "session",
     "memory",
     "thread",
+    "app",
 ];
 
 /// Where each topic's printed line carries the answer and, when the
@@ -4738,6 +4840,7 @@ mod tests {
                 | CommandKind::Links(_)
                 | CommandKind::Session(_)
                 | CommandKind::Thread(_)
+                | CommandKind::App(_)
                 | CommandKind::Memory { .. })
         )
     }

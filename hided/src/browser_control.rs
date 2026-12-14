@@ -29,6 +29,10 @@ const MAX_REQUESTS: usize = 8;
 /// external tools.
 const MAX_RELAYS: usize = 4;
 const MAX_ANSWER_BYTES: u64 = 16 * 1024;
+/// Maximum JSON answer returned by the desktop host's `/app-act` endpoint (re-read bundle + attempts).
+const MAX_ACT_ANSWER_BYTES: u64 = 512 * 1024;
+/// Global HTTP timeout for `/app-act` (above desktop host `ACT_DEADLINE_MS` = 14 s).
+const ACT_REQUEST_TIMEOUT: Duration = Duration::from_secs(18);
 /// The most of an outside file one `external_read` asks of the window, which
 /// is what the window accepts (`contracts/outside-reads.json`, the window's
 /// own reading of it in `desktop/src/main/browserCdp.ts`); no caller asks
@@ -550,6 +554,33 @@ impl BrowserControl {
         )
     }
 
+    /// Ask with a hotkey, round 2: forwards a `hide app` request to this
+    /// machine's desktop host (`/app-act`), which runs the bundled
+    /// `agent-desktop` child and re-reads the window.
+    pub fn app_act(&self, request: &Value) -> Result<Value, Failure> {
+        let _slot = self.acquire()?;
+        let host = self.own_host()?.ok_or((
+            "host_unavailable",
+            "Open the Hide desktop app on this computer and retry",
+        ))?;
+        let response = post_window_with(&host, "/app-act", request, ACT_REQUEST_TIMEOUT)
+            .map_err(|error| match error {
+                ureq::Error::StatusCode(503) => (
+                    "host_unavailable",
+                    "Open the Hide desktop app on this computer and retry",
+                ),
+                ureq::Error::Timeout(_) => (
+                    "timed_out",
+                    "Run `hide app read` to check the window's current state",
+                ),
+                _ => (
+                    "host_unavailable",
+                    "Reconnect the Hide desktop app and retry",
+                ),
+            })?;
+        json_answer_limit(response, MAX_ACT_ANSWER_BYTES)
+    }
+
     /// Whether any desktop window is registered, here or on a linked node.
     pub fn has_window(&self) -> bool {
         matches!(self.own_host(), Ok(Some(_)) | Err(_))
@@ -844,7 +875,20 @@ fn post_window(
     path: &str,
     body: &Value,
 ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
-    agent()
+    post_window_with(host, path, body, REQUEST_TIMEOUT)
+}
+
+fn post_window_with(
+    host: &Host,
+    path: &str,
+    body: &Value,
+    timeout: Duration,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .max_redirects(0)
+        .proxy(None)
+        .build()
         .post(format!("{}{path}", host.endpoint))
         .header("Authorization", format!("Bearer {}", host.token))
         .header("Content-Type", "application/json")
@@ -852,11 +896,18 @@ fn post_window(
 }
 
 /// A window's JSON answer, read up to `MAX_ANSWER_BYTES`.
-fn json_answer(mut response: ureq::http::Response<ureq::Body>) -> Result<Value, Failure> {
+fn json_answer(response: ureq::http::Response<ureq::Body>) -> Result<Value, Failure> {
+    json_answer_limit(response, MAX_ANSWER_BYTES)
+}
+
+fn json_answer_limit(
+    mut response: ureq::http::Response<ureq::Body>,
+    limit: u64,
+) -> Result<Value, Failure> {
     let bytes = response
         .body_mut()
         .with_config()
-        .limit(MAX_ANSWER_BYTES)
+        .limit(limit)
         .read_to_vec()
         .map_err(|_| unavailable())?;
     serde_json::from_slice(&bytes).map_err(|_| unavailable())
@@ -1836,5 +1887,43 @@ mod tests {
         assert!(registry.caller(pid, "/checkout").is_ok());
         registry.release(&make(token)).unwrap();
         assert!(registry.caller(pid, "/checkout").is_err());
+    }
+
+    #[test]
+    fn app_act_forwards_with_control_token_and_refuses_without_host() {
+        let registry = BrowserControl::default();
+        let req = json!({"conversationId": "thread:7", "action": {"kind": "read"}});
+        assert_eq!(registry.app_act(&req).unwrap_err().0, "host_unavailable");
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let token = "a".repeat(40);
+        let expected_auth = format!("authorization: bearer {token}");
+        let server = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            let text = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+            assert!(text.starts_with("post /app-act http/1.1"), "{text}");
+            assert!(text.contains(&expected_auth), "{text}");
+            let body = r#"{"status":"ok","changed":false,"via":"read","observed":"ok","attempts":[],"read":{"readId":"r-1"}}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        });
+        registry
+            .register(Registration {
+                owner_pid: std::process::id() as i32,
+                endpoint: format!("http://127.0.0.1:{port}"),
+                token,
+            })
+            .unwrap();
+        let answer = registry.app_act(&req).unwrap();
+        server.join().unwrap();
+        assert_eq!(answer["status"], "ok");
+        assert_eq!(answer["via"], "read");
     }
 }

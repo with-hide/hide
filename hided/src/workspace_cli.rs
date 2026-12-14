@@ -755,6 +755,29 @@ pub fn request_memory(
     })
 }
 
+/// `hide app read|fill|click|scroll|type|press|submit`: forwarded by `hided`
+/// to the desktop host's act module over its loopback gateway.
+pub fn request_app_act(
+    credential: &mut Credential,
+    command: &crate::app_cli::AppActCommand,
+) -> Result<Value, String> {
+    const APP_ACT_TIMEOUT: Duration = Duration::from_secs(22);
+    let action = !matches!(command.action, crate::app_cli::AppActAction::Read);
+    credential.run(|path, after| {
+        let reference = read_reference(path)?;
+        let request_id = fresh_request_id()?;
+        run_exchange_within(
+            path,
+            &reference,
+            json!({"type":"app_act","request_id":request_id,"command":command}),
+            &request_id,
+            action,
+            APP_ACT_TIMEOUT,
+            after,
+        )
+    })
+}
+
 /// `hide thread list|read|ask` and an outside connection's `hide bot
 /// list|read|send|reply`: answered by the core without a shell.
 pub fn request_thread(

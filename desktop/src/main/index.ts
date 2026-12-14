@@ -2,7 +2,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { app, BrowserWindow, globalShortcut, Menu } from "electron";
+import { app, BrowserWindow, globalShortcut, Menu, screen } from "electron";
 import { loadEnv } from "./env";
 import { DesktopHost } from "./host";
 import { HostLog } from "./log";
@@ -14,7 +14,9 @@ import { recordUncaught } from "./uncaught";
 import { APP_ID } from "./notificationPermission";
 import { registerRemoteScheme } from "./remoteScreens";
 import { AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from "./ask/agentDesktop";
+import { ActHost, WinMsaaFallback } from "./ask/act";
 import { AskHost } from "./ask/askHost";
+import { coordsFor } from "./ask/coords";
 import { AskHotkey, askAccelerator, askChord, askHotkeyFile, askSupported } from "./ask/hotkey";
 import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
 import { watchLastWindow } from "./resident";
@@ -68,6 +70,7 @@ if (!app.requestSingleInstanceLock()) {
   // (macOS and Windows), and the core and its agents keep running.
   // Ask with a hotkey's own windows waiting hidden do not count, so they never keep a ready update from installing (`resident.ts`).
   let ask: AskHost | null = null;
+  let act: ActHost | null = null;
   const lastWindowCheck = watchLastWindow(app, () => BrowserWindow.getAllWindows(), (window) => ask?.owns(window) ?? false, () => host.installOnWindowClose(), () => app.quit());
 
   // Ask with a hotkey (D1, D5): the reader the app ships, the switch, and the session they drive; none on a system without the feature.
@@ -90,6 +93,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on("before-quit", () => {
     hotkey?.stop();
     // The quit waits (bounded) for the pick's children to exit and the reader's state to go; the host's own hold carries it.
+    if (act) host.holdQuitFor(act.stop());
     if (ask) host.holdQuitFor(ask.stop());
     tray?.destroy();
     globalShortcut.unregisterAll();
@@ -137,16 +141,31 @@ if (!app.requestSingleInstanceLock()) {
         const reader = new AgentDesktop(readerFile, () => readerEnvironment(env.inherited), readerHome(app.getPath("userData")), {
           cleanupFailed: (fields) => log.event("ask.reader_cleanup_failed", fields),
         });
+        const stack = process.platform === "darwin" ? new MacStack() : null;
+        act = new ActHost({
+          platform: process.platform,
+          ownPid: process.pid,
+          reader,
+          stack,
+          winFallback: process.platform === "win32" ? new WinMsaaFallback(() => readerEnvironment(env.inherited)) : null,
+          displays: () => {
+            const coords = coordsFor(process.platform, screen);
+            return screen.getAllDisplays().map((display) => coords.toNative(display.bounds));
+          },
+          log,
+        });
+        host.setAppActHandler((request) => act!.handle(request));
         ask = new AskHost({
           log,
           reader,
           frames: process.platform === "win32" ? new WindowFrames(() => readerEnvironment(env.inherited)) : null,
-          stack: process.platform === "darwin" ? new MacStack() : null,
+          stack,
           daemonUrl: () => host.daemonUrl(),
           openHide: () => host.openHideBot(),
           language: () => ({ code: language.language, t: language.t }),
           notify: (id, title, body) => host.notifyHost(id, title, body),
           windowsChanged: lastWindowCheck,
+          onPickedTarget: (target) => act?.setPickedTarget(target),
           distDir: __dirname,
           chord,
           background: __HIDE_BACKGROUND__,

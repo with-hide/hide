@@ -86,6 +86,7 @@ async function fixture(options: { loseFirstOpenResponse?: boolean; alwaysLoseRes
   const externalOpens: { path: string; page: boolean }[] = [];
   const externalReads: { grant: string; file: string | null; limit: number }[] = [];
   const stills: CdpScope[] = [];
+  const appActs: unknown[] = [];
   let sequence = 20;
   let incarnation: number | null = 1;
   const changed = (retirement?: CdpRetirement) => { for (const listener of listeners) listener(retirement); };
@@ -104,6 +105,10 @@ async function fixture(options: { loseFirstOpenResponse?: boolean; alwaysLoseRes
     still: async (scope) => {
       stills.push(scope);
       return scope.display_id === "d1" ? { jpeg: new Uint8Array([0xff, 0xd8, 0xff]) } : { failure: "not_loaded" };
+    },
+    appAct: async (request) => {
+      appActs.push(request);
+      return { status: "ok", changed: false, via: "read", observed: "read", attempts: [], read: { readId: "r-1" } };
     },
     chromeVersion: "144.0.0.0",
     now: () => time,
@@ -149,7 +154,7 @@ async function fixture(options: { loseFirstOpenResponse?: boolean; alwaysLoseRes
     shutdown.push(async () => { client.socket.terminate(); });
     return client;
   }
-  return { gateway, address, capability, client, first, second, foreign, pages, changed, attached, leasedFor, opened, actions, externalOpens, externalReads, stills,
+  return { gateway, address, capability, client, first, second, foreign, pages, changed, attached, leasedFor, opened, actions, externalOpens, externalReads, stills, appActs,
     authority: (value: boolean) => { incarnation = value ? 1 : null; changed(); },
     incarnate: (value: number) => { incarnation = value; changed(); }, advance: (milliseconds: number) => { time += milliseconds; } };
 }
@@ -884,6 +889,22 @@ describe("scoped desktop CDP public boundary", () => {
     authority(false);
     expect((await ask(scope)).status).toBe(409);
     expect(stills).toEqual([scope, { ...scope, display_id: "d2" }]);
+  });
+
+  it("forwards /app-act to the desktop act handler only with the control token", async () => {
+    const { address, appActs } = await fixture();
+    const body = JSON.stringify({ conversationId: "thread:4", action: { kind: "read" } });
+    expect(await customRequest(`${address.endpoint}/app-act`, "POST", { "content-type": "application/json" }, body)).toBe(401);
+    expect(await customRequest(`${address.endpoint}/app-act`, "POST", { authorization: `Bearer ${address.token}`, "content-type": "application/json" }, "{bad")).toBe(400);
+    expect(appActs).toEqual([]);
+    const response = await fetch(`${address.endpoint}/app-act`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${address.token}`, "content-type": "application/json" },
+      body,
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: "ok", via: "read" });
+    expect(appActs).toEqual([{ conversationId: "thread:4", action: { kind: "read" } }]);
   });
 
   it("revokes everything a node's ended link authorized and stays available for the next", async () => {

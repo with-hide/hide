@@ -73,6 +73,12 @@ type Options = {
    * asks, with the control token, for a display of an area the core authorized.
    */
   still?: (scope: CdpScope) => Promise<{ jpeg: Uint8Array } | { failure: string }>;
+  /**
+   * Ask with a hotkey, round 2: an agent's `hide app` command, forwarded by
+   * `hided` with the control token to the desktop host's act module
+   * (`desktop/src/main/ask/act/`).
+   */
+  appAct?: (request: unknown) => Promise<unknown>;
   log: (event: string, fields: Record<string, string | number | boolean>) => void;
   chromeVersion: string;
   /** Wall clock is a platform boundary; protocol/server timers stay native. */
@@ -131,6 +137,10 @@ const MAX_HTTP_REQUESTS = 16;
 const MAX_PENDING = 32;
 const MAX_SESSIONS = 64;
 const MAX_BODY_BYTES = 16 * 1024;
+/** Maximum body for `POST /app-act` (fill/type text up to 16k chars plus envelope). */
+const MAX_APP_ACT_BODY_BYTES = 64 * 1024;
+/** Socket/request bound for `POST /app-act`, above `ACT_DEADLINE_MS` (14 s). */
+const APP_ACT_TIMEOUT_MS = 20_000;
 /** The most of an outside file one `/external-read` answers, which hided never asks past (`contracts/outside-reads.json`). */
 export const MAX_EXTERNAL_READ_BYTES = outsideReads.max_read_bytes;
 const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
@@ -405,12 +415,12 @@ export class BrowserCdpGateway {
     response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
     response.end(JSON.stringify(value));
   }
-  private async body(request: IncomingMessage): Promise<unknown> {
+  private async body(request: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<unknown> {
     const chunks: Buffer[] = [];
     let bytes = 0;
     for await (const chunk of request) {
       bytes += Buffer.byteLength(chunk as Buffer);
-      if (bytes > MAX_BODY_BYTES) throw new ProtocolError("Request body too large", 413);
+      if (bytes > maxBytes) throw new ProtocolError("Request body too large", 413);
       chunks.push(Buffer.from(chunk as Buffer));
     }
     return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
@@ -454,6 +464,14 @@ export class BrowserCdpGateway {
         if (this.options.incarnation(scope) === null) { this.reply(response, 409, { error: "Workspace area is no longer authorized" }); return; }
         const still = await this.options.still(scope);
         this.replyBytes(response, "failure" in still ? still : { bytes: still.jpeg });
+        return;
+      }
+      if (path === "/app-act" && request.method === "POST" && this.options.appAct) {
+        if (!this.controlled(request, response)) return;
+        // Extend the socket timeout for this bounded act call (ladder + re-read can take up to ACT_DEADLINE_MS).
+        request.socket.setTimeout(APP_ACT_TIMEOUT_MS);
+        const body = await this.body(request, MAX_APP_ACT_BODY_BYTES);
+        this.reply(response, 200, await this.options.appAct(body));
         return;
       }
       if (path === "/connect" && request.method === "POST") {

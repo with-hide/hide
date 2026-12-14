@@ -18,7 +18,8 @@ export class SerialChild {
   private queue: Promise<unknown> = Promise.resolve();
   private waiting = 0;
   private stopped = false;
-  /** Bumped by `cancel`: a run queued under an older one never starts. */
+  private runningCancellable = true;
+  /** Bumped by `cancel`: a cancellable run queued under an older one never starts. */
   generation = 0;
 
   private readonly maxWaiting: number;
@@ -34,8 +35,17 @@ export class SerialChild {
     return this.runner.busy;
   }
 
-  /** The child's result, or `Cancelled` when a cancel or a stop came first; `busy` past the waiting cap. */
-  run(file: string, args: readonly string[], timeoutMs: number, env: () => Record<string, string | undefined>): Promise<ChildResult> {
+  /**
+   * The child's result, or `Cancelled` when a cancel (for cancellable runs) or
+   * a stop came first; `busy` past the waiting cap.
+   */
+  run(
+    file: string,
+    args: readonly string[],
+    timeoutMs: number,
+    env: () => Record<string, string | undefined>,
+    cancellable = true,
+  ): Promise<ChildResult> {
     if (this.stopped) return Promise.reject(new Cancelled());
     if (this.waiting >= this.maxWaiting) return Promise.reject(new Error("busy"));
     this.waiting += 1;
@@ -43,23 +53,29 @@ export class SerialChild {
     const turn = this.queue.then(async () => {
       this.waiting -= 1;
       // Checked again here, once the run before this one has exited.
-      if (generation !== this.generation || this.stopped) throw new Cancelled();
-      return this.runner.run(file, args, timeoutMs, env());
+      if (this.stopped || (cancellable && generation !== this.generation)) throw new Cancelled();
+      this.runningCancellable = cancellable;
+      try {
+        return await this.runner.run(file, args, timeoutMs, env());
+      } finally {
+        this.runningCancellable = true;
+      }
     });
     this.queue = turn.catch(() => undefined);
     return turn;
   }
 
-  /** Ends the child in flight and refuses every run still waiting. */
+  /** Ends a cancellable child in flight and refuses every cancellable run still waiting. */
   cancel(): void {
     this.generation += 1;
-    this.runner.stop();
+    if (this.runningCancellable) this.runner.stop();
   }
 
-  /** As `cancel`, for good; answers once the last child has exited. */
+  /** As `cancel`, for good; ends any child in flight and answers once the last child has exited. */
   stop(): Promise<void> {
     this.stopped = true;
-    this.cancel();
+    this.generation += 1;
+    this.runner.stop();
     return this.idle();
   }
 

@@ -1203,6 +1203,11 @@ impl Core {
         Ok(value)
     }
 
+    /// The Hide Bot thread a Desk seat caller runs in, if any (`hide app` submit logging and takeover routing).
+    pub fn desk_caller_thread(&self, caller: &str) -> Option<u64> {
+        lock_recover(&self.runtime).desk_caller_thread(caller)
+    }
+
     /// `hide thread ask` (PRD Hide Bot 2 B18): the caller's thread asks the
     /// operator; the runtime refuses any caller but a Hide Bot thread's
     /// agent in its seat.
