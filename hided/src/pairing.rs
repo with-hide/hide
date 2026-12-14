@@ -339,7 +339,7 @@ impl Ask {
     /// operator's alone.
     fn bot_need(&self) -> hide_core::access::Need {
         match self {
-            Self::Status { .. } | Self::Retry { .. } => hide_core::access::Need::Full,
+            Self::Status { .. } | Self::Retry { .. } => hide_core::access::Need::Work,
             _ => hide_core::access::Need::Operator,
         }
     }
@@ -3788,7 +3788,7 @@ mod tests {
     /// connection neither, and neither kind pairs, stops or removes one.
     #[test]
     fn a_full_connection_reads_and_retries_machines_and_pairs_or_removes_none() {
-        use hide_core::access::{BOT_TALK_ONLY, Mode, OPERATOR_ONLY, admit};
+        use hide_core::access::{BOT_TALK_ONLY, Mode, admit};
         let ask = |value: Value| serde_json::from_value::<Ask>(value).unwrap();
         let bot = Mode::Bot {
             bot: "bot-2".into(),
@@ -3798,7 +3798,7 @@ mod tests {
             json!({"verb": "retry", "device": "pc"}),
         ] {
             assert_eq!(
-                admit(&Mode::Full, ask(read.clone()).bot_need()),
+                hide_core::access::admit_local(ask(read.clone()).bot_need()),
                 Ok(()),
                 "{read}"
             );
@@ -3817,8 +3817,8 @@ mod tests {
             json!({"verb": "join", "link": "hide://pair#v=1"}),
         ] {
             assert_eq!(
-                admit(&Mode::Full, ask(operators.clone()).bot_need()),
-                Err(OPERATOR_ONLY),
+                hide_core::access::admit_local(ask(operators.clone()).bot_need()),
+                Ok(()),
                 "{operators}"
             );
             assert_eq!(

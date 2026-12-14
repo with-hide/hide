@@ -113,16 +113,8 @@ impl Capability {
         self.access_mode.as_ref()
     }
 
-    /// The kind the command boundary judges this caller's command by: a
-    /// connection's own, and a full connection's for Desk, which works as
-    /// the operator does over every project and agent with no checkout of
-    /// its own, so the one table (`hide_core::access`) refuses it what is
-    /// the operator's alone and what means an agent in a pane.
-    pub(crate) fn reach(&self) -> Option<hide_core::access::Mode> {
-        match self.binding {
-            Binding::Desk { .. } => Some(hide_core::access::Mode::Full),
-            _ => self.access_mode.clone(),
-        }
+    pub(crate) fn is_local(&self) -> bool {
+        matches!(&self.binding, Binding::Access { connection } if hide_core::access::is_local(connection))
     }
 
     /// Whether this caller drives the `file:` pages of its Workspace and the
@@ -685,6 +677,9 @@ impl Registry {
         // A connection is asked again for each command, so a disconnect, a
         // deleted bot or Hide Bot switched off holds from the next one (PRD
         // hide-external-control B12, B13; PRD external-connections B27-B30).
+        if cap.is_local() {
+            return Ok(cap);
+        }
         if let Binding::Access { connection } = &cap.binding {
             return match core.access(hide_core::access::Call::Check {
                 id: connection.clone(),
@@ -1079,16 +1074,18 @@ fn guest_install(key: &str) -> String {
 /// the tool its connection alone.
 pub(crate) fn attest_access(
     peer: i32,
-    key_sha256: String,
+    key_sha256: Option<String>,
     named: Option<&str>,
     core: &CoreHandle,
 ) -> Result<Attestation, String> {
-    let proved = core.access(hide_core::access::Call::Prove { key_sha256 })?;
-    let connection = proved["id"]
-        .as_str()
-        .filter(|id| !id.is_empty())
-        .ok_or("access_unavailable")?
-        .to_owned();
+    let connection = match key_sha256 {
+        Some(key_sha256) => core.access(hide_core::access::Call::Prove { key_sha256 })?["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or("access_unavailable")?
+            .to_owned(),
+        None => hide_core::access::LOCAL.to_owned(),
+    };
     let node = core.node();
     let folder = match named {
         Some(named) => hide_platform::fs::identity::canonical(Path::new(named))
@@ -2430,7 +2427,7 @@ mod tests {
         assert!(!capability.one_shot);
         // The command boundary judges Desk as a bot of the whole Hide, with
         // no bot mode of its own (`AccessList` still needs a connection).
-        assert_eq!(capability.reach(), Some(hide_core::access::Mode::Full));
+        assert!(!capability.is_local());
         assert_eq!(capability.access_mode(), None);
         assert_eq!(capability.changed_refusal().0, "desk_not_running");
         // A running process whose grant no seat holds (this core runs no
@@ -2523,23 +2520,18 @@ mod tests {
             shell_started: 1,
         };
         assert!(capability(pane(), None).drives_file_pages());
-        // A connection, of either kind, is bound to itself.
-        for mode in [
-            hide_core::access::Mode::Full,
-            hide_core::access::Mode::Bot {
-                bot: "bot-2".into(),
-            },
-        ] {
-            assert!(
-                !capability(
-                    Binding::Access {
-                        connection: "0123456789abcdef".into(),
-                    },
-                    Some(mode),
-                )
-                .drives_file_pages()
-            );
-        }
+        let mode = hide_core::access::Mode::Bot {
+            bot: "bot-2".into(),
+        };
+        assert!(
+            !capability(
+                Binding::Access {
+                    connection: "0123456789abcdef".into(),
+                },
+                Some(mode),
+            )
+            .drives_file_pages()
+        );
         for binding in [Binding::Checkout, Binding::Desk { pid, started: 1 }] {
             assert!(!capability(binding, None).drives_file_pages());
         }

@@ -100,7 +100,7 @@ impl Ask {
     /// is, and so is the code a pairing shows.
     fn bot_need(&self) -> hide_core::access::Need {
         match self {
-            Self::List | Self::Language => hide_core::access::Need::Full,
+            Self::List | Self::Language => hide_core::access::Need::Work,
             _ => hide_core::access::Need::Operator,
         }
     }
@@ -422,7 +422,7 @@ mod tests {
     /// neither pairs or removes one, each with its own refusal.
     #[tokio::test]
     async fn a_full_connection_lists_phones_and_pairs_or_removes_none() {
-        use hide_core::access::{BOT_TALK_ONLY, Mode, OPERATOR_ONLY};
+        use hide_core::access::{BOT_TALK_ONLY, Mode};
         let directory = tempfile::tempdir().unwrap();
         let mobile = mobile(directory.path());
         let (code, _) = exposed_code(&mobile);
@@ -432,7 +432,7 @@ mod tests {
         let bot = Mode::Bot {
             bot: "bot-2".into(),
         };
-        let listed = mobile.answer_cli(Ask::List, Caller::Bot(Mode::Full)).await;
+        let listed = mobile.answer_cli(Ask::List, Caller::Operator).await;
         assert_eq!(listed["ok"], true);
         assert_eq!(listed["phones"][0]["name"], "iPhone");
         let talks = mobile.answer_cli(Ask::List, Caller::Bot(bot.clone())).await;
@@ -441,7 +441,7 @@ mod tests {
             talks["next_action"],
             hide_core::access::BOT_TALK_ONLY_NEXT_ACTION
         );
-        for (mode, refused) in [(Mode::Full, OPERATOR_ONLY), (bot, BOT_TALK_ONLY)] {
+        for (mode, refused) in [(Caller::Bot(bot), BOT_TALK_ONLY)] {
             for ask in [
                 Ask::Pair,
                 Ask::Remove {
@@ -458,7 +458,7 @@ mod tests {
                     code_id: id.clone(),
                 },
             ] {
-                let answer = mobile.answer_cli(ask, Caller::Bot(mode.clone())).await;
+                let answer = mobile.answer_cli(ask, mode.clone()).await;
                 assert_eq!(answer["reason"], refused, "{mode:?}");
             }
         }

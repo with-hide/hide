@@ -1475,6 +1475,7 @@ pub const COMMANDS: &[Spec] = &[
         needs_one_of: &[],
         options: &[
             required("--body", Body),
+            optional("--from", Key),
             repeated("--file", Text, crate::attachments::MAX_FILES),
             required("--intent", Key),
             switch("--json"),
@@ -1490,6 +1491,7 @@ pub const COMMANDS: &[Spec] = &[
         needs_one_of: &[],
         options: &[
             required("--body", Body),
+            optional("--from", Key),
             repeated("--file", Text, crate::attachments::MAX_FILES),
             required("--intent", Key),
             switch("--json"),
@@ -1560,7 +1562,7 @@ pub const COMMANDS: &[Spec] = &[
         // external-connections D-13, B19).
         needs_one_of: &["--bot", "--full"],
         options: &[
-            required("--name", Key),
+            optional("--name", Key),
             cleared("--bot", Text, &["--full"]),
             exclusive("--full", &["--bot"]),
             switch("--no-wait"),
@@ -5427,6 +5429,10 @@ mod tests {
         (
             "--status",
             "by design: a mission node's status (working, done, dropped) and a plan step's, which can also go back to planned",
+        ),
+        (
+            "--from",
+            "a program name on bot send and reply, a starting position on session read",
         ),
         (
             "--name",

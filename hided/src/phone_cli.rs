@@ -189,7 +189,9 @@ fn pair(env: &Env, words: &Words) -> Result<(Value, String), Refused> {
         code: refusal.code,
     };
     // The daemon refuses a pane again by what the kernel says of the caller.
-    if env.pane_id.is_some() || env.access.is_some() {
+    if env.pane_id.is_some()
+        || crate::access_cli::bot_selected(env).map_err(|code| refused(&code))?
+    {
         return Err(refused("phone_pair_from_pane"));
     }
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {

@@ -731,7 +731,7 @@ fn installed(home: &std::path::Path, state_dir: &std::path::Path) -> bool {
 
 fn carried(env: &Env, ssh: bool) -> Result<(), String> {
     use std::io::Read as _;
-    if env.pane_id.is_some() || env.access.is_some() {
+    if env.pane_id.is_some() || crate::access_cli::bot_selected(env)? {
         return Err("device_from_pane".to_owned());
     }
     use crate::workspace_cli::NoCarrier;
@@ -812,10 +812,7 @@ fn operators(env: &Env) -> Result<(), Refused> {
         return Err(Refused::code("device_from_pane"));
     }
     // A bot, named or the one key this home keeps, in either mode.
-    if crate::access_cli::tool_key(env)
-        .map_err(|code| Refused::code(&code))?
-        .is_some()
-    {
+    if crate::access_cli::bot_selected(env).map_err(|code| Refused::code(&code))? {
         return Err(Refused::code(hide_core::access::OPERATOR_ONLY));
     }
     Ok(())

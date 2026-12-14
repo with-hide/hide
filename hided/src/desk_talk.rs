@@ -92,7 +92,13 @@ impl Waits {
     /// caller id naming the folder as well (review round 2).
     fn take(&self, caller: &str) -> Result<Held<'_>, String> {
         let connection = match hide_core::workspace_control::Caller::parse(caller) {
-            hide_core::workspace_control::Caller::Access { connection, .. } => connection,
+            hide_core::workspace_control::Caller::Access { connection, .. } => {
+                if hide_core::access::is_local(connection) {
+                    hide_core::access::LOCAL
+                } else {
+                    connection
+                }
+            }
             _ => caller,
         };
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
@@ -257,19 +263,21 @@ pub fn send(
     caller: &str,
     command: DeskThreadCommand,
 ) -> Result<Value, String> {
-    let (thread, bot, text, files, intent) = match command {
+    let (thread, bot, text, files, intent, from) = match command {
         DeskThreadCommand::Send {
             bot,
             text,
             files,
             intent,
-        } => (None, bot, text, files, intent),
+            from,
+        } => (None, bot, text, files, intent, from),
         DeskThreadCommand::Reply {
             thread,
             text,
             files,
             intent,
-        } => (Some(thread), None, text, files, intent),
+            from,
+        } => (Some(thread), None, text, files, intent, from),
         _ => return Err("invalid_request".to_owned()),
     };
     // Only an outside connection posts here; anyone else is refused before
@@ -314,7 +322,7 @@ pub fn send(
     if !stages.is_empty() {
         send["stages"] = json!(stages);
     }
-    crate::desk_thread_call::talk(core, attachments, keyed, caller, send)
+    crate::desk_thread_call::talk(core, attachments, keyed, caller, send, from)
 }
 
 /// A connection's read (B8, B15): the files its replies carry, each as a

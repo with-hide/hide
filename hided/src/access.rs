@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use hide_agent_hooks::hook_request::install::{AccessAsk, PaneRequest};
 use hide_core::access::{
     APPROVAL_OPERATOR_ONLY, BOT_OFF, BOT_TALK_ONLY, BOT_UNKNOWN, CODE_ALPHABET, CODE_LEN, Call,
-    IN_FLIGHT, MODE_REQUIRED, Mode, NEEDS_AGENT, OPERATOR_ONLY, SPAWN_PARENT, key_hash,
-    normalize_code, reservable_name, valid_key,
+    IN_FLIGHT, MODE_REQUIRED, NEEDS_AGENT, OPERATOR_ONLY, SPAWN_PARENT, key_hash, normalize_code,
+    valid_key,
 };
 use hide_core::engine::EngineHandle;
 use serde_json::{Value, json};
@@ -80,7 +80,7 @@ pub fn next_action(reason: &str) -> Option<&'static str> {
             "A connection, or one the operator made, has this name; ask the operator to disconnect it in Settings > External connections, or choose another --name, then run hide bot request again"
         }
         "access_code_invalid" => {
-            "The code is wrong, used or older than ten minutes; ask the operator for a new code and run hide bot join with it"
+            "The code is unknown, expired or used. On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>."
         }
         "access_join_pending" => {
             "This home has a join that did not finish; run the hide bot join command it names again to finish it, then run this one"
@@ -184,16 +184,6 @@ pub(crate) fn answer_bootstrap(
     engine: Option<&EngineHandle>,
     port: u16,
 ) -> (Value, Option<PathBuf>) {
-    let key = match ask {
-        AccessAsk::Request { key, .. }
-        | AccessAsk::Join { key, .. }
-        | AccessAsk::Status { key }
-        | AccessAsk::Leave { key }
-        | AccessAsk::Use { key, .. } => key,
-    };
-    if !valid_key(key) {
-        return (refused("invalid_request"), None);
-    }
     // An agent in a pane is never a tool, whatever its environment says
     // (D-08, B8): a peer that descends from a pane's program, of this
     // core's engine, is refused before any key is looked at.
@@ -205,34 +195,19 @@ pub(crate) fn answer_bootstrap(
         note("access.from_pane", None, "access_from_pane");
         return (refused("access_from_pane"), None);
     }
-    let key_sha256 = key_hash(key);
-    let call = match ask {
-        AccessAsk::Request {
-            name, bot, full, ..
-        } => {
-            if !reservable_name(name) {
-                return (refused("invalid_request"), None);
-            }
-            // Both is no request a tool could have meant (D-13); neither is
-            // refused by the core for a key it does not know, since a known
-            // key is answered where it stands.
-            let mode = match (bot, full) {
-                (Some(_), true) => return (refused(MODE_REQUIRED), None),
-                (Some(bot), false) => Some(Mode::Bot { bot: bot.clone() }),
-                (None, true) => Some(Mode::Full),
-                (None, false) => None,
-            };
-            let Some(id) = fresh_id() else {
-                return (refused("access_unavailable"), None);
-            };
-            Call::Request {
-                name: name.clone(),
-                key_sha256,
-                program: program_of(peer),
-                id,
-                mode,
-            }
+    let key_sha256 = match ask {
+        AccessAsk::Join { key, .. }
+        | AccessAsk::Status { key }
+        | AccessAsk::Leave { key }
+        | AccessAsk::Use { key, .. }
+            if valid_key(key) =>
+        {
+            Some(key_hash(key))
         }
+        AccessAsk::Local { .. } => None,
+        _ => return (refused("invalid_request"), None),
+    };
+    let call = match ask {
         AccessAsk::Join { code, .. } => {
             // A code is a code or nothing: a malformed one says what a
             // spent one does, so its shape tells a guesser nothing more.
@@ -242,13 +217,17 @@ pub(crate) fn answer_bootstrap(
             };
             Call::Join {
                 code,
-                key_sha256,
+                key_sha256: key_sha256.expect("join key"),
                 program: program_of(peer),
             }
         }
-        AccessAsk::Status { .. } => Call::Status { key_sha256 },
-        AccessAsk::Leave { .. } => Call::Leave { key_sha256 },
-        AccessAsk::Use { folder, .. } => {
+        AccessAsk::Status { .. } => Call::Status {
+            key_sha256: key_sha256.expect("status key"),
+        },
+        AccessAsk::Leave { .. } => Call::Leave {
+            key_sha256: key_sha256.expect("leave key"),
+        },
+        AccessAsk::Use { folder, .. } | AccessAsk::Local { folder } => {
             let folder = folder.as_deref();
             return match use_credential(peer, request, key_sha256, folder, registry, core, port) {
                 Ok(path) => match hide_platform::path::to_wire(&path) {
@@ -268,7 +247,7 @@ pub(crate) fn answer_bootstrap(
 fn use_credential(
     peer: i32,
     request: &PaneRequest,
-    key_sha256: String,
+    key_sha256: Option<String>,
     folder: Option<&str>,
     registry: &Registry,
     core: &CoreHandle,
@@ -312,6 +291,9 @@ pub(crate) fn pairing_caller(
             key_sha256: key_hash(key),
         })
         .map_err(|reason| refused(&reason))?;
+    if proved["state"] == "operator" {
+        return Ok(crate::pairing::Caller::Operator);
+    }
     let mode = serde_json::from_value(proved["mode"].clone())
         .map_err(|_| refused("access_unavailable"))?;
     Ok(crate::pairing::Caller::Bot(mode))
