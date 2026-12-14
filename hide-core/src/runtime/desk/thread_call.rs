@@ -2051,7 +2051,8 @@ pub(super) mod tests {
     fn a_hotkey_message_s_picked_window_is_its_conversation_s_until_the_next() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _received) = started(root.path());
-        let picked = |window: &str| json!({"app": "Slack", "pid": 42, "window_id": window, "title": "DM"});
+        let picked =
+            |window: &str| json!({"app": "Slack", "pid": 42, "window_id": window, "title": "DM"});
         let ask = |text: &str, window: &str| json!({"send": {"text": text, "source": "hotkey", "picked": picked(window)}});
         let kept = |runtime: &Runtime, thread: u64| {
             runtime
@@ -2065,8 +2066,16 @@ pub(super) mod tests {
         assert_eq!(kept(&runtime, 1).as_deref(), Some("w-1"));
         call(&mut runtime, ask("보내줘", "w-2")).unwrap();
         assert_eq!(kept(&runtime, 1).as_deref(), Some("w-2"));
-        call(&mut runtime, json!({"send": {"thread": 1, "text": "그리고", "picked": picked("w-9")}})).unwrap();
-        assert_eq!(kept(&runtime, 1).as_deref(), Some("w-2"), "only a hotkey message names the window");
+        call(
+            &mut runtime,
+            json!({"send": {"thread": 1, "text": "그리고", "picked": picked("w-9")}}),
+        )
+        .unwrap();
+        assert_eq!(
+            kept(&runtime, 1).as_deref(),
+            Some("w-2"),
+            "only a hotkey message names the window"
+        );
         let long = "x".repeat(crate::model::DESK_PICKED_BYTES + 1);
         assert_eq!(
             call(&mut runtime, ask("길어", &long)).unwrap_err(),

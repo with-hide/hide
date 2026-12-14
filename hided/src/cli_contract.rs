@@ -3838,7 +3838,10 @@ pub const VERBS: &[(&str, &str)] = &[
         "between two Hides: carry a call to the other machine",
     ),
     ("catalog", "list what can be started, for choosing"),
-    ("click", "click an element or a point of a page or an app window"),
+    (
+        "click",
+        "click an element or a point of a page or an app window",
+    ),
     ("close", "end a mission with its outcome, or close a View"),
     ("connect", "attach a page's display for driving"),
     ("console", "show a page's console messages"),
@@ -3913,7 +3916,10 @@ pub const VERBS: &[(&str, &str)] = &[
     ("retry", "try a failed connection again now"),
     ("run", "run an automation now"),
     ("screenshot", "save a picture of a page or an element"),
-    ("scroll", "scroll a page or an app window, or bring an element into view"),
+    (
+        "scroll",
+        "scroll a page or an app window, or bring an element into view",
+    ),
     ("search", "find things by words"),
     ("select", "bring a View to the front of its area"),
     ("send", "send a letter or keys, or post to a Hide Bot bot"),

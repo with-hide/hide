@@ -216,7 +216,8 @@ pub fn forward(
 /// A send whose answer was lost may have gone, so it is never retried
 /// blind (principle 11): the caller reads the window first.
 fn refusal(error: HostCallError, submit: bool) -> Failure {
-    const SUBMIT_UNKNOWN: &str = "It may have been sent: run `hide app read` and check before sending again";
+    const SUBMIT_UNKNOWN: &str =
+        "It may have been sent: run `hide app read` and check before sending again";
     match error {
         HostCallError::TimedOut | HostCallError::Unreachable if submit => {
             ("unconfirmed", SUBMIT_UNKNOWN)
@@ -272,9 +273,7 @@ fn valid_field_text(text: &str) -> bool {
 
 /// Why `fill` or `type` refused its text as too long.
 fn text_too_long() -> String {
-    format!(
-        "the text is at most {MAX_TEXT_BYTES} bytes (UTF-8); shorten it\n{USAGE}"
-    )
+    format!("the text is at most {MAX_TEXT_BYTES} bytes (UTF-8); shorten it\n{USAGE}")
 }
 
 /// A line break `type` would play as Return, which sends in a chat (A4):
@@ -285,8 +284,7 @@ fn has_line_break(text: &str) -> bool {
 }
 
 /// Why `type` refused its text, with the command that writes it.
-const TYPE_LINE_BREAK: &str =
-    "hide app type takes one line: a line break is a Return key, which sends; write text with line breaks with `hide app fill <ref> <text>`";
+const TYPE_LINE_BREAK: &str = "hide app type takes one line: a line break is a Return key, which sends; write text with line breaks with `hide app fill <ref> <text>`";
 
 pub(crate) fn valid_ref(value: &str) -> bool {
     value.starts_with('@')
@@ -382,9 +380,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
         "type" if words.len() == 1 && has_line_break(words[0]) => {
             return Err(TYPE_LINE_BREAK.to_owned());
         }
-        "fill" | "type"
-            if words.last().is_some_and(|text| text.len() > MAX_TEXT_BYTES) =>
-        {
+        "fill" | "type" if words.last().is_some_and(|text| text.len() > MAX_TEXT_BYTES) => {
             return Err(text_too_long());
         }
         "type" if words.len() == 1 && !words[0].is_empty() && amount.is_none() => {
@@ -754,7 +750,11 @@ mod tests {
         assert!(parse(words(&["read", "--app", "  "]).iter()).is_err());
         let trimmed = parse(words(&["read", "--app", " Slack "]).iter()).unwrap();
         assert_eq!(
-            trimmed.command.target.and_then(|target| target.app).as_deref(),
+            trimmed
+                .command
+                .target
+                .and_then(|target| target.app)
+                .as_deref(),
             Some("Slack")
         );
     }
@@ -802,7 +802,8 @@ mod tests {
         let mut cut = ok.clone();
         cut["read"]["complete"] = json!(true);
         cut["read"]["dropped"] = json!({"bytes": 12});
-        cut["read"]["lists"] = json!([{"role": "list", "shown": 40, "total": 900, "range": "complete"}]);
+        cut["read"]["lists"] =
+            json!([{"role": "list", "shown": 40, "total": 900, "range": "complete"}]);
         assert!(
             format_result(&cut)
                 .contains("read cut: left out: bytes 12; partly read: list 40 of 900 rows"),

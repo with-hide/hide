@@ -2933,7 +2933,11 @@ impl Runtime {
     /// (mission-156 round 2, A2): `hide app` acts on it by default.
     pub(crate) fn desk_caller_picked(&self, caller: &str) -> Option<&crate::model::DeskPicked> {
         let thread = self.desk_caller_thread(caller)?;
-        self.desk.picked.iter().find(|(kept, _)| *kept == thread).map(|(_, picked)| picked)
+        self.desk
+            .picked
+            .iter()
+            .find(|(kept, _)| *kept == thread)
+            .map(|(_, picked)| picked)
     }
 
     /// Keeps `picked` as `thread`'s window, the oldest conversation's let
