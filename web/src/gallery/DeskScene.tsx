@@ -486,7 +486,7 @@ const SCENE_BUNDLE: AskBundle = {
   v: 1, kind: "region", unit: "point", capturedAt: 0, app: { name: "카카오톡", pid: 1 }, window: { id: "w1", title: "민지", bounds: [0, 0, 400, 600], url: null }, focus: null,
   pieces: ["다음 주 화요일 7시에 강남에서 저녁 어때?", "역 근처 그 파스타집!", "좋아"].map((text) => ({ role: "text", text, depth: 0, bounds: null, visible: true })),
   elements: [], region: { screen: [0, 0, 300, 120], window: [0, 0, 300, 120] }, image: null,
-  completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, image: "failed" },
+  completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, text: "read", image: "failed" },
 };
 
 /** The default bot's hotkey conversation, as 개요's `다른 곳에서 온 대화` lists it (mission-156, Doop ⑤). */

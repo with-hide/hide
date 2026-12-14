@@ -23,7 +23,7 @@ const bundle: AskBundle = {
   elements: [],
   region: { screen: [0, 0, 10, 10], window: [0, 0, 10, 10] },
   image: { mime: "image/jpeg", data: btoa("jpeg"), width: 10, height: 10, area: [0, 0, 10, 10], scale: 1 },
-  completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, image: "captured" },
+  completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, text: "read", image: "captured" },
 };
 const update = (over: Partial<AskUpdate>): AskUpdate => ({ session: "s1", picking: true, state: "ready", target: { kind: "region", app: "Slack", title: "#general" }, bundle, failure: null, ...over });
 const t = ((words: string, values?: Record<string, unknown>) => (values ? `${words}:${JSON.stringify(values)}` : words)) as never;
@@ -53,6 +53,7 @@ describe("targetWords", () => {
     expect(targetWords(update({}), t)).toEqual({ name: 'ask.target.region:{"app":"Slack"}', detail: 'ask.target.read:{"count":1}' });
     expect(targetWords(update({ state: "failed", bundle: null, failure: "permission" }), t).detail).toBe("ask.target.permission");
     expect(targetWords(update({ state: "failed", bundle: null, failure: "read" }), t).detail).toBe("ask.target.failed");
+    expect(targetWords(update({ bundle: { ...bundle, completeness: { ...bundle.completeness, text: "unavailable" } } }), t).detail).toBe("ask.target.pictureOnly");
   });
 });
 

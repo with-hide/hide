@@ -48,7 +48,7 @@ const pick = (session: string): AskUpdate => ({
     window: { id: "w1", title: "#release", bounds: [0, 0, 800, 600], url: null }, focus: null,
     pieces: [{ role: "text", text: "Ship 1.4.4 at seven?", depth: 0, bounds: null, visible: true }], elements: [],
     image: { mime: "image/jpeg", data: Buffer.from("not really a jpeg").toString("base64"), width: 10, height: 10, area: [0, 0, 10, 10], scale: 1 },
-    completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, image: "captured" },
+    completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, text: "read", image: "captured" },
   },
 });
 

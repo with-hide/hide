@@ -31,6 +31,7 @@ export function targetWords(update: AskUpdate, t: TFunction<"translation">): { n
   const name = t(update.target.kind === "region" ? "ask.target.region" : "ask.target.window", { app: update.target.app });
   if (update.state === "reading") return { name, detail: t("ask.target.reading") };
   if (update.state === "failed" || !update.bundle) return { name, detail: t(update.failure === "permission" ? "ask.target.permission" : "ask.target.failed") };
+  if (update.bundle.completeness.text === "unavailable") return { name, detail: t("ask.target.pictureOnly") };
   const count = update.bundle.pieces.filter((piece) => piece.text.trim() !== "").length;
   return { name, detail: t(update.bundle.image ? "ask.target.read" : "ask.target.readNoPicture", { count }) };
 }

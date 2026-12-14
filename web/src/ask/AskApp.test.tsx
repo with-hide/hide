@@ -44,7 +44,7 @@ const bundle: AskBundle = {
   pieces: [{ role: "text", text: "배포 몇 시?", depth: 0, bounds: null, visible: true }],
   elements: [],
   image: { mime: "image/jpeg", data: btoa("jpeg"), width: 10, height: 10, area: [0, 0, 10, 10], scale: 1 },
-  completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, image: "captured" },
+  completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, text: "read", image: "captured" },
 };
 const ready = (session: string, app = "Slack"): AskUpdate => ({ session, picking: true, state: "ready", target: { kind: "window", app, title: "#general" }, bundle: { ...bundle, app: { name: app, pid: 1 } }, failure: null });
 
