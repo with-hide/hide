@@ -567,6 +567,9 @@ async fn earlier_keys_convert_on_the_first_command_without_claiming_a_bot_seat()
         assert!(first.ok, "schema {schema}: {}", first.out);
         assert!(!tool.key_file("waiting", "request").exists());
         assert!(tool.key_file("nightly", "key").exists());
+        let upgraded: Value = serde_json::from_slice(&std::fs::read(&store).unwrap()).unwrap();
+        assert_eq!(upgraded["schema_version"], 4);
+        assert!(upgraded.get("pending").is_none());
         let status = tool.run(&["bot", "status", "--json"]).json();
         assert_eq!(status["value"]["from"], "nightly", "{status}");
         let all = tool.run(&["bot", "status", "--all", "--json"]).json();

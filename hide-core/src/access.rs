@@ -379,7 +379,13 @@ pub(crate) fn encode(stored: &Stored) -> Result<Vec<u8>, String> {
     serde_json::to_vec_pretty(stored).map_err(|error| error.to_string())
 }
 
+#[cfg(test)]
 pub(crate) fn decode(bytes: &[u8]) -> Result<Stored, String> {
+    decode_store(bytes).map(|(stored, _)| stored)
+}
+
+/// Return whether this read replaced an older format.
+pub(crate) fn decode_store(bytes: &[u8]) -> Result<(Stored, bool), String> {
     #[derive(Deserialize)]
     struct Version {
         #[serde(default)]
@@ -472,7 +478,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Stored, String> {
         .collect();
     ended.reverse();
     stored.ended = ended;
-    Ok(stored)
+    Ok((stored, version.schema_version != SCHEMA_VERSION))
 }
 
 /// Joined bots, former keys, invitations and recently ended keys.

@@ -353,7 +353,19 @@ mod tests {
     }
 
     fn talk(runtime: &mut Runtime, caller: &str, send: Value) -> Result<Value, String> {
-        let send = serde_json::from_value(send).expect("a send");
+        talk_from(runtime, caller, send, None)
+    }
+
+    fn talk_from(
+        runtime: &mut Runtime,
+        caller: &str,
+        send: Value,
+        from: Option<&str>,
+    ) -> Result<Value, String> {
+        let mut send: crate::model::DeskThreadSend = serde_json::from_value(send).expect("a send");
+        send.author = DeskThreadOpener::Operator {
+            from: from.map(str::to_owned),
+        };
         runtime
             .desk_thread_talk(caller, send)
             .map(|(value, _)| value)
@@ -404,10 +416,10 @@ mod tests {
 
     /// B6-B9, D-19, D-26: a bot connection lists, reads, posts to and
     /// replies in its own bot's threads, the operator's among them, and is
-    /// refused another bot's with one code; a full connection talks with
+    /// refused another bot's with one code; the operator talks with
     /// every bot.
     #[test]
-    fn a_bot_connection_talks_with_its_own_bot_alone_and_a_full_one_with_every_bot() {
+    fn a_bot_connection_talks_with_its_own_bot_alone_and_the_operator_with_every_bot() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _received) = started(root.path());
         let made = call(&mut runtime, json!({"bot_create": {"name": "Writer"}})).unwrap();
@@ -588,6 +600,83 @@ mod tests {
         assert_ne!(theirs["thread"], first["thread"]);
     }
 
+    #[test]
+    fn a_local_program_shares_the_operator_limit_and_retries_under_its_own_name() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let local = access_caller_id(crate::access::LOCAL, None);
+        let bot = bot_connection(&mut runtime, "hide");
+        let post = json!({"text":"hello", "intent":"i"});
+        assert_eq!(
+            talk_from(&mut runtime, &bot, post.clone(), Some("Muse")),
+            Err(BOT_TALK_ONLY.into())
+        );
+        for n in 0..DESK_CONNECTION_IN_FLIGHT {
+            let name = format!("Source{n}");
+            let from = (n > 0).then_some(name.as_str());
+            for _ in 0..2 {
+                let sent = talk_from(&mut runtime, &local, post.clone(), from).unwrap();
+                let thread = (n + 1) as u64;
+                assert_eq!(sent["thread"], thread);
+                assert_eq!(
+                    runtime.desk.threads.line(thread).unwrap().opener,
+                    DeskThreadOpener::Operator {
+                        from: from.map(str::to_owned)
+                    }
+                );
+            }
+        }
+        assert_eq!(
+            talk_from(&mut runtime, &local, post, Some("Another")),
+            Err(IN_FLIGHT.into())
+        );
+    }
+
+    #[test]
+    fn converted_retries_find_the_old_post_and_reply_without_changing_either_writer() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let old = bot_connection(&mut runtime, "hide");
+        let id = old.trim_start_matches("access:");
+        let post = json!({"text":"post", "intent":"k1"});
+        let reply = json!({"text":"reply", "thread":1,"intent":"r1"});
+        let posted = talk(&mut runtime, &old, post.clone()).unwrap();
+        let replied = talk(&mut runtime, &old, reply.clone()).unwrap();
+        let path = root.path().join("old.json");
+        let key_sha256 = key_hash("former");
+        std::fs::write(&path, json!({"schema_version":3,"connections":[{"id":id,"name":"Hermes","key_sha256":key_sha256,"mode":{"kind":"full"}}]}).to_string()).unwrap();
+        let (store, stored) = crate::runtime::access::restore(path);
+        runtime.install_access_store(store, stored);
+        let proven = runtime.access_call(Call::Prove { key_sha256 }).0.unwrap();
+        let local = access_caller_id(proven["id"].as_str().unwrap(), None);
+        assert_eq!(
+            talk(&mut runtime, &local, post).unwrap()["thread"],
+            posted["thread"]
+        );
+        assert_eq!(talk(&mut runtime, &local, reply).unwrap(), replied);
+        assert_eq!(runtime.desk.threads.line(1).unwrap().opener, hermes(id));
+        for from in [None, Some("Muse")] {
+            talk_from(
+                &mut runtime,
+                &local,
+                json!({"text":"more","thread":1,"intent":"r2"}),
+                from,
+            )
+            .unwrap();
+        }
+        let queued = &runtime.desk.threads.body(1).unwrap().queued;
+        assert_eq!(queued.len(), 3);
+        assert_eq!(queued[0].author, hermes(id));
+        for (n, name) in [(1, "Hermes"), (2, "Muse")] {
+            assert_eq!(
+                queued[n].author,
+                DeskThreadOpener::Operator {
+                    from: Some(name.into())
+                }
+            );
+        }
+    }
+
     /// B10: a post sent again with its key answers the same thread and the
     /// same item after its thread's body left memory, as it did before.
     #[test]
@@ -654,50 +743,70 @@ mod tests {
     /// only the operator answers, its reply is refused and its wait ends.
     #[test]
     fn a_reply_answers_a_question_card_and_is_refused_while_an_approval_waits() {
-        let root = tempfile::tempdir().unwrap();
-        let mut bot = Bot::new(root.path());
-        let tool = bot_connection(&mut bot.runtime, "hide");
-        let id = tool.trim_start_matches("access:").to_owned();
-        assert!(send(&mut bot.runtime, Some(1), json!({"text": "merge?"})));
-        let (tag, _) = bot.sends().pop().expect("the turn went");
-        let node = bot.runtime.node.as_str().to_owned();
-        let caller = crate::workspace_control::desk_caller_id(bot.grant);
-        bot.runtime
-            .desk_thread_ask_command(&node, &caller, "Merge?", &["Yes".into()], None)
-            .unwrap();
-        ended(&mut bot.runtime, 0, tag);
-        assert_eq!(
-            bot.runtime.desk_wait_end(1, None),
-            Some(DeskWaitEnd::Question)
-        );
-        talk(&mut bot.runtime, &tool, json!({"text": "Yes", "thread": 1})).unwrap();
-        let answer = bot
-            .items()
-            .into_iter()
-            .find_map(|item| match item {
-                DeskItem::Ask { answer, .. } => answer,
-                _ => None,
-            })
-            .expect("the card is answered");
-        assert_eq!(answer.author, hermes(&id));
-
-        assert!(!bot.sends().is_empty(), "the answer went");
-        crate::runtime::desk::tests::ask_permission(&mut bot.runtime);
-        let grant = bot.runtime.desk.test_seat().grant.expect("the seat");
-        bot.runtime
-            .test_seat_report(permission_with(grant, "rm -rf build", claude_options()));
-        assert_eq!(
-            talk(
+        for from in [None, Some("Muse")] {
+            let root = tempfile::tempdir().unwrap();
+            let mut bot = Bot::new(root.path());
+            let tool = if from.is_some() {
+                access_caller_id(crate::access::LOCAL, None)
+            } else {
+                bot_connection(&mut bot.runtime, "hide")
+            };
+            let id = tool.trim_start_matches("access:").to_owned();
+            assert!(send(&mut bot.runtime, Some(1), json!({"text": "merge?"})));
+            let (tag, _) = bot.sends().pop().expect("the turn went");
+            let node = bot.runtime.node.as_str().to_owned();
+            let caller = crate::workspace_control::desk_caller_id(bot.grant);
+            bot.runtime
+                .desk_thread_ask_command(&node, &caller, "Merge?", &["Yes".into()], None)
+                .unwrap();
+            ended(&mut bot.runtime, 0, tag);
+            assert_eq!(
+                bot.runtime.desk_wait_end(1, None),
+                Some(DeskWaitEnd::Question)
+            );
+            talk_from(
                 &mut bot.runtime,
                 &tool,
-                json!({"text": "go on", "thread": 1})
-            ),
-            Err(APPROVAL_OPERATOR_ONLY.into())
-        );
-        assert_eq!(
-            bot.runtime.desk_wait_end(1, None),
-            Some(DeskWaitEnd::Approval)
-        );
+                json!({"text": "Yes", "thread": 1}),
+                from,
+            )
+            .unwrap();
+            let answer = bot
+                .items()
+                .into_iter()
+                .find_map(|item| match item {
+                    DeskItem::Ask { answer, .. } => answer,
+                    _ => None,
+                })
+                .expect("the card is answered");
+            assert_eq!(
+                answer.author,
+                match from {
+                    Some(name) => DeskThreadOpener::Operator {
+                        from: Some(name.into())
+                    },
+                    None => hermes(&id),
+                }
+            );
+
+            assert!(!bot.sends().is_empty(), "the answer went");
+            crate::runtime::desk::tests::ask_permission(&mut bot.runtime);
+            let grant = bot.runtime.desk.test_seat().grant.expect("the seat");
+            bot.runtime
+                .test_seat_report(permission_with(grant, "rm -rf build", claude_options()));
+            assert_eq!(
+                talk(
+                    &mut bot.runtime,
+                    &tool,
+                    json!({"text": "go on", "thread": 1})
+                ),
+                Err(APPROVAL_OPERATOR_ONLY.into())
+            );
+            assert_eq!(
+                bot.runtime.desk_wait_end(1, None),
+                Some(DeskWaitEnd::Approval)
+            );
+        }
     }
 
     /// B8, review round 1 S1: a newer reply Hide AI reads as a question

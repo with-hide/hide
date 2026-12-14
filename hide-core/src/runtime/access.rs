@@ -32,11 +32,13 @@ pub(crate) struct AccessRuntime {
 
 /// The connection list's file, read before the runtime lock is taken. A
 /// file that cannot be read starts with no tool connected and says why;
-/// it is replaced at the next change, which an approve or a disconnect is.
+/// it is replaced at the next change, such as a join or disconnect.
 pub(crate) fn restore(path: PathBuf) -> (LatestFile<Stored>, Stored) {
-    let stored = match read_capped(&path, crate::access::READ_CAP)
-        .and_then(|bytes| bytes.map(|bytes| crate::access::decode(&bytes)).transpose())
-    {
+    let (stored, upgraded) = match read_capped(&path, crate::access::READ_CAP).and_then(|bytes| {
+        bytes
+            .map(|bytes| crate::access::decode_store(&bytes))
+            .transpose()
+    }) {
         Ok(stored) => stored.unwrap_or_default(),
         Err(message) => {
             crate::diagnostic!(json!({
@@ -44,7 +46,7 @@ pub(crate) fn restore(path: PathBuf) -> (LatestFile<Stored>, Stored) {
                 "kind": "access_store.restore_failed",
                 "message": message,
             }));
-            Stored::default()
+            (Stored::default(), false)
         }
     };
     let file = LatestFile::new(
@@ -54,6 +56,9 @@ pub(crate) fn restore(path: PathBuf) -> (LatestFile<Stored>, Stored) {
         "access_store",
         crate::access::encode,
     );
+    if upgraded {
+        file.save(stored.clone());
+    }
     (file, stored)
 }
 

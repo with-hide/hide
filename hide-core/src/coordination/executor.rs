@@ -1214,9 +1214,9 @@ fn own_registration(
     if let Some(own) = super::live_self(ledger, actor).next() {
         return Ok(own.id.clone());
     }
-    if actor.hide_owned() {
-        // Hide's own work (Desk, Hide AI) has no pane for the engine to
-        // report: its record is the origin it registers here, once.
+    if actor.code_owned() {
+        // Neither the operator at a terminal nor Hide's own work has a
+        // pane for the engine to report. Register the origin once.
         return register_code_owned(client, authority, actor);
     }
     let record = build_own_record(client, actor, project)?;

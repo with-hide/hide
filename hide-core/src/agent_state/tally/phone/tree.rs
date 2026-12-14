@@ -980,8 +980,7 @@ mod tests {
     fn the_devices_of_the_mac_carry_state_and_counts() {
         // 내 차례 as the core's one notice list stands it (mission-135 peer):
         // each machine counts what the phone's 알림 tab counts there, a
-        // mission's line with its agents', and neither a connection request,
-        // which stays on the Mac, nor a paired machine's own line.
+        // mission's line with its agents', excluding a paired machine's own line.
         let item =
             |kind: &str, place: Value| json!({"kind": kind, "place": place, "group": "needs_you"});
         let pane =
@@ -994,7 +993,6 @@ mod tests {
             "notices": {"items": [
                 item("agent_turn", pane("local", "l1")),
                 item("mission_ask", json!({"kind": "mission", "device": "local", "id": "m1"})),
-                item("connection_request", json!({"kind": "request", "device": "local", "id": "r1"})),
                 item("device_agent_turn", pane("mini", "remote:mini:pane:w1:p1")),
                 item("peer_own_line", json!({"kind": "peer_line", "device": "mini", "line": "mission", "id": "m2"})),
             ], "tiles": []}},
