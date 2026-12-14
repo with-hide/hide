@@ -13,8 +13,8 @@ import { useFollowInterfaceLanguage, useInterfaceTranslation } from "../i18n/tra
 const LINE = { ko: "카카오톡 ‘검색’ 버튼을 직접 눌러야 해요", en: "KakaoTalk: Hide needs to press “Search” itself" } as const;
 const TITLE = { ko: "캘린더에 일정 넣기", en: "Add it to the calendar" } as const;
 
-function done(outcome: "done" | "stopped" | "failed", action: MiniActionKind, typed = 0): Extract<MiniView, { kind: "done" }> {
-  return { kind: "done", id: "s-1", threadId: 4, line: "", outcome, action, label: "검색", key: null, typed };
+function done(outcome: "unconfirmed" | "stopped" | "failed", action: MiniActionKind): Extract<MiniView, { kind: "done" }> {
+  return { kind: "done", id: "s-1", threadId: 4, line: "", outcome, action, label: "검색" };
 }
 
 function Lines({ korean }: { korean: boolean }) {
@@ -27,9 +27,9 @@ function Lines({ korean }: { korean: boolean }) {
       node: <MiniLine tone="asking" title={t("ask.mini.asking")} line={line} onExpand={() => undefined} actions={<><Button size="sm">{t("ask.mini.allow")}</Button><Button variant="ghost" size="sm">{t("ask.mini.myself")}</Button></>} />,
     },
     { name: "using", node: <MiniLine tone="using" title={t("ask.mini.using")} line={title} onExpand={() => undefined} actions={<Button variant="outline" size="sm">{t("ask.mini.stop")}</Button>} /> },
-    { name: "done", node: <MiniLine tone="done" title={doneTitle(done("done", "click"), t)} line={title} onExpand={() => undefined} /> },
-    { name: "done-fading", node: <MiniLine tone="done" title={doneTitle(done("done", "type", 12), t)} line={title} onExpand={() => undefined} faded /> },
-    { name: "stopped", node: <MiniLine tone="stopped" title={doneTitle(done("stopped", "type", 3), t)} line={title} onExpand={() => undefined} /> },
+    { name: "done", node: <MiniLine tone="done" title={doneTitle(done("unconfirmed", "click"), t)} line={title} onExpand={() => undefined} /> },
+    { name: "done-fading", node: <MiniLine tone="done" title={doneTitle(done("unconfirmed", "scroll"), t)} line={title} onExpand={() => undefined} faded /> },
+    { name: "stopped", node: <MiniLine tone="stopped" title={doneTitle(done("stopped", "click"), t)} line={title} onExpand={() => undefined} /> },
     { name: "failed", node: <MiniLine tone="failed" title={doneTitle(done("failed", "click"), t)} line={title} onExpand={() => undefined} /> },
   ];
   return (

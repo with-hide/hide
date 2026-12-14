@@ -1,4 +1,4 @@
-// The real mouse and keyboard, through the agent-desktop the app ships, run
+// The real mouse, through the agent-desktop the app ships, run
 // only for a screen step the operator allowed (`step.ts`, mission-156
 // takeover). It has a child of its own, one at a time, so a stop ends the
 // command in flight at once without touching the act host's reader; the act
@@ -16,13 +16,13 @@ const COMMAND_DEADLINE_MS = 4_000;
 const CHILD_SLACK_MS = 2_000;
 /** A window's tree can be large (`agentDesktop.ts`); past this it is refused, never cut. */
 const OUTPUT_CAP_BYTES = 8 * 1024 * 1024;
-/** How deep a step reads a window to find the field it types into. */
+/** How deep a step reads a window to find its target. */
 const SNAPSHOT_DEPTH = 60;
 
 const xy = (point: PhysicalPoint) => `--xy=${Math.round(point.x)},${Math.round(point.y)}`;
 
-/** The commands that take agent-desktop's own `--timeout-ms`; the pointer, key and focus commands refuse it, and only the child's deadline bounds them. */
-const TIMED: ReadonlySet<string> = new Set(["list-windows", "snapshot", "type"]);
+/** The commands that take agent-desktop's own `--timeout-ms`; the pointer and focus commands refuse it, and only the child's deadline bounds them. */
+const TIMED: ReadonlySet<string> = new Set(["list-windows", "snapshot"]);
 
 /** One headed call's arguments: agent-desktop's deadline right after the command word where the command takes one. */
 export function headedArgs(args: readonly string[], deadlineMs: number): string[] {
@@ -59,13 +59,6 @@ export class HeadedAgentDesktop implements HeadedTool {
     await this.run(["mouse-wheel", "--headed", `--x=${Math.round(point.x)}`, `--y=${Math.round(point.y)}`, `--dx=${dx}`, `--dy=${dy}`]);
   }
 
-  async type(ref: string, text: string): Promise<void> {
-    await this.run(["type", "--headed", "--", ref, text], COMMAND_DEADLINE_MS + 30 * [...text].length);
-  }
-
-  async press(key: string, windowId: string): Promise<void> {
-    await this.run(["press", "--headed", "--window-id", windowId, "--", key]);
-  }
 
   async moveCursor(point: PhysicalPoint): Promise<void> {
     await this.run(["mouse-move", "--headed", xy(point)]);

@@ -572,33 +572,30 @@ pub(crate) fn format_result(result: &Value) -> String {
             }
             out.push('\n');
         }
-        // The host leaves a send, and typing into a field whose text it could not
-        // read, to the operator (`stepRefusal` in the desktop host).
-        let physical = &result["physical"];
-        let operators = physical["kind"] == "submit"
-            || ((physical["kind"] == "fill" || physical["kind"] == "type")
-                && physical.get("valueMark").is_none());
-        if result["takeover"]["id"].is_null() && operators {
+        // The host runs only a click or a wheel scroll with the real mouse; typing,
+        // a key and a send are the operator's (`screenStep` in the desktop host).
+        let mouse = matches!(result["physical"]["kind"].as_str(), Some("click" | "scroll"));
+        if result["takeover"]["id"].is_null() && !mouse {
             let _ = writeln!(
                 out,
-                "screen: Hide does not do this step with the real mouse or keyboard (it never sends that way, nor types into a field whose text it cannot read). Ask the operator to do it themselves, then run `hide app read` to check; never send again."
+                "screen: Hide does not type, press keys or send with the real keyboard. Ask the operator to do this step themselves (for typing, say exactly what to enter where), then run `hide app read` to check; never send again."
             );
         }
         if let Some(id) = result["takeover"]["id"].as_str() {
             if result["takeover"]["asked"] == "thread" {
                 let _ = writeln!(
                     out,
-                    "screen: Hide asked the operator to let it use the real mouse and keyboard for this step (request {id}). End your turn and wait for their answer, which comes as your next message. If they allow, Hide does this step itself; then run `hide app read` to check the result. If they say they will do it themselves, do not retry."
+                    "screen: Hide asked the operator to let it use the real mouse for this step (request {id}). End your turn and wait for their answer, which comes as your next message. If they allow, Hide does this step itself; then run `hide app read` to check the result. If they say they will do it themselves, do not retry."
                 );
             } else if result["takeover"]["asked"] == "failed" {
                 let _ = writeln!(
                     out,
-                    "screen: Hide could not ask the operator to let it use the real mouse and keyboard for this step, so nothing will be done. Tell the operator plainly what needs doing by hand; never retry the step yourself."
+                    "screen: Hide could not ask the operator to let it use the real mouse for this step, so nothing will be done. Tell the operator plainly what needs doing by hand; never retry the step yourself."
                 );
             } else {
                 let _ = writeln!(
                     out,
-                    "screen: Hide asked the operator in its screen mini to let it use the real mouse and keyboard for this step (request {id}); their answer does not come to you as a message. Tell the operator plainly what you are waiting for, then run `hide app read` after a minute or so: its `screen step` line says asking, running, done, unconfirmed, stopped, failed, declined or expired. Never retry the step yourself."
+                    "screen: Hide asked the operator in its screen mini to let it use the real mouse for this step (request {id}); their answer does not come to you as a message. Tell the operator plainly what you are waiting for, then run `hide app read` after a minute or so: its `screen step` line says asking, running, done, unconfirmed, stopped, failed, declined or expired. Never retry the step yourself."
                 );
             }
         }
@@ -1022,7 +1019,7 @@ mod tests {
         // Review S2, S3: a send is the operator's own; no request is held.
         let send = json!({"status": "needs_physical", "reason": "no_background_action", "physical": {"kind": "submit", "label": "Send"}});
         let text = format_result(&send);
-        assert!(text.contains("it never sends that way"), "{text}");
+        assert!(text.contains("does not type, press keys or send"), "{text}");
         assert!(text.contains("never send again"), "{text}");
 
         let mut ok = json!({"status": "ok", "changed": true, "takeover": {"id": "p-2"}});

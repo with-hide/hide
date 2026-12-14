@@ -17,7 +17,7 @@ import { AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from 
 import { ACT_PATH, ActHost, actHostCall, WinMsaaFallback } from "./ask/act";
 import { AskHost } from "./ask/askHost";
 import { MiniWindow } from "./ask/mini/miniWindow";
-import { HeadedAgentDesktop, runScreenStep, screenLine, SCREEN_PATH, selectAllChord, Takeover } from "./ask/physical";
+import { HeadedAgentDesktop, runScreenStep, screenLine, SCREEN_PATH, Takeover } from "./ask/physical";
 import { coordsFor } from "./ask/coords";
 import { AskHotkey, askAccelerator, askChord, askHotkeyFile, askSupported } from "./ask/hotkey";
 import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
@@ -170,7 +170,7 @@ if (!app.requestSingleInstanceLock()) {
           },
           log,
         });
-        // Screen control (mission-156 takeover): a step that needs the real mouse and keyboard asks first, in the mini and as the thread's question.
+        // Screen control (mission-156 takeover): a click or a scroll that needs the real mouse asks first, in the mini and as the thread's question.
         const tool = new HeadedAgentDesktop(readerFile, () => readerEnvironment(env.inherited), `${readerHome(app.getPath("userData"))}-headed`);
         headed = tool;
         const actHost = act;
@@ -195,8 +195,6 @@ if (!app.requestSingleInstanceLock()) {
           run: (action, stop) =>
             runScreenStep(action, tool, {
               stop,
-              selectAll: selectAllChord(process.platform),
-              erase: "backspace",
               avoid: (point) => shownMini.avoid(point),
               cursor: () => {
                 const at = screen.getCursorScreenPoint();

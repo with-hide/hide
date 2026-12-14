@@ -55,7 +55,7 @@ const request = (conversationId = "thread:4", threadId: number | null = 4) => ({
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const opened = async (h: ReturnType<typeof harness>, conversationId?: string, threadId?: number | null) => ((await h.takeover.handle(request(conversationId, threadId))) as { takeover: { id: string } }).takeover.id;
 const answer = (id: string, allow: boolean, how = "choice", thread = 4) => ({ id, thread, answer: { allow, how } });
-const done: StepOutcome = { outcome: "done", did: 'clicked "Search"', typed: 0, restored: true, refocused: 0 };
+const done: StepOutcome = { outcome: "unconfirmed", did: 'clicked "Search"', restored: true, refocused: 0 };
 
 describe("screen control asks before anything moves", () => {
   it("opens a request for needs_physical and moves nothing until the thread's question is answered", async () => {
@@ -84,10 +84,10 @@ describe("screen control asks before anything moves", () => {
     expect(h.shown.at(-1)).toMatchObject({ kind: "using", id });
     h.runs[0]!.finish(done);
     await h.idle();
-    expect(h.shown.at(-1)).toMatchObject({ kind: "done", id, outcome: "done", action: "click", label: "Search" });
+    expect(h.shown.at(-1)).toMatchObject({ kind: "done", id, outcome: "unconfirmed", action: "click", label: "Search" });
     h.fire(MINI_DONE_MS);
     expect(h.shown.at(-1)).toEqual({ kind: "idle" });
-    expect(((await h.takeover.handle(request())) as Record<string, unknown>).screen).toEqual({ id, outcome: "done", did: 'clicked "Search"' });
+    expect(((await h.takeover.handle(request())) as Record<string, unknown>).screen).toEqual({ id, outcome: "unconfirmed", did: 'clicked "Search"' });
     expect(((await h.takeover.handle(request())) as Record<string, unknown>).screen).toBeUndefined();
   });
 
@@ -211,11 +211,11 @@ describe("screen control asks before anything moves", () => {
     }
   });
 
-  // Review S2, S3: a send is the operator's own, so no request opens for it.
-  it("leaves a send, and typing into a field it cannot read, to the operator: no request, no mini", async () => {
+  // Operator decision: the real keyboard is not used in this round, and a send never is: no request opens for them.
+  it("leaves typing, a key and a send to the operator: no request, no mini", async () => {
     const send = { kind: "submit", method: "click", app: "KakaoTalk", windowId: "w-1", windowTitle: "Friends", label: "Send", point: { x: 1, y: 2, unit: "point" } };
-    const blind = { ...PHYSICAL, kind: "type", text: "hi" };
-    for (const physical of [send, blind]) {
+    const typing = [{ ...PHYSICAL, kind: "type", text: "hi" }, { ...PHYSICAL, kind: "fill", text: "one\ntwo" }, { ...PHYSICAL, kind: "press", key: "tab" }];
+    for (const physical of [send, ...typing]) {
       const h = harness([needsPhysical(physical as never)]);
       const result = (await h.takeover.handle(request())) as Record<string, unknown>;
       expect(result).toMatchObject({ status: "needs_physical" });
@@ -264,15 +264,5 @@ describe("screen control asks before anything moves", () => {
     expect(h.events.filter((name) => name === "ask.screen_outcome_dropped")).toHaveLength(1);
     expect(((await h.takeover.handle(request("thread:1", 1))) as Record<string, unknown>).screen).toBeUndefined();
     expect(((await h.takeover.handle(request("thread:2", 2))) as Record<string, unknown>).screen).toMatchObject({ id: "s-old-2", outcome: "expired" });
-  });
-
-  // Review S1: a physical fill or type with a line break is never asked for: Return could send it.
-  it("refuses a line break for the real keyboard before asking anything", async () => {
-    for (const kind of ["fill", "type"] as const) {
-      const h = harness([needsPhysical({ ...PHYSICAL, kind, text: "one\ntwo", valueMark: "0:811c9dc5" })]);
-      const refused = (await h.takeover.handle(request())) as Record<string, unknown>;
-      expect(refused).toMatchObject({ status: "refused", code: "invalid_request" });
-      expect(h.shown).toEqual([]);
-    }
   });
 });

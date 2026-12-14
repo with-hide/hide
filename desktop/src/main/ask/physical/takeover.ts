@@ -31,7 +31,7 @@
 import type { LogFields } from "../../log";
 import type { ActResult, ActScreenOutcome } from "../act/contract";
 import { MINI_DONE_MS, SCREEN_ID_MAX, SCREEN_LINE_MAX, type MiniAsked, type MiniView } from "../../../../../web/src/ask/hostMini";
-import { stepRefusal, type ScreenAction, type StepOutcome, type StopSignal } from "./step";
+import { screenStep, type ScreenAction, type StepOutcome, type StopSignal } from "./step";
 
 type Log = { event(name: string, fields: LogFields): void };
 
@@ -61,7 +61,7 @@ export type TakeoverDeps = {
   act: { handle(raw: unknown): Promise<unknown>; exclusive<T>(job: () => Promise<T>): Promise<T> };
   /** Whether the mini draws request `id`'s `using` view, 멈추기 in it, waiting up to `ms`; a step runs only then (review S8). */
   miniShowing(id: string, ms: number): Promise<boolean>;
-  /** Runs one allowed step with the real mouse and keyboard (`step.ts` over `headed.ts`). */
+  /** Runs one allowed click or scroll with the real mouse (`step.ts` over `headed.ts`). */
   run(action: ScreenAction, stop: StopSignal): Promise<StepOutcome>;
   /** Ends the headed command in flight (멈추기). */
   cancel(): void;
@@ -119,17 +119,14 @@ export class Takeover {
     const conversationId = isRecord(raw) && typeof raw.conversationId === "string" ? raw.conversationId : null;
     if (!conversationId || !isRecord(result)) return result;
     const threadId = isRecord(raw) && typeof raw.threadId === "number" ? raw.threadId : null;
+    let step: ScreenAction | null = null;
     if (result.status === "needs_physical") {
-      const refused = stepRefusal(result.physical);
-      // A send, and typing into a field whose value cannot be read, are the operator's own: the result stays
-      // `needs_physical`, with no request (review S2, S3).
-      if (refused === "send" || refused === "value_unreadable") {
-        this.deps.log.event("ask.screen_refused", { reason: refused, kind: result.physical.kind });
+      step = screenStep(result.physical);
+      // Typing, a key and a send are the operator's own in this round: the result stays `needs_physical`, with no
+      // request, and the agent asks the operator to do it (operator decision).
+      if (!step) {
+        this.deps.log.event("ask.screen_refused", { reason: "keyboard", kind: result.physical.kind });
         return result;
-      }
-      if (refused === "line_break") {
-        this.deps.log.event("ask.screen_refused", { reason: "line_break", kind: result.physical.kind });
-        return refusal("invalid_request", "The text has a line break, which the real keyboard would type as Return and could send it", "Fill one line at a time, or ask the operator how to go on");
       }
       if (this.asking.length >= MAX_ASKING) {
         this.deps.log.event("ask.screen_refused", { reason: "busy", waiting: this.asking.length });
@@ -139,8 +136,8 @@ export class Takeover {
     let answer: Record<string, unknown> = result;
     const stands = this.standing(conversationId);
     if (stands) answer = { ...answer, screen: stands };
-    if (result.status === "needs_physical") {
-      const request = this.open(conversationId, threadId, result.physical as ScreenAction);
+    if (step) {
+      const request = this.open(conversationId, threadId, step);
       answer = { ...answer, takeover: { id: request.id, line: request.line } };
     }
     return answer;
@@ -329,19 +326,19 @@ export class Takeover {
     let outcome: StepOutcome;
     // Its own `화면 쓰는 중 · 멈추기` must stand before anything moves, whichever request ran before it (review S8).
     if (!(await this.deps.miniShowing(request.id, SHOWING_WAIT_MS))) {
-      outcome = { outcome: "failed", did: "failed (mini_unavailable): the screen mini that stops the step could not show; nothing was done", typed: 0, restored: true, refocused: 0, code: "mini_unavailable" };
+      outcome = { outcome: "failed", did: "failed (mini_unavailable): the screen mini that stops the step could not show; nothing was done", restored: true, refocused: 0, code: "mini_unavailable" };
     } else {
       try {
         outcome = await this.deps.run(request.action, stop);
       } catch (error) {
         // A code from a fixed set, never an error's own words (review M1).
         const code = isRecord(error) && typeof error.code === "string" ? error.code : "unknown";
-        outcome = { outcome: stop.stopped ? "stopped" : "failed", did: `failed (${code})`, typed: 0, restored: false, refocused: 0, code };
+        outcome = { outcome: stop.stopped ? "stopped" : "failed", did: `failed (${code})`, restored: false, refocused: 0, code };
       }
     }
     this.running = null;
     if (this.quitting) return;
-    this.deps.log.event("ask.screen_ran", { request: request.id, outcome: outcome.outcome, restored: outcome.restored, refocused: outcome.refocused, typed: outcome.typed, elapsed_ms: Date.now() - started, ...(outcome.code ? { code: outcome.code } : {}), ...(outcome.check ? { check: outcome.check } : {}) });
+    this.deps.log.event("ask.screen_ran", { request: request.id, outcome: outcome.outcome, restored: outcome.restored, refocused: outcome.refocused, elapsed_ms: Date.now() - started, ...(outcome.code ? { code: outcome.code } : {}), ...(outcome.check ? { check: outcome.check } : {}) });
     this.keepFor(request.conversationId, { id: request.id, outcome: outcome.outcome, did: outcome.restored ? outcome.did : `${outcome.did}; the window in front or the pointer could not be put back` });
     const action = request.action;
     const view: MiniView = {
@@ -352,8 +349,6 @@ export class Takeover {
       outcome: outcome.outcome,
       action: action.kind,
       label: action.label,
-      key: action.kind === "press" ? action.key : null,
-      typed: outcome.typed,
     };
     this.done = { view, timer: this.setTimer(() => this.clearDone(true), MINI_DONE_MS) };
     this.refresh();

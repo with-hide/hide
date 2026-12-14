@@ -130,23 +130,20 @@ it("says it is using the screen with 멈추기, then what it did, and opens the 
   expect(text("[data-mini-line]")).toBe("캘린더에 일정 넣기");
   await press("[data-mini-stop]");
   expect(bridge.stop).toHaveBeenCalledOnce();
-  await act(async () => show({ kind: "done", id: "s-1", threadId: 4, line: "x", outcome: "done", action: "click", label: "검색", key: null, typed: 0 }));
+  await act(async () => show({ kind: "done", id: "s-1", threadId: 4, line: "x", outcome: "unconfirmed", action: "click", label: "검색" }));
   expect(text("[data-mini-title]")).toBe("Pressed “검색”");
   await press("[data-mini-expand]");
   expect(calls.opens).toEqual([{ thread: 4 }]);
   expect(bridge.expand).toHaveBeenCalledOnce();
 });
 
-// Review S3: typing Hide could not read back is said so, never claimed.
-it("says when it could not read back what it typed", async () => {
+// What Hide did with the mouse is said as done; whether it did what was meant is the agent's read (review S3).
+it("says a press or a scroll Hide made as done, and a stop or a failure as such", async () => {
   threadPage();
-  await render({ kind: "done", id: "s-1", threadId: 4, line: "x", outcome: "unconfirmed", action: "fill", label: "메시지", key: null, typed: 3 });
-  expect(text("[data-mini-title]")).toBe("Could not read back what it typed");
-  expect(document.querySelector("[data-mini]")!.getAttribute("data-mini")).toBe("stopped");
-  // A press Hide made is said as done; whether it did what was meant is the agent's read.
-  await act(async () => show({ kind: "done", id: "s-2", threadId: 4, line: "x", outcome: "unconfirmed", action: "click", label: "검색", key: null, typed: 0 }));
-  expect(text("[data-mini-title]")).toBe("Pressed “검색”");
+  await render({ kind: "done", id: "s-1", threadId: 4, line: "x", outcome: "unconfirmed", action: "scroll", label: "목록" });
   expect(document.querySelector("[data-mini]")!.getAttribute("data-mini")).toBe("done");
+  await act(async () => show({ kind: "done", id: "s-2", threadId: 4, line: "x", outcome: "stopped", action: "click", label: "검색" }));
+  expect(document.querySelector("[data-mini]")!.getAttribute("data-mini")).toBe("stopped");
 });
 
 it("reads only a view of the contract's shape", () => {
@@ -155,5 +152,7 @@ it("reads only a view of the contract's shape", () => {
   expect(readMiniView({ ...asking, id: "" })).toBeNull();
   expect(readMiniView({ ...asking, threadId: 0 })).toBeNull();
   expect(readMiniView({ ...asking, asked: "later" })).toBeNull();
-  expect(readMiniView({ kind: "done", id: "s", threadId: null, line: "", outcome: "won", action: "click", label: "", key: null, typed: 0 })).toBeNull();
+  expect(readMiniView({ kind: "done", id: "s", threadId: null, line: "", outcome: "won", action: "click", label: "" })).toBeNull();
+  // The real keyboard is not used in this round: no view says it typed.
+  expect(readMiniView({ kind: "done", id: "s", threadId: null, line: "", outcome: "unconfirmed", action: "type", label: "" })).toBeNull();
 });

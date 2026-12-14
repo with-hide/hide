@@ -32,7 +32,6 @@ import {
   isSendControl,
   isSubmitKey,
   parseActRequest,
-  valueMark,
   type ActAction,
   type ActDirection,
   type ActPhysicalReason,
@@ -165,16 +164,6 @@ function classifyError(error: unknown): Classified & { timedOut: boolean } {
 
 const isPermission = (error: unknown): boolean =>
   error instanceof PermissionDenied || (error instanceof AgentDesktopError && (error.reason === "permission" || error.code === "PERM_DENIED"));
-
-/**
- * The field's value mark for a screen step (`valueMark`), none when the field is not in the read (review S2).
- * agent-desktop leaves an empty field's value out, so a field with no value reads as empty here; one whose typing then
- * never reads back stops the step after its first part (`runScreenStep`).
- */
-function markOf(field: AdNode | null | undefined): { valueMark?: string } {
-  // The same text the act reads and verifies a field by (`readFieldText`): a rich editor's draft is its text (review S2).
-  return field ? { valueMark: valueMark(readFieldText(field)) } : {};
-}
 
 function physicalReasonFrom(attempts: readonly ActStepAttempt[]): ActPhysicalReason {
   if (attempts.some((a) => a.outcome === "denied")) return "policy_denied";
@@ -647,7 +636,7 @@ export class ActHost {
     return this.needsPhysical(
       "Background value write did not update the field; physical keyboard input is needed",
       attempts,
-      { kind: "fill", ...this.window(after), ...at, label: elementLabel(node, "input field"), text, ...markOf(findMatchingNode(after.snapshot.tree, node)) },
+      { kind: "fill", ...this.window(after), ...at, label: elementLabel(node, "input field"), text },
       after,
     );
   }
@@ -893,7 +882,7 @@ export class ActHost {
     return this.needsPhysical(
       "Background typing did not update the field; physical keyboard input is needed",
       attempts,
-      { kind: "type", ...this.window(after), ...at, label: elementLabel(node, "input field"), text, ...markOf(findMatchingNode(after.snapshot.tree, node)) },
+      { kind: "type", ...this.window(after), ...at, label: elementLabel(node, "input field"), text },
       after,
     );
   }

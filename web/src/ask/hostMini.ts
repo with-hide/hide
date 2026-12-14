@@ -1,6 +1,6 @@
 // The screen mini (mission-156 takeover, Doop ③): what the desktop host hands
-// the one-line window it shows when an app step needs the real mouse and
-// keyboard, and what the window sends back. The host opens the shell's page
+// the one-line window it shows when an app step needs the real mouse (a
+// click or a wheel scroll), and what the window sends back. The host opens the shell's page
 // with `?mini=1` and exposes `window.hideMini` through the mini's preload
 // alone (`desktop/src/preload/mini.ts`). This file is the contract both sides
 // compile against: the host owns the request and the run, the core owns the
@@ -25,8 +25,8 @@ export type MiniAsked = "pending" | "thread" | "mini";
 /** How long a finished step's line stays before it goes (Doop ③ 끝남: 3 s, fading from 2.5 s). */
 export const MINI_DONE_MS = 3_000;
 
-/** What a step does with the real mouse and keyboard; it never sends (`stepRefusal`). */
-export type MiniActionKind = "click" | "fill" | "type" | "press" | "scroll";
+/** What a step does with the real mouse: a click or a wheel scroll; typing is the operator's own in this round (`screenStep`). */
+export type MiniActionKind = "click" | "scroll";
 
 /** What the mini shows now. */
 export type MiniView =
@@ -36,7 +36,7 @@ export type MiniView =
   /** The step runs; 멈추기 stops it. */
   | { kind: "using"; id: string; threadId: number | null; line: string }
   /** The step ended; it goes after `MINI_DONE_MS`. */
-  | { kind: "done"; id: string; threadId: number | null; line: string; outcome: "done" | "unconfirmed" | "stopped" | "failed"; action: MiniActionKind; label: string; key: string | null; typed: number };
+  | { kind: "done"; id: string; threadId: number | null; line: string; outcome: "unconfirmed" | "stopped" | "failed"; action: MiniActionKind; label: string };
 
 /** The host's side, as the page sees it. */
 export type HideMiniBridge = {
@@ -58,8 +58,8 @@ declare global {
   }
 }
 
-const KINDS: ReadonlySet<string> = new Set(["click", "fill", "type", "press", "scroll"]);
-const OUTCOMES: ReadonlySet<string> = new Set(["done", "unconfirmed", "stopped", "failed"]);
+const KINDS: ReadonlySet<string> = new Set(["click", "scroll"]);
+const OUTCOMES: ReadonlySet<string> = new Set(["unconfirmed", "stopped", "failed"]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isLine = (value: unknown, max: number): value is string => typeof value === "string" && value.length <= max;
@@ -75,6 +75,6 @@ export function readMiniView(value: unknown): MiniView | null {
   if (value.kind === "using") return { kind: "using", ...base };
   if (value.kind !== "done") return null;
   if (typeof value.outcome !== "string" || !OUTCOMES.has(value.outcome) || typeof value.action !== "string" || !KINDS.has(value.action)) return null;
-  if (!isLine(value.label, SCREEN_LINE_MAX) || !(value.key === null || isLine(value.key, 64)) || typeof value.typed !== "number" || !Number.isInteger(value.typed) || value.typed < 0) return null;
-  return { kind: "done", ...base, outcome: value.outcome as "done" | "unconfirmed" | "stopped" | "failed", action: value.action as MiniActionKind, label: value.label, key: value.key, typed: value.typed };
+  if (!isLine(value.label, SCREEN_LINE_MAX)) return null;
+  return { kind: "done", ...base, outcome: value.outcome as "unconfirmed" | "stopped" | "failed", action: value.action as MiniActionKind, label: value.label };
 }

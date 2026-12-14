@@ -1,6 +1,6 @@
 // The screen mini (mission-156 takeover, Doop ③): the one line the desktop
 // host shows where the system's notices appear when an app step needs the
-// real mouse and keyboard. It asks "화면 잠깐 써도 될까요?" with what the step
+// real mouse (a click or a scroll). It asks "화면 잠깐 써도 될까요?" with what the step
 // will do, then says "화면 쓰는 중" with 멈추기 while Hide uses the screen,
 // then what Hide did, fading after 3 s. It never takes the keyboard.
 //
@@ -79,19 +79,8 @@ export function MiniLine({ tone, title, line, actions, onExpand, faded = false }
 export function doneTitle(view: Extract<MiniView, { kind: "done" }>, t: ReturnType<typeof useInterfaceTranslation>["t"]): string {
   if (view.outcome === "stopped") return t("ask.mini.stopped");
   if (view.outcome === "failed") return t("ask.mini.failed");
-  // Typing it could not read back is said so; a press says what Hide pressed, its effect left to the conversation (review S3).
-  if (view.outcome === "unconfirmed" && (view.action === "fill" || view.action === "type")) return t("ask.mini.unconfirmed");
-  switch (view.action) {
-    case "click":
-      return t("ask.mini.done.click", { label: view.label });
-    case "fill":
-    case "type":
-      return t("ask.mini.done.type", { count: view.typed });
-    case "scroll":
-      return t("ask.mini.done.scroll");
-    case "press":
-      return t("ask.mini.done.press", { key: view.key ?? "" });
-  }
+  // What Hide did with the mouse; its effect is the conversation's to read (review S3).
+  return view.action === "click" ? t("ask.mini.done.click", { label: view.label }) : t("ask.mini.done.scroll");
 }
 
 /** The view the host shows now, or null before its first. */
@@ -190,5 +179,5 @@ function MiniBody({ view, card, thread, bridge }: { view: Exclude<MiniView, { ki
       />
     );
   }
-  return <MiniLine tone={view.outcome === "unconfirmed" ? (view.action === "fill" || view.action === "type" ? "stopped" : "done") : view.outcome} title={doneTitle(view, t)} line={title ?? view.line} onExpand={() => void expand()} faded={faded} />;
+  return <MiniLine tone={view.outcome === "unconfirmed" ? "done" : view.outcome} title={doneTitle(view, t)} line={title ?? view.line} onExpand={() => void expand()} faded={faded} />;
 }
