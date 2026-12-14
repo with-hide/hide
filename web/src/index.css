@@ -488,12 +488,6 @@ html[data-view-drag="row-resize"] * {
   --badge-bottom-cut: var(--spacing-xxs);
   --badge-bottom-radius: var(--radius-xs);
 }
-@utility badge-corner-person {
-  --badge-bottom-size: var(--size-rail-badge);
-  --badge-bottom-out: var(--spacing-xxs);
-  --badge-bottom-cut: var(--spacing-xxs);
-  --badge-bottom-radius: var(--radius-xs);
-}
 @utility badge-hole {
   --badge-hole-c: var(--badge-hole-cut);
   --badge-hole-w: calc(var(--badge-hole-size) + 2 * var(--badge-hole-c));

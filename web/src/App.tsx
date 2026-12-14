@@ -15,7 +15,6 @@ import { observeThreadRoom, observeThreadVisit } from "./areaCycle";
 import { installWindowScreen } from "./windowScreen";
 import { noteOperatorPointer, observeInputRequests } from "./keyTarget";
 import { OverviewModal, OverviewPage } from "./Overview";
-import { ConnectionRequestToasts } from "./components/connection-request-toasts";
 import { AgentCloseNotice, ConfirmClose, ConfirmTrash, ConfirmViewsClose, CycleOverlay, NoticeToasts } from "./Overlays";
 import { BotWindows } from "./BotWindows";
 import { ConfirmGuestPaneClose, GuestPaneScreen } from "./GuestPaneScreen";
@@ -381,7 +380,6 @@ export function App() {
     ["agent_close_notice", <AgentCloseNotice actions={actions} />],
     ["draft_recovery", <DraftRecoveryLine actions={actions} />],
     ["workspace_notices", <WorkspaceNotices actions={actions} />],
-    ["connection_requests", <ConnectionRequestToasts actions={actions} />],
     ["notice", <NoticeToasts actions={actions} />],
     ["peer_update", <PeerUpdateNotice actions={actions} />],
   ];

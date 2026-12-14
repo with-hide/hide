@@ -26,12 +26,12 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function render(connections: AccessConnection[], actions: Partial<Actions> = {}) {
+async function render(connections: AccessConnection[], actions: Partial<Actions> = {}, own = true) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   mounted.push(root);
-  await act(async () => root.render(<TooltipProvider><GlanceConnections bot={BOT} connections={connections} invites={[]} machine="Mac" own actions={actions as Actions} /></TooltipProvider>));
+  await act(async () => root.render(<TooltipProvider><GlanceConnections bot={BOT} connections={connections} invites={[]} machine="computer" own={own} actions={actions as Actions} /></TooltipProvider>));
 }
 const head = () => document.querySelector("[data-desk-glance-part='connections'] > h3")!;
 const items = () => [...document.querySelectorAll<HTMLElement>("[role='menuitem']")].map((item) => item.textContent);
@@ -52,11 +52,23 @@ it("counts the connections dim beside the name and opens a row's menu on a right
   expect(head().querySelector("[data-desk-glance-count]")?.className).toContain("text-muted-foreground");
   expect(document.querySelector("[data-desk-glance-connections-empty]")).toBeNull();
   const row = document.querySelector("[data-desk-glance-connection='c1']")!;
+  await act(async () => { row.querySelector<HTMLElement>("[data-connection-face]")!.click(); });
+  expect(openSettings).not.toHaveBeenCalled();
   // The letter face stands in the icon's column, so the name stands on the part's name.
   expect(row.querySelector("[data-desk-glance-slot] [data-connection-face]")).not.toBeNull();
   await act(async () => { row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
-  expect(items()).toEqual(["View in Settings", "Disconnect"]);
+  expect(items()).toEqual(["Disconnect"]);
   await act(async () => [...document.querySelectorAll<HTMLElement>("[role='menuitem']")].find((item) => item.textContent === "Disconnect")!.click());
   expect(revokeAccess).toHaveBeenCalledWith("c1");
   expect(openSettings).not.toHaveBeenCalled();
+});
+
+it("keeps the connection readable without controls in another computer's window", async () => {
+  await render([hermes], {}, false);
+  const row = document.querySelector("[data-desk-glance-connection]")!;
+  expect(row.textContent).toContain("Hermes");
+  expect(row.querySelector("button")).toBeNull();
+  expect(head().querySelector("button")).toBeNull();
+  await act(async () => { row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+  expect(items()).toEqual([]);
 });

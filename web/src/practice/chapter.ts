@@ -86,6 +86,8 @@ export type PracticeChapter<M = unknown> = {
   next?: string;
   /** Bumped when the steps change, so a learner's progress on the old steps reads as changed. */
   version: number;
+  /** Where a previous version resumes, if it can keep a learner's progress. */
+  resumeStep?: (version: number, step: number) => number;
   world: PracticeWorld<M>;
   steps: PracticeStep<M>[];
   /** Whether the quest card lists the steps; a look-only tour has nothing to tick. */

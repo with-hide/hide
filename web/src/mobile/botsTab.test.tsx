@@ -1446,7 +1446,7 @@ it("names an automation's post by the automation in the room and the thread, and
 
 // PRD external-connections B11, B38: an outside connection's post is the connection's on the phone too, by the name the
 // Mac sends on the row and on each post, with `외부 연결` and its letter face, never the operator's.
-it("names an outside connection's post by the connection in the room and in the thread", async () => {
+it("distinguishes a connected program, the operator and a local program in a phone thread", async () => {
   const { q, all, serve, click, answer, unmount } = await connect();
   try {
     const posted = row(12, { connection: "Hermes", unread: false, state: "done", mark: "done" });
@@ -1457,8 +1457,11 @@ it("names an outside connection's post by the connection in the room and in the 
     expect(q('[data-desk-thread-row="12"] [data-connection-face]')).not.toBeNull();
     await click('[data-desk-thread-open="12"]');
     const reply = { kind: "user" as const, id: 41, text: "응 보내줘", at_ms: NOW - 10_000, mentions: [], files: [], connection: "Hermes" };
-    await answer({ ok: true, value: { ...page(), row: posted, items: [reply] } });
+    const mine = { kind: "user" as const, id: 42, text: "일정도 정리해 줘", at_ms: NOW - 9_000, mentions: [], files: [] };
+    const local = { ...mine, id: 43, text: "자료도 모아 줘", at_ms: NOW - 8_000, from: "Muse" };
+    await answer({ ok: true, value: { ...page(), row: posted, items: [reply, mine, local] } });
     expect(all('[data-desk-chat] [data-post-author="connection"]').map((one) => one.firstElementChild?.textContent)).toEqual(["Hermes", "Hermes"]);
+    expect(q('[data-desk-chat] [data-post-author="operator"]')?.textContent).toBe("Me · via Muse");
   } finally {
     await unmount();
   }

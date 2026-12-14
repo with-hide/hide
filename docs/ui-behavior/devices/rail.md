@@ -42,7 +42,9 @@ Choosing the device's tile while Hide Bot, the mission screen or the automation 
 A mission conducted on the device goes on as before: its chips, its 내 차례 row and its map as a card in its Workspace open there, and the core's machine's mission screen lists it with the device's chip.
 Removing the device in front moves the front to This Mac; that device's agents stay on it, and the rail stays.
 
-The rail draws machines only: an outside connection has no tile and no cell, since nothing it starts is kept apart from the operator's work (PRD external-connections B35, D-12), and Settings › 외부 연결 lists every connection ([Outside connections](../external-connections.md)).
+The rail shows computers only.
+A bot connection has no tile or cell of its own.
+The bot's [overview](../external-connections.md) lists its connections.
 ⌥⌘1-9 numbers the computer tiles only.
 
 **Another computer's screen** (PRD device-connect-iroh D-37, B17, B20, B21, B47, B52, B63).

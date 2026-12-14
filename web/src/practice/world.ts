@@ -37,8 +37,8 @@ export const PRACTICE_OUTSIDE = "practice_outside";
  * editor tabs and their documents, ⌘K's session search, the record and link
  * record a desk's card tab shows, the Explorer's folder listings (keyed by
  * folder path) and the checkout's Git changes, and the Memory tool's Project
- * with the Hide AI tool's 제안 section it is drawn under, Settings › 봇's
- * requests and connected bots, and hided's `pairing` frame with its answer to
+ * with the Hide AI tool's 제안 section it is drawn under, a bot overview's
+ * connections and codes, and hided's `pairing` frame with its answer to
  * the last `pairing_*` press (a world without one has nothing under way).
  */
 export type WorldFrames = {
@@ -125,7 +125,7 @@ export type PracticeWorld<M> = {
    */
   call?: (model: M, call: AutomationCall) => { model: M | null; answer: CallAnswer<unknown> };
   /**
-   * Settings › 봇's call (`access_call`: make a bot, give it a new code, read
+   * A bot overview's call (`access_call`: make a connection, give it a new code, read
    * its code again), answered as `call` is. A world with no answer refuses
    * every one as the core does with bots unavailable.
    */

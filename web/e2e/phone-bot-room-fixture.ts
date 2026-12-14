@@ -45,7 +45,7 @@ type Pick = { agent: DeskAgentId | null; model: string | null; effort: string | 
  * its uploaded files (`stages`, with the name each was uploaded under in `uploaded`) opens thread 49 with them as the core's
  * `PhoneFile`s, so the phone reads its thread back as hided's would.
  */
-export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[] = () => [], uploaded: (stage: string) => string | undefined = () => undefined, made: () => boolean = () => false, tray: () => boolean = () => false) {
+export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[] = () => [], uploaded: (stage: string) => string | undefined = () => undefined, made: () => boolean = () => false, tray: () => boolean = () => false, authors: () => boolean = () => false) {
   const now = Date.now();
   const at = (minutes: number) => now - minutes * MINUTE;
   const picks: Record<string, Pick> = { hide: { agent: "claude", model: "opus", effort: "high", profile: null }, notes: { agent: null, model: null, effort: null, profile: null } };
@@ -56,7 +56,11 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
     number, bot: "hide", at_unix_ms: at(minutes + 2), last_at_unix_ms: at(minutes), last_reply_at_unix_ms: at(minutes), agent: "claude", title, files: 0, replies: 1, sessions: 0,
     state: "done", wait: null, unread: false, mark: "done", mark_read: false, blocked: null, rev: revs[number] ?? 1, line: null, ...over,
   });
-  const rows = (): PhoneThreadRow[] => [
+  const rows = (): PhoneThreadRow[] => authors() ? [
+    row(1, "오늘 회의에서 정한 일들을 정리해 줘", 22, { connection: "Hermes", line: { kind: "text", text: "결정한 일 세 가지를 정리했어요." } }),
+    row(2, "내일 일정을 확인해 줘", 12, { from: "Muse", line: { kind: "text", text: "내일은 오전 10시에 팀 회의가 있어요." } }),
+    row(3, "회의 전에 읽을 자료를 모아 줘", 2, { line: { kind: "text", text: "자료 두 건을 모았어요." } }),
+  ] : [
     row(41, "release 노트 초안 써 줘", 40, { replies: 2, sessions: 1, line: { kind: "text", text: "notes.md에 초안을 씀 · 표현 검토 부탁" } }),
     row(42, "mention 버튼 정리하고 PR까지 올려 줘", 5, { replies: 3, sessions: 2, state: "working", mark: "going", line: { kind: "text", text: "테스트는 mention 세션에 이어서 맡겼어요." }, ...(made() || tray() ? { made: MADE } : {}), ...(tray() ? TRAY_WORK : {}) }),
     row(43, "갤러리 캡처 라이트·다크로 비교해 줘", 4, { replies: 4, sessions: 1, state: "asking", unread: true, mark: "turn", line: { kind: "text", text: "다크 모드도 찍을지 정해 주세요" } }),
@@ -72,11 +76,18 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
   const bot = (id: string, name: string, look: { animal: "fox"; color: "teal" } | null) => {
     const pick = shown(id);
     return { id, name, default: id === "hide", look, agent: pick.agent, model: label(pick.agent, pick.model, "models"), effort: label(pick.agent, pick.effort, "efforts"), selection: pick,
-      unread: id === "hide", turn: id === "hide", counts: id === "hide" ? { asking: 2, active: 1 } : { asking: 0, active: 0 }, more: false };
+      unread: id === "hide" && !authors(), turn: id === "hide" && !authors(), counts: id === "hide" && !authors() ? { asking: 2, active: 1 } : { asking: 0, active: 0 }, more: false };
   };
   const frame = (): ServerFrame => ({ type: "bots", agents: off() ? [] : AGENTS, bots: [bot("hide", "Hide", null), bot("notes", "메모", { animal: "fox", color: "teal" })], rows: rows(), asks: [], resting: [] } as ServerFrame);
   const page = (number: number): PhoneThreadPage => {
     const opened = rows().find((one) => one.number === number)!;
+    if (authors() && opened.line?.kind === "text") return {
+      row: opened,
+      head: { item: 1, text: opened.title, mentions: [], files: [], at_unix_ms: opened.at_unix_ms },
+      items: [{ kind: "reply", id: 2, agent: "claude", text: opened.line.text, at_ms: opened.last_at_unix_ms, state: "done", sessions: [], missions: [] }],
+      more: false, selection: threadPick,
+      queued: [{ id: 3, text: "자료도 찾아 줘", from: "Muse" }, { id: 4, text: "고마워" }, { id: 5, text: "정리해 줘", connection: "Hermes" }],
+    } as PhoneThreadPage;
     if (number === 49 && posted) return {
       row: opened,
       head: { item: 1, text: posted.text, mentions: [], files: posted.files, at_unix_ms: opened.at_unix_ms },

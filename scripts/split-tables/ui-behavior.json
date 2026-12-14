@@ -187,14 +187,15 @@
     },
     {
       "name": "external-connections",
-      "title": "Outside connections: Settings › 외부 연결, Settings › 봇, a bot's 외부 연결 part and post authors",
+      "title": "Bot connections in the overview and post authors on desktop and phone",
       "code": [
-        "web/src/settings/ExternalToolsTab.tsx",
         "web/src/settings/ConnectDialog.tsx",
         "web/src/settings/BotsTab.tsx",
         "web/src/externalTools.ts",
         "web/src/components/desk/glance-connections.tsx",
         "web/src/components/desk/post-author.tsx",
+        "web/src/mobile/BotThread.tsx",
+        "web/src/mobile/botDesk.ts",
         "hide-core/src/runtime/access.rs"
       ],
       "sections": []

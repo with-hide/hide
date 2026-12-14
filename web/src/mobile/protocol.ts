@@ -749,6 +749,8 @@ export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last
   automation?: string;
   /** The outside connection that posted it, by its name then (PRD external-connections B11); absent for the operator's and an automation's post. */
   connection?: string;
+  /** Optional program name on an operator post. */
+  from?: string;
   /**
    * Its first post's first line, the title it had before Hide AI named it, which the room's list shows as the post while
    * `title` is Hide AI's (PRD bot-thread-analysis B5, B22); absent from a Mac before it, whose title is that line.
@@ -799,7 +801,7 @@ export type PhoneSession = { pane_id: string; name: string; agent_kind: string |
 /** One line of a thread as the phone draws it; a kind a later computer adds is passed by. */
 export type PhoneItem =
   /** `truncated`: `text` was cut at the agent conversation's limit (20,000 characters) to fit one frame. */
-  | { kind: "user"; id: number; text: string; truncated?: boolean; at_ms: number; mentions: PhoneMention[]; files: PhoneFileWire[]; /** The outside connection that wrote it, by its name then (PRD external-connections B11); absent for the operator's. */ connection?: string }
+  | { kind: "user"; id: number; text: string; truncated?: boolean; at_ms: number; mentions: PhoneMention[]; files: PhoneFileWire[]; /** The outside connection that wrote it, by its name then (PRD external-connections B11); absent for the operator's. */ connection?: string; from?: string }
   | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[]; progress?: { text: string; before?: number }[]; progress_cut?: boolean; command_finished?: boolean; automations?: DeskAutomationMention[]; end?: DeskReplyEnd }
   | { kind: "letter"; id: number; name: string; letter_kind: string; line: string; at_ms: number; agent_kind: string | null }
   | { kind: "handed"; id: number; name: string; letter_kind: string; line: string; agent_kind: string | null }
@@ -821,7 +823,7 @@ export type PhoneThreadPage = {
   items: PhoneItem[];
   /** Older items of the thread exist before `items`. */
   more: boolean;
-  queued: { id: number; text: string }[];
+  queued: { id: number; text: string; connection?: string; from?: string }[];
   /** How many queued replies were cut to their start (`…`) to fit one frame; each is still listed. */
   queued_cut?: number;
   /** How full the thread's session context is, which the reply box draws as the desktop's does; absent while unknown or from an older computer. */

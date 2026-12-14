@@ -20,11 +20,11 @@ function fileOf(file: PhoneFileWire): DeskAttachment {
   return { name: file.name, bytes: UNSENT_BYTES, path: file.stored ?? "" };
 }
 
-/** Who wrote a post the phone names by name alone: an automation or an outside connection, else the operator. */
-export function openerOf(row: { automation?: string; connection?: string }): DeskThreadOpener {
+/** A local source still writes as the operator. Older computers omit the source. */
+export function openerOf(row: { automation?: string; connection?: string; from?: string }): DeskThreadOpener {
   if (row.automation !== undefined) return { kind: "automation", id: row.automation, name: row.automation, day: "" };
   if (row.connection !== undefined) return { kind: "connection", id: row.connection, name: row.connection };
-  return { kind: "operator" };
+  return row.from ? { kind: "operator", from: row.from } : { kind: "operator" };
 }
 
 /** A room's row as the desktop's list draws it: its post, else its title, standing for the post, its last reply's line for the preview. */
@@ -123,7 +123,7 @@ export function deskPageOf(page: PhoneThreadPage, items: readonly PhoneItem[]): 
   const desk = items.flatMap((item): DeskItem[] => {
     switch (item.kind) {
       case "user":
-        return [{ kind: "user", id: item.id, text: cutWords(item.text, item.truncated), at_ms: item.at_ms, mentions: [], attachments: item.files.map(fileOf), ...(item.connection !== undefined ? { author: openerOf({ connection: item.connection }) } : {}) }];
+        return [{ kind: "user", id: item.id, text: cutWords(item.text, item.truncated), at_ms: item.at_ms, mentions: [], attachments: item.files.map(fileOf), ...(item.connection !== undefined || item.from !== undefined ? { author: openerOf(item) } : {}) }];
       case "reply":
         return [{ kind: "reply", id: item.id, agent: item.agent, text: cutWords(item.text, item.truncated), at_ms: item.at_ms, state: item.state, thought_ms: null, lines: replyLines(item.progress ?? [], shown), ...(item.progress_cut ? { lines_cut: 1 } : {}), ...(item.end ? { end: item.end } : {}), mentions: item.sessions, missions: item.missions, ...(item.automations ? { automations: item.automations } : {}) }];
       case "letter":
@@ -153,7 +153,7 @@ export function deskPageOf(page: PhoneThreadPage, items: readonly PhoneItem[]): 
         return [];
     }
   });
-  const author = openerOf({ automation: page.row.automation, connection: page.row.connection });
+  const author = openerOf(page.row);
   return {
     first: { item: page.head.item, text: cutWords(page.head.text, page.head.truncated), mentions: [], attachments: page.head.files.map(fileOf), at_ms: page.head.at_unix_ms, replies: page.row.replies, author },
     items: desk,

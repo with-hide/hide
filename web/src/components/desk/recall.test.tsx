@@ -240,10 +240,11 @@ it("a bot thread calls back the operator's first post and replies, not an outsid
   const items: DeskItem[] = [
     { kind: "reply", id: 2, agent: "claude", text: "답", at_ms: 2, state: "done", thought_ms: null, mentions: [], missions: [] },
     { kind: "user", id: 3, text: "다음 말", at_ms: 3, mentions: [] },
-    { kind: "user", id: 4, text: "연결 글", at_ms: 4, mentions: [], author: { kind: "connection", id: "c", name: "슬랙" } },
+    { kind: "user", id: 4, text: "로컬 글", at_ms: 4, mentions: [], author: { kind: "operator", from: "Muse" } },
+    { kind: "user", id: 5, text: "연결 글", at_ms: 5, mentions: [], author: { kind: "connection", id: "c", name: "슬랙" } },
   ];
-  expect(threadSent(page, items).map((one) => one.text)).toEqual(["첫 글", "다음 말"]);
-  expect(threadSent({ ...page, row: row(1, "첫 글", { opener: { kind: "connection", id: "c", name: "슬랙" } }) }, items).map((one) => one.text)).toEqual(["다음 말"]);
+  expect(threadSent(page, items).map((one) => one.text)).toEqual(["첫 글", "다음 말", "로컬 글"]);
+  expect(threadSent({ ...page, row: row(1, "첫 글", { opener: { kind: "connection", id: "c", name: "슬랙" } }) }, items).map((one) => one.text)).toEqual(["다음 말", "로컬 글"]);
 });
 
 it("a session's conversation calls back the operator's own lines without their files, never a letter", () => {

@@ -56,7 +56,7 @@ export function roomSent(rows: readonly DeskThreadRow[], bot: string): Recalled[
 export function threadSent(page: Pick<DeskThreadPage, "row" | "head"> | null, items: readonly DeskItem[]): Recalled[] {
   if (!page) return [];
   const head = page.row.opener.kind === "operator" ? [{ text: page.head.text, mentions: page.head.mentions }] : [];
-  return recallList([...head, ...items.flatMap((item) => (item.kind === "user" && item.author === undefined ? [{ text: item.text, mentions: item.mentions }] : []))]);
+  return recallList([...head, ...items.flatMap((item) => (item.kind === "user" && (item.author === undefined || item.author.kind === "operator") ? [{ text: item.text, mentions: item.mentions }] : []))]);
 }
 
 /** A session's conversation's messages: the operator's own lines the record holds, never a letter's, without the files a box put before their words. */

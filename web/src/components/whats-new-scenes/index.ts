@@ -8,7 +8,7 @@ import { ATTACHMENTS_LOOP_MS, ATTACHMENTS_STILL_MS, AttachmentsScene } from "./a
 import { AUTOMATION_LOOP_MS, AutomationScene } from "./automation";
 import { BOT_AUTOMATION_LOOP_MS, BOT_AUTOMATION_STILL_MS, BotAutomationScene } from "./bot-automation";
 import { BOT_MISSION_LOOP_MS, BOT_MISSION_STILL_MS, BotMissionScene } from "./bot-mission";
-import { BOTS_LOOP_MS, BOTS_STILL_MS, BotsScene } from "./bots";
+import { BotsScene } from "./bots";
 import { CONNECT_LOOP_MS, CONNECT_STILL_MS, ConnectScene } from "./connect";
 import { CONNECTIONS_LOOP_MS, CONNECTIONS_STILL_MS, ConnectionsScene } from "./connections";
 import { DEVICES_LOOP_MS, DEVICES_STILL_MS, DevicesScene } from "./devices";
@@ -27,7 +27,7 @@ export const SCENES = {
   automation: { Draw: AutomationScene, loopMs: AUTOMATION_LOOP_MS, stillAt: 9_000 },
   "bot-automation": { Draw: BotAutomationScene, loopMs: BOT_AUTOMATION_LOOP_MS, stillAt: BOT_AUTOMATION_STILL_MS },
   "bot-mission": { Draw: BotMissionScene, loopMs: BOT_MISSION_LOOP_MS, stillAt: BOT_MISSION_STILL_MS },
-  bots: { Draw: BotsScene, loopMs: BOTS_LOOP_MS, stillAt: BOTS_STILL_MS },
+  bots: { Draw: BotsScene, loopMs: CONNECTIONS_LOOP_MS, stillAt: CONNECTIONS_STILL_MS },
   connect: { Draw: ConnectScene, loopMs: CONNECT_LOOP_MS, stillAt: CONNECT_STILL_MS },
   connections: { Draw: ConnectionsScene, loopMs: CONNECTIONS_LOOP_MS, stillAt: CONNECTIONS_STILL_MS },
   devices: { Draw: DevicesScene, loopMs: DEVICES_LOOP_MS, stillAt: DEVICES_STILL_MS },

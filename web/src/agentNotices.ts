@@ -20,7 +20,6 @@ import type { TFunction } from "i18next";
 import type { Actions } from "./actions";
 import { statusText } from "./agentStatus";
 import { askSubjectLead, askSubjectNotice } from "./askSubject";
-import { connectionWords } from "./externalTools";
 import { AGENT_NOTICE_PREFIX } from "./firstRun";
 import type { AgentNotice } from "./generated/hided-ws";
 import { hostBridge } from "./host";
@@ -45,15 +44,13 @@ export function ownNoticeTarget(tag: string): OwnLine | null {
 /**
  * Opens what a line no agent row carries opens, on this window's own screen:
  * several at once open 내 차례, a mission or an automation its page, a Hide
- * Bot question its thread to reply in, a connection request Settings ›
- * 외부 연결. The same for this machine's notice and
+ * Bot question its thread to reply in. The same for this machine's notice and
  * for one another computer's screen is handed (`RemoteWork` `open`).
  */
-export function openOwnLine(actions: Pick<Actions, "showScreen" | "setSidebarProject" | "openMission" | "openAutomation" | "openDeskThread" | "openConnectionRequest">, line: OwnLine): void {
+export function openOwnLine(actions: Pick<Actions, "showScreen" | "setSidebarProject" | "openMission" | "openAutomation" | "openDeskThread">, line: OwnLine): void {
   if (line.kind === "list") actions.showScreen(null, () => actions.setSidebarProject(null, "tasks"));
   else if (line.kind === "mission") actions.showScreen(null, () => actions.openMission(line.id));
   else if (line.kind === "automation") actions.showScreen(null, () => actions.openAutomation(line.id, null));
-  else if (line.kind === "connection") actions.showScreen(null, () => actions.openConnectionRequest(line.id));
   else {
     const thread = deskThread(line.id);
     if (thread !== null) actions.showScreen(null, () => actions.openDeskThread(thread, undefined, { reply: true }));
@@ -80,11 +77,6 @@ export function noticeWords(t: TFunction<"translation">, notice: Notice): { titl
       title: t("firstRun.notice.batchTitle", { count }),
       body: t("firstRun.notice.batchBody", { first: notice.title, rest: count - 1 }),
     };
-  }
-  // A connection request says what its in-window notice says (PRD external-connections B22).
-  if (notice.kind === "connection") {
-    const words = connectionWords(t, { name: notice.title, bot: notice.detail });
-    return { title: words.arrived, body: words.line };
   }
   // The row's own word leads, as on its line (status-marks B23); the line's kind or the section name only when the core sent none.
   // A View to look at says the eye's word with the View as its sentence (status-model.md, A View to look at).
@@ -197,8 +189,8 @@ export function useAgentNotifications(actions: Actions) {
       }
       if (!enabled) return;
       for (const notice of notices) {
-        // An older machine's finished turn is never a notice here.
-        if (notice.state !== "needs_you") continue;
+        // Ignore finished turns and retired requests from older machines.
+        if (notice.state !== "needs_you" || notice.kind === "connection") continue;
         const { title, body } = noticeWords(t, notice);
         bridge.notify(`${AGENT_NOTICE_PREFIX}${notice.tag}`, cut(title, TITLE_LIMIT), cut(body, BODY_LIMIT), { unlessFocused: true });
       }

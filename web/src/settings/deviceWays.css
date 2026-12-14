@@ -131,11 +131,10 @@
 }
 
 /*
- * The connect dialogs' picture (PRD external-connections B2, B24, D-43): the
+ * The bot connection dialog's picture (PRD external-connections B2, D-43): the
  * same drawing as the device cards, with two scenes taking turns on one
  * six-second beat instead of awake and asleep. A bot connection's work goes
- * out to the bot, then its answer comes back; a full connection's command
- * goes in, then Hide's parts light as it runs. The plain rules are the
+ * out to the bot, then its answer comes back. The plain rules are the
  * first scene, which a reduced-motion setting keeps; the loop runs under
  * `no-preference` while the picture is on screen (`data-playing`).
  */
@@ -153,21 +152,6 @@
   fill: var(--foreground);
   font-weight: 600;
 }
-.dw-pill {
-  fill: none;
-  stroke: var(--muted-foreground);
-}
-.dw-pill-text {
-  fill: var(--muted-foreground);
-}
-.dw-pill-lit {
-  fill: var(--primary);
-}
-.dw-pill-lit-text {
-  fill: var(--primary-foreground);
-  font-weight: 600;
-}
-
 @media (prefers-reduced-motion: no-preference) {
   .dw-scenes .dw-scene-a { animation: dw-scene-a 6s infinite; }
   .dw-scenes .dw-scene-b { animation: dw-scene-b 6s infinite; }

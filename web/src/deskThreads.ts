@@ -95,12 +95,6 @@ export function sameDay(a: number, b: number): boolean {
 /** How close two posts by one writer stand to read as one group (Doop page `가독성 (Slack처럼) 12-03`, RoomPost and ThreadMsg `cont`). */
 export const GROUP_MS = 5 * 60 * 1000;
 
-/** Who wrote a post, as the room groups posts: the operator, or one automation or outside connection by its id (PRD bot-automation B9, external-connections B11). */
-export function writerOf(row: Pick<DeskThreadRow, "opener">): string {
-  const opener = row.opener;
-  return opener && opener.kind !== "operator" ? `${opener.kind}:${opener.id}` : "operator";
-}
-
 /**
  * A post at `at` joins the group of the one before it at `before` by the same writer: the same day, under five minutes
  * apart either way, since a card an answer raised carries the moment it was raised, before the answer's own time; it

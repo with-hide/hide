@@ -1,8 +1,7 @@
 // How a bot looks (PRD Hide Bot 2 D-19): one of seven animals on one of
-// seven tile colours. An outside tool's bot (`hide bot request`) and a Hide
-// Bot whose look was never picked both read theirs from the name, so the
-// same bot looks the same on the rail, in Settings, on a pane head, in the
-// sidebar and on the phone; the core reads a Hide Bot's the same way
+// seven tile colours. A bot whose look was never picked reads it
+// from the name, so the same bot looks the same on the rail, in Settings,
+// on a pane head, in the sidebar and on the phone. The core reads the same look
 // (`DeskBotLook::of_name`). Every desktop surface draws it through `BotFace`
 // (`components/bot-mark.tsx`); the phone reads the same data from here.
 
@@ -13,7 +12,7 @@ import koala from "./assets/bots/koala.png";
 import otter from "./assets/bots/otter.png";
 import penguin from "./assets/bots/penguin.png";
 import rabbit from "./assets/bots/rabbit.png";
-import type { AccessMode, DeskAttachment, DeskBotLook, ToolWork } from "./snapshot";
+import type { DeskAttachment, DeskBotLook, ToolWork } from "./snapshot";
 
 /** In the core's order (`desk_bot_animal`, `desk_bot_color`), which the name's hash indexes. */
 export const BOT_ANIMALS = ["fox", "cat", "otter", "penguin", "rabbit", "frog", "koala"] as const;
@@ -70,13 +69,6 @@ export function deskBotFace(bot: { default: boolean; name: string; look: BotLook
   if (bot.photo) return { kind: "photo", photo: bot.photo };
   return { kind: "look", look: bot.look ?? botLook(bot.name) };
 }
-
-/**
- * A connection's kind as the screen names it: `bot`, which talks with one
- * Hide Bot bot, or `full`, which runs every command as the operator does
- * (PRD external-connections D-10).
- */
-export type BotModeKind = AccessMode["kind"];
 
 /**
  * The connection that started an agent, by its name, or null: the row's
