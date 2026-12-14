@@ -24,6 +24,8 @@ import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/de
 import { botGlance, GlanceCrumb, GlancePanel, sceneProjects } from "../components/desk/glance-panel";
 import { GlanceAutomations } from "../components/desk/glance-automations";
 import { GlanceConnections } from "../components/desk/glance-connections";
+import { AskBox } from "../ask/AskApp";
+import { ASK_WINDOW, type AskBundle, type AskUpdate } from "../hostAsk";
 import { StartFolder } from "../components/desk/start-folder";
 import { BotWeekLine } from "../components/desk/bot-week";
 import { LineButton } from "../LinkSessions";
@@ -67,7 +69,7 @@ import { useBrowserStore } from "../browserViews";
 import { DeskViewAreas } from "../ViewAreas";
 import { cn } from "../lib/utils";
 import { useShellStore } from "../store";
-import type { AccessConnection, Automation, DeskCommand, DeskGlance, DeskGlanceFile, DeskRecord, SessionPull, SessionThreadSection, SnapshotRest, ThreadChoice, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
+import type { AccessConnection, DeskThreadRow, Automation, DeskCommand, DeskGlance, DeskGlanceFile, DeskRecord, SessionPull, SessionThreadSection, SnapshotRest, ThreadChoice, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
 import { agentAdapter } from "../agentAdapters";
 import type { ModelCatalog } from "../agentPicker";
 import { sessionBarSlots, switchCommand } from "../sessionInput";
@@ -116,6 +118,7 @@ export const DESK_SCENES = [
   { state: "command-answers", label: "명령 답: 말 없이 끝난 명령 한 줄, Desk가 보내지 않는 명령" },
   { state: "composer-chips", label: "입력창 칩 · 보낸 말 칩 (B49)" },
   { state: "attachments", label: "첨부: 입력칸 타일, 20MB 넘는 파일, 올리는 중, 보낸 말 (desk-2-ui B41, B42)" },
+  { state: "ask-window", label: "단축키 작은 창: 읽는 중 · 고른 영역 · 권한 없음 · 칩 뺌 (mission-156 E1, Doop ①)" },
   { state: "parts", label: "스레드 속 Hide 부품 (B26)" },
   { state: "pane", label: "터미널로 ⌘J, 나도 참여 중 (B35, B36)" },
   { state: "mission", label: "미션: 지도 + 워커 스레드 (B34)" },
@@ -478,6 +481,17 @@ function sceneAutomations(): Automation[] {
 
 /** 개요 over the story's jobs: the mission a thread started and the files the bot opened, past the newest three (drawing ⑬; mission-134). */
 /** A bot connection the 개요 scene lists while it has work to show, used three minutes ago. */
+/** A region pick's bundle as the host reads it (mission-156): three lines of a chat and no picture. */
+const SCENE_BUNDLE: AskBundle = {
+  v: 1, kind: "region", unit: "point", capturedAt: 0, readAt: 0, app: { name: "카카오톡", pid: 1 }, window: { id: "w1", title: "민지", bounds: [0, 0, 400, 600], frame: "visible", url: null }, focus: null,
+  pieces: ["다음 주 화요일 7시에 강남에서 저녁 어때?", "역 근처 그 파스타집!", "좋아"].map((text) => ({ role: "text", text, depth: 0, bounds: null, visible: true })),
+  elements: [], region: { screen: [0, 0, 300, 120], window: [0, 0, 300, 120] }, image: null,
+  completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, text: "read", image: "failed" },
+};
+
+/** The default bot's hotkey conversation, as 개요's `다른 곳에서 온 대화` lists it (mission-156, Doop ⑤). */
+const SCENE_HOTKEY = { number: 31, bot: "hide", source: "hotkey", title: "캘린더에 화 7시 저녁 넣기", unread: true, last_at_unix_ms: Date.now() - 60_000 } as DeskThreadRow;
+
 const SCENE_CONNECTION: AccessConnection = { id: "scene-hermes", name: "Hermes", mode: { kind: "bot", bot: "hide" }, program: "/usr/local/bin/hermes", created_ms: 0, last_used_ms: Date.now() - 3 * 60_000, post_count: 4, agent_count: 0, mission_count: 0 };
 
 function SceneGlance({ jobs, empty = false }: { jobs: Record<string, DeskJob>; empty?: boolean }) {
@@ -502,7 +516,7 @@ function SceneGlance({ jobs, empty = false }: { jobs: Record<string, DeskJob>; e
       projects={sceneProjects(gathered)}
       start={empty ? <StartFolder projects={[{ id: "w-hide", label: "herdr-ide", path: "/Users/me/projects/herdr-ide" }]} error={null} onPick={noop} onAdd={noop} /> : null}
       automations={<GlanceAutomations automations={empty ? [] : sceneAutomations()} desk={null} onOpen={noop} newForm={null} onAction={noop} />}
-      connections={<GlanceConnections bot={{ id: "hide", face: { default: true, name: "Hide", look: null, photo: null } }} connections={empty ? [] : [SCENE_CONNECTION]} invites={[]} machine="Mac" own actions={actions} />}
+      connections={<GlanceConnections bot={{ id: "hide", face: { default: true, name: "Hide", look: null, photo: null } }} sources={empty ? [] : [SCENE_HOTKEY]} connections={empty ? [] : [SCENE_CONNECTION]} invites={[]} machine="Mac" own actions={actions} />}
       threadLabel={(thread) => `#${thread} ${titles[thread % titles.length]}`}
       onMission={noop}
       onFile={noop}
@@ -684,6 +698,21 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       const thread = conductorThread(jobs);
       body = <Room chat={chat(sent, <ChatComposer selection={CLAUDE} value="이 화면이랑 로그 보고 왜 끊기는지 봐 줘" files={[shot, zip]} />)}
         session={<ThreadColumn job={jobs.conductor!} updates={thread.updates} parts={thread.parts} draft="이 로그도 같이 봐 줘" files={[log]} />} />;
+      break;
+    }
+    case "ask-window": {
+      // Mission-156 E1 (Doop ①): the small window's box at its width, its chip in each state a pick goes through.
+      const pick = (state: "reading" | "ready" | "failed", kind: "window" | "region"): AskUpdate => ({ session: `${state}-${kind}`, picking: true, state, target: { kind, app: "카카오톡", title: "민지" }, bundle: state === "ready" ? SCENE_BUNDLE : null, failure: state === "failed" ? "permission" : null });
+      sidebar = null;
+      body = (
+        <div className="grid grid-cols-2 gap-xl p-xl">
+          {[pick("reading", "window"), pick("ready", "region"), pick("failed", "window"), null].map((update, index) => (
+            <div key={index} className="flex flex-col gap-sm rounded-lg border border-border bg-background p-sm" style={{ width: ASK_WINDOW.width }}>
+              <AskBox update={update} draft={index === 1 ? "캘린더에 넣어줘" : ""} platform="darwin" onChange={noop} onSend={noop} onRemove={noop} />
+            </div>
+          ))}
+        </div>
+      );
       break;
     }
     case "rail-same": {

@@ -115,6 +115,21 @@ describe("each bot room's right side", () => {
     expect(named).toEqual([{ bot: "b1", thread: 9, session: null, from: null }]);
   });
 
+  // Mission-156, E4 (review S4): a hotkey message moves the bot's kept side to its conversation; a window whose room is
+  // already on that bot opens on it when the bot is opened again, and a side the window itself named never jumps.
+  it("opens a bot again on the conversation a hotkey message moved its side to", () => {
+    actions.openDeskThread(4, "hide");
+    useUiStore.getState().setScreen({ kind: "main" });
+    actions.openDeskBot("hide");
+    expect(room()).toEqual({ bot: "hide", thread: 4, session: null });
+    useUiStore.getState().setScreen({ kind: "main" });
+    kept.hide = { thread: 12 };
+    useShellStore.setState({ desk: section() });
+    actions.openDeskBot("hide");
+    expect(room()).toEqual({ bot: "hide", thread: 12, session: null });
+    expect(named.at(-1)).toEqual({ bot: "hide", thread: 12, session: null, from: null });
+  });
+
   it("folds one bot room's 개요 alone", () => {
     actions.openDesk();
     actions.deskGlanceFold(true);

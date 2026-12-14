@@ -738,6 +738,8 @@ export type PhoneBot = {
   counts: { asking: number; active: number; reads?: number };
   /** It has threads older than the frame's rows, which `list` reads. */
   more: boolean;
+  /** Its source conversations by number (mission-156), which the room's top line opens whether or not the frame carries their rows; absent from a Mac before them. */
+  sources?: number[];
 };
 
 /** A thread's row in its bot's room (the desktop's `DeskThreadRow`, its first post cut to its title and its files to their count). */
@@ -751,6 +753,8 @@ export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last
   connection?: string;
   /** Optional program name on an operator post. */
   from?: string;
+  /** The place it is its bot's source conversation of (`DeskThreadRow::source`, mission-156): the room's list leaves it out and its top line opens it; absent from an older computer. */
+  source?: "hotkey";
   /**
    * Its first post's first line, the title it had before Hide AI named it, which the room's list shows as the post while
    * `title` is Hide AI's (PRD bot-thread-analysis B5, B22); absent from a Mac before it, whose title is that line.

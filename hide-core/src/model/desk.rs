@@ -2172,6 +2172,24 @@ pub enum DeskThreadBlocked {
     InstallFailed,
 }
 
+/// Where a bot's source conversation comes from (mission-156, decision E2):
+/// one thread per bot and source that every message from that place joins,
+/// kept off the room's center list, which holds only the threads a person
+/// started in Hide (E3). Its line's `source` says so; a thread with none is
+/// an ordinary thread.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskThreadSource {
+    /// Asked with the hotkey from the small window over another app.
+    Hotkey,
+}
+
+/// The most bytes of what a source message tells its agent alone about
+/// where it was asked (`DeskThreadSend::context`): a hotkey's bundle is cut
+/// at 16,000 characters of text and 80 elements before it is written as
+/// lines (`web/src/hostAsk.ts`, `ASK_LIMITS`), well under this.
+pub const DESK_CONTEXT_BYTES: usize = 128 * 1024;
+
 /// Who wrote a post (PRD external-connections D-29): the operator, an
 /// automation whose time wrote it (PRD bot-automation D-07), or an outside
 /// connection. A thread's opener (D-20) is its first post's author, which
@@ -2282,6 +2300,11 @@ pub struct DeskThreadRow {
     /// The bot whose room it is in (PRD Hide Bot 2 D-06).
     pub bot: String,
     pub opener: DeskThreadOpener,
+    /// The place its bot's source conversation comes from (mission-156):
+    /// such a row is not in the center list's rows but in the section's
+    /// `sources`; absent for an ordinary thread and from a core before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<DeskThreadSource>,
     pub at_unix_ms: u64,
     pub last_at_unix_ms: u64,
     /// When Hide Bot sent the reply used for this row's preview.
@@ -2684,6 +2707,12 @@ pub struct DeskThreadsSection {
     pub live_rows: Vec<DeskThreadRow>,
     /// Live rows left out past [`DESK_LIVE_ROWS`].
     pub live_more: u32,
+    /// Every bot's source conversations (mission-156, E3), at most one per
+    /// bot and source, by bot then source: never in `rows`, `live_rows` or
+    /// a `list` page, so the center list holds only threads a person started
+    /// in Hide, while 개요's `다른 곳에서 온 대화`, the sidebar's lists and
+    /// every reader of a thread by its number still find them here.
+    pub sources: Vec<DeskThreadRow>,
     /// Moves each time threads are swept, so a window reads again every
     /// thread it holds in neither list.
     pub sweep_rev: u64,
@@ -2845,6 +2874,11 @@ pub enum DeskThreadCall {
     /// A thread deleted for good with its conversation; the sessions it
     /// started keep running as the operator's own.
     Delete(DeskThreadDelete),
+    /// A thread a window names to open with nothing sent (the small window's
+    /// ⌘Enter on an empty box, mission-156): refused for a gone one, and its
+    /// bot's kept side moves to it, so a window opened after this lands on
+    /// it; hided brings this machine's windows forward on it.
+    Open(DeskThreadOpen),
     /// Which of the threads named are gone, at most
     /// [`DESK_THREAD_GONE_MAX`]: a window checks the chips of the replies
     /// it holds after a sweep, older ones the core no longer keeps too
@@ -2965,6 +2999,21 @@ pub struct DeskThreadSend {
     /// (B52).
     #[serde(default)]
     pub intent: Option<String>,
+    /// A post with no `thread` to its bot's source conversation from this
+    /// place (mission-156, E2): it joins that thread, made by the first one.
+    /// A reply names its thread and leaves this out.
+    #[serde(default)]
+    pub source: Option<DeskThreadSource>,
+    /// What its agent alone reads after the words, about where it was asked
+    /// (a hotkey's window or region, as `askBundleText` writes it), never
+    /// drawn in the conversation; at most [`DESK_CONTEXT_BYTES`].
+    #[serde(default)]
+    pub context: Option<String>,
+    /// hided's alone: once the message is taken, the windows of this
+    /// machine come forward on its thread (`window_call`, the small
+    /// window's ⌘Enter). The core reads nothing of it.
+    #[serde(default)]
+    pub open: bool,
     #[serde(default)]
     pub check: bool,
     /// How many staged files the check stands for, which `files` holds
@@ -3082,6 +3131,12 @@ pub struct DeskThreadDelete {
     /// same event; false, its sessions run on as the operator's own.
     #[serde(default)]
     pub end_sessions: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadOpen {
+    pub thread: u64,
 }
 
 #[derive(Clone, Debug, Deserialize)]

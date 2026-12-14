@@ -16,7 +16,7 @@ use crate::desk::thread_store::ThreadLine;
 use crate::model::{
     DESK_KEPT_MAX, DESK_KEPT_MS, DESK_QUEUED_MAX, DESK_THREAD_LIST_DEFAULT, DESK_THREAD_PAGE_BYTES,
     DESK_THREAD_PAGE_ITEMS, DESK_THREAD_READ_BYTES, DESK_THREAD_ROWS, DeskAttachment, DeskItem,
-    DeskMentionKind, DeskThreadCall, DeskThreadCancelled, DeskThreadCommand,
+    DeskMentionKind, DeskQueuedMessage, DeskThreadCall, DeskThreadCancelled, DeskThreadCommand,
     DeskThreadHeadSnapshot, DeskThreadListCall, DeskThreadListPage, DeskThreadNewest,
     DeskThreadPage, DeskThreadRead, DeskThreadSend, DeskThreadSent, DeskThreadSpawnedSnapshot,
     DeskThreadStopped,
@@ -50,7 +50,13 @@ impl Runtime {
     /// the lock before the call runs.
     pub(crate) fn desk_thread_call_target(&self, call: &DeskThreadCall) -> Option<u64> {
         match call {
-            DeskThreadCall::Send(send) => send.thread,
+            // A source message names no thread: its bot's conversation
+            // from that place is read in as a reply's thread is (review S2).
+            DeskThreadCall::Send(send) => send.thread.or_else(|| {
+                let source = send.source?;
+                let bot = self.desk.bots.live(send.bot.as_deref()).ok()?;
+                self.desk.threads.by_source(&bot.id, source)
+            }),
             DeskThreadCall::Read(read) => read.thread.or_else(|| {
                 read.pane
                     .as_deref()
@@ -59,6 +65,7 @@ impl Runtime {
             DeskThreadCall::Cancel(cancel) => Some(cancel.thread),
             DeskThreadCall::Stop(stop) => Some(stop.thread),
             DeskThreadCall::Delete(_)
+            | DeskThreadCall::Open(_)
             | DeskThreadCall::Gone(_)
             | DeskThreadCall::List(_)
             | DeskThreadCall::BotCreate(_)
@@ -148,6 +155,10 @@ impl Runtime {
                 let gone = self.desk_threads_gone(&gone.threads)?;
                 Ok((json!({"gone": gone}), false, Vec::new()))
             }
+            DeskThreadCall::Open(open) => {
+                let changed = self.desk_thread_open(open.thread)?;
+                Ok((json!({"thread": open.thread}), changed, Vec::new()))
+            }
             DeskThreadCall::Delete(delete) => {
                 let saving = self
                     .desk_thread_delete(delete.thread, delete.end_sessions)
@@ -157,15 +168,56 @@ impl Runtime {
         }
     }
 
+    /// A thread named to open with nothing sent (mission-156): one that left
+    /// is refused, and its bot's kept side moves to it, the conversation the
+    /// bot opens on next (E4); whether the side moved.
+    fn desk_thread_open(&mut self, thread: u64) -> Result<bool, &'static str> {
+        let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
+        if self.desk.bots.leaving(line.bot.as_deref()) {
+            return Err("thread_not_found");
+        }
+        let bot = self.desk.bots.owner(line.bot.as_deref()).to_owned();
+        let before = self.desk.stored.lane.bot_sides.get(&bot).cloned();
+        self.desk.stored.lane.change_side(bot.clone(), |side| {
+            side.thread = Some(thread);
+            side.session = None;
+            side.from = None;
+        });
+        if self.desk.stored.lane.bot_sides.get(&bot) == before.as_ref() {
+            return Ok(false);
+        }
+        self.save_desk();
+        self.compose_desk();
+        Ok(true)
+    }
+
     /// A post or a reply. `check` admits it and changes nothing, so hided
     /// commits the box's files only for a message that will go.
     pub(super) fn desk_thread_send(
         &mut self,
-        send: DeskThreadSend,
+        mut send: DeskThreadSend,
         surface: Option<ActiveSurface>,
     ) -> Result<DeskThreadSent, &'static str> {
         if !self.desk.stored.settings.enabled {
             return Err("desk_off");
+        }
+        if send
+            .context
+            .as_ref()
+            .is_some_and(|context| context.len() > crate::model::DESK_CONTEXT_BYTES)
+        {
+            return Err("message_size");
+        }
+        // A source message joins its bot's one conversation from there,
+        // which the first one makes (mission-156, E2); it names no thread.
+        let source = send.source;
+        if let Some(source) = source {
+            if send.thread.is_some() {
+                return Err("invalid_request");
+            }
+            let bot = self.desk.bots.live(send.bot.as_deref())?.id.clone();
+            send.thread = self.desk.threads.by_source(&bot, source);
+            send.bot = Some(bot);
         }
         // A deleted bot's thread is leaving and takes no message (B28).
         if let Some(thread) = send.thread
@@ -189,8 +241,9 @@ impl Runtime {
         // external-connections B10).
         if let Some(mut sent) = self.desk_sent_before(&send) {
             // Only a connection reads on from its message (`hide bot read
-            // --after`); a window's answer names its thread alone.
-            if surface.is_some() {
+            // --after`) and a source send from its window; a window's
+            // post answers its thread alone.
+            if surface.is_some() && source.is_none() {
                 sent.item = None;
             }
             return Ok(sent);
@@ -212,13 +265,16 @@ impl Runtime {
             };
             self.desk_thread_admits(
                 send.thread,
-                send.bot.as_deref(),
+                (send.bot.as_deref(), source.is_some()),
                 &text,
                 &send.mentions,
                 files.len() + send.staged + again,
             )?;
+            // A source message's thread is found again on its send, so a
+            // check names none: a check naming a thread answers a post sent
+            // again (hided's `run`).
             return Ok(DeskThreadSent {
-                thread: send.thread.unwrap_or(0),
+                thread: send.thread.filter(|_| source.is_none()).unwrap_or(0),
                 item: None,
             });
         }
@@ -236,6 +292,7 @@ impl Runtime {
                         surface,
                         author: send.author,
                         intent: send.intent,
+                        context: send.context,
                     },
                 )?;
                 (thread, Some(item))
@@ -247,7 +304,12 @@ impl Runtime {
                     send.mentions,
                     files,
                     send.intent,
-                    (send.author, surface),
+                    super::PostFrom {
+                        opener: send.author,
+                        surface,
+                        source,
+                        context: send.context.as_deref(),
+                    },
                 )?;
                 let item = self.desk.threads.body(thread).map(|body| body.head.item);
                 (thread, item)
@@ -267,12 +329,30 @@ impl Runtime {
                 super::preload::DeskBox::Post(bot)
             }
         };
-        self.desk_preload_sent(from, thread);
+        // A source message is not the room box's: the seat the box opened
+        // ahead stays the box's next post's (review S3).
+        if source.is_none() {
+            self.desk_preload_sent(from, thread);
+        }
         self.desk_kept_files(&send.kept, false)?;
+        // The conversation used last is the one its bot opens on (E4): a
+        // source message is sent from outside the room, so its bot's kept
+        // side moves to it here, as a window's room names its own.
+        if source.is_some()
+            && let Some(bot) = send.bot.clone()
+        {
+            self.desk.stored.lane.change_side(bot, |side| {
+                side.thread = Some(thread);
+                side.session = None;
+                side.from = None;
+            });
+        }
         self.desk_changed();
+        // A window learns the message a source send made, which the small
+        // window draws its conversation from (review S7).
         Ok(DeskThreadSent {
             thread,
-            item: item.filter(|_| surface.is_none()),
+            item: item.filter(|_| surface.is_none() || source.is_some()),
         })
     }
 
@@ -291,6 +371,17 @@ impl Runtime {
                 Some(DeskThreadSent { thread, item })
             }
             Some(thread) => {
+                // A source message's first one made its thread: sent again,
+                // it finds the thread by its source and answers its head.
+                if let Some(line) = self.desk.threads.line(thread)
+                    && line.intent.as_deref() == Some(intent)
+                    && line.opener.same_writer(&send.author)
+                {
+                    return Some(DeskThreadSent {
+                        thread,
+                        item: line.head_item,
+                    });
+                }
                 let item = self
                     .desk
                     .threads
@@ -317,7 +408,7 @@ impl Runtime {
     fn desk_thread_admits(
         &self,
         thread: Option<u64>,
-        bot: Option<&str>,
+        (bot, source): (Option<&str>, bool),
         text: &str,
         mentions: &[crate::model::DeskMention],
         files: usize,
@@ -349,7 +440,14 @@ impl Runtime {
                 line.profile.clone(),
             ),
             None => {
-                let selection = self.desk_box_selection(&self.desk.bots.live(bot)?.id);
+                let bot = &self.desk.bots.live(bot)?.id;
+                // A source conversation runs on the bot's own settings, never
+                // the room box's pick for its next post (review S3).
+                let selection = if source {
+                    self.desk_post_selection(bot, None)
+                } else {
+                    self.desk_box_selection(bot)
+                };
                 (selection.agent, selection.profile.clone())
             }
         };
@@ -765,11 +863,17 @@ impl Runtime {
             },
             items: page_items,
             more: start > 0,
+            // What only the agent reads of a waiting message (an answer's
+            // question, a source message's context) stays in the thread's
+            // file and the seat, never in a read (review S11).
             queued: body
                 .queued
                 .iter()
                 .filter(|message| message.id != body.head.item)
-                .cloned()
+                .map(|message| DeskQueuedMessage {
+                    to_agent: None,
+                    ..message.clone()
+                })
                 .collect(),
             queued_max: DESK_QUEUED_MAX,
             queued_paused: line.paused && !body.queued.is_empty(),
@@ -800,7 +904,8 @@ impl Runtime {
             .desk
             .threads
             .lines()
-            .filter(|line| line.number < list.before)
+            // The center list's pages hold no source conversation (E3).
+            .filter(|line| line.number < list.before && line.source.is_none())
             .filter(|line| {
                 list.bot
                     .as_deref()
@@ -1041,6 +1146,8 @@ impl Runtime {
                     .lines()
                     .rev()
                     .filter(|line| self.desk.bots.owner(line.bot.as_deref()) == bot)
+                    // The room's find holds what its list holds (review S6).
+                    .filter(|line| line.source.is_none())
                     .filter(|line| passes_filter(line, filter))
                     .filter_map(|line| {
                         let whole = if line.text_cut {
@@ -1925,6 +2032,234 @@ pub(super) mod tests {
             DESK_QUEUED_MAX - 1
         );
         assert_eq!(left["row"]["state"], "stopped");
+    }
+
+    /// Mission-156, E2 to E4: every hotkey message to a bot joins its one
+    /// source conversation, made by the first; its agent reads where it was
+    /// asked after the words, which the conversation alone shows; the
+    /// thread stays off the center list and its pages, riding in
+    /// `sources`; and the bot opens on it next.
+    #[test]
+    fn hotkey_messages_join_one_source_conversation_off_the_center_list() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        let ask = |text: &str| json!({"send": {"text": text, "source": "hotkey", "context": "Slack · #general\nmessage \"배포 몇 시?\""}});
+        assert_eq!(call(&mut runtime, ask("이거 뭐야?")).unwrap()["thread"], 1);
+        let first = sent(&received);
+        assert!(first.text.starts_with("이거 뭐야?"), "{}", first.text);
+        assert!(
+            first.text.contains("배포 몇 시?"),
+            "the agent reads the context"
+        );
+        let page = call(&mut runtime, json!({"read": {"thread": 1}})).unwrap();
+        assert_eq!(
+            page["head"]["text"], "이거 뭐야?",
+            "the conversation shows the words alone"
+        );
+        assert_eq!(
+            call(&mut runtime, ask("이어서")).unwrap()["thread"],
+            1,
+            "it joins the same thread"
+        );
+        assert_eq!(
+            call(&mut runtime, json!({"send": {"text": "보통 글"}})),
+            Ok(json!({"thread": 2}))
+        );
+
+        let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+        let listed: Vec<u64> = section.rows.iter().map(|row| row.number).collect();
+        assert_eq!(
+            listed,
+            [2],
+            "the center list holds the person's thread alone"
+        );
+        assert!(section.live_rows.iter().all(|row| row.number != 1));
+        let sources: Vec<(u64, &str)> = section
+            .sources
+            .iter()
+            .map(|row| (row.number, row.bot.as_str()))
+            .collect();
+        assert_eq!(sources, [(1, "hide")]);
+        assert_eq!(
+            section.sources[0].source,
+            Some(crate::model::DeskThreadSource::Hotkey)
+        );
+        let page = call(&mut runtime, json!({"list": {"before": 100}})).unwrap();
+        let paged: Vec<u64> = page["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["number"].as_u64().unwrap())
+            .collect();
+        assert_eq!(paged, [2], "no list page holds it either");
+        let side = runtime
+            .desk
+            .stored
+            .lane
+            .bot_sides
+            .get("hide")
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(
+            side.thread,
+            Some(1),
+            "the bot opens on the conversation used last"
+        );
+    }
+
+    /// Mission-156: a source message names no thread, refused when it does;
+    /// its check names none, so hided sends it; sent again with its key it
+    /// answers the message the first made and adds nothing.
+    #[test]
+    fn a_hotkey_message_names_no_thread_and_its_retry_converges() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let ask = json!({"send": {"text": "처음", "source": "hotkey", "intent": "k1"}});
+        let first = call(&mut runtime, ask.clone()).unwrap();
+        assert_eq!(first["thread"], 1);
+        // A window learns the message it made, which the small window draws from (review S7).
+        assert!(first["item"].is_u64(), "{first}");
+        let check = json!({"send": {"text": "둘째", "source": "hotkey", "intent": "k2", "check": true, "staged": 1}});
+        assert_eq!(
+            call(&mut runtime, check),
+            Ok(json!({"thread": 0})),
+            "a check names no thread"
+        );
+        assert_eq!(
+            call(&mut runtime, ask).unwrap(),
+            first,
+            "sent again it answers the same message"
+        );
+        let page = call(&mut runtime, json!({"read": {"thread": 1}})).unwrap();
+        assert_eq!(page["row"]["replies"], 0, "the retry added nothing");
+        // A later message waiting in the line answers its own item again too.
+        let later = json!({"send": {"text": "둘째", "source": "hotkey", "intent": "k3"}});
+        let queued = call(&mut runtime, later.clone()).unwrap();
+        assert_eq!(queued["thread"], 1);
+        assert!(queued["item"].as_u64() > first["item"].as_u64());
+        assert_eq!(call(&mut runtime, later).unwrap(), queued);
+        let named = json!({"send": {"thread": 1, "text": "x", "source": "hotkey"}});
+        assert_eq!(call(&mut runtime, named), Err("invalid_request".into()));
+        let long = "가".repeat(crate::model::DESK_CONTEXT_BYTES);
+        let past = json!({"send": {"text": "x", "source": "hotkey", "context": long}});
+        assert_eq!(call(&mut runtime, past), Err("message_size".into()));
+    }
+
+    /// Mission-156 review S2: a hotkey message after another thread, with
+    /// its conversation's body let go (as after a restart), reads that
+    /// conversation in and joins it, never the newest thread.
+    #[test]
+    fn a_hotkey_message_reads_its_conversation_in_after_its_body_left() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let ask = json!({"send": {"text": "첫 질문", "source": "hotkey"}});
+        assert_eq!(call(&mut runtime, ask).unwrap()["thread"], 1);
+        assert_eq!(
+            call(&mut runtime, json!({"send": {"text": "보통 글"}})),
+            Ok(json!({"thread": 2}))
+        );
+        runtime.desk.threads.test_saved();
+        runtime.desk.threads.drop_body(1);
+        assert!(
+            runtime.desk.threads.body(1).is_none(),
+            "its body left memory"
+        );
+        let again = json!({"send": {"text": "이어서", "source": "hotkey"}});
+        assert_eq!(call(&mut runtime, again).unwrap()["thread"], 1);
+    }
+
+    /// Mission-156 review S3: the hotkey conversation takes the bot's own
+    /// settings, not the room box's pick for its next post, which stays.
+    #[test]
+    fn a_hotkey_conversation_takes_the_bot_s_settings_and_leaves_the_box_s_pick() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let own = json!({"bot_edit": {"id": "hide", "agent": "claude", "model": "bot-model"}});
+        call(&mut runtime, own).unwrap();
+        event(
+            &mut runtime,
+            "desk_select",
+            json!({"agent": "claude", "model": "box-model"}),
+        );
+        let ask = json!({"send": {"text": "질문", "source": "hotkey"}});
+        assert_eq!(call(&mut runtime, ask).unwrap()["thread"], 1);
+        assert_eq!(
+            runtime.desk.threads.line(1).unwrap().model.as_deref(),
+            Some("bot-model")
+        );
+        assert_eq!(
+            runtime.desk.stored.selection.model.as_deref(),
+            Some("box-model"),
+            "the box keeps its pick"
+        );
+    }
+
+    /// Mission-156 review S5, S6, S11: the hotkey conversation counts in its
+    /// bot's dot while the list leaves it out, the room's find skips its
+    /// post, and a read never shows what only its agent reads.
+    #[test]
+    fn a_hotkey_conversation_counts_in_its_bot_and_hides_its_context_from_reads() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "다른 글"}})).unwrap();
+        sent(&received);
+        let ask = json!({"send": {"text": "고유한낱말 질문", "source": "hotkey", "context": "screen secret"}});
+        assert_eq!(call(&mut runtime, ask).unwrap()["thread"], 2);
+        // The context waits in the line behind the other thread's turn, where a read would show it.
+        let page = call(&mut runtime, json!({"read": {"thread": 2}})).unwrap();
+        assert!(!page.to_string().contains("screen secret"), "{page}");
+        let line = runtime.desk.threads.line_mut(2).unwrap();
+        line.last_reply = Some(9);
+        line.last_reply_to_read = Some(9);
+        line.seen = 0;
+        runtime.compose_desk_threads();
+        let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+        let hide = section.bots.iter().find(|bot| bot.bot == "hide").unwrap();
+        assert!(hide.unread, "its bot's dot says the unread answer");
+        let place = crate::model::BotConversation::Room("hide".into());
+        assert!(
+            matches!(runtime.desk_find_record(&place, "고유한낱말"), super::DeskFindRecord::Hits(hits) if hits.is_empty()),
+            "the room's find holds no hotkey post"
+        );
+        assert!(
+            matches!(runtime.desk_find_record(&place, "다른"), super::DeskFindRecord::Hits(hits) if hits == [1])
+        );
+    }
+
+    /// Mission-156 review S13: a thread named to open moves its bot's kept
+    /// side to it, so a window made after the call lands there; a gone one
+    /// is refused and moves nothing.
+    #[test]
+    fn a_thread_named_to_open_becomes_its_bot_s_side() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let ask = json!({"send": {"text": "질문", "source": "hotkey"}});
+        assert_eq!(call(&mut runtime, ask).unwrap()["thread"], 1);
+        call(&mut runtime, json!({"send": {"text": "보통 글"}})).unwrap();
+        let side = |runtime: &Runtime| {
+            runtime
+                .desk
+                .stored
+                .lane
+                .bot_sides
+                .get("hide")
+                .and_then(|side| side.thread)
+        };
+        assert_eq!(
+            call(&mut runtime, json!({"open": {"thread": 2}})),
+            Ok(json!({"thread": 2}))
+        );
+        assert_eq!(side(&runtime), Some(2));
+        assert_eq!(
+            call(&mut runtime, json!({"open": {"thread": 1}})),
+            Ok(json!({"thread": 1}))
+        );
+        assert_eq!(side(&runtime), Some(1));
+        assert_eq!(
+            call(&mut runtime, json!({"open": {"thread": 99}})),
+            Err("thread_not_found".into())
+        );
+        assert_eq!(side(&runtime), Some(1));
     }
 
     /// Review O6, B23: past eight new posts waiting for the one seat the

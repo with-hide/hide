@@ -366,6 +366,7 @@ mod tests {
                     turn: false,
                     counts: Default::default(),
                     more: false,
+                    sources: Vec::new(),
                 })
                 .collect(),
             ..PhoneBots::default()

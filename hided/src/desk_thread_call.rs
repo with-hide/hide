@@ -27,12 +27,15 @@ pub fn spawn(
     keyed: &Arc<KeyedCalls>,
     event: Value,
     frames: tokio::sync::mpsc::Sender<String>,
+    window_calls: &tokio::sync::broadcast::Sender<Value>,
 ) {
     let core = Arc::clone(core);
     let attachments = Arc::clone(attachments);
     let keyed = Arc::clone(keyed);
+    let window_calls = window_calls.clone();
     tokio::spawn(async move {
         let request_id = request_id(&event);
+        let open = opens(&event);
         let frame = tokio::task::spawn_blocking(move || {
             answer(
                 &event,
@@ -54,8 +57,41 @@ pub fn spawn(
                 Err("desk_thread_unavailable".to_owned().into()),
             )
         });
+        if let Some(call) = open.and_then(|bot| window_call(&frame, bot)) {
+            // No window receives it when none is open.
+            let _ = window_calls.send(call);
+        }
         let _ = frames.send(frame.to_string()).await;
     });
+}
+
+/// A send that asks this machine's windows to come forward on its thread
+/// once taken (`open`, the small window's ⌘Enter, mission-156): the bot it
+/// names, if it names one.
+fn opens(event: &Value) -> Option<Option<String>> {
+    // A window naming a thread to open with nothing to send (the small
+    // window's ⌘Enter on an empty box, a press in its conversation).
+    if event.pointer("/payload/call/open").is_some() {
+        return Some(None);
+    }
+    let send = event.pointer("/payload/call/send")?;
+    send.get("open")
+        .and_then(Value::as_bool)
+        .filter(|open| *open)
+        .map(|_| send.get("bot").and_then(Value::as_str).map(str::to_owned))
+}
+
+/// The `window_call` that brings the windows forward on the thread a taken
+/// send answered (`{"desk_thread": {"thread", "bot"}}`); none for a refusal.
+fn window_call(frame: &Value, bot: Option<String>) -> Option<Value> {
+    if frame.pointer("/payload/ok").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let thread = frame
+        .pointer("/payload/value/thread")?
+        .as_u64()
+        .filter(|thread| *thread > 0)?;
+    Some(json!({"desk_thread": {"thread": thread, "bot": bot}}))
 }
 
 /// The most keyed calls that run at once, and the most finished answers
@@ -1028,5 +1064,39 @@ mod tests {
                 .run("send:new", || (Ok(json!({"thread": 1})), true))
                 .is_ok()
         );
+    }
+
+    /// Mission-156, the small window's ⌘Enter: a send with `open` that the
+    /// core took brings the windows forward on its thread, with the bot it
+    /// named; a refused one and a send without `open` bring nothing.
+    #[test]
+    fn an_open_send_that_was_taken_calls_the_windows_to_its_thread() {
+        let event = |open: bool| json!({"payload": {"request_id": "r1", "call": {"send": {"text": "글", "bot": "hide", "source": "hotkey", "open": open}}}});
+        let taken = result("r1", Ok(json!({"thread": 7})));
+        assert_eq!(
+            opens(&event(true)).and_then(|bot| window_call(&taken, bot)),
+            Some(json!({"desk_thread": {"thread": 7, "bot": "hide"}}))
+        );
+        assert_eq!(opens(&event(false)), None);
+        let refused = result("r1", Err("agent_not_ready".into()));
+        assert_eq!(
+            opens(&event(true)).and_then(|bot| window_call(&refused, bot)),
+            None
+        );
+    }
+
+    /// Verify round 1 of mission-156: a window names a thread to open with
+    /// nothing to send (`open`, the core's to judge); once the core took it,
+    /// the windows come forward on it, and a refusal brings nothing.
+    #[test]
+    fn a_named_thread_calls_the_windows_to_it_once_taken() {
+        let event = json!({"payload": {"request_id": "r1", "call": {"open": {"thread": 5}}}});
+        let taken = result("r1", Ok(json!({"thread": 5})));
+        assert_eq!(
+            opens(&event).and_then(|bot| window_call(&taken, bot)),
+            Some(json!({"desk_thread": {"thread": 5, "bot": null}}))
+        );
+        let gone = result("r1", Err("thread_not_found".into()));
+        assert_eq!(opens(&event).and_then(|bot| window_call(&gone, bot)), None);
     }
 }

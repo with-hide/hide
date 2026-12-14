@@ -4,15 +4,23 @@
 // `rev` in the `desk_threads` section says when a thread the window holds
 // is to be read again; a reply being written comes through `desk_live`.
 
-import type { DeskAgentId, DeskAttachment, DeskBotLook, DeskMention, DeskThreadCancelled, DeskThreadListPage, DeskThreadPage, DeskThreadStopped } from "./snapshot";
+import type { DeskAgentId, DeskAttachment, DeskBotLook, DeskMention, DeskThreadCancelled, DeskThreadListPage, DeskThreadPage, DeskThreadSource, DeskThreadStopped } from "./snapshot";
 import { type CallAnswer, windowCalls } from "./windowCall";
 
 /** How a bot's question card was answered (PRD Hide Bot 2 B52): a choice pressed, or the operator's own words. */
 export type AskWay = "choice" | "direct";
 
-/** A call on the threads, exactly one kind. `stages` are the box's staged uploads, committed by hided only once the core admitted the message; `kept` the paths a cancelled post gave back; `intent` keys a new post, so one sent again makes one thread (B52). */
+/**
+ * A call on the threads, exactly one kind. `stages` are the box's staged uploads, committed by hided only once the core
+ * admitted the message; `kept` the paths a cancelled post gave back; `intent` keys a new post, so one sent again makes
+ * one thread (B52). `source` sends to the bot's one conversation from that place and names no thread, `context` reaches
+ * its agent alone after the words, and `open` brings this machine's windows forward on its thread once taken
+ * (mission-156, the small window's ⌘Enter).
+ */
 export type DeskThreadCall =
-  | { send: { thread?: number; bot?: string; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number; ask?: number; intent?: string; way?: AskWay } }
+  | { send: { thread?: number; bot?: string; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number; ask?: number; intent?: string; way?: AskWay; source?: DeskThreadSource; context?: string; open?: boolean } }
+  /** This machine's windows come forward on thread `thread` with nothing sent (the small window's ⌘Enter on an empty box). */
+  | { open: { thread: number } }
   /** `through` reaches back at least to that item, a find's hit on an older page (`DeskThreadRead`). */
   | { read: { thread: number; before?: number; through?: number } | { pane: string; before?: number } }
   /** `through` reaches back at least to that thread number, a find's hit on an older post. */
@@ -51,7 +59,7 @@ export type DeskBotEdit = {
   intent?: string;
 };
 
-type Answer<C> = C extends { send: unknown }
+type Answer<C> = C extends { send: unknown } | { open: unknown }
   ? { thread: number }
   : C extends { read: unknown }
     ? DeskThreadPage

@@ -130,6 +130,7 @@ export function App() {
         feedChunks(chunks);
       },
       onCopy: (copy) => void takeProgramCopy(copy, { inFront: document.hasFocus(), shows: terminalShown }, actions.copyText, (message) => useShellStore.getState().noteDiagnostic(message)),
+      onThreadCalled: (thread, bot) => actions.openDeskThread(thread, bot ?? undefined),
     });
     dispatchRef.current = session.dispatch;
     socketOpenRef.current = session.open;

@@ -1,0 +1,72 @@
+// The small window's rules (Ask with a hotkey, mission-156, E1 and E2), over
+// what the host hands it (`web/src/hostAsk.ts`): which key does what, what
+// the chip says, and what one send carries to the bot's hotkey
+// conversation. The page (`AskApp.tsx`) draws them.
+
+import { askBundleText, type AskBundle, type AskUpdate } from "../hostAsk";
+import type { AttachmentInput } from "../attachments";
+import type { DeskThreadCall } from "../deskThreadCall";
+import type { TFunction } from "i18next";
+import { composingKey } from "../keys";
+
+/** What a key in the box does beside Enter, which the box sends itself: ⌘Enter (Ctrl+Enter off macOS) sends and opens Hide, Esc hides the window. */
+export type AskKey = "open" | "hide";
+
+/** The key's meaning in the small window, or null for one the box keeps; a key that ends an input method's composition is never one. */
+export function askKey(event: { key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; isComposing: boolean; keyCode: number }, platform: string): AskKey | null {
+  if (composingKey(event)) return null;
+  if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) return "hide";
+  const mod = platform === "darwin" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  if (event.key === "Enter" && mod && !event.altKey && !event.shiftKey) return "open";
+  return null;
+}
+
+/** The modifier ⌘Enter is written with on this system: ⌘ on macOS, Ctrl on Windows and Linux. */
+export function modKey(platform: string): string {
+  return platform === "darwin" ? "⌘" : "Ctrl";
+}
+
+/** The chip's two lines: `<app> · 창` or `<app> · 고른 영역`, then what was read of it, or why nothing was. */
+export function targetWords(update: AskUpdate, t: TFunction<"translation">): { name: string; detail: string } {
+  const name = t(update.target.kind === "region" ? "ask.target.region" : "ask.target.window", { app: update.target.app });
+  if (update.state === "reading") return { name, detail: t("ask.target.reading") };
+  if (update.state === "failed" || !update.bundle) return { name, detail: t(update.failure === "permission" ? "ask.target.permission" : "ask.target.failed") };
+  // The text could not be read: the picture stands for the window, and with none either nothing was read (review S8).
+  if (update.bundle.completeness.text === "unavailable") return { name, detail: t(update.bundle.image ? "ask.target.pictureOnly" : "ask.target.failed") };
+  const count = update.bundle.pieces.filter((piece) => piece.text.trim() !== "").length;
+  return { name, detail: t(update.bundle.image ? "ask.target.read" : "ask.target.readNoPicture", { count }) };
+}
+
+/** A file name with no character a path or a prompt would misread. */
+function fileName(words: string): string {
+  return [...words].map((char) => (char.charCodeAt(0) < 0x20 || '"\\/:*?<>|'.includes(char) ? " " : char)).join("").replace(/\s+/g, " ").trim().slice(0, 120) || "screen";
+}
+
+/** The picture the bundle carries, as the file the post keeps with the conversation (E2: the original stays as an attachment). */
+export function bundleFiles(bundle: AskBundle, name: string): AttachmentInput[] {
+  if (!bundle.image) return [];
+  const raw = atob(bundle.image.data);
+  const bytes = new Uint8Array(raw.length);
+  for (let at = 0; at < raw.length; at += 1) bytes[at] = raw.charCodeAt(at);
+  return [{ name: `${fileName(name)}.jpg`, bytes }];
+}
+
+/**
+ * The one send to bot `bot`'s hotkey conversation (E2): the words as written, the bundle's picture among `stages` and
+ * its lines as what the agent alone reads, or neither when the chip was taken off or nothing was read; `open` brings
+ * Hide's windows forward on the conversation once it is taken (⌘Enter).
+ */
+export function askCall({ bot, text, bundle, stages, intent, open }: { bot: string; text: string; bundle: AskBundle | null; stages: string[]; intent: string; open: boolean }): Extract<DeskThreadCall, { send: unknown }> {
+  return {
+    send: {
+      bot,
+      text,
+      mentions: [],
+      source: "hotkey",
+      intent,
+      ...(stages.length > 0 ? { stages } : {}),
+      ...(bundle ? { context: askBundleText(bundle) } : {}),
+      ...(open ? { open: true } : {}),
+    },
+  };
+}

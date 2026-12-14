@@ -10,12 +10,13 @@ Only this computer's own window can make or copy a code or disconnect a program.
 Another computer's view shows the bot's connections without those controls.
 The phone shows who wrote a post and leaves connection management to the computer.
 
-## A bot's 외부 연결 part
+## A bot's 다른 곳에서 온 대화 part
 
-In the bot's overview, `외부 연결` follows automations.
-Its heading has a plug icon, a muted count when connected, and `＋ 연결하기` on the right.
+In the bot's overview, `다른 곳에서 온 대화` follows automations: one row per place talk comes from (mission-156, E3, Doop frame ⑤).
+Its heading has a conversation icon, a muted count of its rows, and `＋ 연결하기` on the right, which a core that keeps no connections leaves out.
 An empty section reads `밖의 AI가 이 봇에게 말을 걸어요`.
-Each row shows the connection's letter face, its name in bold, its last use on the right and `글 N개` below.
+The bot's hotkey conversation comes first, as [ask-window.md](ask-window.md#where-it-shows) says; a press opens it at the room's right.
+Each connection's row shows its letter face, its name in bold, its last use on the right and `글 N개` below.
 Pressing the row leaves the overview open.
 On hover or keyboard focus, `⋯` takes the place of the time.
 It opens the same menu as a right-click on the row, with just `끊기` in the destructive colour.

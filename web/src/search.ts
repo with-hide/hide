@@ -509,7 +509,7 @@ export function botSearchEntries(desk: DeskSection, threads: DeskThreadsSection 
   if (!threads) return rooms;
   const asks = new Map(threads.asks.map((ask) => [ask.thread, ask]));
   const rows = new Map<number, DeskThreadAsk | DeskThreadRow>(asks);
-  for (const row of [...threads.rows, ...threads.live_rows]) rows.set(row.number, row);
+  for (const row of [...threads.rows, ...threads.live_rows, ...(threads.sources ?? [])]) rows.set(row.number, row);
   const posts: SearchEntry[] = [...rows].map(([number, source]) => {
     const row = "number" in source ? source : undefined;
     const ask = asks.get(number);

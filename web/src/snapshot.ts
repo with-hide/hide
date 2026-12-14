@@ -4167,12 +4167,17 @@ export type DeskThreadEnding = {
   sessions: { pane_id: string; title: string; mark: RowMark; project: string; working: boolean }[];
 };
 
+/** Where a bot's source conversation comes from (`DeskThreadSource`, mission-156): one thread per bot and place, off the room's list. */
+export type DeskThreadSource = "hotkey";
+
 export type DeskThreadRow = {
   number: number;
   /** The bot whose room it is in (PRD Hide Bot 2 D-06); absent from a core before many bots, which is the default bot's. */
   bot?: string;
   /** Who wrote its post: the operator, or an automation, with its name and the day it posted (PRD bot-automation D-07, D-16). */
   opener: DeskThreadOpener;
+  /** The place it is its bot's source conversation of (mission-156, E3): it rides in the section's `sources`, never the list's rows; absent for an ordinary thread. */
+  source?: DeskThreadSource;
   at_unix_ms: number;
   last_at_unix_ms: number;
   last_reply_at_unix_ms?: number;
@@ -4300,6 +4305,8 @@ export type DeskThreadsSection = {
   /** Live threads older than `rows[0]`, oldest first, at most 200; never drawn in the list. */
   live_rows: DeskThreadRow[];
   live_more: number;
+  /** Every bot's source conversations, at most one per bot and place, never in `rows`, `live_rows` or a list page (mission-156, E3); absent from a core before them. */
+  sources?: DeskThreadRow[];
   /** Moves when the sweep deletes threads: read again every thread held in neither list. */
   sweep_rev: number;
   /** Every bot's threads in each group; each bot's own are its `bots[].counts`. */

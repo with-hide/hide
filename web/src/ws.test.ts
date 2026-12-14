@@ -315,3 +315,24 @@ it("a clipboard frame is handed to the copy handler and never to the terminals",
   expect(chunks).toEqual([]);
   shell.close();
 });
+
+// Mission-156, the small window's ⌘Enter: a `window_call` that names a thread opens it in a window that opens rooms,
+// and nothing in a page that opens none (the small window itself), where a project's call still means nothing to it.
+it("a window_call naming a thread opens it where the page opens rooms, and nowhere else", () => {
+  const opened: unknown[] = [];
+  const shell = connectShell({ onChunks: () => undefined, onCopy: () => undefined, onThreadCalled: (thread, bot) => opened.push([thread, bot]) });
+  const socket = made(0);
+  socket.open();
+  socket.frame({ type: "snapshot", payload: { revision: 1, rest: {} } });
+  socket.frame({ type: "window_call", payload: { desk_thread: { thread: 7, bot: "hide" } } });
+  socket.frame({ type: "window_call", payload: { desk_thread: { thread: 0, bot: "hide" } } });
+  expect(opened).toEqual([[7, "hide"]]);
+  shell.close();
+
+  const quiet = connectShell({ onChunks: () => undefined, onCopy: () => undefined });
+  const other = made(1);
+  other.open();
+  other.frame({ type: "snapshot", payload: { revision: 1, rest: {} } });
+  expect(() => other.frame({ type: "window_call", payload: { desk_thread: { thread: 7, bot: null } } })).not.toThrow();
+  quiet.close();
+});

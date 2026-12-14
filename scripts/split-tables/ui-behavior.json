@@ -201,6 +201,18 @@
       "sections": []
     },
     {
+      "name": "ask-window",
+      "title": "Ask with a hotkey: the small window's page and the hotkey conversation",
+      "code": [
+        "web/src/ask/",
+        "web/src/components/desk/glance-connections.tsx",
+        "web/src/mobile/BotsScreen.tsx",
+        "hide-core/src/runtime/desk/thread_call.rs",
+        "hided/src/desk_thread_call.rs"
+      ],
+      "sections": []
+    },
+    {
       "name": "session-thread",
       "title": "The session thread and its waiting line",
       "code": [
