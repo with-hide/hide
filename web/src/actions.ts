@@ -102,6 +102,7 @@ import { archiveWorking } from "./archive";
 import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
+import { threadRow } from "./deskThreads";
 import { clearFromList, forgetFromList, showViews, toggleLeft, closeSide as closeDeskSession, leftSession, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, openNow as openDeskNow, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
@@ -167,7 +168,7 @@ export type Actions = ReturnType<typeof createActions>;
 function knownThreadBot(thread: number): string | null {
   const shell = useShellStore.getState();
   const section = shell.deskThreads;
-  const row = section ? (section.rows.find((one) => one.number === thread) ?? section.live_rows.find((one) => one.number === thread)) : undefined;
+  const row = section ? threadRow(thread, section) : null;
   if (row) return rowBot(row);
   const ask = section?.asks.find((one) => one.thread === thread);
   if (ask) return rowBot(ask);

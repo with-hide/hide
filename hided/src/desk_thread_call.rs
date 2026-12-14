@@ -1057,4 +1057,22 @@ mod tests {
                 .is_ok()
         );
     }
+
+    /// Mission-156, the small window's ⌘Enter: a send with `open` that the
+    /// core took brings the windows forward on its thread, with the bot it
+    /// named; a refused one and a send without `open` bring nothing.
+    #[test]
+    fn an_open_send_that_was_taken_calls_the_windows_to_its_thread() {
+        let event = |open: bool| {
+            json!({"payload": {"request_id": "r1", "call": {"send": {"text": "글", "bot": "hide", "source": "hotkey", "open": open}}}})
+        };
+        let taken = result("r1", Ok(json!({"thread": 7})));
+        assert_eq!(
+            opens(&event(true)).and_then(|bot| window_call(&taken, bot)),
+            Some(json!({"desk_thread": {"thread": 7, "bot": "hide"}}))
+        );
+        assert_eq!(opens(&event(false)), None);
+        let refused = result("r1", Err("agent_not_ready".into()));
+        assert_eq!(opens(&event(true)).and_then(|bot| window_call(&refused, bot)), None);
+    }
 }

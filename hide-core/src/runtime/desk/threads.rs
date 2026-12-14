@@ -698,7 +698,7 @@ impl Threads {
             .values()
             .find(|line| {
                 line.source == Some(source)
-                    && line.bot.as_deref().unwrap_or(crate::desk::DEFAULT_BOT) == bot
+                    && line.bot.as_deref().unwrap_or(crate::desk::bots::DEFAULT_BOT) == bot
             })
             .map(|line| line.number)
     }
@@ -3132,6 +3132,7 @@ mod tests {
             bot: None,
             intent: None,
             opener: Default::default(),
+            source: None,
             head_item: None,
             at_ms: 0,
             last_at_ms: 0,
@@ -3431,11 +3432,10 @@ mod tests {
 
     /// Review O6: past [`MAX_THREADS`] the oldest threads without work
     /// leave; a full index of threads that all work keeps every one.
-    #[test]
-    fn past_the_thread_cap_the_oldest_without_work_leave_and_working_ones_stay() {
+    /// One past [`MAX_THREADS`] threads, odd numbers a made bot's and even
+    /// ones Hide's; thread `source`, if any, is Hide's hotkey conversation.
+    fn full_threads(source: Option<u64>) -> Threads {
         let mut threads = Threads::default();
-        // Every bot's threads count toward the one cap (PRD Hide Bot 2
-        // D-36): odd numbers are a made bot's, even ones Hide's.
         for at in 0..=MAX_THREADS {
             let bot = (at % 2 == 0).then(|| "b1".to_owned());
             let body = ThreadBody {
@@ -3452,8 +3452,30 @@ mod tests {
                 queued: Vec::new(),
                 settled_ask: 0,
             };
-            threads.create(ThreadLine { bot, ..line(0) }, body);
+            let source = (source == Some(at as u64 + 1)).then_some(crate::model::DeskThreadSource::Hotkey);
+            threads.create(ThreadLine { bot, source, ..line(0) }, body);
         }
+        threads
+    }
+
+    /// Mission-156, E2: a bot's source conversation is one thread that every
+    /// message from its place joins, so the cap never takes it, however
+    /// old; the next oldest without work leaves in its place.
+    #[test]
+    fn past_the_thread_cap_a_source_conversation_stays() {
+        let mut threads = full_threads(Some(2));
+        assert_eq!(threads.by_source("hide", crate::model::DeskThreadSource::Hotkey), Some(2));
+        assert_eq!(threads.by_source("b1", crate::model::DeskThreadSource::Hotkey), None);
+        assert!(threads.sweep(|line| line.bot.is_some()));
+        assert!(threads.line(2).is_some(), "the hotkey conversation stays");
+        assert!(threads.line(4).is_none(), "the next oldest without work left");
+    }
+
+    #[test]
+    fn past_the_thread_cap_the_oldest_without_work_leave_and_working_ones_stay() {
+        // Every bot's threads count toward the one cap (PRD Hide Bot 2
+        // D-36): odd numbers are a made bot's, even ones Hide's.
+        let mut threads = full_threads(None);
         assert!(!threads.sweep(|_| true), "every one works");
         assert_eq!(threads.lines().count(), MAX_THREADS + 1);
         assert!(threads.over_cap);

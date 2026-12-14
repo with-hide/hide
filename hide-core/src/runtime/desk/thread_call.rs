@@ -1974,6 +1974,62 @@ pub(super) mod tests {
         assert_eq!(left["row"]["state"], "stopped");
     }
 
+    /// Mission-156, E2 to E4: every hotkey message to a bot joins its one
+    /// source conversation, made by the first; its agent reads where it was
+    /// asked after the words, which the conversation alone shows; the
+    /// thread stays off the center list and its pages, riding in
+    /// `sources`; and the bot opens on it next.
+    #[test]
+    fn hotkey_messages_join_one_source_conversation_off_the_center_list() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        let ask = |text: &str| {
+            json!({"send": {"text": text, "source": "hotkey", "context": "Slack · #general\nmessage \"배포 몇 시?\""}})
+        };
+        assert_eq!(call(&mut runtime, ask("이거 뭐야?")), Ok(json!({"thread": 1})));
+        let first = sent(&received);
+        assert!(first.text.starts_with("이거 뭐야?"), "{}", first.text);
+        assert!(first.text.contains("배포 몇 시?"), "the agent reads the context");
+        let page = call(&mut runtime, json!({"read": {"thread": 1}})).unwrap();
+        assert_eq!(page["head"]["text"], "이거 뭐야?", "the conversation shows the words alone");
+        assert_eq!(call(&mut runtime, ask("이어서")), Ok(json!({"thread": 1})), "it joins the same thread");
+        assert_eq!(call(&mut runtime, json!({"send": {"text": "보통 글"}})), Ok(json!({"thread": 2})));
+
+        let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+        let listed: Vec<u64> = section.rows.iter().map(|row| row.number).collect();
+        assert_eq!(listed, [2], "the center list holds the person's thread alone");
+        assert!(section.live_rows.iter().all(|row| row.number != 1));
+        let sources: Vec<(u64, &str)> = section.sources.iter().map(|row| (row.number, row.bot.as_str())).collect();
+        assert_eq!(sources, [(1, "hide")]);
+        assert_eq!(section.sources[0].source, Some(crate::model::DeskThreadSource::Hotkey));
+        let page = call(&mut runtime, json!({"list": {"before": 100}})).unwrap();
+        let paged: Vec<u64> = page["rows"].as_array().unwrap().iter().map(|row| row["number"].as_u64().unwrap()).collect();
+        assert_eq!(paged, [2], "no list page holds it either");
+        let side = runtime.desk.stored.lane.bot_sides.get("hide").cloned().unwrap_or_default();
+        assert_eq!(side.thread, Some(1), "the bot opens on the conversation used last");
+    }
+
+    /// Mission-156: a source message names no thread, refused when it does;
+    /// its check names none, so hided sends it; sent again with its key it
+    /// answers the message the first made and adds nothing.
+    #[test]
+    fn a_hotkey_message_names_no_thread_and_its_retry_converges() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let ask = json!({"send": {"text": "처음", "source": "hotkey", "intent": "k1"}});
+        assert_eq!(call(&mut runtime, ask.clone()), Ok(json!({"thread": 1})));
+        let check = json!({"send": {"text": "둘째", "source": "hotkey", "intent": "k2", "check": true, "staged": 1}});
+        assert_eq!(call(&mut runtime, check), Ok(json!({"thread": 0})), "a check names no thread");
+        assert_eq!(call(&mut runtime, ask), Ok(json!({"thread": 1})));
+        let page = call(&mut runtime, json!({"read": {"thread": 1}})).unwrap();
+        assert_eq!(page["row"]["replies"], 0, "the retry added nothing");
+        let named = json!({"send": {"thread": 1, "text": "x", "source": "hotkey"}});
+        assert_eq!(call(&mut runtime, named), Err("invalid_request".into()));
+        let long = "가".repeat(crate::model::DESK_CONTEXT_BYTES);
+        let past = json!({"send": {"text": "x", "source": "hotkey", "context": long}});
+        assert_eq!(call(&mut runtime, past), Err("message_size".into()));
+    }
+
     /// Review O6, B23: past eight new posts waiting for the one seat the
     /// next is refused `desk_posts_full`, by the check as by the send; a
     /// reply to a waiting thread is no new post.

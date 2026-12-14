@@ -7,9 +7,10 @@
 
 import type { TFunction } from "i18next";
 import { mentionWords, type DeskJob, type DeskOutput } from "./desk";
+import { rowBot } from "./deskBots";
 import { markdownPlainText } from "./markdownPlain";
 import type { MessageKey } from "./i18n/catalogs";
-import type { DeskThreadMade, DeskThreadRow, DeskThreadsSection, DeskThreadState } from "./snapshot";
+import type { DeskThreadMade, DeskThreadRow, DeskThreadsSection, DeskThreadSource, DeskThreadState } from "./snapshot";
 
 /** How a thread's state reads in words (D-11): its colour and its word; its mark is the core's (`DeskThreadRow.mark`). */
 export const THREAD_STATE: Record<DeskThreadState, { tone: string; word: MessageKey }> = {
@@ -70,10 +71,16 @@ export function listRows(older: readonly DeskThreadRow[], section: Pick<DeskThre
   return [...kept, ...section.rows];
 }
 
-/** A thread's row wherever this window holds it: the section's newest, its live rows, or a page it loaded. */
-export function threadRow(number: number, section: Pick<DeskThreadsSection, "rows" | "live_rows"> | null, older: readonly DeskThreadRow[] = []): DeskThreadRow | null {
+/** A thread's row wherever this window holds it: the section's newest, its live rows, its bots' source conversations, or a page it loaded. */
+export function threadRow(number: number, section: Pick<DeskThreadsSection, "rows" | "live_rows" | "sources"> | null, older: readonly DeskThreadRow[] = []): DeskThreadRow | null {
   if (!section) return older.find((row) => row.number === number) ?? null;
-  return section.rows.find((row) => row.number === number) ?? section.live_rows.find((row) => row.number === number) ?? older.find((row) => row.number === number) ?? null;
+  const has = (row: DeskThreadRow) => row.number === number;
+  return section.rows.find(has) ?? section.live_rows.find(has) ?? section.sources?.find(has) ?? older.find(has) ?? null;
+}
+
+/** Bot `bot`'s source conversation from `source` (mission-156): the one thread its small window's questions join; null before the first. */
+export function sourceRow(section: Pick<DeskThreadsSection, "sources"> | null, bot: string, source: DeskThreadSource): DeskThreadRow | null {
+  return section?.sources?.find((row) => rowBot(row) === bot && row.source === source) ?? null;
 }
 
 /**

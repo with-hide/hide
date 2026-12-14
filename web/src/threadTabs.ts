@@ -59,10 +59,9 @@ export function paneThread(rest: SnapshotRest | null, jobs: Pick<DeskJobsSection
   return place && tab ? (threadTabOf(place.checkout, tab.id)?.thread ?? null) : null;
 }
 
-/** A thread's row in the `desk_threads` section, the newest fifty or the live ones older than them; null while neither holds it. */
+/** A thread's row in the `desk_threads` section, the newest fifty, the live ones older than them or a bot's source conversation; null while none holds it. */
 export function threadRowOf(section: DeskThreadsSection | null | undefined, thread: number): DeskThreadRow | null {
-  if (!section) return null;
-  return section.rows.find((row) => row.number === thread) ?? section.live_rows.find((row) => row.number === thread) ?? null;
+  return section ? threadRow(thread, section) : null;
 }
 
 /** A thread tab's name wherever it is named: its thread's number, then the thread's title once there is one. */
