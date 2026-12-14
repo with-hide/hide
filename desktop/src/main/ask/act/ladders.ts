@@ -391,6 +391,29 @@ export function isEditable(node: AdNode): boolean {
   return EDITABLE_ROLES.has(node.role) && !states.includes("readonly") && !states.includes("disabled");
 }
 
+/**
+ * What the writable boxes of a window hold now, whoever wrote it: `text`
+ * when one holds any, `unknown` when one's value cannot be read (no value
+ * and nothing inside it), else `empty`. While a box holds a draft, a click
+ * or a key in that window could send it (an unlabelled send button, Space,
+ * an app's shortcut), and this round sending is the operator's own
+ * (review S4): neither runs then, nor when it cannot be told.
+ */
+export function boxesHold(tree: AdNode): "empty" | "text" | "unknown" {
+  let held: "empty" | "text" | "unknown" = "empty";
+  const walk = (node: AdNode) => {
+    if (held === "text") return;
+    if (isEditable(node)) {
+      const inner = (node.children ?? []).length > 0;
+      if (typeof node.value !== "string" && !inner) held = "unknown";
+      else if (normalizeFieldValue(readFieldText(node)).trim() !== "") held = "text";
+    }
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(tree);
+  return held;
+}
+
 /** Whether `node` has the keyboard focus in the read it is from. */
 export const isFocused = (node: AdNode): boolean => (node.states ?? []).includes("focused");
 
