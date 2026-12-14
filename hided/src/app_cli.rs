@@ -377,13 +377,9 @@ pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
             .as_str()
             .or_else(|| result["message"].as_str())
             .unwrap_or(code);
-        if cli.json {
-            crate::cli_answer::print(
-                &json!({"ok": false, "reason": code, "next_action": next, "value": result}),
-            );
-        } else {
-            eprintln!("refused ({code}): {next}");
-        }
+        crate::cli_answer::print(
+            &json!({"ok": false, "reason": code, "next_action": next, "value": result}),
+        );
         return Err(code.to_owned());
     }
     if cli.json {

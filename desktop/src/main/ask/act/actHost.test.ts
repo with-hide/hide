@@ -47,6 +47,8 @@ type FakeWorld = {
   pressCalls: { key: string; windowId?: string }[];
   clickCalls: string[];
   typeRefs: string[];
+  /** A browser tab strip whose label and place change on every read, as Aside's memory figures do. */
+  noisyStrip: boolean;
 };
 
 function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
@@ -72,6 +74,7 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     pressCalls: [],
     clickCalls: [],
     typeRefs: [],
+    noisyStrip: false,
     ...overrides,
   };
 }
@@ -136,6 +139,15 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
       bounds: { x: 700, y: 500, width: 60, height: 40 },
     },
   ];
+  if (world.noisyStrip) {
+    children.push({
+      ref_id: `@${s}:tabs`,
+      role: "group",
+      name: "Tabs",
+      bounds: { x: 780, y: 40, width: 20, height: 400 },
+      children: [{ role: "statictext", value: `Tab - Memory usage - ${100 + world.snapshotSeq} MB`, bounds: { x: 780, y: 40 + world.snapshotSeq, width: 20, height: 20 } }],
+    });
+  }
   return {
     app,
     snapshot_id: s,
@@ -361,6 +373,13 @@ describe("ActHost", () => {
     expect(s3.status).toBe("needs_physical");
     if (s3.status !== "needs_physical") throw new Error("expected needs_physical");
     expect(s3.physical).toMatchObject({ kind: "scroll", direction: "down", amount: 4 });
+  });
+
+  it("does not count a label changing elsewhere in the window as a scroll", async () => {
+    const { host, world } = makeHarness({ noisyStrip: true, scrollContainerMode: "unsupported", scrollbarMode: "unsupported" });
+    const result = await host.handle({ conversationId: "thread:12", action: { kind: "scroll", direction: "down" } });
+    expect(result).toMatchObject({ status: "needs_physical", reason: "no_background_action" });
+    expect(world.scrollTop).toBe(0);
   });
 
   it("refuses Return/Enter on press (use_submit), allows submit once and logs conversationId without message text", async () => {

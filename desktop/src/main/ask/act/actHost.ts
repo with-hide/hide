@@ -46,6 +46,7 @@ import {
   findComposerElement,
   findMatchingNode,
   findScrollContainer,
+  scrollAncestor,
   findScrollbar,
   indexNodes,
   isNodeVisible,
@@ -653,15 +654,20 @@ export class ActHost {
     let current: ReadSession;
     let direction: ActDirection;
     let targetNode: AdNode | undefined;
+    // The container the target scrolls in, which bounds what "visible" and "moved" mean.
+    let scope: AdNode | null = null;
 
     if (action.ref) {
       const found = await this.requireLatestRef(action.ref, selector);
       if ("refusal" in found) return found.refusal;
       current = found.session;
       targetNode = found.node;
+      scope = scrollAncestor(current.snapshot.tree, targetNode);
+      const shown = (node: AdNode, within: AdNode | null) =>
+        isNodeVisible(node, current.window.bounds) && (!within?.bounds || isNodeVisible(node, within.bounds));
 
       // Already visible: report ok with changed: false rather than scrolling needlessly.
-      if (isNodeVisible(targetNode, current.window.bounds)) {
+      if (shown(targetNode, scope)) {
         const after = await this.readWindow(current.window);
         return {
           status: "ok",
@@ -684,8 +690,9 @@ export class ActHost {
       }
       const afterStep1 = await this.pollVerify(current.window, deadline, (after) => {
         const matched = findMatchingNode(after.snapshot.tree, targetNode!);
-        if (matched && isNodeVisible(matched, current.window.bounds)) return "element scrolled into view";
-        return detectScrollChange(current.snapshot.tree, after.snapshot.tree, current.view, after.view);
+        const within = scope ? findMatchingNode(after.snapshot.tree, scope) ?? null : null;
+        if (matched && shown(matched, within)) return "element scrolled into view";
+        return detectScrollChange(current.snapshot.tree, after.snapshot.tree, scope ?? undefined);
       });
       if (afterStep1.observed) {
         attempts.push({ step: "scroll_to", outcome: "verified", ...(err1 ? { detail: err1.detail } : {}) });
@@ -704,7 +711,8 @@ export class ActHost {
           : { step: "scroll_to", outcome: "unchanged", detail: "re-read showed no scroll movement" },
       );
       current = afterStep1.after;
-      direction = directionToward(targetNode.bounds, current.window.bounds);
+      scope = scope ? findMatchingNode(current.snapshot.tree, scope) ?? null : null;
+      direction = directionToward(targetNode.bounds, scope?.bounds ?? current.window.bounds);
     } else {
       const base = await this.ensureBaseline(selector);
       if ("refusal" in base) return base.refusal;
@@ -712,8 +720,9 @@ export class ActHost {
       direction = action.direction!;
     }
 
-    // Step 2: directional container scroll (`agent-desktop scroll`).
-    const container = findScrollContainer(current.snapshot.tree);
+    // Step 2: directional container scroll (`agent-desktop scroll`), on the
+    // container around the target when there is one.
+    const container = scope ?? findScrollContainer(current.snapshot.tree);
     if (container?.ref_id && this.now() < deadline) {
       let err2: { outcome: "unsupported" | "denied" | "failed"; detail: string; permission: boolean } | null = null;
       try {
@@ -724,7 +733,7 @@ export class ActHost {
         err2 = classified;
       }
       const afterStep2 = await this.pollVerify(current.window, deadline, (after) =>
-        detectScrollChange(current.snapshot.tree, after.snapshot.tree, current.view, after.view),
+        detectScrollChange(current.snapshot.tree, after.snapshot.tree, container ?? undefined),
       );
       if (afterStep2.observed) {
         attempts.push({ step: "scroll_container", outcome: "verified", ...(err2 ? { detail: err2.detail } : {}) });
@@ -760,7 +769,7 @@ export class ActHost {
           err3 = classified;
         }
         const afterStep3 = await this.pollVerify(current.window, deadline, (after) =>
-          detectScrollChange(current.snapshot.tree, after.snapshot.tree, current.view, after.view),
+          detectScrollChange(current.snapshot.tree, after.snapshot.tree, container ?? undefined),
         );
         if (afterStep3.observed) {
           attempts.push({ step: "scrollbar_value", outcome: "verified", ...(err3 ? { detail: err3.detail } : {}) });
@@ -791,7 +800,7 @@ export class ActHost {
       const posted = await this.deps.winFallback.postWheel(current.window.id, scrollPoint, direction, amount);
       if (posted) {
         const afterStep4 = await this.pollVerify(current.window, deadline, (after) =>
-          detectScrollChange(current.snapshot.tree, after.snapshot.tree, current.view, after.view),
+          detectScrollChange(current.snapshot.tree, after.snapshot.tree, container ?? undefined),
         );
         if (afterStep4.observed) {
           attempts.push({ step: "win_wheel", outcome: "verified" });

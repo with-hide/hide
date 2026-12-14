@@ -1909,7 +1909,7 @@ mod tests {
         let expected_auth = format!("authorization: bearer {token}");
         let server = std::thread::spawn(move || {
             use std::io::{Read, Write};
-            let mut answer = |status: &str, body: &str| {
+            let answer = |status: &str, body: &str| {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut buf = [0u8; 4096];
                 let n = stream.read(&mut buf).unwrap();
