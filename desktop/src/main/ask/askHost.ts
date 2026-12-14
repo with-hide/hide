@@ -14,7 +14,7 @@
 // window from the first key while the mouse picks (D3).
 
 import path from "node:path";
-import { app, BrowserWindow, globalShortcut, ipcMain, screen, systemPreferences, type IpcMainEvent, type Rectangle } from "electron";
+import { app, BrowserWindow, globalShortcut, ipcMain, screen, shell, systemPreferences, type IpcMainEvent, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
 import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import type { AskTarget, AskUpdate } from "../../../../web/src/hostAsk";
@@ -60,6 +60,12 @@ type Session = {
 
 /** The macOS permissions a read needs, by the words a notice names them with. */
 type Missing = "accessibility" | "screenRecording";
+
+/** The System Settings page of each permission, opened at a press that still lacks it. */
+const PRIVACY_PANES: Record<Missing, string> = {
+  accessibility: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+  screenRecording: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+};
 
 let sessions = 0;
 
@@ -384,7 +390,7 @@ export class AskHost {
     return missing;
   }
 
-  /** Says what is missing, and at the first such press of a launch asks macOS for both at once. */
+  /** Says what is missing; the first such press of a launch asks macOS for both at once, a later one opens the setting. */
   private askPermissions(missing: Missing[], t: TFunction<"translation">): void {
     this.deps.log.event("ask.permission_missing", { missing: missing.join(","), asked: this.asked });
     if (!this.asked && process.platform === "darwin") {
@@ -392,6 +398,9 @@ export class AskHost {
       if (missing.includes("accessibility")) systemPreferences.isTrustedAccessibilityClient(true);
       // A capture is what makes macOS ask for Screen Recording; its picture is not kept.
       if (missing.includes("screenRecording")) void captureScreens(screen.getAllDisplays()).catch(() => null);
+    } else if (process.platform === "darwin") {
+      // macOS asks once; after that a press opens the setting itself, which shows even where notifications are off.
+      shell.openExternal(PRIVACY_PANES[missing[0]!]).catch((error: unknown) => this.deps.log.event("ask.settings_open_failed", { detail: String(error) }));
     }
     const names = new Intl.ListFormat(this.deps.language().code, { type: "conjunction" }).format(missing.map((name) => t(`native.ask.${name}`)));
     this.deps.notify("ask-permission", t("native.ask.permissionTitle"), t("native.ask.permission", { missing: names, chord: this.deps.chord }));
