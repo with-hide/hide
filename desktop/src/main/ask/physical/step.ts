@@ -155,6 +155,9 @@ function fieldTextOf(node: AdNode): string | undefined {
   return typeof node.value === "string" ? "" : undefined;
 }
 
+/** Whether `node` takes typing: a text field, an editor or a combo box, as opposed to a page, a document or a group around one. */
+const editable = (node: AdNode) => /text(field|area)|edit|combo|search|entry/i.test(node.role) && !/statictext/i.test(node.role);
+
 /** The element holding the keyboard in `tree`. */
 function focusedNode(tree: AdNode): AdNode | null {
   let found: AdNode | null = null;
@@ -278,7 +281,15 @@ export async function runScreenStep(action: PhysicalAction, tool: HeadedTool, op
     if (!found?.node.ref_id) return ((missed = "field_far"), null);
     const focused = focusedNode(tree);
     if (!focused?.bounds) return ((missed = "field_none"), null);
-    const holds = focused === found.node || sameSpot(focused.bounds, found.rect) || inside(focused.bounds, centerOf(found.rect));
+    // The keyboard is in the field when the read marks the field itself, its spot under no other field's name (an
+    // edit inside it), or, where the system marks only the page or a document focused (Windows), a node around it
+    // that takes no typing; never another field, however close (verify round 4: two fields stand one under the other).
+    const field = editable(focused);
+    const holds =
+      focused === found.node ||
+      // An unnamed edit at the spot is the field's own inside; a named one is another field.
+      (sameSpot(focused.bounds, found.rect) && !(field && !!focused.name?.trim() && elementLabel(focused, "") !== action.label)) ||
+      (!field && inside(focused.bounds, centerOf(found.rect)));
     if (!holds) return ((missed = "field_label"), null);
     return { ref: found.node.ref_id, value: fieldTextOf(found.node) };
   };

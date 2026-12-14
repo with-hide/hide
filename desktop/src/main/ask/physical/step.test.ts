@@ -43,13 +43,19 @@ type World = {
   focusOn: "field" | "page";
   /** The erase key does nothing. */
   eraseIgnored: boolean;
+  /** Typing goes elsewhere once the field holds this many characters (the operator clicked another field of the page). */
+  stealAfter: number | null;
+  /** Characters typed that went elsewhere. */
+  leaked: number;
+  /** A second field right under the first, holding the keyboard after the click. */
+  neighbour: boolean;
 };
 
 const TARGET: AdWindow = { id: "w-kakao", title: "Friends", app_name: "KakaoTalk", pid: 11, bounds: { x: 100, y: 100, width: 400, height: 640 }, is_focused: false };
 const OTHER: AdWindow = { id: "w-hide", title: "Hide", app_name: "Hide", pid: 12, bounds: { x: 600, y: 0, width: 800, height: 900 }, is_focused: true };
 
 function world(overrides: Partial<World> = {}): World {
-  return { windows: [TARGET, OTHER], front: OTHER.id, cursor: { x: 5, y: 6, unit: "point" }, log: [], value: "", fieldFocused: false, stealAfterReads: null, blurAfter: null, stuck: false, stopOn: null, gone: false, twin: false, drops: false, pointerStuck: false, cutOn: null, operatorTypesAfter: null, address: null, unreadable: false, rich: false, focusOn: "field", eraseIgnored: false, ...overrides };
+  return { windows: [TARGET, OTHER], front: OTHER.id, cursor: { x: 5, y: 6, unit: "point" }, log: [], value: "", fieldFocused: false, stealAfterReads: null, blurAfter: null, stuck: false, stopOn: null, gone: false, twin: false, drops: false, pointerStuck: false, cutOn: null, operatorTypesAfter: null, address: null, unreadable: false, rich: false, focusOn: "field", eraseIgnored: false, stealAfter: null, leaked: 0, neighbour: false, ...overrides };
 }
 
 /** The target window's tree where the window stands now: the Search button and the Message field move with it. */
@@ -66,9 +72,10 @@ function tree(w: World): AdNode {
       ref_id: "@s1:e4",
       ...(w.unreadable || w.rich ? {} : { value: w.value }),
       ...(w.rich && w.value ? { children: [{ role: "statictext", name: w.value }] } : {}),
-      states: w.fieldFocused && w.focusOn === "field" ? ["focused"] : [],
+      states: w.fieldFocused && w.focusOn === "field" && !w.neighbour ? ["focused"] : [],
       bounds: { x: 120 + dx, y: 700 + dy, width: 300, height: 24 },
     },
+    ...(w.neighbour ? [{ role: "textfield", name: "Second", ref_id: "@s1:e5", states: w.fieldFocused ? ["focused"] : [], bounds: { x: 120 + dx, y: 712 + dy, width: 300, height: 24 } }] : []),
   ];
   const page: AdNode = { role: "group", ref_id: "@s1:e1", states: w.fieldFocused && w.focusOn === "page" ? ["focused"] : [], bounds: { x: 100 + dx, y: 100 + dy, width: 400, height: 640 }, children: w.gone ? [] : nodes };
   return { role: "window", children: [page] };
@@ -116,7 +123,8 @@ function tool(w: World, stop: { stopped: boolean; restoring: boolean }): HeadedT
         w.value = "";
         selected = false;
       }
-      if (!(w.drops && parts % 2 === 0)) w.value += text;
+      if (w.stealAfter !== null && [...w.value].length >= w.stealAfter) w.leaked += [...text].length;
+      else if (!(w.drops && parts % 2 === 0)) w.value += text;
       if (w.operatorTypesAfter !== null && [...w.value].length >= w.operatorTypesAfter) {
         w.value += "!";
         w.operatorTypesAfter = null;
@@ -308,6 +316,21 @@ describe("what a screen step never does", () => {
     const outcome = await run({ kind: "scroll", app: "KakaoTalk", windowId: TARGET.id, windowTitle: "Friends", address: "https://example.test/a", label: "down scroll", point: { x: 300, y: 420, unit: "point" }, direction: "down", amount: 2, whole: true }, w);
     expect(outcome).toMatchObject({ outcome: "failed", code: "target_changed", check: "address" });
     expect(w.log.filter((line) => line.startsWith("wheel"))).toEqual([]);
+  });
+
+  // Verify round 4: where only the page reads focused, another field the operator clicked takes at most one part.
+  it("stops once a part did not reach the field, when only the page reads focused", async () => {
+    const w = world({ focusOn: "page", stealAfter: TYPE_CHUNK });
+    const outcome = await run(message("type", "a".repeat(TYPE_CHUNK * 4)), w);
+    expect(outcome).toMatchObject({ outcome: "failed", code: "target_changed", check: "field_progress", typed: TYPE_CHUNK });
+    expect(w.leaked).toBeLessThanOrEqual(TYPE_CHUNK);
+  });
+
+  it("never takes another field for the target, however close", async () => {
+    const w = world({ neighbour: true });
+    const outcome = await run(message("type", "hi"), w);
+    expect(outcome).toMatchObject({ outcome: "failed", code: "target_changed", check: "field_label" });
+    expect(w.log.filter((line) => line.startsWith("type"))).toEqual([]);
   });
 
   it("types no further part once the field holds more than what was typed so far", async () => {
