@@ -12,28 +12,11 @@
 import path from "node:path";
 import { BrowserWindow, ipcMain, screen, type IpcMainEvent, type Rectangle } from "electron";
 import { MINI_EXPAND_CHANNEL, MINI_GET_CHANNEL, MINI_SETTLE_CHANNEL, MINI_STOP_CHANNEL, MINI_VIEW_CHANNEL } from "../../../channel";
-import { MINI_PARAM, MINI_WINDOW, type MiniView } from "../../../../../web/src/ask/hostMini";
-import { isInterfaceLanguage } from "../../../../../web/src/i18n/locale";
+import type { MiniView } from "../../../../../web/src/ask/hostMini";
+import { miniBounds, miniUrl } from "./placement";
 import { loadFailureFields, type LogFields } from "../../log";
 
 type Log = { event(name: string, fields: LogFields): void };
-
-/** Where the mini stands on a display's work area: top right on macOS, bottom right above the taskbar elsewhere. */
-export function miniBounds(platform: NodeJS.Platform, workArea: Rectangle): Rectangle {
-  const width = Math.min(MINI_WINDOW.width, workArea.width);
-  const height = Math.min(MINI_WINDOW.height, workArea.height);
-  const x = workArea.x + workArea.width - width - MINI_WINDOW.margin;
-  const y = platform === "darwin" ? workArea.y + MINI_WINDOW.margin : workArea.y + workArea.height - height - MINI_WINDOW.margin;
-  return { x: Math.round(Math.max(workArea.x, x)), y: Math.round(Math.max(workArea.y, y)), width, height };
-}
-
-/** The mini's address: the daemon URL with its token kept in the hash, `mini=1`, the language and the OS; null for a language that is not one of the four. */
-export function miniUrl(daemonUrl: string, language: unknown, platform: string): string | null {
-  if (!isInterfaceLanguage(language)) return null;
-  const url = new URL(daemonUrl);
-  url.search = new URLSearchParams({ [MINI_PARAM]: "1", lang: language, host: "electron", platform }).toString();
-  return url.href;
-}
 
 export type MiniDeps = {
   daemonUrl: () => string | null;

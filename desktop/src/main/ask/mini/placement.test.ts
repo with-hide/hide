@@ -1,0 +1,21 @@
+import { expect, it } from "vitest";
+import { MINI_WINDOW } from "../../../../../web/src/ask/hostMini";
+import { miniBounds, miniUrl } from "./placement";
+
+const area = { x: 0, y: 25, width: 1512, height: 920 };
+
+it("stands near the top right on macOS and just above the taskbar on Windows, 12 in from the work area", () => {
+  expect(miniBounds("darwin", area)).toEqual({ x: 1512 - MINI_WINDOW.width - 12, y: 37, width: MINI_WINDOW.width, height: MINI_WINDOW.height });
+  expect(miniBounds("win32", { x: 0, y: 0, width: 1920, height: 1032 })).toEqual({ x: 1920 - MINI_WINDOW.width - 12, y: 1032 - MINI_WINDOW.height - 12, width: MINI_WINDOW.width, height: MINI_WINDOW.height });
+});
+
+it("stays on a display narrower than the mini and on one left of the main display", () => {
+  expect(miniBounds("darwin", { x: -1000, y: 0, width: 300, height: 800 })).toEqual({ x: -1000, y: 12, width: 300, height: MINI_WINDOW.height });
+});
+
+it("loads the shell's page with mini=1, keeping the token in the hash, for one of the four languages only", () => {
+  const url = new URL(miniUrl("http://127.0.0.1:4000/?x=1#token=abc", "ko", "darwin")!);
+  expect(Object.fromEntries(url.searchParams)).toEqual({ mini: "1", lang: "ko", host: "electron", platform: "darwin" });
+  expect(url.hash).toBe("#token=abc");
+  expect(miniUrl("http://127.0.0.1:4000/", "tlh", "darwin")).toBeNull();
+});
