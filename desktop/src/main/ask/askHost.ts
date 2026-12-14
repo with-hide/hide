@@ -47,6 +47,8 @@ export type AskHostDeps = {
   showInactive: boolean;
 };
 
+type Overlay = { window: BrowserWindow; display: Rectangle; ready: Promise<boolean> };
+
 type Target = { kind: "window"; window: PickWindow } | { kind: "region"; window: PickWindow; region: AdRect };
 
 type Session = {
@@ -77,10 +79,16 @@ export class AskHost {
   private pressing = false;
   private ask: BrowserWindow | null = null;
   private askUrl: string | null = null;
-  private overlays: { window: BrowserWindow; display: Rectangle }[] = [];
+  /**
+   * The pick overlay, one window per display, made while the hotkey is on and
+   * hidden between picks: made at the press, its page took about two seconds
+   * to show on Windows, and a drag in that time fell through to the app under it.
+   */
+  private overlays: Overlay[] = [];
   private escape = false;
   private last: AskUpdate | null = null;
   private readonly stack = process.platform === "darwin" ? new MacStack() : null;
+  private watchingDisplays = false;
   /** macOS asks for its permissions once per launch, at the first press that lacks them (D6). */
   private asked = false;
 
@@ -112,6 +120,8 @@ export class AskHost {
 
   /** The hotkey. A press while a pick is up is ignored; one while the last pick is still being read waits for none. */
   async press(): Promise<void> {
+    // Every press is one line, so a press that changes nothing on the screen still shows in the log.
+    this.deps.log.event("ask.press", { picking: this.session !== null, reading: this.pressing });
     if (this.session || this.pressing) return;
     const url = this.deps.daemonUrl();
     const { code, t } = this.deps.language();
@@ -144,7 +154,7 @@ export class AskHost {
       this.deps.log.event("ask.pick_started", { windows: windows.length, displays: displays.length, picture: shots !== null });
       // The windows a pick can take, front to back, by app only: which stood in front of which.
       this.deps.log.event("ask.windows", { order: windows.slice(0, 16).map((window) => window.app_name).join(" > "), listed: listed.length, stacked: stack !== null });
-      this.showOverlays(session, t);
+      void this.showOverlays(session, t);
       this.showAsk(pageUrl, coords.toDip(front.bounds));
       this.holdEscape();
       void this.read(session, session.target);
@@ -157,9 +167,33 @@ export class AskHost {
     }
   }
 
+  /** The hotkey is on: the overlay is made now, hidden, so a press only draws and shows it; a display change makes it again. */
+  warm(): void {
+    if (!this.watchingDisplays) {
+      this.watchingDisplays = true;
+      const remake = () => {
+        if (this.overlays.length === 0) return;
+        this.cool();
+        this.warm();
+      };
+      screen.on("display-added", remake);
+      screen.on("display-removed", remake);
+      screen.on("display-metrics-changed", remake);
+    }
+    if (this.overlays.length === 0) this.overlays = screen.getAllDisplays().map((display) => this.makeOverlay(display.bounds));
+  }
+
+  /** The hotkey is off, or the displays changed: the overlay's windows go. */
+  cool(): void {
+    if (this.session) this.endPicking("closed");
+    for (const overlay of this.overlays) if (!overlay.window.isDestroyed()) overlay.window.destroy();
+    this.overlays = [];
+  }
+
   /** On quit: the overlay, the small window and Escape go with the app. */
   stop(): void {
     this.endPicking("quit");
+    this.cool();
     this.ask?.destroy();
     this.ask = null;
     this.deps.reader.stop();
@@ -248,8 +282,7 @@ export class AskHost {
   private endPicking(why: "sent" | "escape" | "page" | "closed" | "quit"): void {
     const session = this.session;
     this.session = null;
-    for (const overlay of this.overlays) if (!overlay.window.isDestroyed()) overlay.window.destroy();
-    this.overlays = [];
+    for (const overlay of this.overlays) if (!overlay.window.isDestroyed()) overlay.window.hide();
     if (this.escape) globalShortcut.unregister("Escape");
     this.escape = false;
     if (!session) return;
@@ -272,42 +305,53 @@ export class AskHost {
 
   // --- the windows ------------------------------------------------------------
 
-  private showOverlays(session: Session, t: TFunction<"translation">): void {
-    for (const display of screen.getAllDisplays()) {
-      const window = new BrowserWindow({
-        ...display.bounds,
-        show: false,
-        frame: false,
-        transparent: true,
-        hasShadow: false,
-        resizable: false,
-        movable: false,
-        minimizable: false,
-        maximizable: false,
-        fullscreenable: false,
-        skipTaskbar: true,
-        // Never the key window: the keyboard stays with the small window (D3).
-        focusable: false,
-        acceptFirstMouse: true,
-        enableLargerThanScreen: true,
-        ...(process.platform === "darwin" ? { type: "panel" as const } : {}),
-        webPreferences: { preload: path.join(this.deps.distDir, "pick-preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
-      });
-      window.setAlwaysOnTop(true, "pop-up-menu");
-      if (process.platform === "darwin") window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
-      window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-      window.webContents.on("will-navigate", (event) => event.preventDefault());
-      const overlay = { window, display: display.bounds };
-      this.overlays.push(overlay);
-      window.webContents.once("did-finish-load", () => {
-        if (this.session !== session) return;
-        this.drawOverlay(overlay, session, t);
-        window.showInactive();
-        // Shown after the overlay, the small window stays above it.
-        this.ask?.moveTop();
-      });
-      window.loadFile(path.join(this.deps.distDir, "static", "pick.html")).catch((error: unknown) => this.deps.log.event("ask.overlay_load_failed", { detail: String(error) }));
+  private makeOverlay(display: Rectangle): Overlay {
+    const window = new BrowserWindow({
+      ...display,
+      show: false,
+      frame: false,
+      transparent: true,
+      hasShadow: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      // Never the key window: the keyboard stays with the small window (D3).
+      focusable: false,
+      acceptFirstMouse: true,
+      enableLargerThanScreen: true,
+      ...(process.platform === "darwin" ? { type: "panel" as const } : {}),
+      webPreferences: { preload: path.join(this.deps.distDir, "pick-preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false },
+    });
+    // Windows makes a new window no larger than the work area, which would leave the taskbar undimmed; set after, the bounds hold.
+    if (process.platform === "win32") window.setBounds(display);
+    window.setAlwaysOnTop(true, "pop-up-menu");
+    if (process.platform === "darwin") window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+    window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    window.webContents.on("will-navigate", (event) => event.preventDefault());
+    const ready = window.loadFile(path.join(this.deps.distDir, "static", "pick.html")).then(
+      () => true,
+      (error: unknown) => {
+        this.deps.log.event("ask.overlay_load_failed", { detail: String(error) });
+        return false;
+      },
+    );
+    return { window, display, ready };
+  }
+
+  /** Draws the press on every display's overlay and shows it, without taking the keyboard. */
+  private async showOverlays(session: Session, t: TFunction<"translation">): Promise<void> {
+    this.warm();
+    for (const overlay of this.overlays) {
+      if (!(await overlay.ready) || this.session !== session || overlay.window.isDestroyed()) continue;
+      this.drawOverlay(overlay, session, t);
+      overlay.window.showInactive();
+      this.deps.log.event("ask.overlay_shown", { after_ms: Date.now() - session.capturedAt });
     }
+    // Shown after the overlay, the small window stays above it.
+    if (this.session === session) this.ask?.moveTop();
   }
 
   private drawOverlays(session: Session, t: TFunction<"translation">): void {
@@ -315,7 +359,7 @@ export class AskHost {
   }
 
   /** What one display's overlay draws: the windows a click can pick (front to back, for its hover), and the picked target, in DIPs. */
-  private drawOverlay(overlay: { window: BrowserWindow; display: Rectangle }, session: Session, t: TFunction<"translation">): void {
+  private drawOverlay(overlay: Overlay, session: Session, t: TFunction<"translation">): void {
     if (overlay.window.isDestroyed()) return;
     const target = session.target;
     overlay.window.webContents.send(PICK_STATE_CHANNEL, {

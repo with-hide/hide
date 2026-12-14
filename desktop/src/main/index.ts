@@ -78,7 +78,11 @@ if (!app.requestSingleInstanceLock()) {
   let tray: HostTray | null = null;
   const askItem = (): AskHotkeyItem | undefined => (hotkey ? { on: hotkey.on, chord, toggle: (on) => setHotkey(on) } : undefined);
   const setHotkey = (on: boolean) => {
-    if (hotkey?.set(on) === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
+    const outcome = hotkey?.set(on);
+    if (outcome === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
+    // The overlay is kept ready only while the chord can open it.
+    if (outcome === "on") ask?.warm();
+    else ask?.cool();
     showMenu(current, true);
   };
   app.on("before-quit", () => {
@@ -141,7 +145,9 @@ if (!app.requestSingleInstanceLock()) {
           showInactive,
         });
         hotkey = new AskHotkey(globalShortcut, askAccelerator(process.platform), askHotkeyFile(app.getPath("userData")), log, () => void ask?.press());
-        if (hotkey.start() === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
+        const started = hotkey.start();
+        if (started === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
+        if (started === "on") ask.warm();
       }
       if (hasTray(process.platform)) tray = new HostTray(trayIconFile(path.join(__dirname, "static")), () => host.reopen("tray"));
       showMenu(current, true);

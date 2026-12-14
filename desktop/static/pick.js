@@ -67,6 +67,10 @@ function region(from, to) {
 
 window.hidePick.onState((next) => {
   state = next;
+  // A new pick starts with no hover and no drag of the last one.
+  press = null;
+  hover.hidden = true;
+  drag.hidden = true;
   draw();
 });
 
