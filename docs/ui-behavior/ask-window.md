@@ -1,6 +1,6 @@
 # Ask with a hotkey: the small window's page and the hotkey conversation
 
-- Code: `web/src/ask/`, `web/src/main.tsx`, `web/src/i18n/resources/ask.ts`, `web/src/components/desk/glance-connections.tsx`, `web/src/components/desk/desk-composer.tsx`, `web/src/mobile/BotsScreen.tsx`, `web/src/ws.ts`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/desk/thread_store.rs`, `hided/src/desk_thread_call.rs`
+- Code: `web/src/ask/`, `desktop/src/main/ask/physical/`, `desktop/src/main/ask/mini/`, `desktop/src/preload/mini.ts`, `web/src/main.tsx`, `web/src/i18n/resources/ask.ts`, `web/src/components/desk/glance-connections.tsx`, `web/src/components/desk/desk-composer.tsx`, `web/src/mobile/BotsScreen.tsx`, `web/src/ws.ts`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/desk/thread_store.rs`, `hided/src/desk_thread_call.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 The press, the pick and how the small window opens are the desktop host's ([Ask with a hotkey: the press, the pick and the small window](ask-hotkey.md)); this piece is what the page in that window does and where its conversation lives (mission-156, decisions E1 to E4; Doop page 단축키로 묻기, frames ①, ③, ⑤ and ⑨).
@@ -8,9 +8,10 @@ The press, the pick and how the small window opens are the desktop host's ([Ask 
 ## The small window
 
 Rule: the page the host loads with `?ask=1` (`mountAsk` in `web/src/ask/mount.tsx`) is the shell's page with no room of its own: its own connection to this machine's Hide (`connectShell`, which opens no thread a `window_call` names), the box and the conversation, and the host only through `window.hideAsk` (`web/src/hostAsk.ts`).
-The box is Desk's composer (`DeskComposer`) with the keyboard from the first key of each press, the pick as a chip on its files' row (`target`): `<앱> · 창` for a window, `<앱> · 고른 영역` for a dragged region, then `읽는 중`, what was read (`그림 · 글 n줄`, or `글 n줄` with no picture), or why nothing was (`손쉬운 사용 권한이 있어야 읽어요`, `읽지 못했어요`), and a `✕` that leaves the pick out.
+The box is Desk's composer in its one-line form (`DeskComposer` `inline`, Doop page 단축키로 묻기 리디자인 ②): one line of words with send at its end, lime once there is something to send, the keyboard from the first key of each press, and the pick as a one-line chip over the words (`target`): the window's or region's mark, `<앱> · 창` for a window or `<앱> · 고른 영역` for a dragged region, then `읽는 중` with a spinner, what was read (`그림 · 글 n줄`, or `글 n줄` with no picture), or `읽지 못했어요` with a warning mark, and a `✕` that leaves the pick out.
+When nothing could be read for want of Accessibility, `손쉬운 사용 권한이 있어야 읽어요` stands in the warning colour under the words inside the box, where `다 읽으면 보내요` and a refusal stand too.
 A new press brings a new chip and leaves the words typed before it in the box.
-Under the box stand its keys as keycaps: `Enter 여기서 답`, `⌘ Enter Hide에서 열기` (`Ctrl Enter` on Windows and Linux) and `Esc 숨기기`.
+Under the box stand its keys as keycaps for the first five presses only (`keyHintsFor`, counted in the page's own storage): `Enter 여기서 답`, `⌘ Enter Hide에서 열기` (`Ctrl Enter` on Windows and Linux) and `Esc 숨기기`.
 
 | The operator | What happens |
 | --- | --- |
@@ -32,7 +33,7 @@ The window is round 1's plain form, built from Desk's parts: the bot's question 
 
 Why: the operator asks about what is on screen without leaving the app they are in, and decides with one key whether the answer is read there or in Hide.
 
-Check: `web/src/ask/AskApp.test.tsx` (empty Enter, Enter, ⌘Enter and Ctrl+Enter, Esc, `✕`, a send while reading), `web/src/ask/ask.test.ts`, `web/src/ws.test.ts` (`window_call` naming a thread).
+Check: `web/src/ask/AskApp.test.tsx` (empty Enter, Enter, ⌘Enter and Ctrl+Enter, Esc, `✕`, a send while reading), `web/src/ask/ask.test.ts` (the chip's words, the keys shown five times), `web/src/ws.test.ts` (`window_call` naming a thread), and the gallery's `scene=desk&state=ask-window`.
 
 ## One hotkey conversation per bot
 
@@ -49,7 +50,7 @@ Check: `hotkey_messages_join_one_source_conversation_off_the_center_list` and `a
 ## Where it shows
 
 Rule: the room's center list keeps only the threads a person started in Hide: a source conversation is in none of `desk_threads.rows`, `live_rows` or a `list` page, in none of the room's project parts and not in the room's find; it rides in `desk_threads.sources`, which every reader of a thread by its number also searches (`threadRow` in `web/src/deskThreads.ts`), and it counts in its bot's dot, 내 차례 and 작업 중 as any thread does.
-In the bot's 개요 the part that listed its outside connections is `다른 곳에서 온 대화 n`, one row per place talk comes from ([external-connections.md](external-connections.md#a-bots-다른-곳에서-온-대화-part)): the hotkey's first, `단축키` with the keyboard in the icon's column, its last move at the right and the conversation's title under it with `· 새 답` while an answer waits to be read, a press opening the conversation at the room's right.
+In the bot's 개요 the part that listed its outside connections is `다른 곳에서 온 대화 n`, one row per place talk comes from ([external-connections.md](external-connections.md#a-bots-다른-곳에서-온-대화-part)): the hotkey's first, `단축키` with the keyboard in a small tile in the icon's column, its last move at the right followed by one dot while an answer waits to be read, and the conversation's title under it, a press opening the conversation at the room's right (Doop ④).
 In the sidebar it is one row of the 태스크 list as any thread is, standing in 읽을 것 once a finished answer waits, until it is read.
 Opening the bot opens the conversation used last (E4): a hotkey send moves the bot's kept side (`desk.lane.bot_sides`) to its conversation, as a window naming its room does ([room.md](hide-bot/room.md#the-room)).
 On the phone a bot's room has a part over its list, `다른 곳에서 온 대화 n` with 개요's own row at the phone's size (`SourceRow` `size="phone"`), which opens the conversation; the computer sends the row with its `source` and keeps it before the list's rows in the frame's budget, and the bot carries the conversation's number (`PhoneBot::sources`), so a row the budget still left out stands by its place and opens by its number; a phone before it lists the conversation as any thread.
@@ -79,3 +80,30 @@ Background-first ladders run in order and verify every step by re-reading the wi
 "써줘" vs "보내줘": `hide app fill` stops at the input box; `hide app press` refuses Return/Enter (`use_submit`); sending goes only through `hide app submit`, which Hide logs with the conversation id and which the agent-neutral hotkey prompt (`with_context` in `hide-core/src/runtime/desk.rs`, `hide-desk/src/instructions.md`) limits to when the operator's latest message explicitly asks to send.
 
 Check: `desktop/src/main/ask/act/contract.test.ts`, `desktop/src/main/ask/act/actHost.test.ts`, `desktop/src/main/browserCdp.test.ts`, `hided/src/app_cli.rs`, `hided/src/browser_control.rs`, `hide-core/src/runtime/desk/thread_call.rs` (`hotkey_prompt_carries_agent_neutral_app_act_guidance`).
+
+## Using the screen when a step needs a real mouse
+
+Rule: when a `hide app` step comes back `needs_physical`, Hide asks the operator before anything moves (mission-156 takeover, T1-T2; Doop ③).
+The desktop host (`desktop/src/main/ask/physical/takeover.ts`, `Takeover`, wrapping `ActHost` on `POST /app-act`) opens a screen request with an id and one line of what the step will do in the operator's language (`screenLine`), shows the mini, and answers with `takeover: {id, line}`; for a caller in a Hide Bot thread `hided` raises the same request as that thread's own question (`desk_thread_screen_ask`, a `DeskItem::Ask` carrying `screen`: `화면 잠깐 써도 될까요? <한 줄>`, choices `허락` and `직접 할게요`), so it stands in 내 차례 and on the phone as any question of the thread does.
+The agent is told to end its turn and wait; it is never told to retry.
+
+| State | The mini shows | What moves |
+| --- | --- | --- |
+| Asking | `화면 잠깐 써도 될까요?`, the line, `허락` and `직접 할게요`, and the expand arrow | Nothing, until an answer; it stays until one comes |
+| Answered `직접 할게요` anywhere | Nothing | Nothing; the conversation's next `hide app` result says so (`screen`) |
+| Allowed anywhere | `화면 쓰는 중`, the conversation's title, `멈추기` | The step, through the act host's one queue (`ActHost.exclusive`), so one screen user at a time for the whole app and no background step beside it |
+| Done, stopped or failed | What Hide did (`‘검색’ 눌렀어요`, `글자 n개 입력했어요`, `멈췄어요`, `하지 못했어요`) and the title, dimmed from 2.5 s, gone at 3 s | The window that was in front comes back and the pointer goes back where it was |
+
+The mini is one line where the system's notices appear, near the top right on macOS and just above the taskbar at the bottom right on Windows, 12 DIPs in (`miniBounds`); it never takes the keyboard (a non-activating panel on macOS, a window that cannot be focused on Windows), shows one request at a time (the step running first, then the oldest question), and is kept out of a pick's pictures.
+Its page is the shell's own with `?mini=1` (`web/src/ask/MiniApp.tsx`), on a connection of its own: for a thread's request it reads that thread's card by `screen` and answers it as the card and the phone do (`send` with `ask` and `way: "choice"`), waiting up to 3 s for the card before answering alone, and an answer given on another screen settles the mini the same way, so either answer settles both; the host hears only `settle`, `stop` and `expand` (`window.hideMini`, `desktop/src/preload/mini.ts`).
+A request from a pane's agent, which has no thread, is answered in the mini alone.
+At most four questions wait; a fifth pushes the oldest out, whose conversation is told it expired.
+
+The step itself (`runScreenStep`, `desktop/src/main/ask/physical/step.ts`) runs `agent-desktop --headed` (`focus-window`, `mouse-click`, `mouse-wheel`, `type`, `press`, `mouse-move`) from a child of its own (`headed.ts`): it records the window in front and the pointer, brings the target forward, clicks or scrolls at the step's point (moved with the window if the window moved), presses a key without a click, and for `fill` and `type` clicks the field, selects all for `fill`, and types in parts of 24 characters into the field it reads there.
+Before each part it reads the windows again: if the operator's own mouse or keys brought another window forward, it brings the target back, clicks the field again and goes on (operator decision B), failing only after four tries.
+`멈추기` ends the command in flight at once and nothing after it runs; every way out puts the front window and the pointer back, and the outcome (`done`, `stopped`, `failed`, with what was done in counts, never the typed words) rides once on that conversation's next `hide app` result, which the agent reads with `hide app read`.
+On Windows the step runs in the app's own console session, as every agent-desktop call does.
+
+Why: some controls have no accessibility press (KakaoTalk's search button on macOS, Slack's emoji button), and using the operator's screen without asking would take their mouse from under them.
+
+Check: `desktop/src/main/ask/physical/step.test.ts`, `takeover.test.ts`, `desktop/src/main/ask/mini/placement.test.ts`, `web/src/ask/MiniApp.test.tsx`, `hided/src/app_cli.rs` (`a_screen_request_is_asked_on_the_thread_and_the_agent_waits`), `hide-core/src/runtime/desk/ask.rs` (`a_screen_question_waits_as_the_threads_question_with_its_request`), and the gallery's `scene=screen-mini`.
