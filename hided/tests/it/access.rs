@@ -707,6 +707,69 @@ async fn bot_keys_are_private_stay_scoped_and_end_on_disconnect_or_leave() {
     running.stop();
 }
 
+/// The environment of a Claude Code session its own supervisor runs in the
+/// pane `pane`: the pane's name, and the job folder Claude Code sets in each
+/// such session.
+fn in_a_claude_session(pane: &str) -> [(&str, &str); 2] {
+    [
+        (hided::env::HIDE_PANE_ID, pane),
+        (
+            hide_agent_hooks::pane::CLAUDE_JOB_DIR,
+            "/Users/example/.claude/jobs/fb383ae6",
+        ),
+    ]
+}
+
+/// B19: outside a pane, a home with two keys needs HIDE_BOT or HIDE_ACCESS
+/// to select a connection. Conflicting selections are refused.
+// The daemon runs on this test's runtime while a fake tool's `hide` blocks
+// a thread of it, so it needs threads of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_home_with_two_keys_needs_hide_access_to_choose() {
+    let root = tempfile::tempdir().unwrap();
+    let running = hided::start_daemon(daemon_env(root.path())).await.unwrap();
+    let mut window = Window::open(&running).await;
+    let tool = Tool::new(root.path(), "shared-home");
+    for name in ["first", "second"] {
+        join_in(&tool, &mut window, name, json!({"kind":"bot","bot":"hide"})).await;
+        // A session that names a pane never takes the home's one key
+        // or asks to choose between two (with-hide/hide#3902). Outside
+        // any registered checkout it hears the pane caller's refusal.
+        let session = tool.run_with(&["ps", "--json"], &in_a_claude_session("w1:p1"));
+        session.refused(if cfg!(windows) {
+            "caller_unavailable"
+        } else {
+            "checkout_not_registered"
+        });
+        assert!(!session.out.contains("HIDE_BOT"), "{}", session.out);
+        assert!(!session.out.contains("access_"), "{}", session.out);
+    }
+    tool.run(&["ps"]).refused("access_ambiguous");
+    let chosen = tool.run_with(
+        &["access", "status", "--json"],
+        &[("HIDE_ACCESS", "second")],
+    );
+    assert!(chosen.ok, "{}", chosen.out);
+    assert_eq!(chosen.json()["value"]["name"], "second");
+    let chosen = tool.run_with(&["bot", "status", "--json"], &[("HIDE_BOT", "first")]);
+    assert!(chosen.ok, "{}", chosen.out);
+    assert_eq!(chosen.json()["value"]["name"], "first");
+    let both = tool.run_with(
+        &["bot", "status", "--json"],
+        &[("HIDE_BOT", "first"), ("HIDE_ACCESS", "second")],
+    );
+    both.refused("environment_invalid");
+    let next = both.json()["error"]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        next.contains("HIDE_BOT") && next.contains("HIDE_ACCESS"),
+        "{next}"
+    );
+    running.stop();
+}
+
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_pane_programs_child_is_never_a_tool() {
@@ -765,6 +828,11 @@ pub(crate) async fn joined(
     mode: Value,
 ) -> (Tool, String) {
     let tool = Tool::new(root, &format!("{name}-home"));
+    let id = join_in(&tool, window, name, mode).await;
+    (tool, id)
+}
+
+async fn join_in(tool: &Tool, window: &mut Window, name: &str, mode: Value) -> String {
     let made = window
         .call(json!({"call":"invite","name":name,"mode":mode}))
         .await;
@@ -775,5 +843,5 @@ pub(crate) async fn joined(
     assert!(answer.ok, "{}", answer.out);
     let value = answer.json();
     assert_eq!(value["value"]["mode"], mode);
-    (tool, value["value"]["id"].as_str().unwrap().into())
+    value["value"]["id"].as_str().unwrap().into()
 }
