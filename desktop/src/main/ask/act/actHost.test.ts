@@ -58,6 +58,10 @@ type FakeWorld = {
   fieldWordsInName: boolean;
   /** The composer has no value and one empty group inside it. */
   fieldEmptyGroup: boolean;
+  /** The composer's value is a lone line break (an editor's empty mark) and its words sit in a text run's name. */
+  fieldNewlineWordsInName: boolean;
+  /** The composer's value is empty and its text is runs split at each space, as some editors draw words. */
+  fieldRuns: boolean;
   /** After the first act child, the message list is replaced by another list in another place. */
   listSwapAfterAct: boolean;
   listSwapped: boolean;
@@ -123,6 +127,8 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     fieldCut: false,
     fieldWordsInName: false,
     fieldEmptyGroup: false,
+    fieldNewlineWordsInName: false,
+    fieldRuns: false,
     listSwapped: false,
     manyButtonsOnSend: 0,
     setValueMode: "ok",
@@ -182,7 +188,7 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
       name: "Composer",
       bounds: { x: 20, y: row, width: 760, height: 40 },
       children: [
-        ...(world.composerGone ? [] : [{ ref_id: `@${s}:e2`, role: "textfield", name: "Message", ...(world.fieldUnread || world.fieldCut || world.fieldEmptyGroup ? {} : { value: world.fieldWordsInName ? "" : world.fieldValue }), ...(world.fieldCut ? { subtree_truncated: true, children: [{ role: "group" }] } : {}), ...(world.fieldEmptyGroup ? { children: [{ role: "group" }] } : {}), ...(world.fieldWordsInName ? { children: [{ role: "statictext", value: "", name: world.fieldValue }] } : {}), states: world.focus === "field" ? ["focused"] : [], available_actions: ["SetValue", "TypeText"], bounds: { x: 20, y: row, width: 600, height: 40 } }]),
+        ...(world.composerGone ? [] : [{ ref_id: `@${s}:e2`, role: "textfield", name: "Message", ...(world.fieldUnread || world.fieldCut || world.fieldEmptyGroup ? {} : { value: world.fieldNewlineWordsInName ? "\n" : world.fieldWordsInName || world.fieldRuns ? "" : world.fieldValue }), ...(world.fieldNewlineWordsInName ? { children: [{ role: "statictext", value: "", name: world.fieldValue }] } : {}), ...(world.fieldRuns ? { children: world.fieldValue.split(/( )/).filter(Boolean).map((run) => ({ role: "statictext", value: run })) } : {}), ...(world.fieldCut ? { subtree_truncated: true, children: [{ role: "group" }] } : {}), ...(world.fieldEmptyGroup ? { children: [{ role: "group" }] } : {}), ...(world.fieldWordsInName ? { children: [{ role: "statictext", value: "", name: world.fieldValue }] } : {}), states: world.focus === "field" ? ["focused"] : [], available_actions: ["SetValue", "TypeText"], bounds: { x: 20, y: row, width: 600, height: 40 } }]),
         { ref_id: `@${s}:e3`, role: "button", name: "Emoji", states: world.buttonPressed ? ["expanded"] : [], available_actions: world.clickMode === "unsupported" ? [] : ["Click"], bounds: { x: 640, y: row, width: 40, height: 40 } },
         ...(world.impostor ? [{ ref_id: `@${s}:e6`, role: "textfield", name: "검색", value: "", states: ["focused"], available_actions: ["SetValue"], bounds: { x: 20, y: row, width: 600, height: 40 } }] : []),
         ...(world.twin ? [{ ref_id: `@${s}:e5`, role: "textfield", name: "Message", value: "", available_actions: ["SetValue"], bounds: { x: 30, y: row, width: 600, height: 40 } }] : []),
@@ -601,12 +607,18 @@ describe("ActHost", () => {
   });
 
   it("reads a box's words as a bundle does, and takes a box with no value and no words for an unread one", async () => {
-    for (const shape of [{ fieldWordsInName: true, fieldValue: "이름에 든 초안" }, { fieldEmptyGroup: true }]) {
+    for (const shape of [{ fieldWordsInName: true, fieldValue: "이름에 든 초안" }, { fieldEmptyGroup: true }, { fieldNewlineWordsInName: true, fieldValue: "줄바꿈 뒤 초안" }]) {
       const { act, world } = makeHarness({ sendName: "↑", ...shape });
       const read = ok(await act({ conversationId: "thread:9", action: { kind: "read" } }));
       expect(await act({ conversationId: "thread:9", action: { kind: "click", ref: refOf(read.read, "↑") } }), JSON.stringify(shape)).toMatchObject({ status: "refused", code: "draft_pending" });
       expect(world.clickCalls).toEqual([]);
     }
+  });
+
+  it("builds a write over the whole box on its runs joined as written, spaces kept", async () => {
+    const { act, world } = makeHarness({ fieldRuns: true, fieldValue: "앞 뒤", typeMode: "unsupported" });
+    expect(ok(await act({ conversationId: "thread:11", action: { kind: "type", text: "!" } }))).toMatchObject({ via: "set_value" });
+    expect(world.fieldValue).toBe("앞 뒤!");
   });
 
   it("presses nothing whose words changed since the agent's read: the node read now is the one checked", async () => {

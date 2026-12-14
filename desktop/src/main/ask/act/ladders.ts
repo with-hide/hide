@@ -193,20 +193,20 @@ export function elementLabel(node: AdNode | undefined, fallback: string): string
  */
 export function readBox(node: AdNode | undefined): { text: string; read: boolean } {
   if (!node) return { text: "", read: false };
-  if (typeof node.value === "string" && node.value.length > 0) return { text: node.value, read: true };
+  const visible = (text: string) => text.replace(/[\u200b\ufeff]/g, "").trim() !== "";
+  // A value with words is the box's text; one of spaces or a line break alone (an editor's empty mark) says nothing until its runs are read.
+  if (typeof node.value === "string" && visible(node.value)) return { text: node.value, read: true };
   const parts: string[] = [];
   const walk = (current: AdNode) => {
     for (const child of current.children ?? []) {
-      if (isTextRole(child.role)) {
-        const piece = ownText(child);
-        if (piece.replace(/[\u200b\ufeff]/g, "").trim()) parts.push(piece);
-      } else {
-        walk(child);
-      }
+      if (isTextRole(child.role)) parts.push(ownText(child));
+      else walk(child);
     }
   };
   walk(node);
-  if (parts.length > 0) return { text: parts.join(""), read: true };
+  // The runs joined as written, spaces and all: what a write over the whole box is built on.
+  const runs = parts.join("");
+  if (visible(runs)) return { text: runs, read: true };
   return { text: node.value ?? "", read: typeof node.value === "string" };
 }
 
