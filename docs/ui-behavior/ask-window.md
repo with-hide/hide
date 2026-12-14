@@ -1,0 +1,55 @@
+# Ask with a hotkey: the small window's page and the hotkey conversation
+
+- Code: `web/src/ask/`, `web/src/main.tsx`, `web/src/i18n/resources/ask.ts`, `web/src/components/desk/glance-connections.tsx`, `web/src/components/desk/desk-composer.tsx`, `web/src/mobile/BotsScreen.tsx`, `web/src/ws.ts`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/desk/thread_store.rs`, `hided/src/desk_thread_call.rs`
+- Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
+
+The press, the pick and how the small window opens are the desktop host's ([Ask with a hotkey: the press, the pick and the small window](ask-hotkey.md)); this piece is what the page in that window does and where its conversation lives (mission-156, decisions E1 to E4; Doop page 단축키로 묻기, frames ①, ③, ⑤ and ⑨).
+
+## The small window
+
+Rule: the page the host loads with `?ask=1` (`mountAsk` in `web/src/ask/mount.tsx`) is the shell's page with no room of its own: its own connection to this machine's Hide (`connectShell`, which opens no thread a `window_call` names), the box and the conversation, and the host only through `window.hideAsk` (`web/src/hostAsk.ts`).
+The box is Desk's composer (`DeskComposer`) with the keyboard from the first key of each press, the pick as a chip on its files' row (`target`): `<앱> · 창` for a window, `<앱> · 고른 영역` for a dragged region, then `읽는 중`, what was read (`그림 · 글 n줄`, or `글 n줄` with no picture), or why nothing was (`손쉬운 사용 권한이 있어야 읽어요`, `읽지 못했어요`), and a `✕` that leaves the pick out.
+A new press brings a new chip and leaves the words typed before it in the box.
+Under the box stand its keys as keycaps: `Enter 여기서 답`, `⌘ Enter Hide에서 열기` (`Ctrl Enter` on Windows and Linux) and `Esc 숨기기`.
+
+| The operator | What happens |
+| --- | --- |
+| Presses Enter with no words | Nothing is sent and nothing moves |
+| Presses Enter | The words go to the default bot's hotkey conversation, with the pick unless its `✕` was pressed; the overlay ends (`endPicking`), the window stays and the conversation from the first message this window sent reads above the box, the answer being written included (`DeskChat`) |
+| Presses ⌘Enter (Ctrl+Enter) | The same send with `open`: once it is taken, every window of this machine that opens bot rooms comes forward on the conversation (`window_call` `desk_thread`), and the small window hides |
+| Presses Esc | The window hides (`close`); the words stay for the next press and the conversation stays where it is |
+| Presses Enter while the pick is read | The send waits (`다 읽으면 보내요`) and goes once the read ends, read or failed |
+| Sends again in the same press | The pick went with the first message, so the chip is gone and the words continue the conversation with nothing attached |
+
+Nothing leaves the window before a send: the host's reads stay in the page until Enter or ⌘Enter.
+A refusal says why under the box in the room box's words (`deskSendRefusal`) and keeps the words.
+While the conversation shows in a visible small window, the window reports it as the thread it shows (`window_thread`), so an answer read there is read, as one read in a room is ([status-model.md](../status-model.md#hide-owns-the-read-axis-at-pane-level)).
+The window is round 1's plain form, built from Desk's parts; it answers no card and opens nothing a reply names, which Hide's window does after ⌘Enter.
+
+Why: the operator asks about what is on screen without leaving the app they are in, and decides with one key whether the answer is read there or in Hide.
+
+Check: `web/src/ask/AskApp.test.tsx` (empty Enter, Enter, ⌘Enter and Ctrl+Enter, Esc, `✕`, a send while reading), `web/src/ask/ask.test.ts`, `web/src/ws.test.ts` (`window_call` naming a thread).
+
+## One hotkey conversation per bot
+
+Rule: a send with `source: "hotkey"` and no thread (`DeskThreadSend::source`) joins its bot's one hotkey conversation, the thread whose index line says `source: hotkey` (`ThreadLine::source`, `Threads::by_source`), and the first such send makes it; a send naming a thread and a source is refused `invalid_request`.
+Its words are the message the conversation draws; the pick's picture is the message's file, kept with the conversation as every post's files are; the bundle's lines (`askBundleText`) are `context`, which reaches the agent after the words, inside `<asked-over>`, and is never drawn (`with_context` in `hide-core/src/runtime/desk.rs`, at most `DESK_CONTEXT_BYTES`, refused `message_size` past it).
+The conversation runs on the bot's settings as any of its threads (agent, model, effort, profile), and replies, compaction and the seat line work as they do in every bot thread.
+A send keyed with `intent` and sent again answers the message the first made and adds nothing.
+The thread cap never sweeps a source conversation, which is one per bot and place (`Threads::sweep`).
+
+Why: the operator's questions from other apps read as one continuous talk with the bot, not one new thread per press.
+
+Check: `hotkey_messages_join_one_source_conversation_off_the_center_list` and `a_hotkey_message_names_no_thread_and_its_retry_converges` (`hide-core/src/runtime/desk/thread_call.rs`), `past_the_thread_cap_a_source_conversation_stays` (`hide-core/src/runtime/desk/threads.rs`), `an_open_send_that_was_taken_calls_the_windows_to_its_thread` (`hided/src/desk_thread_call.rs`).
+
+## Where it shows
+
+Rule: the room's center list keeps only the threads a person started in Hide: a source conversation is in none of `desk_threads.rows`, `live_rows` or a `list` page, and counts in none of the room's project parts; it rides in `desk_threads.sources`, which every reader of a thread by its number also searches (`threadRow` in `web/src/deskThreads.ts`).
+In the bot's 개요 the part that listed its outside connections is `다른 곳에서 온 대화 n`, one row per place talk comes from ([external-connections.md](external-connections.md#a-bots-다른-곳에서-온-대화-part)): the hotkey's first, `단축키` with the keyboard in the icon's column, its last move at the right and the conversation's title under it with `· 새 답` while an answer waits to be read, a press opening the conversation at the room's right.
+In the sidebar it is one row of the 태스크 list as any thread is, standing in 읽을 것 once a finished answer waits, until it is read.
+Opening the bot opens the conversation used last (E4): a hotkey send moves the bot's kept side (`desk.lane.bot_sides`) to its conversation, as a window naming its room does ([room.md](hide-bot/room.md#the-room)).
+On the phone a bot's room has one line over its list, `다른 곳에서 온 대화 n` with `단축키 · <title>` under it and its green dot while an answer waits, which opens the conversation (`SourcesLine`); the computer sends the row with its `source`, and a phone before it lists the conversation as any thread.
+
+Why: a hotkey used many times a day would bury the threads the operator started in the room; the conversation still has one place to be found on every screen.
+
+Check: `web/src/components/desk/glance-connections.test.tsx`, `web/src/mobile/botsTab.test.tsx` (`keeps a bot's hotkey conversation off its room's list…`), and the core tests above.
