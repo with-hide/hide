@@ -210,10 +210,12 @@ pub enum BotCall {
         body: String,
         intent: String,
     },
-    /// `hide bot status`.
-    Status,
-    /// `hide bot leave`.
-    Leave,
+    /// `hide bot status`. Struct variant so `deny_unknown_fields` rejects extra
+    /// fields such as `all` (serde ignores unknown fields on unit variants of
+    /// internally tagged enums).
+    Status {},
+    /// `hide bot leave`. Struct variant for the same reason as [`Self::Status`].
+    Leave {},
 }
 
 /// Redacts post bodies and bot names so diagnostics carry no user text.
@@ -246,8 +248,8 @@ impl std::fmt::Debug for BotCall {
                 .field("thread", thread)
                 .field("body_bytes", &body.len())
                 .finish_non_exhaustive(),
-            Self::Status => f.write_str("Status"),
-            Self::Leave => f.write_str("Leave"),
+            Self::Status {} => f.write_str("Status"),
+            Self::Leave {} => f.write_str("Leave"),
         }
     }
 }
@@ -296,7 +298,7 @@ impl BotCall {
                 }
                 validate_body(body)?;
             }
-            Self::Status | Self::Leave => {}
+            Self::Status {} | Self::Leave {} => {}
         }
         Ok(())
     }

@@ -103,14 +103,14 @@ fn the_fixture_matches_the_invite_and_every_bot_wire_message_byte_for_byte() {
             "status",
             BotClientMessage::Call {
                 key: key.clone(),
-                call: BotCall::Status,
+                call: BotCall::Status {},
             },
         ),
         (
             "leave",
             BotClientMessage::Call {
                 key,
-                call: BotCall::Leave,
+                call: BotCall::Leave {},
             },
         ),
     ];
@@ -269,6 +269,7 @@ fn client_message_rejects_phone_shapes_extra_fields_and_bounds_violations() {
         json!({"client_kind": "bot", "v": 1, "key": key, "call": {"type": "reply", "thread": 1, "body": "hi", "intent": "k", "files": ["/etc/passwd"]}}),
         json!({"client_kind": "bot", "v": 1, "key": key, "call": {"type": "read", "thread": 1, "device": "d1"}}),
         json!({"client_kind": "bot", "v": 1, "key": key, "call": {"type": "status", "all": true}}),
+        json!({"client_kind": "bot", "v": 1, "key": key, "call": {"type": "leave", "force": true}}),
         // Bad key or bad code.
         json!({"client_kind": "bot", "v": 1, "code": code, "key": "short"}),
         json!({"client_kind": "bot", "v": 1, "code": code, "key": "0F".repeat(32)}),

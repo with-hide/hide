@@ -17,7 +17,7 @@
     "leave": "{\"client_kind\":\"bot\",\"v\":1,\"key\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"call\":{\"type\":\"leave\"}}"
   },
   "server": {
-    "answer_connected": "{\"type\":\"answer\",\"value\":{\"state\":\"connected\",\"id\":\"00000000000000c1\",\"name\":\"Muse\",\"mode\":{\"kind\":\"bot\",\"bot\":\"hide\"}}}",
+    "answer_connected": "{\"type\":\"answer\",\"value\":{\"id\":\"00000000000000c1\",\"mode\":{\"bot\":\"hide\",\"kind\":\"bot\"},\"name\":\"Muse\",\"state\":\"connected\"}}",
     "error": "{\"type\":\"error\",\"code\":\"access_bot_off\",\"message\":\"Hide Bot is off on this machine; ask the operator to turn it on in Settings > Bots, then run the same command again\"}",
     "refused_unauthorized": "{\"type\":\"refused\",\"reason\":\"unauthorized\"}",
     "refused_busy": "{\"type\":\"refused\",\"reason\":\"busy\"}",
