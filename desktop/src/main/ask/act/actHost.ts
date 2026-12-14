@@ -1,15 +1,19 @@
 // Ask with a hotkey, round 2: the desktop host's app-action runner.
 //
 // Receives `ActRequest` from `hided` over the existing loopback host gateway
-// (`POST /app-act`), resolves the target window (picked window by default, or
-// a named app's frontmost window), validates refs against the latest read only,
-// executes background-first ladders through the bundled `agent-desktop` serial
-// runner (plus Windows MSAA/wheel background fallbacks), re-reads after every
-// step to confirm the observed effect, and returns one structured `ActResult`.
+// (`POST /app-act`), resolves the target window (the window the conversation
+// was asked over by default, or a named app's front window), validates refs
+// against the latest read only, executes background-first ladders through
+// the bundled `agent-desktop` serial runner (plus Windows MSAA/wheel
+// background fallbacks), re-reads after every step to confirm the observed
+// effect, and returns one structured `ActResult`.
 //
-// Physical input is never performed here: when every background step fails or
-// reads unchanged, `ActHost` returns `needs_physical` with the reason and the
-// exact `PhysicalAction` for node `takeover` to ask permission for.
+// Every step goes through one runner (`attempt`): run the child with the
+// act's time left, read the window again whatever the child answered, and
+// judge the read with the act's own test. Physical input is never performed
+// here: when every background step fails or reads unchanged, `ActHost`
+// returns `needs_physical` with the reason and the exact `PhysicalAction`,
+// placed from the latest read, for node `takeover` to ask permission for.
 
 import type { LogFields } from "../../log";
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "../agentDesktop";
@@ -20,21 +24,23 @@ import {
   ACT_DEADLINE_MS,
   ACT_MAX_ATTEMPTS,
   ACT_MAX_BODY_BYTES,
+  ACT_MAX_READ_BYTES,
   ACT_SOCKET_MS,
   hasLineBreak,
+  isSendControl,
   isSubmitKey,
   parseActRequest,
   type ActAction,
   type ActDirection,
   type ActPhysicalReason,
-  type ActReadElement,
-  type ActReadView,
   type ActRefusalCode,
   type ActRequest,
   type ActResult,
   type ActStepAttempt,
+  type ActStepOutcome,
   type ActTargetSelector,
   type PhysicalAction,
+  type PhysicalPoint,
 } from "./contract";
 import {
   buildReadView,
@@ -47,17 +53,18 @@ import {
   findComposerElement,
   findMatchingNode,
   findScrollContainer,
-  scrollAncestor,
   findScrollbar,
+  fitReadView,
   indexNodes,
   isNodeVisible,
   nextScrollbarValue,
   normalizeFieldValue,
   readFieldText,
   resolveTargetWindow,
+  scrollAncestor,
   type PickedTarget,
 } from "./ladders";
-import { WIN_ACT_DEADLINE_MS, type WinBackgroundFallback } from "./winMsaa";
+import { WIN_ACT_DEADLINE_MS, type MsaaOutcome, type WinBackgroundFallback } from "./winMsaa";
 
 type Log = { event(name: string, fields: LogFields): void };
 
@@ -65,6 +72,7 @@ export type ActReader = Pick<
   AgentDesktop,
   | "actFolder"
   | "releaseActFolder"
+  | "actFoldersHeld"
   | "actListWindows"
   | "actSnapshot"
   | "actSetValue"
@@ -90,13 +98,19 @@ export type ActHostDeps = {
 
 type ReadSession = {
   readId: string;
+  /** The conversation whose read this is: its refs are that conversation's alone. */
+  conversationId: string;
   window: PickWindow;
   homeDir: string;
   snapshot: AdSnapshot;
-  view: ActReadView;
+  view: ReturnType<typeof buildReadView>;
   nodesByRef: Map<string, AdNode>;
-  elementsByRef: Map<string, ActReadElement>;
 };
+
+type Classified = { outcome: Exclude<ActStepOutcome, "verified" | "unchanged">; detail: string };
+
+/** One background step's answer: what the read after it observed (null: nothing), that read, and the child's error if it had one. */
+type Attempted = { observed: string | null; after: ReadSession; error: Classified | null };
 
 const MAX_QUEUE = 8;
 /** One agent-desktop step's own cap (its verbs' deadline). */
@@ -109,6 +123,10 @@ const MIN_STEP_MS = 300;
 const VERIFY_POLL_DELAYS_MS = [0, 100, 250, 500] as const;
 const VERIFY_BUDGET_MS = 3_000;
 const DEFAULT_SCROLL_AMOUNT = 3;
+/** How many times one scroll rung repeats while the list moves and the element is still out of view. */
+const MAX_SCROLL_REPEATS = 6;
+/** Act state folders left by failed removals past which no new read starts (principle 15). */
+const MAX_HELD_FOLDERS = 16;
 
 const defaultSleep = (ms: number): Promise<void> =>
   ms <= 0 ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, ms));
@@ -117,21 +135,28 @@ function refused(code: ActRefusalCode, message: string, nextAction: string): Act
   return { status: "refused", changed: false, code, message, nextAction };
 }
 
-function classifyError(error: unknown): { outcome: "unsupported" | "denied" | "failed"; detail: string; permission: boolean; timedOut: boolean } {
-  if (error instanceof AgentDesktopError) {
-    if (error.reason === "permission" || error.code === "PERM_DENIED") {
-      return { outcome: "denied", detail: error.code, permission: true, timedOut: false };
-    }
-    if (error.code === "ACTION_NOT_SUPPORTED") {
-      return { outcome: "unsupported", detail: error.code, permission: false, timedOut: false };
-    }
-    if (error.code === "POLICY_DENIED") {
-      return { outcome: "denied", detail: error.code, permission: false, timedOut: false };
-    }
-    return { outcome: "failed", detail: error.code, permission: false, timedOut: error.code === "timed_out" };
+/** The system refused the reader: nothing was done, and no later step can do better. */
+class PermissionDenied extends Error {}
+
+/** A Windows fallback's answer other than success, as a step error. */
+class StepFailure extends Error {
+  constructor(readonly classified: Classified) {
+    super(classified.detail);
   }
-  return { outcome: "failed", detail: error instanceof Error ? error.message : "unknown", permission: false, timedOut: false };
 }
+
+function classifyError(error: unknown): Classified & { timedOut: boolean } {
+  if (error instanceof StepFailure) return { ...error.classified, timedOut: false };
+  if (error instanceof AgentDesktopError) {
+    if (error.code === "ACTION_NOT_SUPPORTED") return { outcome: "unsupported", detail: error.code, timedOut: false };
+    if (error.code === "POLICY_DENIED") return { outcome: "denied", detail: error.code, timedOut: false };
+    return { outcome: "failed", detail: error.code, timedOut: error.code === "timed_out" };
+  }
+  return { outcome: "failed", detail: error instanceof Error ? error.message : "unknown", timedOut: false };
+}
+
+const isPermission = (error: unknown): boolean =>
+  error instanceof PermissionDenied || (error instanceof AgentDesktopError && (error.reason === "permission" || error.code === "PERM_DENIED"));
 
 function physicalReasonFrom(attempts: readonly ActStepAttempt[]): ActPhysicalReason {
   if (attempts.some((a) => a.outcome === "denied")) return "policy_denied";
@@ -139,10 +164,20 @@ function physicalReasonFrom(attempts: readonly ActStepAttempt[]): ActPhysicalRea
   return "no_background_action";
 }
 
+/** What an attempt is recorded as: verified, the child's error, or a success the read did not show. */
+function attemptOf(step: string, attempted: Attempted, unchanged: string): ActStepAttempt {
+  if (attempted.observed) return { step, outcome: "verified", ...(attempted.error ? { detail: `applied despite ${attempted.error.detail}` } : {}) };
+  if (attempted.error) return { step, outcome: attempted.error.outcome, detail: attempted.error.detail };
+  return { step, outcome: "unchanged", detail: unchanged };
+}
+
+const gone = (): ActResult => refused("element_not_found", "The element is no longer in the window", "Run `hide app read` and act on a fresh ref");
+
 export class ActHost {
-  /** The running act's request and deadline: acts run one at a time (`queue`). */
+  /** The running act's default window, deadline and whether it started a step that acts: acts run one at a time (`queue`). */
   private picked: PickedTarget | null = null;
   private deadline = 0;
+  private acted = false;
   private latestRead: ReadSession | null = null;
   private readSeq = 0;
   private queue: Promise<unknown> = Promise.resolve();
@@ -161,7 +196,11 @@ export class ActHost {
     return this.latestRead?.readId ?? null;
   }
 
-  /** Stops pending fallback helpers and releases the latest act state folder. */
+  /**
+   * Refuses what waits, ends the Windows helpers and hands the latest read's
+   * folder back; the reader's own stop, which the quit runs after this one,
+   * waits for its children and removes every folder it owns.
+   */
   async stop(): Promise<void> {
     this.stopped = true;
     const held = this.latestRead;
@@ -182,7 +221,6 @@ export class ActHost {
     if ((this.deps.platform !== "darwin" && this.deps.platform !== "win32") || !this.deps.reader) {
       return refused("unsupported_os", "App actions are supported on macOS and Windows only", "See docs/INSTALL.md for system support");
     }
-    // Check submit-key guard before queueing so `press return` fails immediately.
     if (request.action.kind === "press" && isSubmitKey(request.action.key)) {
       return refused(
         "use_submit",
@@ -197,31 +235,57 @@ export class ActHost {
     if (this.waiting >= MAX_QUEUE) {
       return refused("busy", "Too many app actions are already queued", "Wait for the current app action to finish and retry");
     }
+    // The act's time runs from here, its wait behind earlier acts included, so `hided`'s wait always sees the answer.
+    const accepted = this.now();
+    const deadline = accepted + ACT_DEADLINE_MS;
     this.waiting += 1;
     const turn = this.queue.then(async (): Promise<ActResult> => {
       this.waiting -= 1;
-      if (this.stopped) {
-        return refused("host_unavailable", "Hide desktop app is shutting down", "Reopen the Hide desktop app and retry");
-      }
-      const started = this.now();
-      const deadline = started + ACT_DEADLINE_MS;
-      try {
-        const result = await this.execute(request, deadline);
-        this.logOutcome(request, result, this.now() - started);
-        return result;
-      } catch (error) {
-        const classified = classifyError(error);
-        const result = classified.permission
-          ? refused("permission_denied", "macOS Accessibility permission is required", "Grant Accessibility permission to Hide in System Settings")
-          : classified.timedOut
-            ? refused("timed_out", "App action exceeded its time limit", "Run `hide app read` to check the window's current state")
-            : refused("read_failed", `App action failed (${classified.detail})`, "Run `hide app read` and retry");
-        this.logOutcome(request, result, this.now() - started);
-        return result;
-      }
+      const result = await this.run(request, deadline);
+      this.logOutcome(request, result, this.now() - accepted);
+      return result;
     });
     this.queue = turn.catch(() => undefined);
     return turn;
+  }
+
+  private async run(request: ActRequest, deadline: number): Promise<ActResult> {
+    if (this.stopped) {
+      return refused("host_unavailable", "Hide desktop app is shutting down", "Reopen the Hide desktop app and retry");
+    }
+    this.picked = request.picked ?? null;
+    this.deadline = deadline;
+    this.acted = false;
+    if (!this.timeFor()) {
+      return refused("timed_out", "App action waited too long behind earlier ones and did nothing", "Run the command again");
+    }
+    if (this.deps.reader!.actFoldersHeld() >= MAX_HELD_FOLDERS) {
+      return refused("read_failed", "Hide could not clean up its earlier reads of this window", "Quit and reopen the Hide desktop app, then retry");
+    }
+    try {
+      const result = await this.execute(request);
+      return "attempts" in result ? { ...result, attempts: result.attempts.slice(0, ACT_MAX_ATTEMPTS) } : result;
+    } catch (error) {
+      if (isPermission(error)) return this.permissionRefusal();
+      const classified = classifyError(error);
+      // A step that may have acted and could not be read after: what it did is unknown, so it is never retried blind.
+      if (this.acted) {
+        return refused(
+          "unconfirmed",
+          `App action ran but its result could not be read (${classified.detail})`,
+          "Run `hide app read` and check what changed before acting again; never send twice",
+        );
+      }
+      return classified.timedOut
+        ? refused("timed_out", "App action exceeded its time limit before it acted", "Run `hide app read` to check the window's current state")
+        : refused("read_failed", `App action failed before it acted (${classified.detail})`, "Run `hide app read` and retry");
+    }
+  }
+
+  private permissionRefusal(): ActResult {
+    return this.deps.platform === "darwin"
+      ? refused("permission_denied", "macOS Accessibility permission is required", "Grant Accessibility permission to Hide in System Settings")
+      : refused("permission_denied", "The system refused Hide access to the window", "Run Hide as the same user as the app and retry");
   }
 
   private logOutcome(request: ActRequest, result: ActResult, elapsedMs: number): void {
@@ -246,11 +310,16 @@ export class ActHost {
     this.deps.log.event(request.action.kind === "submit" ? "ask.act_submit" : "ask.act", base);
   }
 
+  /** Whether one more child fits in the act's time left. */
+  private timeFor(): boolean {
+    return this.deadline - this.now() - CHILD_RESERVE_MS >= MIN_STEP_MS;
+  }
+
   /**
    * What the next agent-desktop child may take: the act's time left, less
    * the child's own slack, at most one step's; with too little left the act
-   * ends `timed_out` before starting it, so no child outlives the act
-   * (principle 15) and `hided`'s 18 s wait sees the answer.
+   * ends before starting it, so no child outlives the act (principle 15) and
+   * `hided`'s 18 s wait sees the answer.
    */
   private stepMs(): number {
     const left = this.deadline - this.now() - CHILD_RESERVE_MS;
@@ -280,36 +349,26 @@ export class ActHost {
     }
   }
 
-  private async listStackedWindows(homeDir: string): Promise<PickWindow[]> {
+  /** The pickable windows, front to back when the order is known (Windows lists that way; macOS needs its stack read). */
+  private async listStackedWindows(homeDir: string): Promise<{ windows: PickWindow[]; ordered: boolean }> {
     const [listed, stack] = await Promise.all([
       this.deps.reader!.actListWindows(homeDir, this.stepMs()),
       this.deps.stack ? this.deps.stack.read().catch(() => null) : Promise.resolve(null),
     ]);
-    return stackWindows(pickable(listed as readonly AdWindow[], this.deps.ownPid), stack);
+    const ordered = this.deps.platform === "win32" || stack !== null;
+    return { windows: stackWindows(pickable(listed as readonly AdWindow[], this.deps.ownPid), stack), ordered };
   }
 
   /** Takes a fresh snapshot of `window` into a new state folder and installs it as `latestRead`. */
-  private async readWindow(window: PickWindow): Promise<ReadSession> {
+  private async readWindow(window: PickWindow, conversationId: string): Promise<ReadSession> {
     const { readId, homeDir } = this.nextReadFolder();
     try {
       const snapshot = await this.deps.reader!.actSnapshot(window.id, homeDir, this.stepMs());
-      const view = buildReadView({
-        readId,
-        readAt: this.now(),
-        unit: this.unit(),
-        window,
-        snapshot,
-        displays: this.deps.displays(),
-      });
-      const session: ReadSession = {
-        readId,
-        window,
-        homeDir,
-        snapshot,
-        view,
-        nodesByRef: indexNodes(snapshot.tree),
-        elementsByRef: new Map(view.elements.map((el) => [el.ref, el])),
-      };
+      const view = fitReadView(
+        buildReadView({ readId, readAt: this.now(), unit: this.unit(), window, snapshot, displays: this.deps.displays() }),
+        ACT_MAX_READ_BYTES,
+      );
+      const session: ReadSession = { readId, conversationId, window, homeDir, snapshot, view, nodesByRef: indexNodes(snapshot.tree) };
       this.installRead(session);
       return session;
     } catch (error) {
@@ -318,40 +377,60 @@ export class ActHost {
     }
   }
 
-  /** Resolves the target window by selector or picked target, returning either the window or a refusal. */
+  /** Resolves the target window by selector or the conversation's picked window, or refuses. */
   private async resolveWindow(selector: ActTargetSelector | undefined): Promise<{ window: PickWindow } | { refusal: ActResult }> {
     const { homeDir } = this.nextReadFolder();
-    let windows: PickWindow[];
+    let listed: { windows: PickWindow[]; ordered: boolean };
     try {
-      windows = await this.listStackedWindows(homeDir);
+      listed = await this.listStackedWindows(homeDir);
     } finally {
       this.deps.reader!.releaseActFolder(homeDir);
     }
-    const resolved = resolveTargetWindow(windows, selector, this.picked);
-    if ("code" in resolved) {
-      if (resolved.code === "no_target") {
-        return { refusal: refused("no_target", "No app window is picked for this conversation", "Pass `--app <name>` or ask over an app with the hotkey first") };
-      }
-      if (resolved.code === "app_not_found") {
-        return { refusal: refused("app_not_found", "No visible window found for the named app", "Open the app or check its name and retry") };
-      }
-      return { refusal: refused("window_not_found", "The target window is no longer open", "Run `hide app read --app <name>` to pick an open window") };
+    const resolved = resolveTargetWindow(listed.windows, listed.ordered, selector, this.picked);
+    if ("window" in resolved) return resolved;
+    switch (resolved.code) {
+      case "no_target":
+        return { refusal: refused("no_target", "No app window was picked for this conversation", "Pass `--app <name>` or ask over an app with the hotkey first") };
+      case "app_not_found":
+        return {
+          refusal: refused(
+            "app_not_found",
+            "No open window belongs to an app of that exact name",
+            resolved.apps.length > 0 ? `Pass one of the open apps' names exactly: ${resolved.apps.join(", ")}` : "Open the app and retry",
+          ),
+        };
+      case "ambiguous_target":
+        return {
+          refusal: refused(
+            "ambiguous_target",
+            "More than one window matches and which is in front is unknown",
+            `Pass \`--window <id>\` for one of: ${resolved.candidates.map((c) => `${c.id} (${c.app}: ${JSON.stringify(c.title)})`).join(", ")}`,
+          ),
+        };
+      case "window_not_found":
+        return {
+          refusal: refused(
+            "window_not_found",
+            selector?.windowId ? "That window is no longer open" : "The window this conversation was asked over is no longer open",
+            "Ask over the window again with the hotkey, or pass `--app <name>`",
+          ),
+        };
     }
-    return { window: resolved.window };
   }
 
   /**
-   * Resolves a ref-bearing action against `latestRead`, refusing any stale ref
-   * or target mismatch so an agent can never act on an outdated snapshot (A2).
+   * Resolves a ref against the latest read, refusing a ref of an older read,
+   * of another conversation's read or of another window than the one named
+   * (A2): an agent never acts on an outdated or someone else's read.
    */
   private async requireLatestRef(
     ref: string,
-    selector: ActTargetSelector | undefined,
+    request: ActRequest,
   ): Promise<{ session: ReadSession; node: AdNode } | { refusal: ActResult }> {
     const current = this.latestRead;
-    if (!current) {
-      return { refusal: refused("stale_ref", "No current read exists for this ref", "Run `hide app read` to get fresh element refs") };
-    }
+    const stale = refused("stale_ref", "Element ref is not from this conversation's latest read", "Run `hide app read` to get fresh element refs");
+    if (!current || current.conversationId !== request.conversationId) return { refusal: stale };
+    const selector = request.target;
     if (selector?.windowId && selector.windowId !== current.window.id) {
       return { refusal: refused("stale_ref", "Element ref belongs to a different window", "Run `hide app read` for the target window first") };
     }
@@ -363,10 +442,7 @@ export class ActHost {
       }
     }
     const node = current.nodesByRef.get(ref);
-    if (!node) {
-      return { refusal: refused("stale_ref", "Element ref is not from the latest read", "Run `hide app read` to get fresh element refs") };
-    }
-    return { session: current, node };
+    return node ? { session: current, node } : { refusal: stale };
   }
 
   /**
@@ -374,506 +450,334 @@ export class ActHost {
    * `press`, `submit`): the window may have changed since the agent's last
    * read, and the change check compares against this read.
    */
-  private async ensureBaseline(selector: ActTargetSelector | undefined): Promise<{ session: ReadSession } | { refusal: ActResult }> {
-    const resolved = await this.resolveWindow(selector);
+  private async baseline(request: ActRequest): Promise<{ session: ReadSession } | { refusal: ActResult }> {
+    const resolved = await this.resolveWindow(request.target);
     if ("refusal" in resolved) return resolved;
-    return { session: await this.readWindow(resolved.window) };
+    return { session: await this.readWindow(resolved.window, request.conversationId) };
   }
 
   /**
-   * Re-reads `window` across bounded poll intervals until `check` observes the
-   * expected effect or the verification budget expires (report-round3-actions.md).
+   * Re-reads `window` across bounded poll intervals until `judge` observes
+   * the expected effect, the verification budget ends, or no read fits in
+   * the act's time left (report-round3-actions.md). The first read always
+   * runs: without it the step's result is unknown, and the act ends
+   * `unconfirmed`.
    */
-  private async pollVerify(
-    window: PickWindow,
-    deadline: number,
-    check: (after: ReadSession) => string | null,
-  ): Promise<{ observed: string | null; after: ReadSession }> {
-    const pollEnd = Math.min(deadline, this.now() + VERIFY_BUDGET_MS);
-    let lastSession: ReadSession | null = null;
-    for (let i = 0; i < VERIFY_POLL_DELAYS_MS.length; i += 1) {
-      const wait = VERIFY_POLL_DELAYS_MS[i]!;
-      if (wait > 0) {
-        const remaining = pollEnd - this.now();
-        if (remaining <= 0) break;
-        await this.sleep(Math.min(wait, remaining));
+  private async pollVerify(window: PickWindow, conversationId: string, judge: (after: ReadSession) => string | null): Promise<{ observed: string | null; after: ReadSession }> {
+    const pollEnd = Math.min(this.deadline, this.now() + VERIFY_BUDGET_MS);
+    let last: ReadSession | null = null;
+    for (const wait of VERIFY_POLL_DELAYS_MS) {
+      if (last) {
+        if (this.now() + wait >= pollEnd || !this.timeFor()) break;
+        await this.sleep(wait);
+        if (!this.timeFor()) break;
       }
-      const after = await this.readWindow(window);
-      lastSession = after;
-      const observed = check(after);
-      if (observed !== null) return { observed, after };
-      if (this.now() >= pollEnd) break;
+      last = await this.readWindow(window, conversationId);
+      const observed = judge(last);
+      if (observed !== null) return { observed, after: last };
     }
-    if (!lastSession) lastSession = await this.readWindow(window);
-    return { observed: null, after: lastSession };
+    return { observed: null, after: last! };
   }
 
-  private async execute(request: ActRequest, deadline: number): Promise<ActResult> {
-    const { action, target } = request;
-    this.picked = request.picked ?? null;
-    this.deadline = deadline;
+  /**
+   * The one step runner: runs `run` with the act's time left, then reads the
+   * window again whatever it answered (an agent-desktop error can come after
+   * the effect, report-round3-actions.md), and judges that read.
+   */
+  private async attempt(run: (ms: number) => Promise<unknown>, window: PickWindow, conversationId: string, judge: (after: ReadSession) => string | null): Promise<Attempted> {
+    const ms = this.stepMs();
+    this.acted = true;
+    let error: Classified | null = null;
+    try {
+      await run(ms);
+    } catch (caught) {
+      if (isPermission(caught)) throw new PermissionDenied();
+      const { outcome, detail } = classifyError(caught);
+      error = { outcome, detail };
+    }
+    const verified = await this.pollVerify(window, conversationId, judge);
+    return { ...verified, error };
+  }
+
+  /** A Windows MSAA write as a step: anything but `ok` is the step's error. */
+  private msaaRun(windowId: string, bounds: AdRect, text: string): (ms: number) => Promise<void> {
+    return async () => {
+      const outcome: MsaaOutcome = await this.deps.winFallback!.setMsaaValue(windowId, bounds, text);
+      if (outcome !== "ok") throw new StepFailure({ outcome: outcome === "no_match" ? "unsupported" : "failed", detail: outcome });
+    };
+  }
+
+  private ok(via: string, changed: boolean, observed: string, attempts: ActStepAttempt[], after: ReadSession): ActResult {
+    return { status: "ok", changed, via, observed, attempts, read: after.view };
+  }
+
+  private needsPhysical(message: string, attempts: ActStepAttempt[], physical: PhysicalAction, after: ReadSession, reason = physicalReasonFrom(attempts)): ActResult {
+    return { status: "needs_physical", changed: false, reason, message, attempts, physical, read: after.view };
+  }
+
+  /** Where `node` is in the latest read `after`: its fresh ref and its center, or null when it is gone or has no place. */
+  private locate(after: ReadSession, node: AdNode): { ref?: string; point: PhysicalPoint } | null {
+    const matched = findMatchingNode(after.snapshot.tree, node);
+    if (!matched?.bounds) return null;
+    return { ...(matched.ref_id ? { ref: matched.ref_id } : {}), point: centerOf(matched.bounds, this.unit()) };
+  }
+
+  private window(after: ReadSession) {
+    return { app: after.window.app_name, windowId: after.window.id, windowTitle: after.view.window.title };
+  }
+
+  private async execute(request: ActRequest): Promise<ActResult> {
+    const { action } = request;
     switch (action.kind) {
       case "read":
-        return this.runRead(target);
+        return this.runRead(request);
       case "fill":
-        return this.runFill(action.ref, action.text, target, deadline);
+        return this.runFill(action.ref, action.text, request);
       case "click":
-        return this.runClick(action.ref, target, deadline);
+        return this.runClick(action.ref, request);
       case "scroll":
-        return this.runScroll(action, target, deadline);
+        return this.runScroll(action, request);
       case "type":
-        return this.runType(action.text, action.ref, target, deadline);
+        return this.runType(action.text, action.ref, request);
       case "press":
-        return this.runPress(action.key, action.ref, target, deadline);
+        return this.runPress(action.key, action.ref, request);
       case "submit":
-        return this.runSubmit(action.ref, target, deadline);
+        return this.runSubmit(action.ref, request);
     }
   }
 
   // --- read -------------------------------------------------------------------
 
-  private async runRead(selector: ActTargetSelector | undefined): Promise<ActResult> {
-    const resolved = await this.resolveWindow(selector);
-    if ("refusal" in resolved) return resolved.refusal;
-    const session = await this.readWindow(resolved.window);
-    return {
-      status: "ok",
-      changed: false,
-      via: "read",
-      observed: `read ${session.view.pieces.length} pieces and ${session.view.elements.length} elements`,
-      attempts: [{ step: "read", outcome: "verified" }],
-      read: session.view,
-    };
+  private async runRead(request: ActRequest): Promise<ActResult> {
+    const base = await this.baseline(request);
+    if ("refusal" in base) return base.refusal;
+    const { view } = base.session;
+    return this.ok("read", false, `read ${view.pieces.length} pieces and ${view.elements.length} elements`, [{ step: "read", outcome: "verified" }], base.session);
   }
 
   // --- fill ladder: set-value -> Windows MSAA accValue -> needs_physical ------
 
-  private async runFill(ref: string, text: string, selector: ActTargetSelector | undefined, deadline: number): Promise<ActResult> {
-    const found = await this.requireLatestRef(ref, selector);
+  private async runFill(ref: string, text: string, request: ActRequest): Promise<ActResult> {
+    const found = await this.requireLatestRef(ref, request);
     if ("refusal" in found) return found.refusal;
     const { session, node } = found;
+    const { window } = session;
+    const id = request.conversationId;
     const attempts: ActStepAttempt[] = [];
-    const checkField = (after: ReadSession): string | null => {
+    // The field must still be there and hold exactly the text: a field gone is never an empty one.
+    const judge = (after: ReadSession): string | null => {
       const matched = findMatchingNode(after.snapshot.tree, node);
-      const current = readFieldText(matched);
-      if (fieldValueMatches(current, text)) return "field value verified";
-      return null;
+      return matched && fieldValueMatches(readFieldText(matched), text) ? "field value verified" : null;
     };
+    const changed = !fieldValueMatches(readFieldText(node), text);
 
-    // Already matches requested text: do not touch the control.
-    if (fieldValueMatches(readFieldText(node), text)) {
-      const after = await this.readWindow(session.window);
-      return {
-        status: "ok",
-        changed: false,
-        via: "already_matches",
-        observed: "field already holds the requested value",
-        attempts: [{ step: "check_before", outcome: "verified" }],
-        read: after.view,
-      };
-    }
-
-    // Step 1: Accessibility set-value (or clear when empty) via agent-desktop.
-    let after: ReadSession = session;
-    const step1 = await this.tryFillStep(
-      text === "" ? "clear" : "set_value",
-      () => (text === "" ? this.deps.reader!.actClear(ref, session.homeDir, this.stepMs()) : this.deps.reader!.actSetValue(ref, text, session.homeDir, this.stepMs())),
-      session.window,
-      deadline,
-      checkField,
-      attempts,
+    const step1 = text === "" ? "clear" : "set_value";
+    const first = await this.attempt(
+      (ms) => (text === "" ? this.deps.reader!.actClear(ref, session.homeDir, ms) : this.deps.reader!.actSetValue(ref, text, session.homeDir, ms)),
+      window,
+      id,
+      judge,
     );
-    if (step1.permission) return refused("permission_denied", "macOS Accessibility permission is required", "Grant Accessibility permission to Hide in System Settings");
-    if (step1.verified) return step1.verified;
-    after = step1.after;
+    attempts.push(attemptOf(step1, first, "reported success but the read after showed the old value"));
+    if (first.observed) return this.ok(step1, changed, first.observed, attempts, first.after);
+    let after = first.after;
 
-    // If clearing via `clear` didn't clear it, also try explicit empty `set-value` on the fresh ref.
-    if (text === "" && this.now() < deadline) {
-      const freshNode = findMatchingNode(after.snapshot.tree, node);
-      if (freshNode?.ref_id) {
-        const step1b = await this.tryFillStep(
-          "set_value_empty",
-          () => this.deps.reader!.actSetValue(freshNode.ref_id!, "", after.homeDir, this.stepMs()),
-          session.window,
-          deadline,
-          checkField,
-          attempts,
-        );
-        if (step1b.permission) return refused("permission_denied", "macOS Accessibility permission is required", "Grant Accessibility permission to Hide in System Settings");
-        if (step1b.verified) return step1b.verified;
-        after = step1b.after;
-      }
+    // A `clear` that left text: an explicit empty set-value on the fresh ref.
+    const fresh = findMatchingNode(after.snapshot.tree, node);
+    if (text === "" && fresh?.ref_id && this.timeFor()) {
+      const homeDir = after.homeDir;
+      const second = await this.attempt((ms) => this.deps.reader!.actSetValue(fresh.ref_id!, "", homeDir, ms), window, id, judge);
+      attempts.push(attemptOf("set_value_empty", second, "reported success but the field still holds text"));
+      if (second.observed) return this.ok("set_value_empty", changed, second.observed, attempts, second.after);
+      after = second.after;
     }
 
-    // Step 2 (Windows only): MSAA IAccessible.accValue for apps that ignore UIA (KakaoTalk).
-    if (this.deps.platform === "win32" && this.deps.winFallback && node.bounds && this.fallbackFits()) {
-      const msaaOutcome = await this.deps.winFallback.setMsaaValue(session.window.id, node.bounds, text);
-      if (msaaOutcome === "ok") {
-        const verified = await this.pollVerify(session.window, deadline, checkField);
-        after = verified.after;
-        if (verified.observed) {
-          attempts.push({ step: "msaa_value", outcome: "verified" });
-          return {
-            status: "ok",
-            changed: true,
-            via: "msaa_value",
-            observed: verified.observed,
-            attempts: attempts.slice(0, ACT_MAX_ATTEMPTS),
-            read: after.view,
-          };
-        }
-        attempts.push({ step: "msaa_value", outcome: "unchanged", detail: "value unchanged after MSAA write" });
-      } else {
-        attempts.push({ step: "msaa_value", outcome: msaaOutcome === "no_match" ? "unsupported" : "failed", detail: msaaOutcome });
-      }
+    // Windows: MSAA IAccessible.accValue for apps that ignore UIA (KakaoTalk), at the field's place in the latest read.
+    const latest = findMatchingNode(after.snapshot.tree, node);
+    if (this.deps.platform === "win32" && this.deps.winFallback && latest?.bounds && this.fallbackFits()) {
+      const msaa = await this.attempt(this.msaaRun(window.id, latest.bounds, text), window, id, judge);
+      attempts.push(attemptOf("msaa_value", msaa, "value unchanged after MSAA write"));
+      if (msaa.observed) return this.ok("msaa_value", changed, msaa.observed, attempts, msaa.after);
+      after = msaa.after;
     }
 
-    // Step 3: All background steps failed or read unchanged -> needs_physical.
-    const point = centerOf(node.bounds ?? session.window.bounds, this.unit());
-    const freshNode = findMatchingNode(after.snapshot.tree, node);
-    const physical: PhysicalAction = {
-      kind: "fill",
-      app: session.window.app_name,
-      windowId: session.window.id,
-      windowTitle: session.view.window.title,
-      ref: freshNode?.ref_id,
-      label: elementLabel(node, "input field"),
-      point,
-      text,
-    };
-    return {
-      status: "needs_physical",
-      changed: false,
-      reason: physicalReasonFrom(attempts),
-      message: "Background value write did not update the field; physical keyboard input is needed",
-      attempts: attempts.slice(0, ACT_MAX_ATTEMPTS),
-      physical,
-      read: after.view,
-    };
-  }
-
-  private async tryFillStep(
-    step: string,
-    run: () => Promise<unknown>,
-    window: PickWindow,
-    deadline: number,
-    check: (after: ReadSession) => string | null,
-    attempts: ActStepAttempt[],
-  ): Promise<{ verified?: ActResult; after: ReadSession; permission?: boolean }> {
-    let errorDetail: { outcome: "unsupported" | "denied" | "failed"; detail: string; permission: boolean } | null = null;
-    try {
-      await run();
-    } catch (error) {
-      const classified = classifyError(error);
-      if (classified.permission) return { after: this.latestRead!, permission: true };
-      errorDetail = classified;
-    }
-    // Always re-read even when agent-desktop reported an error (report-round3-actions: clear/set-value can succeed despite UNVERIFIED).
-    const verified = await this.pollVerify(window, deadline, check);
-    if (verified.observed) {
-      attempts.push({ step, outcome: "verified", ...(errorDetail ? { detail: `applied despite ${errorDetail.detail}` } : {}) });
-      return {
-        verified: {
-          status: "ok",
-          changed: true,
-          via: step,
-          observed: verified.observed,
-          attempts: attempts.slice(0, ACT_MAX_ATTEMPTS),
-          read: verified.after.view,
-        },
-        after: verified.after,
-      };
-    }
-    if (errorDetail) {
-      attempts.push({ step, outcome: errorDetail.outcome, detail: errorDetail.detail });
-    } else {
-      attempts.push({ step, outcome: "unchanged", detail: "reported success but re-read showed unchanged value" });
-    }
-    return { after: verified.after };
+    const at = this.locate(after, node);
+    if (!at) return gone();
+    return this.needsPhysical(
+      "Background value write did not update the field; physical keyboard input is needed",
+      attempts,
+      { kind: "fill", ...this.window(after), ...at, label: elementLabel(node, "input field"), text },
+      after,
+    );
   }
 
   // --- click ladder: accessibility press -> needs_physical --------------------
 
-  private async runClick(ref: string, selector: ActTargetSelector | undefined, deadline: number): Promise<ActResult> {
-    const found = await this.requireLatestRef(ref, selector);
+  private async runClick(ref: string, request: ActRequest): Promise<ActResult> {
+    const found = await this.requireLatestRef(ref, request);
     if ("refusal" in found) return found.refusal;
     const { session, node } = found;
-    const attempts: ActStepAttempt[] = [];
-    let errorDetail: { outcome: "unsupported" | "denied" | "failed"; detail: string; permission: boolean } | null = null;
-
-    try {
-      await this.deps.reader!.actClick(ref, session.homeDir, this.stepMs());
-    } catch (error) {
-      const classified = classifyError(error);
-      if (classified.permission) return refused("permission_denied", "macOS Accessibility permission is required", "Grant Accessibility permission to Hide in System Settings");
-      errorDetail = classified;
+    if (isSendControl(node.name || node.description || "")) {
+      return refused("use_submit", "This control sends; sending is `hide app submit` alone", "Use `hide app submit <ref>` only when the operator's latest message explicitly asked to send");
     }
-
-    // Re-read even after error (report-round3-actions: Windows Slack emoji & Aside button returned UNVERIFIED after applying).
-    const verified = await this.pollVerify(session.window, deadline, (after) => {
-      const afterNode = findMatchingNode(after.snapshot.tree, node);
-      return detectUiChange({ tree: session.snapshot.tree, view: session.view }, { tree: after.snapshot.tree, view: after.view }, node, afterNode);
-    });
-    if (verified.observed) {
-      attempts.push({ step: "ax_press", outcome: "verified", ...(errorDetail ? { detail: `applied despite ${errorDetail.detail}` } : {}) });
-      return {
-        status: "ok",
-        changed: true,
-        via: "ax_press",
-        observed: verified.observed,
-        attempts,
-        read: verified.after.view,
-      };
-    }
-
-    attempts.push(
-      errorDetail
-        ? { step: "ax_press", outcome: errorDetail.outcome, detail: errorDetail.detail }
-        : { step: "ax_press", outcome: "unchanged", detail: "reported success but re-read showed no change" },
+    const before = { tree: session.snapshot.tree, view: session.view };
+    const pressed = await this.attempt(
+      (ms) => this.deps.reader!.actClick(ref, session.homeDir, ms),
+      session.window,
+      request.conversationId,
+      (after) => detectUiChange(before, { tree: after.snapshot.tree, view: after.view }, node),
     );
-    const freshNode = findMatchingNode(verified.after.snapshot.tree, node);
-    const physical: PhysicalAction = {
-      kind: "click",
-      app: session.window.app_name,
-      windowId: session.window.id,
-      windowTitle: verified.after.view.window.title,
-      ref: freshNode?.ref_id,
-      label: elementLabel(node, "button"),
-      point: centerOf(node.bounds ?? session.window.bounds, this.unit()),
-    };
-    return {
-      status: "needs_physical",
-      changed: false,
-      reason: physicalReasonFrom(attempts),
-      message: "Background accessibility press did not activate the element; physical click is needed",
+    const attempts = [attemptOf("ax_press", pressed, "reported success but nothing around the element changed")];
+    if (pressed.observed) return this.ok("ax_press", true, pressed.observed, attempts, pressed.after);
+    const at = this.locate(pressed.after, node);
+    if (!at) return gone();
+    return this.needsPhysical(
+      "Background accessibility press did not activate the element; physical click is needed",
       attempts,
-      physical,
-      read: verified.after.view,
-    };
+      { kind: "click", ...this.window(pressed.after), ...at, label: elementLabel(node, "button") },
+      pressed.after,
+    );
   }
 
   // --- scroll ladder: scroll-to -> scroll container -> scrollbar value -> win wheel -> needs_physical
 
-  private async runScroll(
-    action: Extract<ActAction, { kind: "scroll" }>,
-    selector: ActTargetSelector | undefined,
-    deadline: number,
-  ): Promise<ActResult> {
+  private async runScroll(action: Extract<ActAction, { kind: "scroll" }>, request: ActRequest): Promise<ActResult> {
     const amount = action.amount ?? DEFAULT_SCROLL_AMOUNT;
+    const id = request.conversationId;
     const attempts: ActStepAttempt[] = [];
     let current: ReadSession;
     let direction: ActDirection;
-    let targetNode: AdNode | undefined;
-    // The container the target scrolls in, which bounds what "visible" and "moved" mean.
-    let scope: AdNode | null = null;
+    let target: AdNode | undefined;
+    // The container being scrolled, matched again in each read: what "moved" and "in view" are judged inside.
+    let container: AdNode | null;
 
     if (action.ref) {
-      const found = await this.requireLatestRef(action.ref, selector);
+      const found = await this.requireLatestRef(action.ref, request);
       if ("refusal" in found) return found.refusal;
       current = found.session;
-      targetNode = found.node;
-      scope = scrollAncestor(current.snapshot.tree, targetNode);
-      const shown = (node: AdNode, within: AdNode | null) =>
-        isNodeVisible(node, current.window.bounds) && (!within?.bounds || isNodeVisible(node, within.bounds));
-
-      // Already visible: report ok with changed: false rather than scrolling needlessly.
-      if (shown(targetNode, scope)) {
-        const after = await this.readWindow(current.window);
-        return {
-          status: "ok",
-          changed: false,
-          via: "already_visible",
-          observed: "element is already visible",
-          attempts: [{ step: "check_before", outcome: "verified" }],
-          read: after.view,
-        };
+      target = found.node;
+      container = scrollAncestor(current.snapshot.tree, target);
+      const first = current;
+      // Rung 1: scroll-to-visible (AXScrollToVisible / UIA ScrollItemPattern), judged by the element being in view.
+      const scrolled = await this.attempt((ms) => this.deps.reader!.actScrollTo(action.ref!, first.homeDir, ms), first.window, id, (after) => this.inView(after, target!, container));
+      attempts.push(attemptOf("scroll_to", scrolled, "the element is still out of view"));
+      if (scrolled.observed) {
+        const moved = detectScrollChange(first.snapshot.tree, scrolled.after.snapshot.tree, container ?? undefined) !== null;
+        return this.ok("scroll_to", moved || this.inView(first, target, container) === null, scrolled.observed, attempts, scrolled.after);
       }
-
-      // Step 1: scroll-to-visible (AXScrollToVisible / UIA ScrollItemPattern).
-      let err1: { outcome: "unsupported" | "denied" | "failed"; detail: string; permission: boolean } | null = null;
-      try {
-        await this.deps.reader!.actScrollTo(action.ref, current.homeDir, this.stepMs());
-      } catch (error) {
-        const classified = classifyError(error);
-        if (classified.permission) return refused("permission_denied", "macOS Accessibility permission is required", "Grant Accessibility permission to Hide in System Settings");
-        err1 = classified;
-      }
-      const afterStep1 = await this.pollVerify(current.window, deadline, (after) => {
-        const matched = findMatchingNode(after.snapshot.tree, targetNode!);
-        const within = scope ? findMatchingNode(after.snapshot.tree, scope) ?? null : null;
-        if (matched && shown(matched, within)) return "element scrolled into view";
-        return detectScrollChange(current.snapshot.tree, after.snapshot.tree, scope ?? undefined);
-      });
-      if (afterStep1.observed) {
-        attempts.push({ step: "scroll_to", outcome: "verified", ...(err1 ? { detail: err1.detail } : {}) });
-        return {
-          status: "ok",
-          changed: true,
-          via: "scroll_to",
-          observed: afterStep1.observed,
-          attempts,
-          read: afterStep1.after.view,
-        };
-      }
-      attempts.push(
-        err1
-          ? { step: "scroll_to", outcome: err1.outcome, detail: err1.detail }
-          : { step: "scroll_to", outcome: "unchanged", detail: "re-read showed no scroll movement" },
-      );
-      current = afterStep1.after;
-      scope = scope ? findMatchingNode(current.snapshot.tree, scope) ?? null : null;
-      direction = directionToward(targetNode.bounds, scope?.bounds ?? current.window.bounds);
+      current = scrolled.after;
+      const matchedTarget = findMatchingNode(current.snapshot.tree, target);
+      container = (container && findMatchingNode(current.snapshot.tree, container)) ?? findScrollContainer(current.snapshot.tree);
+      direction = directionToward(matchedTarget?.bounds, container?.bounds ?? current.window.bounds);
     } else {
-      const base = await this.ensureBaseline(selector);
+      const base = await this.baseline(request);
       if ("refusal" in base) return base.refusal;
       current = base.session;
+      container = findScrollContainer(current.snapshot.tree);
       direction = action.direction!;
     }
 
-    // Step 2: directional container scroll (`agent-desktop scroll`), on the
-    // container around the target when there is one.
-    const container = scope ?? findScrollContainer(current.snapshot.tree);
-    if (container?.ref_id && this.now() < deadline) {
-      let err2: { outcome: "unsupported" | "denied" | "failed"; detail: string; permission: boolean } | null = null;
-      try {
-        await this.deps.reader!.actScroll(container.ref_id, direction, amount, current.homeDir, this.stepMs());
-      } catch (error) {
-        const classified = classifyError(error);
-        if (classified.permission) return refused("permission_denied", "macOS Accessibility permission is required", "Grant Accessibility permission to Hide in System Settings");
-        err2 = classified;
-      }
-      const afterStep2 = await this.pollVerify(current.window, deadline, (after) =>
-        detectScrollChange(current.snapshot.tree, after.snapshot.tree, container ?? undefined),
-      );
-      if (afterStep2.observed) {
-        attempts.push({ step: "scroll_container", outcome: "verified", ...(err2 ? { detail: err2.detail } : {}) });
-        return {
-          status: "ok",
-          changed: true,
-          via: "scroll_container",
-          observed: afterStep2.observed,
-          attempts: attempts.slice(0, ACT_MAX_ATTEMPTS),
-          read: afterStep2.after.view,
-        };
-      }
-      attempts.push(
-        err2
-          ? { step: "scroll_container", outcome: err2.outcome, detail: err2.detail }
-          : { step: "scroll_container", outcome: "unchanged", detail: "re-read showed no scroll movement" },
-      );
-      current = afterStep2.after;
+    // Each rung moves the container; scrolling to an element repeats a rung while the list moves and the element is still out of view.
+    const rungs: { step: string; run: (at: ReadSession, box: AdNode | null) => ((ms: number) => Promise<unknown>) | null }[] = [
+      {
+        step: "scroll_container",
+        run: (at, box) => (box?.ref_id ? (ms) => this.deps.reader!.actScroll(box.ref_id!, direction, amount, at.homeDir, ms) : null),
+      },
+      {
+        // The container's own scroll bar value, which scrolls Mac KakaoTalk in the background when scroll-to-visible fails.
+        step: "scrollbar_value",
+        run: (at, box) => {
+          const bar = findScrollbar(at.snapshot.tree, box ?? at.snapshot.tree, direction);
+          const next = bar?.ref_id ? nextScrollbarValue(bar.value, direction, amount) : null;
+          return bar?.ref_id && next !== null ? (ms) => this.deps.reader!.actSetValue(bar.ref_id!, next, at.homeDir, ms) : null;
+        },
+      },
+    ];
+    if (this.deps.platform === "win32" && this.deps.winFallback) {
+      // Windows: a background WM_MOUSEWHEEL / WM_MOUSEHWHEEL at the container's place.
+      rungs.push({
+        step: "win_wheel",
+        run: (at, box) =>
+          this.fallbackFits()
+            ? async () => {
+                if (!(await this.deps.winFallback!.postWheel(at.window.id, centerOf(box?.bounds ?? at.window.bounds, this.unit()), direction, amount))) {
+                  throw new StepFailure({ outcome: "failed", detail: "post_message_failed" });
+                }
+              }
+            : null,
+      });
     }
 
-    // Step 3: scroll bar value (`agent-desktop set-value <scrollbar> <next>`),
-    // which scrolls Mac KakaoTalk in the background when AXScrollToVisible / AXIncrement fail.
-    const scrollbar = findScrollbar(current.snapshot.tree, direction);
-    if (scrollbar?.ref_id && this.now() < deadline) {
-      const nextVal = nextScrollbarValue(scrollbar.value, direction, amount);
-      if (nextVal !== null) {
-        let err3: { outcome: "unsupported" | "denied" | "failed"; detail: string; permission: boolean } | null = null;
-        try {
-          await this.deps.reader!.actSetValue(scrollbar.ref_id, nextVal, current.homeDir, this.stepMs());
-        } catch (error) {
-          const classified = classifyError(error);
-          if (classified.permission) return refused("permission_denied", "macOS Accessibility permission is required", "Grant Accessibility permission to Hide in System Settings");
-          err3 = classified;
-        }
-        const afterStep3 = await this.pollVerify(current.window, deadline, (after) =>
-          detectScrollChange(current.snapshot.tree, after.snapshot.tree, container ?? undefined),
+    for (const rung of rungs) {
+      let moves = 0;
+      let last: Attempted | null = null;
+      for (let repeat = 0; repeat < (target ? MAX_SCROLL_REPEATS : 1) && this.timeFor(); repeat += 1) {
+        const run = rung.run(current, container);
+        if (!run) break;
+        const before = current;
+        const box = container;
+        const attempted = await this.attempt(run, before.window, id, (after) =>
+          target ? this.inView(after, target, box) : detectScrollChange(before.snapshot.tree, after.snapshot.tree, box ?? undefined),
         );
-        if (afterStep3.observed) {
-          attempts.push({ step: "scrollbar_value", outcome: "verified", ...(err3 ? { detail: err3.detail } : {}) });
-          return {
-            status: "ok",
-            changed: true,
-            via: "scrollbar_value",
-            observed: afterStep3.observed,
-            attempts: attempts.slice(0, ACT_MAX_ATTEMPTS),
-            read: afterStep3.after.view,
-          };
+        last = attempted;
+        current = attempted.after;
+        container = box ? findMatchingNode(current.snapshot.tree, box) ?? null : null;
+        if (attempted.observed) {
+          attempts.push({ ...attemptOf(rung.step, attempted, ""), ...(moves > 0 ? { detail: `in view after ${moves + 1} moves` } : {}) });
+          return this.ok(rung.step, true, attempted.observed, attempts, current);
         }
+        if (!target || attempted.error || detectScrollChange(before.snapshot.tree, current.snapshot.tree, box ?? undefined) === null) break;
+        moves += 1;
+      }
+      if (last) {
         attempts.push(
-          err3
-            ? { step: "scrollbar_value", outcome: err3.outcome, detail: err3.detail }
-            : { step: "scrollbar_value", outcome: "unchanged", detail: "scrollbar value did not move content" },
+          moves > 0 && !last.error
+            ? { step: rung.step, outcome: "unchanged", detail: `the list moved ${moves} times and the element is still out of view` }
+            : attemptOf(rung.step, last, "the read after showed no movement"),
         );
-        current = afterStep3.after;
-      } else {
-        attempts.push({ step: "scrollbar_value", outcome: "unchanged", detail: "scrollbar already at boundary" });
       }
     }
 
-    // Step 4 (Windows only): background WM_MOUSEWHEEL / WM_MOUSEHWHEEL to the window.
-    const scrollTargetRect = container?.bounds ?? current.window.bounds;
-    const scrollPoint = centerOf(scrollTargetRect, this.unit());
-    if (this.deps.platform === "win32" && this.deps.winFallback && this.fallbackFits()) {
-      const posted = await this.deps.winFallback.postWheel(current.window.id, scrollPoint, direction, amount);
-      if (posted) {
-        const afterStep4 = await this.pollVerify(current.window, deadline, (after) =>
-          detectScrollChange(current.snapshot.tree, after.snapshot.tree, container ?? undefined),
-        );
-        if (afterStep4.observed) {
-          attempts.push({ step: "win_wheel", outcome: "verified" });
-          return {
-            status: "ok",
-            changed: true,
-            via: "win_wheel",
-            observed: afterStep4.observed,
-            attempts: attempts.slice(0, ACT_MAX_ATTEMPTS),
-            read: afterStep4.after.view,
-          };
-        }
-        attempts.push({ step: "win_wheel", outcome: "unchanged", detail: "wheel message did not move content" });
-        current = afterStep4.after;
-      } else {
-        attempts.push({ step: "win_wheel", outcome: "failed", detail: "post_message_failed" });
-      }
-    }
-
-    // Step 5: All background scroll steps failed or unchanged -> needs_physical.
     const reason: ActPhysicalReason = attempts.length === 0 ? "no_scrollable_container" : physicalReasonFrom(attempts);
-    const physical: PhysicalAction = {
-      kind: "scroll",
-      app: current.window.app_name,
-      windowId: current.window.id,
-      windowTitle: current.view.window.title,
-      ref: container?.ref_id,
-      label: elementLabel(container ?? targetNode, `${direction} scroll`),
-      point: scrollPoint,
-      direction,
-      amount,
-    };
-    return {
-      status: "needs_physical",
-      changed: false,
+    return this.needsPhysical(
+      "Background scroll did not bring the view where it was asked; physical wheel scroll is needed",
+      attempts,
+      {
+        kind: "scroll",
+        ...this.window(current),
+        ...(container?.ref_id ? { ref: container.ref_id } : {}),
+        label: elementLabel(container ?? target, `${direction} scroll`),
+        point: centerOf(container?.bounds ?? current.window.bounds, this.unit()),
+        direction,
+        amount,
+      },
+      current,
       reason,
-      message: "Background scroll did not move the view; physical wheel scroll is needed",
-      attempts: attempts.slice(0, ACT_MAX_ATTEMPTS),
-      physical,
-      read: current.view,
-    };
+    );
+  }
+
+  /** Whether `target` is in view in `after`: inside the window and inside its scroll container (both as read now). */
+  private inView(after: ReadSession, target: AdNode, container: AdNode | null): string | null {
+    const matched = findMatchingNode(after.snapshot.tree, target);
+    if (!matched || !isNodeVisible(matched, after.window.bounds)) return null;
+    const box = container ? findMatchingNode(after.snapshot.tree, container) : undefined;
+    if (container && (!box?.bounds || !isNodeVisible(matched, box.bounds))) return null;
+    return "element is in view";
   }
 
   // --- type ladder: headless type -> set-value append -> Windows MSAA -> needs_physical
 
-  private async runType(
-    text: string,
-    ref: string | undefined,
-    selector: ActTargetSelector | undefined,
-    deadline: number,
-  ): Promise<ActResult> {
+  private async runType(text: string, ref: string | undefined, request: ActRequest): Promise<ActResult> {
     let session: ReadSession;
     let node: AdNode;
     let targetRef: string;
-
     if (ref) {
-      const found = await this.requireLatestRef(ref, selector);
+      const found = await this.requireLatestRef(ref, request);
       if ("refusal" in found) return found.refusal;
-      session = found.session;
-      node = found.node;
+      ({ session, node } = found);
       targetRef = ref;
     } else {
-      const base = await this.ensureBaseline(selector);
+      const base = await this.baseline(request);
       if ("refusal" in base) return base.refusal;
       session = base.session;
       const composer = findComposerElement(session.view, session.nodesByRef);
@@ -883,283 +787,146 @@ export class ActHost {
       node = composer.node;
       targetRef = composer.element.ref;
     }
-
+    const { window } = session;
+    const id = request.conversationId;
     const beforeText = normalizeFieldValue(readFieldText(node));
-    const expectedCombined = `${beforeText}${text}`;
+    const typed = normalizeFieldValue(text);
     const attempts: ActStepAttempt[] = [];
-    const checkTyped = (after: ReadSession): string | null => {
+    const fieldText = (after: ReadSession): string | null => {
       const matched = findMatchingNode(after.snapshot.tree, node);
-      const current = normalizeFieldValue(readFieldText(matched));
-      if (current !== beforeText && current.includes(normalizeFieldValue(text))) return "typed text verified";
-      return null;
+      return matched ? normalizeFieldValue(readFieldText(matched)) : null;
     };
 
-    // Step 1: headless `agent-desktop type`.
-    let after = session;
-    const step1 = await this.tryFillStep(
-      "type_text",
-      () => this.deps.reader!.actType(targetRef, text, session.homeDir, this.stepMs()),
-      session.window,
-      deadline,
-      checkTyped,
+    const first = await this.attempt((ms) => this.deps.reader!.actType(targetRef, text, session.homeDir, ms), window, id, (after) => {
+      const now = fieldText(after);
+      return now !== null && now !== beforeText && now.includes(typed) ? "typed text verified" : null;
+    });
+    attempts.push(attemptOf("type_text", first, "reported success but the field did not change"));
+    if (first.observed) return this.ok("type_text", true, first.observed, attempts, first.after);
+    let after = first.after;
+
+    // What the field holds now: only an untouched field is written whole; anything else (part of the text typed, the operator's own edit) is kept.
+    const now = fieldText(after);
+    if (now === null) return gone();
+    if (now !== beforeText) {
+      return refused("unconfirmed", "The field changed while typing and does not hold the text", "Run `hide app read` and check the field before writing more");
+    }
+    const combined = `${now}${text}`;
+    const judge = (next: ReadSession): string | null => {
+      const matched = findMatchingNode(next.snapshot.tree, node);
+      return matched && fieldValueMatches(readFieldText(matched), combined) ? "field value updated" : null;
+    };
+    const fresh = findMatchingNode(after.snapshot.tree, node);
+    if (fresh?.ref_id && this.timeFor()) {
+      const homeDir = after.homeDir;
+      const set = await this.attempt((ms) => this.deps.reader!.actSetValue(fresh.ref_id!, combined, homeDir, ms), window, id, judge);
+      attempts.push(attemptOf("set_value", set, "reported success but the field did not change"));
+      if (set.observed) return this.ok("set_value", true, set.observed, attempts, set.after);
+      after = set.after;
+    }
+
+    const latest = findMatchingNode(after.snapshot.tree, node);
+    if (this.deps.platform === "win32" && this.deps.winFallback && latest?.bounds && this.fallbackFits()) {
+      const msaa = await this.attempt(this.msaaRun(window.id, latest.bounds, combined), window, id, judge);
+      attempts.push(attemptOf("msaa_value", msaa, "value unchanged after MSAA write"));
+      if (msaa.observed) return this.ok("msaa_value", true, msaa.observed, attempts, msaa.after);
+      after = msaa.after;
+    }
+
+    const at = this.locate(after, node);
+    if (!at) return gone();
+    return this.needsPhysical(
+      "Background typing did not update the field; physical keyboard input is needed",
       attempts,
+      { kind: "type", ...this.window(after), ...at, label: elementLabel(node, "input field"), text },
+      after,
     );
-    if (step1.permission) return refused("permission_denied", "macOS Accessibility permission is required", "Grant Accessibility permission to Hide in System Settings");
-    if (step1.verified) return step1.verified;
-    after = step1.after;
-
-    // Step 2: set-value with appended text on the fresh ref.
-    const freshNode = findMatchingNode(after.snapshot.tree, node);
-    if (freshNode?.ref_id && this.now() < deadline) {
-      const step2 = await this.tryFillStep(
-        "set_value",
-        () => this.deps.reader!.actSetValue(freshNode.ref_id!, expectedCombined, after.homeDir, this.stepMs()),
-        session.window,
-        deadline,
-        (next) => (fieldValueMatches(readFieldText(findMatchingNode(next.snapshot.tree, node)), expectedCombined) ? "field value updated" : null),
-        attempts,
-      );
-      if (step2.permission) return refused("permission_denied", "macOS Accessibility permission is required", "Grant Accessibility permission to Hide in System Settings");
-      if (step2.verified) return step2.verified;
-      after = step2.after;
-    }
-
-    // Step 3 (Windows only): MSAA accValue fallback.
-    if (this.deps.platform === "win32" && this.deps.winFallback && node.bounds && this.fallbackFits()) {
-      const msaaOutcome = await this.deps.winFallback.setMsaaValue(session.window.id, node.bounds, expectedCombined);
-      if (msaaOutcome === "ok") {
-        const verified = await this.pollVerify(session.window, deadline, (next) =>
-          fieldValueMatches(readFieldText(findMatchingNode(next.snapshot.tree, node)), expectedCombined) ? "field value updated via MSAA" : null,
-        );
-        after = verified.after;
-        if (verified.observed) {
-          attempts.push({ step: "msaa_value", outcome: "verified" });
-          return {
-            status: "ok",
-            changed: true,
-            via: "msaa_value",
-            observed: verified.observed,
-            attempts: attempts.slice(0, ACT_MAX_ATTEMPTS),
-            read: after.view,
-          };
-        }
-        attempts.push({ step: "msaa_value", outcome: "unchanged", detail: "value unchanged after MSAA write" });
-      } else {
-        attempts.push({ step: "msaa_value", outcome: msaaOutcome === "no_match" ? "unsupported" : "failed", detail: msaaOutcome });
-      }
-    }
-
-    const latestMatch = findMatchingNode(after.snapshot.tree, node);
-    const physical: PhysicalAction = {
-      kind: "type",
-      app: session.window.app_name,
-      windowId: session.window.id,
-      windowTitle: after.view.window.title,
-      ref: latestMatch?.ref_id,
-      label: elementLabel(node, "input field"),
-      point: centerOf(node.bounds ?? session.window.bounds, this.unit()),
-      text,
-    };
-    return {
-      status: "needs_physical",
-      changed: false,
-      reason: physicalReasonFrom(attempts),
-      message: "Background typing did not update the field; physical keyboard input is needed",
-      attempts: attempts.slice(0, ACT_MAX_ATTEMPTS),
-      physical,
-      read: after.view,
-    };
   }
 
   // --- press (non-submit keys only) -------------------------------------------
 
-  private async runPress(
-    key: string,
-    ref: string | undefined,
-    selector: ActTargetSelector | undefined,
-    deadline: number,
-  ): Promise<ActResult> {
+  private async runPress(key: string, ref: string | undefined, request: ActRequest): Promise<ActResult> {
     let session: ReadSession;
     let node: AdNode | undefined;
     if (ref) {
-      const found = await this.requireLatestRef(ref, selector);
+      const found = await this.requireLatestRef(ref, request);
       if ("refusal" in found) return found.refusal;
-      session = found.session;
-      node = found.node;
+      ({ session, node } = found);
     } else {
-      const base = await this.ensureBaseline(selector);
+      const base = await this.baseline(request);
+      if ("refusal" in base) return base.refusal;
+      session = base.session;
+      // A key goes to what has the focus: its change is the key's effect.
+      node = session.view.focus ? session.nodesByRef.get(session.view.focus.ref) : undefined;
+    }
+    const before = { tree: session.snapshot.tree, view: session.view };
+    const pressed = await this.attempt(
+      (ms) => this.deps.reader!.actPress(key, session.homeDir, { windowId: session.window.id }, ms),
+      session.window,
+      request.conversationId,
+      (after) => detectUiChange(before, { tree: after.snapshot.tree, view: after.view }, node),
+    );
+    const attempts = [attemptOf("press", pressed, "reported success but nothing the key reaches changed")];
+    if (pressed.observed) return this.ok("press", true, pressed.observed, attempts, pressed.after);
+    const at = node ? this.locate(pressed.after, node) : null;
+    return this.needsPhysical(
+      "Background key press did not take effect; physical keyboard input is needed",
+      attempts,
+      { kind: "press", ...this.window(pressed.after), ...(at ?? {}), label: node ? elementLabel(node, key) : key, key },
+      pressed.after,
+    );
+  }
+
+  // --- submit (A4: explicit send action, never retried) ------------------------
+
+  /**
+   * Sends once: by pressing the send control `ref`, or Return in the window.
+   * It is judged by the composer the message was written in (cleared or
+   * changed), else around the control. A send the system refused outright
+   * did nothing and asks for the physical step; one that ran and showed no
+   * change may have sent, so it ends `unconfirmed` and is never repeated.
+   */
+  private async runSubmit(ref: string | undefined, request: ActRequest): Promise<ActResult> {
+    let session: ReadSession;
+    let control: AdNode | undefined;
+    if (ref) {
+      const found = await this.requireLatestRef(ref, request);
+      if ("refusal" in found) return found.refusal;
+      ({ session, node: control } = found);
+    } else {
+      const base = await this.baseline(request);
       if ("refusal" in base) return base.refusal;
       session = base.session;
     }
-
-    const attempts: ActStepAttempt[] = [];
-    let err: { outcome: "unsupported" | "denied" | "failed"; detail: string; permission: boolean } | null = null;
-    try {
-      await this.deps.reader!.actPress(key, session.homeDir, { windowId: session.window.id }, this.stepMs());
-    } catch (error) {
-      const classified = classifyError(error);
-      if (classified.permission) return refused("permission_denied", "macOS Accessibility permission is required", "Grant Accessibility permission to Hide in System Settings");
-      err = classified;
-    }
-
-    const verified = await this.pollVerify(session.window, deadline, (after) => {
-      const afterNode = node ? findMatchingNode(after.snapshot.tree, node) : undefined;
-      return detectUiChange({ tree: session.snapshot.tree, view: session.view }, { tree: after.snapshot.tree, view: after.view }, node, afterNode);
-    });
-    if (verified.observed) {
-      attempts.push({ step: "press", outcome: "verified", ...(err ? { detail: err.detail } : {}) });
-      return {
-        status: "ok",
-        changed: true,
-        via: "press",
-        observed: verified.observed,
-        attempts,
-        read: verified.after.view,
-      };
-    }
-
-    attempts.push(
-      err
-        ? { step: "press", outcome: err.outcome, detail: err.detail }
-        : { step: "press", outcome: "unchanged", detail: "re-read showed no change after key press" },
+    const composer = findComposerElement(session.view, session.nodesByRef)?.node;
+    const judged = composer ?? control;
+    const before = { tree: session.snapshot.tree, view: session.view };
+    const step = control ? "submit_click" : "submit_press";
+    const sent = await this.attempt(
+      (ms) => (control ? this.deps.reader!.actClick(ref!, session.homeDir, ms) : this.deps.reader!.actPress("return", session.homeDir, { windowId: session.window.id }, ms)),
+      session.window,
+      request.conversationId,
+      (after) => detectUiChange(before, { tree: after.snapshot.tree, view: after.view }, judged),
     );
-    const point = node?.bounds ? centerOf(node.bounds, this.unit()) : undefined;
-    const physical: PhysicalAction = {
-      kind: "press",
-      app: session.window.app_name,
-      windowId: session.window.id,
-      windowTitle: verified.after.view.window.title,
-      ref: node ? findMatchingNode(verified.after.snapshot.tree, node)?.ref_id : undefined,
-      label: node ? elementLabel(node, key) : key,
-      ...(point ? { point } : {}),
-      key,
-    };
-    return {
-      status: "needs_physical",
-      changed: false,
-      reason: physicalReasonFrom(attempts),
-      message: "Background key press did not take effect; physical keyboard input is needed",
-      attempts,
-      physical,
-      read: verified.after.view,
-    };
-  }
-
-  // --- submit (A4: explicit send action, never auto-retried) ------------------
-
-  private async runSubmit(ref: string | undefined, selector: ActTargetSelector | undefined, deadline: number): Promise<ActResult> {
-    const attempts: ActStepAttempt[] = [];
-    if (ref) {
-      const found = await this.requireLatestRef(ref, selector);
-      if ("refusal" in found) return found.refusal;
-      const { session, node } = found;
-      let err: { outcome: "unsupported" | "denied" | "failed"; detail: string; permission: boolean } | null = null;
-      // Submit runs ONCE: never automatically retry a non-idempotent send.
-      try {
-        await this.deps.reader!.actClick(ref, session.homeDir, this.stepMs());
-      } catch (error) {
-        const classified = classifyError(error);
-        if (classified.permission) return refused("permission_denied", "macOS Accessibility permission is required", "Grant Accessibility permission to Hide in System Settings");
-        err = classified;
-      }
-      const verified = await this.pollVerify(session.window, deadline, (after) => {
-        const afterNode = findMatchingNode(after.snapshot.tree, node);
-        return detectUiChange({ tree: session.snapshot.tree, view: session.view }, { tree: after.snapshot.tree, view: after.view }, node, afterNode);
-      });
-      if (verified.observed) {
-        attempts.push({ step: "submit_click", outcome: "verified", ...(err ? { detail: err.detail } : {}) });
-        return {
-          status: "ok",
-          changed: true,
-          via: "submit_click",
-          observed: verified.observed,
-          attempts,
-          read: verified.after.view,
-        };
-      }
-      attempts.push(
-        err
-          ? { step: "submit_click", outcome: err.outcome, detail: err.detail }
-          : { step: "submit_click", outcome: "unchanged", detail: "re-read showed no change after submit click" },
+    const attempts = [attemptOf(step, sent, "ran but the read after showed no change")];
+    if (sent.observed) return this.ok(step, true, sent.observed, attempts, sent.after);
+    if (!sent.error || sent.error.outcome === "failed") {
+      return refused(
+        "unconfirmed",
+        "The send ran but the read after it showed no change: it may have been sent",
+        "Run `hide app read` and check whether the message went before anything else; never send twice",
       );
-      const freshNode = findMatchingNode(verified.after.snapshot.tree, node);
-      const physical: PhysicalAction = {
-        kind: "submit",
-        method: "click",
-        app: session.window.app_name,
-        windowId: session.window.id,
-        windowTitle: verified.after.view.window.title,
-        ref: freshNode?.ref_id,
-        label: elementLabel(node, "Send"),
-        point: centerOf(node.bounds ?? session.window.bounds, this.unit()),
-      };
-      return {
-        status: "needs_physical",
-        changed: false,
-        reason: physicalReasonFrom(attempts),
-        message: "Background submit button press did not send; physical click is needed",
-        attempts,
-        physical,
-        read: verified.after.view,
-      };
     }
-
-    // Ref-less submit: send Return to the target window once.
-    const base = await this.ensureBaseline(selector);
-    if ("refusal" in base) return base.refusal;
-    const { session } = base;
-    const composer = findComposerElement(session.view, session.nodesByRef);
-    let err: { outcome: "unsupported" | "denied" | "failed"; detail: string; permission: boolean } | null = null;
-    try {
-      await this.deps.reader!.actPress("return", session.homeDir, { windowId: session.window.id }, this.stepMs());
-    } catch (error) {
-      const classified = classifyError(error);
-      if (classified.permission) return refused("permission_denied", "macOS Accessibility permission is required", "Grant Accessibility permission to Hide in System Settings");
-      err = classified;
-    }
-    const verified = await this.pollVerify(session.window, deadline, (after) => {
-      const afterComposer = composer ? findMatchingNode(after.snapshot.tree, composer.node) : undefined;
-      return detectUiChange({ tree: session.snapshot.tree, view: session.view }, { tree: after.snapshot.tree, view: after.view }, composer?.node, afterComposer);
-    });
-    if (verified.observed) {
-      attempts.push({ step: "submit_press", outcome: "verified", ...(err ? { detail: err.detail } : {}) });
-      return {
-        status: "ok",
-        changed: true,
-        via: "submit_press",
-        observed: verified.observed,
-        attempts,
-        read: verified.after.view,
-      };
-    }
-    attempts.push(
-      err
-        ? { step: "submit_press", outcome: err.outcome, detail: err.detail }
-        : { step: "submit_press", outcome: "unchanged", detail: "re-read showed no change after Return" },
-    );
-    const point = composer?.node.bounds
-      ? centerOf(composer.node.bounds, this.unit())
-      : centerOf(session.window.bounds, this.unit());
-    const physical: PhysicalAction = {
-      kind: "submit",
-      method: "press",
-      app: session.window.app_name,
-      windowId: session.window.id,
-      windowTitle: verified.after.view.window.title,
-      ref: composer ? findMatchingNode(verified.after.snapshot.tree, composer.node)?.ref_id : undefined,
-      label: composer ? elementLabel(composer.node, "Send") : "Send",
-      point,
-      key: "return",
-    };
-    return {
-      status: "needs_physical",
-      changed: false,
-      reason: physicalReasonFrom(attempts),
-      message: "Background Return did not submit; physical key press is needed",
+    const at = judged ? this.locate(sent.after, control ?? judged) : null;
+    if (control && !at) return gone();
+    return this.needsPhysical(
+      control ? "Background press of the send control did nothing; physical click is needed" : "Background Return did nothing; physical key press is needed",
       attempts,
-      physical,
-      read: verified.after.view,
-    };
+      control
+        ? { kind: "submit", method: "click", ...this.window(sent.after), ...at!, label: elementLabel(control, "Send") }
+        : { kind: "submit", method: "press", ...this.window(sent.after), ...(at ?? {}), label: composer ? elementLabel(composer, "Send") : "Send", key: "return" },
+      sent.after,
+    );
   }
 }
 

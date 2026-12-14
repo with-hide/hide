@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   ACT_MAX_SCROLL_AMOUNT,
-  ACT_MAX_TEXT_CHARS,
+  ACT_MAX_TEXT_BYTES,
   ACT_PHYSICAL_REASONS,
   ACT_REFUSAL_CODES,
   isActRef,
   isActResult,
+  isSendControl,
   isSubmitKey,
   parseActRequest,
   type ActReadView,
@@ -22,6 +23,7 @@ const READ: ActReadView = {
   pieces: [{ role: "field", text: "Message", depth: 1, ref: "@s1:e2", visible: true }],
   elements: [{ ref: "@s1:e2", role: "field", name: "Message", actions: ["set-value"], visible: true }],
   complete: true,
+  lists: [],
   dropped: {},
 };
 
@@ -73,7 +75,14 @@ describe("act contract", () => {
     expect(parseActRequest({ conversationId: "", action: { kind: "read" } })).toBeNull();
     expect(parseActRequest({ conversationId: "thread:1", threadId: 0, action: { kind: "read" } })).toBeNull();
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "click", ref: "e1" } })).toBeNull();
-    expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "x".repeat(ACT_MAX_TEXT_CHARS + 1) } })).toBeNull();
+    // The cap counts UTF-8 bytes, as `hided` does: 6,000 Korean characters are 18,000 bytes, past it.
+    expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "x".repeat(ACT_MAX_TEXT_BYTES + 1) } })).toBeNull();
+    expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "가".repeat(6_000) } })).toBeNull();
+    expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "가".repeat(5_000) } })).not.toBeNull();
+    // A field keeps line breaks and tabs; other control characters are refused.
+    expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "a\n\tb" } })).not.toBeNull();
+    expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "a\u0007b" } })).toBeNull();
+    expect(parseActRequest({ conversationId: "thread:1", target: { app: "  " }, action: { kind: "read" } })).toBeNull();
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "scroll", direction: "down", ref: "@e1" } })).toBeNull();
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "scroll", direction: "down", amount: ACT_MAX_SCROLL_AMOUNT + 1 } })).toBeNull();
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "type", text: "" } })).toBeNull();
@@ -86,12 +95,17 @@ describe("act contract", () => {
 
   it("flags submit key combos so press cannot bypass submit", () => {
     // Shift+Return breaks a line in most chats but sends in some apps: every Return or Enter is `submit`'s, and line breaks are written with `fill`.
-    for (const key of ["Return", "enter", "cmd+return", "Ctrl+Enter", "META+ENTER", "shift+return", "alt+shift+enter", "kp_enter"]) {
+    for (const key of ["Return", "enter", "cmd+return", "Ctrl+Enter", "META+ENTER", "shift+return", "alt+shift+enter", "kp_enter", "re turn", "cmd + shift + en ter"]) {
       expect(isSubmitKey(key), key).toBe(true);
     }
     for (const key of ["escape", "tab", "cmd+n", "up", "down", "shift+tab"]) {
       expect(isSubmitKey(key), key).toBe(false);
     }
+  });
+
+  it("names the controls that send", () => {
+    for (const label of ["Send", "send now", "보내기", "전송", " Submit "]) expect(isSendControl(label), label).toBe(true);
+    for (const label of ["Emoji", "Sender", "보내기 예약 목록", ""]) expect(isSendControl(label), label).toBe(false);
   });
 
   it("pins ok, needs_physical, and refused result envelopes", () => {
@@ -135,6 +149,9 @@ describe("act contract", () => {
     expect(isActResult({ ...refused, code: "unknown_code" })).toBe(false);
     expect(ACT_REFUSAL_CODES.has("stale_ref")).toBe(true);
     expect(ACT_REFUSAL_CODES.has("use_submit")).toBe(true);
+    expect(isActResult({ ...refused, code: "unconfirmed" })).toBe(true);
+    expect(isActResult({ ...refused, code: "ambiguous_target" })).toBe(true);
+    expect(isActResult({ ...ok, read: { ...READ, lists: undefined } })).toBe(false);
     expect(ACT_PHYSICAL_REASONS.has("no_background_action")).toBe(true);
     expect(ACT_PHYSICAL_REASONS.has("unchanged_after_background")).toBe(true);
   });

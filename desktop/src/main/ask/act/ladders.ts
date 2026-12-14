@@ -8,6 +8,7 @@ import { buildBundle } from "../bundle";
 import type { PickWindow } from "../pick";
 import {
   ACT_READ_LIMITS,
+  utf8Bytes,
   type ActDirection,
   type ActReadElement,
   type ActReadView,
@@ -22,66 +23,53 @@ export type PickedTarget = {
   title: string;
 };
 
-/**
- * Common localized macOS/Windows system app aliases so a Korean request
- * ("캘린더에 추가해줘") resolves on an English-locale OS and vice versa.
- */
-const APP_ALIASES: readonly (readonly string[])[] = [
-  ["calendar", "캘린더"],
-  ["notes", "메모"],
-  ["reminders", "미리 알림"],
-  ["messages", "메시지"],
-  ["mail", "메일"],
-  ["kakaotalk", "카카오톡"],
-  ["slack", "슬랙"],
-  ["safari", "사파리"],
-  ["finder", "파인더"],
-  ["notepad", "메모장"],
-  ["calculator", "계산기"],
-];
+/** A window a target could not be told from: what `ambiguous_target` lists so the agent can pass `--window <id>`. */
+export type TargetCandidate = { id: string; app: string; title: string };
 
-function canonicalAliases(name: string): Set<string> {
-  const lowered = name.trim().toLowerCase();
-  const out = new Set<string>([lowered]);
-  for (const group of APP_ALIASES) {
-    if (group.includes(lowered)) {
-      for (const alias of group) out.add(alias);
-    }
-  }
-  return out;
-}
+/** At most this many windows or apps are named back when a target is unclear or not found. */
+const NAMED_BACK = 12;
+
+export type TargetResolution =
+  | { window: PickWindow }
+  | { code: "no_target" | "window_not_found" }
+  | { code: "app_not_found"; apps: string[] }
+  | { code: "ambiguous_target"; candidates: TargetCandidate[] };
+
+const candidate = (win: PickWindow): TargetCandidate => ({ id: win.id, app: win.app_name, title: win.title });
 
 /**
- * Resolves the window to act on from stacked, pickable windows (front to back).
- * Explicit `windowId` wins, then `app` (exact case-insensitive / localized
- * alias, then substring fallback), then the picked target (by windowId, then
- * same pid, then same app name).
+ * Resolves the window to act on from the pickable windows, front to back
+ * when `ordered`. An explicit `windowId` must be open; a named `app` must be
+ * one app's exact name (case and outer spaces ignored), and its front window
+ * is taken only when the order is known or it has one window; the picked
+ * window must still be open with the same app (its id and pid). Anything
+ * else is refused, never guessed: a wrong window is where a send would land.
  */
 export function resolveTargetWindow(
   windows: readonly PickWindow[],
+  ordered: boolean,
   selector: ActTargetSelector | undefined,
   picked: PickedTarget | null,
-): { window: PickWindow } | { code: "no_target" | "app_not_found" | "window_not_found" } {
+): TargetResolution {
   if (selector?.windowId) {
     const exact = windows.find((win) => win.id === selector.windowId);
     return exact ? { window: exact } : { code: "window_not_found" };
   }
-  if (selector?.app) {
-    const aliases = canonicalAliases(selector.app);
-    const exact = windows.find((win) => aliases.has(win.app_name.trim().toLowerCase()));
-    if (exact) return { window: exact };
+  if (selector?.app !== undefined) {
     const needle = selector.app.trim().toLowerCase();
-    const partial = windows.find((win) => win.app_name.trim().toLowerCase().includes(needle));
-    return partial ? { window: partial } : { code: "app_not_found" };
+    const matches = needle ? windows.filter((win) => win.app_name.trim().toLowerCase() === needle) : [];
+    if (matches.length === 0) {
+      return { code: "app_not_found", apps: [...new Set(windows.map((win) => win.app_name.trim()).filter(Boolean))].slice(0, NAMED_BACK) };
+    }
+    const apps = new Set(matches.map((win) => win.pid));
+    if (apps.size > 1 || (matches.length > 1 && !ordered)) {
+      return { code: "ambiguous_target", candidates: matches.slice(0, NAMED_BACK).map(candidate) };
+    }
+    return { window: matches[0]! };
   }
   if (!picked) return { code: "no_target" };
-  const byId = windows.find((win) => win.id === picked.windowId);
-  if (byId) return { window: byId };
-  const byPid = windows.find((win) => win.pid === picked.pid);
-  if (byPid) return { window: byPid };
-  const pickedAliases = canonicalAliases(picked.app);
-  const byApp = windows.find((win) => pickedAliases.has(win.app_name.trim().toLowerCase()));
-  return byApp ? { window: byApp } : { code: "window_not_found" };
+  const same = windows.find((win) => win.id === picked.windowId && win.pid === picked.pid);
+  return same ? { window: same } : { code: "window_not_found" };
 }
 
 /** Collects every node with a `ref_id` into a lookup map. */
@@ -144,7 +132,40 @@ export function buildReadView(input: {
       visible: element.visible,
     })),
     complete: bundle.completeness.complete,
-    dropped: bundle.completeness.dropped,
+    lists: bundle.completeness.lists,
+    dropped: { ...bundle.completeness.dropped },
+  };
+}
+
+/**
+ * Cuts `view` to `max` bytes of JSON (principle 15): lines that did not
+ * show go first, from the top, then elements that did not show, from the
+ * end, then the oldest lines from the top and the last elements, the newest
+ * lines at the bottom (a composer, the latest messages) kept longest; each
+ * line or element cut is counted in `dropped.bytes`.
+ */
+export function fitReadView(view: ActReadView, max: number): ActReadView {
+  const bytes = (value: unknown): number => utf8Bytes(JSON.stringify(value)) + 1;
+  let total = bytes(view);
+  if (total <= max) return view;
+  const pieces = view.pieces.map((piece) => ({ piece, size: bytes(piece), keep: true }));
+  const elements = view.elements.map((element) => ({ element, size: bytes(element), keep: true }));
+  let cut = 0;
+  const drop = (entry: { size: number; keep: boolean }) => {
+    if (total <= max || !entry.keep) return;
+    entry.keep = false;
+    total -= entry.size;
+    cut += 1;
+  };
+  for (const entry of pieces) if (!entry.piece.visible) drop(entry);
+  for (const entry of [...elements].reverse()) if (!entry.element.visible) drop(entry);
+  for (const entry of pieces) drop(entry);
+  for (const entry of [...elements].reverse()) drop(entry);
+  return {
+    ...view,
+    pieces: pieces.filter((entry) => entry.keep).map((entry) => entry.piece),
+    elements: elements.filter((entry) => entry.keep).map((entry) => entry.element),
+    dropped: { ...view.dropped, bytes: (view.dropped.bytes ?? 0) + cut },
   };
 }
 
@@ -237,37 +258,39 @@ export function findMatchingNode(afterTree: AdNode, before: AdNode): AdNode | un
   return best;
 }
 
-/**
- * Where an act's effect is looked for: the page a browser shows when the
- * element is inside one (its outermost web area), else the whole window.
- * A browser's own tab strip, whose labels change on every read, is never
- * part of a page.
- */
-export function effectScope(tree: AdNode, target?: AdNode): AdNode {
-  if (target) {
-    const path: AdNode[] = [];
-    const walk = (node: AdNode): boolean => {
-      path.push(node);
-      if (node === target) return true;
-      for (const child of node.children ?? []) if (walk(child)) return true;
-      path.pop();
-      return false;
-    };
-    if (walk(tree)) return path.find((node) => node.role === "webarea") ?? tree;
-  }
-  // No element (a key for the window): its largest page, or the window.
-  let page: AdNode | null = null;
-  const find = (node: AdNode) => {
-    if (node.role === "webarea" && (!page || area(node) > area(page))) page = node;
-    for (const child of node.children ?? []) find(child);
+/** Containers an element's effect shows inside: a sheet, a dialog or a form it belongs to. */
+const REGION_ROLES = new Set(["dialog", "sheet", "alert", "form", "popover", "menu"]);
+
+/** The nodes from `tree` down to `target`, both ends included, or null when it is not in the tree. */
+function pathTo(tree: AdNode, target: AdNode): AdNode[] | null {
+  const path: AdNode[] = [];
+  const walk = (node: AdNode): boolean => {
+    path.push(node);
+    if (node === target) return true;
+    for (const child of node.children ?? []) if (walk(child)) return true;
+    path.pop();
+    return false;
   };
-  find(tree);
-  return page ?? tree;
+  return walk(tree) ? path : null;
 }
 
-const area = (node: AdNode): number => (node.bounds ? node.bounds.width * node.bounds.height : 0);
+/**
+ * Where an act on `target` shows its effect: the sheet, dialog or form it is
+ * in, else the nearest container that holds more than the element (single
+ * child wrappers skipped), so a label beside a button is seen and a change
+ * elsewhere in the window (a browser's tab strip, a new chat message, a
+ * typing line) is not.
+ */
+export function effectScope(tree: AdNode, target: AdNode): AdNode {
+  const path = pathTo(tree, target);
+  if (!path || path.length < 2) return target;
+  const ancestors = path.slice(0, -1).reverse();
+  const region = ancestors.find((node) => REGION_ROLES.has(node.role));
+  if (region) return region;
+  return ancestors.find((node) => (node.children?.length ?? 0) > 1) ?? ancestors[ancestors.length - 1]!;
+}
 
-/** Every labelled node of `root` with its value and states, in order: what "the content changed" compares. */
+/** Every node of `root` with its role, name, value and states, in order: what "the content changed" compares. */
 function contentOf(root: AdNode): string {
   const out: string[] = [];
   const walk = (node: AdNode) => {
@@ -278,35 +301,39 @@ function contentOf(root: AdNode): string {
   return out.join("\n");
 }
 
+/** The window's own parts, its top-level children by role and name: a sheet, a popup or a dialog opening or closing. */
+function topLevel(tree: AdNode): string {
+  return (tree.children ?? []).map((child) => `${child.role}|${(child.name ?? "").trim()}`).join("\n");
+}
+
+const focusKey = (view: ActReadView): string => (view.focus ? `${view.focus.role}:${view.focus.name}:${view.focus.value}` : "");
+
 /**
- * The one judge of whether a press, a key or a submit took effect: the
- * window's title or address, the acted element's state or value, the focus,
- * or the content of the part of the window the element is in
- * (`effectScope`) changed. A change elsewhere in the window (a browser's tab
- * strip) is not the act's.
+ * The one judge of whether a press, a key or a submit took effect, scoped to
+ * what was acted on: the window's title or address, a sheet or popup opening
+ * or closing, the focus, and, with an element, the element itself (gone, its
+ * state, its value) and the content of the container it sits in
+ * (`effectScope`). Nothing else in the window counts.
  */
 export function detectUiChange(
   before: { tree: AdNode; view: ActReadView },
   after: { tree: AdNode; view: ActReadView },
   beforeNode?: AdNode,
-  afterNode?: AdNode,
 ): string | null {
   if (before.view.window.title !== after.view.window.title) return "window title changed";
   if (before.view.window.url !== after.view.window.url) return "window url changed";
-  if (beforeNode && afterNode) {
-    const beforeStates = [...(beforeNode.states ?? [])].sort().join(",");
-    const afterStates = [...(afterNode.states ?? [])].sort().join(",");
-    if (beforeStates !== afterStates) return "element state changed";
-    if (normalizeFieldValue(readFieldText(beforeNode)) !== normalizeFieldValue(readFieldText(afterNode))) {
-      return "element value changed";
-    }
-  }
-  const focus = (view: ActReadView) => (view.focus ? `${view.focus.role}:${view.focus.name}:${view.focus.value}` : "");
-  if (focus(before.view) !== focus(after.view)) return "focus changed";
+  if (topLevel(before.tree) !== topLevel(after.tree)) return "a sheet or popup opened or closed";
+  if (focusKey(before.view) !== focusKey(after.view)) return "focus changed";
+  if (!beforeNode) return null;
   const scope = effectScope(before.tree, beforeNode);
   const afterScope = scope === before.tree ? after.tree : findMatchingNode(after.tree, scope);
-  if (!afterScope) return "content changed";
-  if (contentOf(scope) !== contentOf(afterScope)) return "content changed";
+  if (!afterScope) return "the element's container closed";
+  const afterNode = findMatchingNode(afterScope, beforeNode);
+  if (!afterNode) return "the element is no longer shown";
+  const states = (node: AdNode) => [...(node.states ?? [])].sort().join(",");
+  if (states(beforeNode) !== states(afterNode)) return "element state changed";
+  if (normalizeFieldValue(readFieldText(beforeNode)) !== normalizeFieldValue(readFieldText(afterNode))) return "element value changed";
+  if (contentOf(scope) !== contentOf(afterScope)) return "content changed around the element";
   return null;
 }
 
@@ -395,8 +422,24 @@ export function findScrollContainer(tree: AdNode): AdNode | null {
     ?? (tree.ref_id ? tree : null);
 }
 
-/** Finds a scrollbar node matching the requested scroll axis (`up`/`down` -> vertical, `left`/`right` -> horizontal). */
-export function findScrollbar(tree: AdNode, direction: ActDirection): AdNode | null {
+/**
+ * Finds the scroll bar on the requested axis (`up`/`down` -> vertical,
+ * `left`/`right` -> horizontal) that belongs to `scope`, the container being
+ * scrolled, never another list's elsewhere in the window: inside it, or
+ * beside it under its parent (a scroll area's bar is its sibling on some
+ * systems).
+ */
+export function findScrollbar(tree: AdNode, scope: AdNode, direction: ActDirection): AdNode | null {
+  const own = scrollbarIn(scope, direction);
+  if (own) return own;
+  const path = pathTo(tree, scope);
+  const parent = path && path.length >= 2 ? path[path.length - 2]! : null;
+  if (!parent) return null;
+  const beside = (parent.children ?? []).filter((child) => child !== scope && child.role === "scrollbar");
+  return beside.length > 0 ? scrollbarIn({ ...parent, children: beside }, direction) : null;
+}
+
+function scrollbarIn(tree: AdNode, direction: ActDirection): AdNode | null {
   const vertical = direction === "up" || direction === "down";
   let best: AdNode | null = null;
   let bestLength = -1;

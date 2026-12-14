@@ -170,6 +170,8 @@ export class AgentDesktop {
   private readonly removeFolder: (folder: string) => void;
   /** Every folder a child of this run was given and that is not removed yet, with its retry timer while one waits. */
   private readonly owned = new Map<string, ReturnType<typeof setTimeout> | null>();
+  /** Owned folders whose removal failed for good this run: left for the quit or the next start. */
+  private readonly stuck = new Set<string>();
 
   /**
    * `home` names the reader's state folders (`readerHome`); what a run that
@@ -198,6 +200,13 @@ export class AgentDesktop {
   /** State folder path for one act read session (`<home>-act-<seq>`), owned and cleaned on release or quit. */
   actFolder(seq: number): string {
     return `${this.home}-act-${seq}`;
+  }
+
+  /** Act state folders whose removal failed and that still stand (each logged once through `cleanupFailed`). */
+  actFoldersHeld(): number {
+    let held = 0;
+    for (const folder of this.stuck) if (/-act-\d+$/.test(folder)) held += 1;
+    return held;
   }
 
   /** Releases an earlier act read's state folder once the runner is idle. */
@@ -284,6 +293,7 @@ export class AgentDesktop {
     for (const timer of this.owned.values()) if (timer) clearTimeout(timer);
     const folders = new Set(this.owned.keys());
     this.owned.clear();
+    this.stuck.clear();
     // Nothing left (no pick ran, or every pick's folder went with it) is a clean stop, with nothing to try.
     let failure: unknown = null;
     for (let tries = 1; folders.size > 0; tries += 1) {
@@ -340,6 +350,7 @@ export class AgentDesktop {
       if (attempt >= REMOVE_RETRY_MS.length) {
         this.cleanupFailed({ code: errorCode(error), tries: attempt + 1, at: "pick" });
         this.owned.set(folder, null);
+        this.stuck.add(folder);
         return;
       }
       const timer = setTimeout(() => this.remove(folder, attempt + 1), REMOVE_RETRY_MS[attempt]);

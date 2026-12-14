@@ -11,9 +11,13 @@
 //                      and `physical` name the exact physical step to ask for
 //   - `refused`        precondition or system error, with a stable `code`
 
-import { ASK_LIMITS } from "../../../../../web/src/hostAsk";
+import { ASK_LIMITS, type AskList } from "../../../../../web/src/hostAsk";
 
-/** One act call's overall deadline in the desktop host (bounded, principle 15). */
+/**
+ * One act call's overall deadline in the desktop host, counted from the
+ * moment the host takes the call, its wait behind earlier acts included
+ * (bounded, principle 15).
+ */
 export const ACT_DEADLINE_MS = 14_000;
 
 /** The host call `hided` posts a `hide app` command to (`DesktopHost.setHostCall`). */
@@ -22,11 +26,18 @@ export const ACT_PATH = "/app-act";
 /** How long the gateway's socket waits for one act: above `ACT_DEADLINE_MS`, below `hided`'s own 18 s. */
 export const ACT_SOCKET_MS = 16_000;
 
-/** Maximum request body accepted on `POST /app-act`, in bytes. */
+/** Maximum request body accepted on `POST /app-act`, in bytes: the scoped WebSocket frame `hided` takes a command in (64 KiB). */
 export const ACT_MAX_BODY_BYTES = 64 * 1024;
 
-/** Maximum text length accepted for `fill` / `type`, in characters. */
-export const ACT_MAX_TEXT_CHARS = 16_000;
+/**
+ * Maximum text accepted for `fill` / `type`, in UTF-8 bytes, the same count
+ * `hided` checks (`MAX_TEXT_BYTES`): with JSON's escapes for line breaks and
+ * tabs it fits the command's 64 KiB frame.
+ */
+export const ACT_MAX_TEXT_BYTES = 16_000;
+
+/** The most one answer's read may take as JSON, in bytes: it is cut to this, oldest lines first, and says so (`dropped.bytes`). */
+export const ACT_MAX_READ_BYTES = 256 * 1024;
 
 /** Maximum scroll amount accepted in one `scroll` call. */
 export const ACT_MAX_SCROLL_AMOUNT = 50;
@@ -41,6 +52,23 @@ export const ACT_MAX_ATTEMPTS = 8;
  * sends).
  */
 const SUBMIT_KEYS: ReadonlySet<string> = new Set(["return", "enter", "kp_enter", "numpadenter"]);
+
+/**
+ * Names of the control that sends a message or form, which `click` refuses
+ * (`use_submit`): sending is `submit` alone, logged with its conversation
+ * (A4). Matched on the whole label, case and spacing ignored.
+ */
+const SEND_LABELS = /^(send|send now|send message|submit|post|보내기|전송|메시지 보내기|送信|发送|發送)$/;
+
+/** Whether a control labelled `label` sends (`SEND_LABELS`). */
+export function isSendControl(label: string): boolean {
+  return SEND_LABELS.test(label.replace(/[\u200b\ufeff]/g, "").replace(/\s+/g, " ").trim().toLowerCase());
+}
+
+/** A text's size in UTF-8 bytes, as `hided` counts it. */
+export function utf8Bytes(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
 
 /** Line breaks `agent-desktop type` would play as Return, which sends in a chat. */
 const LINE_BREAK = /[\r\n\u2028\u2029]/;
@@ -185,6 +213,9 @@ export type ActReadPiece = {
   visible: boolean;
 };
 
+/** A list the read saw only part of: rows the app had not loaded (`complete`), or a long web list whose loaded rows were read (`loaded`). */
+export type ActReadList = AskList;
+
 export type ActReadView = {
   /** Monotonic read id for this session; its refs become stale once a newer read runs. */
   readId: string;
@@ -196,6 +227,9 @@ export type ActReadView = {
   pieces: ActReadPiece[];
   elements: ActReadElement[];
   complete: boolean;
+  /** Lists the read saw only part of (the bundle's `completeness.lists`). */
+  lists: ActReadList[];
+  /** What was left out and how much, by why (`bytes`: lines cut to fit `ACT_MAX_READ_BYTES`). */
   dropped: Record<string, number>;
 };
 
@@ -227,7 +261,9 @@ export type ActRefusalCode =
   | "busy"
   | "timed_out"
   | "read_failed"
-  | "invalid_request";
+  | "invalid_request"
+  | "ambiguous_target"
+  | "unconfirmed";
 
 export type ActResult =
   | {
@@ -270,6 +306,8 @@ export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
   "timed_out",
   "read_failed",
   "invalid_request",
+  "ambiguous_target",
+  "unconfirmed",
 ]);
 
 export const ACT_PHYSICAL_REASONS: ReadonlySet<ActPhysicalReason> = new Set([
@@ -300,21 +338,28 @@ export function isActRef(value: unknown): value is string {
   return typeof value === "string" && value.length >= 2 && value.length <= 128 && value.startsWith("@") && !/\s/.test(value) && !hasControlChar(value);
 }
 
-/** Normalizes a key combo string to lowercase trimmed form for submit-key checks. */
+/** A key combo as agent-desktop reads it (`parse_combo_normalized`): every space removed, lower case. */
 export function normalizeKeyCombo(key: string): string {
-  return key
-    .trim()
-    .toLowerCase()
-    .split("+")
-    .map((part) => part.trim())
-    .filter(Boolean)
-    .join("+");
+  return key.replace(/\s+/g, "").toLowerCase();
 }
 
-/** Whether `key` is a submit key combo refused on `hide app press` (must use `hide app submit`): its key, whatever the modifiers before it, is Return or Enter. */
+/**
+ * Whether `key` is a submit key combo refused on `hide app press` (must use
+ * `hide app submit`): its key, the last part as agent-desktop reads it,
+ * whatever the modifiers before it, is Return or Enter.
+ */
 export function isSubmitKey(key: string): boolean {
   const parts = normalizeKeyCombo(key).split("+");
   return SUBMIT_KEYS.has(parts[parts.length - 1] ?? "");
+}
+
+/** A control character a field's text may not hold: anything below space but a line break or a tab, and DEL. */
+function hasStrayControl(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if ((code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) || code === 0x7f) return true;
+  }
+  return false;
 }
 
 function parseTarget(value: unknown): ActTargetSelector | undefined | null {
@@ -322,8 +367,9 @@ function parseTarget(value: unknown): ActTargetSelector | undefined | null {
   if (!isRecord(value)) return null;
   const target: ActTargetSelector = {};
   if (value.app !== undefined) {
-    if (!isNonEmptyLine(value.app, 256)) return null;
-    target.app = value.app;
+    // A blank name would match every app.
+    if (!isNonEmptyLine(value.app, 256) || value.app.trim() === "") return null;
+    target.app = value.app.trim();
   }
   if (value.windowId !== undefined) {
     if (!isNonEmptyLine(value.windowId, 128)) return null;
@@ -338,7 +384,7 @@ function parseAction(value: unknown): ActAction | null {
     case "read":
       return { kind: "read" };
     case "fill":
-      if (!isActRef(value.ref) || typeof value.text !== "string" || value.text.length > ACT_MAX_TEXT_CHARS) return null;
+      if (!isActRef(value.ref) || typeof value.text !== "string" || utf8Bytes(value.text) > ACT_MAX_TEXT_BYTES || hasStrayControl(value.text)) return null;
       return { kind: "fill", ref: value.ref, text: value.text };
     case "click":
       if (!isActRef(value.ref)) return null;
@@ -360,7 +406,7 @@ function parseAction(value: unknown): ActAction | null {
       return { kind: "scroll", ref: value.ref, ...(amount === undefined ? {} : { amount }) };
     }
     case "type":
-      if (typeof value.text !== "string" || value.text.length === 0 || value.text.length > ACT_MAX_TEXT_CHARS) return null;
+      if (typeof value.text !== "string" || value.text.length === 0 || utf8Bytes(value.text) > ACT_MAX_TEXT_BYTES || hasStrayControl(value.text)) return null;
       if (value.ref !== undefined && !isActRef(value.ref)) return null;
       return { kind: "type", text: value.text, ...(value.ref === undefined ? {} : { ref: value.ref }) };
     case "press":
@@ -441,7 +487,7 @@ function isReadView(value: unknown): value is ActReadView {
   if (!isRecord(value.app) || typeof value.app.name !== "string" || typeof value.app.pid !== "number") return false;
   if (!isRecord(value.window) || typeof value.window.id !== "string" || typeof value.window.title !== "string" || (value.window.url !== null && typeof value.window.url !== "string")) return false;
   if (value.focus !== null && !(isRecord(value.focus) && typeof value.focus.ref === "string" && typeof value.focus.role === "string" && typeof value.focus.name === "string" && typeof value.focus.value === "string")) return false;
-  return Array.isArray(value.pieces) && Array.isArray(value.elements) && typeof value.complete === "boolean" && isRecord(value.dropped);
+  return Array.isArray(value.pieces) && Array.isArray(value.elements) && typeof value.complete === "boolean" && Array.isArray(value.lists) && isRecord(value.dropped);
 }
 
 function isAttempt(value: unknown): value is ActStepAttempt {
