@@ -250,16 +250,20 @@ describe("what a screen step never does", () => {
   });
 
   // Review S2: a browser window now on another page, or a field whose text cannot be read, takes nothing.
-  it("acts on nothing in a browser window now on another page, and types into no field it cannot read", async () => {
+  it("acts on nothing in a browser window now on another page, and types no further into a field it cannot read back", async () => {
     const page = world({ address: "https://example.test/b" });
     expect(await run({ ...click, address: "https://example.test/a" }, page)).toMatchObject({ outcome: "failed", code: "target_changed" });
     expect(page.log.filter((line) => line.startsWith("click"))).toEqual([]);
     const unread = { ...message("type", "hi") } as Extract<PhysicalAction, { kind: "type" }>;
     delete unread.valueMark;
     expect(stepRefusal(unread)).toBe("value_unreadable");
+    // agent-desktop leaves an empty field's value out, so a field that reads none is taken as empty until something
+    // was typed; one that still reads none then cannot be read back, and the step stops after its first part.
     const blind = world({ unreadable: true });
-    expect(await run(message("type", "hi"), blind)).toMatchObject({ outcome: "failed", code: "value_unreadable" });
-    expect(blind.log.filter((line) => line.startsWith("type"))).toEqual([]);
+    expect(await run(message("type", "a".repeat(TYPE_CHUNK * 2)), blind)).toMatchObject({ outcome: "failed", code: "value_unreadable" });
+    expect(blind.log.filter((line) => line.startsWith("type"))).toHaveLength(1);
+    const short = world({ unreadable: true });
+    expect(await run(message("type", "hi"), short)).toMatchObject({ outcome: "unconfirmed", typed: 0 });
   });
 
   it("types no further part once the field holds more than what was typed so far", async () => {

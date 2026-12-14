@@ -164,9 +164,13 @@ function classifyError(error: unknown): Classified & { timedOut: boolean } {
 const isPermission = (error: unknown): boolean =>
   error instanceof PermissionDenied || (error instanceof AgentDesktopError && (error.reason === "permission" || error.code === "PERM_DENIED"));
 
-/** The field's value mark for a screen step (`valueMark`), none when its value could not be read (review S2). */
+/**
+ * The field's value mark for a screen step (`valueMark`), none when the field is not in the read (review S2).
+ * agent-desktop leaves an empty field's value out, so a field with no value reads as empty here; one whose typing then
+ * never reads back stops the step after its first part (`runScreenStep`).
+ */
 function markOf(field: AdNode | null | undefined): { valueMark?: string } {
-  return typeof field?.value === "string" ? { valueMark: valueMark(field.value) } : {};
+  return field ? { valueMark: valueMark(field.value ?? "") } : {};
 }
 
 function physicalReasonFrom(attempts: readonly ActStepAttempt[]): ActPhysicalReason {

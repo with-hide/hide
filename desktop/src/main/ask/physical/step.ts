@@ -230,24 +230,42 @@ export async function runScreenStep(action: PhysicalAction, tool: HeadedTool, op
     if (point) await options.avoid?.(point);
     check();
   };
-  /** The field near the target's point holding the keyboard, when it is the target's; its value as read, which it must have. */
-  const targetField = async (): Promise<{ ref: string; value: string } | null> => {
+  /**
+   * The field near the target's point holding the keyboard, when it is the target's; its value as read, none when the
+   * read leaves it out, as agent-desktop does for an empty field.
+   */
+  const targetField = async (): Promise<{ ref: string; value: string | undefined } | null> => {
     const field = focusedNode(await read());
     if (!field?.ref_id || elementLabel(field, "") !== action.label || !field.bounds || !point || !near(field.bounds, point)) return null;
-    // A value it cannot read is never taken for an empty one (review S2).
-    if (typeof field.value !== "string") throw new Halt("value_unreadable");
     return { ref: field.ref_id, value: field.value };
   };
-  /** The target field, clicked again when the keyboard left it, holding `expected` (S2): else nothing is typed. */
-  const fieldHolding = async (expected: (value: string) => boolean) => {
+  /**
+   * The target field, clicked again when the keyboard left it, holding exactly `expected` (S2): else nothing is typed.
+   * A field that reads no value holds the empty text; once something was typed, one that still reads none cannot be
+   * read back at all, and the step stops there (review S2: an unread value is never taken for a typed one).
+   */
+  const fieldHolding = async (expected: string) => {
     let field = await targetField();
     if (!field) {
       await aim();
       await act(() => tool.click(point!));
       field = await targetField();
     }
-    if (!field || !expected(field.value)) throw new Halt("target_changed");
-    return field;
+    if (field && field.value === undefined && expected !== "") throw new Halt("value_unreadable");
+    if (!field || (field.value ?? "") !== expected) throw new Halt("target_changed");
+    return { ref: field.ref, value: field.value ?? "" };
+  };
+
+  /** The target field holding what it held when the step was asked (its `valueMark`), whatever that was. */
+  const fieldHoldingMark = async (mark: string | undefined) => {
+    let field = await targetField();
+    if (!field) {
+      await aim();
+      await act(() => tool.click(point!));
+      field = await targetField();
+    }
+    if (!field || valueMark(field.value ?? "") !== mark) throw new Halt("target_changed");
+    return { ref: field.ref, value: field.value ?? "" };
   };
 
   let result: Omit<StepOutcome, "restored" | "refocused">;
@@ -282,7 +300,7 @@ export async function runScreenStep(action: PhysicalAction, tool: HeadedTool, op
         // The field must still hold what it held when the step was asked: a draft changed while the operator was
         // asked, or another conversation's field, takes nothing (S2).
         await aim();
-        const field = await fieldHolding((value) => valueMark(value) === action.valueMark);
+        const field = await fieldHoldingMark(action.valueMark);
         startValue = field.value;
         if (action.kind === "fill") {
           await act(() => tool.press(options.selectAll, action.windowId));
@@ -295,11 +313,13 @@ export async function runScreenStep(action: PhysicalAction, tool: HeadedTool, op
           // Before each part the field holds what was there and exactly what was typed so far (a fill's first part
           // replaces the selection); else it is another field, or the operator typed into it, and nothing more goes.
           const expected = action.kind === "type" ? startValue + so : at === 0 ? startValue : so;
-          const now = await fieldHolding((value) => value === expected);
+          const now = await fieldHolding(expected);
           await act(() => tool.type(now.ref, part));
           so += part;
         }
-        const after = (await targetField())?.value ?? null;
+        const read = await targetField();
+        // Typed text that never reads back cannot be confirmed (agent-desktop leaves out only an empty value).
+        const after = read && (read.value !== undefined || action.text === "") ? (read.value ?? "") : null;
         typed = landed(action, startValue, after);
         const whole = after !== null && (action.kind === "fill" ? after === action.text : after === startValue + action.text);
         result = whole
