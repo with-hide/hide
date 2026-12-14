@@ -2468,9 +2468,10 @@ async fn scoped_client_loop(
                         Some("access_list") => Some(ScopedRequest::AccessList),
                         _ => None,
                     };
-                    // A plan carries its whole node list, and an automation
-                    // its task, so a mission, plan or automation command may
-                    // use the frame's full size like a letter.
+                    // A plan carries its whole node list, an automation its
+                    // task and an app act the text it writes, so a mission,
+                    // plan, automation or app act command may use the
+                    // frame's full size like a letter.
                     if command.is_none()
                         || (value["type"] != "delivery"
                             && value["type"] != "thread"
@@ -2478,6 +2479,7 @@ async fn scoped_client_loop(
                             && value["type"] != "plan"
                             && value["type"] != "automation"
                             && value["type"] != "pane"
+                            && value["type"] != "app_act"
                             && text.len() > 16 * 1024)
                         || request_id.is_empty()
                         || request_id.len() > 64

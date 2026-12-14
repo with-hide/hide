@@ -31,8 +31,10 @@ const HOST_TIMEOUT: Duration = Duration::from_secs(18);
 /// The most of one act's answer read: a capped re-read and its attempts.
 const MAX_ANSWER_BYTES: u64 = 512 * 1024;
 
-/// Maximum text length accepted for `fill` / `type` (matches `ACT_MAX_TEXT_CHARS`).
-pub const MAX_TEXT_CHARS: usize = 16_000;
+/// Maximum text accepted for `fill` / `type`, in UTF-8 bytes (matches
+/// `ACT_MAX_TEXT_BYTES`): with JSON's escapes it fits the 64 KiB frame a
+/// command comes in.
+pub const MAX_TEXT_BYTES: usize = 16_000;
 /// Maximum scroll amount forwarded to the desktop host (matches `ACT_MAX_SCROLL_AMOUNT`).
 pub const MAX_SCROLL_AMOUNT: u32 = 50;
 
@@ -97,7 +99,7 @@ impl AppActCommand {
     pub fn valid(&self) -> bool {
         if let Some(target) = &self.target {
             if let Some(app) = &target.app
-                && !valid_text(app)
+                && (!valid_text(app) || app.trim().is_empty())
             {
                 return false;
             }
@@ -109,9 +111,7 @@ impl AppActCommand {
         }
         match &self.action {
             AppActAction::Read => true,
-            AppActAction::Fill { r#ref, text } => {
-                valid_ref(r#ref) && text.chars().count() <= MAX_TEXT_CHARS
-            }
+            AppActAction::Fill { r#ref, text } => valid_ref(r#ref) && valid_field_text(text),
             AppActAction::Click { r#ref } => valid_ref(r#ref),
             AppActAction::Scroll {
                 direction,
@@ -129,7 +129,7 @@ impl AppActCommand {
             AppActAction::Type { text, r#ref } => {
                 !text.is_empty()
                     && !has_line_break(text)
-                    && text.chars().count() <= MAX_TEXT_CHARS
+                    && valid_field_text(text)
                     && r#ref.as_deref().is_none_or(valid_ref)
             }
             AppActAction::Press { key, r#ref } => {
@@ -209,12 +209,18 @@ pub fn forward(
             "reason": result.map(|result| result["reason"].clone()),
         }));
     }
-    answer.map_err(refusal)
+    answer.map_err(|error| refusal(error, command.is_submit()))
 }
 
 /// What a `hide app` caller is told when the desktop host gave no answer.
-fn refusal(error: HostCallError) -> Failure {
+/// A send whose answer was lost may have gone, so it is never retried
+/// blind (principle 11): the caller reads the window first.
+fn refusal(error: HostCallError, submit: bool) -> Failure {
+    const SUBMIT_UNKNOWN: &str = "It may have been sent: run `hide app read` and check before sending again";
     match error {
+        HostCallError::TimedOut | HostCallError::Unreachable if submit => {
+            ("unconfirmed", SUBMIT_UNKNOWN)
+        }
         HostCallError::NoWindow | HostCallError::Unreachable => (
             "host_unavailable",
             "Open the Hide desktop app on this computer and retry",
@@ -253,6 +259,22 @@ fn valid_key(value: &str) -> bool {
         && value.len() <= 256
         && !value.starts_with('-')
         && !value.chars().any(char::is_control)
+}
+
+/// Text a field may hold: within [`MAX_TEXT_BYTES`], line breaks and tabs
+/// kept, no other control character.
+fn valid_field_text(text: &str) -> bool {
+    text.len() <= MAX_TEXT_BYTES
+        && !text
+            .chars()
+            .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+}
+
+/// Why `fill` or `type` refused its text as too long.
+fn text_too_long() -> String {
+    format!(
+        "the text is at most {MAX_TEXT_BYTES} bytes (UTF-8); shorten it\n{USAGE}"
+    )
 }
 
 /// A line break `type` would play as Return, which sends in a chat (A4):
@@ -294,8 +316,11 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             "--" => after_dash = true,
             "--json" if !json_flag => json_flag = true,
             "--app" if app.is_none() => {
-                let value = args.next().filter(|v| valid_text(v)).ok_or(USAGE)?;
-                app = Some(value.clone());
+                let value = args
+                    .next()
+                    .filter(|v| valid_text(v) && !v.trim().is_empty())
+                    .ok_or(USAGE)?;
+                app = Some(value.trim().to_owned());
             }
             "--window" if window_id.is_none() => {
                 let value = args.next().filter(|v| valid_key(v)).ok_or(USAGE)?;
@@ -356,6 +381,11 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
         }
         "type" if words.len() == 1 && has_line_break(words[0]) => {
             return Err(TYPE_LINE_BREAK.to_owned());
+        }
+        "fill" | "type"
+            if words.last().is_some_and(|text| text.len() > MAX_TEXT_BYTES) =>
+        {
+            return Err(text_too_long());
         }
         "type" if words.len() == 1 && !words[0].is_empty() && amount.is_none() => {
             AppActAction::Type {
@@ -479,6 +509,44 @@ pub(crate) fn format_result(result: &Value) -> String {
         }
     }
     if let Some(read) = result.get("read") {
+        let cut: Vec<String> = read["dropped"]
+            .as_object()
+            .map(|dropped| {
+                dropped
+                    .iter()
+                    .filter_map(|(why, count)| Some(format!("{why} {}", count.as_u64()?)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let lists: Vec<String> = read["lists"]
+            .as_array()
+            .map(|lists| {
+                lists
+                    .iter()
+                    .map(|list| {
+                        let role = list["role"].as_str().unwrap_or("list");
+                        let shown = list["shown"].as_u64().unwrap_or(0);
+                        match list["total"].as_u64() {
+                            Some(total) => format!("{role} {shown} of {total} rows"),
+                            None => format!("{role} {shown} loaded rows"),
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if read["complete"].as_bool() == Some(false) || !cut.is_empty() || !lists.is_empty() {
+            let mut parts = Vec::new();
+            if read["complete"].as_bool() == Some(false) {
+                parts.push("tree not read to its end".to_owned());
+            }
+            if !cut.is_empty() {
+                parts.push(format!("left out: {}", cut.join(", ")));
+            }
+            if !lists.is_empty() {
+                parts.push(format!("partly read: {}", lists.join(", ")));
+            }
+            let _ = writeln!(out, "read cut: {}", parts.join("; "));
+        }
         let app = read["app"]["name"].as_str().unwrap_or("");
         let title = read["window"]["title"].as_str().unwrap_or("");
         let wid = read["window"]["id"].as_str().unwrap_or("");
@@ -661,6 +729,48 @@ mod tests {
     }
 
     #[test]
+    fn caps_text_in_bytes_and_refuses_a_blank_app() {
+        // 6,000 Korean characters are 18,000 bytes: past the cap whatever the character count.
+        let long = "가".repeat(6_000);
+        let refused = parse(words(&["fill", "@s1:e2", &long]).iter()).unwrap_err();
+        assert!(refused.contains("16000 bytes"), "{refused}");
+        assert!(parse(words(&["fill", "@s1:e2", &"가".repeat(5_000)]).iter()).is_ok());
+        let command = AppActCommand {
+            target: None,
+            action: AppActAction::Fill {
+                r#ref: "@s1:e2".to_owned(),
+                text: long,
+            },
+        };
+        assert!(!command.valid());
+        let bell = AppActCommand {
+            target: None,
+            action: AppActAction::Fill {
+                r#ref: "@s1:e2".to_owned(),
+                text: "a\u{7}b".to_owned(),
+            },
+        };
+        assert!(!bell.valid());
+        assert!(parse(words(&["read", "--app", "  "]).iter()).is_err());
+        let trimmed = parse(words(&["read", "--app", " Slack "]).iter()).unwrap();
+        assert_eq!(
+            trimmed.command.target.and_then(|target| target.app).as_deref(),
+            Some("Slack")
+        );
+    }
+
+    #[test]
+    fn a_send_whose_answer_was_lost_is_unconfirmed_never_retried_blind() {
+        for error in [HostCallError::TimedOut, HostCallError::Unreachable] {
+            let (code, next) = refusal(error, true);
+            assert_eq!(code, "unconfirmed");
+            assert!(next.contains("hide app read"), "{next}");
+        }
+        assert_eq!(refusal(HostCallError::TimedOut, false).0, "timed_out");
+        assert_eq!(refusal(HostCallError::Busy, true).0, "busy");
+    }
+
+    #[test]
     fn rejects_invalid_refs_and_unknown_verbs() {
         assert!(parse(words(&["click", "e3"]).iter()).is_err());
         assert!(parse(words(&["fill", "1", "hi"]).iter()).is_err());
@@ -688,6 +798,17 @@ mod tests {
         });
         let text = format_result(&ok);
         assert!(text.contains("status: ok  changed: true  via: set_value"));
+        assert!(!text.contains("read cut"), "{text}");
+        let mut cut = ok.clone();
+        cut["read"]["complete"] = json!(true);
+        cut["read"]["dropped"] = json!({"bytes": 12});
+        cut["read"]["lists"] = json!([{"role": "list", "shown": 40, "total": 900, "range": "complete"}]);
+        assert!(
+            format_result(&cut)
+                .contains("read cut: left out: bytes 12; partly read: list 40 of 900 rows"),
+            "{}",
+            format_result(&cut)
+        );
         assert!(text.contains("window: Slack · Self DM (w-1, r-2)"));
         assert!(text.contains("field @s2:e2 \"Message\" = \"안녕\""));
 
