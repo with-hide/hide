@@ -2773,7 +2773,12 @@ async fn scoped_client_loop(
                                                 )
                                             },
                                         ) {
-                                            screen_notes.asked(&id, asked);
+                                            // Too many notes wait for the host: the request is
+                                            // refused, its question taken down (review O5).
+                                            if !screen_notes.asked(&id, asked) {
+                                                core.desk_withdraw_screen_ask(id);
+                                                result["takeover"]["asked"] = serde_json::json!("failed");
+                                            }
                                         }
                                         result
                                     }
