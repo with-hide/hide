@@ -3204,11 +3204,6 @@ fn notice_pass(
         .as_ref()
         .is_some_and(|pass| !pass.withdrawn.is_empty() || !pass.rings.is_empty());
     for ring in pass.into_iter().flat_map(|pass| pass.rings) {
-        if ring.notice.kind.stays_here() {
-            let placed = desktop.route_here(&ring, at);
-            record_ring(notifier, &mut judged, ring, &placed, false, false);
-            continue;
-        }
         let placed = desktop.route(&ring, at, |tag, peer| {
             notifier.can_deliver(tag, &Recipient::Peer(peer.to_owned()), MAX_COMPUTERS)
         });
@@ -4041,9 +4036,7 @@ mod tests {
         }
     }
 
-    /// PRD external-connections B21, B22: a connection request is told to
-    /// this machine's windows alone. No phone is rung for it, not even one
-    /// that is rung beside the computer, nor one counts it.
+    /// An old snapshot cannot ring for a retired request.
     #[test]
     fn a_connection_request_never_reaches_a_phone() {
         let request = hide_core::agent_state::push::OwnAsks::read(
@@ -4083,8 +4076,7 @@ mod tests {
                 pass(&lists[1], at + crate::notifier::SETTLE).is_none(),
                 "in use {in_use}: no phone is rung"
             );
-            let told = frames.try_recv().is_ok();
-            assert_eq!(told, in_use, "in use {in_use}: the windows are told");
+            assert!(frames.try_recv().is_err());
         }
     }
 

@@ -558,18 +558,7 @@ impl Notifier {
         if rows.is_empty() {
             return;
         }
-        // A line that stays on this machine goes alone; the others as one.
-        let mut batch = Vec::new();
-        for (row, word) in rows.into_iter().zip(words) {
-            if word.kind.stays_here() {
-                self.send(vec![(row, word)], unix_ms, pass);
-            } else {
-                batch.push((row, word));
-            }
-        }
-        if !batch.is_empty() {
-            self.send(batch, unix_ms, pass);
-        }
+        self.send(rows.into_iter().zip(words).collect(), unix_ms, pass);
     }
 
     /// One notice for `lines`, each already kept rung: a line's own, or a

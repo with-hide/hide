@@ -119,10 +119,6 @@ mod tests {
             device: "mac".into(),
             pane_id: "w1:p1".into(),
         };
-        let request = NoticePlace::Request {
-            device: "mac".into(),
-            id: "r1".into(),
-        };
         let resting = NoticePlace::Bot {
             device: "mac".into(),
             bot: Some("hide".into()),
@@ -132,7 +128,6 @@ mod tests {
             items: vec![
                 notice(NoticeKind::AgentTurn, pane, AgentGroup::NeedsYou),
                 mission("mac", "m1"),
-                notice(NoticeKind::ConnectionRequest, request, AgentGroup::NeedsYou),
                 notice(
                     NoticeKind::BotThreadReadQuestion,
                     resting.clone(),
