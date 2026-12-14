@@ -436,7 +436,7 @@ async fn a_local_terminal_keeps_its_registered_checkouts_memory() {
     let device = hide_platform::host::machine_id().unwrap();
     let id = hide_project::project_id(&device, &project);
     {
-        let mut store =
+        let store =
             hide_memory::MemoryStore::open(&hide_memory::database_path(&env.state_dir)).unwrap();
         store.ensure_project(&id, &project, &device).unwrap();
         store.set_enabled(&id, true, true).unwrap();
