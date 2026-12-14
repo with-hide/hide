@@ -416,7 +416,7 @@ fn talk(env: &Env, command: &DeskThreadCommand, json: bool) -> Result<(), String
     crate::thread_cli::run_command(env, &command, json, crate::thread_cli::Spelling::Bot)
 }
 
-/// `hide bot join <code>`: takes the bot the operator made in Settings
+/// `hide bot join <code>`: takes a connection made in the bot overview
 /// with this code. The key is kept in `join.pending` before it is sent, so
 /// an answer lost on the way, or a Hide not running, loses nothing: the same
 /// command run again sends the same key, which the core then answers as the
@@ -512,10 +512,10 @@ fn keep_joined_key(folder: &Path, name: &str, key: &str) -> Result<(), Refusal> 
             Ok(Some(_)) | Err(()) => return Err(taken()),
             Ok(None) => {}
         }
-        if !matches!(read_key(&key_path(folder, name, Kept::Requested)), Ok(None))
-            && !matches!(read_key(&key_path(folder,name,Kept::Requested)),Ok(Some(old)) if old.key==key)
-        {
-            return Err(taken());
+        match read_key(&key_path(folder, name, Kept::Requested)) {
+            Ok(None) => {}
+            Ok(Some(old)) if old.key == key => {}
+            _ => return Err(taken()),
         }
         let bytes = serde_json::to_vec(&KeyFile {
             schema_version: KEY_SCHEMA_VERSION,
@@ -581,7 +581,7 @@ fn remove_join(folder: &Path, key: &str) {
 /// approved before it stopped. Do not reuse an unknown key or overwrite
 /// a different key of that name. Leave files alone on a transport error.
 fn recover_requests(env: &Env, folder: &Path) -> Result<(), Refusal> {
-    for name in names(folder, false)? {
+    for name in names(folder, Kept::Requested)? {
         if env
             .access
             .as_ref()
@@ -640,7 +640,7 @@ fn status(env: &Env) -> Result<Value, Refusal> {
     refuse_in_pane(env)?;
     let folder = hide_kit::layout::access_keys(&env.home);
     recover_requests(env, &folder)?;
-    let Some(key) = chosen(env, &folder, true)? else {
+    let Some(key) = chosen(env, &folder)? else {
         return Ok(json!({"state": "not_connected"}));
     };
     let answer = ask(
@@ -664,7 +664,7 @@ fn leave(env: &Env) -> Result<Value, Refusal> {
     refuse_in_pane(env)?;
     let folder = hide_kit::layout::access_keys(&env.home);
     recover_requests(env, &folder)?;
-    let key = chosen(env, &folder, true)?.ok_or_else(|| Refusal::new("access_not_connected"))?;
+    let key = chosen(env, &folder)?.ok_or_else(|| Refusal::new("access_not_connected"))?;
     let answer = ask(
         env,
         AccessAsk::Leave {
@@ -708,7 +708,7 @@ pub(crate) fn tool_key(env: &Env) -> Result<Option<String>, String> {
     }
     let folder = hide_kit::layout::access_keys(&env.home);
     recover_requests(env, &folder).map_err(|e| e.code)?;
-    chosen(env, &folder, true)
+    chosen(env, &folder)
         .map(|key| key.map(|k| k.key))
         .map_err(|e| e.code)
 }
@@ -754,16 +754,14 @@ fn ask(env: &Env, ask: AccessAsk) -> Result<Value, Refusal> {
 }
 
 /// The connection `HIDE_BOT` (or `HIDE_ACCESS`) names, or the only one this home keeps.
-/// `keys_only` counts approved keys alone: a command other than `hide
-/// access` runs only as a connected tool.
-fn chosen(env: &Env, folder: &Path, keys_only: bool) -> Result<Option<Key>, Refusal> {
+fn chosen(env: &Env, folder: &Path) -> Result<Option<Key>, Refusal> {
     if let Some(name) = &env.access {
         return match kept(folder, name)? {
-            Some(key) if !keys_only || key.kept == Kept::Connected => Ok(Some(key)),
+            Some(key) if key.kept == Kept::Connected => Ok(Some(key)),
             _ => Err(Refusal::new("access_not_connected")),
         };
     }
-    let mut names = names(folder, keys_only)?;
+    let mut names = names(folder, Kept::Connected)?;
     match names.len() {
         0 => Ok(None),
         1 => kept(folder, &names.remove(0)),
@@ -771,8 +769,8 @@ fn chosen(env: &Env, folder: &Path, keys_only: bool) -> Result<Option<Key>, Refu
     }
 }
 
-/// The names this home keeps a file for, approved keys alone when asked.
-fn names(folder: &Path, keys_only: bool) -> Result<Vec<String>, Refusal> {
+/// Names with files of the selected kind in this home.
+fn names(folder: &Path, kind: Kept) -> Result<Vec<String>, Refusal> {
     let entries = match std::fs::read_dir(folder) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -783,8 +781,7 @@ fn names(folder: &Path, keys_only: bool) -> Result<Vec<String>, Refusal> {
         .filter_map(|entry| {
             let path = entry.path();
             let extension = path.extension()?.to_str()?;
-            let counted =
-                extension == KEY_EXTENSION || (!keys_only && extension == REQUEST_EXTENSION);
+            let counted = extension == kind.extension();
             let name = path.file_stem()?.to_str()?;
             (counted && valid_name(name)).then(|| name.to_owned())
         })
@@ -880,7 +877,7 @@ fn fresh_key() -> Result<String, Refusal> {
 }
 
 /// The kind of connection, in words: a bot connection with the bot it
-/// talks with, or a full one.
+/// talks with.
 fn mode_words(value: &Value) -> String {
     match value["mode"]["kind"].as_str() {
         Some("bot") => format!(
@@ -901,10 +898,12 @@ fn draw(verb: &Verb, value: &Value) -> String {
             "Connected to Hide as {name} ({}).\nEvery hide command from this home now runs as {name}; a home that keeps several connections' keys picks one with HIDE_BOT=<name>.\nWhat the connection may do: hide guide bots.\n",
             mode_words(value)
         ),
-(_, "guidance"|"operator")=>format!("{}\n",value["next_action"].as_str().unwrap_or_default()),
+        (_, "guidance" | "operator") => {
+            format!("{}\n",value["next_action"].as_str().unwrap_or_default())
+        }
         (_, "connected") => format!("Connected as {name} · {}\n", mode_words(value)),
-(_, "left")=>format!("Removed the key for {name}.\n"),
-_=>"Run hide directly on this computer. To connect to one bot, use a code from its overview.\n".to_owned(),
+        (_, "left") => format!("Removed the key for {name}.\n"),
+        _ => "Run hide directly on this computer. To connect to one bot, use a code from its overview.\n".to_owned(),
     }
 }
 
@@ -1188,7 +1187,10 @@ mod tests {
             other.message
         );
         // An unfinished join is no key a command runs with.
-        assert_eq!(names(&folder, false).ok().unwrap(), Vec::<String>::new());
+        assert_eq!(
+            names(&folder, Kept::Requested).ok().unwrap(),
+            Vec::<String>::new()
+        );
         remove_join(&folder, &"0".repeat(64));
         assert!(folder.join(JOIN_FILE).exists(), "another key's join stays");
         remove_join(&folder, &first);

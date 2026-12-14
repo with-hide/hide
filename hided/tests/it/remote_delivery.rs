@@ -1435,7 +1435,7 @@ fn a_switch_leaves_on_its_helper_a_device_whose_hide_would_not_be_back_alone() -
 /// while the core was stopped, since no agent here answers a post.
 #[test]
 #[ignore = "external lane requires this worktree's CLI binaries (scripts/verify-cargo.sh cli)"]
-fn a_reply_file_on_the_device_reads_at_a_connection_as_this_machines_copy() -> Result<()> {
+fn a_reply_file_on_the_device_reads_directly_as_this_machines_copy() -> Result<()> {
     Fixture::journey(|fixture| {
         let project = fixture.remote.environment.home.join("project");
         let opened = project.join("notes.md");
@@ -1503,7 +1503,7 @@ fn a_reply_file_on_the_device_reads_at_a_connection_as_this_machines_copy() -> R
             .with_context(|| format!("the older conversation's thread: {}", listed.out))?
             .to_string();
         let reply_file = || -> Result<Option<Value>> {
-            let read = tool.run(&["thread", "read", &thread, "--json"]);
+            let read = tool.run(&["bot", "read", &thread, "--json"]);
             ensure!(read.ok, "{}", read.out);
             let page = read.json();
             let file = page["value"]["items"]

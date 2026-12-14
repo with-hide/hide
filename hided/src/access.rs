@@ -195,41 +195,39 @@ pub(crate) fn answer_bootstrap(
         note("access.from_pane", None, "access_from_pane");
         return (refused("access_from_pane"), None);
     }
-    let key_sha256 = match ask {
-        AccessAsk::Join { key, .. }
-        | AccessAsk::Status { key }
-        | AccessAsk::Leave { key }
-        | AccessAsk::Use { key, .. }
-            if valid_key(key) =>
-        {
-            Some(key_hash(key))
-        }
-        AccessAsk::Local { .. } => None,
-        _ => return (refused("invalid_request"), None),
-    };
     let call = match ask {
-        AccessAsk::Join { code, .. } => {
-            // A code is a code or nothing: a malformed one says what a
-            // spent one does, so its shape tells a guesser nothing more.
+        AccessAsk::Join { code, key } if valid_key(key) => {
             let Some(code) = normalize_code(code) else {
                 note("access.join_refused", None, "access_code_invalid");
                 return (refused("access_code_invalid"), None);
             };
             Call::Join {
                 code,
-                key_sha256: key_sha256.expect("join key"),
+                key_sha256: key_hash(key),
                 program: program_of(peer),
             }
         }
-        AccessAsk::Status { .. } => Call::Status {
-            key_sha256: key_sha256.expect("status key"),
+        AccessAsk::Status { key } if valid_key(key) => Call::Status {
+            key_sha256: key_hash(key),
         },
-        AccessAsk::Leave { .. } => Call::Leave {
-            key_sha256: key_sha256.expect("leave key"),
+        AccessAsk::Leave { key } if valid_key(key) => Call::Leave {
+            key_sha256: key_hash(key),
         },
         AccessAsk::Use { folder, .. } | AccessAsk::Local { folder } => {
-            let folder = folder.as_deref();
-            return match use_credential(peer, request, key_sha256, folder, registry, core, port) {
+            let key_sha256 = match ask {
+                AccessAsk::Use { key, .. } if valid_key(key) => Some(key_hash(key)),
+                AccessAsk::Local { .. } => None,
+                _ => return (refused("invalid_request"), None),
+            };
+            return match use_credential(
+                peer,
+                request,
+                key_sha256,
+                folder.as_deref(),
+                registry,
+                core,
+                port,
+            ) {
                 Ok(path) => match hide_platform::path::to_wire(&path) {
                     Ok(reference) => (json!({"ok": true, "reference": reference}), Some(path)),
                     Err(_) => (refused("reference_unavailable"), Some(path)),
@@ -237,6 +235,7 @@ pub(crate) fn answer_bootstrap(
                 Err(reason) => (refused(&reason), None),
             };
         }
+        _ => return (refused("invalid_request"), None),
     };
     match core.access(call) {
         Ok(access) => (json!({"ok": true, "access": access}), None),
@@ -402,9 +401,7 @@ pub(crate) fn fresh_code() -> Option<String> {
     )
 }
 
-/// The program that ran `hide bot request`, as the kernel names the
-/// requesting process's parent: its file where the system says, else its
-/// name. Shown to the operator beside the request, never trusted.
+/// The program joining with this code, for display only.
 fn program_of(peer: i32) -> Option<String> {
     let parent = hide_platform::process::parent_of(u32::try_from(peer).ok()?).ok()?;
     match hide_platform::process::image_of(parent) {

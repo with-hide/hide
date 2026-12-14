@@ -1257,6 +1257,8 @@ pub(crate) fn register_code_owned(
         // whatever the agent or its machine is called later.
         session: match actor.core_address() {
             Some(_) => authority.caller.clone(),
+            // Actor::operator binds its session to its stable screen id.
+            None if actor.operator_owned() => actor.pane_id.clone(),
             None => actor.name.clone(),
         },
         instance: actor.pane_id.clone(),

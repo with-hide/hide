@@ -183,6 +183,12 @@ async fn the_bot_words_answer_as_the_thread_words_and_a_bot_connection_runs_noth
     // B16, B33: a bot connection talks with its bot and does nothing else.
     for args in [
         &["bot", "status", "--all", "--json"][..],
+        &[
+            "bot", "send", "hide", "--body", "test", "--intent", "t", "--from", "Muse", "--json",
+        ],
+        &[
+            "bot", "reply", "1", "--from", "Muse", "--body", "test", "--intent", "r", "--json",
+        ],
         &["bot", "list", "b1"],
         &["agent", "list"],
         &["ps", "--json"],
@@ -200,7 +206,7 @@ async fn the_bot_words_answer_as_the_thread_words_and_a_bot_connection_runs_noth
         .refused(hide_core::access::BOT_UNKNOWN);
     local
         .run(&[
-            "bot", "send", "nosuch", "--body", "hi", "--intent", "k", "--json",
+            "bot", "send", "nosuch", "--body", "hi", "--intent", "k", "--from", "Muse", "--json",
         ])
         .refused(hide_core::access::BOT_UNKNOWN);
     let connections = local.run(&["bot", "status", "--all", "--json"]);
