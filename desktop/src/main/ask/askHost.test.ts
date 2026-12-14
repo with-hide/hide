@@ -3,7 +3,7 @@ import { ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL } from "../../channel";
 import type { AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 
 // A stand-in Electron: windows that record what they are sent, the IPC handlers the host registers, one display.
-const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>() }));
+const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null }));
 type FakeWindow = { options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; webContents: unknown };
 vi.mock("electron", () => {
   class BrowserWindow {
@@ -25,6 +25,7 @@ vi.mock("electron", () => {
     setBounds(bounds: AdRect) { this.bounds = bounds; }
     getBounds() { return this.bounds; }
     setAlwaysOnTop() {}
+    setContentProtection() {}
     setVisibleOnAllWorkspaces() {}
     showInactive() { this.visible = true; }
     show() { this.visible = true; }
@@ -45,7 +46,8 @@ vi.mock("electron", () => {
     globalShortcut: { register: () => true, unregister: () => undefined },
     systemPreferences: { isTrustedAccessibilityClient: () => true, getMediaAccessStatus: () => "granted" },
     shell: { openExternal: () => Promise.resolve() },
-    desktopCapturer: { getSources: () => Promise.resolve([]) },
+    // Windows' own pictures answer when a test says so (`world.windowSources`), else at once with none.
+    desktopCapturer: { getSources: (options: { types: string[] }) => (options.types[0] === "window" && world.windowSources) || Promise.resolve([]) },
   };
 });
 const { AskHost } = await import("./askHost");
@@ -104,9 +106,30 @@ function setup() {
 beforeEach(() => {
   world.windows.length = 0;
   world.ipc.clear();
+  world.windowSources = null;
 });
 
 describe("a press", () => {
+  it("gives the small window the keyboard and shows the overlay before the windows' pictures are in, and the window's bundle carries its picture once they are", async () => {
+    const sources = deferred<unknown[]>();
+    world.windowSources = sources.promise;
+    const { host, reads, frames, updates } = setup();
+    await host.press();
+    await flush();
+    // The pictures took about 3 s on Windows; nothing waits for them but the bundle.
+    const ask = world.windows.find((window) => String((window.options.webPreferences as { preload?: string } | undefined)?.preload).endsWith("ask-preload.js"))!;
+    expect([ask.visible, world.windows.filter((window) => window.options.focusable === false).every((window) => window.visible)]).toEqual([true, true]);
+    reads.get("w-1")!.resolve(tree("hello"));
+    frames.resolve(new Map());
+    await flush();
+    expect(updates().map((update) => update.state)).toEqual(["reading"]);
+    const thumbnail = { isEmpty: () => false, getSize: () => ({ width: 1200, height: 800 }), crop: () => thumbnail, resize: () => thumbnail, toJPEG: () => Buffer.from("jpeg") };
+    sources.resolve([{ id: "window:1:0", thumbnail }]);
+    await flush();
+    expect(updates().map((update) => update.state)).toEqual(["reading", "ready"]);
+    expect((updates()[1]!.bundle as unknown as { image: { source: string } }).image.source).toBe("window");
+  });
+
   it("reads the front window first, by the screen's order, then every other window in that order", async () => {
     const { host, order } = setup();
     await host.press();

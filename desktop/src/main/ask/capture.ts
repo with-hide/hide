@@ -3,7 +3,7 @@
 // A window pick's picture is that window alone, as it was drawn at the press,
 // whatever stood in front of it (Electron's window source of the window
 // agent-desktop names `w-<n>`, `window:<n>:0`), every window's taken in one
-// capture at the press; a window with none has no picture, never a cut of the
+// capture started at the press, at the window's own pixels; a window with none has no picture, never a cut of the
 // screen with other windows in it. A region's picture is cut from one capture of
 // every display taken at the press, before anything of the app's own shows,
 // since a region is what the screen showed there. Either is scaled to the
@@ -120,9 +120,25 @@ export async function captureWindowPictures(): Promise<WindowPictures | null> {
   return pictures;
 }
 
-/** The picture of the window agent-desktop names `id`, showing `frame`; null when the press took none of it. */
-export function windowImage(pictures: WindowPictures | null, id: string, frame: AdRect, takenAt: number): AskImage | null {
-  const number = Number(/^w-(\d+)$/.exec(id)?.[1]);
+/**
+ * The picture of `window` (agent-desktop's id and listed bounds), cut to
+ * `frame`, what a person sees of it, and never larger than the window's own
+ * `pixelsPerUnit` pixels; null when the press took none of it. On Windows the
+ * system's picture is of the listed bounds, invisible resize border included,
+ * so the cut keeps the picture and the bundle's positions on the same pixels.
+ */
+export function windowImage(pictures: WindowPictures | null, window: { id: string; bounds?: AdRect }, frame: AdRect, pixelsPerUnit: number, takenAt: number): AskImage | null {
+  const number = Number(/^w-(\d+)$/.exec(window.id)?.[1]);
   const picture = Number.isFinite(number) ? pictures?.get(number) : undefined;
-  return picture ? toImage(picture, frame, "window", takenAt, true) : null;
+  if (!picture) return null;
+  const listed = window.bounds ?? frame;
+  const shown = intersect(listed, frame) ?? listed;
+  const size = picture.getSize();
+  const scale = size.width / listed.width;
+  const pixels = { x: Math.round((shown.x - listed.x) * scale), y: Math.round((shown.y - listed.y) * scale), width: Math.round(shown.width * scale), height: Math.round(shown.height * scale) };
+  const cut = pixels.x > 0 || pixels.y > 0 || pixels.width < size.width || pixels.height < size.height ? picture.crop(pixels) : picture;
+  // A small window comes enlarged to the capture's box; it goes back to its own pixels, which hold all its detail.
+  const own = { width: Math.round(shown.width * pixelsPerUnit), height: Math.round(shown.height * pixelsPerUnit) };
+  const image = pixels.width > own.width + 1 ? cut.resize({ ...own, quality: "best" }) : cut;
+  return toImage(image, shown, "window", takenAt, true);
 }
