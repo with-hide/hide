@@ -24,6 +24,7 @@ import { advanceHint, clearHint, holdModifiers, idleHint, modifiersOf, NO_MODIFI
 import { browserBridge, CHECK_UPDATES_COMMAND, COPY_DIAGNOSTICS_COMMAND, hostBridge, keySystem, OPEN_HIDE_BOT_COMMAND, SETUP_COMMAND } from "./host";
 import { readViewer, remoteCommands, subscribeViewer } from "./remoteView";
 import { useSetupWalk } from "./FirstRunWizard";
+import { DEFAULT_BOT } from "./deskRoom";
 import { numberedTabs, sidebarNumbers, type NumberedState } from "./numbering";
 import { numberedBots } from "./deskBots";
 import { frontDeviceId } from "./devices";
@@ -778,9 +779,10 @@ export function installKeyboard(actions: Actions): () => void {
       ui().openSettings("about");
       return;
     }
-    // Ask with a hotkey's small window asked for Hide: its conversation is kept in Hide Bot's room.
+    // Ask with a hotkey's small window asked for Hide: its conversation is kept in Hide Bot's room, on the side
+    // the core moved to it, whatever the room showed before.
     if (id === OPEN_HIDE_BOT_COMMAND) {
-      actions.openDesk();
+      actions.openDeskBot(DEFAULT_BOT);
       return;
     }
     // The `?` of the window that shows this page as another machine's screen asks for this machine's diagnostics (issue 3786).
