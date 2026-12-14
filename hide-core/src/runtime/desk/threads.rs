@@ -2801,8 +2801,9 @@ impl Runtime {
             message.once = false;
             message
         });
-        let mut message = message;
-        if let Some(ask) = message.as_mut().and_then(|message| message.hotkey.take()) {
+        // The window stays on the message too, so a start its agent never
+        // takes puts it back in line with its window (review N3).
+        if let Some(ask) = message.as_ref().and_then(|message| message.hotkey.clone()) {
             self.desk_hotkey_started(number, ask);
         }
         let Some(fold) = fold else {
