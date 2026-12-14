@@ -318,26 +318,23 @@ impl Runtime {
                 (thread, item)
             }
         };
-        // The window a source message was asked over becomes its
-        // conversation's for `hide app` when that message's turn starts,
-        // never while it waits behind a turn under way (mission-156 round 2,
-        // A2, review N1).
+        // A source message carries the window it was asked over, or none,
+        // in its thread's line: that becomes its conversation's for
+        // `hide app` when the message's turn starts, never while it waits
+        // behind a turn under way (mission-156 round 2, A2, review N1, N3).
+        // The message just taken is the last in the line (no turn starts
+        // before `desk_dispatch` below); a reply that did not join the line
+        // (a command left out) carries nothing.
         if source.is_some()
-            && let Some(picked) = send.picked.take()
+            && let Some(body) = self.desk.threads.body_mut(thread)
+            && let Some(message) = body
+                .queued
+                .last_mut()
+                .filter(|last| send.thread.is_none() || item == Some(last.id))
         {
-            // The message just taken is the last in its thread's line (no
-            // turn starts before `desk_dispatch` below); a reply that did
-            // not join the line (a command left out) holds nothing.
-            let waiting = self
-                .desk
-                .threads
-                .body(thread)
-                .and_then(|body| body.queued.last())
-                .map(|message| message.id)
-                .filter(|last| send.thread.is_none() || item == Some(*last));
-            if let Some(message) = waiting {
-                self.desk_hold_picked(thread, message, picked);
-            }
+            message.hotkey = Some(crate::model::DeskHotkeyAsk {
+                picked: send.picked.take(),
+            });
         }
         // The box it was written in is sent from: the seat it opened ahead
         // is the message's now (mission-132).
@@ -896,6 +893,7 @@ impl Runtime {
                 .filter(|message| message.id != body.head.item)
                 .map(|message| DeskQueuedMessage {
                     to_agent: None,
+                    hotkey: None,
                     ..message.clone()
                 })
                 .collect(),
@@ -2115,6 +2113,15 @@ pub(super) mod tests {
             "message_size"
         );
         assert_eq!(kept(&runtime, 1).as_deref(), Some("w-2"));
+        // A hotkey message sent without a window: from its turn on, the
+        // conversation has none, never an earlier message's (review N3).
+        call(
+            &mut runtime,
+            json!({"send": {"text": "칩 없이", "source": "hotkey"}}),
+        )
+        .unwrap();
+        let _third = sent(&received);
+        assert_eq!(kept(&runtime, 1), None);
     }
 
     /// Mission-156, E2 to E4: every hotkey message to a bot joins its one

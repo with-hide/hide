@@ -2801,8 +2801,9 @@ impl Runtime {
             message.once = false;
             message
         });
-        if let Some(started) = message.as_ref().map(|message| message.id) {
-            self.desk_message_started(number, started);
+        let mut message = message;
+        if let Some(ask) = message.as_mut().and_then(|message| message.hotkey.take()) {
+            self.desk_hotkey_started(number, ask);
         }
         let Some(fold) = fold else {
             let Some(message) = message else {
@@ -2943,35 +2944,13 @@ impl Runtime {
             .map(|(_, picked)| picked)
     }
 
-    /// Holds `picked` for message `message` of `thread` until its turn
-    /// starts (`desk_start_queued_head`), the oldest let go past
-    /// `PICKED_KEPT`.
-    pub(super) fn desk_hold_picked(
-        &mut self,
-        thread: u64,
-        message: u64,
-        picked: crate::model::DeskPicked,
-    ) {
-        self.desk
-            .picked_waiting
-            .push_back((thread, message, picked));
-        while self.desk.picked_waiting.len() > super::PICKED_KEPT {
-            self.desk.picked_waiting.pop_front();
-        }
-    }
-
-    /// Message `message` of `thread` starts its turn: the window it was
-    /// asked over, if it was a hotkey message, is its conversation's now.
-    fn desk_message_started(&mut self, thread: u64, message: u64) {
-        let Some(at) = self
-            .desk
-            .picked_waiting
-            .iter()
-            .position(|(kept, id, _)| *kept == thread && *id == message)
-        else {
-            return;
-        };
-        if let Some((_, _, picked)) = self.desk.picked_waiting.remove(at) {
+    /// A hotkey message of `thread` starts its turn: the window it was
+    /// asked over is its conversation's now, and one sent without a window
+    /// leaves the conversation with none, so no act goes to an earlier
+    /// message's window (review N3).
+    fn desk_hotkey_started(&mut self, thread: u64, ask: crate::model::DeskHotkeyAsk) {
+        self.desk.picked.retain(|(kept, _)| *kept != thread);
+        if let Some(picked) = ask.picked {
             self.desk_keep_picked(thread, picked);
         }
     }

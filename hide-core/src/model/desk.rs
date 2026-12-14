@@ -1173,6 +1173,22 @@ pub struct DeskQueuedMessage {
     /// reply sent again with it answers this message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<String>,
+    /// A message asked with the hotkey, and the window it was asked over
+    /// if it carried one (mission-156 round 2, A2): when its turn starts,
+    /// that window, or none, is its conversation's for `hide app`
+    /// (`Runtime::desk_caller_picked`). It goes with the message, so a
+    /// message that waits, is taken back or is cancelled takes its window
+    /// along (review N1, N3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hotkey: Option<DeskHotkeyAsk>,
+}
+
+/// What a hotkey message carries for `hide app` (`DeskQueuedMessage::hotkey`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskHotkeyAsk {
+    /// The window it was asked over; none when it was sent without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked: Option<DeskPicked>,
 }
 
 /// Messages that wait at once, and messages marked to go ahead of a

@@ -208,13 +208,6 @@ pub(super) struct Desk {
     /// acts on it by default); never stored, since a window's id does not
     /// outlive its app.
     picked: std::collections::VecDeque<(u64, crate::model::DeskPicked)>,
-    /// A hotkey message's window while the message waits in its thread's
-    /// line, by thread and message: it becomes the conversation's window
-    /// when that message's turn starts (`desk_start_queued_head`), never
-    /// before, so a turn under way keeps acting on its own message's window
-    /// (mission-156 round 2, review N1); the oldest let go past
-    /// [`PICKED_KEPT`].
-    picked_waiting: std::collections::VecDeque<(u64, u64, crate::model::DeskPicked)>,
     /// What the label pipeline reads of the threads and says back
     /// (`labels.rs`, PRD bot-thread-analysis).
     labels: labels::DeskLabels,
@@ -1665,6 +1658,7 @@ impl Runtime {
             author: opener,
             // A post's key is its thread's line's (`ThreadLine::intent`).
             intent: None,
+            hotkey: None,
         });
         let thread = self.desk.threads.create(line, body);
         self.desk_fetch_adapter(thread, agent);
@@ -1827,6 +1821,7 @@ impl Runtime {
             to_agent,
             author,
             intent,
+            hotkey: None,
         });
         self.desk.threads.changed(thread);
         self.desk_fetch_adapter(thread, agent);
@@ -1956,6 +1951,7 @@ impl Runtime {
                 to_agent,
                 author,
                 intent,
+                hotkey: None,
             },
         );
     }
@@ -7828,6 +7824,7 @@ mod tests {
                 to_agent: None,
                 author: Default::default(),
                 intent: None,
+                hotkey: None,
             });
         runtime.desk.threads.changed(thread);
         let ready = |runtime: &mut Runtime, state: DeskAgentState| {
