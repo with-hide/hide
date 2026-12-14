@@ -643,6 +643,23 @@ mod tests {
         assert!(waits.take(&here).is_ok());
         drop(other);
 
+        // Local names and former keys share a single wait allowance.
+        let local = Waits::default();
+        let held: Vec<_> = (0..DESK_CONNECTION_IN_FLIGHT)
+            .map(|_| {
+                local
+                    .take(&access_caller_id(hide_core::access::LOCAL, None))
+                    .unwrap()
+            })
+            .collect();
+        let converted = access_caller_id("operator00000000000000ff", Some("/work"));
+        assert_eq!(
+            local.take(&converted).err().as_deref(),
+            Some(hide_core::access::IN_FLIGHT)
+        );
+        drop(held);
+        assert!(local.take(&converted).is_ok());
+
         // Every connection's together stop at WAITS_MAX.
         let waits = Waits::default();
         let all: Vec<_> = (0..WAITS_MAX)

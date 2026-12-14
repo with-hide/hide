@@ -152,7 +152,7 @@ One row is one thing the screen names. A word in the last column is not used for
 | Put a suggestion aside for now; it can rise once more | skip | 넘어가기 | スキップ | 跳过 | Don't do this, 안 함, しない, 不处理 for a suggestion |
 | Where Hide AI reads its signals, in ⚙ | where to read | 읽을 곳 | 読む場所 | 读取哪里 | one switch per signal |
 | A point where an agent lost time though nothing failed, and its four kinds | thing to improve: No doc, Searched again, Wrong guess, Tool or setting | 개선할 점: 문서 없음, 다시 찾음, 잘못 짐작, 도구·설정 불편 | 改善点: ドキュメントなし, 再検索, 推測ミス, ツール・設定の不便 | 可改进之处: 缺少文档, 重复查找, 猜错了, 工具或设置不便 | 문제, 실패 for a point (nothing failed) |
-| The two kinds of outside connection: talking to one Hide bot, or working as the operator | Bot connection, Full connection | 봇 연결, 전체 연결 | ボット接続, 全体接続 | 机器人连接, 全部连接 | 봇 공간, own space, 모드 (the modes are gone) |
+| A connection for talking to one Hide bot | Bot connection | 봇 연결 | ボット接続 | 机器人连接 | 봇 공간, own space, 모드 (the modes are gone) |
 | Agent family names | Claude Code, Codex, Grok, Pi, omp, Antigravity | as written | as written | as written | 代理 for an agent in zh |
 | Reasoning level | effort | effort | effort | effort | translated |
 | The bot built into Hide (code: Desk) | Hide Bot | Hide Bot | Hide Bot | Hide Bot | Desk, 데스크 for the bot (the room's `데스크` of views keeps its word) |

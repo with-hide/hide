@@ -23,11 +23,9 @@ use crate::model::{AccessConnectionSnapshot, AccessInviteSnapshot, AccessSnapsho
 pub(crate) struct AccessRuntime {
     state: Access,
     store: Option<LatestFile<Stored>>,
-    /// Counts what moves the section: the list, the tools' starts.
+    /// The bot list revision and the last one published to screens.
     edit: u64,
-    /// The inputs the section was made from: this edit and the mission
-    /// book's, so a snapshot read whose inputs did not move makes nothing.
-    composed: Option<(u64, u64)>,
+    composed: Option<u64>,
 }
 
 /// The connection list's file, read before the runtime lock is taken. A
@@ -143,7 +141,7 @@ impl Runtime {
             .state
             .connections()
             .iter()
-            .filter_map(|connection| connection.mode.bot())
+            .map(|connection| connection.mode.bot())
             .filter(|bot| self.desk_bot_gone(bot))
             .map(str::to_owned)
             .collect();
@@ -297,7 +295,7 @@ impl Runtime {
                 };
                 // A bot connection runs nothing while Hide Bot is off, and
                 // stands to run again once it is on (D-22, B30).
-                if connection.mode.bot().is_some() && self.desk_posts() == DeskPosts::Off {
+                if self.desk_posts() == DeskPosts::Off {
                     return Err(crate::access::BOT_OFF.to_owned());
                 }
                 if self.access.state.used(&id, now) {
@@ -315,8 +313,9 @@ impl Runtime {
                     self.access_changed(true);
                     Ok(json!({"state": "left", "id": connection.id}))
                 }
-                Standing::Converted(_) => Ok(json!({"state":"left"})),
-                Standing::Ended(_) | Standing::Unknown => Ok(json!({"state": "left"})),
+                Standing::Converted(_) | Standing::Ended(_) | Standing::Unknown => {
+                    Ok(json!({"state": "left"}))
+                }
             },
             Call::List => {
                 self.refresh_access();
@@ -370,7 +369,7 @@ impl Runtime {
     }
 
     /// Bot `bot` was deleted (D-22, B29): its connections end, and so do the
-    /// requests and made connections that name it; a tool's next command
+    /// invitations that name it; a tool's next command
     /// reads [`Ended::BotDeleted`], and a read that waits on its thread ends
     /// with it.
     pub(in crate::runtime) fn access_bot_deleted(&mut self, bot: &str) {
@@ -425,13 +424,11 @@ impl Runtime {
         self.access.state.converted(caller)
     }
 
-    pub(crate) fn access_talker(&self, id: &str) -> Option<(String, Option<String>)> {
-        self.access.state.connection(id).map(|connection| {
-            (
-                connection.name.clone(),
-                connection.mode.bot().map(str::to_owned),
-            )
-        })
+    pub(crate) fn access_talker(&self, id: &str) -> Option<(String, String)> {
+        self.access
+            .state
+            .connection(id)
+            .map(|connection| (connection.name.clone(), connection.mode.bot().to_owned()))
     }
 
     /// Why connection `id` no longer stands.
@@ -446,22 +443,10 @@ impl Runtime {
     /// Connection `id`'s bot took a post or a reply from it (B1): its row's
     /// count moves, and a bot connection's post is counted (D-23, B39).
     pub(crate) fn access_posted(&mut self, id: &str) {
-        let bot = self
-            .access
-            .state
-            .connection(id)
-            .is_some_and(|connection| connection.mode.bot().is_some());
         if self.access.state.posted(id) {
             self.access_changed(true);
-            if bot {
-                self.capture_connection_used(crate::product_analytics::Event::BotConnectionPosted);
-            }
+            self.capture_connection_used(crate::product_analytics::Event::BotConnectionPosted);
         }
-    }
-
-    /// The tools' starts moved in the ledger: the section's counts follow.
-    pub(super) fn access_starts_moved(&mut self) {
-        self.access.edit += 1;
     }
 
     /// The external tool `work` is, as a row or a mission names it: the
@@ -509,38 +494,18 @@ impl Runtime {
             })
     }
 
-    /// Makes the `access` section what the list, the tools' starts and the
-    /// mission book say now, when one of them moved; sent again only when
-    /// it differs.
+    /// The bot list changes only on a connection or invitation edit.
     pub(super) fn refresh_access(&mut self) {
-        let inputs = (self.access.edit, self.missions.book_edit);
-        if self.access.composed == Some(inputs) {
+        if self.access.composed == Some(self.access.edit) {
             return;
         }
-        self.access.composed = Some(inputs);
-        let started = &self.hide_started.access;
-        let missions = &self.missions.book.missions;
+        self.access.composed = Some(self.access.edit);
         let connections = self
             .access
             .state
             .connections()
             .iter()
             .map(|connection| {
-                let agents: Vec<&crate::coordination::started::StartedAgent> = started
-                    .iter()
-                    .filter(|start| start.connection == connection.id)
-                    .map(|start| &start.agent)
-                    .collect();
-                let conducted = missions
-                    .iter()
-                    .filter(|mission| {
-                        mission.status.open()
-                            && agents.iter().any(|agent| {
-                                mission.conductor.actor.pane_id == agent.pane_id
-                                    && mission.conductor.actor.session == agent.session
-                            })
-                    })
-                    .count();
                 AccessConnectionSnapshot {
                     id: connection.id.clone(),
                     name: connection.name.clone(),
@@ -549,8 +514,9 @@ impl Runtime {
                     created_ms: connection.created_ms,
                     last_used_ms: connection.last_used_ms,
                     post_count: connection.posts,
-                    agent_count: agents.len(),
-                    mission_count: conducted,
+                    // Kept for older readers. Bot keys cannot start work.
+                    agent_count: 0,
+                    mission_count: 0,
                 }
             })
             .collect();
@@ -634,6 +600,21 @@ mod tests {
     use super::AccessEvent;
     use crate::access::Mode;
     use crate::model::{AccessConnectionSnapshot, AccessInviteSnapshot, AccessSnapshot};
+
+    #[test]
+    fn restore_rewrites_previous_files_without_waiting_for_a_new_connection() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("access.json");
+        for version in [1, 2, 3] {
+            let before = json!({"schema_version": version, "pending": [{}]});
+            std::fs::write(&path, before.to_string()).unwrap();
+            let (file, _) = super::restore(path.clone());
+            drop(file); // The writer has flushed this upgrade.
+            let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert_eq!(saved["schema_version"], 4);
+            assert!(saved.get("pending").is_none());
+        }
+    }
 
     fn schema() -> Value {
         serde_json::from_str(include_str!("../../../contracts/hided-ws.schema.json")).unwrap()

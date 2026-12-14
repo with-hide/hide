@@ -30,9 +30,7 @@ impl Runtime {
         acting: Option<&str>,
         desk_may_act: bool,
     ) -> Result<Actor, String> {
-        // Desk, and a full connection, which does what the operator does
-        // (PRD hide-external-control D-27), act as their own identity on any
-        // live registration.
+        // Direct commands act as the operator and Desk acts as its thread.
         let desk_authority = match Caller::parse(caller) {
             Caller::Access { connection, .. } => {
                 let actor = self.access_authority(device, connection, crate::access::Need::Work)?;

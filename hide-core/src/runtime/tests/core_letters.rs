@@ -842,8 +842,7 @@ fn a_letter_between_machines_names_registrations_and_no_pane() {
     assert_eq!(letters(&pair.mac).len(), 1, "kept once");
 }
 
-/// A full connection writes to no agent of another machine, as every
-/// identity that is no agent does not, and keeps no letter.
+/// Only an agent can write across the peer link.
 #[test]
 fn a_direct_caller_writes_to_no_agent_of_another_machine() {
     let pair = Pair::start();

@@ -2980,9 +2980,6 @@ impl Runtime {
                 "task_kind": agent.task.as_ref().map(|task| task.kind.as_str().chars().take(64).collect::<String>()),
             }));
         }
-        if started.access != self.hide_started.access {
-            self.access_starts_moved();
-        }
         self.hide_started = started;
         let feedback = self.observe_feedback_letters(&ledger);
         // A person's turn declared, replaced or taken down, or its agent's
@@ -3046,7 +3043,7 @@ impl Runtime {
         {
             return *actor == Actor::operator(self.node.as_str());
         }
-        // credential of that same connection (B12, B13).
+        // A bot credential must still name this connection.
         if let Some(connection) = actor.access_connection() {
             return matches!(
                 Caller::parse(caller),

@@ -864,7 +864,7 @@ fn a_direct_spawn_on_a_device_has_no_connection_as_its_origin() {
         .expect("the child's record");
     assert!(
         crate::coordination::started::hide_started(&ledger)
-            .access
+            .tool_work
             .is_empty()
     );
 

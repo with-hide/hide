@@ -65,9 +65,9 @@ impl Mode {
     }
 
     /// The bot a bot connection talks with.
-    pub fn bot(&self) -> Option<&str> {
+    pub fn bot(&self) -> &str {
         match self {
-            Self::Bot { bot } => Some(bot),
+            Self::Bot { bot } => bot,
         }
     }
 }
@@ -258,10 +258,10 @@ pub enum Standing {
 
 /// The retired request spelling still needs a single unambiguous mode.
 pub const MODE_REQUIRED: &str = "access_mode_required";
-/// A bot connection's request, made connection or command named a bot this
+/// An invitation or command named a bot this
 /// machine has no bot of, by id or name (D-13, B28).
 pub const BOT_UNKNOWN: &str = "access_bot_unknown";
-/// A bot connection's request or command while Hide Bot is off (D-22,
+/// An invitation or command while Hide Bot is off (D-22,
 /// B30): the connection stands and runs again once it is on.
 pub const BOT_OFF: &str = "access_bot_off";
 /// A bot connection ran a command that is no talk with its bot, or named
@@ -783,10 +783,10 @@ impl Access {
     }
 
     /// Bot `bot` was deleted (D-22, B29): its connections end and their
-    /// tools' next look reads [`Ended::BotDeleted`], and the requests and
+    /// tools' next look reads [`Ended::BotDeleted`], and the
     /// made connections that name it go. The connections that ended.
     pub fn bot_deleted(&mut self, bot: &str) -> Vec<Connection> {
-        let of_bot = |mode: &Mode| mode.bot() == Some(bot);
+        let of_bot = |mode: &Mode| mode.bot() == bot;
         let (ended, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.connections)
             .into_iter()
             .partition(|connection| of_bot(&connection.mode));
@@ -1592,10 +1592,9 @@ mod tests {
 
     #[test]
     fn a_mode_reads_and_writes_as_its_kind() {
-        for (mode, wire) in [(bot(), serde_json::json!({"kind": "bot", "bot": "b1"}))] {
-            assert_eq!(serde_json::to_value(&mode).unwrap(), wire);
-            assert_eq!(serde_json::from_value::<Mode>(wire).unwrap(), mode);
-        }
+        let wire = serde_json::json!({"kind": "bot", "bot": "b1"});
+        assert_eq!(serde_json::to_value(bot()).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Mode>(wire).unwrap(), bot());
         for earlier in ["full", "all", "own", "workspace"] {
             assert!(
                 serde_json::from_value::<Mode>(serde_json::json!({"kind": earlier})).is_err(),

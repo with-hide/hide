@@ -51,7 +51,7 @@ impl Runtime {
         Ok(Some(Talker {
             id: connection.to_owned(),
             name,
-            bot,
+            bot: Some(bot),
         }))
     }
 
@@ -481,10 +481,10 @@ mod tests {
             Some("Hermes".into())
         );
 
-        let full = access_caller_id(crate::access::LOCAL, None);
-        let listed = command(&runtime, &full, json!({"list": {"limit": null}})).unwrap();
+        let local = access_caller_id(crate::access::LOCAL, None);
+        let listed = command(&runtime, &local, json!({"list": {"limit": null}})).unwrap();
         assert_eq!(numbers(&listed), [3, 2, 1]);
-        assert!(talk(&mut runtime, &full, json!({"text": "hi", "bot": "Writer"})).is_ok());
+        assert!(talk(&mut runtime, &local, json!({"text": "hi", "bot": "Writer"})).is_ok());
     }
 
     /// Verify round 1 F3, PRD external-connections B14, D-29: a
@@ -1087,7 +1087,7 @@ mod tests {
     }
 
     /// Review of cli, m6: a bot this machine has not is refused with the
-    /// one code `hide bot request --bot` answers, whichever command names
+    /// same code on every command that names
     /// it.
     #[test]
     fn a_bot_this_machine_has_not_is_refused_with_one_code_on_every_path() {
@@ -1100,18 +1100,18 @@ mod tests {
             mode: Mode::Bot { bot: "nope".into() },
         });
         assert_eq!(requested.unwrap_err(), crate::access::BOT_UNKNOWN);
-        let full = access_caller_id(crate::access::LOCAL, None);
+        let local = access_caller_id(crate::access::LOCAL, None);
         assert_eq!(
             command(
                 &runtime,
-                &full,
+                &local,
                 json!({"list": {"limit": null, "bot": "nope"}})
             )
             .unwrap_err(),
             crate::access::BOT_UNKNOWN
         );
         assert_eq!(
-            talk(&mut runtime, &full, json!({"text": "hi", "bot": "nope"})).unwrap_err(),
+            talk(&mut runtime, &local, json!({"text": "hi", "bot": "nope"})).unwrap_err(),
             crate::access::BOT_UNKNOWN
         );
     }
@@ -1183,14 +1183,12 @@ mod tests {
             talk(&mut bot.runtime, &tool, json!({"text": "hi", "thread": 1})),
             Err(BOT_OFF.into())
         );
-        // B25: a full connection runs what the operator runs while Hide Bot
-        // is off, but its bot commands are refused, as a bot connection's
-        // are.
-        let full = access_caller_id(crate::access::LOCAL, None);
+        // Hide Bot must be on for either caller to read threads.
+        let local = access_caller_id(crate::access::LOCAL, None);
         for (caller, command_) in [
-            (&full, json!({"list": {"limit": null}})),
-            (&full, json!({"read": {"thread": 1, "before": null}})),
-            (&full, json!({"bots": {}})),
+            (&local, json!({"list": {"limit": null}})),
+            (&local, json!({"read": {"thread": 1, "before": null}})),
+            (&local, json!({"bots": {}})),
             (&tool, json!({"list": {"limit": null}})),
         ] {
             assert_eq!(command(&bot.runtime, caller, command_), Err(BOT_OFF.into()));

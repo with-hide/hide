@@ -379,16 +379,7 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
     // As if a first try had kept its key and lost its answer: the join run
     // again sends that key.
     let kept = "7".repeat(64);
-    let folder = hide_kit::layout::access_keys(&tool.home);
-    hide_platform::fs::private::create_dir_all(&folder).unwrap();
-    hide_platform::fs::atomic::write_file(
-        &folder.join("join.pending"),
-        json!({"schema_version": 1, "code": code.replace('-', ""), "key": kept})
-            .to_string()
-            .as_bytes(),
-        hide_platform::fs::Access::Private,
-    )
-    .unwrap();
+    put_join(&tool, &code, &kept);
     let joined = tool.run(&["access", "join", &code.to_lowercase(), "--json"]);
     assert!(joined.ok, "{}", joined.out);
     let value = &joined.json()["value"];
@@ -410,7 +401,7 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
     let key: Value =
         serde_json::from_slice(&std::fs::read(tool.key_file("hermes", "key")).unwrap()).unwrap();
     assert_eq!(key["key"], kept.as_str());
-    assert!(!folder.join("join.pending").exists());
+    assert!(!tool.key_file("join", "pending").exists());
     let status = tool.run(&["access", "status", "--json"]);
     assert_eq!(status.json()["value"]["name"], "hermes", "{}", status.out);
 
@@ -520,6 +511,19 @@ async fn local_commands_run_as_the_operator_without_requesting_a_connection() {
     running.stop();
 }
 
+fn put_join(tool: &Tool, code: &str, kept: &str) {
+    let folder = hide_kit::layout::access_keys(&tool.home);
+    hide_platform::fs::private::create_dir_all(&folder).unwrap();
+    hide_platform::fs::atomic::write_file(
+        &folder.join("join.pending"),
+        json!({"schema_version": 1, "code": code.replace('-', ""), "key": kept})
+            .to_string()
+            .as_bytes(),
+        hide_platform::fs::Access::Private,
+    )
+    .unwrap();
+}
+
 fn put_key(tool: &Tool, name: &str, key: &str, extension: &str) {
     let path = tool.key_file(name, extension);
     hide_platform::fs::private::create_dir_all(path.parent().unwrap()).unwrap();
@@ -567,9 +571,15 @@ async fn earlier_keys_convert_on_the_first_command_without_claiming_a_bot_seat()
         assert!(first.ok, "schema {schema}: {}", first.out);
         assert!(!tool.key_file("waiting", "request").exists());
         assert!(tool.key_file("nightly", "key").exists());
-        let upgraded: Value = serde_json::from_slice(&std::fs::read(&store).unwrap()).unwrap();
-        assert_eq!(upgraded["schema_version"], 4);
-        assert!(upgraded.get("pending").is_none());
+        if schema == 3 {
+            // A join accepted before the upgrade may still be waiting for its answer.
+            let retry = Tool::new(root.path(), "retry-home");
+            let code = "K7Q4MZ2PX3RD";
+            put_join(&retry, code, &key);
+            let joined = retry.run(&["bot", "join", code, "--json"]).json();
+            assert_eq!(joined["value"]["from"], "nightly", "{joined}");
+            assert!(retry.key_file("nightly", "key").exists());
+        }
         let status = tool.run(&["bot", "status", "--json"]).json();
         assert_eq!(status["value"]["from"], "nightly", "{status}");
         let all = tool.run(&["bot", "status", "--all", "--json"]).json();

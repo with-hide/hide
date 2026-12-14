@@ -333,13 +333,6 @@ struct JoinFile {
     key: String,
 }
 
-/// One connection's file in the tool's home.
-struct Key {
-    name: String,
-    key: String,
-    kept: Kept,
-}
-
 /// A refusal: its code and what the tool does about it.
 struct Refusal {
     code: String,
@@ -451,7 +444,7 @@ fn join(env: &Env, code: &str) -> Result<Value, Refusal> {
         Err(refusal) => return Err(refusal),
     };
     let name = value["name"].as_str().filter(|name| valid_name(name));
-    let (Some("connected"), Some(name)) = (value["state"].as_str(), name) else {
+    let (Some("connected" | "operator"), Some(name)) = (value["state"].as_str(), name) else {
         // A key this command made is no request; the core cannot have
         // put it up, so the answer is not one to keep.
         remove_join(&folder, &key);
@@ -459,7 +452,17 @@ fn join(env: &Env, code: &str) -> Result<Value, Refusal> {
     };
     keep_joined_key(&folder, name, &key)?;
     remove_join(&folder, &key);
+    if value["state"] == "operator" {
+        return Ok(operator_status(name));
+    }
     Ok(value)
+}
+
+fn operator_status(name: &str) -> Value {
+    json!({
+        "state": "operator", "name": name, "from": name,
+        "next_action": format!("Run hide directly on this computer. The default --from is {name}. Run hide bot leave to clear it.")
+    })
 }
 
 /// The key the join with `code` sends: the one `join.pending` keeps for it,
@@ -610,17 +613,7 @@ fn recover_requests(env: &Env, folder: &Path) -> Result<(), Refusal> {
             Err(refusal) => return Err(refusal),
             _ => return Err(Refusal::new("access_unavailable")),
         }
-        if matches!(read_key(&path),Ok(Some(current)) if current.key==old.key) {
-            std::fs::remove_file(path)
-                .or_else(|e| {
-                    if e.kind() == std::io::ErrorKind::NotFound {
-                        Ok(())
-                    } else {
-                        Err(e)
-                    }
-                })
-                .map_err(|_| Refusal::new("access_key_unreadable"))?;
-        }
+        remove_key(&path, &old.key)?;
     }
     Ok(())
 }
@@ -651,9 +644,7 @@ fn status(env: &Env) -> Result<Value, Refusal> {
     )?;
     match answer["state"].as_str() {
         Some("connected") => Ok(answer),
-        Some("operator") => Ok(
-            json!({"state":"operator","name":key.name,"from":key.name,"next_action":format!("Run hide directly on this computer. The default --from is {}. Run hide bot leave to clear it.",key.name)}),
-        ),
+        Some("operator") => Ok(operator_status(&key.name)),
         _ => Err(Refusal::new("access_revoked")),
     }
 }
@@ -677,7 +668,7 @@ fn leave(env: &Env) -> Result<Value, Refusal> {
         Err(refusal) if ended(&refusal.code) => {}
         Err(refusal) => return Err(refusal),
     }
-    remove_key(&folder, &key.name, key.kept);
+    remove_key(&key_path(&folder, &key.name, Kept::Connected), &key.key)?;
     Ok(json!({"state": "left", "name": key.name}))
 }
 
@@ -754,12 +745,11 @@ fn ask(env: &Env, ask: AccessAsk) -> Result<Value, Refusal> {
 }
 
 /// The connection `HIDE_BOT` (or `HIDE_ACCESS`) names, or the only one this home keeps.
-fn chosen(env: &Env, folder: &Path) -> Result<Option<Key>, Refusal> {
+fn chosen(env: &Env, folder: &Path) -> Result<Option<KeyFile>, Refusal> {
     if let Some(name) = &env.access {
-        return match kept(folder, name)? {
-            Some(key) if key.kept == Kept::Connected => Ok(Some(key)),
-            _ => Err(Refusal::new("access_not_connected")),
-        };
+        return kept(folder, name)?
+            .map(Some)
+            .ok_or_else(|| Refusal::new("access_not_connected"));
     }
     let mut names = names(folder, Kept::Connected)?;
     match names.len() {
@@ -791,23 +781,13 @@ fn names(folder: &Path, kind: Kept) -> Result<Vec<String>, Refusal> {
     Ok(names)
 }
 
-/// The file kept for `name`: its key once approved, else its request.
-fn kept(folder: &Path, name: &str) -> Result<Option<Key>, Refusal> {
-    for kept in [Kept::Connected, Kept::Requested] {
-        let path = key_path(folder, name, kept);
-        match read_key(&path) {
-            Ok(Some(key)) if key.name == name => {
-                return Ok(Some(Key {
-                    name: key.name,
-                    key: key.key,
-                    kept,
-                }));
-            }
-            Ok(None) => {}
-            Ok(Some(_)) | Err(()) => return Err(Refusal::new("access_key_unreadable")),
-        }
+/// Only a completed key can be selected. Recovery handles old request files.
+fn kept(folder: &Path, name: &str) -> Result<Option<KeyFile>, Refusal> {
+    match read_key(&key_path(folder, name, Kept::Connected)) {
+        Ok(Some(key)) if key.name == name => Ok(Some(key)),
+        Ok(None) => Ok(None),
+        _ => Err(Refusal::new("access_key_unreadable")),
     }
-    Ok(None)
 }
 
 fn key_path(folder: &Path, name: &str, kept: Kept) -> PathBuf {
@@ -866,8 +846,20 @@ fn write_key(folder: &Path, name: &str, key: &str, kept: Kept) -> Result<(), Ref
     .map_err(unwritable)
 }
 
-fn remove_key(folder: &Path, name: &str, kept: Kept) {
-    let _ = std::fs::remove_file(key_path(folder, name, kept));
+/// A second invocation may already have removed or replaced this file.
+fn remove_key(path: &Path, expected: &str) -> Result<(), Refusal> {
+    let unreadable = || Refusal::new("access_key_unreadable");
+    if read_key(path)
+        .map_err(|_| unreadable())?
+        .is_some_and(|file| file.key == expected)
+    {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(unreadable()),
+        }
+    }
+    Ok(())
 }
 
 fn fresh_key() -> Result<String, Refusal> {
@@ -1155,16 +1147,9 @@ mod tests {
             hide_platform::fs::private::is_private(&key_path(&folder, "bot", Kept::Requested))
                 .unwrap()
         );
-        let found = kept(&folder, "bot").ok().flatten().unwrap();
-        assert_eq!(
-            (found.key.as_str(), found.kept),
-            (key.as_str(), Kept::Requested)
-        );
+        assert!(kept(&folder, "bot").ok().unwrap().is_none());
         assert!(write_key(&folder, "bot", &key, Kept::Connected).is_ok());
-        assert_eq!(
-            kept(&folder, "bot").ok().flatten().unwrap().kept,
-            Kept::Connected
-        );
+        assert_eq!(kept(&folder, "bot").ok().flatten().unwrap().key, key);
         assert!(kept(&folder, "other").ok().unwrap().is_none());
     }
 
