@@ -198,8 +198,6 @@ impl Runtime {
         // A mission's map follows its workers, its Conductor's pane and its
         // pull requests; the section is sent again only when it moved.
         self.refresh_missions();
-        // The external tools' section counts the missions their agents
-        // conduct, so it follows the book.
         self.refresh_access();
         // A mission a Hide Bot thread's session conducts asks as that
         // thread's line, so the threads read what the missions ask first.

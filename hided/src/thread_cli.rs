@@ -745,6 +745,7 @@ mod tests {
         item_text(&mut drawn, &card, &[], 0);
         assert_eq!(drawn, "\n[6] asked to run: date · waiting\n");
         let reply = DeskThreadCommand::Reply {
+            from: None,
             thread: 3,
             text: "응".into(),
             files: vec![],

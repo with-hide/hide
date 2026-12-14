@@ -2207,17 +2207,14 @@ impl ScopedRequest {
             | Self::Store(..)
             | Self::AgentProfile(..)
             | Self::Automation(..)
-            | Self::ProjectOpen(..) => Need::Full,
+            | Self::ProjectOpen(..) => Need::Work,
             Self::Memory(command) => access::memory_need(command),
             Self::Plan(..) | Self::FoldAsk { .. } | Self::MemoryHook(..) => Need::Agent,
         }
     }
 }
 
-/// Judges `command` by the kind its caller runs as: a connection's own, and
-/// a full connection's for Desk (`Capability::reach`); a pane's or
-/// checkout's has none and is judged by the core where the command names its
-/// caller.
+/// Check the operator, bot connection or seat before the core sees a command.
 fn admit_command(
     cap: &crate::pane_auth::Capability,
     command: &ScopedRequest,
@@ -2229,11 +2226,12 @@ fn admit_command(
     // Hide's (`access::admit_seat`).
     let admitted = if cap.is_desk() {
         hide_core::access::admit_seat(need)
+    } else if cap.is_local() {
+        hide_core::access::admit_local(need)
+    } else if let Some(mode) = cap.access_mode() {
+        hide_core::access::admit(mode, need)
     } else {
-        match cap.reach() {
-            Some(mode) => hide_core::access::admit(&mode, need),
-            None => Ok(()),
-        }
+        Ok(())
     };
     admitted.map_err(|reason| {
         (
@@ -2630,7 +2628,7 @@ async fn scoped_client_loop(
                                         crate::hook_request::delivery(&core, &cap, *command, hint)?
                                     }
                                     ScopedRequest::AccessList => {
-                                        if cap.access_mode().is_none() {
+                                        if !cap.is_local() {
                                             return Err((
                                                 "access_not_connected".to_owned(),
                                                 crate::pane_auth::refusal_next_action(
@@ -7365,7 +7363,7 @@ mod tests {
         );
         assert_eq!(admit_command(&desk, &under), Ok(()));
         assert_eq!(
-            hide_core::access::admit(&hide_core::access::Mode::Full, under.access_need()),
+            hide_core::access::admit_local(under.access_need()),
             Err(hide_core::access::SPAWN_PARENT)
         );
         let mut handoff = under;
@@ -7383,7 +7381,7 @@ mod tests {
         assert_eq!(code, "mission_spawn_parent_required");
         assert!(action.contains("--parent here"));
         assert_eq!(
-            hide_core::access::admit(&hide_core::access::Mode::Full, handoff.access_need()),
+            hide_core::access::admit_local(handoff.access_need()),
             Ok(())
         );
         // A seat's thread makes and conducts its missions, which a full
@@ -7398,7 +7396,7 @@ mod tests {
             }));
         assert_eq!(admit_command(&desk, &create), Ok(()));
         assert_eq!(
-            hide_core::access::admit(&hide_core::access::Mode::Full, create.access_need()),
+            hide_core::access::admit_local(create.access_need()),
             Err(hide_core::access::NEEDS_AGENT)
         );
         let take = ScopedRequest::Mission(Box::new(hide_core::missions::MissionCommand::Take {

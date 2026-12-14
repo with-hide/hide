@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use hide_agent_hooks::hook_request::install::{AccessAsk, PaneRequest};
 use hide_core::access::{
     APPROVAL_OPERATOR_ONLY, BOT_OFF, BOT_TALK_ONLY, BOT_UNKNOWN, CODE_ALPHABET, CODE_LEN, Call,
-    IN_FLIGHT, MODE_REQUIRED, Mode, NEEDS_AGENT, OPERATOR_ONLY, SPAWN_PARENT, key_hash,
-    normalize_code, reservable_name, valid_key,
+    IN_FLIGHT, MODE_REQUIRED, NEEDS_AGENT, OPERATOR_ONLY, SPAWN_PARENT, key_hash, normalize_code,
+    valid_key,
 };
 use hide_core::engine::EngineHandle;
 use serde_json::{Value, json};
@@ -23,7 +23,8 @@ use crate::pane_auth::Registry;
 mod origin;
 
 /// What a command refused because the connection is gone says to do.
-pub const REVOKED_NEXT_ACTION: &str = "The operator disconnected this tool; run hide bot request --name <name> (--bot <id|name> | --full) to ask again";
+pub const REVOKED_NEXT_ACTION: &str = "This bot connection has ended. Run hide bot leave to clear its key. To reconnect, get a new code from the bot overview and run hide bot join <code>.";
+const DIRECT_OR_JOIN: &str = "On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>.";
 
 /// Every refusal a tool's command can get, each with its `next_action`
 /// (`hide contract --json` lists them, B36).
@@ -64,23 +65,19 @@ pub fn next_action(reason: &str) -> Option<&'static str> {
         "access_from_pane" => {
             "An agent in a Hide pane acts as itself and reads Hide Bot's threads with hide thread; run hide bot from the tool, outside Hide's panes"
         }
-        "access_pending" => {
-            "Wait until the operator approves the request in Settings > External connections; the next hide command then runs as the tool"
-        }
-        "access_refused" => {
-            "The operator refused this tool; run hide bot request --name <name> (--bot <id|name> | --full) to ask again"
-        }
-        "access_request_expired" => {
-            "The request was dropped; run hide bot request --name <name> (--bot <id|name> | --full) to ask again"
-        }
+        "access_pending"
+        | "access_refused"
+        | "access_request_expired"
+        | "access_reapprove"
+        | "access_mode_required" => DIRECT_OR_JOIN,
         "access_limit" => {
-            "16 tools are connected; ask the operator to disconnect one in Settings > External connections, then run hide bot request again"
+            "All 16 places are taken. Disconnect a connection in its bot overview or run hide bot leave from its home."
         }
         "access_name_taken" => {
-            "A connection, or one the operator made, has this name; ask the operator to disconnect it in Settings > External connections, or choose another --name, then run hide bot request again"
+            "Choose a different name in the bot overview or disconnect the existing connection there."
         }
         "access_code_invalid" => {
-            "The code is wrong, used or older than ten minutes; ask the operator for a new code and run hide bot join with it"
+            "The code is unknown, expired or used. On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>."
         }
         "access_join_pending" => {
             "This home has a join that did not finish; run the hide bot join command it names again to finish it, then run this one"
@@ -93,19 +90,13 @@ pub fn next_action(reason: &str) -> Option<&'static str> {
             "This home keeps several tools' keys; set HIDE_BOT=<name> to choose one"
         }
         "access_not_connected" => {
-            "Run hide bot request --name <name> (--bot <id|name> | --full) first"
+            "Check HIDE_BOT or unset it to run hide directly. To connect to a bot, run hide bot join <code> with a code from the bot overview."
         }
         "access_key_unreadable" => {
-            "This tool's key file cannot be read; run hide bot request --name <name> (--bot <id|name> | --full), which replaces it and asks the operator again"
-        }
-        "access_reapprove" => {
-            "A connection is now a bot connection or a full one, and this one was neither; request again with hide bot request --name <name> --bot <id|name> to talk with one bot, or --full to run every command"
+            "This key file cannot be read. Restore the account's private key file or disconnect in the bot overview and join from a clean home."
         }
         "access_bot_deleted" => {
-            "The operator deleted the bot this connection talked with; run hide bot request --name <name> (--bot <id|name> | --full) to ask again"
-        }
-        "access_mode_required" => {
-            "Run hide bot request --name <name> --bot <id|name> to talk with one Hide Bot bot, or --full to run every command as the operator does"
+            "The bot was deleted. Run hide bot leave to remove its key, then run hide directly or join another bot from its overview."
         }
         "access_bot_unknown" => {
             "This machine has no Hide Bot bot with that id or name; ask the operator for the bot's id or name, then run the same command with it"
@@ -118,7 +109,7 @@ pub fn next_action(reason: &str) -> Option<&'static str> {
             "Only the operator answers a card that allows a command or an edit, in Hide; wait for it with hide bot read <n> --wait, which ends once it is answered"
         }
         "access_in_flight" => {
-            "This connection has as many posts, replies and waits going as it may; send or wait again once one of them ends (hide bot read <n> --wait)"
+            "The post or wait limit has been reached. Try again after a turn or wait ends."
         }
         "access_operator_only" => {
             "Only the operator adds or removes a device, in Settings > Devices; ask the operator"
@@ -184,16 +175,6 @@ pub(crate) fn answer_bootstrap(
     engine: Option<&EngineHandle>,
     port: u16,
 ) -> (Value, Option<PathBuf>) {
-    let key = match ask {
-        AccessAsk::Request { key, .. }
-        | AccessAsk::Join { key, .. }
-        | AccessAsk::Status { key }
-        | AccessAsk::Leave { key }
-        | AccessAsk::Use { key, .. } => key,
-    };
-    if !valid_key(key) {
-        return (refused("invalid_request"), None);
-    }
     // An agent in a pane is never a tool, whatever its environment says
     // (D-08, B8): a peer that descends from a pane's program, of this
     // core's engine, is refused before any key is looked at.
@@ -205,52 +186,39 @@ pub(crate) fn answer_bootstrap(
         note("access.from_pane", None, "access_from_pane");
         return (refused("access_from_pane"), None);
     }
-    let key_sha256 = key_hash(key);
     let call = match ask {
-        AccessAsk::Request {
-            name, bot, full, ..
-        } => {
-            if !reservable_name(name) {
-                return (refused("invalid_request"), None);
-            }
-            // Both is no request a tool could have meant (D-13); neither is
-            // refused by the core for a key it does not know, since a known
-            // key is answered where it stands.
-            let mode = match (bot, full) {
-                (Some(_), true) => return (refused(MODE_REQUIRED), None),
-                (Some(bot), false) => Some(Mode::Bot { bot: bot.clone() }),
-                (None, true) => Some(Mode::Full),
-                (None, false) => None,
-            };
-            let Some(id) = fresh_id() else {
-                return (refused("access_unavailable"), None);
-            };
-            Call::Request {
-                name: name.clone(),
-                key_sha256,
-                program: program_of(peer),
-                id,
-                mode,
-            }
-        }
-        AccessAsk::Join { code, .. } => {
-            // A code is a code or nothing: a malformed one says what a
-            // spent one does, so its shape tells a guesser nothing more.
+        AccessAsk::Join { code, key } if valid_key(key) => {
             let Some(code) = normalize_code(code) else {
                 note("access.join_refused", None, "access_code_invalid");
                 return (refused("access_code_invalid"), None);
             };
             Call::Join {
                 code,
-                key_sha256,
+                key_sha256: key_hash(key),
                 program: program_of(peer),
             }
         }
-        AccessAsk::Status { .. } => Call::Status { key_sha256 },
-        AccessAsk::Leave { .. } => Call::Leave { key_sha256 },
-        AccessAsk::Use { folder, .. } => {
-            let folder = folder.as_deref();
-            return match use_credential(peer, request, key_sha256, folder, registry, core, port) {
+        AccessAsk::Status { key } if valid_key(key) => Call::Status {
+            key_sha256: key_hash(key),
+        },
+        AccessAsk::Leave { key } if valid_key(key) => Call::Leave {
+            key_sha256: key_hash(key),
+        },
+        AccessAsk::Use { folder, .. } | AccessAsk::Local { folder } => {
+            let key_sha256 = match ask {
+                AccessAsk::Use { key, .. } if valid_key(key) => Some(key_hash(key)),
+                AccessAsk::Local { .. } => None,
+                _ => return (refused("invalid_request"), None),
+            };
+            return match use_credential(
+                peer,
+                request,
+                key_sha256,
+                folder.as_deref(),
+                registry,
+                core,
+                port,
+            ) {
                 Ok(path) => match hide_platform::path::to_wire(&path) {
                     Ok(reference) => (json!({"ok": true, "reference": reference}), Some(path)),
                     Err(_) => (refused("reference_unavailable"), Some(path)),
@@ -258,6 +226,7 @@ pub(crate) fn answer_bootstrap(
                 Err(reason) => (refused(&reason), None),
             };
         }
+        _ => return (refused("invalid_request"), None),
     };
     match core.access(call) {
         Ok(access) => (json!({"ok": true, "access": access}), None),
@@ -268,7 +237,7 @@ pub(crate) fn answer_bootstrap(
 fn use_credential(
     peer: i32,
     request: &PaneRequest,
-    key_sha256: String,
+    key_sha256: Option<String>,
     folder: Option<&str>,
     registry: &Registry,
     core: &CoreHandle,
@@ -312,6 +281,9 @@ pub(crate) fn pairing_caller(
             key_sha256: key_hash(key),
         })
         .map_err(|reason| refused(&reason))?;
+    if proved["state"] == "operator" {
+        return Ok(crate::pairing::Caller::Operator);
+    }
     let mode = serde_json::from_value(proved["mode"].clone())
         .map_err(|_| refused("access_unavailable"))?;
     Ok(crate::pairing::Caller::Bot(mode))
@@ -420,9 +392,7 @@ pub(crate) fn fresh_code() -> Option<String> {
     )
 }
 
-/// The program that ran `hide bot request`, as the kernel names the
-/// requesting process's parent: its file where the system says, else its
-/// name. Shown to the operator beside the request, never trusted.
+/// The program joining with this code, for display only.
 fn program_of(peer: i32) -> Option<String> {
     let parent = hide_platform::process::parent_of(u32::try_from(peer).ok()?).ok()?;
     match hide_platform::process::image_of(parent) {
@@ -440,7 +410,11 @@ mod tests {
     #[test]
     fn every_tool_refusal_says_what_to_do() {
         for reason in REFUSALS {
-            assert!(next_action(reason).is_some(), "{reason}");
+            let action = next_action(reason).expect("guidance");
+            assert!(
+                !action.contains("bot request") && !action.contains("External connections"),
+                "{reason}"
+            );
         }
         assert_eq!(next_action("pane_changed"), None);
     }

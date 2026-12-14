@@ -1475,6 +1475,7 @@ pub const COMMANDS: &[Spec] = &[
         needs_one_of: &[],
         options: &[
             required("--body", Body),
+            optional("--from", Key),
             repeated("--file", Text, crate::attachments::MAX_FILES),
             required("--intent", Key),
             switch("--json"),
@@ -1490,6 +1491,7 @@ pub const COMMANDS: &[Spec] = &[
         needs_one_of: &[],
         options: &[
             required("--body", Body),
+            optional("--from", Key),
             repeated("--file", Text, crate::attachments::MAX_FILES),
             required("--intent", Key),
             switch("--json"),
@@ -1556,11 +1558,11 @@ pub const COMMANDS: &[Spec] = &[
         words: &["bot", "request"],
         arguments: &[],
         repeats: None,
-        // One Hide Bot bot to talk with, or the full Hide (PRD
-        // external-connections D-13, B19).
+        // Retained spellings select the guidance to print, including when
+        // an older caller passes a name or asks not to wait.
         needs_one_of: &["--bot", "--full"],
         options: &[
-            required("--name", Key),
+            optional("--name", Key),
             cleared("--bot", Text, &["--full"]),
             exclusive("--full", &["--bot"]),
             switch("--no-wait"),
@@ -4259,13 +4261,12 @@ fn body() -> Value {
             "either": "either of the values listed under of",
         },
         "envelopes": envelopes(&retired::TABLE),
-        // A connection runs the commands above as itself, of the kind the
-        // operator approved (PRD external-connections D-10, `mode.kind` in
-        // its answers); any of them may answer one of these, with its
-        // next_action (PRD hide-external-control B20-B23, mission-87).
+        // Keep the historical modes for readers of the additive contract.
+        // Only bot connections can be made or joined now.
         "bot": {
             "choose": crate::env::HIDE_BOT,
             "modes": ["bot", "full"],
+            "current_modes": ["bot"],
             "refusals": crate::access::REFUSALS
                 .iter()
                 .map(|code| (
@@ -5427,6 +5428,10 @@ mod tests {
         (
             "--status",
             "by design: a mission node's status (working, done, dropped) and a plan step's, which can also go back to planned",
+        ),
+        (
+            "--from",
+            "a program name on bot send and reply, a starting position on session read",
         ),
         (
             "--name",

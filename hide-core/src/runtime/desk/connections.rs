@@ -14,8 +14,8 @@ use super::DeskPosts;
 use super::threads::{Facts, desk_thread_state};
 use crate::access::{APPROVAL_OPERATOR_ONLY, BOT_OFF, BOT_TALK_ONLY, IN_FLIGHT};
 use crate::model::{
-    DESK_CONNECTION_IN_FLIGHT, DeskItem, DeskThreadCall, DeskThreadOpener, DeskThreadSend,
-    DeskThreadState, DeskWaitEnd,
+    DESK_CONNECTION_IN_FLIGHT, DeskItem, DeskThreadOpener, DeskThreadSend, DeskThreadState,
+    DeskWaitEnd,
 };
 use crate::workspace_control::Caller;
 
@@ -27,16 +27,6 @@ pub(crate) struct Talker {
     bot: Option<String>,
 }
 
-impl Talker {
-    /// The author its posts and replies carry, its name as it is now.
-    fn author(&self) -> DeskThreadOpener {
-        DeskThreadOpener::Connection {
-            id: self.id.clone(),
-            name: self.name.clone(),
-        }
-    }
-}
-
 impl Runtime {
     /// The connection `caller` is, when an outside connection runs the
     /// command; refused with why it ended when it no longer stands.
@@ -44,13 +34,24 @@ impl Runtime {
         let Caller::Access { connection, .. } = Caller::parse(caller) else {
             return Ok(None);
         };
+        if crate::access::is_local(connection) {
+            let name = self
+                .converted_key(connection)
+                .map(|key| key.name.clone())
+                .unwrap_or_default();
+            return Ok(Some(Talker {
+                id: connection.into(),
+                name,
+                bot: None,
+            }));
+        }
         let (name, bot) = self
             .access_talker(connection)
             .ok_or_else(|| self.access_gone(connection).to_owned())?;
         Ok(Some(Talker {
             id: connection.to_owned(),
             name,
-            bot,
+            bot: Some(bot),
         }))
     }
 
@@ -63,9 +64,6 @@ impl Runtime {
         key: Option<&str>,
     ) -> Result<Option<String>, String> {
         let named = key
-            // One code for a bot this machine has not, whichever command
-            // names it: the one `hide bot request --bot` answers (review of
-            // cli, m6).
             .map(|key| self.desk_bot_named(key).ok_or(crate::access::BOT_UNKNOWN))
             .transpose()?;
         match talker.and_then(|talker| talker.bot.as_ref()) {
@@ -164,7 +162,13 @@ impl Runtime {
     /// thread's line, or with their turn under way. A thread with either
     /// keeps its body in memory, so every one is counted.
     fn desk_in_flight(&self, id: &str) -> usize {
-        let by = |author: &DeskThreadOpener| author.connection() == Some(id);
+        let by = |author: &DeskThreadOpener| {
+            if crate::access::is_local(id) {
+                author.is_operator()
+            } else {
+                author.connection() == Some(id)
+            }
+        };
         let waiting = self
             .desk
             .threads
@@ -201,7 +205,29 @@ impl Runtime {
         mut send: DeskThreadSend,
     ) -> Result<(Value, bool), String> {
         let talker = self.desk_talker(caller)?.ok_or("invalid_request")?;
-        send.author = talker.author();
+        let local = crate::access::is_local(&talker.id);
+        let DeskThreadOpener::Operator { from } = send.author else {
+            return Err("invalid_request".into());
+        };
+        if from
+            .as_deref()
+            .is_some_and(|name| !crate::access::reservable_name(name))
+        {
+            return Err("invalid_request".into());
+        }
+        send.author = if local {
+            DeskThreadOpener::Operator {
+                from: from.or_else(|| (!talker.name.is_empty()).then(|| talker.name.clone())),
+            }
+        } else {
+            if from.is_some() {
+                return Err(BOT_TALK_ONLY.into());
+            }
+            DeskThreadOpener::Connection {
+                id: talker.id.clone(),
+                name: talker.name.clone(),
+            }
+        };
         // A window's own fields are no connection's.
         if !send.mentions.is_empty()
             || !send.kept.is_empty()
@@ -225,6 +251,27 @@ impl Runtime {
         if self.desk_posts() == DeskPosts::Off {
             return Err(BOT_OFF.into());
         }
+        // An answer lost immediately before the upgrade still belongs to
+        // this key. Never attribute a new message to a former connection.
+        if let Some(old) = self.converted_key(&talker.id)
+            && matches!(&send.author,DeskThreadOpener::Operator{from:Some(name)} if name==&old.name)
+        {
+            let writer = std::mem::replace(
+                &mut send.author,
+                DeskThreadOpener::Connection {
+                    id: old.id.clone(),
+                    name: old.name.clone(),
+                },
+            );
+            let previous = self.desk_sent_before(&send);
+            send.author = writer;
+            if let Some(sent) = previous {
+                return Ok((
+                    serde_json::to_value(sent).map_err(|e| e.to_string())?,
+                    false,
+                ));
+            }
+        }
         let again = self.desk_sent_before(&send).is_some();
         if !again {
             if send
@@ -238,15 +285,14 @@ impl Runtime {
             }
         }
         let check = send.check;
-        // A connection's post comes from no surface; the call drops this one.
-        let answered = self.desk_thread_call(
-            DeskThreadCall::Send(send),
-            crate::product_analytics::ActiveSurface::Desktop,
-        )?;
-        if !check && !again {
+        let sent = self.desk_thread_send(send, None)?;
+        if !local && !check && !again {
             self.access_posted(&talker.id);
         }
-        Ok((answered.0, answered.1))
+        Ok((
+            serde_json::to_value(sent).map_err(|e| e.to_string())?,
+            !check,
+        ))
     }
 }
 
@@ -262,22 +308,29 @@ mod tests {
     };
     use crate::model::{DESK_CONNECTION_IN_FLIGHT, DeskItem, DeskThreadOpener, DeskWaitEnd};
     use crate::runtime::Runtime;
-    use crate::runtime::access::AccessEvent;
     use crate::workspace_control::access_caller_id;
 
-    /// A connection named `name` of kind `mode`, approved: the caller id its
-    /// commands run as.
+    /// Join a real bot code.
     fn connect(runtime: &mut Runtime, id: &str, name: &str, mode: Mode) -> String {
-        let (answer, _) = runtime.access_call(Call::Request {
-            name: name.into(),
-            key_sha256: key_hash(&format!("key-of-{id}")),
-            program: None,
-            id: id.into(),
-            mode: Some(mode),
-        });
-        let id = answer.unwrap()["id"].as_str().unwrap().to_owned();
-        assert!(runtime.access_event(AccessEvent::Approve { id: id.clone() }));
-        access_caller_id(&id, None)
+        let code = "K7Q4MZ2PX3RD".to_owned();
+        runtime
+            .access_call(Call::Invite {
+                id: id.into(),
+                name: name.into(),
+                code: code.clone(),
+                mode,
+            })
+            .0
+            .unwrap();
+        runtime
+            .access_call(Call::Join {
+                code,
+                key_sha256: key_hash(&format!("key-of-{id}")),
+                program: None,
+            })
+            .0
+            .unwrap();
+        access_caller_id(id, None)
     }
 
     /// A second bot connection, to `bot`.
@@ -300,7 +353,19 @@ mod tests {
     }
 
     fn talk(runtime: &mut Runtime, caller: &str, send: Value) -> Result<Value, String> {
-        let send = serde_json::from_value(send).expect("a send");
+        talk_from(runtime, caller, send, None)
+    }
+
+    fn talk_from(
+        runtime: &mut Runtime,
+        caller: &str,
+        send: Value,
+        from: Option<&str>,
+    ) -> Result<Value, String> {
+        let mut send: crate::model::DeskThreadSend = serde_json::from_value(send).expect("a send");
+        send.author = DeskThreadOpener::Operator {
+            from: from.map(str::to_owned),
+        };
         runtime
             .desk_thread_talk(caller, send)
             .map(|(value, _)| value)
@@ -351,10 +416,10 @@ mod tests {
 
     /// B6-B9, D-19, D-26: a bot connection lists, reads, posts to and
     /// replies in its own bot's threads, the operator's among them, and is
-    /// refused another bot's with one code; a full connection talks with
+    /// refused another bot's with one code; the operator talks with
     /// every bot.
     #[test]
-    fn a_bot_connection_talks_with_its_own_bot_alone_and_a_full_one_with_every_bot() {
+    fn a_bot_connection_talks_with_its_own_bot_alone_and_the_operator_with_every_bot() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _received) = started(root.path());
         let made = call(&mut runtime, json!({"bot_create": {"name": "Writer"}})).unwrap();
@@ -416,10 +481,10 @@ mod tests {
             Some("Hermes".into())
         );
 
-        let full = connect(&mut runtime, "00000000000000f1", "Nightly", Mode::Full);
-        let listed = command(&runtime, &full, json!({"list": {"limit": null}})).unwrap();
+        let local = access_caller_id(crate::access::LOCAL, None);
+        let listed = command(&runtime, &local, json!({"list": {"limit": null}})).unwrap();
         assert_eq!(numbers(&listed), [3, 2, 1]);
-        assert!(talk(&mut runtime, &full, json!({"text": "hi", "bot": "Writer"})).is_ok());
+        assert!(talk(&mut runtime, &local, json!({"text": "hi", "bot": "Writer"})).is_ok());
     }
 
     /// Verify round 1 F3, PRD external-connections B14, D-29: a
@@ -525,7 +590,7 @@ mod tests {
         assert_eq!(runtime.desk.threads.body(thread).unwrap().queued.len(), 1);
         assert_eq!(runtime.desk.threads.lines().count(), 1);
 
-        let other = connect(&mut runtime, "00000000000000f2", "Other", Mode::Full);
+        let other = access_caller_id(crate::access::LOCAL, None);
         let theirs = talk(
             &mut runtime,
             &other,
@@ -533,6 +598,83 @@ mod tests {
         )
         .unwrap();
         assert_ne!(theirs["thread"], first["thread"]);
+    }
+
+    #[test]
+    fn a_local_program_shares_the_operator_limit_and_retries_under_its_own_name() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let local = access_caller_id(crate::access::LOCAL, None);
+        let bot = bot_connection(&mut runtime, "hide");
+        let post = json!({"text":"hello", "intent":"i"});
+        assert_eq!(
+            talk_from(&mut runtime, &bot, post.clone(), Some("Muse")),
+            Err(BOT_TALK_ONLY.into())
+        );
+        for n in 0..DESK_CONNECTION_IN_FLIGHT {
+            let name = format!("Source{n}");
+            let from = (n > 0).then_some(name.as_str());
+            for _ in 0..2 {
+                let sent = talk_from(&mut runtime, &local, post.clone(), from).unwrap();
+                let thread = (n + 1) as u64;
+                assert_eq!(sent["thread"], thread);
+                assert_eq!(
+                    runtime.desk.threads.line(thread).unwrap().opener,
+                    DeskThreadOpener::Operator {
+                        from: from.map(str::to_owned)
+                    }
+                );
+            }
+        }
+        assert_eq!(
+            talk_from(&mut runtime, &local, post, Some("Another")),
+            Err(IN_FLIGHT.into())
+        );
+    }
+
+    #[test]
+    fn converted_retries_find_the_old_post_and_reply_without_changing_either_writer() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let old = bot_connection(&mut runtime, "hide");
+        let id = old.trim_start_matches("access:");
+        let post = json!({"text":"post", "intent":"k1"});
+        let reply = json!({"text":"reply", "thread":1,"intent":"r1"});
+        let posted = talk(&mut runtime, &old, post.clone()).unwrap();
+        let replied = talk(&mut runtime, &old, reply.clone()).unwrap();
+        let path = root.path().join("old.json");
+        let key_sha256 = key_hash("former");
+        std::fs::write(&path, json!({"schema_version":3,"connections":[{"id":id,"name":"Hermes","key_sha256":key_sha256,"mode":{"kind":"full"}}]}).to_string()).unwrap();
+        let (store, stored) = crate::runtime::access::restore(path);
+        runtime.install_access_store(store, stored);
+        let proven = runtime.access_call(Call::Prove { key_sha256 }).0.unwrap();
+        let local = access_caller_id(proven["id"].as_str().unwrap(), None);
+        assert_eq!(
+            talk(&mut runtime, &local, post).unwrap()["thread"],
+            posted["thread"]
+        );
+        assert_eq!(talk(&mut runtime, &local, reply).unwrap(), replied);
+        assert_eq!(runtime.desk.threads.line(1).unwrap().opener, hermes(id));
+        for from in [None, Some("Muse")] {
+            talk_from(
+                &mut runtime,
+                &local,
+                json!({"text":"more","thread":1,"intent":"r2"}),
+                from,
+            )
+            .unwrap();
+        }
+        let queued = &runtime.desk.threads.body(1).unwrap().queued;
+        assert_eq!(queued.len(), 3);
+        assert_eq!(queued[0].author, hermes(id));
+        for (n, name) in [(1, "Hermes"), (2, "Muse")] {
+            assert_eq!(
+                queued[n].author,
+                DeskThreadOpener::Operator {
+                    from: Some(name.into())
+                }
+            );
+        }
     }
 
     /// B10: a post sent again with its key answers the same thread and the
@@ -601,50 +743,70 @@ mod tests {
     /// only the operator answers, its reply is refused and its wait ends.
     #[test]
     fn a_reply_answers_a_question_card_and_is_refused_while_an_approval_waits() {
-        let root = tempfile::tempdir().unwrap();
-        let mut bot = Bot::new(root.path());
-        let tool = bot_connection(&mut bot.runtime, "hide");
-        let id = tool.trim_start_matches("access:").to_owned();
-        assert!(send(&mut bot.runtime, Some(1), json!({"text": "merge?"})));
-        let (tag, _) = bot.sends().pop().expect("the turn went");
-        let node = bot.runtime.node.as_str().to_owned();
-        let caller = crate::workspace_control::desk_caller_id(bot.grant);
-        bot.runtime
-            .desk_thread_ask_command(&node, &caller, "Merge?", &["Yes".into()], None)
-            .unwrap();
-        ended(&mut bot.runtime, 0, tag);
-        assert_eq!(
-            bot.runtime.desk_wait_end(1, None),
-            Some(DeskWaitEnd::Question)
-        );
-        talk(&mut bot.runtime, &tool, json!({"text": "Yes", "thread": 1})).unwrap();
-        let answer = bot
-            .items()
-            .into_iter()
-            .find_map(|item| match item {
-                DeskItem::Ask { answer, .. } => answer,
-                _ => None,
-            })
-            .expect("the card is answered");
-        assert_eq!(answer.author, hermes(&id));
-
-        assert!(!bot.sends().is_empty(), "the answer went");
-        crate::runtime::desk::tests::ask_permission(&mut bot.runtime);
-        let grant = bot.runtime.desk.test_seat().grant.expect("the seat");
-        bot.runtime
-            .test_seat_report(permission_with(grant, "rm -rf build", claude_options()));
-        assert_eq!(
-            talk(
+        for from in [None, Some("Muse")] {
+            let root = tempfile::tempdir().unwrap();
+            let mut bot = Bot::new(root.path());
+            let tool = if from.is_some() {
+                access_caller_id(crate::access::LOCAL, None)
+            } else {
+                bot_connection(&mut bot.runtime, "hide")
+            };
+            let id = tool.trim_start_matches("access:").to_owned();
+            assert!(send(&mut bot.runtime, Some(1), json!({"text": "merge?"})));
+            let (tag, _) = bot.sends().pop().expect("the turn went");
+            let node = bot.runtime.node.as_str().to_owned();
+            let caller = crate::workspace_control::desk_caller_id(bot.grant);
+            bot.runtime
+                .desk_thread_ask_command(&node, &caller, "Merge?", &["Yes".into()], None)
+                .unwrap();
+            ended(&mut bot.runtime, 0, tag);
+            assert_eq!(
+                bot.runtime.desk_wait_end(1, None),
+                Some(DeskWaitEnd::Question)
+            );
+            talk_from(
                 &mut bot.runtime,
                 &tool,
-                json!({"text": "go on", "thread": 1})
-            ),
-            Err(APPROVAL_OPERATOR_ONLY.into())
-        );
-        assert_eq!(
-            bot.runtime.desk_wait_end(1, None),
-            Some(DeskWaitEnd::Approval)
-        );
+                json!({"text": "Yes", "thread": 1}),
+                from,
+            )
+            .unwrap();
+            let answer = bot
+                .items()
+                .into_iter()
+                .find_map(|item| match item {
+                    DeskItem::Ask { answer, .. } => answer,
+                    _ => None,
+                })
+                .expect("the card is answered");
+            assert_eq!(
+                answer.author,
+                match from {
+                    Some(name) => DeskThreadOpener::Operator {
+                        from: Some(name.into())
+                    },
+                    None => hermes(&id),
+                }
+            );
+
+            assert!(!bot.sends().is_empty(), "the answer went");
+            crate::runtime::desk::tests::ask_permission(&mut bot.runtime);
+            let grant = bot.runtime.desk.test_seat().grant.expect("the seat");
+            bot.runtime
+                .test_seat_report(permission_with(grant, "rm -rf build", claude_options()));
+            assert_eq!(
+                talk(
+                    &mut bot.runtime,
+                    &tool,
+                    json!({"text": "go on", "thread": 1})
+                ),
+                Err(APPROVAL_OPERATOR_ONLY.into())
+            );
+            assert_eq!(
+                bot.runtime.desk_wait_end(1, None),
+                Some(DeskWaitEnd::Approval)
+            );
+        }
     }
 
     /// B8, review round 1 S1: a newer reply Hide AI reads as a question
@@ -925,32 +1087,31 @@ mod tests {
     }
 
     /// Review of cli, m6: a bot this machine has not is refused with the
-    /// one code `hide bot request --bot` answers, whichever command names
+    /// same code on every command that names
     /// it.
     #[test]
     fn a_bot_this_machine_has_not_is_refused_with_one_code_on_every_path() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _received) = started(root.path());
-        let (requested, _) = runtime.access_call(Call::Request {
+        let (requested, _) = runtime.access_call(Call::Invite {
             name: "Nightly".into(),
-            key_sha256: key_hash("key-of-nightly"),
-            program: None,
+            code: "K7Q4MZ2PX3RD".into(),
             id: "00000000000000b3".into(),
-            mode: Some(Mode::Bot { bot: "nope".into() }),
+            mode: Mode::Bot { bot: "nope".into() },
         });
         assert_eq!(requested.unwrap_err(), crate::access::BOT_UNKNOWN);
-        let full = connect(&mut runtime, "00000000000000f1", "Full", Mode::Full);
+        let local = access_caller_id(crate::access::LOCAL, None);
         assert_eq!(
             command(
                 &runtime,
-                &full,
+                &local,
                 json!({"list": {"limit": null, "bot": "nope"}})
             )
             .unwrap_err(),
             crate::access::BOT_UNKNOWN
         );
         assert_eq!(
-            talk(&mut runtime, &full, json!({"text": "hi", "bot": "nope"})).unwrap_err(),
+            talk(&mut runtime, &local, json!({"text": "hi", "bot": "nope"})).unwrap_err(),
             crate::access::BOT_UNKNOWN
         );
     }
@@ -1022,14 +1183,12 @@ mod tests {
             talk(&mut bot.runtime, &tool, json!({"text": "hi", "thread": 1})),
             Err(BOT_OFF.into())
         );
-        // B25: a full connection runs what the operator runs while Hide Bot
-        // is off, but its bot commands are refused, as a bot connection's
-        // are.
-        let full = connect(&mut bot.runtime, "00000000000000f3", "Nightly", Mode::Full);
+        // Hide Bot must be on for either caller to read threads.
+        let local = access_caller_id(crate::access::LOCAL, None);
         for (caller, command_) in [
-            (&full, json!({"list": {"limit": null}})),
-            (&full, json!({"read": {"thread": 1, "before": null}})),
-            (&full, json!({"bots": {}})),
+            (&local, json!({"list": {"limit": null}})),
+            (&local, json!({"read": {"thread": 1, "before": null}})),
+            (&local, json!({"bots": {}})),
             (&tool, json!({"list": {"limit": null}})),
         ] {
             assert_eq!(command(&bot.runtime, caller, command_), Err(BOT_OFF.into()));

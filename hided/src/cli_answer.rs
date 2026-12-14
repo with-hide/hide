@@ -676,6 +676,7 @@ mod tests {
     fn an_error_text_names_its_code_in_the_new_spelling_and_nothing_else() {
         assert_eq!(text("machine_unknown"), "device_unknown");
         assert_eq!(text("access_revoked\n"), "bot_revoked\n");
+        assert_eq!(code("access_code_invalid"), "bot_code_invalid");
         // Text around a word is the caller's or a message: a brief file the
         // caller named keeps its path.
         let missing = "--brief-file /missing/machine_unknown.txt could not be read: No such file or directory (os error 2)";

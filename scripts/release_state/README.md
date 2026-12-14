@@ -15,7 +15,10 @@ The stand-in Pi is what makes a release write a sleep that closes the pane (`age
 The `missions in each state a later build reads` step has the release store a mission closed done, one waiting for a `direct` change's branch beside one whose branch it read in main, and one running with nodes at work, stacked on another pull request, behind a gate asked and a gate passed, waiting on an outside branch and verified; a part the release does not have, such as a node's hold before the release that adds it, is named in the step's answer and left out.
 The `a mission whose nodes work in two repositories` step has the release make a mission in a plain folder whose two nodes work in two repositories below it that no project row holds, each with a pull request numbered 12 (PRD mission-multi-repo); a release before repositories refuses its plan and records the step as not in it, so the first release that has them is the first folder that carries one.
 Before the core stops, the scenario keeps each mission as the release itself publishes it, cut to what the record alone decides (`published_mission`), and `<tag>.json` carries it as `missions`: `runtime::tests::missions::a_released_builds_missions_read_as_that_build_published_them` holds a later build's reading of the same records to it.
-The `outside connections` step has two programs outside the panes ask with the release's own `hide` and the operator approve one for the whole Hide and one for its own work; `connections_kept` in the upgrade test holds a later build to keeping the first as a full connection and ending the second, which asks again (PRD external-connections D-14).
+The `outside connections` step runs the release's own CLI from private homes.
+It joins a bot with the overview code and, on releases that offered one, a full connection.
+Schema 2 releases use their original request and approval flow for `all` and `own`.
+`connections_kept` checks that bot keys still reach the same bot, live broad keys become operator defaults and earlier limited keys stay ended.
 Both accounts start with the operator's own Claude Code settings (a permission and a Stop hook of another tool), which the kit installs beside.
 The containers, network, image and work folder are removed on every exit; the old core's log stays at `agents/runs/release-state-<version>.log`.
 

@@ -1,23 +1,16 @@
-//! A bot's letters (PRD hide-external-control B21, B23, D-10, D-35, D-39):
-//! an approved bot writes to an agent, follows it and
-//! reads its reply as Desk does, under its connection's code-owned
-//! identity; no agent writes to a tool first, as none writes to Desk; and
-//! what needs an agent in a pane, or a parent, is refused with its code.
-//! The commands run through the store, as a tool's command does.
+//! Local commands use the operator identity and keep the pane and parent requirements.
 
 use super::*;
 use crate::access::{Call, Mode, key_hash};
 use crate::delivery::worker::Worker;
 use crate::delivery::{Actor, Command};
 use crate::handle::ChangeNotifier;
-use crate::runtime::access::AccessEvent;
 use crate::runtime::delivery::tests::{authority, set_live};
 use crate::runtime::desk::test_desk_caller;
 use crate::workspace_control::{DESK_CALLER, access_caller_id};
 use serde_json::{Value, json};
 
 const PANES: [&str; 2] = ["worker", "other"];
-const KEY: &str = "5d1c0ffee5d1c0ffee5d1c0ffee5d1c0ffee5d1c0ffee5d1c0ffee5d1c0ffee5";
 
 pub(super) struct Fixture {
     /// The core's own node, which its agents run on.
@@ -174,32 +167,6 @@ impl Fixture {
         prepared.run(Duration::from_secs(5))
     }
 
-    /// The tool `nightly` asks as `mode`, and the operator approves it; its
-    /// connection's id.
-    fn connect(&self, mode: Mode) -> String {
-        self.connect_as("nightly", KEY, "00000000000000a1", mode)
-    }
-
-    /// Tool `name` with `key` asks as `mode` under request id `id`, and
-    /// the operator approves it; its connection's id.
-    pub(super) fn connect_as(&self, name: &str, key: &str, id: &str, mode: Mode) -> String {
-        let mut guard = self.runtime.lock().unwrap();
-        let (answer, _) = guard.access_call(Call::Request {
-            name: name.into(),
-            key_sha256: key_hash(key),
-            program: None,
-            id: id.into(),
-            mode: Some(mode),
-        });
-        let id = answer.unwrap()["id"].as_str().unwrap().to_owned();
-        assert!(guard.access_event(AccessEvent::Approve { id: id.clone() }));
-        id
-    }
-
-    fn operator(&self, event: AccessEvent) {
-        assert!(self.runtime.lock().unwrap().access_event(event));
-    }
-
     /// A command of the tool whose connection is `connection`, prepared as
     /// hided hands it over.
     fn prepare_tool(
@@ -259,18 +226,15 @@ fn spawn(parent: Option<&str>, beside: bool) -> Command {
     }
 }
 
-/// B21, B23: the tool's letter reaches the agent under the tool's name, the
-/// same intent asked again returns the first letter, the agent's reply waits
-/// in the tool's `hide inbox`, and once acknowledged it is not listed again.
 #[test]
-fn a_tool_at_act_writes_to_an_agent_and_reads_its_reply_once_in_its_inbox() {
+fn direct_letters_and_replies_use_the_operator_inbox() {
     let fixture = Fixture::start();
-    let connection = fixture.connect(Mode::Full);
+    let connection = crate::access::LOCAL.to_owned();
     let worker = fixture.ids["worker"].clone();
 
     let letter = fixture.tool(&connection, send(&worker, "look")).unwrap();
-    assert_eq!(letter["sender"]["name"], "hide:access:nightly");
-    assert_eq!(letter["sender"]["kind"], crate::delivery::HIDE_KIND);
+    assert_eq!(letter["sender"]["name"], crate::delivery::OPERATOR_NAME);
+    assert_eq!(letter["sender"]["kind"], crate::delivery::OPERATOR_KIND);
     assert_eq!(letter["recipient"]["pane_id"], "worker");
     let again = fixture.tool(&connection, send(&worker, "look")).unwrap();
     assert_eq!(
@@ -328,7 +292,7 @@ fn a_tool_at_act_writes_to_an_agent_and_reads_its_reply_once_in_its_inbox() {
 #[test]
 fn no_agent_writes_first_to_a_tool_or_to_desk() {
     let fixture = Fixture::start();
-    let connection = fixture.connect(Mode::Full);
+    let connection = crate::access::LOCAL.to_owned();
     for target in [
         format!("hide:access:{connection}"),
         "hide:access:nightly".to_owned(),
@@ -343,53 +307,12 @@ fn no_agent_writes_first_to_a_tool_or_to_desk() {
     }
 }
 
-/// B12, B13, mission-87 D1: every approved bot writes a letter, and a
-/// disconnected one runs no command.
-#[test]
-fn an_approved_bot_writes_a_letter_and_a_disconnected_one_runs_nothing() {
-    let fixture = Fixture::start();
-    let connection = fixture.connect(Mode::Full);
-    let worker = fixture.ids["worker"].clone();
-    assert!(fixture.tool(&connection, send(&worker, "look")).is_ok());
-    fixture.operator(AccessEvent::Revoke {
-        id: connection.clone(),
-    });
-    assert_eq!(
-        fixture
-            .tool(&connection, Command::Inbox { bundle: true })
-            .err()
-            .as_deref(),
-        Some("access_revoked")
-    );
-}
-
-/// D7 in its tool form: a letter the tool asked for before the operator
-/// disconnected it is not written once the disconnect lands.
-#[test]
-fn a_letter_asked_before_the_tool_was_disconnected_is_not_written() {
-    let fixture = Fixture::start();
-    let connection = fixture.connect(Mode::Full);
-    let worker = fixture.ids["worker"].clone();
-    let prepared = fixture
-        .prepare_tool(&connection, None, send(&worker, "late"))
-        .unwrap();
-    fixture.operator(AccessEvent::Revoke {
-        id: connection.clone(),
-    });
-    assert_eq!(
-        prepared.run(Duration::from_secs(5)).err().as_deref(),
-        Some("caller_identity_changed")
-    );
-    let ledger = fixture.runtime.lock().unwrap().delivery_state().unwrap();
-    assert!(ledger.letters.iter().all(|letter| letter.intent != "late"));
-}
-
 /// B22, B23, D4: what means an agent in a pane, a parent, Hide's own task or
 /// a pane hint is refused for a tool with its own code; Desk's hint too.
 #[test]
 fn a_tool_is_refused_what_needs_an_agent_a_parent_or_a_pane_hint() {
     let fixture = Fixture::start();
-    let connection = fixture.connect(Mode::Full);
+    let connection = crate::access::LOCAL.to_owned();
     let worker = fixture.ids["worker"].clone();
     let refused = |command: Command| fixture.tool(&connection, command).err();
     assert_eq!(
@@ -620,7 +543,7 @@ fn desk_reads_nothing_while_its_process_is_not_running() {
 #[test]
 fn a_bot_reads_panes_and_missions_types_and_conducts_nothing() {
     let fixture = Fixture::start();
-    let connection = fixture.connect(Mode::Full);
+    let connection = crate::access::LOCAL.to_owned();
     let caller = access_caller_id(&connection, None);
     let context = crate::access::access_context(crate::node::TEST_NODE, &connection);
     let typing = || crate::pane_command::PaneCommand::Send {
@@ -686,208 +609,10 @@ fn a_bot_reads_panes_and_missions_types_and_conducts_nothing() {
     assert_eq!(created.err().as_deref(), Some("access_needs_agent"));
 }
 
-/// The watches a tool keeps, as the store holds them.
-fn tool_watches(fixture: &Fixture) -> usize {
-    let ledger = fixture.runtime.lock().unwrap().delivery_state().unwrap();
-    ledger
-        .watches
-        .iter()
-        .filter(|watch| watch.parent.access_connection().is_some())
-        .count()
-}
-
-/// The tool's origin record, as its first spawn registers it
-/// (`coordination::register_code_owned`); its id.
-fn register_origin(fixture: &Fixture, connection: &str) -> String {
-    let (client, actor) = {
-        let guard = fixture.runtime.lock().unwrap();
-        (
-            guard.delivery_client.clone().unwrap(),
-            guard.access_actor(connection).unwrap().1,
-        )
-    };
-    let record = crate::coordination::AgentRecord {
-        id: String::new(),
-        name: Some(actor.name.clone()),
-        machine: actor.device_id.clone(),
-        host_scope: actor.kind.clone(),
-        native_machine: actor.kind.clone(),
-        session: actor.name.clone(),
-        instance: actor.pane_id.clone(),
-        pane: actor.pane_id.clone(),
-        parent: None,
-        origin: None,
-        project: None,
-        actor: actor.clone(),
-        ended: false,
-        terminal_id: None,
-        forked: false,
-        successor: None,
-        end: None,
-        said_at: None,
-        child_turn: None,
-    };
-    let registered = client
-        .submit(
-            crate::delivery::worker::Effect::Agents {
-                authority: crate::delivery::worker::Authority {
-                    caller: access_caller_id(connection, None),
-                    context: crate::access::access_context(crate::node::TEST_NODE, connection),
-                    also_reads: Vec::new(),
-                    proven: crate::delivery::worker::Proven::Now,
-                    registers: Vec::new(),
-                    written: None,
-                },
-                actor,
-                mutation: Box::new(crate::coordination::Mutation::Register {
-                    record,
-                    check: false,
-                }),
-            },
-            Duration::from_secs(5),
-        )
-        .unwrap();
-    registered["id"].as_str().unwrap().to_owned()
-}
-
-/// D-23: what a gone tool kept ends at the store's next upkeep, with no
-/// request of its own: after a disconnect made while the store's queue is
-/// full (the store held at its read of the runtime, so nothing posted then
-/// could land), after the tool's leave, and after a list restored at start
-/// without it. Its watch and its origin record end; the agent it watched
-/// runs on.
-#[test]
-#[allow(clippy::disallowed_methods)] // polls the store's worker, bounded by a deadline
-fn a_disconnect_with_the_store_full_a_leave_or_a_restore_ends_what_the_tool_kept() {
-    for end in ["revoke", "leave", "restore"] {
-        let fixture = Fixture::start();
-        let connection = fixture.connect(Mode::Full);
-        let worker = fixture.ids["worker"].clone();
-        fixture
-            .tool(
-                &connection,
-                Command::WatchStart {
-                    target: worker.clone(),
-                    observer: None,
-                    actor: None,
-                },
-            )
-            .unwrap();
-        let origin = register_origin(&fixture, &connection);
-        assert_eq!(tool_watches(&fixture), 1, "{end}");
-        {
-            // The store waits at its read of the runtime while this guard
-            // holds it, so its queue fills and stays full.
-            let mut guard = fixture.runtime.lock().unwrap();
-            let client = guard.delivery_client.clone().unwrap();
-            // The refusal read is the one that ended the filling: the store's
-            // worker can take one more item before it reaches that read, so
-            // a second post is not sure to be refused.
-            let refused = loop {
-                if let Err(refused) = client.post(crate::delivery::worker::Effect::Tick(Vec::new()))
-                {
-                    break refused;
-                }
-            };
-            assert_eq!(refused, "capacity");
-            match end {
-                "revoke" => assert!(guard.access_event(AccessEvent::Revoke {
-                    id: connection.clone(),
-                })),
-                "leave" => {
-                    guard
-                        .access_call(Call::Leave {
-                            key_sha256: key_hash(KEY),
-                        })
-                        .0
-                        .unwrap();
-                }
-                _ => {
-                    let (store, _) = crate::runtime::access::restore(
-                        fixture._root.path().join("restored-access.json"),
-                    );
-                    guard.install_access_store(store, crate::access::Stored::default());
-                }
-            }
-        }
-        let ended = |fixture: &Fixture| {
-            let ledger = fixture.runtime.lock().unwrap().delivery_state().unwrap();
-            ledger
-                .agents
-                .iter()
-                .any(|record| record.id == origin && record.ended)
-        };
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while tool_watches(&fixture) > 0 || !ended(&fixture) {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "{end}: the tool's watch or origin record stayed"
-            );
-            std::thread::sleep(Duration::from_millis(5)); // wait-ok: the store's upkeep after its queue drained
-        }
-        let ledger = fixture.runtime.lock().unwrap().delivery_state().unwrap();
-        assert!(
-            ledger
-                .agents
-                .iter()
-                .any(|record| record.id == worker && !record.ended),
-            "{end}"
-        );
-    }
-}
-
-/// Together check, issue 5: `hide agent list` lists agents, so a tool's own
-/// identity is no row of it, for an agent's list or a tool's, as no
-/// code-owned identity is (Desk's, Hide AI's); it is the origin of the work
-/// the tool starts, which `origin_tool` and `hide agent show` still name.
-#[test]
-fn the_agent_list_names_no_tools_own_identity() {
-    let fixture = Fixture::start();
-    let connection = fixture.connect(Mode::Full);
-    register_origin(&fixture, &connection);
-    let ledger = fixture.runtime.lock().unwrap().delivery_state().unwrap();
-    assert_eq!(
-        ledger
-            .agents
-            .iter()
-            .filter(|record| record.actor.code_owned())
-            .count(),
-        1,
-        "the tool's record is kept"
-    );
-    let names = |listed: Value| {
-        let mut names = listed["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|item| item["pane"].as_str().unwrap().to_owned())
-            .collect::<Vec<_>>();
-        names.sort();
-        names
-    };
-    let list = || Command::Agents {
-        command: crate::coordination::Command::List {
-            live: false,
-            machine: None,
-        },
-    };
-    assert_eq!(
-        names(fixture.agent("worker", list()).unwrap()),
-        ["other", "worker"]
-    );
-    assert_eq!(
-        names(fixture.tool(&connection, list()).unwrap()),
-        ["other", "worker"]
-    );
-}
-
-/// The usage statistics count a connection once as it connects, with how it
-/// came in and its kind: approved after it asked, or joined with the code of
-/// a connection the operator made; a join run again after a lost answer
-/// counts nothing more (CONTRIBUTING.md, A main feature brings its measure).
+/// A bot join counts once even after a lost answer.
 #[test]
 fn a_connection_is_counted_once_with_how_it_came_in_and_its_kind() {
-    use crate::product_analytics::{BotWay, ConnectionKind, Event};
+    use crate::product_analytics::Event;
     let fixture = Fixture::start();
     let statistics = Arc::new(RecordedStatistics::default());
     fixture
@@ -899,24 +624,17 @@ fn a_connection_is_counted_once_with_how_it_came_in_and_its_kind() {
         statistics
             .take()
             .into_iter()
-            .filter(|event| matches!(event, Event::BotConnected { .. }))
+            .filter(|event| matches!(event, Event::BotConnected))
             .collect::<Vec<_>>()
     };
-    fixture.connect(Mode::Full);
-    assert_eq!(
-        bots(),
-        [Event::BotConnected {
-            way: BotWay::Asked,
-            kind: ConnectionKind::Full
-        }]
-    );
     let mut guard = fixture.runtime.lock().unwrap();
+    guard.set_desk_enabled(true);
     guard
         .access_call(Call::Invite {
             id: "00000000000000b2".into(),
             code: "K7Q4MZ2PX3RD".into(),
             name: "hermes".into(),
-            mode: Mode::Full,
+            mode: Mode::Bot { bot: "hide".into() },
         })
         .0
         .unwrap();
@@ -928,11 +646,5 @@ fn a_connection_is_counted_once_with_how_it_came_in_and_its_kind() {
     guard.access_call(join()).0.unwrap();
     guard.access_call(join()).0.unwrap();
     drop(guard);
-    assert_eq!(
-        bots(),
-        [Event::BotConnected {
-            way: BotWay::Made,
-            kind: ConnectionKind::Full
-        }]
-    );
+    assert_eq!(bots(), [Event::BotConnected]);
 }

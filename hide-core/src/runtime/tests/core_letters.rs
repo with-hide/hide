@@ -842,16 +842,12 @@ fn a_letter_between_machines_names_registrations_and_no_pane() {
     assert_eq!(letters(&pair.mac).len(), 1, "kept once");
 }
 
-/// A full connection writes to no agent of another machine, as every
-/// identity that is no agent does not, and keeps no letter.
+/// Only an agent can write across the peer link.
 #[test]
-fn a_full_connection_writes_to_no_agent_of_another_machine() {
-    use crate::access::Mode;
+fn a_direct_caller_writes_to_no_agent_of_another_machine() {
     let pair = Pair::start();
     let there = agent_there(MINI, &pair.mini.ids["worker"]);
-    let whole = pair
-        .mac
-        .connect_as("whole", &"b".repeat(64), "00000000000000b2", Mode::Full);
+    let whole = crate::access::LOCAL.to_owned();
     assert_eq!(
         pair.mac
             .tool(&whole, send(&there, "ask", "request"))

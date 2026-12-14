@@ -768,33 +768,53 @@ class Scenario:
         return f"Hide Bot's room keeps dev-a's {pane} beside it, a quick view out of thread {self.desk_thread}"
 
     def connections(self):
-        """Two outside connections, each a program outside Hide's panes that
-        asked with the release's own `hide` and that the operator approved
-        in Settings (`access_approve`): one for the whole Hide and one for
-        its own work. The access store keeps each with its mode and its
-        key's hash; a later build keeps the first as a full connection and
-        ends the second, which asks again (PRD external-connections D-14).
-        A release before outside connections, or before the two modes, has
-        nothing of the kind to keep."""
-        made = []
-        for name, mode in (("rs-whole", "all"), ("rs-own", "own")):
+        """Use each release's own connection flow and isolated program homes."""
+        def program(name):
             home = HOME / f"tool-{name}"
             home.mkdir(exist_ok=True)
             env = {key: value for key, value in os.environ.items() if not key.upper().startswith("HIDE_")}
             env.update(HOME=str(home), HIDE_STATE_DIR=str(STATE))
 
+            def run(*args):
+                done = subprocess.run([HIDE, *args, "--json"], env=env, cwd=home,
+                                      text=True, capture_output=True, timeout=COMMAND)
+                if not done.stdout.strip().startswith("{"):
+                    raise NotInRelease(f"the release does not answer hide {args[0]} as JSON")
+                return json.loads(done.stdout)
+
+            return run
+
+        contract = program("rs-bot")("contract")
+        bot = contract.get("bot") or {}
+        if "bot" in bot.get("modes", []):
+            # Only a release that still makes broad connections exercises
+            # that older conversion. All newer releases keep a bot key.
+            modes = [{"kind": "bot", "bot": "hide"}]
+            if "full" in bot.get("current_modes", bot["modes"]):
+                modes.append({"kind": "full"})
+            for mode in modes:
+                name = "rs-" + mode["kind"]
+                invite = self.daemon.access_call(self.rid("invite"),
+                                                 {"call": "invite", "name": name, "mode": mode}, WAIT)
+                if not invite.get("ok"):
+                    raise Stop(f"{name} invitation failed: {invite.get('code')}")
+                joined = program(name)("bot", "join", invite["value"]["code"])
+                if not joined.get("ok") or joined["value"].get("mode") != mode:
+                    raise Stop(f"{name} did not join with the expected mode")
+            return "joined " + ", ".join(mode["kind"] for mode in modes)
+
+        # Schema 2 predates invitation codes. Its request did not name a mode.
+        made = []
+        for name, mode in (("rs-whole", "all"), ("rs-own", "own")):
+            run = program(name)
+
             def ask():
-                done = subprocess.run([HIDE, "bot", "request", "--name", name, "--no-wait", "--json"], env=env,
-                                      cwd=home, text=True, capture_output=True, timeout=COMMAND)
-                lines = [line for line in done.stdout.splitlines() if line.startswith("{")]
-                if not lines:
-                    raise NotInRelease(f"`hide bot request` answered {done.stdout[-300:]} {done.stderr[-300:]}")
-                return json.loads(lines[-1])
+                return run("bot", "request", "--name", name, "--no-wait")
 
             asked = ask()
             value = asked.get("value") or {}
             if value.get("state") != "pending":
-                raise Stop(f"{name}'s request answered {asked}")
+                raise NotInRelease(f"{name}'s request answered {asked}")
             self.send("access_approve", {"id": value["id"], "mode": {"kind": mode}})
             end = time.monotonic() + WAIT
             while True:

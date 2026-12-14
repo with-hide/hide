@@ -33,10 +33,7 @@ impl Runtime {
         command: PaneCommand,
     ) -> Result<Prepared, String> {
         command.check()?;
-        // A full connection reads panes and types into them as the operator
-        // does (PRD hide-external-control B20, B21, B28); it has no pane to
-        // open another beside or a checkout to name. Desk does as a full
-        // connection does.
+        // Desk and the operator at a terminal have no pane to open another beside.
         let mut thread_answer = None;
         let (caller_pane, context) = match Caller::parse(caller) {
             Caller::Pane(caller_pane) => {

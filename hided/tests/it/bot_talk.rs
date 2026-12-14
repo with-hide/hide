@@ -1,6 +1,6 @@
 //! An outside connection talking with Hide Bot at the daemon (PRD
 //! external-connections c2, c3, D-10, D-42): the built `hide` run as a bot
-//! connection, a second bot's connection and a full one. A daemon started
+//! connection, a second bot's connection and a local one. A daemon started
 //! with no saved settings has Hide Bot on; for the rest Hide Bot's room
 //! holds one thread, seeded as an older Hide's conversation whose switch was
 //! saved on, since this machine has no agent a post could go to: a post,
@@ -10,7 +10,7 @@
 
 use serde_json::{Value, json};
 
-use crate::access::{Window, approved, daemon_env};
+use crate::access::{Window, daemon_env, joined};
 
 /// An older Hide's `desk.json` with one question and its reply, which Hide
 /// Bot reads as thread 1 of its own room.
@@ -32,7 +32,7 @@ fn older_conversation() -> Value {
     })
 }
 
-/// c2 (D-10, B6): a bot connection reads its own bot's threads, a full one
+/// c2 (D-10, B6): a bot connection reads its own bot's threads, a local one
 /// every bot's, and another bot's connection is refused the thread with
 /// `bot_talk_only` and what to do, and does not see it listed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -53,21 +53,21 @@ async fn a_bot_connection_reads_its_own_bots_threads_and_is_refused_another_bots
         .await;
     assert_eq!(made["payload"]["value"], json!({"bot": "b1"}), "{made}");
 
-    let (own, _) = approved(
+    let (own, _) = joined(
         root.path(),
         &mut window,
         "own",
         json!({"kind": "bot", "bot": "hide"}),
     )
     .await;
-    let (other, _) = approved(
+    let (other, _) = joined(
         root.path(),
         &mut window,
         "other",
         json!({"kind": "bot", "bot": "b1"}),
     )
     .await;
-    let (full, _) = approved(root.path(), &mut window, "full", json!({"kind": "full"})).await;
+    let local = crate::access::Tool::new(root.path(), "local");
 
     let numbers = |listed: &crate::access::Ran| -> Vec<Value> {
         assert!(listed.ok, "{}", listed.out);
@@ -78,7 +78,7 @@ async fn a_bot_connection_reads_its_own_bots_threads_and_is_refused_another_bots
             .map(|thread| thread["number"].clone())
             .collect()
     };
-    for (name, tool) in [("own", &own), ("full", &full)] {
+    for (name, tool) in [("own", &own), ("local", &local)] {
         let listed = tool.run(&["thread", "list", "--json"]);
         assert_eq!(numbers(&listed), [json!(1)], "{name}: {}", listed.out);
         let read = tool.run(&["thread", "read", "1", "--json"]);
@@ -102,7 +102,7 @@ async fn a_bot_connection_reads_its_own_bots_threads_and_is_refused_another_bots
 /// `hide thread list|read` with their options answer what `hide bot list
 /// <bot>|read` answer, as JSON and as text; a bot connection's other
 /// commands, the connections list among them, are refused `bot_talk_only`
-/// with the commands it may run, which a full connection runs; and `hide
+/// with the commands it may run, which a local connection runs; and `hide
 /// connect` with a word after it is refused with its usage and no address.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_bot_words_answer_as_the_thread_words_and_a_bot_connection_runs_nothing_else() {
@@ -121,14 +121,14 @@ async fn the_bot_words_answer_as_the_thread_words_and_a_bot_connection_runs_noth
         )
         .await;
     assert_eq!(made["payload"]["value"], json!({"bot": "b1"}), "{made}");
-    let (own, _) = approved(
+    let (own, _) = joined(
         root.path(),
         &mut window,
         "own",
         json!({"kind": "bot", "bot": "hide"}),
     )
     .await;
-    let (full, _) = approved(root.path(), &mut window, "full", json!({"kind": "full"})).await;
+    let local = crate::access::Tool::new(root.path(), "local");
 
     // B33: the bots, never the connections; a bot connection sees its own.
     let ids = |tool: &crate::access::Tool| -> Vec<Value> {
@@ -144,12 +144,12 @@ async fn the_bot_words_answer_as_the_thread_words_and_a_bot_connection_runs_noth
             .collect()
     };
     assert_eq!(ids(&own), [json!("hide")]);
-    assert_eq!(ids(&full), [json!("hide"), json!("b1")]);
+    assert_eq!(ids(&local), [json!("hide"), json!("b1")]);
     let text = own.run(&["bot", "list"]);
     assert!(text.ok && text.out.starts_with("hide · "), "{}", text.out);
 
     // B32: the old words with their options answer as the new ones.
-    for (name, tool) in [("own", &own), ("full", &full)] {
+    for (name, tool) in [("own", &own), ("local", &local)] {
         for (old, new) in [
             (
                 &["thread", "list", "--limit", "5", "--json"][..],
@@ -183,6 +183,12 @@ async fn the_bot_words_answer_as_the_thread_words_and_a_bot_connection_runs_noth
     // B16, B33: a bot connection talks with its bot and does nothing else.
     for args in [
         &["bot", "status", "--all", "--json"][..],
+        &[
+            "bot", "send", "hide", "--body", "test", "--intent", "t", "--from", "Muse", "--json",
+        ],
+        &[
+            "bot", "reply", "1", "--from", "Muse", "--body", "test", "--intent", "r", "--json",
+        ],
         &["bot", "list", "b1"],
         &["agent", "list"],
         &["ps", "--json"],
@@ -195,13 +201,15 @@ async fn the_bot_words_answer_as_the_thread_words_and_a_bot_connection_runs_noth
         own.run(args).refused(hide_core::access::BOT_TALK_ONLY);
     }
     // One code for a bot this machine does not have (B19, B28).
-    full.run(&["bot", "list", "nosuch", "--json"])
+    local
+        .run(&["bot", "list", "nosuch", "--json"])
         .refused(hide_core::access::BOT_UNKNOWN);
-    full.run(&[
-        "bot", "send", "nosuch", "--body", "hi", "--intent", "k", "--json",
-    ])
-    .refused(hide_core::access::BOT_UNKNOWN);
-    let connections = full.run(&["bot", "status", "--all", "--json"]);
+    local
+        .run(&[
+            "bot", "send", "nosuch", "--body", "hi", "--intent", "k", "--from", "Muse", "--json",
+        ])
+        .refused(hide_core::access::BOT_UNKNOWN);
+    let connections = local.run(&["bot", "status", "--all", "--json"]);
     assert!(connections.ok, "{}", connections.out);
     let mut names: Vec<Value> = connections.json()["value"]["connections"]
         .as_array()
@@ -210,7 +218,7 @@ async fn the_bot_words_answer_as_the_thread_words_and_a_bot_connection_runs_noth
         .map(|connection| connection["name"].clone())
         .collect();
     names.sort_by_key(ToString::to_string);
-    assert_eq!(names, [json!("full"), json!("own")]);
+    assert_eq!(names, [json!("own")]);
 
     // B31: a word after `hide connect` is refused before anything runs.
     for args in [&["connect", "request"][..], &["connect", "--json"]] {
@@ -231,7 +239,7 @@ async fn the_bot_words_answer_as_the_thread_words_and_a_bot_connection_runs_noth
 /// `bot_deleted` to its first, second and third command, and to each after
 /// a restart, until it requests again with a new key.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_deleted_bots_connection_answers_bot_deleted_to_every_command_until_it_requests_again() {
+async fn a_deleted_bots_connection_answers_bot_deleted_to_every_command_until_it_leaves() {
     let root = tempfile::tempdir().unwrap();
     let env = daemon_env(root.path());
     let store = hide_kit::layout::desk_store(&env.state_dir);
@@ -247,7 +255,7 @@ async fn a_deleted_bots_connection_answers_bot_deleted_to_every_command_until_it
         )
         .await;
     assert_eq!(made["payload"]["value"], json!({"bot": "b1"}), "{made}");
-    let (tool, _) = approved(
+    let (tool, _) = joined(
         root.path(),
         &mut window,
         "morning",
@@ -281,7 +289,7 @@ async fn a_deleted_bots_connection_answers_bot_deleted_to_every_command_until_it
     for args in every {
         tool.run(args).refused("access_bot_deleted");
     }
-    tool.put_up_asking("morning", &["--bot", "hide"]);
+    assert!(tool.run(&["bot", "leave", "--json"]).ok);
     assert!(!tool.key_file("morning", "key").exists());
     running.stop();
 }
@@ -335,8 +343,14 @@ async fn a_connections_waits_past_its_cap_are_refused_and_each_ends_as_hide_bot_
     std::fs::write(&store, older_conversation().to_string()).unwrap();
     let running = hided::start_daemon(env.clone()).await.unwrap();
     let mut window = Window::open(&running).await;
-    let (tool, id) = approved(root.path(), &mut window, "full", json!({"kind": "full"})).await;
-    let key = key_of(&tool, "full");
+    let (tool, id) = joined(
+        root.path(),
+        &mut window,
+        "waiter",
+        json!({"kind":"bot","bot":"hide"}),
+    )
+    .await;
+    let key = key_of(&tool, "waiter");
     let cap = hide_core::DESK_CONNECTION_IN_FLIGHT;
 
     // One wait at a time, each held once it is not answered at once,
@@ -416,8 +430,14 @@ async fn hide_bot_is_on_at_a_new_daemon_and_its_switch_reaches_a_connection() {
     assert!(!hide_kit::layout::desk_store(&env.state_dir).exists());
     let running = hided::start_daemon(env).await.unwrap();
     let mut window = Window::open(&running).await;
-    let (full, _) = approved(root.path(), &mut window, "full", json!({"kind": "full"})).await;
-    let listed = full.run(&["thread", "list", "--json"]);
+    let (local, _) = joined(
+        root.path(),
+        &mut window,
+        "morning",
+        json!({"kind":"bot","bot":"hide"}),
+    )
+    .await;
+    let listed = local.run(&["thread", "list", "--json"]);
     assert!(listed.ok, "{}", listed.out);
 
     window
@@ -425,7 +445,7 @@ async fn hide_bot_is_on_at_a_new_daemon_and_its_switch_reaches_a_connection() {
         .await;
     // The switch lands with the core's next event: each try is a command.
     let off = (0..50)
-        .map(|_| full.run(&["thread", "list", "--json"]))
+        .map(|_| local.run(&["thread", "list", "--json"]))
         .find(|listed| !listed.ok)
         .expect("refused once Hide Bot is off");
     off.refused(hide_core::access::BOT_OFF);
@@ -433,7 +453,7 @@ async fn hide_bot_is_on_at_a_new_daemon_and_its_switch_reaches_a_connection() {
         .send("desk_settings_set", json!({"enabled": true}))
         .await;
     let on = (0..50)
-        .map(|_| full.run(&["thread", "list", "--json"]))
+        .map(|_| local.run(&["thread", "list", "--json"]))
         .find(|listed| listed.ok)
         .expect("answered once Hide Bot is on");
     assert!(on.json()["value"]["threads"].is_array(), "{}", on.out);

@@ -1,12 +1,4 @@
-//! A connection's journey (PRD hide-external-control c1, c2; PRD
-//! external-connections c1): a fake tool, the built `hide` run with a home
-//! of its own and no pane identity, asks to connect as one bot or the full
-//! Hide, the operator's window approves it with the event Settings sends,
-//! and the same request run again hands the tool its key. It then runs what
-//! its kind allows and is refused the rest with a code and what to do; a
-//! refusal, a disconnect, its own leave, a restart, a damaged key and a
-//! connection an earlier build approved View only or for its own work each
-//! answer as the tool can act on.
+//! Real CLI commands in separate private homes against the fixture daemon.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -143,34 +135,6 @@ impl Window {
             let value: Value = serde_json::from_str(&text).unwrap();
             if value["type"] == answer {
                 return value;
-            }
-        }
-    }
-
-    /// The message of the next error the daemon answers this connection.
-    async fn error(&mut self) -> String {
-        use futures_util::StreamExt;
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            let frame = tokio::time::timeout(left, self.0.next())
-                .await
-                .expect("no error came")
-                .expect("the connection closed")
-                .unwrap();
-            let Message::Text(text) = frame else { continue };
-            let value: Value = serde_json::from_str(&text).unwrap();
-            if value["type"] == "error" {
-                return value["message"].as_str().unwrap().to_owned();
-            }
-            // A kind the connection may not send is refused on it alone
-            // (PRD device-connect-iroh D-67).
-            if value["type"] == "refused" {
-                return format!(
-                    "refused {} {}",
-                    value["payload"]["kind"].as_str().unwrap(),
-                    value["payload"]["reason"].as_str().unwrap()
-                );
             }
         }
     }
@@ -372,59 +336,9 @@ impl Tool {
     pub(crate) fn key_file(&self, name: &str, extension: &str) -> PathBuf {
         hide_kit::layout::access_keys(&self.home).join(format!("{name}.{extension}"))
     }
-
-    /// `hide access request --name <name> --full --no-wait --json` until
-    /// the answer is not pending, as a script polls after the operator was
-    /// asked; a key the core knows is answered whatever the request asks.
-    pub(crate) async fn request_until_answered(&self, name: &str) -> Ran {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            let ran = self.run(&[
-                "access",
-                "request",
-                "--name",
-                name,
-                "--full",
-                "--no-wait",
-                "--json",
-            ]);
-            if !(ran.ok && ran.json()["value"]["state"] == "pending") {
-                return ran;
-            }
-            assert!(Instant::now() < deadline, "still pending: {}", ran.out);
-            tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the window's approval reached the core; the tool's next request reads it
-        }
-    }
-
-    /// Requests the full Hide without waiting and returns the pending
-    /// request's id (B1).
-    pub(crate) fn put_up(&self, name: &str) -> String {
-        self.put_up_asking(name, &["--full"])
-    }
-
-    /// Requests what `asks` says (`--full`, or `--bot <id|name>`) without
-    /// waiting and returns the pending request's id.
-    pub(crate) fn put_up_asking(&self, name: &str, asks: &[&str]) -> String {
-        let mut args = vec!["access", "request", "--name", name];
-        args.extend_from_slice(asks);
-        args.extend(["--no-wait", "--json"]);
-        let ran = self.run(&args);
-        assert!(ran.ok, "{}", ran.out);
-        let value = &ran.json()["value"];
-        assert_eq!(value["state"], "pending", "{}", ran.out);
-        assert!(
-            value["next_action"]
-                .as_str()
-                .unwrap()
-                .contains(&format!("hide bot request --name {name}")),
-            "{}",
-            ran.out
-        );
-        value["id"].as_str().unwrap().to_owned()
-    }
 }
 
-/// The operator makes a bot in Settings and an outside program takes it with
+/// The operator makes a bot connection from its overview and a program joins with
 /// the one-time code: only this machine's own window gets the code, the key
 /// is kept before it is sent so a join run again finishes with it, the code
 /// joins once, and an agent in a pane is refused before any code is read.
@@ -438,12 +352,12 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
     // A connection that draws no screen never makes a bot or reads a code.
     let mut not_a_window = Window::open_as(&running, None).await;
     let refused = not_a_window
-        .call(json!({"call": "invite", "name": "hermes", "mode": {"kind": "full"}}))
+        .call(json!({"call": "invite", "name": "hermes", "mode": {"kind": "bot","bot":"hide"}}))
         .await;
     assert_eq!(refused["type"], "refused", "{refused}");
 
     let made = window
-        .call(json!({"call": "invite", "name": "hermes", "mode": {"kind": "full"}}))
+        .call(json!({"call": "invite", "name": "hermes", "mode": {"kind": "bot","bot":"hide"}}))
         .await;
     assert_eq!(made["payload"]["ok"], true, "{made}");
     let code = made["payload"]["value"]["code"]
@@ -453,7 +367,7 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
     assert_eq!(code.len(), 14, "{code}");
     // The name is the bot's while it waits, in any case.
     let taken = window
-        .call(json!({"call": "invite", "name": "Hermes", "mode": {"kind": "full"}}))
+        .call(json!({"call": "invite", "name": "Hermes", "mode": {"kind": "bot","bot":"hide"}}))
         .await;
     assert_eq!(taken["payload"]["code"], "access_name_taken", "{taken}");
 
@@ -465,16 +379,7 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
     // As if a first try had kept its key and lost its answer: the join run
     // again sends that key.
     let kept = "7".repeat(64);
-    let folder = hide_kit::layout::access_keys(&tool.home);
-    hide_platform::fs::private::create_dir_all(&folder).unwrap();
-    hide_platform::fs::atomic::write_file(
-        &folder.join("join.pending"),
-        json!({"schema_version": 1, "code": code.replace('-', ""), "key": kept})
-            .to_string()
-            .as_bytes(),
-        hide_platform::fs::Access::Private,
-    )
-    .unwrap();
+    put_join(&tool, &code, &kept);
     let joined = tool.run(&["access", "join", &code.to_lowercase(), "--json"]);
     assert!(joined.ok, "{}", joined.out);
     let value = &joined.json()["value"];
@@ -484,7 +389,11 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
             value["name"].as_str(),
             &value["mode"]
         ),
-        (Some("connected"), Some("hermes"), &json!({"kind": "full"})),
+        (
+            Some("connected"),
+            Some("hermes"),
+            &json!({"kind": "bot","bot":"hide"})
+        ),
         "{}",
         joined.out
     );
@@ -492,7 +401,7 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
     let key: Value =
         serde_json::from_slice(&std::fs::read(tool.key_file("hermes", "key")).unwrap()).unwrap();
     assert_eq!(key["key"], kept.as_str());
-    assert!(!folder.join("join.pending").exists());
+    assert!(!tool.key_file("join", "pending").exists());
     let status = tool.run(&["access", "status", "--json"]);
     assert_eq!(status.json()["value"]["name"], "hermes", "{}", status.out);
 
@@ -511,46 +420,39 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
     );
 }
 
-/// c1: request, the window's approval, the key on the request run again;
-/// a bot of the whole Hide runs the reads and the commands of B21, letters
-/// and inbox among them; devices are the operator's to add or remove; and
-/// B22, B23 are refused with their codes.
 // The daemon runs on this test's runtime while a fake tool's `hide` blocks
 // a thread of it, so it needs threads of its own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_bot_asks_is_approved_for_the_whole_hide_and_runs_what_the_operator_does() {
+async fn local_commands_run_as_the_operator_without_requesting_a_connection() {
     let root = tempfile::tempdir().unwrap();
     let running = hided::start_daemon(daemon_env(root.path())).await.unwrap();
-    let mut window = Window::open(&running).await;
     let tool = Tool::new(root.path(), "tool-home");
-
-    let id = tool.put_up("nightly");
-    // Asked again, the same request, not a second one (B5, B9).
-    assert_eq!(tool.put_up("nightly"), id);
-    window.send("access_approve", json!({"id": id})).await;
-    let connected = tool.request_until_answered("nightly").await;
-    assert!(connected.ok, "{}", connected.out);
-    assert_eq!(connected.json()["value"]["state"], "connected");
-    assert_eq!(connected.json()["value"]["mode"], json!({"kind": "full"}));
-    let key = tool.key_file("nightly", "key");
-    assert!(
-        hide_platform::fs::private::is_private(&key).unwrap(),
-        "the key file is open to others"
-    );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&key).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600, "the key file is {mode:o}");
+    for (args, words) in [
+        (&["bot", "request", "--full", "--json"][..], "directly"),
+        (
+            &["bot", "request", "--bot", "hide", "--no-wait", "--json"],
+            "bot overview",
+        ),
+        (
+            &["access", "request", "--name", "old", "--full", "--json"],
+            "directly",
+        ),
+    ] {
+        let ran = tool.run_with(args, &[(hided::env::HIDE_PANE_ID, "w1:p1")]);
+        assert!(
+            ran.ok
+                && ran.json()["value"]["next_action"]
+                    .as_str()
+                    .unwrap()
+                    .contains(words),
+            "{}",
+            ran.out
+        );
     }
-    assert!(!tool.key_file("nightly", "request").exists());
-    let human = tool.run(&["access", "request", "--name", "nightly", "--full"]);
-    assert!(
-        human.out.contains("Connected as nightly · full connection"),
-        "{}",
-        human.out
-    );
-
+    assert!(!hide_kit::layout::access_keys(&tool.home).exists());
+    let old_code = tool.run(&["bot", "join", "K7Q4-MZ2P-X3RD", "--json"]);
+    old_code.refused("access_code_invalid");
+    assert!(old_code.out.contains("directly") && old_code.out.contains("bot overview"));
     for args in [
         &["access", "status", "--json"][..],
         &["access", "list", "--json"],
@@ -578,14 +480,9 @@ async fn a_bot_asks_is_approved_for_the_whole_hide_and_runs_what_the_operator_do
             ran.out
         );
     }
-    // The connections, which `bot list` listed before it listed bots
-    // (PRD external-connections B33).
     let list = tool.run(&["bot", "status", "--all", "--json"]).json();
-    assert_eq!(list["value"]["connections"][0]["name"], "nightly");
-    assert_eq!(
-        list["value"]["connections"][0]["mode"],
-        json!({"kind": "full"})
-    );
+    assert_eq!(list["value"]["connections"], json!([]));
+    assert_eq!(list["value"]["pending"], json!([]));
     // A letter goes as far as the recipient: there is none, and the core
     // says so, not the mode.
     let send = tool.run(&[
@@ -597,13 +494,6 @@ async fn a_bot_asks_is_approved_for_the_whole_hide_and_runs_what_the_operator_do
         send.out
     );
     assert!(!send.out.contains("access_"), "{}", send.out);
-    // Adding or removing a device stays the operator's (operator decision
-    // 2026-11-21).
-    tool.run(&["device", "add", "mini"])
-        .refused("access_operator_only");
-    tool.run(&["device", "remove", "mini"])
-        .refused("access_operator_only");
-
     // B22, B23.
     tool.run(&[
         "agent", "spawn", "--parent", "here", "--name", "helper", "--intent", "help", "--kind",
@@ -621,320 +511,151 @@ async fn a_bot_asks_is_approved_for_the_whole_hide_and_runs_what_the_operator_do
     running.stop();
 }
 
-/// c2: a refusal (B7), a disconnect (B13), the tool's own leave (B14), a
-/// request over the pending cap (B9), a restart (B9, B38), a damaged key and
-/// a stopped Hide (B32), and a pane's own caller (B8, B19).
-// The daemon runs on this test's runtime while a fake tool's `hide` blocks
-// a thread of it, so it needs threads of its own.
+fn put_join(tool: &Tool, code: &str, kept: &str) {
+    let folder = hide_kit::layout::access_keys(&tool.home);
+    hide_platform::fs::private::create_dir_all(&folder).unwrap();
+    hide_platform::fs::atomic::write_file(
+        &folder.join("join.pending"),
+        json!({"schema_version": 1, "code": code.replace('-', ""), "key": kept})
+            .to_string()
+            .as_bytes(),
+        hide_platform::fs::Access::Private,
+    )
+    .unwrap();
+}
+
+fn put_key(tool: &Tool, name: &str, key: &str, extension: &str) {
+    let path = tool.key_file(name, extension);
+    hide_platform::fs::private::create_dir_all(path.parent().unwrap()).unwrap();
+    hide_platform::fs::atomic::write_file(
+        &path,
+        json!({"schema_version":1,"name":name,"key":key})
+            .to_string()
+            .as_bytes(),
+        hide_platform::fs::Access::Private,
+    )
+    .unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn refusals_disconnects_leave_restart_and_a_damaged_key_each_say_what_to_do() {
+async fn earlier_keys_convert_on_the_first_command_without_claiming_a_bot_seat() {
+    for (schema, kind) in [(1, "act"), (2, "all"), (3, "full")] {
+        let root = tempfile::tempdir().unwrap();
+        let env = daemon_env(root.path());
+        let store = hide_kit::layout::access_store(&env.state_dir);
+        std::fs::create_dir_all(store.parent().unwrap()).unwrap();
+        let key = "a".repeat(64);
+        let hash = hide_core::access::key_hash(&key);
+        let bot_key = "b".repeat(64);
+        let mut rows = vec![
+            json!({"id":"0000000000000001","name":"nightly","level":kind,"mode":{"kind":kind},"created_ms":1,"last_used_ms":1,"key_sha256":hash}),
+        ];
+        if schema == 3 {
+            rows.push(json!({"id":"0000000000000002","name":"daily","mode":{"kind":"bot","bot":"hide"},"created_ms":1,"last_used_ms":2,"posts":5,"key_sha256":hide_core::access::key_hash(&bot_key)}));
+        }
+        std::fs::write(
+            &store,
+            json!({"schema_version":schema,"connections":rows}).to_string(),
+        )
+        .unwrap();
+        let tool = Tool::new(root.path(), "tool-home");
+        put_key(
+            &tool,
+            "nightly",
+            &key,
+            if schema == 2 { "request" } else { "key" },
+        );
+        put_key(&tool, "waiting", &"c".repeat(64), "request");
+        let running = hided::start_daemon(env.clone()).await.unwrap();
+        let first = tool.run(&["agent", "list"]);
+        assert!(first.ok, "schema {schema}: {}", first.out);
+        assert!(!tool.key_file("waiting", "request").exists());
+        assert!(tool.key_file("nightly", "key").exists());
+        if schema == 3 {
+            // A join accepted before the upgrade may still be waiting for its answer.
+            let retry = Tool::new(root.path(), "retry-home");
+            let code = "K7Q4MZ2PX3RD";
+            put_join(&retry, code, &key);
+            let joined = retry.run(&["bot", "join", code, "--json"]).json();
+            assert_eq!(joined["value"]["from"], "nightly", "{joined}");
+            assert!(retry.key_file("nightly", "key").exists());
+        }
+        let status = tool.run(&["bot", "status", "--json"]).json();
+        assert_eq!(status["value"]["from"], "nightly", "{status}");
+        let all = tool.run(&["bot", "status", "--all", "--json"]).json();
+        assert_eq!(
+            all["value"]["connections"].as_array().unwrap().len(),
+            usize::from(schema == 3)
+        );
+        let phones = tool.run(&["phone", "list", "--json"]);
+        assert!(phones.ok, "{}", phones.out);
+        if schema == 3 {
+            put_key(&tool, "daily", &bot_key, "request");
+            tool.run(&["agent", "list"]).refused("access_ambiguous");
+            assert!(
+                tool.run_with(&["agent", "list"], &[("HIDE_BOT", "nightly")])
+                    .ok
+            );
+            tool.run_with(&["agent", "list"], &[("HIDE_ACCESS", "daily")])
+                .refused("access_bot_talk_only");
+            assert!(
+                tool.run_with(&["bot", "leave", "--json"], &[("HIDE_BOT", "daily")])
+                    .ok
+            );
+        }
+        assert!(tool.run(&["bot", "leave", "--json"]).ok);
+        assert!(!tool.key_file("nightly", "key").exists());
+        assert!(tool.run(&["agent", "list"]).ok);
+        drop(running);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bot_keys_are_private_stay_scoped_and_end_on_disconnect_or_leave() {
     let root = tempfile::tempdir().unwrap();
     let env = daemon_env(root.path());
     let running = hided::start_daemon(env.clone()).await.unwrap();
     let mut window = Window::open(&running).await;
-
-    // B7: refused, every command after says so and keeps the key (d3), and
-    // the next request asks anew with a new key.
-    let refused = Tool::new(root.path(), "refused-home");
-    let first = refused.put_up("refused");
-    window.send("access_refuse", json!({"id": first})).await;
-    refused
-        .until_refused(&["access", "status", "--json"], "access_refused")
-        .await;
-    for args in [&["ps"][..], &["inbox"], &["access", "status", "--json"]] {
-        refused.run(args).refused("access_refused");
-    }
-    assert!(refused.key_file("refused", "request").exists());
-    // A new request the core refuses (a bot it does not know) keeps the
-    // ended key, so the next command still says why it ended.
-    let unknown_bot = |tool: &Tool, name: &str| {
-        tool.run(&[
-            "access",
-            "request",
-            "--name",
-            name,
-            "--bot",
-            "no-such-bot",
-            "--no-wait",
-            "--json",
-        ])
-    };
-    let bad = unknown_bot(&refused, "refused");
-    assert!(!bad.ok, "{}", bad.out);
-    assert!(refused.key_file("refused", "request").exists());
-    refused.run(&["ps"]).refused("access_refused");
-    assert_ne!(refused.put_up("refused"), first, "a new request");
-
-    // B13: disconnected, its next command is refused as such.
-    let revoked = Tool::new(root.path(), "revoked-home");
-    let id = revoked.put_up("revoked");
-    window.send("access_approve", json!({"id": id})).await;
-    assert!(revoked.request_until_answered("revoked").await.ok);
-    window.send("access_revoke", json!({"id": id})).await;
-    revoked.until_refused(&["inbox"], "access_revoked").await;
-    // The ended key of an approved connection stays when its new request is
-    // refused, and stays beside nothing else.
-    let bad = unknown_bot(&revoked, "revoked");
-    assert!(!bad.ok, "{}", bad.out);
-    assert!(revoked.key_file("revoked", "key").exists());
-    assert!(!revoked.key_file("revoked", "request").exists());
-    revoked.run(&["inbox"]).refused("access_revoked");
-
-    // B14: the tool leaves on its own; its key goes and so does its row.
-    let leaving = Tool::new(root.path(), "leaving-home");
-    let id = leaving.put_up("leaving");
-    window.send("access_approve", json!({"id": id})).await;
-    assert!(leaving.request_until_answered("leaving").await.ok);
-    let left = leaving.run(&["access", "leave", "--json"]);
-    assert!(left.ok, "{}", left.out);
-    assert_eq!(left.json()["value"]["state"], "left");
-    assert!(!leaving.key_file("leaving", "key").exists());
-    let status = leaving.run(&["access", "status", "--json"]).json();
-    assert_eq!(status["value"]["state"], "not_connected");
-
-    // B9: a fifth waiting name drops the oldest, which hears it expired.
-    let waiting: Vec<Tool> = (0..5)
-        .map(|n| Tool::new(root.path(), &format!("waiting-{n}")))
-        .collect();
-    for (n, tool) in waiting.iter().enumerate() {
-        tool.put_up(&format!("waiting-{n}"));
-    }
-    waiting[0]
-        .run(&["access", "status", "--json"])
-        .refused("access_request_expired");
-
-    // A connected tool for the restart.
-    let kept = Tool::new(root.path(), "kept-home");
-    let id = kept.put_up("kept");
-    window.send("access_approve", json!({"id": id})).await;
-    assert!(kept.request_until_answered("kept").await.ok);
-    drop(window);
-    // Dropped, not only stopped: the drop saves the core's state and lets go
-    // of the state folder's lock, as a daemon's exit does.
-    drop(running);
-
-    // B32: no Hide runs.
-    let stopped = kept.run(&["access", "status", "--json"]);
-    assert!(
-        !stopped.ok && stopped.out.contains("hide_unavailable"),
-        "{}",
-        stopped.out
-    );
-
-    // B9, B38: after a restart the approved tool is still connected, and a
-    // request that was waiting hears it expired.
-    let running = hided::start_daemon(env).await.unwrap();
-    let status = kept.run(&["access", "status", "--json"]);
-    assert!(status.ok, "{}", status.out);
-    assert_eq!(status.json()["value"]["state"], "connected");
-    waiting[4]
-        .run(&["access", "status", "--json"])
-        .refused("access_request_expired");
-
-    // B32: a damaged key file, and the way back its refusal names: the
-    // request replaces the file, the core says the name is still
-    // connected, the operator disconnects it, and the request asks anew.
-    std::fs::write(kept.key_file("kept", "key"), "{not a key").unwrap();
-    kept.run(&["ps"]).refused("access_key_unreadable");
-    kept.run(&["access", "request", "--name", "kept", "--full", "--json"])
-        .refused("access_name_taken");
-    assert!(!kept.key_file("kept", "key").exists());
-    let mut window = Window::open(&running).await;
-    window.send("access_revoke", json!({"id": id})).await;
-    let deadline = Instant::now() + Duration::from_secs(20);
-    let again = loop {
-        let ran = kept.run(&[
-            "access",
-            "request",
-            "--name",
-            "kept",
-            "--full",
-            "--no-wait",
-            "--json",
-        ]);
-        if ran.ok {
-            break ran;
-        }
-        ran.refused("access_name_taken");
-        assert!(Instant::now() < deadline, "still taken: {}", ran.out);
-        tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the window's disconnect reached the core; the tool's next request reads it
-    };
-    let renewed = again.json()["value"]["id"].as_str().unwrap().to_owned();
-    assert_ne!(renewed, id, "a new key is a new connection");
-    window.send("access_approve", json!({"id": renewed})).await;
-    assert!(kept.request_until_answered("kept").await.ok);
-    assert!(kept.run(&["ps", "--json"]).ok);
-
-    // B8, B19: a caller that names a pane runs as a pane, never as a tool.
-    kept.run_with(
-        &["access", "request", "--name", "kept", "--full", "--json"],
-        &[("HIDE_PANE_ID", "w1:p1")],
+    let (tool, id) = joined(
+        root.path(),
+        &mut window,
+        "morning",
+        json!({"kind":"bot","bot":"hide"}),
     )
-    .refused("access_from_pane");
-    running.stop();
-}
-
-/// D-56: a request stays until the operator answers it, approved or
-/// refused, and a request whose wait ended becomes the key on the tool's
-/// next command, with no second `hide access request`.
-// The daemon runs on this test's runtime while a fake tool's `hide` blocks
-// a thread of it, so it needs threads of its own.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_request_waits_for_its_answer_and_a_later_command_picks_up_the_key() {
-    let root = tempfile::tempdir().unwrap();
-    let running = hided::start_daemon(daemon_env(root.path())).await.unwrap();
-    let mut window = Window::open(&running).await;
-
-    for (name, answer, state) in [
-        ("approved", "access_approve", Some("connected")),
-        ("refused", "access_refuse", None),
+    .await;
+    let path = tool.key_file("morning", "key");
+    assert!(hide_platform::fs::private::is_private(&path).unwrap());
+    for args in [
+        &["agent", "list"][..],
+        &["phone", "list", "--json"],
+        &["bot", "status", "--all", "--json"],
+        &[
+            "bot", "send", "hide", "--from", "other", "--body", "hi", "--intent", "a",
+        ],
     ] {
-        let tool = Tool::new(root.path(), &format!("{name}-home"));
-        let waiting = tool
-            .command(&["access", "request", "--name", name, "--full", "--json"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let id = loop {
-            let status = tool.run(&["access", "status", "--json"]);
-            if status.ok && status.json()["value"]["state"] == "pending" {
-                break status.json()["value"]["id"].as_str().unwrap().to_owned();
-            }
-            assert!(Instant::now() < deadline, "never put up: {}", status.out);
-            tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the waiting request's own process puts it up
-        };
-        window.send(answer, json!({"id": id})).await;
-        let ran = Ran::of(
-            tokio::task::spawn_blocking(move || waiting.wait_with_output())
-                .await
-                .unwrap()
-                .unwrap(),
-        );
-        assert!(
-            ran.out
-                .contains("Waiting up to 10 minutes for the operator to approve"),
-            "{}",
-            ran.out
-        );
-        match state {
-            Some(state) => {
-                assert!(ran.ok, "{}", ran.out);
-                assert_eq!(ran.json()["value"]["state"], state, "{}", ran.out);
-                assert!(tool.key_file(name, "key").exists());
-                assert!(!tool.key_file(name, "request").exists());
-            }
-            // The refused key stays, so the next command says so too (d3).
-            None => {
-                ran.refused("access_refused");
-                assert!(tool.key_file(name, "request").exists());
-            }
-        }
+        tool.run(args).refused("access_bot_talk_only");
     }
-
-    let later = Tool::new(root.path(), "later-home");
-    let id = later.put_up("later");
-    window.send("access_approve", json!({"id": id})).await;
-    // `access status` reads where the request stands and keeps no key.
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        let status = later.run(&["access", "status", "--json"]);
-        if status.ok && status.json()["value"]["state"] == "connected" {
-            break;
-        }
-        assert!(Instant::now() < deadline, "never approved: {}", status.out);
-        tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the window's approval reached the core
-    }
-    assert!(later.key_file("later", "request").exists());
-    // The first command after the approval already runs as the tool.
-    let ps = later.run(&["ps", "--json"]);
-    assert!(ps.ok, "{}", ps.out);
-    assert!(later.key_file("later", "key").exists());
-    assert!(!later.key_file("later", "request").exists());
+    window.send("access_revoke", json!({"id":id})).await;
+    tool.until_refused(&["bot", "list", "--json"], "access_revoked")
+        .await;
+    drop(window);
+    drop(running);
+    let running = hided::start_daemon(env).await.unwrap();
+    tool.run(&["agent", "list"]).refused("access_revoked");
+    assert!(tool.run(&["bot", "leave", "--json"]).ok);
+    assert!(!path.exists());
+    put_key(&tool, "morning", "short", "key");
+    tool.run(&["agent", "list"])
+        .refused("access_key_unreadable");
     running.stop();
 }
 
-/// B19: a home with two keys runs as neither until `HIDE_BOT`, or its first
-/// name `HIDE_ACCESS`, picks one; the two naming different bots refuse.
-// The daemon runs on this test's runtime while a fake tool's `hide` blocks
-// a thread of it, so it needs threads of its own.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_home_with_two_keys_needs_hide_access_to_choose() {
-    let root = tempfile::tempdir().unwrap();
-    let running = hided::start_daemon(daemon_env(root.path())).await.unwrap();
-    let mut window = Window::open(&running).await;
-    let tool = Tool::new(root.path(), "shared-home");
-    for name in ["first", "second"] {
-        let id = tool.put_up(name);
-        window.send("access_approve", json!({"id": id})).await;
-        assert!(tool.request_until_answered(name).await.ok);
-    }
-    tool.run(&["ps"]).refused("access_ambiguous");
-    let chosen = tool.run_with(
-        &["access", "status", "--json"],
-        &[("HIDE_ACCESS", "second")],
-    );
-    assert!(chosen.ok, "{}", chosen.out);
-    assert_eq!(chosen.json()["value"]["name"], "second");
-    let chosen = tool.run_with(&["bot", "status", "--json"], &[("HIDE_BOT", "first")]);
-    assert!(chosen.ok, "{}", chosen.out);
-    assert_eq!(chosen.json()["value"]["name"], "first");
-    let both = tool.run_with(
-        &["bot", "status", "--json"],
-        &[("HIDE_BOT", "first"), ("HIDE_ACCESS", "second")],
-    );
-    both.refused("environment_invalid");
-    let next = both.json()["error"]["message"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    assert!(
-        next.contains("HIDE_BOT") && next.contains("HIDE_ACCESS"),
-        "{next}"
-    );
-    running.stop();
-}
-
-/// B8 (D-31): an approval from a connection that is not an operator window
-/// is refused, and the request still waits; a window's approval connects it.
-// The daemon runs on this test's runtime while a fake tool's `hide` blocks
-// a thread of it, so it needs threads of its own.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn only_an_operator_window_approves_a_tool() {
-    let root = tempfile::tempdir().unwrap();
-    let running = hided::start_daemon(daemon_env(root.path())).await.unwrap();
-    let tool = Tool::new(root.path(), "tool-home");
-
-    let id = tool.put_up("nightly");
-    let mut screen = Window::open_as(&running, None).await;
-    screen.send("access_approve", json!({"id": id})).await;
-    assert_eq!(screen.error().await, "refused access_approve not_here");
-    let status = tool.run(&["access", "status", "--json"]);
-    assert_eq!(status.json()["value"]["state"], "pending", "{}", status.out);
-
-    let mut window = Window::open(&running).await;
-    window.send("access_approve", json!({"id": id})).await;
-    assert!(tool.request_until_answered("nightly").await.ok);
-    running.stop();
-}
-
-/// B8 (D-08): a process that descends from a pane's program is never a
-/// tool, with no pane in its environment and a valid key in its home: it
-/// runs as its folder, as before, and cannot ask as a tool; any other
-/// process with the key runs as the tool.
-// The daemon runs on this test's runtime while a fake tool's `hide` blocks
-// a thread of it, so it needs threads of its own.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_pane_programs_child_is_never_a_tool() {
     let root = tempfile::tempdir().unwrap();
     let running = hided::start_daemon(daemon_env(root.path())).await.unwrap();
     let tool = Tool::new(root.path(), "tool-home");
-    let id = tool.put_up("paned");
-    let mut window = Window::open(&running).await;
-    window.send("access_approve", json!({"id": id})).await;
-    assert!(tool.request_until_answered("paned").await.ok);
 
     let pane = tool.in_a_pane(&["ps", "--json"]);
     let outside = tool.run(&["ps", "--json"]);
@@ -946,9 +667,11 @@ async fn a_pane_programs_child_is_never_a_tool() {
     let inside = pane.finish();
     inside.refused("checkout_not_registered");
     assert!(!inside.out.contains("access_"), "{}", inside.out);
-    tool.in_a_pane(&["access", "request", "--name", "paned", "--full", "--json"])
-        .finish()
-        .refused("access_from_pane");
+    assert!(
+        tool.in_a_pane(&["access", "request", "--full", "--json"])
+            .finish()
+            .ok
+    );
     // `hide bot`'s talk is the outside program's: an agent in a pane reads
     // Hide Bot's threads with `hide thread` (PRD external-connections B32).
     // One that carries its pane is refused before it asks; one whose
@@ -973,144 +696,22 @@ async fn a_pane_programs_child_is_never_a_tool() {
     running.stop();
 }
 
-/// The approved connection `name` of kind `mode`, its key in its own home.
-pub(crate) async fn approved(
+pub(crate) async fn joined(
     root: &Path,
     window: &mut Window,
     name: &str,
     mode: Value,
 ) -> (Tool, String) {
     let tool = Tool::new(root, &format!("{name}-home"));
-    let id = match mode["bot"].as_str() {
-        Some(bot) => tool.put_up_asking(name, &["--bot", bot]),
-        None => tool.put_up(name),
-    };
-    window.send("access_approve", json!({"id": id})).await;
-    let connected = tool.request_until_answered(name).await;
-    assert!(connected.ok, "{}", connected.out);
-    assert_eq!(connected.json()["value"]["mode"], mode, "{}", connected.out);
-    (tool, id)
-}
-
-/// mission-87 c3 (D4), PRD external-connections D-14: a store an earlier
-/// build wrote loads with the connection of the whole Hide (schema 1's Act,
-/// schema 2's `all`) as a full connection, which runs on with no new
-/// approval, and the one that was neither (schema 1's View only, schema 2's
-/// own space) ended: every command it sends, before and after a restart,
-/// is refused with the reason that asks it to request again, whether its
-/// home keeps the key or, as 1.3.2 leaves an approval its status read, the
-/// request (the final e2e's S11, d3), and its request puts it up for the
-/// operator with a new key.
-// The daemon runs on this test's runtime while a fake tool's `hide` blocks
-// a thread of it, so it needs threads of its own.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_earlier_builds_whole_hide_tool_runs_as_full_and_its_other_tool_asks_again() {
-    for schema in [1, 2] {
-        let root = tempfile::tempdir().unwrap();
-        let env = daemon_env(root.path());
-        let running = hided::start_daemon(env.clone()).await.unwrap();
-        let mut window = Window::open(&running).await;
-        let full = json!({"kind": "full"});
-        let (acting, _) = approved(root.path(), &mut window, "acting", full.clone()).await;
-        let (other, _) = approved(root.path(), &mut window, "other", full.clone()).await;
-        drop(window);
-        // Dropped, not only stopped: the drop saves the core's state and
-        // lets go of the state folder's lock, as a daemon's exit does.
-        drop(running);
-
-        // The file as the earlier schema kept the same two: a level, or a
-        // mode of all or own, where a kind is now.
-        let store = hide_kit::layout::access_store(&env.state_dir);
-        let mut saved: Value = serde_json::from_slice(&std::fs::read(&store).unwrap()).unwrap();
-        assert_eq!(saved["schema_version"], 3);
-        saved["schema_version"] = json!(schema);
-        for connection in saved["connections"].as_array_mut().unwrap() {
-            let object = connection.as_object_mut().unwrap();
-            object.remove("mode");
-            let whole = object["name"] == "acting";
-            let (key, value) = match (schema, whole) {
-                (1, true) => ("level", json!("act")),
-                (1, false) => ("level", json!("view")),
-                (_, true) => ("mode", json!({"kind": "all"})),
-                (_, false) => ("mode", json!({"kind": "own"})),
-            };
-            object.insert(key.into(), value);
-        }
-        std::fs::write(&store, serde_json::to_vec(&saved).unwrap()).unwrap();
-        if schema == 2 {
-            std::fs::rename(
-                other.key_file("other", "key"),
-                other.key_file("other", "request"),
-            )
-            .unwrap();
-        }
-
-        let running = hided::start_daemon(env.clone()).await.unwrap();
-        let status = acting.run(&["access", "status", "--json"]);
-        assert!(status.ok, "schema {schema}: {}", status.out);
-        assert_eq!(status.json()["value"]["mode"], full, "{}", status.out);
-        assert!(acting.run(&["ps", "--json"]).ok, "schema {schema}");
-
-        let every = [
-            &["ps", "--json"][..],
-            &["inbox"],
-            &["bot", "list", "--json"],
-            &["access", "status", "--json"],
-        ];
-        for args in every {
-            other.run(args).refused("access_reapprove");
-        }
-        // Another tool's request saves the list as schema 3, which keeps
-        // the end through the restart after it.
-        Tool::new(root.path(), "third").put_up("third");
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            let saved: Value = serde_json::from_slice(&std::fs::read(&store).unwrap()).unwrap();
-            if saved["schema_version"] == 3 {
-                assert_eq!(saved["ended"][0]["ended"], "reapprove", "{saved}");
-                break;
-            }
-            assert!(Instant::now() < deadline, "never saved: {saved}");
-            tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the core saves the list off its lock
-        }
-        drop(running);
-        let running = hided::start_daemon(env).await.unwrap();
-        for args in every {
-            other.run(args).refused("access_reapprove");
-        }
-        other.put_up("other");
-        assert!(!other.key_file("other", "key").exists(), "schema {schema}");
-        running.stop();
-    }
-}
-
-/// mission-87, review F4: with connections between two Hides on, `hide
-/// device` asks the daemon's pairing first; a bot's ask carries its key
-/// there, so stopping or removing a machine is the operator's alone in
-/// either mode, whether the bot is the one key its home keeps or is named
-/// by `HIDE_ACCESS`. `hide phone` asks the same socket with the same key
-/// (PRD device-connect-iroh D-70): the phones are the whole Hide's to
-/// list, and removing one is the operator's alone.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_bots_pairing_ask_is_judged_by_its_mode_at_the_daemon() {
-    let root = tempfile::tempdir().unwrap();
-    let mut env = daemon_env(root.path());
-    env.peer_direct = Some("127.0.0.1:0".parse().unwrap());
-    let running = hided::start_daemon(env).await.unwrap();
-    let mut window = Window::open(&running).await;
-    {
-        let name = "runner";
-        let (bot, _) = approved(root.path(), &mut window, name, json!({"kind": "full"})).await;
-        for verb in ["pause", "remove"] {
-            bot.run(&["device", verb, "mini"])
-                .refused("access_operator_only");
-            bot.run_with(&["device", verb, "mini"], &[("HIDE_ACCESS", name)])
-                .refused("access_operator_only");
-        }
-        bot.run(&["phone", "remove", "Pixel"])
-            .refused("access_operator_only");
-        let listed = bot.run(&["phone", "list", "--json"]);
-        assert!(listed.ok, "{name}");
-    }
-    running.stop();
+    let made = window
+        .call(json!({"call":"invite","name":name,"mode":mode}))
+        .await;
+    let code = made["payload"]["value"]["code"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{made}"));
+    let answer = tool.run(&["bot", "join", code, "--json"]);
+    assert!(answer.ok, "{}", answer.out);
+    let value = answer.json();
+    assert_eq!(value["value"]["mode"], mode);
+    (tool, value["value"]["id"].as_str().unwrap().into())
 }

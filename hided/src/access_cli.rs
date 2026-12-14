@@ -1,18 +1,7 @@
-//! `hide bot`: a program outside Hide's panes connected to Hide (PRD
-//! hide-external-control B1-B19; PRD external-connections D-10, D-20).
-//! `join|request|status|leave` are the connection's own, and the key a
-//! connection's every other `hide` command runs with; `status --all` lists
-//! every connection; `list|read|send|reply` are its talk with Hide Bot's
-//! bots, the core's thread commands, run and drawn as `hide thread` runs and
-//! draws them (`thread_cli::run_command`).
-//!
-//! A tool keeps one file per connection in its own home
-//! (`hide_kit::layout::access_keys`), private to its account: `<name>.request`
-//! while the operator has not answered, `<name>.key` once approved or joined.
-//! Each holds the key whose hash the core keeps; the key never leaves this
-//! file and the bootstrap socket, which hands the core only its hash.
-//! A key the core ended stays until `hide bot request` replaces it or `hide
-//! bot leave` takes it, so every command it sends says why it ended.
+//! Programs outside Hide's panes work directly as the operator or join
+//! one bot. Each joined bot keeps a private key in this home's key folder.
+//! Retired requests only produce guidance. A file from a previous build
+//! is settled against the core before the next key selection.
 //!
 //! `hide bot join <code>` keeps its key in `join.pending` before it asks,
 //! so a join whose answer was lost finishes when run again with the same
@@ -22,7 +11,6 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 use hide_agent_hooks::hook_request::install::AccessAsk;
 use hide_core::access::{normalize_code, reservable_name, spaced_code, valid_key, valid_name};
@@ -34,11 +22,11 @@ use hide_core::DeskThreadCommand;
 use crate::env::Env;
 
 pub const USAGE: &str = "hide bot list [<bot>] [--limit <n>] [--json]\n\
-     hide bot send <bot> --body <text> [--file <path>]... --intent <key> [--json]\n\
-     hide bot reply <n> --body <text> [--file <path>]... --intent <key> [--json]\n\
+     hide bot send <bot> --body <text> [--from <name>] [--file <path>]... --intent <key> [--json]\n\
+     hide bot reply <n> --body <text> [--from <name>] [--file <path>]... --intent <key> [--json]\n\
      hide bot read <n> [--after <item> | --before <item>] [--wait] [--json]\n\
      hide bot join <code> [--json]\n\
-     hide bot request --name <name> (--bot <id|name> | --full) [--no-wait] [--json]\n\
+     hide bot request [--name <name>] (--bot <id|name> | --full) [--no-wait] [--json]\n\
      hide bot status [--all] [--json]\n\
      hide bot leave [--json]";
 
@@ -46,11 +34,6 @@ const KEY_SCHEMA_VERSION: u32 = 1;
 /// A key file holds a name and a key: anything longer is not one.
 const KEY_FILE_LIMIT: u64 = 4096;
 const REQUEST_EXTENSION: &str = "request";
-/// How long `hide bot request` waits for the operator's answer before it
-/// ends with the request still waiting (D-56).
-const ANSWER_WAIT: Duration = Duration::from_secs(600);
-/// How often a waiting request asks the core where it stands.
-const ANSWER_POLL: Duration = Duration::from_secs(1);
 const KEY_EXTENSION: &str = "key";
 /// The one join a home has not finished: its code and the key it sent.
 const JOIN_FILE: &str = "join.pending";
@@ -67,19 +50,13 @@ pub enum Verb {
     Join {
         code: String,
     },
-    /// `wait`: stays until the operator answers, up to [`ANSWER_WAIT`];
-    /// `--no-wait` answers at once. `asks` is what the tool asks for, one
-    /// bot or the full Hide (PRD external-connections D-13).
+    /// The old spelling answers with guidance without contacting Hide.
     Request {
-        name: String,
         asks: Asks,
-        wait: bool,
     },
     Status,
     Leave,
-    /// `status --all`: every connection and request, as Settings ›
-    /// External connections lists them (B33); what `hide bot list` answered
-    /// before it listed bots.
+    /// The local operator lists bot connections.
     Connections,
     /// `list [<bot>]`, `read`, `send` and `reply`: the connection's talk
     /// with Hide Bot (B6-B9), the core's own thread command.
@@ -141,10 +118,8 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<AccessCli
     };
     let verb = match (verb, name, code) {
         (Some("join"), None, Some(code)) if asks.is_none() => Verb::Join { code },
-        (Some("request"), Some(name), None) => Verb::Request {
-            name,
+        (Some("request"), _, None) => Verb::Request {
             asks: asks.ok_or(USAGE)?,
-            wait,
         },
         (Some("status"), None, None) if all => Verb::Connections,
         (Some("status"), None, None) => Verb::Status,
@@ -177,11 +152,12 @@ fn parse_talk<'a>(
                 let path = args.next().filter(|path| word(path)).ok_or_else(usage)?;
                 files.push(path.clone());
             }
-            name @ ("--limit" | "--before" | "--after" | "--body" | "--intent") => {
+            name @ ("--limit" | "--before" | "--after" | "--body" | "--intent" | "--from") => {
                 let value = args.next().ok_or_else(usage)?;
                 let fits = match name {
                     // Words to the bot, which may hold several lines.
                     "--body" => !value.trim().is_empty(),
+                    "--from" => reservable_name(value),
                     _ => word(value),
                 };
                 if !fits || values.iter().any(|(seen, _)| *seen == name) {
@@ -238,22 +214,24 @@ fn parse_talk<'a>(
                 wait,
             }
         }
-        ("send", [bot]) if only(&["--body", "--file", "--intent"]) => {
+        ("send", [bot]) if only(&["--body", "--file", "--intent", "--from"]) => {
             let (text, files, intent) = posted()?;
             DeskThreadCommand::Send {
                 bot: Some((*bot).to_owned()),
                 text,
                 files,
                 intent,
+                from: value("--from").map(str::to_owned),
             }
         }
-        ("reply", [number_word]) if only(&["--body", "--file", "--intent"]) => {
+        ("reply", [number_word]) if only(&["--body", "--file", "--intent", "--from"]) => {
             let (text, files, intent) = posted()?;
             DeskThreadCommand::Reply {
                 thread: thread(number_word)?,
                 text,
                 files,
                 intent,
+                from: value("--from").map(str::to_owned),
             }
         }
         _ => return Err(usage()),
@@ -295,22 +273,26 @@ fn absolute_files(command: DeskThreadCommand) -> Result<DeskThreadCommand, Refus
             text,
             files,
             intent,
+            from,
         } => DeskThreadCommand::Send {
             bot,
             text,
             files: absolute(files)?,
             intent,
+            from,
         },
         DeskThreadCommand::Reply {
             thread,
             text,
             files,
             intent,
+            from,
         } => DeskThreadCommand::Reply {
             thread,
             text,
             files: absolute(files)?,
             intent,
+            from,
         },
         command => command,
     })
@@ -351,13 +333,6 @@ struct JoinFile {
     key: String,
 }
 
-/// One connection's file in the tool's home.
-struct Key {
-    name: String,
-    key: String,
-    kept: Kept,
-}
-
 /// A refusal: its code and what the tool does about it.
 struct Refusal {
     code: String,
@@ -387,7 +362,10 @@ pub fn run(env: &Env, cli: &AccessCli) -> Result<(), String> {
     let answer = match &cli.verb {
         Verb::Talk(command) => return talk(env, command, cli.json),
         Verb::Join { code } => join(env, code),
-        Verb::Request { name, asks, wait } => request(env, name, asks, *wait),
+        Verb::Request { asks } => Ok(json!({"state":"guidance","next_action":match asks {
+            Asks::Full=>"No connection is needed on this computer. Run hide directly.",
+            Asks::Bot(_)=>"Make a connection in the bot overview and run hide bot join <code> with its code.",
+        }})),
         Verb::Status => status(env),
         Verb::Leave => leave(env),
         Verb::Connections => connections(env),
@@ -431,7 +409,7 @@ fn talk(env: &Env, command: &DeskThreadCommand, json: bool) -> Result<(), String
     crate::thread_cli::run_command(env, &command, json, crate::thread_cli::Spelling::Bot)
 }
 
-/// `hide bot join <code>`: takes the bot the operator made in Settings
+/// `hide bot join <code>`: takes a connection made in the bot overview
 /// with this code. The key is kept in `join.pending` before it is sent, so
 /// an answer lost on the way, or a Hide not running, loses nothing: the same
 /// command run again sends the same key, which the core then answers as the
@@ -440,6 +418,7 @@ fn join(env: &Env, code: &str) -> Result<Value, Refusal> {
     refuse_in_pane(env)?;
     let code = normalize_code(code).ok_or_else(|| Refusal::new("access_code_invalid"))?;
     let folder = hide_kit::layout::access_keys(&env.home);
+    recover_requests(env, &folder)?;
     let key = pending_join(&folder, &code)?;
     let answer = ask(
         env,
@@ -465,7 +444,7 @@ fn join(env: &Env, code: &str) -> Result<Value, Refusal> {
         Err(refusal) => return Err(refusal),
     };
     let name = value["name"].as_str().filter(|name| valid_name(name));
-    let (Some("connected"), Some(name)) = (value["state"].as_str(), name) else {
+    let (Some("connected" | "operator"), Some(name)) = (value["state"].as_str(), name) else {
         // A key this command made is no request; the core cannot have
         // put it up, so the answer is not one to keep.
         remove_join(&folder, &key);
@@ -473,7 +452,17 @@ fn join(env: &Env, code: &str) -> Result<Value, Refusal> {
     };
     keep_joined_key(&folder, name, &key)?;
     remove_join(&folder, &key);
+    if value["state"] == "operator" {
+        return Ok(operator_status(name));
+    }
     Ok(value)
+}
+
+fn operator_status(name: &str) -> Value {
+    json!({
+        "state": "operator", "name": name, "from": name,
+        "next_action": format!("Run hide directly on this computer. The default --from is {name}. Run hide bot leave to clear it.")
+    })
 }
 
 /// The key the join with `code` sends: the one `join.pending` keeps for it,
@@ -526,8 +515,10 @@ fn keep_joined_key(folder: &Path, name: &str, key: &str) -> Result<(), Refusal> 
             Ok(Some(_)) | Err(()) => return Err(taken()),
             Ok(None) => {}
         }
-        if !matches!(read_key(&key_path(folder, name, Kept::Requested)), Ok(None)) {
-            return Err(taken());
+        match read_key(&key_path(folder, name, Kept::Requested)) {
+            Ok(None) => {}
+            Ok(Some(old)) if old.key == key => {}
+            _ => return Err(taken()),
         }
         let bytes = serde_json::to_vec(&KeyFile {
             schema_version: KEY_SCHEMA_VERSION,
@@ -589,164 +580,60 @@ fn remove_join(folder: &Path, key: &str) {
     }
 }
 
-/// `hide bot request --name <name> (--bot <id|name> | --full)`: puts the
-/// tool up for the operator, asking for `asks`, or, asked again, answers
-/// where that request stands (B1, B5, B7, B9), and unless `wait` is false
-/// stays until the operator answers (D-56).
-fn request(env: &Env, name: &str, asks: &Asks, wait: bool) -> Result<Value, Refusal> {
-    let answer = put_up(env, name, asks)?;
-    if !wait || answer["state"] != "pending" {
-        return Ok(answer);
-    }
-    wait_for_answer(env, name, answer)
-}
-
-/// Asks the core where `name`'s request stands until the operator answers
-/// or [`ANSWER_WAIT`] passes. The request stays when the wait ends, and an
-/// interrupted wait loses nothing: the next command picks up the key once
-/// the operator approves ([`tool_key`]).
-#[allow(clippy::disallowed_methods)] // polls a state the operator's window changes in the core, bounded by ANSWER_WAIT
-fn wait_for_answer(env: &Env, name: &str, mut answer: Value) -> Result<Value, Refusal> {
-    let folder = hide_kit::layout::access_keys(&env.home);
-    eprintln!(
-        "Waiting up to {} minutes for the operator to approve {name} in Settings > External connections.",
-        ANSWER_WAIT.as_secs() / 60
-    );
-    let deadline = Instant::now() + ANSWER_WAIT;
-    while Instant::now() < deadline {
-        std::thread::sleep(ANSWER_POLL);
-        // Only this tool's own `leave` or a damaged file takes the request
-        // away meanwhile; either is answered as a fresh request would be.
-        let Some(key) = kept(&folder, name)? else {
-            return Err(Refusal::new("access_request_expired"));
+/// Only the daemon knows whether a request from an older build was
+/// approved before it stopped. Do not reuse an unknown key or overwrite
+/// a different key of that name. Leave files alone on a transport error.
+fn recover_requests(env: &Env, folder: &Path) -> Result<(), Refusal> {
+    for name in names(folder, Kept::Requested)? {
+        if env
+            .access
+            .as_ref()
+            .is_some_and(|selected| selected != &name)
+        {
+            continue;
+        }
+        let path = key_path(folder, &name, Kept::Requested);
+        let Some(old) = read_key(&path).map_err(|_| Refusal::new("access_key_unreadable"))? else {
+            continue;
         };
-        answer = settle(env, &folder, key)?;
-        if answer["state"] != "pending" {
-            return Ok(answer);
+        if old.name != name {
+            return Err(Refusal::new("access_key_unreadable"));
         }
+        match ask(
+            env,
+            AccessAsk::Status {
+                key: old.key.clone(),
+            },
+        ) {
+            Ok(answer) if matches!(answer["state"].as_str(), Some("connected" | "operator")) => {
+                keep_joined_key(folder, &name, &old.key)?;
+            }
+            Ok(answer) if answer["state"] == "unknown" => {}
+            Err(refusal) if ended(&refusal.code) => {}
+            Err(refusal) => return Err(refusal),
+            _ => return Err(Refusal::new("access_unavailable")),
+        }
+        remove_key(&path, &old.key)?;
     }
-    Ok(answer)
+    Ok(())
 }
 
-/// Puts the tool up, or answers where its kept request or key stands.
-fn put_up(env: &Env, name: &str, asks: &Asks) -> Result<Value, Refusal> {
-    refuse_in_pane(env)?;
-    let folder = hide_kit::layout::access_keys(&env.home);
-    let kept = match kept(&folder, name) {
-        // A damaged file proves nothing, and the core cannot be told which
-        // connection it held: it goes, and a new key asks anew (B32). An
-        // old connection of the name still stands until the operator
-        // disconnects it, which the core's `access_name_taken` says.
-        Err(refusal) if refusal.code == "access_key_unreadable" => {
-            remove_key(&folder, name, Kept::Connected);
-            remove_key(&folder, name, Kept::Requested);
-            None
-        }
-        kept => kept?,
+/// Device and phone commands historically run at a terminal without a
+/// key. A converted key has exactly that standing.
+pub(crate) fn bot_selected(env: &Env) -> Result<bool, String> {
+    let Some(key) = tool_key(env)? else {
+        return Ok(false);
     };
-    // The key the core ended, with the file it was in: it stays until the
-    // core has taken the new request, so a request it refuses (`bot_unknown`,
-    // `bot_off`, the limit) leaves the home the answer that names why the
-    // old key ended, not no key at all.
-    let mut ended_key = None;
-    if let Some(key) = kept {
-        let (file, old) = (key.kept, key.key.clone());
-        match settle(env, &folder, key) {
-            // Each command answers why it ended, until this one asks anew
-            // with a new key.
-            Err(refusal) if ended(&refusal.code) => ended_key = Some((file, old)),
-            answer => return answer,
-        }
-    }
-    let key = fresh_key()?;
-    write_key(&folder, name, &key, Kept::Requested)?;
-    let (bot, full) = match asks {
-        Asks::Bot(bot) => (Some(bot.clone()), false),
-        Asks::Full => (None, true),
-    };
-    let answer = ask(
-        env,
-        AccessAsk::Request {
-            name: name.to_owned(),
-            key: key.clone(),
-            bot,
-            full,
-        },
-    );
-    // The new key took a request's place; an ended request's file was that
-    // place and is replaced, an ended key's file goes once the request is up.
-    let refused = |folder: &Path| match &ended_key {
-        Some((Kept::Requested, old)) => {
-            let _ = write_key(folder, name, old, Kept::Requested);
-        }
-        _ => remove_key(folder, name, Kept::Requested),
-    };
-    match answer {
-        Ok(value) if value["state"] == "pending" => {
-            if let Some((file @ Kept::Connected, _)) = ended_key {
-                remove_key(&folder, name, file);
-            }
-            Ok(waiting(value, name))
-        }
-        // A new key is never connected or unknown to the core it was just
-        // put up with.
-        Ok(_) => {
-            refused(&folder);
-            Err(Refusal::new("access_unavailable"))
-        }
-        Err(refusal) => {
-            refused(&folder);
-            Err(refusal)
-        }
-    }
-}
-
-/// Reads where a kept connection stands and keeps the file in step: an
-/// approved request becomes the key. An ended one stays, so every command
-/// says why it ended, until `request` asks anew ([`put_up`]).
-fn settle(env: &Env, folder: &Path, key: Key) -> Result<Value, Refusal> {
-    let answer = ask(
-        env,
-        AccessAsk::Status {
-            key: key.key.clone(),
-        },
-    );
-    match answer {
-        Ok(value) => match (value["state"].as_str(), key.kept) {
-            (Some("pending"), Kept::Requested) => Ok(waiting(value, &key.name)),
-            (Some("connected"), Kept::Requested) => {
-                // Asked once more as the request it was, so the core
-                // records the key's issue (B33); a known key is answered
-                // where it stands and puts nothing up.
-                let issued = ask(
-                    env,
-                    AccessAsk::Request {
-                        name: key.name.clone(),
-                        key: key.key.clone(),
-                        bot: None,
-                        full: false,
-                    },
-                )?;
-                write_key(folder, &key.name, &key.key, Kept::Connected)?;
-                remove_key(folder, &key.name, Kept::Requested);
-                Ok(issued)
-            }
-            (Some("connected"), Kept::Connected) => Ok(value),
-            // Pending requests live in the core's memory only (D-26): a
-            // request the core no longer knows was dropped, and a key it
-            // no longer knows was let go of.
-            (_, Kept::Requested) => Err(Refusal::new("access_request_expired")),
-            (_, Kept::Connected) => Err(Refusal::new("access_revoked")),
-        },
-        Err(refusal) => Err(refusal),
-    }
+    let status = ask(env, AccessAsk::Status { key }).map_err(|e| e.code)?;
+    Ok(status["state"] != "operator")
 }
 
 /// `hide bot status`: where this tool stands, asking for nothing (B6).
 fn status(env: &Env) -> Result<Value, Refusal> {
     refuse_in_pane(env)?;
     let folder = hide_kit::layout::access_keys(&env.home);
-    let Some(key) = chosen(env, &folder, false)? else {
+    recover_requests(env, &folder)?;
+    let Some(key) = chosen(env, &folder)? else {
         return Ok(json!({"state": "not_connected"}));
     };
     let answer = ask(
@@ -755,10 +642,10 @@ fn status(env: &Env) -> Result<Value, Refusal> {
             key: key.key.clone(),
         },
     )?;
-    match (answer["state"].as_str(), key.kept) {
-        (Some("pending" | "connected"), _) => Ok(waiting_or(answer, &key.name)),
-        (_, Kept::Requested) => Err(Refusal::new("access_request_expired")),
-        (_, Kept::Connected) => Err(Refusal::new("access_revoked")),
+    match answer["state"].as_str() {
+        Some("connected") => Ok(answer),
+        Some("operator") => Ok(operator_status(&key.name)),
+        _ => Err(Refusal::new("access_revoked")),
     }
 }
 
@@ -767,7 +654,8 @@ fn status(env: &Env) -> Result<Value, Refusal> {
 fn leave(env: &Env) -> Result<Value, Refusal> {
     refuse_in_pane(env)?;
     let folder = hide_kit::layout::access_keys(&env.home);
-    let key = chosen(env, &folder, false)?.ok_or_else(|| Refusal::new("access_not_connected"))?;
+    recover_requests(env, &folder)?;
+    let key = chosen(env, &folder)?.ok_or_else(|| Refusal::new("access_not_connected"))?;
     let answer = ask(
         env,
         AccessAsk::Leave {
@@ -780,14 +668,11 @@ fn leave(env: &Env) -> Result<Value, Refusal> {
         Err(refusal) if ended(&refusal.code) => {}
         Err(refusal) => return Err(refusal),
     }
-    remove_key(&folder, &key.name, key.kept);
+    remove_key(&key_path(&folder, &key.name, Kept::Connected), &key.key)?;
     Ok(json!({"state": "left", "name": key.name}))
 }
 
-/// `hide bot list`: the tools connected and the requests waiting, read
-/// as the connected tool this command runs as (B17).
-/// `hide bot status --all`: every connection and request (B33); a bot
-/// connection is refused it as any command but its talk.
+/// Only the local operator may list the bot connections.
 fn connections(env: &Env) -> Result<Value, Refusal> {
     let answer = crate::workspace_cli::Credential::acquire(env)
         .and_then(|mut credential| crate::workspace_cli::request_access_list(&mut credential))
@@ -813,36 +698,10 @@ pub(crate) fn tool_key(env: &Env) -> Result<Option<String>, String> {
         return Ok(None);
     }
     let folder = hide_kit::layout::access_keys(&env.home);
-    match chosen(env, &folder, true) {
-        Ok(Some(key)) => Ok(Some(key.key)),
-        Ok(None) => approved_request(env, &folder),
-        Err(refusal) if refusal.code == "access_not_connected" => approved_request(env, &folder)?
-            .map(Some)
-            .ok_or(refusal.code),
-        Err(refusal) => Err(refusal.code),
-    }
-}
-
-/// The key of the request this home keeps once the operator has approved
-/// it, kept as the key from now on, so a tool whose `hide bot request`
-/// ended before the answer needs no second one (D-56). A request still
-/// waiting leaves the command as it was with no key, since a waiting
-/// request does not count for commands (B19); why the core ended one is
-/// the command's answer, until the next `hide bot request` asks anew.
-fn approved_request(env: &Env, folder: &Path) -> Result<Option<String>, String> {
-    let Some(request) = chosen(env, folder, false)
-        .ok()
-        .flatten()
-        .filter(|key| key.kept == Kept::Requested)
-    else {
-        return Ok(None);
-    };
-    let key = request.key.clone();
-    match settle(env, folder, request) {
-        Ok(answer) => Ok((answer["state"] == "connected").then_some(key)),
-        Err(refusal) if ended(&refusal.code) => Err(refusal.code),
-        Err(_) => Ok(None),
-    }
+    recover_requests(env, &folder).map_err(|e| e.code)?;
+    chosen(env, &folder)
+        .map(|key| key.map(|k| k.key))
+        .map_err(|e| e.code)
 }
 
 /// The state folder of the daemon a tool's command asks: `HIDE_STATE_DIR`
@@ -885,32 +744,14 @@ fn ask(env: &Env, ask: AccessAsk) -> Result<Value, Refusal> {
     })
 }
 
-fn waiting(mut value: Value, name: &str) -> Value {
-    value["next_action"] = json!(format!(
-        "Once the operator approves it in Settings > External connections, the next hide command runs as {name}; hide bot request --name {name} with the same --bot or --full, without --no-wait, waits for the answer"
-    ));
-    value
-}
-
-fn waiting_or(value: Value, name: &str) -> Value {
-    if value["state"] == "pending" {
-        waiting(value, name)
-    } else {
-        value
-    }
-}
-
 /// The connection `HIDE_BOT` (or `HIDE_ACCESS`) names, or the only one this home keeps.
-/// `keys_only` counts approved keys alone: a command other than `hide
-/// access` runs only as a connected tool.
-fn chosen(env: &Env, folder: &Path, keys_only: bool) -> Result<Option<Key>, Refusal> {
+fn chosen(env: &Env, folder: &Path) -> Result<Option<KeyFile>, Refusal> {
     if let Some(name) = &env.access {
-        return match kept(folder, name)? {
-            Some(key) if !keys_only || key.kept == Kept::Connected => Ok(Some(key)),
-            _ => Err(Refusal::new("access_not_connected")),
-        };
+        return kept(folder, name)?
+            .map(Some)
+            .ok_or_else(|| Refusal::new("access_not_connected"));
     }
-    let mut names = names(folder, keys_only)?;
+    let mut names = names(folder, Kept::Connected)?;
     match names.len() {
         0 => Ok(None),
         1 => kept(folder, &names.remove(0)),
@@ -918,8 +759,8 @@ fn chosen(env: &Env, folder: &Path, keys_only: bool) -> Result<Option<Key>, Refu
     }
 }
 
-/// The names this home keeps a file for, approved keys alone when asked.
-fn names(folder: &Path, keys_only: bool) -> Result<Vec<String>, Refusal> {
+/// Names with files of the selected kind in this home.
+fn names(folder: &Path, kind: Kept) -> Result<Vec<String>, Refusal> {
     let entries = match std::fs::read_dir(folder) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -930,8 +771,7 @@ fn names(folder: &Path, keys_only: bool) -> Result<Vec<String>, Refusal> {
         .filter_map(|entry| {
             let path = entry.path();
             let extension = path.extension()?.to_str()?;
-            let counted =
-                extension == KEY_EXTENSION || (!keys_only && extension == REQUEST_EXTENSION);
+            let counted = extension == kind.extension();
             let name = path.file_stem()?.to_str()?;
             (counted && valid_name(name)).then(|| name.to_owned())
         })
@@ -941,23 +781,13 @@ fn names(folder: &Path, keys_only: bool) -> Result<Vec<String>, Refusal> {
     Ok(names)
 }
 
-/// The file kept for `name`: its key once approved, else its request.
-fn kept(folder: &Path, name: &str) -> Result<Option<Key>, Refusal> {
-    for kept in [Kept::Connected, Kept::Requested] {
-        let path = key_path(folder, name, kept);
-        match read_key(&path) {
-            Ok(Some(key)) if key.name == name => {
-                return Ok(Some(Key {
-                    name: key.name,
-                    key: key.key,
-                    kept,
-                }));
-            }
-            Ok(None) => {}
-            Ok(Some(_)) | Err(()) => return Err(Refusal::new("access_key_unreadable")),
-        }
+/// Only a completed key can be selected. Recovery handles old request files.
+fn kept(folder: &Path, name: &str) -> Result<Option<KeyFile>, Refusal> {
+    match read_key(&key_path(folder, name, Kept::Connected)) {
+        Ok(Some(key)) if key.name == name => Ok(Some(key)),
+        Ok(None) => Ok(None),
+        _ => Err(Refusal::new("access_key_unreadable")),
     }
-    Ok(None)
 }
 
 fn key_path(folder: &Path, name: &str, kept: Kept) -> PathBuf {
@@ -997,7 +827,7 @@ fn read_private(path: &Path) -> Result<Option<Vec<u8>>, ()> {
     Ok(Some(bytes))
 }
 
-/// Writes `name`'s key whole, private to this account on every system (B35).
+#[cfg(test)]
 fn write_key(folder: &Path, name: &str, key: &str, kept: Kept) -> Result<(), Refusal> {
     let unwritable = |_| Refusal::new("access_key_unreadable");
     hide_platform::fs::private::create_dir_all(folder).map_err(unwritable)?;
@@ -1016,8 +846,20 @@ fn write_key(folder: &Path, name: &str, key: &str, kept: Kept) -> Result<(), Ref
     .map_err(unwritable)
 }
 
-fn remove_key(folder: &Path, name: &str, kept: Kept) {
-    let _ = std::fs::remove_file(key_path(folder, name, kept));
+/// A second invocation may already have removed or replaced this file.
+fn remove_key(path: &Path, expected: &str) -> Result<(), Refusal> {
+    let unreadable = || Refusal::new("access_key_unreadable");
+    if read_key(path)
+        .map_err(|_| unreadable())?
+        .is_some_and(|file| file.key == expected)
+    {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(unreadable()),
+        }
+    }
+    Ok(())
 }
 
 fn fresh_key() -> Result<String, Refusal> {
@@ -1027,14 +869,14 @@ fn fresh_key() -> Result<String, Refusal> {
 }
 
 /// The kind of connection, in words: a bot connection with the bot it
-/// talks with, or a full one.
+/// talks with.
 fn mode_words(value: &Value) -> String {
     match value["mode"]["kind"].as_str() {
         Some("bot") => format!(
             "bot connection to {}",
             value["mode"]["bot"].as_str().unwrap_or("its bot")
         ),
-        _ => "full connection".to_owned(),
+        _ => "bot connection".into(),
     }
 }
 
@@ -1048,21 +890,18 @@ fn draw(verb: &Verb, value: &Value) -> String {
             "Connected to Hide as {name} ({}).\nEvery hide command from this home now runs as {name}; a home that keeps several connections' keys picks one with HIDE_BOT=<name>.\nWhat the connection may do: hide guide bots.\n",
             mode_words(value)
         ),
-        (_, "pending") => format!(
-            "Waiting for the operator to approve {name} in Settings > External connections.\n{}\n",
-            value["next_action"].as_str().unwrap_or_default()
-        ),
+        (_, "guidance" | "operator") => {
+            format!("{}\n",value["next_action"].as_str().unwrap_or_default())
+        }
         (_, "connected") => format!("Connected as {name} · {}\n", mode_words(value)),
-        (_, "left") => format!(
-            "Left. {name}'s key is removed, and the agents it started are the operator's now.\n"
-        ),
-        _ => "Not connected. Run hide bot request --name <name> (--bot <id|name> | --full) to connect.\n".to_owned(),
+        (_, "left") => format!("Removed the key for {name}.\n"),
+        _ => "Run hide directly on this computer. To connect to one bot, use a code from its overview.\n".to_owned(),
     }
 }
 
 fn draw_list(value: &Value) -> String {
     let rows = |key: &str| value[key].as_array().cloned().unwrap_or_default();
-    let (connections, pending) = (rows("connections"), rows("pending"));
+    let connections = rows("connections");
     let mut text = format!(
         "{} of {} connections on {}\n",
         connections.len(),
@@ -1071,23 +910,11 @@ fn draw_list(value: &Value) -> String {
     );
     for connection in &connections {
         text.push_str(&format!(
-            "  {}  {}  {} agents  {} missions  last used {}\n",
+            "  {}  {}  last used {}\n",
             connection["name"].as_str().unwrap_or_default(),
             mode_words(connection),
-            connection["agent_count"],
-            connection["mission_count"],
             ago(connection["last_used_ms"].as_u64().unwrap_or_default()),
         ));
-    }
-    if !pending.is_empty() {
-        text.push_str("Waiting for the operator\n");
-        for request in &pending {
-            text.push_str(&format!(
-                "  {}  {}\n",
-                request["name"].as_str().unwrap_or_default(),
-                request["program"].as_str().unwrap_or("unknown program"),
-            ));
-        }
     }
     text
 }
@@ -1119,11 +946,7 @@ mod tests {
         assert_eq!(
             parse(request.iter()),
             Ok(AccessCli {
-                verb: Verb::Request {
-                    name: "nightly-bot".to_owned(),
-                    asks: Asks::Full,
-                    wait: true
-                },
+                verb: Verb::Request { asks: Asks::Full },
                 json: true
             })
         );
@@ -1139,9 +962,7 @@ mod tests {
             parse(no_wait.iter()),
             Ok(AccessCli {
                 verb: Verb::Request {
-                    name: "nightly-bot".to_owned(),
-                    asks: Asks::Bot("강의준비".to_owned()),
-                    wait: false
+                    asks: Asks::Bot("강의준비".into()),
                 },
                 json: false
             })
@@ -1229,6 +1050,7 @@ mod tests {
                 "k1"
             ]),
             DeskThreadCommand::Send {
+                from: None,
                 bot: Some("hide".into()),
                 text: "정리해 줘\n둘째 줄".into(),
                 files: vec!["a.md".into(), "/b.png".into()],
@@ -1236,8 +1058,11 @@ mod tests {
             }
         );
         assert_eq!(
-            talk(&["reply", "12", "--intent", "k2", "--body", "응"]),
+            talk(&[
+                "reply", "12", "--intent", "k2", "--from", "notes", "--body", "응"
+            ]),
             DeskThreadCommand::Reply {
+                from: Some("notes".into()),
                 thread: 12,
                 text: "응".into(),
                 files: vec![],
@@ -1273,6 +1098,12 @@ mod tests {
             &["send", "hide", "--body", "x", "--intent", "k", "--file"],
             &["reply", "x12", "--body", "x", "--intent", "k"],
             &["reply", "3", "--body", "x", "--intent", "k", "--limit", "2"],
+            &[
+                "send", "hide", "--body", "x", "--intent", "k", "--from", "con",
+            ],
+            &[
+                "reply", "1", "--body", "x", "--intent", "k", "--from", "bad name",
+            ],
             &nine,
         ] {
             assert_eq!(
@@ -1289,6 +1120,7 @@ mod tests {
     fn a_relative_file_is_sent_as_its_absolute_path() {
         let here = std::env::current_dir().unwrap();
         let sent = absolute_files(DeskThreadCommand::Reply {
+            from: None,
             thread: 1,
             text: "x".into(),
             files: vec!["notes.md".into()],
@@ -1315,16 +1147,9 @@ mod tests {
             hide_platform::fs::private::is_private(&key_path(&folder, "bot", Kept::Requested))
                 .unwrap()
         );
-        let found = kept(&folder, "bot").ok().flatten().unwrap();
-        assert_eq!(
-            (found.key.as_str(), found.kept),
-            (key.as_str(), Kept::Requested)
-        );
+        assert!(kept(&folder, "bot").ok().unwrap().is_none());
         assert!(write_key(&folder, "bot", &key, Kept::Connected).is_ok());
-        assert_eq!(
-            kept(&folder, "bot").ok().flatten().unwrap().kept,
-            Kept::Connected
-        );
+        assert_eq!(kept(&folder, "bot").ok().flatten().unwrap().key, key);
         assert!(kept(&folder, "other").ok().unwrap().is_none());
     }
 
@@ -1347,7 +1172,10 @@ mod tests {
             other.message
         );
         // An unfinished join is no key a command runs with.
-        assert_eq!(names(&folder, false).ok().unwrap(), Vec::<String>::new());
+        assert_eq!(
+            names(&folder, Kept::Requested).ok().unwrap(),
+            Vec::<String>::new()
+        );
         remove_join(&folder, &"0".repeat(64));
         assert!(folder.join(JOIN_FILE).exists(), "another key's join stays");
         remove_join(&folder, &first);
@@ -1424,7 +1252,6 @@ mod tests {
         .unwrap();
         assert_eq!(tool_key(&env), Ok(None));
         assert!(write_key(&folder, "one", &"1".repeat(64), Kept::Connected).is_ok());
-        assert!(write_key(&folder, "two", &"2".repeat(64), Kept::Requested).is_ok());
         assert_eq!(tool_key(&env), Ok(Some("1".repeat(64))));
         assert!(write_key(&folder, "two", &"2".repeat(64), Kept::Connected).is_ok());
         assert_eq!(tool_key(&env), Err("access_ambiguous".to_owned()));

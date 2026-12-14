@@ -261,7 +261,7 @@ async fn a_guest_views_its_host_and_the_view_lets_nothing_in() {
 
     // D-53, B52: what lets a machine or a tool in, and a kind no one
     // classified, is refused on the view's socket alone.
-    for kind in ["pairing_share", "access_approve", "s3_unclassified_probe"] {
+    for kind in ["pairing_share", "access_revoke", "s3_unclassified_probe"] {
         send(&mut view, kind, json!({"request_id": "v1"})).await;
         let seen = until(&mut view, "the refusal", |frame| frame["type"] == "refused").await;
         let refused = seen.last().unwrap();

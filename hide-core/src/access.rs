@@ -1,30 +1,5 @@
-//! External tools' connections to this core (PRD hide-external-control,
-//! PRD external-connections).
-//!
-//! A program outside every Hide pane on the core's own machine (a chat
-//! gateway, a cron job, a script) asks once with `hide bot request
-//! --name <name> (--bot <id|name> | --full)`; the operator approves or
-//! refuses it from Settings, and from then on the program runs as that
-//! connection. A connection is one of two kinds ([`Mode`]): a bot
-//! connection talks with one Hide Bot bot and nothing else, and a full
-//! connection runs the ordinary `hide` commands as the operator does.
-//!
-//! The tool makes its key itself and keeps it in an owner-only file under
-//! its own home; this core keeps only the key's SHA-256 (as phone pairing
-//! keeps a phone's credential), so the connection list on disk proves
-//! nothing to whoever reads it. A request waits in memory alone: a restart
-//! drops it, and the tool asks again. Approved connections are this file
-//! (`hide_kit::layout::access_store`), which moves with the core.
-//!
-//! The operator can also make a connection first, from a bot's overview or
-//! Settings: a name and a kind that wait, as an invite, for a program to
-//! join with the one-time code the screen shows (`hide bot join <code>`).
-//! The invite and its code live in memory alone, like a request: a restart
-//! drops them, and the operator makes the connection again.
-//!
-//! Every connection lives on the core's own machine (D-07): the bootstrap
-//! socket that takes a key is the core's local one, so the store names no
-//! machine, and a bot connection's bot is this machine's (D-25).
+//! A local program acts as the operator. A bot connection joins with
+//! a single-use code and talks only with the bot that issued it.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -34,11 +9,7 @@ use sha2::{Digest, Sha256};
 
 /// Approved connections at most (D-21).
 pub const MAX_CONNECTIONS: usize = 16;
-/// Requests waiting for the operator at most, one per name (D-21).
-pub const MAX_PENDING: usize = 4;
-/// Bots the operator made that no program has joined yet, at most, apart
-/// from the requests; each holds one of the sixteen seats while its code is
-/// live.
+/// A live code holds one seat.
 pub const MAX_INVITES: usize = 4;
 /// How long a made bot's code joins it, from its making or its new code.
 pub const INVITE_TTL_MS: u64 = 10 * 60_000;
@@ -65,16 +36,16 @@ pub(crate) const READ_CAP: u64 = 256 * 1024;
 /// reason, so a build that does not know one fails the whole decode and
 /// starts with no connection. A new reason therefore needs a new schema
 /// version, which an older build refuses by its number, not by that failure.
-/// Schema 3 replaced a connection's mode, own work or the whole Hide, with
-/// its kind, a bot or full (PRD external-connections D-35): an older build
-/// refuses the newer schema and starts with no tool connected, so a bot
-/// connection never opens there as the whole Hide. Schemas 1 and 2 are read
-/// once more on load ([`decode`]).
-const SCHEMA_VERSION: u32 = 3;
+/// Schema 4 separates former broad keys from bot connections.
+const SCHEMA_VERSION: u32 = 4;
 
-/// What an approved connection reaches (PRD external-connections D-10):
-/// one Hide Bot bot to talk with, or every `hide` command the operator
-/// runs.
+/// A direct caller can carry a former id to recognize retries across an
+/// upgrade. Neither form is a connection id (sixteen hex digits).
+pub const LOCAL: &str = "operator";
+pub fn is_local(id: &str) -> bool {
+    id == LOCAL || id.strip_prefix(LOCAL).is_some_and(valid_id)
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Mode {
@@ -82,9 +53,6 @@ pub enum Mode {
     /// it is (D-32): its threads, posts, replies and files, and nothing
     /// else of Hide (`Need::Talk`).
     Bot { bot: String },
-    /// Every command the operator runs, but adding or removing a device
-    /// (D-11).
-    Full,
 }
 
 impl Mode {
@@ -93,15 +61,13 @@ impl Mode {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Bot { .. } => "bot",
-            Self::Full => "full",
         }
     }
 
     /// The bot a bot connection talks with.
-    pub fn bot(&self) -> Option<&str> {
+    pub fn bot(&self) -> &str {
         match self {
-            Self::Bot { bot } => Some(bot),
-            Self::Full => None,
+            Self::Bot { bot } => bot,
         }
     }
 }
@@ -120,8 +86,7 @@ pub fn valid_name(name: &str) -> bool {
 
 /// A name a new bot may take: a [`valid_name`] that is a file name on every
 /// system, since its key file is `<name>.key` (no `CON`, `NUL`, `COM1`, nor a
-/// trailing dot). Asked only where a name is taken anew, a request or a made
-/// bot, so a connection an earlier build saved keeps its name.
+/// trailing dot). Existing keys retain the name they were issued with.
 pub fn reservable_name(name: &str) -> bool {
     valid_name(name) && !hide_platform::path::win32_rewrites(name)
 }
@@ -167,10 +132,7 @@ pub fn key_hash(key: &str) -> String {
     format!("{:x}", Sha256::digest(key.as_bytes()))
 }
 
-/// A request's id, which its connection keeps once approved: sixteen
-/// random lowercase hex digits hided draws when it asks (`Call::Request`),
-/// so nothing of the key leaves the store; a new key (a request after a
-/// disconnect) is a new connection (D-40).
+/// A random connection id chosen when making the code.
 pub fn valid_id(id: &str) -> bool {
     id.len() == 16
         && id
@@ -207,22 +169,6 @@ pub struct Connection {
 
 fn is_zero(count: &u64) -> bool {
     *count == 0
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Pending {
-    pub id: String,
-    /// The id this name's request first stood under: a newer request of the
-    /// name that takes its place keeps it, so the 내 차례 line and its one
-    /// notice stay the same line (PRD external-connections B22).
-    pub line: String,
-    pub name: String,
-    /// What the tool asked for (D-13): the operator approves or refuses it
-    /// as it is.
-    pub mode: Mode,
-    pub program: Option<String>,
-    pub requested_ms: u64,
-    key_sha256: String,
 }
 
 /// A connection the operator made that waits for a program to join it with
@@ -280,8 +226,7 @@ pub enum Ended {
     Revoked,
     /// A connection of an earlier build that is no kind now: a View only
     /// one (mission-87 D4) or one of its own work (PRD external-connections
-    /// D-14). It asks again as a bot connection or a full one rather than
-    /// gain either unasked.
+    /// D-14). These keys stay ended.
     Reapprove,
     /// The operator deleted the bot a bot connection talked with (D-22).
     BotDeleted,
@@ -299,13 +244,10 @@ impl Ended {
     }
 }
 
-/// Where a key stands, as `hide bot request` and `status` answer it.
+/// Where a key stands on this core.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Standing {
-    Pending {
-        id: String,
-        name: String,
-    },
+    Converted(Converted),
     Connected(Connection),
     Ended(Ended),
     /// This core does not know the key: never asked, a request waiting
@@ -314,35 +256,12 @@ pub enum Standing {
     Unknown,
 }
 
-/// A request's refusal before it reaches the operator.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RequestRefusal {
-    /// Sixteen tools are connected (B10).
-    Limit,
-    /// A connected tool, or a bot the operator made, already has this name
-    /// (D-20).
-    NameTaken,
-    /// A new request named neither a bot nor the full Hide
-    /// (PRD external-connections D-13).
-    ModeRequired,
-}
-
-impl RequestRefusal {
-    pub fn reason(self) -> &'static str {
-        match self {
-            Self::Limit => "access_limit",
-            Self::NameTaken => "access_name_taken",
-            Self::ModeRequired => MODE_REQUIRED,
-        }
-    }
-}
-
-/// A new request that names neither a bot nor the full Hide (D-13).
+/// The retired request spelling still needs a single unambiguous mode.
 pub const MODE_REQUIRED: &str = "access_mode_required";
-/// A bot connection's request, made connection or command named a bot this
+/// An invitation or command named a bot this
 /// machine has no bot of, by id or name (D-13, B28).
 pub const BOT_UNKNOWN: &str = "access_bot_unknown";
-/// A bot connection's request or command while Hide Bot is off (D-22,
+/// An invitation or command while Hide Bot is off (D-22,
 /// B30): the connection stands and runs again once it is on.
 pub const BOT_OFF: &str = "access_bot_off";
 /// A bot connection ran a command that is no talk with its bot, or named
@@ -356,14 +275,10 @@ pub const APPROVAL_OPERATOR_ONLY: &str = "access_approval_operator_only";
 /// [`crate::model::DESK_CONNECTION_IN_FLIGHT`] going at once (D-30, B17).
 pub const IN_FLIGHT: &str = "access_in_flight";
 
-/// What one request did, for the diagnostic record and the screen.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Requested {
+pub struct Joined {
     pub standing: Standing,
-    /// A new request was put up, or a waiting one of the same name merged.
-    pub put_up: bool,
-    /// The request this one pushed out of the four, by id.
-    pub expired: Option<String>,
+    pub created: bool,
 }
 
 /// Whether `context` is the own context of a caller over the whole Hide that
@@ -403,19 +318,6 @@ pub fn access_context(node: &str, connection: &str) -> crate::workspace_control:
 /// alone; hided hashes the key the tool sent and forgets it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Call {
-    /// `hide bot request`: put up, or answer where the key stands.
-    Request {
-        name: String,
-        key_sha256: String,
-        program: Option<String>,
-        /// The id a request this call puts up takes ([`valid_id`]).
-        id: String,
-        /// What the tool asks for, a bot by its id or name or the full
-        /// Hide; a key the core does not know is refused without it
-        /// ([`MODE_REQUIRED`], D-13), and a known key is answered where it
-        /// stands whatever it names.
-        mode: Option<Mode>,
-    },
     /// `hide bot status`: where the key stands, putting nothing up.
     Status { key_sha256: String },
     /// `hide bot join <code>`: the bot the operator made with this code
@@ -457,99 +359,31 @@ pub struct Stored {
     pub schema_version: u32,
     #[serde(default)]
     pub connections: Vec<Connection>,
-    /// The requests and connections that ended, oldest first, at most
-    /// [`MAX_ENDED`]: schema 1's View only connections and schema 2's
-    /// own-work ones as [`Ended::Reapprove`] (mission-87 D4, PRD
-    /// external-connections D-14), and every end since, so each command of
-    /// the tool, after any restart, says the one reason until it requests
-    /// again with a new key.
+    /// Up to sixteen former keys, outside the seats and name registry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub converted: Vec<Converted>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ended: Vec<Gone>,
 }
 
-/// A schema 1 connection: a level where schema 2 has a mode.
-#[derive(Deserialize)]
-struct ConnectionV1 {
-    id: String,
-    name: String,
-    level: LevelV1,
-    #[serde(default)]
-    program: Option<String>,
-    created_ms: u64,
-    last_used_ms: u64,
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Converted {
+    pub id: String,
+    pub name: String,
     key_sha256: String,
-}
-
-#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "snake_case")]
-enum LevelV1 {
-    View,
-    Act,
-}
-
-#[derive(Deserialize)]
-struct StoredV1 {
-    #[serde(default)]
-    connections: Vec<ConnectionV1>,
-}
-
-/// A schema 2 connection: a mode, the whole Hide or its own work, where
-/// schema 3 has a kind.
-#[derive(Deserialize)]
-struct ConnectionV2 {
-    id: String,
-    name: String,
-    mode: ModeV2,
-    #[serde(default)]
-    program: Option<String>,
-    created_ms: u64,
-    last_used_ms: u64,
-    key_sha256: String,
-}
-
-#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum ModeV2 {
-    All,
-    Own,
-}
-
-#[derive(Deserialize)]
-struct StoredV2 {
-    #[serde(default)]
-    connections: Vec<ConnectionV2>,
-}
-
-/// An earlier schema's connections moved: those that keep their reach as a
-/// full connection, and those that ask again, ended as [`Ended::Reapprove`].
-fn moved(
-    connections: impl IntoIterator<Item = (bool, Connection)>,
-) -> (Vec<Connection>, Vec<Gone>) {
-    let (full, ended): (Vec<_>, Vec<_>) = connections.into_iter().partition(|(full, _)| *full);
-    (
-        full.into_iter().map(|(_, connection)| connection).collect(),
-        ended
-            .into_iter()
-            .map(|(_, connection)| Gone {
-                key_sha256: connection.key_sha256,
-                id: Some(connection.id),
-                ended: Ended::Reapprove,
-            })
-            .collect(),
-    )
 }
 
 pub(crate) fn encode(stored: &Stored) -> Result<Vec<u8>, String> {
     serde_json::to_vec_pretty(stored).map_err(|error| error.to_string())
 }
 
-/// Reads the file. An earlier schema moves on load: what reached the whole
-/// Hide (schema 1's Act, schema 2's all mode) is a full connection, and what
-/// reached less (schema 1's View only, mission-87 D4; schema 2's own work,
-/// PRD external-connections D-14) is left out and its key asks the operator
-/// again, so no tool reaches more than the operator approved. A newer
-/// schema is refused, which starts this build with no tool connected.
+#[cfg(test)]
 pub(crate) fn decode(bytes: &[u8]) -> Result<Stored, String> {
+    decode_store(bytes).map(|(stored, _)| stored)
+}
+
+/// Return whether this read replaced an older format.
+pub(crate) fn decode_store(bytes: &[u8]) -> Result<(Stored, bool), String> {
     #[derive(Deserialize)]
     struct Version {
         #[serde(default)]
@@ -557,55 +391,72 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Stored, String> {
     }
     let version: Version = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
     let read = |error: serde_json::Error| error.to_string();
-    let earlier = |(connections, ended)| Stored {
-        schema_version: SCHEMA_VERSION,
-        connections,
-        ended,
-    };
     let mut stored = match version.schema_version {
-        0 | 1 => {
-            let old: StoredV1 = serde_json::from_slice(bytes).map_err(read)?;
-            earlier(moved(old.connections.into_iter().map(|connection| {
-                (
-                    connection.level == LevelV1::Act,
-                    Connection {
-                        id: connection.id,
-                        name: connection.name,
-                        mode: Mode::Full,
-                        program: connection.program,
-                        created_ms: connection.created_ms,
-                        last_used_ms: connection.last_used_ms,
-                        key_sha256: connection.key_sha256,
-                        posts: 0,
-                    },
-                )
-            })))
-        }
-        2 => {
-            let old: StoredV2 = serde_json::from_slice(bytes).map_err(read)?;
-            earlier(moved(old.connections.into_iter().map(|connection| {
-                (
-                    connection.mode == ModeV2::All,
-                    Connection {
-                        id: connection.id,
-                        name: connection.name,
-                        mode: Mode::Full,
-                        program: connection.program,
-                        created_ms: connection.created_ms,
-                        last_used_ms: connection.last_used_ms,
-                        key_sha256: connection.key_sha256,
-                        posts: 0,
-                    },
-                )
-            })))
+        v @ 0..=3 => {
+            #[derive(Deserialize)]
+            struct Earlier {
+                #[serde(default)]
+                connections: Vec<serde_json::Value>,
+                #[serde(default)]
+                ended: Vec<Gone>,
+            }
+            let old: Earlier = serde_json::from_slice(bytes).map_err(read)?;
+            let mut stored = Stored {
+                schema_version: SCHEMA_VERSION,
+                ended: old.ended,
+                ..Stored::default()
+            };
+            for row in old.connections {
+                let kind = if v <= 1 {
+                    &row["level"]
+                } else {
+                    &row["mode"]["kind"]
+                };
+                match (v, kind.as_str()) {
+                    (0 | 1, Some("act")) | (2, Some("all")) | (3, Some("full")) => {
+                        stored
+                            .converted
+                            .push(serde_json::from_value(row).map_err(read)?);
+                    }
+                    (0 | 1, Some("view")) | (2, Some("own")) => {
+                        let key: Converted = serde_json::from_value(row).map_err(read)?;
+                        stored.ended.push(Gone {
+                            id: Some(key.id),
+                            key_sha256: key.key_sha256,
+                            ended: Ended::Reapprove,
+                        });
+                    }
+                    (3, Some("bot")) => stored
+                        .connections
+                        .push(serde_json::from_value(row).map_err(read)?),
+                    _ => return Err(format!("unknown connection kind in schema {v}")),
+                }
+            }
+            stored
         }
         SCHEMA_VERSION => serde_json::from_slice(bytes).map_err(read)?,
         newer => return Err(format!("schema {newer} is newer than this build reads")),
     };
-    stored
-        .connections
-        .retain(|connection| valid_name(&connection.name) && connection.key_sha256.len() == 64);
+    stored.connections.retain(|connection| {
+        valid_id(&connection.id)
+            && valid_name(&connection.name)
+            && connection.key_sha256.len() == 64
+    });
     stored.connections.truncate(MAX_CONNECTIONS);
+    stored.converted.retain(|key| {
+        valid_id(&key.id)
+            && valid_name(&key.name)
+            && key.key_sha256.len() == 64
+            && !stored
+                .connections
+                .iter()
+                .any(|bot| same_hash(&bot.key_sha256, &key.key_sha256))
+            && !stored
+                .ended
+                .iter()
+                .any(|gone| same_hash(&gone.key_sha256, &key.key_sha256))
+    });
+    stored.converted.truncate(MAX_CONNECTIONS);
     // The ended keys, read back as [`Access::end`] keeps them: each a key's
     // hash, once with its newest reason, none a standing connection's, the
     // newest MAX_ENDED (verify round 1, F1).
@@ -625,15 +476,15 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Stored, String> {
         .collect();
     ended.reverse();
     stored.ended = ended;
-    Ok(stored)
+    Ok((stored, version.schema_version != SCHEMA_VERSION))
 }
 
-/// The connections, the waiting requests and the recently ended keys. Pure:
+/// Joined bots, former keys, invitations and recently ended keys.
 /// the runtime saves, records and publishes what each step changed.
 #[derive(Debug, Default)]
 pub struct Access {
     connections: Vec<Connection>,
-    pending: Vec<Pending>,
+    converted: Vec<Converted>,
     invites: Vec<Invite>,
     /// The keys and records that ended, by the key's hash and the
     /// connection's or request's id, newest last, at most [`MAX_ENDED`],
@@ -655,6 +506,7 @@ impl Access {
     pub fn restored(stored: Stored) -> Self {
         Self {
             connections: stored.connections,
+            converted: stored.converted,
             ended: stored.ended.into(),
             ..Self::default()
         }
@@ -664,6 +516,7 @@ impl Access {
         Stored {
             schema_version: SCHEMA_VERSION,
             connections: self.connections.clone(),
+            converted: self.converted.clone(),
             ended: self.ended.iter().cloned().collect(),
         }
     }
@@ -672,8 +525,9 @@ impl Access {
         &self.connections
     }
 
-    pub fn pending(&self) -> &[Pending] {
-        &self.pending
+    pub fn converted(&self, caller: &str) -> Option<&Converted> {
+        let id = caller.strip_prefix(LOCAL)?;
+        self.converted.iter().find(|key| key.id == id)
     }
 
     pub fn invites(&self) -> &[Invite] {
@@ -717,12 +571,9 @@ impl Access {
                 found = Standing::Connected(connection.clone());
             }
         }
-        for pending in &self.pending {
-            if same_hash(&pending.key_sha256, key_sha256) {
-                found = Standing::Pending {
-                    id: pending.id.clone(),
-                    name: pending.name.clone(),
-                };
+        for key in &self.converted {
+            if same_hash(&key.key_sha256, key_sha256) {
+                found = Standing::Converted(key.clone());
             }
         }
         if found == Standing::Unknown
@@ -749,101 +600,6 @@ impl Access {
             .map(|gone| gone.ended)
     }
 
-    /// `hide bot request` for `name` with the key whose hash is
-    /// `key_sha256`, asking for `mode`. A key already known answers where
-    /// it stands, so the same command asked again converges (engineering
-    /// 11); a new key names what it asks for (D-13) and is put up for the
-    /// operator, merged with a waiting request of the same name, and past
-    /// four the oldest waiting request is dropped (B9). A bot it names is
-    /// judged by the runtime, which knows the bots, before this.
-    pub fn request(
-        &mut self,
-        name: &str,
-        key_sha256: &str,
-        program: Option<String>,
-        now_ms: u64,
-        id: String,
-        mode: Option<Mode>,
-    ) -> Result<Requested, RequestRefusal> {
-        let standing = self.standing(key_sha256);
-        if standing != Standing::Unknown {
-            return Ok(Requested {
-                standing,
-                put_up: false,
-                expired: None,
-            });
-        }
-        let mode = mode.ok_or(RequestRefusal::ModeRequired)?;
-        if self.bot_named(name) {
-            return Err(RequestRefusal::NameTaken);
-        }
-        if self.seats(now_ms) >= MAX_CONNECTIONS {
-            return Err(RequestRefusal::Limit);
-        }
-        let mut request = Pending {
-            id: id.clone(),
-            line: id.clone(),
-            name: name.to_owned(),
-            mode,
-            program,
-            requested_ms: now_ms,
-            key_sha256: key_sha256.to_owned(),
-        };
-        let mut expired = None;
-        if let Some(same) = self
-            .pending
-            .iter()
-            .position(|pending| same_name(&pending.name, name))
-        {
-            // One waiting request per name (B9): the newer key takes its
-            // place, and the older key's next look reads it as expired.
-            let earlier = self.pending.remove(same);
-            request.line = earlier.line;
-            self.end(earlier.key_sha256, Some(earlier.id), Ended::Expired);
-        } else if self.pending.len() >= MAX_PENDING {
-            let oldest = self.pending.remove(0);
-            expired = Some(oldest.id.clone());
-            self.end(oldest.key_sha256, Some(oldest.id), Ended::Expired);
-        }
-        self.pending.push(request);
-        Ok(Requested {
-            standing: Standing::Pending {
-                id,
-                name: name.to_owned(),
-            },
-            put_up: true,
-            expired,
-        })
-    }
-
-    /// The operator approves the waiting request `id` for what it asked
-    /// (B4, D-13).
-    pub fn approve(&mut self, id: &str, now_ms: u64) -> Result<&Connection, &'static str> {
-        let index = self
-            .pending
-            .iter()
-            .position(|pending| pending.id == id)
-            .ok_or("access_request_gone")?;
-        if self.seats(now_ms) >= MAX_CONNECTIONS {
-            return Err("access_limit");
-        }
-        if self.bot_named(&self.pending[index].name) {
-            return Err("access_name_taken");
-        }
-        let pending = self.pending.remove(index);
-        self.connections.push(Connection {
-            id: pending.id,
-            name: pending.name,
-            mode: pending.mode,
-            program: pending.program,
-            created_ms: now_ms,
-            last_used_ms: now_ms,
-            key_sha256: pending.key_sha256,
-            posts: 0,
-        });
-        Ok(self.connections.last().expect("just pushed"))
-    }
-
     /// The operator makes a connection named `name` of kind `mode`, which a
     /// program joins with `code` for ten minutes. Its name may be no
     /// connection's, request's or other made connection's; it takes a seat
@@ -863,12 +619,7 @@ impl Access {
         {
             return Err("invalid_request");
         }
-        if self.bot_named(name)
-            || self
-                .pending
-                .iter()
-                .any(|pending| same_name(&pending.name, name))
-        {
+        if self.bot_named(name) {
             return Err("access_name_taken");
         }
         if self.seats(now_ms) >= MAX_CONNECTIONS {
@@ -951,13 +702,12 @@ impl Access {
         key_sha256: &str,
         program: Option<String>,
         now_ms: u64,
-    ) -> Result<Requested, &'static str> {
+    ) -> Result<Joined, &'static str> {
         let standing = self.standing(key_sha256);
         if standing != Standing::Unknown {
-            return Ok(Requested {
+            return Ok(Joined {
                 standing,
-                put_up: false,
-                expired: None,
+                created: false,
             });
         }
         let mut found = None;
@@ -980,27 +730,10 @@ impl Access {
             posts: 0,
         });
         let connection = self.connections.last().expect("just pushed").clone();
-        Ok(Requested {
+        Ok(Joined {
             standing: Standing::Connected(connection),
-            put_up: true,
-            expired: None,
+            created: true,
         })
-    }
-
-    /// The operator refuses the waiting request `id` (B7).
-    pub fn refuse(&mut self, id: &str) -> Result<Pending, &'static str> {
-        let index = self
-            .pending
-            .iter()
-            .position(|pending| pending.id == id)
-            .ok_or("access_request_gone")?;
-        let pending = self.pending.remove(index);
-        self.end(
-            pending.key_sha256.clone(),
-            Some(pending.id.clone()),
-            Ended::Refused,
-        );
-        Ok(pending)
     }
 
     /// Ends connection `id`: the operator's disconnect, or the tool's own
@@ -1050,27 +783,18 @@ impl Access {
     }
 
     /// Bot `bot` was deleted (D-22, B29): its connections end and their
-    /// tools' next look reads [`Ended::BotDeleted`], and the requests and
+    /// tools' next look reads [`Ended::BotDeleted`], and the
     /// made connections that name it go. The connections that ended.
     pub fn bot_deleted(&mut self, bot: &str) -> Vec<Connection> {
-        let of_bot = |mode: &Mode| mode.bot() == Some(bot);
+        let of_bot = |mode: &Mode| mode.bot() == bot;
         let (ended, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.connections)
             .into_iter()
             .partition(|connection| of_bot(&connection.mode));
         self.connections = kept;
-        let (asked, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)
-            .into_iter()
-            .partition(|pending| of_bot(&pending.mode));
-        self.pending = waiting;
         self.invites.retain(|invite| !of_bot(&invite.mode));
         for (key_sha256, id) in ended
             .iter()
             .map(|connection| (connection.key_sha256.clone(), connection.id.clone()))
-            .chain(
-                asked
-                    .into_iter()
-                    .map(|pending| (pending.key_sha256, pending.id)),
-            )
         {
             self.end(key_sha256, Some(id), Ended::BotDeleted);
         }
@@ -1097,9 +821,8 @@ impl Access {
 pub enum Need {
     /// Reaches Hide's work or what is no one bot's: agents, panes, missions,
     /// letters and watches, the operator's screen (Views, files, the
-    /// project's records), devices and the settings-wide state. A full
-    /// connection runs it.
-    Full,
+    /// project's records), devices and settings.
+    Work,
     /// Talks with a Hide Bot bot: its list, its threads, a post, a reply and
     /// a read. Every connection runs it; the core holds a bot connection to
     /// its own bot where the command names one ([`BOT_TALK_ONLY`]).
@@ -1112,7 +835,7 @@ pub enum Need {
     Agent,
     /// A spawn under a parent: a connection is never one (B23).
     Parent,
-    /// A parentless start is available to full connections and pane
+    /// A parentless start is available to the operator and pane
     /// agents. A thread must delegate under its own registration.
     Handoff,
     /// Makes a mission or changes one its caller conducts: an agent in a
@@ -1146,7 +869,7 @@ pub const DESK_NO_PROMPT_NEXT: &str = "This session no longer shows the approval
 pub const OPERATOR_ONLY: &str = "access_operator_only";
 /// What a connection refused [`BOT_TALK_ONLY`] is told, by the core's
 /// refusals and hided's alike.
-pub const BOT_TALK_ONLY_NEXT_ACTION: &str = "This bot connection talks with its own bot only: list it with hide bot list, read its threads with hide bot list <bot> and hide bot read <n>, post with hide bot send <bot> and answer with hide bot reply <n>, see where it stands with hide bot status and end it with hide bot leave; for anything else ask the operator for a full connection";
+pub const BOT_TALK_ONLY_NEXT_ACTION: &str = "This bot connection talks with its own bot only: list it with hide bot list, read its threads with hide bot list <bot> and hide bot read <n>, post with hide bot send <bot> and answer with hide bot reply <n>, see where it stands with hide bot status and end it with hide bot leave; for anything else run hide directly on this computer";
 /// A command only an agent in a Hide pane can mean (B22).
 pub const NEEDS_AGENT: &str = "access_needs_agent";
 /// A connection's spawn named a parent (B23).
@@ -1155,19 +878,24 @@ pub const SPAWN_PARENT: &str = "access_spawn_parent";
 /// Whether a connection of kind `mode` runs a command that needs `need`, or
 /// the reason it is refused. Which bot a `Need::Talk` command names is
 /// judged where it is read, against a bot connection's own bot.
-pub fn admit(mode: &Mode, need: Need) -> Result<(), &'static str> {
-    match (mode, need) {
-        (_, Need::Talk) | (Mode::Full, Need::Full | Need::Handoff) => Ok(()),
-        (Mode::Bot { .. }, _) => Err(BOT_TALK_ONLY),
-        (Mode::Full, Need::Operator) => Err(OPERATOR_ONLY),
-        (Mode::Full, Need::Agent | Need::Project | Need::Conduct) => Err(NEEDS_AGENT),
-        (Mode::Full, Need::Parent) => Err(SPAWN_PARENT),
+pub fn admit(_: &Mode, need: Need) -> Result<(), &'static str> {
+    match need {
+        Need::Talk => Ok(()),
+        _ => Err(BOT_TALK_ONLY),
     }
 }
 
-/// Whether a Hide Bot seat's process runs a command that needs `need`: what
-/// a full connection runs, and a spawn under a parent besides, since the
-/// parent is the thread that asks, the seat the ledger, the letters and the
+/// A terminal has no pane, parent or mission role.
+pub fn admit_local(need: Need) -> Result<(), &'static str> {
+    match need {
+        Need::Talk | Need::Work | Need::Handoff | Need::Operator => Ok(()),
+        Need::Agent | Need::Project | Need::Conduct => Err(NEEDS_AGENT),
+        Need::Parent => Err(SPAWN_PARENT),
+    }
+}
+
+/// A Hide Bot seat can delegate as a parent. The parent is the thread
+/// that asks, the seat the ledger, the letters and the
 /// asks of its sessions read (PRD Hide Bot 2 D-33). A parent the thread is
 /// not is refused by the ledger, as for any caller. It also reads its bot's
 /// default project's Memory, which the core resolves for the seat (ADR
@@ -1178,13 +906,14 @@ pub fn admit_seat(need: Need) -> Result<(), &'static str> {
     match need {
         Need::Parent | Need::Project | Need::Conduct => Ok(()),
         Need::Handoff => Err("mission_spawn_parent_required"),
-        need => admit(&Mode::Full, need),
+        Need::Operator => Err(OPERATOR_ONLY),
+        need => admit_local(need),
     }
 }
 
 /// What a delivery command needs: listing, showing, spawning and ending
-/// agents and the connection's letters and watches need a full connection,
-/// a spawn under a parent never runs, and what names the caller's own pane
+/// agents and the operator's letters and watches are direct commands.
+/// A spawn under a parent and what names the caller's own pane
 /// (`here`, `--beside`, a plan node, registering, asking a person, a hook's
 /// reads) needs an agent. A spawn with a task is Hide's own, which the
 /// spawn's rule refuses any other caller (`coordination`).
@@ -1201,7 +930,7 @@ pub fn delivery_need(command: &crate::delivery::Command) -> Need {
                 beside, plan_node, ..
             } if *beside || plan_node.is_some() => Need::Agent,
             Agents::Spawn { .. } => Need::Handoff,
-            Agents::List { .. } | Agents::Show { .. } | Agents::End { .. } => Need::Full,
+            Agents::List { .. } | Agents::Show { .. } | Agents::End { .. } => Need::Work,
             Agents::RegisterSelf { .. }
             | Agents::Register { .. }
             | Agents::Adopt { .. }
@@ -1220,33 +949,32 @@ pub fn delivery_need(command: &crate::delivery::Command) -> Need {
         | Delivery::WatchStart { .. }
         | Delivery::WatchStop { .. }
         | Delivery::WatchAssign { .. }
-        | Delivery::WatchList => Need::Full,
+        | Delivery::WatchList => Need::Work,
     }
 }
 
-/// What a pane command needs: reading a pane and typing into one need a
-/// full connection, and opening a pane beside the caller or naming its
-/// purpose needs the caller's own pane.
+/// A direct caller reads panes and types into them. Opening one beside
+/// the caller or naming its purpose needs the caller's own pane.
 pub fn pane_need(command: &crate::pane_command::PaneCommand) -> Need {
     use crate::pane_command::PaneCommand;
     match command {
         PaneCommand::Read { .. }
         | PaneCommand::ReadScreen { .. }
         | PaneCommand::AgentRead { .. }
-        | PaneCommand::Send { .. } => Need::Full,
+        | PaneCommand::Send { .. } => Need::Work,
         PaneCommand::Open { .. } | PaneCommand::Purpose { .. } => Need::Agent,
     }
 }
 
-/// What a mission command needs: reading missions needs a full connection;
-/// making one and conducting it needs its Conductor, a pane's agent or a
+/// The operator reads missions directly. Making a mission or
+/// conducting it needs its Conductor, a pane's agent or a
 /// Hide Bot thread (PRD bot-thread-conductor D-20); taking one over and a
 /// wait are a pane agent's alone, since a thread conducts only what it made
 /// and a wait wakes a pane's turn (PRD core-wait D-21).
 pub fn mission_need(command: &crate::missions::MissionCommand) -> Need {
     use crate::missions::MissionCommand;
     match command {
-        MissionCommand::List | MissionCommand::Show { .. } => Need::Full,
+        MissionCommand::List | MissionCommand::Show { .. } => Need::Work,
         MissionCommand::Take { .. }
         | MissionCommand::Wait { .. }
         | MissionCommand::WaitList
@@ -1279,12 +1007,11 @@ pub fn memory_need(command: &crate::memory_command::MemoryCommand) -> Need {
     }
 }
 
-/// What a device command needs: a full connection lists and retries them,
-/// and adding or removing one is the operator's alone.
+/// Listing and retrying are work. Changes require the operator.
 pub fn device_need(command: &crate::device_command::DeviceCommand) -> Need {
     use crate::device_command::DeviceCommand;
     match command {
-        DeviceCommand::List | DeviceCommand::Retry { .. } => Need::Full,
+        DeviceCommand::List | DeviceCommand::Retry { .. } => Need::Work,
         DeviceCommand::Add { .. } | DeviceCommand::Remove { .. } | DeviceCommand::Rename { .. } => {
             Need::Operator
         }
@@ -1293,13 +1020,10 @@ pub fn device_need(command: &crate::device_command::DeviceCommand) -> Need {
 
 /// How another machine's core stands toward this one (PRD
 /// device-connect-iroh D-72), read from the pairing facts hided tells the
-/// core (`crate::peer_machines`). Its agents' commands enter here as a
-/// full connection's do ([`Mode::Full`]), and the same table judges them: a
-/// machine is opened whole or not at all.
+/// core (`crate::peer_machines`). A paired machine still needs a grant.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CoreStanding {
-    /// It holds an active grant to open this machine: what it asks runs as
-    /// a bot of the whole Hide would run it.
+    /// It holds an active grant to open this machine.
     Opens,
     /// Only this machine opens it. It asked for nothing here, so it writes
     /// nothing first: it answers a letter it got and sends the result
@@ -1404,7 +1128,7 @@ pub fn core_admit(
     command: &crate::delivery::Command,
     ask: CoreAsk,
 ) -> Result<(), &'static str> {
-    admit(&Mode::Full, delivery_need(command))?;
+    admit_local(delivery_need(command))?;
     match (standing, ask) {
         (CoreStanding::Opens, _)
         | (CoreStanding::Answers, CoreAsk::Reply | CoreAsk::ResultReport) => Ok(()),
@@ -1438,14 +1162,14 @@ pub fn core_call_admit(
                 }
             ) =>
         {
-            admit(&Mode::Full, delivery_need(command))
+            admit_local(delivery_need(command))
         }
         Asked::Pane(
             command @ (PaneCommand::Read { .. }
             | PaneCommand::ReadScreen { .. }
             | PaneCommand::AgentRead { .. }
             | PaneCommand::Send { .. }),
-        ) => admit(&Mode::Full, pane_need(command)),
+        ) => admit_local(pane_need(command)),
         _ => Err(MACHINE_NOT_PERMITTED),
     }
 }
@@ -1460,10 +1184,6 @@ mod tests {
 
     fn id(n: u8) -> String {
         format!("{n:016x}")
-    }
-
-    fn full() -> Option<Mode> {
-        Some(Mode::Full)
     }
 
     fn bot() -> Mode {
@@ -1484,187 +1204,14 @@ mod tests {
         assert!(!is_checkoutless_context(&workspace));
     }
 
-    #[test]
-    fn a_request_asked_again_is_the_same_request_and_after_approval_the_same_connection() {
-        let mut access = Access::default();
-        let first = access
-            .request("hermes", &key(1), None, 1, id(1), full())
-            .unwrap();
-        assert!(first.put_up);
-        // Asked again, it keeps its id, whatever id this ask brought.
-        let again = access
-            .request("hermes", &key(1), None, 2, id(9), full())
-            .unwrap();
-        assert!(!again.put_up);
-        assert_eq!(again.standing, first.standing);
-        let Standing::Pending { id: pending, .. } = first.standing else {
-            panic!("pending")
-        };
-        assert_eq!(pending, id(1));
-        access.approve(&pending, 3).unwrap();
-        let connected = access
-            .request("hermes", &key(1), None, 4, id(1), full())
-            .unwrap();
-        assert!(matches!(
-            connected.standing,
-            Standing::Connected(Connection {
-                mode: Mode::Full,
-                ..
-            })
-        ));
-        assert_eq!(
-            access
-                .request("hermes", &key(1), None, 5, id(1), full())
-                .unwrap()
-                .standing,
-            connected.standing
-        );
-        // A known key is answered where it stands whatever it asks for now.
-        assert_eq!(
-            access
-                .request("hermes", &key(1), None, 6, id(1), None)
-                .unwrap()
-                .standing,
-            connected.standing
-        );
-    }
-
-    #[test]
-    fn a_new_request_names_a_bot_or_the_full_hide_and_is_approved_as_it_asked() {
-        let mut access = Access::default();
-        assert_eq!(
-            access
-                .request("hermes", &key(1), None, 0, id(1), None)
-                .unwrap_err(),
-            RequestRefusal::ModeRequired
-        );
-        assert!(access.pending().is_empty());
-        access
-            .request("hermes", &key(1), None, 0, id(1), Some(bot()))
-            .unwrap();
-        assert_eq!(access.pending()[0].mode, bot());
-        assert_eq!(access.approve(&id(1), 1).unwrap().mode, bot());
-    }
-
-    #[test]
-    fn deleting_a_bot_ends_its_connections_requests_and_made_connections_only() {
-        let mut access = Access::default();
-        let other = Mode::Bot { bot: "b2".into() };
-        for (n, mode) in [(1, bot()), (2, other.clone()), (3, Mode::Full)] {
-            access
-                .request(&format!("t{n}"), &key(n), None, 0, id(n), Some(mode))
-                .unwrap();
-            access.approve(&id(n), 0).unwrap();
-        }
-        access
-            .request("asking", &key(4), None, 0, id(4), Some(bot()))
-            .unwrap();
-        access.invite(id(5), CODE.into(), "made", bot(), 0).unwrap();
-        let ended = access.bot_deleted("b1");
-        assert_eq!(ended.len(), 1);
-        assert_eq!(ended[0].id, id(1));
-        assert_eq!(access.standing(&key(1)), Standing::Ended(Ended::BotDeleted));
-        assert_eq!(access.standing(&key(4)), Standing::Ended(Ended::BotDeleted));
-        assert!(access.pending().is_empty() && access.invites().is_empty());
-        let kept: Vec<&Mode> = access.connections().iter().map(|c| &c.mode).collect();
-        assert_eq!(kept, [&other, &Mode::Full]);
-    }
-
-    #[test]
-    fn requests_of_one_name_merge_and_a_fifth_name_drops_the_oldest() {
-        let mut access = Access::default();
-        access
-            .request("a", &key(1), None, 1, id(1), full())
-            .unwrap();
-        access
-            .request("a", &key(2), None, 2, id(2), full())
-            .unwrap();
-        assert_eq!(access.pending().len(), 1);
-        assert_eq!(access.standing(&key(1)), Standing::Ended(Ended::Expired));
-        let newer = &access.pending()[0];
-        assert_eq!(
-            (&newer.id, &newer.line),
-            (&id(2), &id(1)),
-            "the newer request stands on the first one's line"
-        );
-        for (n, name) in [(3, "b"), (4, "c"), (5, "d")] {
-            access
-                .request(name, &key(n), None, u64::from(n), id(n), full())
-                .unwrap();
-        }
-        let fifth = access
-            .request("e", &key(6), None, 6, id(6), full())
-            .unwrap();
-        assert_eq!(fifth.expired.as_deref(), Some(id(2).as_str()));
-        assert_eq!(access.pending().len(), MAX_PENDING);
-        assert_eq!(access.standing(&key(2)), Standing::Ended(Ended::Expired));
-    }
-
-    #[test]
-    fn sixteen_connections_refuse_a_new_request_before_it_waits() {
-        let mut access = Access::default();
-        for n in 0..MAX_CONNECTIONS as u8 {
-            let Standing::Pending { id, .. } = access
-                .request(&format!("t{n}"), &key(n), None, 0, id(n), full())
-                .unwrap()
-                .standing
-            else {
-                panic!("pending")
-            };
-            access.approve(&id, 0).unwrap();
-        }
-        assert_eq!(
-            access
-                .request("one-more", &key(200), None, 0, id(200), full())
-                .unwrap_err(),
-            RequestRefusal::Limit
-        );
-        assert!(access.pending().is_empty());
-    }
-
-    #[test]
-    fn refused_and_revoked_keys_say_why_and_a_new_key_asks_again() {
-        let mut access = Access::default();
-        access
-            .request("t", &key(1), None, 0, id(1), full())
-            .unwrap();
-        access.refuse(&id(1)).unwrap();
-        assert_eq!(access.standing(&key(1)), Standing::Ended(Ended::Refused));
-        assert!(
-            access
-                .request("t", &key(2), None, 0, id(2), full())
-                .unwrap()
-                .put_up
-        );
-        access.approve(&id(2), 0).unwrap();
-        access.revoke(&id(2)).unwrap();
-        assert_eq!(access.standing(&key(2)), Standing::Ended(Ended::Revoked));
-        assert!(access.connections().is_empty());
-    }
-
-    #[test]
-    fn a_connected_name_is_not_requested_twice() {
-        let mut access = Access::default();
-        access
-            .request("t", &key(1), None, 0, id(1), full())
-            .unwrap();
-        access.approve(&id(1), 0).unwrap();
-        assert_eq!(
-            access
-                .request("t", &key(2), None, 0, id(2), full())
-                .unwrap_err(),
-            RequestRefusal::NameTaken
-        );
-    }
-
     const CODE: &str = "K7Q4MZ2PX3RD";
     const OTHER_CODE: &str = "0123456789AB";
 
     fn connect(access: &mut Access, n: u8) {
         access
-            .request(&format!("t{n}"), &key(n), None, 0, id(n), full())
+            .invite(id(n), CODE.into(), &format!("t{n}"), bot(), 0)
             .unwrap();
-        access.approve(&id(n), 0).unwrap();
+        access.join(CODE, &key(n), None, 0).unwrap();
     }
 
     #[test]
@@ -1674,7 +1221,7 @@ mod tests {
             .invite(id(1), CODE.into(), "hermes", bot(), 0)
             .unwrap();
         let joined = access.join(CODE, &key(1), None, 1).unwrap();
-        assert!(joined.put_up);
+        assert!(joined.created);
         let Standing::Connected(connection) = &joined.standing else {
             panic!("connected")
         };
@@ -1689,7 +1236,7 @@ mod tests {
         assert!(access.invites().is_empty());
         // The same key run again, its first answer lost, is the same bot.
         let again = access.join(CODE, &key(1), None, 2).unwrap();
-        assert!(!again.put_up);
+        assert!(!again.created);
         assert_eq!(again.standing, joined.standing);
         // The code is spent: another key gets nothing.
         assert_eq!(
@@ -1726,7 +1273,7 @@ mod tests {
             access
                 .join(OTHER_CODE, &key(1), None, INVITE_TTL_MS + 1)
                 .unwrap()
-                .put_up
+                .created
         );
     }
 
@@ -1741,31 +1288,22 @@ mod tests {
             .unwrap();
         assert_eq!(
             access
-                .request("late", &key(101), None, 1, id(101), full())
-                .unwrap_err(),
-            RequestRefusal::Limit
-        );
-        assert_eq!(
-            access
                 .invite(id(102), OTHER_CODE.into(), "late", bot(), 1)
                 .unwrap_err(),
             "access_limit"
         );
         // Its code ended: the seat is free, the name still its own, in any case.
         let ended = INVITE_TTL_MS;
-        assert!(
-            access
-                .request("late", &key(101), None, ended, id(101), full())
-                .unwrap()
-                .put_up
-        );
         assert_eq!(
             access
-                .request("HERMES", &key(103), None, ended, id(103), full())
+                .invite(id(103), OTHER_CODE.into(), "HERMES", bot(), ended)
                 .unwrap_err(),
-            RequestRefusal::NameTaken
+            "access_name_taken"
         );
-        access.approve(&id(101), ended).unwrap();
+        access
+            .invite(id(101), OTHER_CODE.into(), "late", bot(), ended)
+            .unwrap();
+        access.join(OTHER_CODE, &key(101), None, ended).unwrap();
         // Every seat is taken now, so a new code waits for one.
         assert_eq!(
             access
@@ -1777,14 +1315,11 @@ mod tests {
     }
 
     #[test]
-    fn a_made_bot_takes_no_name_a_connection_a_request_or_another_made_bot_has() {
+    fn a_made_bot_takes_no_name_a_connection_or_another_made_bot_has() {
         let mut access = Access::default();
         connect(&mut access, 1);
-        access
-            .request("asking", &key(2), None, 0, id(2), full())
-            .unwrap();
         access.invite(id(3), CODE.into(), "made", bot(), 0).unwrap();
-        for name in ["T1", "Asking", "MADE"] {
+        for name in ["T1", "MADE"] {
             assert_eq!(
                 access
                     .invite(id(4), OTHER_CODE.into(), name, bot(), 0)
@@ -1868,10 +1403,7 @@ mod tests {
     #[test]
     fn last_use_moves_once_a_minute() {
         let mut access = Access::default();
-        access
-            .request("t", &key(1), None, 0, id(1), full())
-            .unwrap();
-        access.approve(&id(1), 0).unwrap();
+        connect(&mut access, 1);
         assert!(!access.used(&id(1), USE_INTERVAL_MS - 1));
         assert!(access.used(&id(1), USE_INTERVAL_MS));
         assert!(!access.used(&id(1), USE_INTERVAL_MS + 1));
@@ -1881,35 +1413,26 @@ mod tests {
     fn the_store_keeps_only_the_keys_hash_and_reads_back_what_it_wrote() {
         let mut access = Access::default();
         let raw = format!("{:064x}", 7);
-        access
-            .request(
-                "t",
-                &key_hash(&raw),
-                Some("/usr/bin/python3".into()),
-                0,
-                id(7),
-                Some(bot()),
-            )
-            .unwrap();
-        access.approve(&id(7), 0).unwrap();
+        connect(&mut access, 7);
         let bytes = encode(&access.stored()).unwrap();
         assert!(!String::from_utf8_lossy(&bytes).contains(&raw));
         assert_eq!(decode(&bytes).unwrap(), access.stored());
     }
 
     #[test]
-    fn a_bot_connection_only_talks_and_a_full_one_runs_what_the_operator_does() {
-        assert_eq!(admit(&Mode::Full, Need::Full), Ok(()));
-        assert_eq!(admit(&Mode::Full, Need::Talk), Ok(()));
-        assert_eq!(admit(&Mode::Full, Need::Operator), Err(OPERATOR_ONLY));
-        assert_eq!(admit(&Mode::Full, Need::Agent), Err(NEEDS_AGENT));
-        assert_eq!(admit(&Mode::Full, Need::Project), Err(NEEDS_AGENT));
-        assert_eq!(admit(&Mode::Full, Need::Parent), Err(SPAWN_PARENT));
-        assert_eq!(admit(&Mode::Full, Need::Handoff), Ok(()));
-        assert_eq!(admit(&Mode::Full, Need::Conduct), Err(NEEDS_AGENT));
+    fn a_bot_connection_only_talks_and_the_local_cli_runs_what_the_operator_does() {
+        assert_eq!(admit_local(Need::Work), Ok(()));
+        assert_eq!(admit_local(Need::Talk), Ok(()));
+        assert_eq!(admit_local(Need::Operator), Ok(()));
+        assert_eq!(admit_seat(Need::Operator), Err(OPERATOR_ONLY));
+        assert_eq!(admit_local(Need::Agent), Err(NEEDS_AGENT));
+        assert_eq!(admit_local(Need::Project), Err(NEEDS_AGENT));
+        assert_eq!(admit_local(Need::Parent), Err(SPAWN_PARENT));
+        assert_eq!(admit_local(Need::Handoff), Ok(()));
+        assert_eq!(admit_local(Need::Conduct), Err(NEEDS_AGENT));
         assert_eq!(admit(&bot(), Need::Talk), Ok(()));
         for need in [
-            Need::Full,
+            Need::Work,
             Need::Operator,
             Need::Agent,
             Need::Project,
@@ -1923,10 +1446,10 @@ mod tests {
     }
 
     /// PRD bot-thread-conductor D-20, B23: a Hide Bot seat makes and conducts
-    /// missions, which a full connection still does not, and taking one over
+    /// missions, which a direct caller cannot do, and taking one over
     /// or waiting stays a pane agent's.
     #[test]
-    fn a_seat_conducts_missions_and_a_full_connection_still_does_not() {
+    fn a_seat_conducts_missions_and_a_local_call_does_not() {
         use crate::missions::MissionCommand;
         let create = MissionCommand::Create {
             title: "Fix the bug".into(),
@@ -1939,7 +1462,7 @@ mod tests {
             handover: None,
         };
         assert_eq!(admit_seat(mission_need(&create)), Ok(()));
-        assert_eq!(admit(&Mode::Full, mission_need(&create)), Err(NEEDS_AGENT));
+        assert_eq!(admit_local(mission_need(&create)), Err(NEEDS_AGENT));
         assert_eq!(admit_seat(mission_need(&take)), Err(NEEDS_AGENT));
         assert_eq!(
             admit_seat(mission_need(&MissionCommand::WaitList)),
@@ -1949,86 +1472,32 @@ mod tests {
     }
 
     #[test]
-    fn a_schema_one_store_moves_act_to_the_whole_hide_and_ends_view_only_for_approval_again() {
-        let (act, view) = (key(1), key(2));
-        let bytes = serde_json::to_vec(&serde_json::json!({
-            "schema_version": 1,
-            "connections": [
-                {"id": id(1), "name": "acts", "level": "act", "created_ms": 1,
-                 "last_used_ms": 2, "key_sha256": act},
-                {"id": id(2), "name": "looks", "level": "view", "program": "cron",
-                 "created_ms": 1, "last_used_ms": 2, "key_sha256": view},
-            ],
-        }))
-        .unwrap();
-        let access = Access::restored(decode(&bytes).unwrap());
-        let Standing::Connected(moved) = access.standing(&act) else {
-            panic!("the Act connection stands")
-        };
-        assert_eq!((moved.name.as_str(), &moved.mode), ("acts", &Mode::Full));
-        assert_eq!(access.standing(&view), Standing::Ended(Ended::Reapprove));
-        assert_eq!(access.connections().len(), 1);
-        // Saved, it is schema 3, names no level and keeps the ended key
-        // only as one to request again.
-        let saved = encode(&access.stored()).unwrap();
-        let text = String::from_utf8_lossy(&saved);
-        assert!(text.contains("\"schema_version\": 3"), "{text}");
-        assert!(!text.contains("level") && !text.contains("looks"), "{text}");
-        assert_eq!(decode(&saved).unwrap(), access.stored());
-        assert_eq!(
-            decode(&saved).unwrap().ended,
-            [Gone {
-                key_sha256: view.clone(),
-                id: Some(id(2)),
-                ended: Ended::Reapprove,
-            }]
-        );
-        // Verify round 1 F1: another connection approved and saved, then a
-        // restart, and the View only key is still told to request again.
-        let mut access = Access::restored(decode(&saved).unwrap());
-        access
-            .request("hermes", &key(3), None, 0, id(3), Some(Mode::Full))
-            .unwrap();
-        access.approve(&id(3), 0).unwrap();
-        let again = Access::restored(decode(&encode(&access.stored()).unwrap()).unwrap());
-        assert_eq!(again.standing(&view), Standing::Ended(Ended::Reapprove));
-    }
-
-    #[test]
-    fn a_schema_two_store_keeps_the_whole_hide_as_full_and_ends_own_work_for_a_new_request() {
-        let (all, own) = (key(1), key(2));
-        let bytes = serde_json::to_vec(&serde_json::json!({
-            "schema_version": 2,
-            "connections": [
-                {"id": id(1), "name": "hoyeon", "mode": {"kind": "all"}, "created_ms": 1,
-                 "last_used_ms": 2, "key_sha256": all},
-                {"id": id(2), "name": "nightly", "mode": {"kind": "own"}, "program": "cron",
-                 "created_ms": 1, "last_used_ms": 2, "key_sha256": own},
-            ],
-        }))
-        .unwrap();
-        let access = Access::restored(decode(&bytes).unwrap());
-        let Standing::Connected(kept) = access.standing(&all) else {
-            panic!("the whole Hide's connection stands")
-        };
-        assert_eq!((kept.name.as_str(), &kept.mode), ("hoyeon", &Mode::Full));
-        assert_eq!(access.standing(&own), Standing::Ended(Ended::Reapprove));
-        let saved = encode(&access.stored()).unwrap();
-        let text = String::from_utf8_lossy(&saved);
-        assert!(text.contains("\"schema_version\": 3"), "{text}");
-        assert!(!text.contains("nightly"), "{text}");
-
-        // Verify round 1 F1: another connection approved and saved, then a
-        // restart, and the own-work key is still told to request again.
-        let mut access = Access::restored(decode(&saved).unwrap());
-        access
-            .request("hermes", &key(3), None, 0, id(3), Some(Mode::Full))
-            .unwrap();
-        access.approve(&id(3), 0).unwrap();
-        let again = Access::restored(decode(&encode(&access.stored()).unwrap()).unwrap());
-        assert_eq!(again.standing(&own), Standing::Ended(Ended::Reapprove));
-        assert!(matches!(again.standing(&key(3)), Standing::Connected(_)));
-        assert_eq!(again.connections().len(), 2);
+    fn live_broad_keys_move_once_without_holding_a_name_or_seat() {
+        use serde_json::json;
+        for (version, kind, limited) in [(1, "act", "view"), (2, "all", "own"), (3, "full", "bot")]
+        {
+            let row = |n, name, kind| json!({"id":id(n),"name":name,"level":kind,"mode":{"kind":kind,"bot":"b1"},"key_sha256":key(n),"created_ms":10,"last_used_ms":11,"posts":7});
+            let bytes = serde_json::to_vec(&json!({"schema_version":version,"connections":[row(1,"old",kind),row(2,"second",limited)],"pending":[row(3,"never",kind)],"ended":[{"key_sha256":key(4),"ended":"revoked"}]})).unwrap();
+            let mut access = Access::restored(decode(&bytes).unwrap());
+            assert_eq!(access.standing(&key(3)), Standing::Unknown);
+            assert_eq!(access.standing(&key(4)), Standing::Ended(Ended::Revoked));
+            assert_eq!(access.connections().len(), usize::from(version == 3));
+            if version == 3 {
+                assert!(
+                    matches!(access.standing(&key(2)),Standing::Connected(c) if c.mode==bot() && c.posts==7 && c.last_used_ms==11)
+                );
+            } else {
+                assert_eq!(access.standing(&key(2)), Standing::Ended(Ended::Reapprove));
+            }
+            access.invite(id(5), CODE.into(), "old", bot(), 0).unwrap();
+            let saved = access.stored();
+            assert_eq!(saved.schema_version, 4);
+            let again = Access::restored(decode(&encode(&saved).unwrap()).unwrap());
+            assert_eq!(again.stored(), saved);
+            assert!(
+                matches!(again.standing(&key(1)),Standing::Converted(k) if k.name=="old" && k.id==id(1))
+            );
+        }
     }
 
     /// Verify round 1, F1, and the final e2e's d3: a schema 3 file's ended
@@ -2050,7 +1519,7 @@ mod tests {
         let bytes = serde_json::to_vec(&serde_json::json!({
             "schema_version": 3,
             "connections": [
-                {"id": id(1), "name": "hoyeon", "mode": {"kind": "full"}, "created_ms": 1,
+                {"id": id(1), "name": "hoyeon", "mode": {"kind": "bot", "bot":"b1"}, "created_ms": 1,
                  "last_used_ms": 2, "key_sha256": standing},
             ],
             "ended": ended,
@@ -2088,12 +1557,8 @@ mod tests {
     #[test]
     fn an_ended_connection_reads_the_same_reason_after_every_restart() {
         let mut access = Access::default();
-        for (n, mode) in [(1, Mode::Full), (2, bot())] {
-            access
-                .request(&format!("tool{n}"), &key(n), None, 0, id(n), Some(mode))
-                .unwrap();
-            access.approve(&id(n), 0).unwrap();
-        }
+        connect(&mut access, 1);
+        connect(&mut access, 2);
         access.revoke(&id(1)).unwrap();
         access.bot_deleted("b1");
         for _ in 0..3 {
@@ -2109,35 +1574,28 @@ mod tests {
         // What this build writes, as a build that reads schema 2 at most
         // meets it: refused, so it starts with no tool connected.
         let mut access = Access::default();
-        access
-            .request("hermes", &key(1), None, 0, id(1), Some(bot()))
-            .unwrap();
-        access.approve(&id(1), 0).unwrap();
+        connect(&mut access, 1);
         let written: serde_json::Value =
             serde_json::from_slice(&encode(&access.stored()).unwrap()).unwrap();
-        assert_eq!(written["schema_version"], 3);
+        assert_eq!(written["schema_version"], 4);
         assert_eq!(
             written["connections"][0]["mode"],
             serde_json::json!({"kind": "bot", "bot": "b1"})
         );
         let mut newer = written;
-        newer["schema_version"] = serde_json::json!(4);
+        newer["schema_version"] = serde_json::json!(5);
         assert_eq!(
             decode(&serde_json::to_vec(&newer).unwrap()).unwrap_err(),
-            "schema 4 is newer than this build reads"
+            "schema 5 is newer than this build reads"
         );
     }
 
     #[test]
     fn a_mode_reads_and_writes_as_its_kind() {
-        for (mode, wire) in [
-            (Mode::Full, serde_json::json!({"kind": "full"})),
-            (bot(), serde_json::json!({"kind": "bot", "bot": "b1"})),
-        ] {
-            assert_eq!(serde_json::to_value(&mode).unwrap(), wire);
-            assert_eq!(serde_json::from_value::<Mode>(wire).unwrap(), mode);
-        }
-        for earlier in ["all", "own", "workspace"] {
+        let wire = serde_json::json!({"kind": "bot", "bot": "b1"});
+        assert_eq!(serde_json::to_value(bot()).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Mode>(wire).unwrap(), bot());
+        for earlier in ["full", "all", "own", "workspace"] {
             assert!(
                 serde_json::from_value::<Mode>(serde_json::json!({"kind": earlier})).is_err(),
                 "{earlier}"
