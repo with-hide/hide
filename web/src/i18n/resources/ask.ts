@@ -28,6 +28,19 @@ export const askEnglish = {
   "ask.overview.titleNone": "From elsewhere",
   "ask.overview.newReply": "New answer",
   "ask.overview.open": "Open the {{name}} conversation",
+  "ask.mini.asking": "May Hide use your screen?",
+  "ask.mini.allow": "Allow",
+  "ask.mini.myself": "I'll do it",
+  "ask.mini.using": "Using your screen",
+  "ask.mini.stop": "Stop",
+  "ask.mini.expand": "Open the conversation",
+  "ask.mini.stopped": "Stopped",
+  "ask.mini.failed": "Could not do it",
+  "ask.mini.done.click": "Pressed “{{label}}”",
+  "ask.mini.done.type": "Typed {{count}} characters",
+  "ask.mini.done.scroll": "Scrolled",
+  "ask.mini.done.press": "Pressed {{key}}",
+  "ask.mini.done.submit": "Sent",
 } as const;
 
 const ko = {
@@ -56,6 +69,19 @@ const ko = {
   "ask.overview.titleNone": "다른 곳에서 온 대화",
   "ask.overview.newReply": "새 답",
   "ask.overview.open": "{{name}} 대화 열기",
+  "ask.mini.asking": "화면 잠깐 써도 될까요?",
+  "ask.mini.allow": "허락",
+  "ask.mini.myself": "직접 할게요",
+  "ask.mini.using": "화면 쓰는 중",
+  "ask.mini.stop": "멈추기",
+  "ask.mini.expand": "대화 열기",
+  "ask.mini.stopped": "멈췄어요",
+  "ask.mini.failed": "하지 못했어요",
+  "ask.mini.done.click": "‘{{label}}’ 눌렀어요",
+  "ask.mini.done.type": "글자 {{count}}개 입력했어요",
+  "ask.mini.done.scroll": "스크롤했어요",
+  "ask.mini.done.press": "{{key}} 키를 눌렀어요",
+  "ask.mini.done.submit": "보냈어요",
 } satisfies Catalog<typeof askEnglish>;
 
 const zhCN = {
@@ -84,6 +110,19 @@ const zhCN = {
   "ask.overview.titleNone": "来自别处的对话",
   "ask.overview.newReply": "新回答",
   "ask.overview.open": "打开{{name}}对话",
+  "ask.mini.asking": "可以借用一下屏幕吗？",
+  "ask.mini.allow": "允许",
+  "ask.mini.myself": "我自己来",
+  "ask.mini.using": "正在使用屏幕",
+  "ask.mini.stop": "停止",
+  "ask.mini.expand": "打开对话",
+  "ask.mini.stopped": "已停止",
+  "ask.mini.failed": "没能完成",
+  "ask.mini.done.click": "已点击“{{label}}”",
+  "ask.mini.done.type": "已输入 {{count}} 个字符",
+  "ask.mini.done.scroll": "已滚动",
+  "ask.mini.done.press": "已按下 {{key}}",
+  "ask.mini.done.submit": "已发送",
 } satisfies Catalog<typeof askEnglish>;
 
 const ja = {
@@ -112,6 +151,19 @@ const ja = {
   "ask.overview.titleNone": "ほかから来た会話",
   "ask.overview.newReply": "新しい答え",
   "ask.overview.open": "{{name}} の会話を開く",
+  "ask.mini.asking": "画面を少し使ってもいいですか？",
+  "ask.mini.allow": "許可",
+  "ask.mini.myself": "自分でやります",
+  "ask.mini.using": "画面を使用中",
+  "ask.mini.stop": "止める",
+  "ask.mini.expand": "会話を開く",
+  "ask.mini.stopped": "止めました",
+  "ask.mini.failed": "できませんでした",
+  "ask.mini.done.click": "「{{label}}」を押しました",
+  "ask.mini.done.type": "{{count}} 文字入力しました",
+  "ask.mini.done.scroll": "スクロールしました",
+  "ask.mini.done.press": "{{key}} を押しました",
+  "ask.mini.done.submit": "送信しました",
 } satisfies Catalog<typeof askEnglish>;
 
 export const askCatalogs = { en: askEnglish, ko, "zh-CN": zhCN, ja } satisfies Catalogs<typeof askEnglish>;

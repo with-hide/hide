@@ -238,6 +238,8 @@ export type ActResult =
       attempts: ActStepAttempt[];
       physical: PhysicalAction;
       read: ActReadView;
+      /** The screen request `takeover` holds for it and the line its mini and question show (`../physical/`). */
+      takeover?: ActTakeover;
     }
   | {
       status: "refused";
@@ -246,6 +248,12 @@ export type ActResult =
       message: string;
       nextAction: string;
     };
+
+/** A screen request `takeover` opened for a `needs_physical` result: its id and what the step will do, in the operator's language. */
+export type ActTakeover = { id: string; line: string };
+
+/** How an earlier screen step of the same conversation ended, carried once on its next result (`../physical/`). */
+export type ActScreenOutcome = { id: string; outcome: "done" | "stopped" | "failed" | "declined" | "expired"; did: string };
 
 export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
   "no_target",

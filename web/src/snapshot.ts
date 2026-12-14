@@ -3672,7 +3672,7 @@ export type DeskItem =
    * is about when it named one; `answer` once the operator answered, `choice` the one pressed by its place, null for
    * their own words.
    */
-  | { kind: "ask"; id: number; question: string; choices: string[]; session: DeskAskSession | null; at_ms: number; answer: DeskAskAnswer | null; replaced?: boolean }
+  | { kind: "ask"; id: number; question: string; choices: string[]; session: DeskAskSession | null; at_ms: number; answer: DeskAskAnswer | null; replaced?: boolean; /** Hide's own question for using the screen: the desktop host's request its mini binds to (mission-156 takeover); absent for the agent's own. */ screen?: string }
   /**
    * The operator answered a question of a mission the thread records (mission-149), written by the core where it was
    * given: `question` the decision's own words (cut at 512 bytes), `answer` as the mission took it, `option` the one

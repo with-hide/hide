@@ -16,6 +16,8 @@ import { registerRemoteScheme } from "./remoteScreens";
 import { AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from "./ask/agentDesktop";
 import { ActHost, WinMsaaFallback } from "./ask/act";
 import { AskHost } from "./ask/askHost";
+import { MiniWindow } from "./ask/mini/miniWindow";
+import { HeadedAgentDesktop, runScreenStep, screenLine, selectAllChord, Takeover } from "./ask/physical";
 import { coordsFor } from "./ask/coords";
 import { AskHotkey, askAccelerator, askChord, askHotkeyFile, askSupported } from "./ask/hotkey";
 import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
@@ -71,7 +73,9 @@ if (!app.requestSingleInstanceLock()) {
   // Ask with a hotkey's own windows waiting hidden do not count, so they never keep a ready update from installing (`resident.ts`).
   let ask: AskHost | null = null;
   let act: ActHost | null = null;
-  const lastWindowCheck = watchLastWindow(app, () => BrowserWindow.getAllWindows(), (window) => ask?.owns(window) ?? false, () => host.installOnWindowClose(), () => app.quit());
+  let mini: MiniWindow | null = null;
+  let headed: HeadedAgentDesktop | null = null;
+  const lastWindowCheck = watchLastWindow(app, () => BrowserWindow.getAllWindows(), (window) => (ask?.owns(window) ?? false) || (mini?.owns(window) ?? false), () => host.installOnWindowClose(), () => app.quit());
 
   // Ask with a hotkey (D1, D5): the reader the app ships, the switch, and the session they drive; none on a system without the feature.
   const readerFile = askSupported(process.platform)
@@ -94,6 +98,8 @@ if (!app.requestSingleInstanceLock()) {
     hotkey?.stop();
     // The quit waits (bounded) for the pick's children to exit and the reader's state to go; the host's own hold carries it.
     if (act) host.holdQuitFor(act.stop());
+    mini?.destroy();
+    if (headed) host.holdQuitFor(headed.stop());
     if (ask) host.holdQuitFor(ask.stop());
     tray?.destroy();
     globalShortcut.unregisterAll();
@@ -154,7 +160,40 @@ if (!app.requestSingleInstanceLock()) {
           },
           log,
         });
-        host.setAppActHandler((request) => act!.handle(request));
+        // Screen control (mission-156 takeover): a step that needs the real mouse and keyboard asks first, in the mini and as the thread's question.
+        const tool = new HeadedAgentDesktop(readerFile, () => readerEnvironment(env.inherited), `${readerHome(app.getPath("userData"))}-headed`);
+        headed = tool;
+        const actHost = act;
+        let takeover: Takeover | null = null;
+        mini = new MiniWindow({
+          daemonUrl: () => host.daemonUrl(),
+          language: () => language.language,
+          distDir: __dirname,
+          log,
+          settle: (id, allow) => takeover?.settle(id, allow),
+          stop: () => takeover?.stop(),
+          expand: () => host.openHideBot(),
+        });
+        const shownMini = mini;
+        takeover = new Takeover({
+          act: actHost,
+          run: (action, stop) =>
+            runScreenStep(action, tool, {
+              stop,
+              selectAll: selectAllChord(process.platform),
+              cursor: () => {
+                const at = screen.getCursorScreenPoint();
+                const native = process.platform === "win32" ? screen.dipToScreenPoint(at) : at;
+                return { x: native.x, y: native.y, unit: process.platform === "win32" ? "pixel" : "point" };
+              },
+            }),
+          cancel: () => tool.cancel(),
+          line: (action) => screenLine(action, language.t),
+          show: (view) => shownMini.show(view),
+          log,
+        });
+        const screenControl = takeover;
+        host.setAppActHandler((request) => screenControl.handle(request));
         ask = new AskHost({
           log,
           reader,

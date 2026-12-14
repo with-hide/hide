@@ -167,6 +167,18 @@ export class ActHost {
     await this.deps.winFallback?.stop();
   }
 
+  /**
+   * Runs `job` in this host's one queue, after every act call queued before
+   * it and before any queued after (`../physical/`): a screen step the
+   * operator allowed never runs beside a background step, and a `hide app
+   * read` sent meanwhile answers once it ended.
+   */
+  exclusive<T>(job: () => Promise<T>): Promise<T> {
+    const turn = this.queue.then(job);
+    this.queue = turn.catch(() => undefined);
+    return turn;
+  }
+
   /** Entry point wired to `BrowserCdpGateway` `POST /app-act`. */
   async handle(raw: unknown): Promise<ActResult> {
     const request = parseActRequest(raw);

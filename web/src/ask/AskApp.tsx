@@ -45,7 +45,7 @@ export function askHeight(page: HTMLElement): number {
 
 
 /** The page's own link to Hide: the shell's connection, which brings the store its snapshot, and the calls Hide Bot's threads and files ride on. */
-function useAskConnection(): RefObject<DispatchFn | null> {
+export function useAskConnection(): RefObject<DispatchFn | null> {
   const dispatch = useRef<DispatchFn | null>(null);
   useEffect(() => {
     // The small window opens no room, so a thread a `window_call` names is not its to open (`onThreadCalled` absent).
