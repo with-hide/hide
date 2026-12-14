@@ -57,7 +57,11 @@ export class MiniWindow {
   show(view: MiniView): void {
     this.view = view;
     if (view.kind === "idle") {
-      if (this.window && !this.window.isDestroyed()) this.window.hide();
+      // The page draws nothing too, so the next request never shows the last one's line for a moment.
+      if (this.window && !this.window.isDestroyed()) {
+        this.window.webContents.send(MINI_VIEW_CHANNEL, view);
+        this.window.hide();
+      }
       return;
     }
     const daemon = this.deps.daemonUrl();

@@ -119,7 +119,7 @@ const ko = {
   "native.ask.hotkeyTakenTitle": "{{chord}} 단축키를 쓸 수 없어요",
   "native.ask.hotkeyTaken": "다른 앱이 {{chord}} 단축키를 쓰고 있어서 단축키로 묻기를 꺼 두었어요.",
   "native.ask.screen.click": "{{app}} ‘{{label}}’ 버튼을 직접 눌러야 해요",
-  "native.ask.screen.type": "{{app}}의 ‘{{label}}’ 칸에 직접 입력해야 해요",
+  "native.ask.screen.type": "{{app}}의 ‘{{label}}’에 직접 입력해야 해요",
   "native.ask.screen.scroll": "{{app}}의 ‘{{label}}’을 직접 스크롤해야 해요",
   "native.ask.screen.press": "{{app}}에서 {{key}} 키를 직접 눌러야 해요",
   "native.ask.screen.submit": "{{app}}에서 직접 보내야 해요",

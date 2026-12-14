@@ -21,6 +21,15 @@ const SNAPSHOT_DEPTH = 60;
 
 const xy = (point: PhysicalPoint) => `--xy=${Math.round(point.x)},${Math.round(point.y)}`;
 
+/** The commands that take agent-desktop's own `--timeout-ms`; the pointer, key and focus commands refuse it, and only the child's deadline bounds them. */
+const TIMED: ReadonlySet<string> = new Set(["list-windows", "snapshot", "type"]);
+
+/** One headed call's arguments: agent-desktop's deadline right after the command word where the command takes one. */
+export function headedArgs(args: readonly string[], deadlineMs: number): string[] {
+  const [command, ...rest] = args;
+  return TIMED.has(command!) ? [command!, "--timeout-ms", String(deadlineMs), ...rest] : [...args];
+}
+
 export class HeadedAgentDesktop implements HeadedTool {
   private readonly child = new SerialChild(OUTPUT_CAP_BYTES, 2);
 
@@ -74,10 +83,8 @@ export class HeadedAgentDesktop implements HeadedTool {
   }
 
   private async run(args: string[], deadlineMs = COMMAND_DEADLINE_MS): Promise<unknown> {
-    // agent-desktop's deadline goes after the command word, as every act call passes it.
-    const full = [args[0]!, "--timeout-ms", String(deadlineMs), ...args.slice(1)];
     try {
-      return readEnvelope(await this.child.run(this.file, full, deadlineMs + CHILD_SLACK_MS, () => ({ ...this.env(), AGENT_DESKTOP_HOME: this.home })));
+      return readEnvelope(await this.child.run(this.file, headedArgs(args, deadlineMs), deadlineMs + CHILD_SLACK_MS, () => ({ ...this.env(), AGENT_DESKTOP_HOME: this.home })));
     } catch (error) {
       if (error instanceof Cancelled) throw new Error("stopped");
       throw error;

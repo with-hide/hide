@@ -36,6 +36,8 @@ export type StepOutcome = {
   restored: boolean;
   /** Times the target was brought back because something else came forward. */
   refocused: number;
+  /** Why a failed step failed, as a code for the log (agent-desktop's error code or the step's own). */
+  code?: string;
 };
 
 /** Characters typed by one `type` call, so a stop or a focus change is seen between them. */
@@ -189,10 +191,16 @@ export async function runScreenStep(action: PhysicalAction, tool: HeadedTool, op
     result =
       error instanceof Stopped || stop.stopped
         ? { outcome: "stopped", did: `stopped by the operator: ${what}`, typed }
-        : { outcome: "failed", did: `failed (${error instanceof Error ? error.message : "unknown"}): ${what}`, typed };
+        : { outcome: "failed", did: `failed (${failureCode(error)}): ${what}`, typed, code: failureCode(error) };
   }
   const restored = await restore(tool, front, action.windowId, cursor);
   return { ...result, restored, refocused };
+}
+
+/** A failure's code: agent-desktop's (`AgentDesktopError.code`) or the step's own message. */
+function failureCode(error: unknown): string {
+  if (error && typeof error === "object" && "code" in error && typeof (error as { code: unknown }).code === "string") return (error as { code: string }).code;
+  return error instanceof Error ? error.message : "unknown";
 }
 
 /** The window that was in front comes forward again and the pointer goes back; whether both held. */

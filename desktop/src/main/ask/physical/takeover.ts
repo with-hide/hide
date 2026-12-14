@@ -141,10 +141,10 @@ export class Takeover {
     try {
       outcome = await this.deps.run(request.action, stop);
     } catch (error) {
-      outcome = { outcome: stop.stopped ? "stopped" : "failed", did: `failed (${error instanceof Error ? error.message : "unknown"})`, typed: 0, restored: false, refocused: 0 };
+      outcome = { outcome: stop.stopped ? "stopped" : "failed", did: `failed (${error instanceof Error ? error.message : "unknown"})`, typed: 0, restored: false, refocused: 0, code: error instanceof Error ? error.message : "unknown" };
     }
     this.running = null;
-    this.deps.log.event("ask.screen_ran", { request: request.id, outcome: outcome.outcome, restored: outcome.restored, refocused: outcome.refocused, typed: outcome.typed, elapsed_ms: Date.now() - started });
+    this.deps.log.event("ask.screen_ran", { request: request.id, outcome: outcome.outcome, restored: outcome.restored, refocused: outcome.refocused, typed: outcome.typed, elapsed_ms: Date.now() - started, ...(outcome.code ? { code: outcome.code } : {}) });
     this.keep(request, { id: request.id, outcome: outcome.outcome, did: outcome.restored ? outcome.did : `${outcome.did}; the window in front or the pointer could not be put back` });
     const action = request.action;
     const view: MiniView = {
