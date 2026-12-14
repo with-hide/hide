@@ -558,17 +558,25 @@ mod tests {
             bot.runtime.snapshot.ui_state.interface_language = Some(json!("ko"));
             let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             let into = heard.clone();
-            bot.runtime.set_screen_answers(Some(std::sync::Arc::new(move |answer| {
-                into.lock().unwrap().push(answer);
-            })));
+            bot.runtime
+                .set_screen_answers(Some(std::sync::Arc::new(move |answer| {
+                    into.lock().unwrap().push(answer);
+                })));
             let caller = desk_caller_id(bot.grant);
             let node = bot.runtime.node.as_str().to_owned();
             bot.runtime
                 .desk_thread_screen_ask_command(&node, &caller, "p-1", "line")
                 .unwrap();
-            assert!(heard.lock().unwrap().is_empty(), "nothing settles before an answer");
+            assert!(
+                heard.lock().unwrap().is_empty(),
+                "nothing settles before an answer"
+            );
             assert!(send(&mut bot.runtime, Some(1), json!({"text": answer})));
-            assert!(send(&mut bot.runtime, Some(1), json!({"text": "and then?"})));
+            assert!(send(
+                &mut bot.runtime,
+                Some(1),
+                json!({"text": "and then?"})
+            ));
             assert_eq!(*heard.lock().unwrap(), [expected], "{answer}");
         }
 
@@ -576,9 +584,10 @@ mod tests {
         let mut bot = Bot::new(root.path());
         let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let into = heard.clone();
-        bot.runtime.set_screen_answers(Some(std::sync::Arc::new(move |answer| {
-            into.lock().unwrap().push(answer);
-        })));
+        bot.runtime
+            .set_screen_answers(Some(std::sync::Arc::new(move |answer| {
+                into.lock().unwrap().push(answer);
+            })));
         let caller = desk_caller_id(bot.grant);
         let node = bot.runtime.node.as_str().to_owned();
         bot.runtime

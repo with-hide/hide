@@ -762,7 +762,10 @@ mod tests {
             Ok(json!({"thread": 4, "item": 9}))
         });
         assert_eq!(noted, Some(("p-1".to_owned(), "thread")));
-        assert_eq!(asked, [("p-1".to_owned(), "KakaoTalk: press Search".to_owned())]);
+        assert_eq!(
+            asked,
+            [("p-1".to_owned(), "KakaoTalk: press Search".to_owned())]
+        );
         let text = format_result(&result);
         assert!(text.contains("request p-1"), "{text}");
         assert!(text.contains("comes as your next message"), "{text}");
@@ -771,7 +774,9 @@ mod tests {
         let noted = ask_for_screen(&mut refused, true, |_, _| Err("desk_not_running".into()));
         assert_eq!(noted, Some(("p-1".to_owned(), "mini")));
         let mut pane = held();
-        let noted = ask_for_screen(&mut pane, false, |_, _| panic!("a pane has no thread to ask"));
+        let noted = ask_for_screen(&mut pane, false, |_, _| {
+            panic!("a pane has no thread to ask")
+        });
         assert_eq!(noted, Some(("p-1".to_owned(), "mini")));
         for result in [refused, pane] {
             let text = format_result(&result);
@@ -780,7 +785,12 @@ mod tests {
         }
 
         let mut ok = json!({"status": "ok", "changed": true, "takeover": {"id": "p-2"}});
-        assert_eq!(ask_for_screen(&mut ok, true, |_, _| panic!("only a needs_physical result asks")), None);
+        assert_eq!(
+            ask_for_screen(&mut ok, true, |_, _| panic!(
+                "only a needs_physical result asks"
+            )),
+            None
+        );
         assert!(ok["takeover"].get("asked").is_none());
 
         let after = json!({"status": "ok", "changed": true, "via": "read", "observed": "", "screen": {"outcome": "stopped", "did": "typed 3 of 9 characters"}});

@@ -482,10 +482,7 @@ async fn register_browser_control(
     }
     // A window that was not here before is a desktop host that started
     // (again): the screen requests an earlier one held are gone with it.
-    let new_host = state
-        .browser_control
-        .registered(request.owner_pid)
-        .is_err();
+    let new_host = state.browser_control.registered(request.owner_pid).is_err();
     match state.browser_control.register(request) {
         Ok(()) => {
             if new_host {
@@ -2773,7 +2770,11 @@ async fn scoped_client_loop(
                                                 )
                                             },
                                         ) {
-                                            crate::app_cli::tell_host_asked(&browser_control, &id, asked);
+                                            crate::app_cli::tell_host_asked(
+                                                &browser_control,
+                                                &id,
+                                                asked,
+                                            );
                                         }
                                         result
                                     }
