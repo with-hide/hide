@@ -379,8 +379,14 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
     // again sends that key.
     let kept = "7".repeat(64);
     put_join(&tool, &code, &kept);
-    tool.run(&["bot", "join", "0123456789AB", "--json"])
-        .refused("access_join_pending");
+    let blocked = tool.run(&["bot", "join", "0123456789AB", "--json"]);
+    assert!(!blocked.ok, "{}", blocked.out);
+    assert_eq!(blocked.json()["error"]["code"], "bot_join_pending");
+    assert!(
+        blocked.out.contains(&format!("hide bot join {code}")),
+        "{}",
+        blocked.out
+    );
     let joined = tool.run(&["access", "join", &code.to_lowercase(), "--json"]);
     assert!(joined.ok, "{}", joined.out);
     let value = &joined.json()["value"];
@@ -447,6 +453,11 @@ async fn a_local_terminal_keeps_its_registered_checkouts_memory() {
     let _running = hided::start_daemon(env).await.unwrap();
     let search = tool.run(&["memory", "search", "handoff"]);
     assert!(search.ok, "{}", search.out);
+    // Both reads and changes reach the checkout, even for a card it lacks.
+    for verb in ["show", "forget"] {
+        tool.run(&["memory", verb, "m1", "--json"])
+            .refused("memory_card_not_found");
+    }
 }
 
 // The daemon runs on this test's runtime while a fake tool's `hide` blocks

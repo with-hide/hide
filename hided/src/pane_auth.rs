@@ -1497,7 +1497,7 @@ fn answer_bootstrap(
         .ok()
         .and_then(|_| serde_json::from_str::<PaneRequest>(&line).ok());
     // An external tool's ask is answered in this one exchange (PRD
-    // hide-external-control): its request, status or leave, or the one-shot
+    // hide-external-control): its join, status or leave, or the one-shot
     // credential a command of it runs on.
     if let Some(request) = &parsed
         && let Some(ask) = &request.access

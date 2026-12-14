@@ -58,6 +58,8 @@ The job counts as watched once the watch's answer came back; a refused ask is lo
 
 On this computer, outside a Hide pane or a seat, a direct command acts as `Actor::operator`.
 The bootstrap checks the peer and hided issues a one-shot credential.
+When the folder belongs to a guest, the normal folder handoff or the bridge of a moved core answers instead.
+Within a registered checkout the terminal keeps that project's Memory access.
 The operator reads agents and missions, sends letters and reads replies with `hide inbox`.
 A spawn without `--parent` is a handoff with the operator as origin, registered with the same stable session across commands.
 A parent, a pane-bound action or a Conductor role still needs its own caller.
