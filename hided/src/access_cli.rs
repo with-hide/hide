@@ -1436,4 +1436,41 @@ mod tests {
         env.pane_id = Some("w1:p1".to_owned());
         assert_eq!(tool_key(&env), Ok(None));
     }
+
+    /// A Claude Code session its own supervisor runs, a pane's conversation
+    /// taken up from a spare process among them, carries the pane's name and
+    /// `CLAUDE_JOB_DIR`: it is the pane's caller, never a bot, however many
+    /// keys its home keeps (with-hide/hide#3902).
+    #[test]
+    fn a_claude_session_its_supervisor_runs_in_a_pane_never_takes_a_bots_key() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = hide_kit::layout::access_keys(home.path());
+        let load = |pairs: &[(&str, &str)]| {
+            crate::env::load_from(|key| match key {
+                crate::env::HOME => Some(home.path().to_string_lossy().into_owned()),
+                _ => pairs
+                    .iter()
+                    .find(|(name, _)| *name == key)
+                    .map(|(_, value)| (*value).to_owned()),
+            })
+            .unwrap()
+        };
+        let in_pane = load(&[
+            (crate::env::HIDE_PANE_ID, "w60:p6Y"),
+            (
+                hide_agent_hooks::pane::CLAUDE_JOB_DIR,
+                "/Users/example/.claude/jobs/fb383ae6",
+            ),
+        ]);
+        let outside = load(&[(
+            hide_agent_hooks::pane::CLAUDE_JOB_DIR,
+            "/Users/example/.claude/jobs/fb383ae6",
+        )]);
+        assert!(write_key(&folder, "one", &"1".repeat(64), Kept::Connected).is_ok());
+        assert_eq!(tool_key(&in_pane), Ok(None));
+        assert_eq!(tool_key(&outside), Ok(Some("1".repeat(64))));
+        assert!(write_key(&folder, "two", &"2".repeat(64), Kept::Connected).is_ok());
+        assert_eq!(tool_key(&in_pane), Ok(None));
+        assert_eq!(tool_key(&outside), Err("access_ambiguous".to_owned()));
+    }
 }

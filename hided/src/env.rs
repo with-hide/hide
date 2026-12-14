@@ -623,10 +623,13 @@ fn resolve(mut read: impl FnMut(&str) -> Option<String>) -> (Env, Vec<EnvError>)
         }
         other => other,
     };
-    // A Claude Code background session carries the pane name of whichever
-    // client started its supervisor, not of a pane it runs in
-    // (`hide_agent_hooks::pane::detached`).
-    let pane_id = pane_id.filter(|_| !hide_agent_hooks::pane::detached(&mut read));
+    // A command keeps the pane its environment names, a Claude Code
+    // background session's too (`hide_agent_hooks::pane::detached`, which
+    // only keeps such a session's hook reports from speaking for a pane):
+    // the name is a claim the daemon proves by the caller's process, and a
+    // session whose supervisor runs outside that pane is bound by its folder
+    // instead (`pane_auth::attest_bootstrap`). A process that names a pane
+    // is never an outside program, so it never runs as a bot's key (B19).
     let install = read(HIDE_INSTALL).filter(|value| !value.is_empty());
     let access = bot_name(read(HIDE_BOT), read(HIDE_ACCESS), &mut errors);
     let tailscale_bin = match read(HIDE_TAILSCALE_BIN) {
