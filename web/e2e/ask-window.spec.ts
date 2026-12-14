@@ -8,7 +8,6 @@ import path from "node:path";
 import { prepareBotSeat } from "./bot-seat";
 import { startFixture } from "./engine-fixture";
 import { startHided } from "./hided-fixture";
-import { enterWorkspace } from "./wire";
 import type { AskUpdate } from "../src/hostAsk";
 
 test.describe.configure({ timeout: 180_000 }); // wait-ok: a fixture, a daemon and its bot seat, started and stopped whole
@@ -99,7 +98,8 @@ test("a question from the small window joins the hotkey conversation, answers th
     const number = await thread.getAttribute("data-hide-bot-thread");
 
     // ⌘Enter from the next press: the same conversation, and Hide's window comes to it from another screen.
-    await enterWorkspace(page, "fixture");
+    // The bot's tile pressed again leaves the room for the screen before it.
+    await page.locator('[data-sidebar-bot="hide"]').click();
     await expect(thread).toHaveCount(0);
     await host.push(pick("p2"));
     await box.fill("Put it in the calendar");
