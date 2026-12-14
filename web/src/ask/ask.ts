@@ -3,7 +3,7 @@
 // the chip says, and what one send carries to the bot's hotkey
 // conversation. The page (`AskApp.tsx`) draws them.
 
-import { askBundleText, type AskBundle, type AskUpdate } from "../hostAsk";
+import { askBundleText, askElementLabel, type AskBundle, type AskUpdate } from "../hostAsk";
 import type { AttachmentInput } from "../attachments";
 import type { DeskThreadCall } from "../deskThreadCall";
 import type { TFunction } from "i18next";
@@ -26,20 +26,49 @@ export function modKey(platform: string): string {
   return platform === "darwin" ? "⌘" : "Ctrl";
 }
 
-/** The chip's two lines: `<app> · 창` or `<app> · 고른 영역`, then what was read of it, or why nothing was. */
+const CHIP_SNIPPET_CHARS = 28;
+const clipSnippet = (text: string): string => {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length <= CHIP_SNIPPET_CHARS ? flat : `${flat.slice(0, CHIP_SNIPPET_CHARS - 1)}…`;
+};
+
+/** The chip's two lines: `<app> · 창`, `<app> · 고른 영역`, or `<app> · <요소>` (I4, Doop ①), then what was read of it, or why nothing was. */
 export function targetWords(update: AskUpdate, t: TFunction<"translation">): { name: string; detail: string } {
-  const name = t(update.target.kind === "region" ? "ask.target.region" : "ask.target.window", { app: update.target.app });
+  let name: string;
+  if (update.target.kind === "element" && update.target.element) {
+    name = t("ask.target.element", { app: update.target.app, element: askElementLabel(update.target.element, t) });
+  } else {
+    name = t(update.target.kind === "region" ? "ask.target.region" : "ask.target.window", { app: update.target.app });
+  }
   if (update.state === "reading") return { name, detail: t("ask.target.reading") };
-  if (update.state === "failed" || !update.bundle) return { name, detail: t(update.failure === "permission" ? "ask.target.permission" : "ask.target.failed") };
+  if (update.state === "failed" || !update.bundle) return { name, detail: t(update.failure === "permission" ? "ask.target.permission" : update.failure === "gone" ? "ask.target.gone" : "ask.target.failed") };
   // The text could not be read: the picture stands for the window, and with none either nothing was read (review S8).
   if (update.bundle.completeness.text === "unavailable") return { name, detail: t(update.bundle.image ? "ask.target.pictureOnly" : "ask.target.failed") };
+  if (update.target.kind === "element") {
+    const snippet = clipSnippet(update.target.element?.snippet || update.bundle.picked?.text || update.bundle.picked?.name || "");
+    if (snippet) return { name, detail: t("ask.target.elementQuote", { text: snippet }) };
+  }
   const count = update.bundle.pieces.filter((piece) => piece.text.trim() !== "").length;
   return { name, detail: t(update.bundle.image ? "ask.target.read" : "ask.target.readNoPicture", { count }) };
 }
 
-/** A file name with no character a path or a prompt would misread. */
+/** The bytes a staged file's name may take, extension included (`safeName` in `../attachments.ts`, the daemon's cap). */
+const FILE_NAME_BYTES = 96;
+const PICTURE_EXTENSION = ".jpg";
+
+/**
+ * The picture's file name: the chip's words with no character a path or a prompt would misread, cut whole characters
+ * at a time so the name with its extension stays within the daemon's byte cap (a Korean character is three bytes).
+ */
 function fileName(words: string): string {
-  return [...words].map((char) => (char.charCodeAt(0) < 0x20 || '"\\/:*?<>|'.includes(char) ? " " : char)).join("").replace(/\s+/g, " ").trim().slice(0, 120) || "screen";
+  const flat = [...words].map((char) => (char.charCodeAt(0) < 0x20 || '"\\/:*?<>|'.includes(char) ? " " : char)).join("").replace(/\s+/g, " ").trim() || "screen";
+  const encoder = new TextEncoder();
+  let stem = "";
+  for (const char of flat) {
+    if (encoder.encode(stem + char + PICTURE_EXTENSION).length > FILE_NAME_BYTES) break;
+    stem += char;
+  }
+  return `${stem.trim()}${PICTURE_EXTENSION}`;
 }
 
 /** The picture the bundle carries, as the file the post keeps with the conversation (E2: the original stays as an attachment). */
@@ -48,7 +77,7 @@ export function bundleFiles(bundle: AskBundle, name: string): AttachmentInput[] 
   const raw = atob(bundle.image.data);
   const bytes = new Uint8Array(raw.length);
   for (let at = 0; at < raw.length; at += 1) bytes[at] = raw.charCodeAt(at);
-  return [{ name: `${fileName(name)}.jpg`, bytes }];
+  return [{ name: fileName(name), bytes }];
 }
 
 /**

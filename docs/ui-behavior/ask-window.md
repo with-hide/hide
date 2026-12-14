@@ -8,7 +8,7 @@ The press, the pick and how the small window opens are the desktop host's ([Ask 
 ## The small window
 
 Rule: the page the host loads with `?ask=1` (`mountAsk` in `web/src/ask/mount.tsx`) is the shell's page with no room of its own: its own connection to this machine's Hide (`connectShell`, which opens no thread a `window_call` names), the box and the conversation, and the host only through `window.hideAsk` (`web/src/hostAsk.ts`).
-The box is Desk's composer (`DeskComposer`) with the keyboard from the first key of each press, the pick as a chip on its files' row (`target`): `<앱> · 창` for a window, `<앱> · 고른 영역` for a dragged region, then `읽는 중`, what was read (`그림 · 글 n줄`, or `글 n줄` with no picture), or why nothing was (`손쉬운 사용 권한이 있어야 읽어요`, `읽지 못했어요`), and a `✕` that leaves the pick out.
+The box is Desk's composer (`DeskComposer`) with the keyboard from the first key of each press, the pick as a chip on its files' row (`target`): `<앱> · 창` for a window, `<앱> · 고른 영역` for a dragged region, or `<앱> · <종류>` / `<앱> · <종류> · <짧은 이름>` (e.g. `버튼 · 보내기`, `문단`, `글`) for a picked element, then `읽는 중`, what was read (a quoted snippet of the element's text when an element was picked, else `그림 · 글 n줄`, or `글 n줄` with no picture), or why nothing was (`손쉬운 사용 권한이 있어야 읽어요`, `읽지 못했어요`, or `다시 골라 주세요` when the element pointed at left its window's list before it was picked, and then nothing of a pick goes with the question), and a `✕` that leaves the pick out.
 A new press brings a new chip and leaves the words typed before it in the box.
 Under the box stand its keys as keycaps: `Enter 여기서 답`, `⌘ Enter Hide에서 열기` (`Ctrl Enter` on Windows and Linux) and `Esc 숨기기`.
 

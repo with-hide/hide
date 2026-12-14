@@ -45,4 +45,31 @@ describe("a window's picture", () => {
     // 9 px of border at 1.96 picture pixels each left of the frame, none above it.
     expect(stand.cuts).toEqual(["crop 18,0 1533x1158", "resize 782x591"]);
   });
+
+  it("crops a picked element from its window's press-time picture without enlarging past its own pixels", () => {
+    // Windows 150% DPI: listed [100, 150, 800, 600], visible frame [109, 150, 782, 591], picked button [200, 250, 100, 40].
+    const stand = picture(1568, 1176);
+    const image = windowImage(
+      pictures([[657970, stand]]),
+      { id: "w-657970", bounds: { x: 100, y: 150, width: 800, height: 600 } },
+      { x: 109, y: 150, width: 782, height: 591 },
+      1,
+      1_797_250_000_000,
+      { x: 200, y: 250, width: 100, height: 40 },
+    );
+    expect(image).toMatchObject({ width: 100, height: 40, area: [200, 250, 100, 40], scale: 1, source: "window", complete: true });
+    expect(stand.cuts).toEqual(["crop 196,196 196x78", "resize 100x40"]);
+
+    // Element partly outside the visible frame is clamped and marked complete: false.
+    const clippedStand = picture(1600, 1200);
+    const clipped = windowImage(
+      pictures([[1, clippedStand]]),
+      { id: "w-1", bounds: { x: 100, y: 50, width: 800, height: 600 } },
+      { x: 100, y: 50, width: 800, height: 600 },
+      2,
+      0,
+      { x: 850, y: 50, width: 100, height: 40 },
+    );
+    expect(clipped).toMatchObject({ area: [850, 50, 50, 40], complete: false });
+  });
 });

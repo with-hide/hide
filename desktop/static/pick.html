@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark palette-hide">
+<html lang="en" class="palette-hide">
   <head>
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
@@ -13,8 +13,11 @@
     <div class="dim" id="dim-left"></div>
     <div class="dim" id="dim-right"></div>
     <div id="target" hidden></div>
-    <div id="hover" hidden><span id="hover-label"></span></div>
-    <div id="drag" hidden><span id="drag-label"></span></div>
+    <span class="pick-tag" id="target-tag" hidden></span>
+    <div id="hover" hidden></div>
+    <span class="pick-tag" id="hover-label" hidden></span>
+    <div id="drag" hidden></div>
+    <span class="pick-tag" id="drag-label" hidden></span>
     <script src="pick.js"></script>
   </body>
 </html>
