@@ -3486,3 +3486,18 @@ pub const DESK_KEPT_MS: u64 = 10 * 60 * 1000;
 /// Cancelled posts whose files are held at once; past it the oldest hold
 /// ends.
 pub const DESK_KEPT_MAX: usize = 8;
+
+/// How a screen question of Hide's settled (mission-156 takeover): the
+/// desktop host's request `id`, and whether its step may run. The core
+/// tells it once the answer is on disk (`Core::on_screen_answer`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ScreenAnswer {
+    pub id: String,
+    /// The thread whose question it was: its conversation is told when the
+    /// host no longer holds the request.
+    pub thread: u64,
+    pub allow: bool,
+    /// `choice`: a choice pressed; `words`: the operator's own words, which
+    /// never allow; `replaced`: the agent asked something else first.
+    pub how: &'static str,
+}

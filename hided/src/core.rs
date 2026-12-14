@@ -585,6 +585,21 @@ impl CoreHandle {
         result.recv().map_err(|_| "delivery_unavailable".to_owned())
     }
 
+    /// Hands each settled screen question to `callback`, off the owner
+    /// thread's lock (`Core::on_screen_answer`, mission-156 takeover).
+    pub fn on_screen_answer(
+        &self,
+        callback: impl Fn(hide_core::ScreenAnswer) + Send + Sync + 'static,
+    ) {
+        let _ = self.on_owner(move |core| core.on_screen_answer(callback));
+    }
+
+    /// Takes down the screen questions still waiting (`Core::desk_withdraw_screen_asks`).
+    pub fn desk_withdraw_screen_asks(&self) -> usize {
+        self.on_owner(|core| core.desk_withdraw_screen_asks())
+            .unwrap_or(0)
+    }
+
     /// Gives the core its connection to the other machines' cores.
     pub fn set_core_link(&self, link: Arc<dyn hide_core::core_calls::CoreLink>) {
         let _ = self.on_owner(move |core| core.set_core_link(link));

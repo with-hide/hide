@@ -393,33 +393,75 @@ pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
 /// The desktop host holds a screen request for a `needs_physical` result
 /// (`takeover.id`, `desktop/src/main/ask/physical/`) and shows its mini;
 /// `ask` raises the same request as the caller's thread question, so the
-/// operator can answer it in Needs You and on the phone as well. The result
-/// says where it was asked: `thread`, or `mini` alone when the thread
-/// refused it (logged).
+/// operator can answer it in Needs You and on the phone as well (none for a
+/// caller with no thread). The result says where it was asked: `thread`, or
+/// `mini` alone for a pane's agent or when the thread refused it (logged).
 pub(crate) fn ask_for_screen(
     result: &mut Value,
+    thread: bool,
     ask: impl FnOnce(&str, &str) -> Result<Value, String>,
-) {
+) -> Option<(String, &'static str)> {
     if result["status"] != "needs_physical" {
-        return;
+        return None;
     }
-    let Some(id) = result["takeover"]["id"].as_str().map(str::to_owned) else {
-        return;
-    };
+    let id = result["takeover"]["id"].as_str()?.to_owned();
     let line = result["takeover"]["line"].as_str().unwrap_or("").to_owned();
-    let asked = match ask(&id, &line) {
-        Ok(_) => "thread",
-        Err(code) => {
-            hide_core::diagnostic!(json!({
-                "component": "ask_act",
-                "kind": "app.screen_ask_refused",
-                "request": id,
-                "code": code,
-            }));
-            "mini"
+    let asked = if !thread {
+        "mini"
+    } else {
+        match ask(&id, &line) {
+            Ok(_) => "thread",
+            Err(code) => {
+                hide_core::diagnostic!(json!({
+                    "component": "ask_act",
+                    "kind": "app.screen_ask_refused",
+                    "request": id,
+                    "code": code,
+                }));
+                "mini"
+            }
         }
     };
     result["takeover"]["asked"] = json!(asked);
+    Some((id, asked))
+}
+
+/// The desktop host's path for a screen request's news from `hided`
+/// (`desktop/src/main/ask/physical/`, `SCREEN_PATH`).
+const SCREEN_PATH: &str = "/app-screen";
+/// The host answers a screen note at once; the wait only bounds a stuck window.
+const SCREEN_TIMEOUT: Duration = Duration::from_secs(5);
+const SCREEN_ANSWER_BYTES: u64 = 1024;
+
+/// Tells the desktop host where request `id` was asked (`thread` or `mini`),
+/// so its mini waits for the thread's card or answers alone, never guessing.
+pub fn tell_host_asked(control: &BrowserControl, id: &str, asked: &str) {
+    note_host(control, &json!({"id": id, "asked": asked}));
+}
+
+/// Hands the desktop host how a screen question settled
+/// (`Core::on_screen_answer`): it runs the step on an allow and drops it
+/// otherwise; a request it no longer holds (the app restarted) reaches the
+/// thread's conversation as expired, and is logged here.
+pub fn tell_host_answer(control: &BrowserControl, answer: &hide_core::ScreenAnswer) {
+    note_host(
+        control,
+        &json!({"id": answer.id, "thread": answer.thread, "answer": {"allow": answer.allow, "how": answer.how}}),
+    );
+}
+
+fn note_host(control: &BrowserControl, body: &Value) {
+    let known = control
+        .host_call(SCREEN_PATH, body, SCREEN_TIMEOUT, SCREEN_ANSWER_BYTES)
+        .map(|answer| answer["known"] == true);
+    if known != Ok(true) {
+        hide_core::diagnostic!(json!({
+            "component": "ask_act",
+            "kind": "app.screen_note_lost",
+            "request": body["id"],
+            "reached": known.is_ok(),
+        }));
+    }
 }
 
 /// Formats an `ok` or `needs_physical` `ActResult` as concise text an agent can read directly.
@@ -469,10 +511,17 @@ pub(crate) fn format_result(result: &Value) -> String {
             out.push('\n');
         }
         if let Some(id) = result["takeover"]["id"].as_str() {
-            let _ = writeln!(
-                out,
-                "screen: Hide asked the operator to let it use the real mouse and keyboard for this step (request {id}). End your turn and wait for their answer. If they allow, Hide does this step itself; then run `hide app read` to check the result. If they say they will do it themselves, do not retry."
-            );
+            if result["takeover"]["asked"] == "thread" {
+                let _ = writeln!(
+                    out,
+                    "screen: Hide asked the operator to let it use the real mouse and keyboard for this step (request {id}). End your turn and wait for their answer, which comes as your next message. If they allow, Hide does this step itself; then run `hide app read` to check the result. If they say they will do it themselves, do not retry."
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "screen: Hide asked the operator in its screen mini to let it use the real mouse and keyboard for this step (request {id}); their answer does not come to you as a message. Tell the operator plainly what you are waiting for, then run `hide app read` after a minute or so: its `screen step` line says asking, running, done, stopped, failed or declined. Never retry the step yourself."
+                );
+            }
         }
     }
     if let Some(screen) = result.get("screen")
@@ -690,9 +739,10 @@ mod tests {
         assert!(!phys_text.contains("screen:"));
     }
 
-    /// Mission-156 takeover T1: a held screen request is asked on the
-    /// caller's thread once, and the agent is told to wait for the answer;
-    /// a refused thread question leaves the mini alone asking.
+    /// Mission-156 takeover T1 and review O1: a held screen request is
+    /// asked on the caller's thread once and that agent waits for its next
+    /// message; a pane's agent, or one whose thread refused the question, is
+    /// told the answer comes in the mini and to read again, never to retry.
     #[test]
     fn a_screen_request_is_asked_on_the_thread_and_the_agent_waits() {
         let held = || {
@@ -707,25 +757,30 @@ mod tests {
         };
         let mut asked = Vec::new();
         let mut result = held();
-        ask_for_screen(&mut result, |id, line| {
+        let noted = ask_for_screen(&mut result, true, |id, line| {
             asked.push((id.to_owned(), line.to_owned()));
             Ok(json!({"thread": 4, "item": 9}))
         });
-        assert_eq!(
-            asked,
-            [("p-1".to_owned(), "KakaoTalk: press Search".to_owned())]
-        );
-        assert_eq!(result["takeover"]["asked"], "thread");
+        assert_eq!(noted, Some(("p-1".to_owned(), "thread")));
+        assert_eq!(asked, [("p-1".to_owned(), "KakaoTalk: press Search".to_owned())]);
         let text = format_result(&result);
         assert!(text.contains("request p-1"), "{text}");
-        assert!(text.contains("End your turn and wait"), "{text}");
+        assert!(text.contains("comes as your next message"), "{text}");
 
         let mut refused = held();
-        ask_for_screen(&mut refused, |_, _| Err("desk_not_running".into()));
-        assert_eq!(refused["takeover"]["asked"], "mini");
+        let noted = ask_for_screen(&mut refused, true, |_, _| Err("desk_not_running".into()));
+        assert_eq!(noted, Some(("p-1".to_owned(), "mini")));
+        let mut pane = held();
+        let noted = ask_for_screen(&mut pane, false, |_, _| panic!("a pane has no thread to ask"));
+        assert_eq!(noted, Some(("p-1".to_owned(), "mini")));
+        for result in [refused, pane] {
+            let text = format_result(&result);
+            assert!(text.contains("does not come to you as a message"), "{text}");
+            assert!(text.contains("Never retry"), "{text}");
+        }
 
         let mut ok = json!({"status": "ok", "changed": true, "takeover": {"id": "p-2"}});
-        ask_for_screen(&mut ok, |_, _| panic!("only a needs_physical result asks"));
+        assert_eq!(ask_for_screen(&mut ok, true, |_, _| panic!("only a needs_physical result asks")), None);
         assert!(ok["takeover"].get("asked").is_none());
 
         let after = json!({"status": "ok", "changed": true, "via": "read", "observed": "", "screen": {"outcome": "stopped", "did": "typed 3 of 9 characters"}});

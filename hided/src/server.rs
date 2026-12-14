@@ -480,10 +480,30 @@ async fn register_browser_control(
     if !browser_route_authorized(&headers, &state) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    // A window that was not here before is a desktop host that started
+    // (again): the screen requests an earlier one held are gone with it.
+    let new_host = state
+        .browser_control
+        .registered(request.owner_pid)
+        .is_err();
     match state.browser_control.register(request) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            if new_host {
+                withdraw_screen_asks(&state);
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(failure) => browser_control_failure(failure),
     }
+}
+
+/// The desktop host's screen requests went with it (mission-156 takeover):
+/// their questions leave Needs You and the phone, off the request's thread.
+fn withdraw_screen_asks(state: &AppState) {
+    let core = Arc::clone(&state.core);
+    tokio::task::spawn_blocking(move || {
+        core.desk_withdraw_screen_asks();
+    });
 }
 
 async fn release_browser_control(
@@ -495,7 +515,10 @@ async fn release_browser_control(
         return StatusCode::UNAUTHORIZED.into_response();
     }
     match state.browser_control.release(&request) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            withdraw_screen_asks(&state);
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(failure) => browser_control_failure(failure),
     }
 }
@@ -2736,19 +2759,21 @@ async fn scoped_client_loop(
                                         .map_err(|(reason, next)| (reason.to_owned(), next))?;
                                         // The host holds a screen request and shows its mini; a
                                         // thread's request is also its question, so it reaches
-                                        // Needs You and the phone (mission-156 takeover, T1).
-                                        if thread_id.is_some() {
-                                            crate::app_cli::ask_for_screen(
-                                                &mut result,
-                                                |id, line| {
-                                                    core.desk_thread_screen_ask(
-                                                        &cap.context.device_id,
-                                                        &cap.pane_id,
-                                                        id,
-                                                        line,
-                                                    )
-                                                },
-                                            );
+                                        // Needs You and the phone (mission-156 takeover, T1), and
+                                        // the host learns where it was asked.
+                                        if let Some((id, asked)) = crate::app_cli::ask_for_screen(
+                                            &mut result,
+                                            thread_id.is_some(),
+                                            |id, line| {
+                                                core.desk_thread_screen_ask(
+                                                    &cap.context.device_id,
+                                                    &cap.pane_id,
+                                                    id,
+                                                    line,
+                                                )
+                                            },
+                                        ) {
+                                            crate::app_cli::tell_host_asked(&browser_control, &id, asked);
                                         }
                                         result
                                     }

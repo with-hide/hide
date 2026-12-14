@@ -145,6 +145,9 @@ impl Runtime {
             return Err("thread_not_found".into());
         };
         let waiting = line.ask.take();
+        // A screen question the new one takes the place of is answered no
+        // (the agent asks something else first), so its step never runs.
+        let replaced_screen = waiting.as_ref().and_then(|waiting| waiting.screen.clone());
         if let Some(waiting) = &waiting {
             line.unfold(waiting.item);
         }
@@ -174,6 +177,14 @@ impl Runtime {
         line.ask = ThreadAsk::of(&card);
         body.conversation.push(card);
         self.desk_mark_item(thread, id);
+        if let Some(id) = replaced_screen {
+            self.desk_screen_settled(crate::model::ScreenAnswer {
+                id,
+                thread,
+                allow: false,
+                how: "replaced",
+            });
+        }
         let written = self.desk.threads.changed_written(thread);
         self.desk_changed();
         Ok((json!({"thread": thread, "item": id}), written))
@@ -207,6 +218,7 @@ impl Runtime {
             .find(|item| item.id() == ask.item);
         let mut named = None;
         let mut chose = false;
+        let mut chosen = None;
         if let Some(DeskItem::Ask {
             choices,
             answer,
@@ -222,6 +234,7 @@ impl Runtime {
                 .flatten()
                 .and_then(|at| u32::try_from(at).ok());
             chose = choice.is_some();
+            chosen = choice;
             *answer = Some(DeskAskAnswer {
                 choice,
                 text: text.to_owned(),
@@ -251,6 +264,16 @@ impl Runtime {
                 .threads
                 .after_next_index(Box::new(move || sink.capture(event)));
         }
+        // Hide's own screen question: the desktop host holding the request
+        // runs its step only on the first choice, `허락` (mission-156 takeover).
+        if let Some(id) = ask.screen.clone() {
+            self.desk_screen_settled(crate::model::ScreenAnswer {
+                id,
+                thread,
+                allow: chosen == Some(0),
+                how: if chose { "choice" } else { "words" },
+            });
+        }
         let about = ask
             .pane()
             .map(str::to_owned)
@@ -275,6 +298,57 @@ impl Runtime {
             "{who} answered your question{about}: \"{}\"\nTheir answer:\n{text}",
             ask.line()
         ))
+    }
+}
+
+impl Runtime {
+    /// Tells the desktop host how screen request `answer.id` settled, once
+    /// the index holding the answer is on disk; nothing when no host listens.
+    fn desk_screen_settled(&self, answer: crate::model::ScreenAnswer) {
+        if let Some(sink) = self.screen_answers.clone() {
+            self.desk
+                .threads
+                .after_next_index(Box::new(move || sink(answer)));
+        }
+    }
+
+    /// Takes down every screen question still waiting (`Core::desk_withdraw_screen_asks`):
+    /// the desktop host that held their requests quit or started again, so
+    /// an answer could run nothing. Each card waits no more, as one a newer
+    /// question replaced does. How many went.
+    pub(crate) fn desk_withdraw_screen_asks(&mut self) -> usize {
+        let waiting: Vec<u64> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| line.ask.as_ref().is_some_and(|ask| ask.screen.is_some()))
+            .map(|line| line.number)
+            .collect();
+        for &thread in &waiting {
+            if let Some(line) = self.desk.threads.line_mut(thread)
+                && let Some(ask) = line.ask.take()
+            {
+                line.unfold(ask.item);
+            }
+            self.desk.threads.changed(thread);
+        }
+        if !waiting.is_empty() {
+            crate::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.screen_asks_withdrawn",
+                "count": waiting.len(),
+            }));
+            self.desk_changed();
+        }
+        waiting.len()
+    }
+
+    /// Where a settled screen question goes (`Core::on_screen_answer`).
+    pub(crate) fn set_screen_answers(
+        &mut self,
+        sink: Option<std::sync::Arc<dyn Fn(crate::model::ScreenAnswer) + Send + Sync>>,
+    ) {
+        self.screen_answers = sink;
     }
 }
 
@@ -459,6 +533,83 @@ mod tests {
             Some("p-1"),
             "the answered card keeps its request"
         );
+    }
+
+    /// Mission-156 takeover review O3: the desktop host learns how its
+    /// screen request settled from the core, once: 허락 allows, any other
+    /// answer (the other choice or the operator's own words) declines, and
+    /// the agent asking something else first declines it too.
+    #[test]
+    fn a_screen_question_tells_the_host_how_it_settled() {
+        use crate::model::ScreenAnswer;
+        let settled = |id: &str, allow, how| ScreenAnswer {
+            id: id.into(),
+            thread: 1,
+            allow,
+            how,
+        };
+        for (answer, expected) in [
+            ("허락", settled("p-1", true, "choice")),
+            ("직접 할게요", settled("p-1", false, "choice")),
+            ("잠깐만", settled("p-1", false, "words")),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let mut bot = Bot::new(root.path());
+            bot.runtime.snapshot.ui_state.interface_language = Some(json!("ko"));
+            let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let into = heard.clone();
+            bot.runtime.set_screen_answers(Some(std::sync::Arc::new(move |answer| {
+                into.lock().unwrap().push(answer);
+            })));
+            let caller = desk_caller_id(bot.grant);
+            let node = bot.runtime.node.as_str().to_owned();
+            bot.runtime
+                .desk_thread_screen_ask_command(&node, &caller, "p-1", "line")
+                .unwrap();
+            assert!(heard.lock().unwrap().is_empty(), "nothing settles before an answer");
+            assert!(send(&mut bot.runtime, Some(1), json!({"text": answer})));
+            assert!(send(&mut bot.runtime, Some(1), json!({"text": "and then?"})));
+            assert_eq!(*heard.lock().unwrap(), [expected], "{answer}");
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let into = heard.clone();
+        bot.runtime.set_screen_answers(Some(std::sync::Arc::new(move |answer| {
+            into.lock().unwrap().push(answer);
+        })));
+        let caller = desk_caller_id(bot.grant);
+        let node = bot.runtime.node.as_str().to_owned();
+        bot.runtime
+            .desk_thread_screen_ask_command(&node, &caller, "p-2", "line")
+            .unwrap();
+        ask_as(&mut bot.runtime, &caller, &["Merge"], None).unwrap();
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "Merge"})));
+        assert_eq!(*heard.lock().unwrap(), [settled("p-2", false, "replaced")]);
+    }
+
+    /// Mission-156 takeover review O3: once the desktop host that held a
+    /// screen request quit or started again, its question waits no more,
+    /// so Needs You and the phone keep no question an answer could not run;
+    /// the agent's own question stays.
+    #[test]
+    fn a_screen_question_goes_when_its_host_went() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let caller = desk_caller_id(bot.grant);
+        let node = bot.runtime.node.as_str().to_owned();
+        bot.runtime
+            .desk_thread_screen_ask_command(&node, &caller, "p-3", "line")
+            .unwrap();
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+        assert_eq!(bot.runtime.desk_withdraw_screen_asks(), 1);
+        assert!(bot.asks().is_empty());
+        assert_eq!(bot.runtime.desk_withdraw_screen_asks(), 0);
+
+        ask_as(&mut bot.runtime, &caller, &["Merge"], None).unwrap();
+        assert_eq!(bot.runtime.desk_withdraw_screen_asks(), 0);
+        assert_eq!(bot.asks().len(), 1, "the agent's own question stays");
     }
 
     /// PRD Hide Bot 2 B52: a bot's question card answered counts once, by

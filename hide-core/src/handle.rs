@@ -1274,6 +1274,34 @@ impl Core {
         Ok(answer)
     }
 
+    /// Calls `callback` with each settled screen question once its answer
+    /// is on disk (mission-156 takeover): the operator's answer from the
+    /// thread's card, Needs You or the phone, or the agent asking something
+    /// else first. `hided` hands it to the desktop host holding the request.
+    pub fn on_screen_answer<F>(&self, callback: F)
+    where
+        F: Fn(crate::model::ScreenAnswer) + Send + Sync + 'static,
+    {
+        if !check_owner_thread(self, "on_screen_answer") {
+            return;
+        }
+        lock_recover(&self.runtime).set_screen_answers(Some(Arc::new(callback)));
+    }
+
+    /// Takes down every screen question still waiting, once the desktop
+    /// host that held their requests quit or started again (mission-156
+    /// takeover); how many went.
+    pub fn desk_withdraw_screen_asks(&self) -> usize {
+        if !check_owner_thread(self, "desk.withdraw_screen_asks") {
+            return 0;
+        }
+        let gone = lock_recover(&self.runtime).desk_withdraw_screen_asks();
+        if gone > 0 {
+            notify_change(self);
+        }
+        gone
+    }
+
     /// Reads thread `thread`'s body off the lock when memory does not hold
     /// it. The caller hands it to the runtime in the same hold that uses
     /// it (`Runtime::desk_thread_read_in`), so no report applied in between

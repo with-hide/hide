@@ -621,6 +621,16 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
     // The desktop windows' gateways, shared by `hide browser`, the phone's
     // screenshot of a page and the outside files a view's routes read.
     let browser_control = Arc::new(browser_control::BrowserControl::default());
+    // A screen question settled in a thread (its card, Needs You, the phone)
+    // reaches the desktop host holding the request (mission-156 takeover);
+    // a host call blocks, so it never runs on the core's owner thread.
+    {
+        let control = Arc::clone(&browser_control);
+        core.on_screen_answer(move |answer| {
+            let control = Arc::clone(&control);
+            std::thread::spawn(move || app_cli::tell_host_answer(&control, &answer));
+        });
+    }
     let browser_routes = browser_routes::BrowserRoutes::new(
         Arc::new(browser_routes::MachinePages {
             core: Arc::clone(&core),
