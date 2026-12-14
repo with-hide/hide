@@ -6,6 +6,16 @@
 
 import { ChildRunner, type ChildResult } from "../spawn";
 
+/** A run whose time ran out while it waited behind others: it never started. */
+export class NotStarted extends Error {
+  constructor() {
+    super("not_started");
+  }
+}
+
+/** Less time left than this when a run's turn comes: it does not start. */
+const MIN_START_MS = 250;
+
 /** A run that a cancel or a stop refused before or while it ran. */
 export class Cancelled extends Error {
   constructor() {
@@ -37,7 +47,10 @@ export class SerialChild {
 
   /**
    * The child's result, or `Cancelled` when a cancel (for cancellable runs) or
-   * a stop came first; `busy` past the waiting cap.
+   * a stop came first; `busy` past the waiting cap. With `until` (an
+   * epoch time), the child gets only what is left of it when its turn
+   * comes, and one whose time ran out while it waited never starts
+   * (`NotStarted`).
    */
   run(
     file: string,
@@ -45,6 +58,7 @@ export class SerialChild {
     timeoutMs: number,
     env: () => Record<string, string | undefined>,
     cancellable = true,
+    until?: number,
   ): Promise<ChildResult> {
     if (this.stopped) return Promise.reject(new Cancelled());
     if (this.waiting >= this.maxWaiting) return Promise.reject(new Error("busy"));
@@ -54,9 +68,11 @@ export class SerialChild {
       this.waiting -= 1;
       // Checked again here, once the run before this one has exited.
       if (this.stopped || (cancellable && generation !== this.generation)) throw new Cancelled();
+      const left = until === undefined ? timeoutMs : until - Date.now();
+      if (left < MIN_START_MS) throw new NotStarted();
       this.runningCancellable = cancellable;
       try {
-        return await this.runner.run(file, args, timeoutMs, env());
+        return await this.runner.run(file, args, Math.min(timeoutMs, left), env());
       } finally {
         this.runningCancellable = true;
       }

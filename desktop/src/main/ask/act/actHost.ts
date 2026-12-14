@@ -27,6 +27,7 @@ import {
   ACT_MAX_READ_BYTES,
   ACT_SOCKET_MS,
   hasLineBreak,
+  isActivatingKey,
   isSendControl,
   isSubmitKey,
   parseActRequest,
@@ -52,6 +53,7 @@ import {
   fieldValueMatches,
   detectSendEffect,
   findComposer,
+  findSameNode,
   isEditable,
   isFocused,
   findMatchingNode,
@@ -490,12 +492,18 @@ export class ActHost {
    */
   private async attempt(run: (ms: number) => Promise<unknown>, window: PickWindow, conversationId: string, judge: (after: ReadSession) => string | null): Promise<Attempted> {
     const ms = this.stepMs();
+    const actedBefore = this.acted;
     this.acted = true;
     let error: Classified | null = null;
     try {
       await run(ms);
     } catch (caught) {
       if (isPermission(caught)) throw new PermissionDenied();
+      // Its time ran out while it waited behind a pick's reads: it never started, so this step did nothing.
+      if (caught instanceof AgentDesktopError && caught.code === "not_started") {
+        this.acted = actedBefore;
+        throw new AgentDesktopError("read", "timed_out");
+      }
       const { outcome, detail } = classifyError(caught);
       error = { outcome, detail };
     }
@@ -521,7 +529,7 @@ export class ActHost {
 
   /** Where `node` is in the latest read `after`: its fresh ref and its center, or null when it is gone or has no place. */
   private locate(after: ReadSession, node: AdNode): { ref?: string; point: PhysicalPoint } | null {
-    const matched = findMatchingNode(after.snapshot.tree, node);
+    const matched = findSameNode(after.snapshot.tree, node);
     if (!matched?.bounds) return null;
     return { ...(matched.ref_id ? { ref: matched.ref_id } : {}), point: centerOf(matched.bounds, this.unit()) };
   }
@@ -570,7 +578,7 @@ export class ActHost {
     const attempts: ActStepAttempt[] = [];
     // The field must still be there and hold exactly the text: a field gone is never an empty one.
     const judge = (after: ReadSession): string | null => {
-      const matched = findMatchingNode(after.snapshot.tree, node);
+      const matched = findSameNode(after.snapshot.tree, node);
       if (!matched) return null;
       const held = readFieldText(matched);
       if (fieldValueMatches(held, text)) return "field value verified";
@@ -589,8 +597,8 @@ export class ActHost {
     if (first.observed) return this.ok(step1, changed, first.observed, attempts, first.after);
     let after = first.after;
 
-    // A `clear` that left text: an explicit empty set-value on the fresh ref.
-    const fresh = findMatchingNode(after.snapshot.tree, node);
+    // A `clear` that left text: an explicit empty set-value on the fresh ref, only on the same field told apart for sure.
+    const fresh = findSameNode(after.snapshot.tree, node);
     if (text === "" && fresh?.ref_id && this.timeFor()) {
       const homeDir = after.homeDir;
       const second = await this.attempt((ms) => this.deps.reader!.actSetValue(fresh.ref_id!, "", homeDir, ms), window, id, judge);
@@ -600,7 +608,7 @@ export class ActHost {
     }
 
     // Windows: MSAA IAccessible.accValue for apps that ignore UIA (KakaoTalk), at the field's place in the latest read.
-    const latest = findMatchingNode(after.snapshot.tree, node);
+    const latest = findSameNode(after.snapshot.tree, node);
     if (this.deps.platform === "win32" && this.deps.winFallback && latest?.bounds && this.fallbackFits()) {
       const msaa = await this.attempt(this.msaaRun(window.id, latest.bounds, text), window, id, judge);
       attempts.push(attemptOf("msaa_value", msaa, "value unchanged after MSAA write"));
@@ -624,7 +632,7 @@ export class ActHost {
     const found = await this.requireLatestRef(ref, request);
     if ("refusal" in found) return found.refusal;
     const { session, node } = found;
-    if (isSendControl(node.name || node.description || "")) {
+    if (isSendControl(node.name, node.description)) {
       return refused("use_submit", "This control sends; sending is `hide app submit` alone", "Use `hide app submit <ref>` only when the operator's latest message explicitly asked to send");
     }
     const before = { tree: session.snapshot.tree, view: session.view };
@@ -806,7 +814,7 @@ export class ActHost {
     const typed = normalizeFieldValue(text);
     const attempts: ActStepAttempt[] = [];
     const fieldText = (after: ReadSession): string | null => {
-      const matched = findMatchingNode(after.snapshot.tree, node);
+      const matched = findSameNode(after.snapshot.tree, node);
       return matched ? normalizeFieldValue(readFieldText(matched)) : null;
     };
 
@@ -826,10 +834,10 @@ export class ActHost {
     }
     const combined = `${now}${text}`;
     const judge = (next: ReadSession): string | null => {
-      const matched = findMatchingNode(next.snapshot.tree, node);
+      const matched = findSameNode(next.snapshot.tree, node);
       return matched && fieldValueMatches(readFieldText(matched), combined) ? "field value updated" : null;
     };
-    const fresh = findMatchingNode(after.snapshot.tree, node);
+    const fresh = findSameNode(after.snapshot.tree, node);
     if (fresh?.ref_id && this.timeFor()) {
       const homeDir = after.homeDir;
       const set = await this.attempt((ms) => this.deps.reader!.actSetValue(fresh.ref_id!, combined, homeDir, ms), window, id, judge);
@@ -838,7 +846,11 @@ export class ActHost {
       after = set.after;
     }
 
-    const latest = findMatchingNode(after.snapshot.tree, node);
+    // Each write over the whole field goes only while the field still holds what that write was built on (review S7).
+    const latest = findSameNode(after.snapshot.tree, node);
+    if (latest && normalizeFieldValue(readFieldText(latest)) !== now) {
+      return refused("unconfirmed", "The field changed while writing and does not hold the text", "Run `hide app read` and check the field before writing more");
+    }
     if (this.deps.platform === "win32" && this.deps.winFallback && latest?.bounds && this.fallbackFits()) {
       const msaa = await this.attempt(this.msaaRun(window.id, latest.bounds, combined), window, id, judge);
       attempts.push(attemptOf("msaa_value", msaa, "value unchanged after MSAA write"));
@@ -871,6 +883,9 @@ export class ActHost {
       session = base.session;
       // A key goes to what has the focus: its change is the key's effect.
       node = session.view.focus ? session.nodesByRef.get(session.view.focus.ref) : undefined;
+    }
+    if (node && isActivatingKey(key) && isSendControl(node.name, node.description)) {
+      return refused("use_submit", "That key presses a control that sends; sending is `hide app submit` alone", "Use `hide app submit <ref>` only when the operator's latest message explicitly asked to send");
     }
     const before = { tree: session.snapshot.tree, view: session.view };
     const pressed = await this.attempt(
@@ -913,8 +928,12 @@ export class ActHost {
       if ("refusal" in found) return found.refusal;
       session = found.session;
       if (isEditable(found.node)) {
+        // The focus may have moved since the agent's read: read the window now, and press Return only while this same box has it (review N2).
         if (!isFocused(found.node)) return noSendTarget("That box does not have the focus, so Return would go elsewhere");
-        composer = found.node;
+        session = await this.readWindow(found.session.window, request.conversationId);
+        const now = findSameNode(session.snapshot.tree, found.node);
+        if (!now || !isFocused(now)) return noSendTarget("That box does not have the focus now, so Return would go elsewhere");
+        composer = now;
       } else {
         control = found.node;
         composer = findComposer(session.snapshot.tree, session.window.bounds);

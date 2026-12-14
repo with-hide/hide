@@ -105,8 +105,11 @@ describe("act contract", () => {
   });
 
   it("names the controls that send", () => {
-    for (const label of ["Send", "send now", "보내기", "전송", " Submit "]) expect(isSendControl(label), label).toBe(true);
-    for (const label of ["Emoji", "Sender", "보내기 예약 목록", ""]) expect(isSendControl(label), label).toBe(false);
+    // A label that only might send counts too: an unclear send goes through `submit`.
+    for (const label of ["Send", "send now", "보내기", "전송", " Submit ", "Send (Enter)", "메시지 전송", "보내기 예약 목록"]) expect(isSendControl(label), label).toBe(true);
+    for (const label of ["Emoji", "Sender", "Postpone", "Posts", ""]) expect(isSendControl(label), label).toBe(false);
+    // The description counts when the name says nothing of it.
+    expect(isSendControl("↑", "Send message")).toBe(true);
   });
 
   it("pins ok, needs_physical, and refused result envelopes", () => {

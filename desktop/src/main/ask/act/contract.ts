@@ -54,15 +54,23 @@ export const ACT_MAX_ATTEMPTS = 8;
 const SUBMIT_KEYS: ReadonlySet<string> = new Set(["return", "enter", "kp_enter", "numpadenter"]);
 
 /**
- * Names of the control that sends a message or form, which `click` refuses
- * (`use_submit`): sending is `submit` alone, logged with its conversation
- * (A4). Matched on the whole label, case and spacing ignored.
+ * Words that name sending in a control's name or description: `click` and an
+ * activating key on such a control are refused (`use_submit`), since sending
+ * is `submit` alone, logged with its conversation (A4). A label that only
+ * might send ("보내기 예약", "Send (Enter)", "메시지 전송") counts: an
+ * unclear send goes through `submit` too.
  */
-const SEND_LABELS = /^(send|send now|send message|submit|post|보내기|전송|메시지 보내기|送信|发送|發送)$/;
+const SEND_WORDS = /(^|[^a-z])(send|submit|post|reply)([^a-z]|$)|보내|전송|게시|제출|답장|送信|发送|發送/;
 
-/** Whether a control labelled `label` sends (`SEND_LABELS`). */
-export function isSendControl(label: string): boolean {
-  return SEND_LABELS.test(label.replace(/[\u200b\ufeff]/g, "").replace(/\s+/g, " ").trim().toLowerCase());
+/** Whether a control whose name or description is among `labels` sends (`SEND_WORDS`). */
+export function isSendControl(...labels: readonly (string | undefined)[]): boolean {
+  return labels.some((label) => SEND_WORDS.test((label ?? "").replace(/[\u200b\ufeff]/g, "").replace(/\s+/g, " ").trim().toLowerCase()));
+}
+
+/** Keys that activate the control with the focus (Space presses a button): on a send control they are a send. */
+export function isActivatingKey(key: string): boolean {
+  const parts = normalizeKeyCombo(key).split("+");
+  return parts[parts.length - 1] === "space";
 }
 
 /** A text's size in UTF-8 bytes, as `hided` counts it. */

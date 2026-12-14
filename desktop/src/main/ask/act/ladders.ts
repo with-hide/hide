@@ -284,6 +284,38 @@ function pathTo(tree: AdNode, target: AdNode): AdNode[] | null {
   return walk(tree) ? path : null;
 }
 
+/** How much closer the nearest of several same-named candidates must be to count as the one meant. */
+const UNIQUE_MARGIN = 40;
+
+/**
+ * The same node in a fresh read, only when it is told apart for sure: the
+ * one node of `before`'s role and name, or the nearest of several by a clear
+ * margin; with no node of that name, the one unnamed-alike node within 40
+ * units. Anything else is undefined: a write or a point is never sent to a
+ * node that only might be the one acted on (review S9).
+ */
+export function findSameNode(afterTree: AdNode, before: AdNode): AdNode | undefined {
+  const name = (before.name ?? "").trim();
+  const named: { node: AdNode; dist: number }[] = [];
+  const near: { node: AdNode; dist: number }[] = [];
+  const walk = (node: AdNode) => {
+    if (node.role === before.role) {
+      const dist = rectDistance(node.bounds, before.bounds);
+      if ((node.name ?? "").trim() === name) named.push({ node, dist });
+      else if (dist <= 40) near.push({ node, dist });
+    }
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(afterTree);
+  const pick = (list: { node: AdNode; dist: number }[]): AdNode | undefined => {
+    const sorted = [...list].sort((a, b) => a.dist - b.dist);
+    if (sorted.length === 0) return undefined;
+    if (sorted.length > 1 && !(sorted[1]!.dist - sorted[0]!.dist >= UNIQUE_MARGIN)) return undefined;
+    return sorted[0]!.node;
+  };
+  return named.length > 0 ? pick(named) : near.length === 1 ? near[0]!.node : undefined;
+}
+
 /**
  * Where an act on `target` shows its effect: the sheet, dialog or form it is
  * in, else the nearest container that holds more than the element (single
@@ -300,20 +332,28 @@ export function effectScope(tree: AdNode, target: AdNode): AdNode {
   return ancestors.find((node) => (node.children?.length ?? 0) > 1) ?? ancestors[ancestors.length - 1]!;
 }
 
+/** A node's states, sorted, the focus left out when it does not count. */
+const statesOf = (node: AdNode, focus: boolean): string =>
+  [...(node.states ?? [])].filter((state) => focus || state !== "focused").sort().join(",");
+
 /** Every node of `root` with its role, name, value and states, in order: what "the content changed" compares. */
-function contentOf(root: AdNode): string {
+function contentOf(root: AdNode, focus: boolean): string {
   const out: string[] = [];
   const walk = (node: AdNode) => {
-    out.push(`${node.role}|${(node.name ?? "").trim()}|${node.value ?? ""}|${[...(node.states ?? [])].sort().join(",")}`);
+    out.push(`${node.role}|${(node.name ?? "").trim()}|${node.value ?? ""}|${statesOf(node, focus)}`);
     for (const child of node.children ?? []) walk(child);
   };
   walk(root);
   return out.join("\n");
 }
 
-/** The window's own parts, its top-level children by role and name: a sheet, a popup or a dialog opening or closing. */
+/**
+ * The window's own parts, its top-level children by role: a sheet, a popup
+ * or a dialog opening or closing adds or takes one; a label changing on one
+ * of them (a title, a count) is not one.
+ */
 function topLevel(tree: AdNode): string {
-  return (tree.children ?? []).map((child) => `${child.role}|${(child.name ?? "").trim()}`).join("\n");
+  return (tree.children ?? []).map((child) => child.role).join("\n");
 }
 
 const focusKey = (view: ActReadView): string => (view.focus ? `${view.focus.role}:${view.focus.name}:${view.focus.value}` : "");
@@ -341,10 +381,9 @@ export function detectUiChange(
   if (!afterScope) return "the element's container closed";
   const afterNode = findMatchingNode(afterScope, beforeNode);
   if (!afterNode) return "the element is no longer shown";
-  const states = (node: AdNode) => [...(node.states ?? [])].sort().join(",");
-  if (states(beforeNode) !== states(afterNode)) return "element state changed";
+  if (statesOf(beforeNode, options.focus) !== statesOf(afterNode, options.focus)) return "element state changed";
   if (normalizeFieldValue(readFieldText(beforeNode)) !== normalizeFieldValue(readFieldText(afterNode))) return "element value changed";
-  if (contentOf(scope) !== contentOf(afterScope)) return "content changed around the element";
+  if (contentOf(scope, options.focus) !== contentOf(afterScope, options.focus)) return "content changed around the element";
   return null;
 }
 
