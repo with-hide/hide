@@ -112,6 +112,9 @@ type ReadSession = {
   nodesByRef: Map<string, AdNode>;
 };
 
+/** A draft Hide wrote into a box, which may still wait there to be sent: the box as read after the write, and its words. */
+type Draft = { box: AdNode; text: string };
+
 type Classified = { outcome: Exclude<ActStepOutcome, "verified" | "unchanged">; detail: string };
 
 /** One background step's answer: what the read after it observed (null: nothing), that read, and the child's error if it had one. */
@@ -130,6 +133,8 @@ const VERIFY_BUDGET_MS = 3_000;
 const DEFAULT_SCROLL_AMOUNT = 3;
 /** How many times one scroll rung repeats while the list moves and the element is still out of view. */
 const MAX_SCROLL_REPEATS = 6;
+/** Windows whose waiting draft is remembered at once; the oldest is let go past it (principle 15). */
+const MAX_DRAFTS = 16;
 /** Act state folders left by failed removals past which no new read starts (principle 15). */
 const MAX_HELD_FOLDERS = 16;
 
@@ -186,8 +191,8 @@ const sendByUser = (why: string): ActResult =>
 
 const gone = (): ActResult => refused("element_not_found", "The element is no longer in the window, or another element took its place", "Run `hide app read` and act on a fresh ref");
 
-const noListAround = (): ActResult =>
-  refused("element_not_found", "No list around the element scrolls it into view", "Run `hide app read` and scroll the list it is in by direction, or by a ref inside that list");
+const draftPending = (): ActResult =>
+  refused("draft_pending", "A draft Hide wrote waits in this window's box, and a press or a key here could send it", "Tell the operator the text is in the box and ask them to send it themselves");
 
 const listGone = (): ActResult => refused("element_not_found", "The list it scrolled is no longer in the window", "Run `hide app read` and scroll by a fresh ref");
 
@@ -197,6 +202,8 @@ export class ActHost {
   private deadline = 0;
   private acted = false;
   private latestRead: ReadSession | null = null;
+  /** The draft each window's box may hold, by window id (review S4: what could send is known by state, not by a label). */
+  private readonly drafts = new Map<string, Draft>();
   private readSeq = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private waiting = 0;
@@ -525,6 +532,38 @@ export class ActHost {
     };
   }
 
+  /** Hide wrote `text` into `box` of `after`'s window: while it waits there, nothing in that window is pressed. */
+  private keepDraft(after: ReadSession, box: AdNode): void {
+    const now = findSameNode(after.snapshot.tree, box);
+    const text = now ? normalizeFieldValue(readFieldText(now)).trim() : "";
+    this.drafts.delete(after.window.id);
+    if (!now || text === "") return;
+    this.drafts.set(after.window.id, { box: now, text });
+    while (this.drafts.size > MAX_DRAFTS) this.drafts.delete(this.drafts.keys().next().value!);
+  }
+
+  /**
+   * Whether a draft Hide wrote still waits in `session`'s window: its box,
+   * found again, still holds its words. A click or a key there could send it
+   * (an unlabelled send button, Space or a shortcut), so neither runs; once
+   * the box no longer holds it (the operator sent or changed it), the window
+   * is free again.
+   */
+  private draftWaits(session: ReadSession): boolean {
+    const draft = this.drafts.get(session.window.id);
+    if (!draft) return false;
+    const box = findSameNode(session.snapshot.tree, draft.box);
+    if (box && normalizeFieldValue(readFieldText(box)).includes(draft.text)) return true;
+    this.drafts.delete(session.window.id);
+    return false;
+  }
+
+  /** A write took: its box's words are the window's waiting draft now. */
+  private wrote(box: AdNode, result: ActResult, after: ReadSession): ActResult {
+    this.keepDraft(after, box);
+    return result;
+  }
+
   private ok(via: string, changed: boolean, observed: string, attempts: ActStepAttempt[], after: ReadSession): ActResult {
     return { status: "ok", changed, via, observed, attempts, read: after.view };
   }
@@ -598,7 +637,7 @@ export class ActHost {
       judge,
     );
     attempts.push(attemptOf(step1, first, "reported success but the read after showed the old value"));
-    if (first.observed) return this.ok(step1, changed, first.observed, attempts, first.after);
+    if (first.observed) return this.wrote(node, this.ok(step1, changed, first.observed, attempts, first.after), first.after);
     let after = first.after;
 
     // A `clear` that left text: an explicit empty set-value on the fresh ref, only on the same field told apart for sure.
@@ -607,7 +646,7 @@ export class ActHost {
       const homeDir = after.homeDir;
       const second = await this.attempt((ms) => this.deps.reader!.actSetValue(fresh.ref_id!, "", homeDir, ms), window, id, judge);
       attempts.push(attemptOf("set_value_empty", second, "reported success but the field still holds text"));
-      if (second.observed) return this.ok("set_value_empty", changed, second.observed, attempts, second.after);
+      if (second.observed) return this.wrote(node, this.ok("set_value_empty", changed, second.observed, attempts, second.after), second.after);
       after = second.after;
     }
 
@@ -616,7 +655,7 @@ export class ActHost {
     if (this.deps.platform === "win32" && this.deps.winFallback && latest?.bounds && this.fallbackFits()) {
       const msaa = await this.attempt(this.msaaRun(window.id, latest.bounds, text), window, id, judge);
       attempts.push(attemptOf("msaa_value", msaa, "value unchanged after MSAA write"));
-      if (msaa.observed) return this.ok("msaa_value", changed, msaa.observed, attempts, msaa.after);
+      if (msaa.observed) return this.wrote(node, this.ok("msaa_value", changed, msaa.observed, attempts, msaa.after), msaa.after);
       after = msaa.after;
     }
 
@@ -639,6 +678,7 @@ export class ActHost {
     if (isSendControl(node.name, node.description)) {
       return sendByUser("This control sends");
     }
+    if (this.draftWaits(session)) return draftPending();
     const before = { tree: session.snapshot.tree, view: session.view };
     const pressed = await this.attempt(
       (ms) => this.deps.reader!.actClick(ref, session.homeDir, ms),
@@ -681,7 +721,8 @@ export class ActHost {
       if ("refusal" in found) return found.refusal;
       current = found.session;
       target = found.node;
-      container = scrollAncestor(current.snapshot.tree, target);
+      // The list fixed before the first step: the one the element sits in, else the window's own; none when the window has no list.
+      container = scrollAncestor(current.snapshot.tree, target) ?? findScrollContainer(current.snapshot.tree);
       const first = current;
       // Rung 1: scroll-to-visible (AXScrollToVisible / UIA ScrollItemPattern), judged by the element being in view.
       const scrolled = await this.attempt((ms) => this.deps.reader!.actScrollTo(action.ref!, first.homeDir, ms), first.window, id, (after) => this.inView(after, target!, container));
@@ -692,11 +733,12 @@ export class ActHost {
       }
       current = scrolled.after;
       const matchedTarget = findMatchingNode(current.snapshot.tree, target);
-      // The list the element sits in, fixed before the first step and found again for sure; with none around it, or once it left the window, no other list and no window point is ever guessed.
-      if (!container) return noListAround();
-      const kept = findSameNode(current.snapshot.tree, container);
-      if (!kept) return listGone();
-      container = kept;
+      // That list, found again for sure; one that left the window is never replaced by another or by the window's middle (review S9).
+      if (container) {
+        const kept = findSameNode(current.snapshot.tree, container);
+        if (!kept) return listGone();
+        container = kept;
+      }
       direction = directionToward(matchedTarget?.bounds, container?.bounds ?? current.window.bounds);
     } else {
       const base = await this.baseline(request);
@@ -835,7 +877,7 @@ export class ActHost {
       return now !== null && now !== beforeText && now.includes(typed) ? "typed text verified" : null;
     });
     attempts.push(attemptOf("type_text", first, "reported success but the field did not change"));
-    if (first.observed) return this.ok("type_text", true, first.observed, attempts, first.after);
+    if (first.observed) return this.wrote(node, this.ok("type_text", true, first.observed, attempts, first.after), first.after);
     let after = first.after;
 
     // What the field holds now: only an untouched field is written whole; anything else (part of the text typed, the operator's own edit) is kept.
@@ -854,7 +896,7 @@ export class ActHost {
       const homeDir = after.homeDir;
       const set = await this.attempt((ms) => this.deps.reader!.actSetValue(fresh.ref_id!, combined, homeDir, ms), window, id, judge);
       attempts.push(attemptOf("set_value", set, "reported success but the field did not change"));
-      if (set.observed) return this.ok("set_value", true, set.observed, attempts, set.after);
+      if (set.observed) return this.wrote(node, this.ok("set_value", true, set.observed, attempts, set.after), set.after);
       after = set.after;
     }
 
@@ -866,7 +908,7 @@ export class ActHost {
     if (this.deps.platform === "win32" && this.deps.winFallback && latest?.bounds && this.fallbackFits()) {
       const msaa = await this.attempt(this.msaaRun(window.id, latest.bounds, combined), window, id, judge);
       attempts.push(attemptOf("msaa_value", msaa, "value unchanged after MSAA write"));
-      if (msaa.observed) return this.ok("msaa_value", true, msaa.observed, attempts, msaa.after);
+      if (msaa.observed) return this.wrote(node, this.ok("msaa_value", true, msaa.observed, attempts, msaa.after), msaa.after);
       after = msaa.after;
     }
 
@@ -890,12 +932,15 @@ export class ActHost {
     if ("refusal" in base) return base.refusal;
     const session: ReadSession = base.session;
     const node: AdNode | undefined = session.view.focus ? session.nodesByRef.get(session.view.focus.ref) : undefined;
+    // With no focus read, the key's receiver is unknown: it is never pressed blind (principle 4).
+    if (!node) return refused("not_focused", "No element with the focus could be read, so where the key would go is unknown", "Click the element the key is for first, or leave the key to the operator");
     if (named && (!node || findSameNode(session.snapshot.tree, named.node) !== node)) {
       return refused("not_focused", "The key would go to the element that has the focus, not to the one named", "Click the element first, or press the key with no ref");
     }
     if (node && isActivatingKey(key) && isSendControl(node.name, node.description)) {
       return sendByUser("That key presses the control that sends, which has the focus");
     }
+    if (this.draftWaits(session)) return draftPending();
     const before = { tree: session.snapshot.tree, view: session.view };
     const pressed = await this.attempt(
       (ms) => this.deps.reader!.actPress(key, session.homeDir, { windowId: session.window.id }, ms),
