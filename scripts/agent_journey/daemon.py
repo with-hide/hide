@@ -74,6 +74,8 @@ class Daemon:
         self.lock = threading.Condition()
         self.rest = None
         self.usage = None
+        self.access_request_id = None
+        self.access_result = None
         self.revision = 0
         self.errors = []
         # Every activity each pane's row read, with when this client saw it,
@@ -139,6 +141,9 @@ class Daemon:
                             **(self.rest or {}), **rest, "workspace_view": rest.get("workspace_view")}
                         self.revision += 1
                         self.record_activities()
+                    elif (frame.get("type") == "access_result" and self.access_request_id
+                          and frame["payload"].get("request_id") == self.access_request_id):
+                        self.access_result = frame["payload"]
                     elif frame.get("type") == "error":
                         self.errors.append(frame.get("message") or frame.get("payload"))
                     self.lock.notify_all()
@@ -175,6 +180,19 @@ class Daemon:
             if row:
                 seen.append((row.get("activity"), int(time.time() * 1000)))
             return seen
+
+    def access_call(self, request_id, call, seconds):
+        """One window's code, held only until the current call returns."""
+        with self.lock:
+            if self.access_request_id:
+                raise ProcessError("another connection call is in progress")
+            self.access_request_id = request_id
+        try:
+            self.dispatch("access_call", {"request_id": request_id, "call": call})
+            return self.wait(lambda _: self.access_result, seconds, "the bot invitation")
+        finally:
+            with self.lock:
+                self.access_request_id = self.access_result = None
 
     def dispatch(self, kind, payload):
         if self.closed:
