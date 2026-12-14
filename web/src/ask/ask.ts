@@ -3,7 +3,7 @@
 // the chip says, and what one send carries to the bot's hotkey
 // conversation. The page (`AskApp.tsx`) draws them.
 
-import { askBundleText, askElementLabel, type AskBundle, type AskUpdate } from "../hostAsk";
+import { askBundleText, askElementLabel, shownAppName, type AskBundle, type AskUpdate } from "../hostAsk";
 import type { AttachmentInput } from "../attachments";
 import type { DeskThreadCall } from "../deskThreadCall";
 import type { TFunction } from "i18next";
@@ -39,9 +39,9 @@ const clipSnippet = (text: string): string => {
 export function targetWords(update: AskUpdate, t: TFunction<"translation">): { name: string; detail: string; failed?: true; reason?: string } {
   let name: string;
   if (update.target.kind === "element" && update.target.element) {
-    name = t("ask.target.element", { app: update.target.app, element: askElementLabel(update.target.element, t) });
+    name = t("ask.target.element", { app: shownAppName(update.target.app), element: askElementLabel(update.target.element, t) });
   } else {
-    name = t(update.target.kind === "region" ? "ask.target.region" : "ask.target.window", { app: update.target.app });
+    name = t(update.target.kind === "region" ? "ask.target.region" : "ask.target.window", { app: shownAppName(update.target.app) });
   }
   if (update.state === "reading") return { name, detail: t("ask.target.reading") };
   if (update.state === "failed" || !update.bundle) {
