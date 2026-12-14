@@ -206,6 +206,13 @@ enum Command {
         caller: String,
         reply: Sender<Option<u64>>,
     },
+    DeskScreenAsk {
+        device: String,
+        caller: String,
+        id: String,
+        line: String,
+        reply: Sender<Result<serde_json::Value, String>>,
+    },
     Automation {
         call: hide_core::automations::Call,
         /// The screen a window's or a view's call was sent from; none for a
@@ -1176,6 +1183,30 @@ impl CoreHandle {
             })
             .ok()?;
         result.recv().ok().flatten()
+    }
+
+    /// Hide's question for using the screen, on the caller's thread
+    /// (`hide_core::Core::desk_thread_screen_ask`).
+    pub fn desk_thread_screen_ask(
+        &self,
+        device: &str,
+        caller: &str,
+        id: &str,
+        line: &str,
+    ) -> Result<serde_json::Value, String> {
+        let (reply, result) = mpsc::channel();
+        self.commands
+            .send(Command::DeskScreenAsk {
+                device: device.to_owned(),
+                caller: caller.to_owned(),
+                id: id.to_owned(),
+                line: line.to_owned(),
+                reply,
+            })
+            .map_err(|_| "desk_thread_unavailable".to_owned())?;
+        result
+            .recv()
+            .map_err(|_| "desk_thread_unavailable".to_owned())?
     }
 
     /// `hide thread list|read|ask`, answered on the core's owner thread; an
@@ -2528,6 +2559,15 @@ fn owner_loop(
             }
             Command::DeskCallerThread { caller, reply } => {
                 let _ = reply.send(core.desk_caller_thread(&caller));
+            }
+            Command::DeskScreenAsk {
+                device,
+                caller,
+                id,
+                line,
+                reply,
+            } => {
+                let _ = reply.send(core.desk_thread_screen_ask(&device, &caller, &id, &line));
             }
             Command::Automation {
                 call,

@@ -2728,9 +2728,22 @@ async fn scoped_client_loop(
                                             |thread| format!("thread:{thread}"),
                                         );
                                         let frame = command.host_frame(&conversation_id, thread_id);
-                                        let result = browser_control
+                                        let mut result = browser_control
                                             .app_act(&frame)
                                             .map_err(|(reason, next)| (reason.to_owned(), next))?;
+                                        // The host holds a screen request and shows its mini; a
+                                        // thread's request is also its question, so it reaches
+                                        // Needs You and the phone (mission-156 takeover, T1).
+                                        if thread_id.is_some() {
+                                            crate::app_cli::ask_for_screen(&mut result, |id, line| {
+                                                core.desk_thread_screen_ask(
+                                                    &cap.context.device_id,
+                                                    &cap.pane_id,
+                                                    id,
+                                                    line,
+                                                )
+                                            });
+                                        }
                                         if command.is_submit() {
                                             hide_core::diagnostic!(json!({
                                                 "component": "ask_act",

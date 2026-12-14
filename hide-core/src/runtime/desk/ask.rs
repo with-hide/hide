@@ -71,6 +71,47 @@ impl Runtime {
         choices: &[String],
         session: Option<&str>,
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
+        self.desk_thread_ask_with(device, caller, question, choices, session, None)
+    }
+
+    /// Hide's question for using the screen (mission-156 takeover, T1):
+    /// the agent's `hide app` step came back `needs_physical`, and the
+    /// desktop host holds request `id` until the operator answers. It is
+    /// the caller's thread's question as `hide thread ask` puts one, so it
+    /// stands in Needs You and on the phone as any question does, with the
+    /// two answers the host's mini offers too: either answer settles both.
+    /// `line` is what the step will do, in the operator's language.
+    pub(crate) fn desk_thread_screen_ask_command(
+        &mut self,
+        device: &str,
+        caller: &str,
+        id: &str,
+        line: &str,
+    ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
+        let id = id.trim();
+        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if id.is_empty() || id.len() > SCREEN_ID_MAX || line.chars().count() > SCREEN_LINE_MAX {
+            return Err("invalid_request".into());
+        }
+        let (title, allow, myself) = screen_ask_words(self.interface_language());
+        let question = if line.is_empty() {
+            title.to_owned()
+        } else {
+            format!("{title} {line}")
+        };
+        let choices = [allow.to_owned(), myself.to_owned()];
+        self.desk_thread_ask_with(device, caller, &question, &choices, None, Some(id))
+    }
+
+    fn desk_thread_ask_with(
+        &mut self,
+        device: &str,
+        caller: &str,
+        question: &str,
+        choices: &[String],
+        session: Option<&str>,
+        screen: Option<&str>,
+    ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
         let Caller::Desk { grant } = Caller::parse(caller) else {
             return Err("desk_ask_not_bot".into());
         };
@@ -128,6 +169,7 @@ impl Runtime {
             at_ms: crate::links::now_ms(),
             answer: None,
             replaced: false,
+            screen: screen.map(str::to_owned),
         };
         line.ask = ThreadAsk::of(&card);
         body.conversation.push(card);
@@ -236,6 +278,25 @@ impl Runtime {
     }
 }
 
+/// The longest screen request id the desktop host hands in.
+const SCREEN_ID_MAX: usize = 64;
+/// The longest line of what a screen step will do, in characters.
+const SCREEN_LINE_MAX: usize = 200;
+
+/// The screen question's title and its two answers (Doop ③): allow, or the
+/// operator does the step themselves.
+fn screen_ask_words(
+    language: crate::model::InterfaceLanguage,
+) -> (&'static str, &'static str, &'static str) {
+    use crate::model::InterfaceLanguage::{English, Japanese, Korean, SimplifiedChinese};
+    match language {
+        Korean => ("화면 잠깐 써도 될까요?", "허락", "직접 할게요"),
+        Japanese => ("画面を少し使ってもいいですか？", "許可", "自分でやります"),
+        SimplifiedChinese => ("可以借用一下屏幕吗？", "允许", "我自己来"),
+        English => ("May Hide use your screen for a moment?", "Allow", "I'll do it"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
@@ -326,6 +387,62 @@ mod tests {
             unreachable!()
         };
         assert_eq!(answer.map(|answer| answer.choice), Some(Some(0)));
+    }
+
+    /// Mission-156 takeover T1: Hide's screen question stands as the
+    /// thread's question, in the operator's language, with the request the
+    /// desktop's mini binds to; the choice pressed anywhere reaches the
+    /// agent as its next message, and a bad request is refused.
+    #[test]
+    fn a_screen_question_waits_as_the_threads_question_with_its_request() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.runtime.snapshot.ui_state.interface_language = Some(json!("ko"));
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "검색 눌러줘"})));
+        let (tag, _) = bot.sends().pop().expect("the turn went");
+        let caller = desk_caller_id(bot.grant);
+        let node = bot.runtime.node.as_str().to_owned();
+        for (id, line) in [("", "x"), (&"p".repeat(65)[..], "x")] {
+            assert_eq!(
+                bot.runtime
+                    .desk_thread_screen_ask_command(&node, &caller, id, line)
+                    .map(|_| ()),
+                Err("invalid_request".into())
+            );
+        }
+        let asked = bot
+            .runtime
+            .desk_thread_screen_ask_command(&node, &caller, "p-1", "카카오톡 '검색'을 직접 눌러야 해요")
+            .map(|(asked, _)| asked["thread"].clone());
+        assert_eq!(asked, Ok(json!(1)));
+        ended(&mut bot.runtime, 0, tag);
+        let DeskItem::Ask {
+            question,
+            choices,
+            screen,
+            ..
+        } = the_ask(&bot.items())
+        else {
+            unreachable!()
+        };
+        assert_eq!(question, "화면 잠깐 써도 될까요? 카카오톡 '검색'을 직접 눌러야 해요");
+        assert_eq!(choices, ["허락", "직접 할게요"]);
+        assert_eq!(screen.as_deref(), Some("p-1"));
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "허락"})
+        ));
+        let sends = bot.sends();
+        assert_eq!(sends.len(), 1, "the answer woke the bot: {sends:?}");
+        assert!(sends[0].1.ends_with("허락"), "{}", sends[0].1);
+        let DeskItem::Ask { answer, screen, .. } = the_ask(&bot.items()) else {
+            unreachable!()
+        };
+        assert_eq!(answer.map(|answer| answer.choice), Some(Some(0)));
+        assert_eq!(screen.as_deref(), Some("p-1"), "the answered card keeps its request");
     }
 
     /// PRD Hide Bot 2 B52: a bot's question card answered counts once, by

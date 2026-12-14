@@ -468,6 +468,9 @@ pub(crate) struct ThreadAsk {
     pub choices: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<crate::model::DeskAskSession>,
+    /// The screen request it asks for (`DeskItem::Ask::screen`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
 }
 
 /// A first line's length, in characters.
@@ -483,6 +486,7 @@ impl ThreadAsk {
                 choices,
                 session,
                 at_ms,
+                screen,
                 ..
             } => Some(Self {
                 item: *id,
@@ -490,6 +494,7 @@ impl ThreadAsk {
                 question: question.clone(),
                 choices: choices.clone(),
                 session: session.clone(),
+                screen: screen.clone(),
             }),
             _ => None,
         }
@@ -517,6 +522,7 @@ impl ThreadAsk {
             at_ms: self.at_ms,
             answer: None,
             replaced: false,
+            screen: self.screen.clone(),
         }
     }
 }

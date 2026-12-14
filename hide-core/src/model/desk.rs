@@ -1405,6 +1405,12 @@ pub enum DeskItem {
         /// answered: it waits no more.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         replaced: bool,
+        /// Hide's own question for using the screen (mission-156 takeover):
+        /// the desktop host's request id, which its mini binds to, raised
+        /// when the agent's `hide app` step needs a real mouse or keyboard.
+        /// None for the agent's own questions.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        screen: Option<String>,
     },
     /// Desk started a job; its card is `jobs`' entry `job_id`.
     Job { id: u64, job_id: String },

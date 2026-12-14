@@ -1249,6 +1249,31 @@ impl Core {
         Ok(answer)
     }
 
+    /// Hide's question for using the screen (mission-156 takeover): the
+    /// caller's `hide app` step came back `needs_physical` and the desktop
+    /// host holds request `id`; asked as `hide thread ask` asks, so it is
+    /// answered from the thread's card, Needs You, the phone or the mini.
+    pub fn desk_thread_screen_ask(
+        &self,
+        device: &str,
+        caller: &str,
+        id: &str,
+        line: &str,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "desk.thread_screen_ask") {
+            return Err("desk_thread_unavailable".into());
+        }
+        let (answer, written) = lock_recover(&self.runtime)
+            .desk_thread_screen_ask_command(device, caller, id, line)?;
+        notify_change(self);
+        if let Some(written) = written {
+            written
+                .wait(DESK_ASK_SAVED_WITHIN)
+                .map_err(|_| "desk_ask_unsaved".to_owned())?;
+        }
+        Ok(answer)
+    }
+
     /// Reads thread `thread`'s body off the lock when memory does not hold
     /// it. The caller hands it to the runtime in the same hold that uses
     /// it (`Runtime::desk_thread_read_in`), so no report applied in between

@@ -332,6 +332,38 @@ pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
     Ok(())
 }
 
+/// The desktop host holds a screen request for a `needs_physical` result
+/// (`takeover.id`, `desktop/src/main/ask/physical/`) and shows its mini;
+/// `ask` raises the same request as the caller's thread question, so the
+/// operator can answer it in Needs You and on the phone as well. The result
+/// says where it was asked: `thread`, or `mini` alone when the thread
+/// refused it (logged).
+pub(crate) fn ask_for_screen(
+    result: &mut Value,
+    ask: impl FnOnce(&str, &str) -> Result<Value, String>,
+) {
+    if result["status"] != "needs_physical" {
+        return;
+    }
+    let Some(id) = result["takeover"]["id"].as_str().map(str::to_owned) else {
+        return;
+    };
+    let line = result["takeover"]["line"].as_str().unwrap_or("").to_owned();
+    let asked = match ask(&id, &line) {
+        Ok(_) => "thread",
+        Err(code) => {
+            hide_core::diagnostic!(json!({
+                "component": "ask_act",
+                "kind": "app.screen_ask_refused",
+                "request": id,
+                "code": code,
+            }));
+            "mini"
+        }
+    };
+    result["takeover"]["asked"] = json!(asked);
+}
+
 /// Formats an `ok` or `needs_physical` `ActResult` as concise text an agent can read directly.
 pub(crate) fn format_result(result: &Value) -> String {
     let mut out = String::new();
@@ -378,6 +410,19 @@ pub(crate) fn format_result(result: &Value) -> String {
             }
             out.push('\n');
         }
+        if let Some(id) = result["takeover"]["id"].as_str() {
+            let _ = writeln!(
+                out,
+                "screen: Hide asked the operator to let it use the real mouse and keyboard for this step (request {id}). End your turn and wait for their answer. If they allow, Hide does this step itself; then run `hide app read` to check the result. If they say they will do it themselves, do not retry."
+            );
+        }
+    }
+    if let Some(screen) = result.get("screen")
+        && screen.is_object()
+    {
+        let outcome = screen["outcome"].as_str().unwrap_or("");
+        let did = screen["did"].as_str().unwrap_or("");
+        let _ = writeln!(out, "screen step: {outcome} · {did}");
     }
     if let Some(read) = result.get("read") {
         let app = read["app"]["name"].as_str().unwrap_or("");
@@ -584,5 +629,45 @@ mod tests {
                 .contains("status: needs_physical  changed: false  reason: no_background_action")
         );
         assert!(phys_text.contains("physical: click \"Emoji\" at (420, 680 point)"));
+        assert!(!phys_text.contains("screen:"));
+    }
+
+    /// Mission-156 takeover T1: a held screen request is asked on the
+    /// caller's thread once, and the agent is told to wait for the answer;
+    /// a refused thread question leaves the mini alone asking.
+    #[test]
+    fn a_screen_request_is_asked_on_the_thread_and_the_agent_waits() {
+        let held = || {
+            json!({
+                "status": "needs_physical",
+                "changed": false,
+                "reason": "no_background_action",
+                "message": "physical click needed",
+                "physical": {"kind": "click", "label": "Search", "point": {"x": 1, "y": 2, "unit": "point"}},
+                "takeover": {"id": "p-1", "line": "KakaoTalk: press Search"},
+            })
+        };
+        let mut asked = Vec::new();
+        let mut result = held();
+        ask_for_screen(&mut result, |id, line| {
+            asked.push((id.to_owned(), line.to_owned()));
+            Ok(json!({"thread": 4, "item": 9}))
+        });
+        assert_eq!(asked, [("p-1".to_owned(), "KakaoTalk: press Search".to_owned())]);
+        assert_eq!(result["takeover"]["asked"], "thread");
+        let text = format_result(&result);
+        assert!(text.contains("request p-1"), "{text}");
+        assert!(text.contains("End your turn and wait"), "{text}");
+
+        let mut refused = held();
+        ask_for_screen(&mut refused, |_, _| Err("desk_not_running".into()));
+        assert_eq!(refused["takeover"]["asked"], "mini");
+
+        let mut ok = json!({"status": "ok", "changed": true, "takeover": {"id": "p-2"}});
+        ask_for_screen(&mut ok, |_, _| panic!("only a needs_physical result asks"));
+        assert!(ok["takeover"].get("asked").is_none());
+
+        let after = json!({"status": "ok", "changed": true, "via": "read", "observed": "", "screen": {"outcome": "stopped", "did": "typed 3 of 9 characters"}});
+        assert!(format_result(&after).contains("screen step: stopped · typed 3 of 9 characters"));
     }
 }
