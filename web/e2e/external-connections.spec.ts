@@ -41,42 +41,6 @@ async function openSettings(page: Page, tab: "externalTools" | "bots") {
   await page.locator(`[data-settings-tab="${tab}"]`).click();
 }
 
-test("the 외부 연결 settings page answers a program's requests and disconnects what it approved", async ({ page }) => {
-  const stack = await start(page, "outside-settings");
-  try {
-    await openSettings(page, "externalTools");
-    await expect(page.locator('[data-access-empty="full"]')).toHaveText("No full connections");
-    await expect(page.locator("[data-access-pending-count]")).toHaveCount(0);
-
-    // B20: two programs ask; each row says what it asks for and offers only Refuse and Approve.
-    const nightly = ok(stack.tool(["bot", "request", "--name", "nightly", "--full", "--no-wait", "--json"]), "request nightly");
-    const other = toolRunner(stack.daemon, fs.mkdtempSync(path.join(stack.home, "other-")));
-    const orca = ok(other(["bot", "request", "--name", "orca", "--full", "--no-wait", "--json"]), "request orca");
-    const row = page.locator(`[data-access-pending="${nightly.id as string}"]`);
-    await expect(row).toContainText("Wants to run every command as you do");
-    await expect(row.locator("button")).toHaveCount(2);
-
-    // Keyboard reach (B41): Tab lands on Approve, and Enter answers.
-    await page.locator(`[data-access-refuse="${nightly.id as string}"]`).focus();
-    await page.keyboard.press("Tab");
-    await expect(page.locator(`[data-access-approve="${nightly.id as string}"]`)).toBeFocused();
-    await page.keyboard.press("Enter");
-    const connection = page.locator('[data-access-connections="full"] [data-access-mode="full"]');
-    await expect(connection).toHaveCount(1);
-    await expect(connection).toContainText("nightly");
-    await expect.poll(() => stack.tool(["bot", "status", "--json"]).value?.state, { timeout: 20_000 }).toBe("connected"); // wait-ok: the approval reached the program's next status
-
-    await page.locator(`[data-access-refuse="${orca.id as string}"]`).click();
-    await expect(page.locator("[data-access-pending-count]")).toHaveCount(0);
-
-    // B27: Disconnect acts at once and the list says it is empty again.
-    await connection.locator("[data-access-revoke]").click();
-    await expect(page.locator('[data-access-empty="full"]')).toBeVisible();
-  } finally {
-    await stack.stop();
-  }
-});
-
 test("a bot's overview connects the bot, the program joins with the sentence's code, and both lists show it", async ({ page }) => {
   const stack = await start(page, "outside-overview");
   try {

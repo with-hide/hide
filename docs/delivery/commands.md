@@ -5,12 +5,13 @@
 
 ## Commands and caller identity
 
-These commands, the `hide agent` commands among them, need the running daemon and a current agent pane in a registered checkout, or a connected bot's key ([Bots](identities-and-views.md#bots)); they work without an open renderer.
+These commands use the running daemon and work without an open window.
 `hide guide` is an agent's guide to all of them, and to the Workspace commands and Project Memory, and needs neither: it prints `hided/assets/guide.md` with the full intent table (`hide_agent_hooks::intent_table!`) as its first section, so the guide and the `hide` skill cannot say two different things, and a skill or a hook that teaches an agent Hide points at it rather than copying it.
 `hide guide <topic>` prints one section, named by its heading (`letters`, `agents`, `panes`, `operators-screen`, `automations`, `project-memory`, ...), and `hide guide` alone lists the topics before the whole guide; the session-start text (`hide_agent_hooks::START_CONTEXT`) is short and points at the topics, so every rule it no longer carries lives in its section ([agent-hooks.md](../agent-hooks.md#what-the-hook-returns-and-reports-back)).
 The daemon binds the caller through the existing Workspace credential boundary and resolves the actual pane, provider and native-session identity from the engine.
-Only a pane-bound caller is accepted: a checkout-bound caller (a plain terminal, or a tool shell inside Codex's shared app-server daemon) is refused `agent_pane_required` whatever pane it names, and its next step is to run the command inside the agent's own pane, or to run that Codex without the shared daemon (`--no-daemon`).
-Hide's own code-owned identities are the exceptions, each with a credential of its own: Desk ([Desk](identities-and-views.md#desk)) and a bot the operator approved ([Bots](identities-and-views.md#bots)).
+A caller bound only to a checkout cannot claim an agent pane.
+[Desk](identities-and-views.md#desk) and the [operator at a terminal](identities-and-views.md#bots) have their own credentials.
+A bot connection may only talk with its bot, check its standing and leave.
 A pane hint cannot replace that binding: a pane-bound caller whose hint names another pane is refused `caller_identity_conflict`, and an absent, ambiguous or changed occupant returns an explicit error.
 Each queued command revalidates the caller's pane against the prepared Workspace and checkout context before applying or saving; a moved checkout returns `caller_context_changed`.
 Mailbox callers and new recipients require a positive native-session binding; a missing binding returns `native_identity_required`, whose next action (`delivery::NATIVE_IDENTITY_NEXT_ACTION`, a mission command's too) is to start that agent again in its pane, resuming its conversation, since the same command fails the same way until its hook reports a session (with-hide/hide#3394).
@@ -88,7 +89,7 @@ hide letter send child-name --intent task-stop-1 --body 'Stop and report what yo
 ```
 
 `hide letter` was spelled with the topic word `request` until the command line's one-name-per-thing pass; that spelling (`request send`, `reply`, `show`, `cancel` and `ack` after `hide`) still runs as the same command for good, because session files, an operator's edited skills and calling tools keep it, and the contract keeps those entries marked `retired_for` ([The contract a calling tool checks](#the-contract-a-calling-tool-checks)).
-`request` stays a letter's kind (`--kind request`) and the verb of `hide device request` and `hide bot request`.
+`request` stays a letter's kind (`--kind request`), the verb of `hide device request` and a guidance-only spelling of `hide bot request`.
 
 A `request` or `block` letter waits for an answer; a `progress` letter is an interim report, such as a plan or a checkpoint, and a `report` letter says the work is finished.
 Only a `report` ends the parent's watch on its sender ([Watch activity and completion](notices-persistence-watch.md#watch-activity-and-completion)), so a child that has more to do after what it writes sends `progress`.
@@ -153,7 +154,7 @@ A tool that runs these commands from a program (such as a dispatch client) check
   The commands of `browser`, `file`, `diff`, `view`, `links`, `session` and `memory` are in `commands` with their words, arguments and options, and their topics in `envelopes`, but their answers name no schema yet (`session fold-ask` names its answer, `fold_ask`).
   Text stays text: `ps`, `pane read`, `agent read`, `session list|show|read`, `phone list`, `bot list`, `mission show` and `memory` print text unless given `--json` (on `memory`, only the verbs whose words are not free text take it, so a typed `hide memory search --json x` still searches `--json x`), and `browser snapshot`, `console` and `network` print text, or with `--json` the text as the `value`.
   `hide agent list` lists the agents that have not ended (running, asleep or closed), `--live` names that default, and `--all` adds the ended ones.
-- `bot`: how a bot is chosen (`choose`, the variable `HIDE_BOT`), its `modes`, and the refusals any command may answer a bot with, each with its next action.
+- `bot` names the selection variable `HIDE_BOT`, the historical `modes`, the joinable `current_modes` and refusal guidance.
 - `away`: the refusals a command may answer in a pane of another Hide's work on this machine while that Hide is not connected.
 - `renamed`: what format 1 printed under another name, old to new, under `codes` (refusal codes and the one automation code), `fields` (answer fields), `answers` (answer names), `variables` and `sections` (the document's own top-level sections).
 - `answers`: the JSON Schema of each answer, and `digest`, the `sha256:` of the document without it, its keys sorted and written compactly.

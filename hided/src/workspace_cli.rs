@@ -67,17 +67,27 @@ impl<'a> Credential<'a> {
         match std::env::var(crate::env::HIDE_CAP_REF) {
             Ok(value) if !value.is_empty() => Ok(Self::named(env, PathBuf::from(value))),
             Ok(_) => Err("invalid_reference".to_owned()),
-            // Outside Hide's panes, a connected external tool runs as its
-            // connection (B18); any other caller as before. A process the
-            // daemon finds under a pane's program is never the tool, whatever
-            // key its home holds: it runs as its folder, as it did (B37).
-            Err(_) => match crate::access_cli::tool_key(env)? {
-                Some(key) => match Self::tool(env, key) {
-                    Err(code) if code == "access_from_pane" => Self::one_shot(env),
+            // A call handed to a guest names that installation. Its node
+            // must prove the caller there, even if the host home has keys.
+            Err(_)
+                if env.pane_id.is_some()
+                    || install::order(env.install.as_deref())[0] == Ask::Bridges =>
+            {
+                Self::one_shot(env)
+            }
+            Err(_) => {
+                match crate::access_cli::tool_key(env).and_then(|key| Self::outside(env, key)) {
+                    // A pane descendant can be recognized during recovery of a
+                    // request file too. Guest folders follow the same bootstrap
+                    // that handles a handoff or the bridge of a moved core.
+                    Err(code)
+                        if matches!(code.as_str(), "access_from_pane" | install::OTHER_INSTALL) =>
+                    {
+                        Self::one_shot(env)
+                    }
                     credential => credential,
-                },
-                None => Self::one_shot(env),
-            },
+                }
+            }
         }
     }
 
@@ -85,6 +95,9 @@ impl<'a> Credential<'a> {
     /// from the daemon `env` names; the daemon's tests run a connection's
     /// commands on it.
     pub fn tool(env: &'a Env, key: String) -> Result<Self, String> {
+        Self::outside(env, Some(key))
+    }
+    fn outside(env: &'a Env, key: Option<String>) -> Result<Self, String> {
         let path = bootstrap_tool(&crate::access_cli::state_dir(env), key)?;
         Ok(Self {
             env,
@@ -278,19 +291,25 @@ fn in_pane_order(
 /// An external tool's one-shot credential, proved by its key on the
 /// bootstrap socket of the daemon in `state_dir` (PRD hide-external-control
 /// B18): never a device bridge, since a tool runs on the core's machine.
-fn bootstrap_tool(state_dir: &Path, key: String) -> Result<PathBuf, String> {
+fn bootstrap_tool(state_dir: &Path, key: Option<String>) -> Result<PathBuf, String> {
     // The folder this command runs in, `--repo`'s once it moved there: the
     // tool names it, since Windows tells the daemon no other process's.
     let folder = std::env::current_dir()
         .ok()
         .and_then(|folder| hide_platform::path::to_wire(&folder).ok());
-    let request = access_request(AccessAsk::Use { key, folder }, true)?;
+    let request = access_request(
+        match key {
+            Some(key) => AccessAsk::Use { key, folder },
+            None => AccessAsk::Local { folder },
+        },
+        true,
+    )?;
     let mut stream = connect_bootstrap(state_dir, TIMEOUT)?;
     writeln!(stream, "{request}").map_err(|_| "hide_unavailable".to_owned())?;
     read_bootstrap_answer(&mut stream, None)
 }
 
-/// `hide bot request|status|leave`: one ask on the bootstrap socket of the
+/// `hide bot join|status|leave`: one ask on the bootstrap socket of the
 /// daemon in `state_dir`, answered with the core's `access` value, or a
 /// refusal's code and the daemon's next action when it gave one.
 pub fn access_bootstrap(
@@ -1824,6 +1843,7 @@ mod tests {
         );
         assert_eq!(thread_exchange(&read(false)), (false, TIMEOUT));
         let reply = hide_core::DeskThreadCommand::Reply {
+            from: None,
             thread: 1,
             text: "x".into(),
             files: vec![],

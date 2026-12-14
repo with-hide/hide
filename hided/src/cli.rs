@@ -208,7 +208,7 @@ const IMPORT_USAGE: &str = "usage: hide import herdr [--yes]";
 /// after it was ignored and the address printed (PRD external-connections
 /// D-32, D-39), so a program that meant `hide bot` is refused instead.
 const CONNECT_USAGE: &str = "usage: hide connect\n\
-     A program outside Hide's panes connects with hide bot request; see hide bot --help.";
+     Run hide directly on this computer. To talk with one bot, see hide bot --help.";
 
 const VIEW_USAGE: &str = "hide view list [--session <id|here>]\nhide view show <view-id>\nhide view select|close <view-id> [--request-id <id>]\nhide view split <view-id> --area <area-id> --edge left|right|up|down [--request-id <id>]\nhide view move <view-id> --area <area-id> --index <n> [--request-id <id>]";
 
@@ -271,11 +271,11 @@ fn admitted(args: &[String], lines: &str) -> Result<(), String> {
 }
 
 /// What `hide bot --help` says of a bot before it points at the guide.
-const ACCESS_NOTE: &str = "A program outside Hide's panes runs these on the machine where Hide's core runs. Once the operator approves it, a bot connection talks with its one Hide Bot bot (list, send, reply, read), and a full connection runs every hide command as the operator does.";
+const ACCESS_NOTE: &str = "Outside Hide's panes on this computer, run hide directly as the operator. Add --from <name> to send or reply to show the program's name. To connect to just one bot, get a code from the bot overview and run hide bot join <code>. The old request command only prints guidance.";
 
 /// Where `hide bot --help` sends a connection for what each kind may do;
 /// the guide holds `access_cli::USAGE` itself, so the pointer is added here.
-const ACCESS_GUIDE_POINTER: &str = "What each kind of connection may do: hide guide bots.";
+const ACCESS_GUIDE_POINTER: &str = "For examples and connection limits, see hide guide bots.";
 
 /// The usage `hide <topic> <verb> … --help` prints: the one of the parser
 /// that reads the command, which for `agent profile` is not the `agent`
@@ -4559,7 +4559,9 @@ mod tests {
         // The topic's first word prints the same help.
         let old = ["hide", "access", "--help"].map(str::to_owned);
         assert_eq!(parse_args(&old), Ok(CommandKind::Usage(text.clone())));
-        assert!(text.contains("hide bot request --name <name>"));
+        assert!(text.contains("hide bot request [--name <name>]"));
+        assert!(text.contains("--from <name>"));
+        assert!(text.contains("run hide directly"));
         assert!(text.contains("hide bot send <bot>"));
         assert!(text.ends_with(ACCESS_GUIDE_POINTER));
         assert!(ACCESS_GUIDE_POINTER.contains("hide guide bots"));

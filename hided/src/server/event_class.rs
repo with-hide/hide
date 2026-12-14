@@ -158,10 +158,8 @@ use Class::{Daemon, Desktop, Local, OwnWindow, Screen, Window};
 /// Every kind a screen sends, sorted, with its class: the core's kinds and
 /// the ones hided answers itself.
 pub(crate) const CLASSES: &[(&str, Class)] = &[
-    ("access_approve", OwnWindow),
     ("access_call", OwnWindow),
     ("access_invite_cancel", OwnWindow),
-    ("access_refuse", OwnWindow),
     ("access_revoke", OwnWindow),
     ("add_project_folder_set", Screen),
     ("agent_definitions_read", Screen),
@@ -687,7 +685,7 @@ mod tests {
             "pairing_pause",
             "pairing_remove",
             "pairing_request",
-            "access_approve",
+            "access_revoke",
             "access_call",
             "access_invite_cancel",
             "register_device",

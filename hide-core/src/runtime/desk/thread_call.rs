@@ -91,7 +91,7 @@ impl Runtime {
                     self.note_operator_active(surface);
                 }
                 let thread = send.thread;
-                let sent = self.desk_thread_send(send, surface).map_err(|code| {
+                let sent = self.desk_thread_send(send, Some(surface)).map_err(|code| {
                     match thread {
                         Some(thread) => crate::diagnostic!(json!({
                             "component": "desk",
@@ -159,10 +159,10 @@ impl Runtime {
 
     /// A post or a reply. `check` admits it and changes nothing, so hided
     /// commits the box's files only for a message that will go.
-    fn desk_thread_send(
+    pub(super) fn desk_thread_send(
         &mut self,
         send: DeskThreadSend,
-        surface: ActiveSurface,
+        surface: Option<ActiveSurface>,
     ) -> Result<DeskThreadSent, &'static str> {
         if !self.desk.stored.settings.enabled {
             return Err("desk_off");
@@ -190,7 +190,7 @@ impl Runtime {
         if let Some(mut sent) = self.desk_sent_before(&send) {
             // Only a connection reads on from its message (`hide bot read
             // --after`); a window's answer names its thread alone.
-            if send.author.is_operator() {
+            if surface.is_some() {
                 sent.item = None;
             }
             return Ok(sent);
@@ -222,10 +222,6 @@ impl Runtime {
                 item: None,
             });
         }
-        // Where the operator sent it from; an outside connection's post
-        // comes from none.
-        let operator = send.author.is_operator();
-        let surface = operator.then_some(surface);
         let (thread, item) = match send.thread {
             Some(thread) => {
                 let item = self.desk_thread_reply(
@@ -276,7 +272,7 @@ impl Runtime {
         self.desk_changed();
         Ok(DeskThreadSent {
             thread,
-            item: item.filter(|_| !operator),
+            item: item.filter(|_| surface.is_none()),
         })
     }
 
@@ -288,10 +284,7 @@ impl Runtime {
         let intent = send.intent.as_deref()?;
         match send.thread {
             None => {
-                let thread = self
-                    .desk
-                    .threads
-                    .by_intent(intent, send.author.connection())?;
+                let thread = self.desk.threads.by_intent(intent, Some(&send.author))?;
                 // From the index line, which is always in memory: the thread's
                 // body may have left it, and a retry reads none under the lock.
                 let item = self.desk.threads.line(thread)?.head_item;

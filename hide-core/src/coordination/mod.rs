@@ -1777,7 +1777,7 @@ pub(crate) fn may_end(
     let parent = parent.and_then(|id| resolve_actor(ledger, id));
     if !own.is_some_and(|own| own.same_identity(caller))
         && !parent.is_some_and(|parent| parent.same_identity(caller))
-        && caller.access_connection().is_none()
+        && !caller.operator_owned()
     {
         return Err("parent_authority_required".into());
     }

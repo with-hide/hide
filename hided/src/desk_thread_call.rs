@@ -243,6 +243,7 @@ pub fn talk(
     keyed: &KeyedCalls,
     caller: &str,
     send: Value,
+    from: Option<String>,
 ) -> Result<Value, String> {
     let stages: Vec<String> = send["stages"]
         .as_array()
@@ -256,11 +257,12 @@ pub fn talk(
         attachments,
         keyed,
         caller,
+        from: from.as_deref(),
     };
     let committed = Cell::new(false);
     let call = json!({ "send": send });
     let answer = match key(&call) {
-        Some(key) => keyed.run(&format!("{caller}:{key}"), || {
+        Some(key) => keyed.run(&format!("{caller}:{from:?}:{key}"), || {
             let answer = run(call, &talker, &committed);
             (answer, committed.get())
         }),
@@ -335,12 +337,18 @@ struct Talker<'a> {
     attachments: &'a Attachments,
     keyed: &'a KeyedCalls,
     caller: &'a str,
+    from: Option<&'a str>,
 }
 
 impl Calls for Talker<'_> {
     fn call(&self, call: hide_core::DeskThreadCall) -> Result<Value, String> {
         match call {
-            hide_core::DeskThreadCall::Send(send) => self.core.desk_thread_talk(self.caller, send),
+            hide_core::DeskThreadCall::Send(mut send) => {
+                send.author = hide_core::DeskThreadOpener::Operator {
+                    from: self.from.map(str::to_owned),
+                };
+                self.core.desk_thread_talk(self.caller, send)
+            }
             _ => Err(INVALID.to_owned()),
         }
     }

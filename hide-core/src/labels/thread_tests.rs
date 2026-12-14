@@ -81,7 +81,7 @@ fn user(id: u64, text: &str) -> DeskItem {
         at_ms: now(),
         mentions: Vec::new(),
         attachments: Vec::new(),
-        author: DeskThreadOpener::Operator,
+        author: DeskThreadOpener::default(),
         intent: None,
     }
 }

@@ -183,7 +183,7 @@ mod tests {
             at_ms: id,
             mentions: Vec::new(),
             attachments: Vec::new(),
-            author: DeskThreadOpener::Operator,
+            author: DeskThreadOpener::default(),
             intent: None,
         }
     }

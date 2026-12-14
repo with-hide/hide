@@ -162,8 +162,6 @@ const FIXTURES: Record<string, () => Fixture> = {
   // it; the section keeps the thread's row, its ask and its resting line.
   bot_thread_asks_while_off: () => threadWorld({ rows: [threadRow("turn", { state: "asking", mark_read: true })], bots: [{ bot: "hide", unread: false, turn: false }], asks: [asking] } as unknown as DeskThreadsSection, false),
   bot_thread_read_while_off: () => threadWorld({ rows: [threadRow("turn", { state: "asking", mark_read: true })], bots: [{ bot: "hide", unread: false, turn: false }], resting: [asking] } as unknown as DeskThreadsSection, false),
-  // One request waiting: the core names it on its own scope alone, and no phone frame carries it.
-  connection_request: () => ({ family: "connection", world: { scope: { groups: { needs_you: 1, done: 0 }, connection_requests: [{ id: "r1", line: "r1", name: "claude-code", since_unix_ms: 1 }] }, notices: [listed("connection_request", { kind: "request", device: LOCAL, id: "r1" }, "needs_you")] } }),
   // An update this computer asked of a paired machine that did not happen: the core names it on its own scope alone, and
   // no phone frame carries it (issue 3786).
   peer_update_failed: () => ({

@@ -43,8 +43,7 @@ pub struct Notice {
     pub alerts: Alerts,
 }
 
-/// Where an item belongs: the pane, mission, automation, Hide Bot thread or
-/// connection request it is about, on the device whose list holds it, or a
+/// The pane, mission, automation or thread on its device, or a
 /// line a paired machine told of its own, on that machine.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -72,10 +71,6 @@ pub enum NoticePlace {
         bot: Option<String>,
         thread: u64,
     },
-    Request {
-        device: String,
-        id: String,
-    },
     /// A paired machine's own mission, automation or Hide Bot line, by its
     /// kind (`line`) and id there, as it told them (`peer_work::WorkLine`):
     /// none of this core's, so no mission, automation or thread here is it.
@@ -99,7 +94,6 @@ impl NoticePlace {
             | Self::Mission { device, .. }
             | Self::Automation { device, .. }
             | Self::Bot { device, .. }
-            | Self::Request { device, .. }
             | Self::PeerLine { device, .. }
             | Self::PeerUpdate { device, .. } => device,
         }
@@ -326,17 +320,6 @@ impl Memo {
                     peer: line.device_id.clone(),
                 };
                 item(NoticeKind::PeerUpdateFailed, place, groups.peer_updates)
-            }));
-            items.extend(scope.connection_requests.iter().map(|request| {
-                let place = NoticePlace::Request {
-                    device: id.clone(),
-                    id: request.id.clone(),
-                };
-                item(
-                    NoticeKind::ConnectionRequest,
-                    place,
-                    groups.connection_requests,
-                )
             }));
             // A paired machine's own lines in its 내 차례, as it told them
             // (mission-135 peer): its agent rows stand in its told rows,

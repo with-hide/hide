@@ -1214,9 +1214,9 @@ fn own_registration(
     if let Some(own) = super::live_self(ledger, actor).next() {
         return Ok(own.id.clone());
     }
-    if actor.hide_owned() {
-        // Hide's own work (Desk, Hide AI) has no pane for the engine to
-        // report: its record is the origin it registers here, once.
+    if actor.code_owned() {
+        // Neither the operator at a terminal nor Hide's own work has a
+        // pane for the engine to report. Register the origin once.
         return register_code_owned(client, authority, actor);
     }
     let record = build_own_record(client, actor, project)?;
@@ -1257,6 +1257,8 @@ pub(crate) fn register_code_owned(
         // whatever the agent or its machine is called later.
         session: match actor.core_address() {
             Some(_) => authority.caller.clone(),
+            // Actor::operator binds its session to its stable screen id.
+            None if actor.operator_owned() => actor.pane_id.clone(),
             None => actor.name.clone(),
         },
         instance: actor.pane_id.clone(),

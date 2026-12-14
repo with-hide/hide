@@ -54,14 +54,6 @@ pub(crate) struct CheckoutTool {
     pub(crate) name: String,
 }
 
-/// One live agent an external tool started (PRD hide-external-control
-/// D-09): the tool's connection, by id, beside the agent.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AccessStarted {
-    pub(crate) connection: String,
-    pub(crate) agent: StartedAgent,
-}
-
 /// One registration an external tool's work holds (PRD hide-external-control
 /// D-09): an agent the tool started, or one started under such an agent with
 /// `--parent` (B27), however deep. An ended one is kept, so a mission whose
@@ -116,10 +108,6 @@ pub(crate) struct HideStarted {
     pub(crate) agents: Vec<StartedAgent>,
     pub(crate) starting: Vec<StartingPane>,
     pub(crate) checkouts: Vec<StartedCheckout>,
-    /// What external tools started, apart from Hide AI's own: a tool's work
-    /// is the tool's while its connection stands at Act, which the
-    /// connection list says, not this ledger.
-    pub(crate) access: Vec<AccessStarted>,
     /// Every registration of the tools' work, their starts' descendants
     /// included (`ToolWork`), which decides whose a row and a mission are.
     pub(crate) tool_work: Vec<ToolWork>,
@@ -142,8 +130,7 @@ pub(crate) fn hide_started(ledger: &Ledger) -> HideStarted {
     // with no Hide AI start costs one pass over the agents and one over the spawns.
     // Desk's sessions are the operator's own work, which Desk starts on the
     // operator's word, not Hide AI's (PRD Desk 1차), whether by its shared
-    // identity or a thread's (PRD Hide Bot 2 D-33); an external tool's are
-    // that tool's (PRD hide-external-control D-09), kept apart; what an
+    // identity or a thread. Earlier tools still name the starter. What an
     // agent of another core started is this machine's operator's (PRD
     // device-connect-iroh D-59, D-72).
     let origins: Vec<(&str, Option<(&str, &str)>)> = ledger
@@ -178,7 +165,6 @@ pub(crate) fn hide_started(ledger: &Ledger) -> HideStarted {
         else {
             continue;
         };
-        let connection = tool.map(|(connection, _)| connection);
         if let (Some(tool), Some(child)) = (tool, spawn.child.as_deref()) {
             tool_roots.insert(child, tool);
         }
@@ -214,6 +200,7 @@ pub(crate) fn hide_started(ledger: &Ledger) -> HideStarted {
                 task: spawn.task.clone(),
             });
         }
+
         let Some(child) = spawn
             .child
             .as_ref()
@@ -222,19 +209,15 @@ pub(crate) fn hide_started(ledger: &Ledger) -> HideStarted {
         else {
             continue;
         };
-        let agent = StartedAgent {
+        if tool.is_some() {
+            continue;
+        }
+        started.agents.push(StartedAgent {
             agent_id: child.id.clone(),
             pane_id: child.actor.pane_id.clone(),
             session: child.actor.session.clone(),
             task: spawn.task.clone(),
-        };
-        match connection {
-            Some(connection) => started.access.push(AccessStarted {
-                connection: connection.to_owned(),
-                agent,
-            }),
-            None => started.agents.push(agent),
-        }
+        });
     }
     started.tool_work = tool_work(ledger, tool_roots);
     started
@@ -779,9 +762,8 @@ pub(crate) mod tests {
                 name: "hermes".into(),
             })]
         );
-        assert_eq!(started.access.len(), 1);
-        assert_eq!(started.access[0].connection, "c0ffee00c0ffee00");
-        assert_eq!(started.access[0].agent.pane_id, "w1:p1");
+        assert_eq!(started.tool_work[0].connection, "c0ffee00c0ffee00");
+        assert_eq!(started.tool_work[0].pane_id, "w1:p1");
         assert_eq!(started.tool_work.len(), 1);
         assert_eq!(started.tool_work[0].name, "hermes");
     }
@@ -916,10 +898,6 @@ pub(crate) mod tests {
                 held("w1:p2", false),
                 held("w1:p3", false)
             ]
-        );
-        assert!(
-            hide_started(&ledger).access.is_empty(),
-            "the live starts the settings count leave the ended Conductor"
         );
     }
 

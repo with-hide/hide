@@ -37,7 +37,8 @@ A ledger with no wait writes no `identity_waits` field, and a build from before 
 ## Pane commands
 
 `hide pane read <pane> [--lines <n>]`, `hide agent read <agent> [--lines <n>]`, `hide pane send <pane> [<text>] [--key <name>]... [--enter] [--paste]`, `hide pane open --beside [--focus] -- <command>` and `hide checkout purpose <text>` are an agent's reads of and input to the panes of its machine, and its checkout's purpose (PRD engine-bundle-1 D-5, D-13).
-They need the running daemon and a pane-bound caller, like the letter commands; a caller outside a Hide pane is refused by the credential boundary, and a checkout-bound one with `pane_required`.
+A local terminal can read and send input through the running daemon.
+Opening beside the caller and changing the checkout purpose require a pane, and a checkout-only credential cannot run pane commands.
 The daemon admits the caller's pane and checkout on the core's owner thread (`Runtime::prepare_pane_command`), and the engine calls run on the caller's task, off the runtime lock, through the engine boundary (`hide_core::pane_command`); nothing they do is recorded in the ledger.
 
 - They reach the pane the id names: a bare pane id is a pane of the caller's machine, `remote:<device>:pane:<id>` a pane this core runs on a device, and `core:<device>:pane:<id>` or `core:<device>:agent:<id>` one another machine's own core keeps, which is read by that core and never typed into ([Another machine's agents](ps-and-machines.md#another-machines-agents)); `hide ps` and `hide agent list` print each pane in the form that reaches it, to pass as written; an agent is named as a letter's target is, by its name, registration id or pane, and two agents of one name are `target_ambiguous`.

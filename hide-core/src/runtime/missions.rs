@@ -54,7 +54,7 @@ pub struct MissionView {
     /// (with-hide/hide#3465), so the Conductor reads both.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub planned_title: Option<String>,
-    /// The full connection whose agent conducts the mission (PRD
+    /// A former connection whose agent conducts the mission (PRD
     /// hide-external-control B30, D-15; external-connections D-12): the
     /// mission is the operator's from the start, listed, counted and asking
     /// as theirs, and its row and map head name the connection as where the
@@ -3198,11 +3198,9 @@ impl Runtime {
             return None;
         };
         let actor = match Caller::parse(caller) {
-            broad @ (Caller::Access { .. } | Caller::Desk { .. }) => {
-                self.broad_authority(device, broad, crate::access::mission_need(command))
-                    .ok()?
-                    .0
-            }
+            broad @ (Caller::Access { .. } | Caller::Desk { .. }) => self
+                .broad_authority(device, broad, crate::access::mission_need(command))
+                .ok()?,
             Caller::Pane(pane) => {
                 let pane = crate::address::named_pane_id(self.node.as_str(), device, pane);
                 self.delivery_observations.get(&pane)?.actor.clone()
@@ -3305,8 +3303,7 @@ impl Runtime {
         if self.missions.unreadable.is_some() {
             return Err("mission_unavailable".into());
         }
-        // A full connection reads every mission and leads none: a Conductor
-        // it starts does (PRD hide-external-control D-12).
+        // A direct caller reads missions. Only a Conductor leads one.
         let tool = match Caller::parse(caller) {
             broad @ (Caller::Access { .. } | Caller::Desk { .. }) => {
                 Some(self.broad_authority(device, broad, crate::access::mission_need(&command))?)
@@ -3318,7 +3315,7 @@ impl Runtime {
         // commands of its thread's own mission (`access::mission_need`);
         // neither names a pane.
         let (context, actor, pane) = match tool {
-            Some((actor, _)) => (expected.clone(), actor.clone(), actor.pane_id),
+            Some(actor) => (expected.clone(), actor.clone(), actor.pane_id),
             None => {
                 let context = self
                     .workspace_control_query(device, caller, Query::Info)

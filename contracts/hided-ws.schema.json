@@ -976,7 +976,7 @@
               "pane_id": { "type": "string" },
               "title": { "type": "string" },
               "state": { "description": "`needs_you`; `done` only on a notice an older machine handed over, which the window does not show.", "type": "string", "enum": ["needs_you", "done"] },
-              "kind": { "description": "What the line is: an agent's (`agent`, tag `<device id>|<pane id>`), a mission's (`mission`, tag `hide:mission|<mission id>`), a Hide Bot question's (`bot`, tag `hide:bot|<ask id>`, the ask id `desk:<thread>:<item>`), an automation's (`automation`, tag `hide:automation|<automation id>`), a connection request's (`connection`, tag `hide:connection|<line>`, the line a newer request of the same name keeps; its `title` the name that asks, its `detail` the bot it asks to talk with, absent for a full connection; only this machine's own, never in a `list` and never another machine's), or several lines at once (`list`, tag `hide:list|<id>`), which opens 내 차례. Absent on a notice an older machine handed over, which is an agent's.", "type": "string", "enum": ["agent", "mission", "bot", "automation", "connection", "list"] },
+              "kind": { "description": "What the line is: an agent's (`agent`, tag `<device id>|<pane id>`), a mission's (`mission`, tag `hide:mission|<mission id>`), a Hide Bot question's (`bot`, tag `hide:bot|<ask id>`, the ask id `desk:<thread>:<item>`), an automation's (`automation`, tag `hide:automation|<automation id>`), a legacy request (`connection` on an older core), or several lines at once (`list`, tag `hide:list|<id>`), which opens 내 차례. Absent on a notice an older machine handed over, which is an agent's.", "type": "string", "enum": ["agent", "mission", "bot", "automation", "connection", "list"] },
               "count": { "description": "How many lines a `list` notice stands for, at least 2; 1 otherwise. Absent on a notice an older machine handed over.", "type": "integer", "minimum": 1 },
               "place": { "type": "string" },
               "status_code": { "description": "The root row's status word code, or `look` for a View the operator has not looked at, worded as the eye mark (`To look at`, `볼 것`) with the View's name as detail. Optional for older frames.", "type": ["string", "null"], "enum": ["error", "question", "approval", "working", "done", "idle", "unknown", "starting", "waiting", "unfinished", "stopped", "attached", "sleeping", "waking", "sleep_failed", "look", null] },
@@ -1238,8 +1238,16 @@
         "form": { "$ref": "#/$defs/htmlForm" }
       }
     },
+    "deskThreadOpener": {
+      "description": "The opener of a bot thread and the author of posts, queued replies and answers. An absent author is the operator. A local program is optional attribution on that same operator.",
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "operator" }, "from": { "type": "string" } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "id", "name", "day"], "properties": { "kind": { "const": "automation" }, "id": { "type": "string" }, "name": { "type": "string" }, "day": { "type": "string" } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "id", "name"], "properties": { "kind": { "const": "connection" }, "id": { "type": "string" }, "name": { "type": "string" } } }
+      ]
+    },
     "accessMode": {
-      "description": "A connection's kind (PRD external-connections D-10): `bot` talks with Hide Bot bot `bot`, by its id, which a rename of the bot leaves as it is: its threads, posts, replies and files and nothing else of Hide; `full` runs every command the operator runs but adding or removing a device.",
+      "description": "A bot connection talks with one bot by id. Readers also accept full from an older core.",
       "oneOf": [
         { "type": "object", "additionalProperties": false, "required": ["kind", "bot"], "properties": { "kind": { "const": "bot" }, "bot": { "type": "string" } } },
         { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "full" } } }
@@ -1313,16 +1321,16 @@
       }
     },
     "accessSnapshot": {
-      "description": "The core's `access` section (PRD hide-external-control B2, B11, B17; PRD external-connections B1, B26): the requests waiting for the operator, the connections the operator made that wait for a program to join, and the approved connections. Absent until the connection list is restored at start.",
+      "description": "The core publishes bot invites and bot connections only. Older readers still get an empty pending list. A reader of an older core ignores requests and full connections.",
       "type": "object",
       "additionalProperties": false,
       "required": ["machine", "limit", "pending", "invites", "connections"],
       "properties": {
         "machine": { "description": "The core's machine, where every bot runs.", "type": "string" },
         "limit": { "description": "How many bots may connect.", "type": "integer", "minimum": 0 },
-        "pending": { "description": "Requests waiting for the operator, oldest first.", "type": "array", "items": { "$ref": "#/$defs/accessPending" } },
+        "pending": { "description": "Empty on current cores. Kept for older screens.", "type": "array", "maxItems": 0, "items": { "$ref": "#/$defs/accessPending" } },
         "invites": { "description": "Connections the operator made that wait for a program to join with their one-time code (`hide bot join`), oldest first, four at most; memory only, so a restart drops them. Never the code, which only an access_result frame carries.", "type": "array", "items": { "$ref": "#/$defs/accessInvite" } },
-        "connections": { "description": "Approved connections, in the order they were approved.", "type": "array", "items": { "$ref": "#/$defs/accessConnection" } }
+        "connections": { "description": "Joined bot connections in join order.", "type": "array", "items": { "$ref": "#/$defs/accessConnection" } }
       }
     },
     "accessPending": {
@@ -1332,7 +1340,7 @@
       "properties": {
         "id": { "type": "string" },
         "name": { "type": "string" },
-        "mode": { "description": "What the tool asked for (`hide bot request --bot <id|name>` or `--full`), which an approval gives it as it is.", "$ref": "#/$defs/accessMode" },
+        "mode": { "description": "A request from an older core, ignored by current screens.", "$ref": "#/$defs/accessMode" },
         "program": { "description": "The program that asked, as the kernel named it; null when the system did not say.", "type": ["string", "null"] },
         "requested_ms": { "type": "integer", "minimum": 0 }
       }
@@ -1366,7 +1374,7 @@
       }
     },
     "accessIdPayload": {
-      "description": "Payload of access_approve (a waiting request `id`, which becomes a connection of the kind it asked for; a request gone, a full list or a taken name changes nothing), access_refuse (a waiting request `id`), access_revoke (a connection `id`, whose next command is refused and whose waiting read ends) and access_invite_cancel (a made connection `id` no program joined yet, whose code then joins nothing), taken only from this machine's own window.",
+      "description": "Payload of access_revoke (a connection `id`, whose next command is refused and whose waiting read ends) and access_invite_cancel (a made connection `id` no program joined yet, whose code then joins nothing), taken only from this machine's own window.",
       "type": "object",
       "additionalProperties": false,
       "required": ["id"],
@@ -1764,7 +1772,7 @@
       }
     },
     "accessCall": {
-      "description": "A client `access_call` event, taken only from this machine's own window: a call on the connections the operator makes whose answer carries a one-time code. `call` is tagged by `call`: `invite` {name, mode} makes a connection of kind `mode` (a bot connection names its bot by id or name) that a program joins with `hide bot join <code>` for ten minutes; `renew` {id} gives made connection `id` a new code and ten minutes; `code` {id} answers the live code again, for the sentence the window copies. hided draws the id and the code, asks the core on a blocking task and answers this window alone with an access_result frame under the same `request_id`; a call it cannot read is answered `access_call_invalid` without asking the core. Cancelling a made connection is the window event access_invite_cancel.",
+      "description": "A client `access_call` event, taken only from this machine's own window: a call on the connections the operator makes whose answer carries a one-time code. `call` is tagged by `call`: `invite` {name, mode} makes a bot connection (`mode` names the bot by id or name) that a program joins with `hide bot join <code>` for ten minutes; `renew` {id} gives made connection `id` a new code and ten minutes; `code` {id} answers the live code again, for the sentence the window copies. hided draws the id and the code, asks the core on a blocking task and answers this window alone with an access_result frame under the same `request_id`; a call it cannot read is answered `access_call_invalid` without asking the core. Cancelling a made connection is the window event access_invite_cancel.",
       "type": "object",
       "required": ["request_id", "call"],
       "properties": {

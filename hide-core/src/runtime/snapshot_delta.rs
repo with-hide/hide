@@ -198,8 +198,6 @@ impl Runtime {
         // A mission's map follows its workers, its Conductor's pane and its
         // pull requests; the section is sent again only when it moved.
         self.refresh_missions();
-        // The external tools' section counts the missions their agents
-        // conduct, so it follows the book.
         self.refresh_access();
         // A mission a Hide Bot thread's session conducts asks as that
         // thread's line, so the threads read what the missions ask first.
@@ -213,9 +211,6 @@ impl Runtime {
         self.publish_automation_asks();
         // A Hide Bot thread that asks is its own Needs You line (D-29).
         self.publish_desk_asks();
-        // A connection request is its own Needs You line until the operator
-        // answers it (PRD external-connections B21).
-        self.publish_connection_requests();
         // A bot's week counts its threads and replies, so it follows Desk's
         // threads section, not only the ledger's reports.
         self.refresh_bot_weeks();

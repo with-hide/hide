@@ -4920,6 +4920,9 @@
     },
     "bot": {
         "choose": "HIDE_BOT",
+        "current_modes": [
+            "bot"
+        ],
         "modes": [
             "bot",
             "full"
@@ -4927,28 +4930,28 @@
         "refusals": {
             "bot_ambiguous": "This home keeps several tools' keys; set HIDE_BOT=<name> to choose one",
             "bot_approval_operator_only": "Only the operator answers a card that allows a command or an edit, in Hide; wait for it with hide bot read <n> --wait, which ends once it is answered",
-            "bot_code_invalid": "The code is wrong, used or older than ten minutes; ask the operator for a new code and run hide bot join with it",
+            "bot_code_invalid": "The code is unknown, expired or used. On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>.",
             "bot_core_only": "Run the tool on the machine where Hide's core runs",
-            "bot_deleted": "The operator deleted the bot this connection talked with; run hide bot request --name <name> (--bot <id|name> | --full) to ask again",
+            "bot_deleted": "The bot was deleted. Run hide bot leave to remove its key, then run hide directly or join another bot from its overview.",
             "bot_from_pane": "An agent in a Hide pane acts as itself and reads Hide Bot's threads with hide thread; run hide bot from the tool, outside Hide's panes",
-            "bot_in_flight": "This connection has as many posts, replies and waits going as it may; send or wait again once one of them ends (hide bot read <n> --wait)",
+            "bot_in_flight": "The post or wait limit has been reached. Try again after a turn or wait ends.",
             "bot_join_pending": "This home has a join that did not finish; run the hide bot join command it names again to finish it, then run this one",
             "bot_key_exists": "This home already keeps another key under the bot's name; if that bot is no longer used run HIDE_BOT=<name> hide bot leave, or join from another home, then run the same hide bot join again",
-            "bot_key_unreadable": "This tool's key file cannot be read; run hide bot request --name <name> (--bot <id|name> | --full), which replaces it and asks the operator again",
-            "bot_limit": "16 tools are connected; ask the operator to disconnect one in Settings > External connections, then run hide bot request again",
-            "bot_mode_required": "Run hide bot request --name <name> --bot <id|name> to talk with one Hide Bot bot, or --full to run every command as the operator does",
-            "bot_name_taken": "A connection, or one the operator made, has this name; ask the operator to disconnect it in Settings > External connections, or choose another --name, then run hide bot request again",
+            "bot_key_unreadable": "This key file cannot be read. Restore the account's private key file or disconnect in the bot overview and join from a clean home.",
+            "bot_limit": "All 16 places are taken. Disconnect a connection in its bot overview or run hide bot leave from its home.",
+            "bot_mode_required": "On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>.",
+            "bot_name_taken": "Choose a different name in the bot overview or disconnect the existing connection there.",
             "bot_needs_agent": "Only an agent in a Hide pane runs this; start one with hide agent spawn and ask it with hide letter send",
-            "bot_not_connected": "Run hide bot request --name <name> (--bot <id|name> | --full) first",
+            "bot_not_connected": "Check HIDE_BOT or unset it to run hide directly. To connect to a bot, run hide bot join <code> with a code from the bot overview.",
             "bot_off": "Hide Bot is off on this machine; ask the operator to turn it on in Settings > Bots, then run the same command again",
             "bot_operator_only": "Only the operator adds or removes a device, in Settings > Devices; ask the operator",
-            "bot_pending": "Wait until the operator approves the request in Settings > External connections; the next hide command then runs as the tool",
-            "bot_reapprove": "A connection is now a bot connection or a full one, and this one was neither; request again with hide bot request --name <name> --bot <id|name> to talk with one bot, or --full to run every command",
-            "bot_refused": "The operator refused this tool; run hide bot request --name <name> (--bot <id|name> | --full) to ask again",
-            "bot_request_expired": "The request was dropped; run hide bot request --name <name> (--bot <id|name> | --full) to ask again",
-            "bot_revoked": "The operator disconnected this tool; run hide bot request --name <name> (--bot <id|name> | --full) to ask again",
+            "bot_pending": "On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>.",
+            "bot_reapprove": "On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>.",
+            "bot_refused": "On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>.",
+            "bot_request_expired": "On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>.",
+            "bot_revoked": "This bot connection has ended. Run hide bot leave to clear its key. To reconnect, get a new code from the bot overview and run hide bot join <code>.",
             "bot_spawn_parent": "A tool is no agent's parent; run hide agent spawn without --parent and follow the agent with hide agent show and hide inbox",
-            "bot_talk_only": "This bot connection talks with its own bot only: list it with hide bot list, read its threads with hide bot list <bot> and hide bot read <n>, post with hide bot send <bot> and answer with hide bot reply <n>, see where it stands with hide bot status and end it with hide bot leave; for anything else ask the operator for a full connection",
+            "bot_talk_only": "This bot connection talks with its own bot only: list it with hide bot list, read its threads with hide bot list <bot> and hide bot read <n>, post with hide bot send <bot> and answer with hide bot reply <n>, omit --from on both, see where it stands with hide bot status and end it with hide bot leave; for anything else run hide directly on this computer",
             "bot_unavailable": "Start Hide on this machine, then run the same command again",
             "bot_unknown": "This machine has no Hide Bot bot with that id or name; ask the operator for the bot's id or name, then run the same command with it",
             "caller_origin_unavailable": "Reconnect Hide, then retry from a terminal outside Hide's panes"
@@ -7227,6 +7230,14 @@
                     }
                 },
                 {
+                    "name": "--from",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
                     "name": "--file",
                     "repeats_at_most": 8,
                     "required": false,
@@ -7284,6 +7295,14 @@
                     "requires": [],
                     "value": {
                         "type": "body"
+                    }
+                },
+                {
+                    "name": "--from",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
                     }
                 },
                 {
@@ -7348,6 +7367,14 @@
                     }
                 },
                 {
+                    "name": "--from",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
                     "name": "--file",
                     "repeats_at_most": 8,
                     "required": false,
@@ -7408,6 +7435,14 @@
                     "requires": [],
                     "value": {
                         "type": "body"
+                    }
+                },
+                {
+                    "name": "--from",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
                     }
                 },
                 {
@@ -7645,7 +7680,7 @@
             "options": [
                 {
                     "name": "--name",
-                    "required": true,
+                    "required": false,
                     "requires": [],
                     "value": {
                         "type": "key"
@@ -7712,7 +7747,7 @@
             "options": [
                 {
                     "name": "--name",
-                    "required": true,
+                    "required": false,
                     "requires": [],
                     "value": {
                         "type": "key"
@@ -13627,7 +13662,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:3df6bcfc7d0522d51110bd294d5653809069c426eacc5325675317d82845ebfd",
+    "digest": "sha256:a65afee42958df00f7dea8f4d405513719a5e32d5f5dc1661218d5dcec0df004",
     "envelopes": {
         "access": {
             "answer": "value",

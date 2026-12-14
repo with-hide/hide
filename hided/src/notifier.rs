@@ -23,8 +23,6 @@
 //! that stand are never more than the lines listed and those in their
 //! grace: an older one left standing for no line is withdrawn.
 //!
-//! A connection request's line rings on its own, outside any batch: it stays
-//! on this machine (`LineKind::stays_here`).
 //!
 //! Lines that enter within one settle window go as one notice
 //! (`LineKind::List`, "내 차례 N건 · <first> 외 N-1건"), whose tap opens 내
@@ -558,18 +556,7 @@ impl Notifier {
         if rows.is_empty() {
             return;
         }
-        // A line that stays on this machine goes alone; the others as one.
-        let mut batch = Vec::new();
-        for (row, word) in rows.into_iter().zip(words) {
-            if word.kind.stays_here() {
-                self.send(vec![(row, word)], unix_ms, pass);
-            } else {
-                batch.push((row, word));
-            }
-        }
-        if !batch.is_empty() {
-            self.send(batch, unix_ms, pass);
-        }
+        self.send(rows.into_iter().zip(words).collect(), unix_ms, pass);
     }
 
     /// One notice for `lines`, each already kept rung: a line's own, or a

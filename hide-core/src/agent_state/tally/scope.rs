@@ -5,23 +5,6 @@ use crate::model::{MarkCountsSnapshot, SidebarAgentSnapshot, WorkspaceSnapshot};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// One connection request that waits for the operator (PRD
-/// external-connections B21): the line the sidebar's 내 차례 draws and the
-/// one notice reads, so neither joins the `access` section.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct ConnectionRequestLine {
-    /// The request an approval or a refusal names; a newer request of the
-    /// name replaces it.
-    pub id: String,
-    /// The line it stands on, which the newer request keeps.
-    pub line: String,
-    pub name: String,
-    /// The bot it asks to talk with, by name; absent for a full connection.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub bot: Option<String>,
-    pub since_unix_ms: u64,
-}
-
 /// An update this machine asked of a paired machine's app that did not
 /// happen (with-hide/hide#3786): its own Needs You line on the scope of the
 /// core's machine, the one way an update of another machine reaches 내 차례.
@@ -75,7 +58,7 @@ pub struct OwnGroups {
     /// A Hide Bot thread's finished reply not read yet, a result to read as
     /// a session's finished turn is (mission-132 bot-reads).
     pub desk_reads: AgentGroup,
-    /// A connection request that waits for the operator's approval.
+    /// Legacy group label for earlier windows.
     pub connection_requests: AgentGroup,
     /// An update this machine asked of a paired machine that did not happen.
     pub peer_updates: AgentGroup,
@@ -244,15 +227,11 @@ pub struct Scope {
     /// turn is (mission-132 bot-reads); never in Needs You nor pushed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub desk_reads: Vec<u64>,
-    /// The connection requests waiting for the operator, each its own Needs
-    /// You line on the scope of the core's machine, oldest first, counted in
-    /// `overview_needs_you` and `groups.needs_you` as `desk_asks` are; no
-    /// phone reads it (PRD external-connections B21).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub connection_requests: Vec<ConnectionRequestLine>,
+    /// Kept empty for older readers.
+    pub connection_requests: [(); 0],
     /// The updates this machine asked of a paired machine that did not
     /// happen, each its own Needs You line on the scope of the core's
-    /// machine, counted as `connection_requests` are; it never rings and no
+    /// machine. It never rings and no
     /// phone reads it, since only this computer's Help can ask again
     /// (with-hide/hide#3786).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -750,8 +729,6 @@ pub(crate) struct Cache {
     /// read, on the machine that runs Hide Bot.
     desk_asks: BTreeMap<String, Vec<u64>>,
     desk_reads: BTreeMap<String, Vec<u64>>,
-    /// The connection requests that wait, on the core's machine.
-    connection_requests: BTreeMap<String, Vec<ConnectionRequestLine>>,
     /// The failed updates of paired machines, on the core's machine.
     peer_updates: BTreeMap<String, Vec<PeerUpdateLine>>,
     /// The one notice list's reads of the sections it is built from
@@ -1423,19 +1400,6 @@ impl Cache {
         true
     }
 
-    /// Takes the connection requests that wait, by the core's machine, laid
-    /// as `note_desk_asks` lays threads; true when they moved.
-    pub(crate) fn note_connection_requests(
-        &mut self,
-        requests: BTreeMap<String, Vec<ConnectionRequestLine>>,
-    ) -> bool {
-        if self.connection_requests == requests {
-            return false;
-        }
-        self.connection_requests = requests;
-        true
-    }
-
     /// Takes the paired machines' failed updates (`failed`: each machine's
     /// device id, name and how it ended) on the core's machine `device`, at
     /// `now`: a line that stood already keeps its time while it ends the same
@@ -1493,9 +1457,6 @@ impl Cache {
         for reads in self.desk_reads.values() {
             with_desk_reads(&mut overall, reads);
         }
-        for requests in self.connection_requests.values() {
-            with_connection_requests(&mut overall, requests);
-        }
         for lines in self.peer_updates.values() {
             with_peer_updates(&mut overall, lines);
         }
@@ -1522,9 +1483,6 @@ impl Cache {
             }
             if let Some(reads) = self.desk_reads.get(&device.id) {
                 with_desk_reads(&mut next, reads);
-            }
-            if let Some(requests) = self.connection_requests.get(&device.id) {
-                with_connection_requests(&mut next, requests);
             }
             if let Some(lines) = self.peer_updates.get(&device.id) {
                 with_peer_updates(&mut next, lines);
@@ -1614,15 +1572,8 @@ fn with_desk_reads(scope: &mut Scope, reads: &[u64]) {
     scope.desk_reads.extend(reads.iter().copied());
 }
 
-/// Counts the connection requests that wait with the agents that are Needs
-/// You, as a Hide Bot thread's ask is counted.
-fn with_connection_requests(scope: &mut Scope, requests: &[ConnectionRequestLine]) {
-    count_own(scope, OWN_GROUPS.connection_requests, requests.len());
-    scope.connection_requests.extend(requests.iter().cloned());
-}
-
 /// Counts the paired machines' failed updates with the agents that are
-/// Needs You, as a connection request is counted.
+/// Needs You.
 fn with_peer_updates(scope: &mut Scope, lines: &[PeerUpdateLine]) {
     count_own(scope, OWN_GROUPS.peer_updates, lines.len());
     scope.peer_updates.extend(lines.iter().cloned());
@@ -1652,7 +1603,6 @@ impl Scope {
             (groups.automation_looks, self.automation_looks.len()),
             (groups.desk_asks, self.desk_asks.len()),
             (groups.desk_reads, self.desk_reads.len()),
-            (groups.connection_requests, self.connection_requests.len()),
             (groups.peer_updates, self.peer_updates.len()),
         ]
         .into_iter()
@@ -1704,16 +1654,6 @@ mod own_group_tests {
         with_automation_looks(&mut scope, &["once".into(), "again".into()]);
         with_desk_asks(&mut scope, &[7]);
         with_desk_reads(&mut scope, &[8]);
-        with_connection_requests(
-            &mut scope,
-            &[ConnectionRequestLine {
-                id: "r".into(),
-                line: "r".into(),
-                name: "claude-code".into(),
-                bot: None,
-                since_unix_ms: 1,
-            }],
-        );
         with_peer_updates(
             &mut scope,
             &[PeerUpdateLine {
@@ -1729,9 +1669,9 @@ mod own_group_tests {
                 scope.groups.done,
                 scope.overview_needs_you
             ),
-            (5, 3, 5)
+            (4, 3, 4)
         );
-        assert_eq!(scope.own_lines_in(AgentGroup::NeedsYou), 5);
+        assert_eq!(scope.own_lines_in(AgentGroup::NeedsYou), 4);
         assert_eq!(scope.own_lines_in(AgentGroup::Done), 3);
         let wire = serde_json::to_value(&scope).unwrap();
         assert_eq!(
@@ -1744,7 +1684,7 @@ mod own_group_tests {
             })
         );
         scope.own_groups.automation_looks = AgentGroup::NeedsYou;
-        assert_eq!(scope.own_lines_in(AgentGroup::NeedsYou), 7);
+        assert_eq!(scope.own_lines_in(AgentGroup::NeedsYou), 6);
     }
 
     /// with-hide/hide#3786: a paired machine's failed update keeps the time

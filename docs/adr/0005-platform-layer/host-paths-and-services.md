@@ -45,7 +45,9 @@ Cleanup reads a fresh sample on its existing worker before removal; discovery st
 What has not moved yet: the `O_NONBLOCK` open that keeps a FIFO from stalling a reader (`hide-host` document, bytes, index and save, `hide-session`), the `readlinkat` in `hide-host/src/list.rs`, hided's root opens in `boundary.rs` (`openat` beneath the pinned root on Unix, a final-path check on Windows) and its Windows `ShellExecuteW` opener, and the stop signals in `hided/src/lib.rs` (tokio's per-system handlers).
 What stays Unix by design until a later slice: the one-time move of a Mac's old state folder (`hided/src/state_move.rs`; no Windows build ever wrote that folder, so `Env` names none there).
 hided starts on Windows, and `hided/tests/it/handshake.rs` runs there except the tests that reach a checkout through a folder link, which on Windows is a junction judged by the boundary's final-path check, and the FIFO test.
-On Windows a pane bootstrap caller is bound to its pane when it descends from the pane's shell; the checkout binding needs the caller's working directory, which `cwd_of` cannot read there, so a caller outside a pane is refused `caller_unavailable`.
+On Windows the pane bootstrap binds a descendant of the pane's shell to that pane.
+When it falls back to a checkout, `cwd_of` cannot read the other process's folder there and the bootstrap refuses `caller_unavailable`.
+For a direct command the CLI supplies its folder and the daemon resolves it against registered checkouts.
 
 ## Paths between machines (path)
 

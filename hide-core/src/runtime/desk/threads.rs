@@ -674,14 +674,19 @@ impl Threads {
     }
 
     /// The thread a post with key `intent` made, if one did.
-    /// The thread a post keyed `intent` opened: by `connection` when one
-    /// posts, whose keys are its own (PRD external-connections B10), else
-    /// by the operator's window or an automation.
-    pub(super) fn by_intent(&self, intent: &str, connection: Option<&str>) -> Option<u64> {
+    pub(super) fn by_intent(
+        &self,
+        intent: &str,
+        writer: Option<&crate::model::DeskThreadOpener>,
+    ) -> Option<u64> {
         self.lines
             .values()
             .find(|line| {
-                line.intent.as_deref() == Some(intent) && line.opener.connection() == connection
+                line.intent.as_deref() == Some(intent)
+                    && writer.map_or_else(
+                        || line.opener.automation().is_some(),
+                        |author| line.opener.same_writer(author),
+                    )
             })
             .map(|line| line.number)
     }
@@ -2813,7 +2818,7 @@ impl Runtime {
                 attachments: Vec::new(),
                 once: false,
                 to_agent: None,
-                author: crate::model::DeskThreadOpener::Operator,
+                author: crate::model::DeskThreadOpener::default(),
                 intent: None,
             });
             self.desk_start_turn(seat, thread, agent, message, Some(sent), Read::default());

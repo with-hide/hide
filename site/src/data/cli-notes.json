@@ -207,35 +207,35 @@
     "example": "hide device retry mini --wait"
   },
   "bot list": {
-    "line": "Lists the Hide Bot bots this connection talks with (a bot connection sees its own), or with a bot's id or name, that bot's threads, newest first, as hide thread list draws them; 20 by default and up to 100 with --limit.",
+    "line": "Lists the bots on this computer or the newest threads of the named bot. A bot connection sees its own bot only. Use --limit for up to 100 threads, with 20 by default.",
     "example": "hide bot list hide --limit 50"
   },
   "bot send": {
-    "line": "Opens a new thread in a bot's room with these words and up to 8 files of this machine, and answers the thread's number and the message's item; the same --intent sent again answers the first result and posts nothing twice.",
-    "example": "hide bot send hide --body \"Sum up today's open pull requests\" --intent pr-summary-1206"
+    "line": "Starts a thread with up to eight local files and returns the thread and item numbers. When running directly, add --from to show the program name beside yours.",
+    "example": "hide bot send hide --from Calendar --body \"What is due today?\" --intent due-1"
   },
   "bot reply": {
-    "line": "Writes on in a Hide Bot thread, answering its question card when one waits; a card that asks to run a command or edit a file is the operator's alone, and the same --intent sent again posts nothing twice.",
-    "example": "hide bot reply 12 --body \"Yes, send it\" --intent pr-summary-yes"
+    "line": "Adds a message or answers a question. Use --from for the local program name and keep it and --intent unchanged on retry. Approve commands or edits in Hide.",
+    "example": "hide bot reply 12 --from Calendar --body \"Tomorrow\" --intent date-2"
   },
   "bot read": {
     "line": "Reads a Hide Bot thread as hide thread read does, each item with its id and each reply file as a path on this machine; --after reads what came after an item, and --wait waits up to ten minutes for a reply, a question, a card for the operator or the thread's end, and says which in ended.",
     "example": "hide bot read 12 --after 7 --wait --json"
   },
   "bot join": {
-    "line": "Connects this program, outside Hide's panes, as the connection the operator made, a bot connection or a full one, with the one-time code from the sentence the operator sent; the code works once, within ten minutes, and the program's later hide commands then run as that connection. Run again after a lost answer, it finishes with the same key.",
+    "line": "Connects this home to one bot with a code from the bot overview. The code works once, within ten minutes and before a restart. Repeat the same command if the answer was lost.",
     "example": "hide bot join K7Q4-MZ2P-X3RD"
   },
   "bot request": {
-    "line": "Asks the operator to let this program, outside Hide's panes, talk with one bot (--bot) or run every command as the operator does (--full), and waits up to ten minutes for the answer in Settings > External connections (--no-wait answers at once); once approved the program's later hide commands run as this connection, with no second request.",
-    "example": "hide bot request --name hermes --bot hide"
+    "line": "Prints guidance for older callers. Run hide directly on this computer, or make a connection in the bot overview and use hide bot join with its code.",
+    "example": "hide bot request --bot hide"
   },
   "bot status": {
-    "line": "Says where this program's connection stands (not connected, waiting, connected and of which kind, refused or disconnected) without asking anything new; --all lists every connection and the requests waiting for the operator, which a full connection or the operator runs.",
+    "line": "Shows the selected bot connection or an earlier key's default --from name. The operator can use --all to list bot connections.",
     "example": "hide bot status --all --json"
   },
   "bot leave": {
-    "line": "Disconnects this connection, as the operator's Disconnect does, and removes its key; the agents it started run on as the operator's.",
+    "line": "Disconnects the selected bot and removes its key. For a converted key, clears the default program name.",
     "example": "hide bot leave"
   },
   "mission help": {

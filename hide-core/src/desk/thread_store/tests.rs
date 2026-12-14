@@ -13,6 +13,43 @@ fn user(id: u64, text: &str, at_ms: u64) -> DeskItem {
     }
 }
 
+#[test]
+fn local_program_authors_survive_saved_posts_answers_and_queued_replies() {
+    let writer = ThreadOpener::Operator {
+        from: Some("Muse".into()),
+    };
+    let expected = serde_json::json!({"kind": "operator", "from": "Muse"});
+    let mut post = user(1, "post", 1);
+    let DeskItem::User { author, .. } = &mut post else {
+        unreachable!()
+    };
+    *author = writer.clone();
+    let mut waiting = queued(2, "reply");
+    waiting.author = writer.clone();
+    let answer = crate::model::DeskAskAnswer {
+        choice: None,
+        text: "yes".into(),
+        at_ms: 2,
+        message: 2,
+        author: writer.clone(),
+    };
+    for item in [
+        serde_json::to_value(post).unwrap(),
+        serde_json::to_value(waiting).unwrap(),
+        serde_json::to_value(answer).unwrap(),
+    ] {
+        assert_eq!(item["author"], expected);
+        assert_eq!(
+            serde_json::from_value::<ThreadOpener>(item["author"].clone()).unwrap(),
+            writer
+        );
+    }
+    let plain = serde_json::to_value(user(3, "plain", 3)).unwrap();
+    assert!(plain.get("author").is_none());
+    assert!(writer.is_operator());
+    assert!(!writer.same_writer(&ThreadOpener::default()));
+}
+
 fn reply(id: u64, text: &str, lines: Vec<DeskTurnLine>) -> DeskItem {
     DeskItem::Reply {
         end: None,
