@@ -470,7 +470,10 @@ fn run(mut call: Value, calls: &impl Calls, committed: &Cell<bool>) -> Result<Va
         let gone = serde_json::from_value(json!({"gone": {"threads": [thread]}}))
             .map_err(|_| Refused::from(INVALID))?;
         let answer = calls.call(gone)?;
-        if answer["gone"].as_array().is_some_and(|gone| !gone.is_empty()) {
+        if answer["gone"]
+            .as_array()
+            .is_some_and(|gone| !gone.is_empty())
+        {
             return Err("thread_not_found".into());
         }
         return Ok(json!({ "thread": thread }));
