@@ -14,6 +14,6 @@ These are public test values, not credentials.
 
 # Bot relay
 
-`bot-relay.json` pins the copyable bot invite (`hb1-<base64url JSON>`) and every bot Noise application message (`join`, `list`, `send`, `read`, `reply`, `status`, `leave` and the `answer`, `error` and `refused` responses) from [RELAY_PROTOCOL.md](../../../docs/RELAY_PROTOCOL.md), Bot connections, using the same public test keys as `pairing-qr.json` and the public test code `K7Q4MZ2PX3RD` and key `a1` repeated 32 times.
+`bot-relay.json` pins the copyable bot invite (`hb1-<base64url JSON>`) and every bot Noise application message (`join`, `list`, `send`, `read`, `reply`, `status`, `leave` and the `answer`, `error` and `refused` responses) from [RELAY_PROTOCOL.md](../../../docs/RELAY_PROTOCOL.md), Bot connections, using the same public test keys and 16-byte code (`0x11` repeated 16 times) as `pairing-qr.json` and the public test key `a1` repeated 32 times.
 These are public test values, not credentials.
 `tests/it/bot.rs` checks that the encoder and decoder match every entry byte for byte.

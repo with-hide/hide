@@ -4,8 +4,8 @@
 //! No sockets, timers, persistence or admission decisions live here. A bot
 //! connection rides the same relay room and `Noise_NK_25519_ChaChaPoly_BLAKE2b`
 //! session as a phone; its first application message carries `"client_kind":
-//! "bot"` and either the one-time code with a fresh key (join) or the standing
-//! key with one bot command.
+//! "bot"` and either the one-time 16-byte code with a fresh key (join) or the
+//! standing key with one bot command.
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
@@ -19,10 +19,8 @@ pub const INVITE_PREFIX: &str = "hb1-";
 pub const INVITE_VERSION: u8 = 1;
 /// Maximum byte length of a serialized copyable invite code.
 pub const MAX_INVITE_LEN: usize = 512;
-/// Length of the normalized one-time code in Crockford base32 characters.
-pub const CODE_LEN: usize = 12;
-/// Crockford's base 32: digits and capitals without I, L, O and U.
-pub const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/// Raw byte length of the one-time invite code (128 bits, matching QR v2).
+pub const CODE_BYTES: usize = 16;
 /// Length of a bot connection key in lowercase hex characters (32 random bytes).
 pub const KEY_HEX_LEN: usize = 64;
 
@@ -60,11 +58,17 @@ pub const MAX_SESSIONS_PER_CONNECTION: usize = 2;
 /// Maximum concurrent authenticated bot relay sessions across all bot keys on
 /// one Mac, leaving room seats for phones.
 pub const MAX_RELAY_SESSIONS: usize = 2;
+/// Each bot Noise session accepts exactly one authentication attempt (its first
+/// message); any failure refuses and closes the session.
+pub const MAX_AUTH_ATTEMPTS_PER_SESSION: usize = 1;
+/// Maximum failed bot join attempts across the relay door in a 60-second window
+/// before further join attempts are refused without touching the core lock.
+pub const MAX_FAILED_JOINS_PER_MINUTE: usize = 30;
 
-/// Whether `code` is a normalized one-time bot code: 12 characters from
-/// [`CODE_ALPHABET`].
+/// Whether `code` is a valid one-time invite code: 16 raw bytes in unpadded
+/// base64url (22 characters, matching QR v2).
 pub fn valid_code(code: &str) -> bool {
-    code.len() == CODE_LEN && code.bytes().all(|byte| CODE_ALPHABET.contains(&byte))
+    decode::<CODE_BYTES>(code).is_ok()
 }
 
 /// Whether `key` is a 32-byte connection key encoded as 64 lowercase hex digits.
@@ -99,7 +103,7 @@ pub fn valid_room(room: &str) -> bool {
 ///
 /// Keys are raw public bytes encoded base64url without padding: `device_key`
 /// is Ed25519 (deriving `room`), `noise_key` is nonzero X25519, and `code` is
-/// the normalized 12-character one-time code.
+/// 16 random bytes in the same encoding (matching QR v2).
 #[derive(Clone, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct BotInvite {
@@ -121,13 +125,17 @@ impl std::fmt::Debug for BotInvite {
 }
 
 impl BotInvite {
-    pub fn new(device_key: &[u8; 32], noise_key: &[u8; 32], code: &str) -> Result<Self, Error> {
+    pub fn new(
+        device_key: &[u8; 32],
+        noise_key: &[u8; 32],
+        code: &[u8; CODE_BYTES],
+    ) -> Result<Self, Error> {
         let value = Self {
             v: INVITE_VERSION,
             device_key: encode(device_key),
             noise_key: encode(noise_key),
             room: room_id(device_key),
-            code: code.to_owned(),
+            code: encode(code),
         };
         value.validate()?;
         Ok(value)
@@ -140,7 +148,8 @@ impl BotInvite {
         let device_key = decode::<32>(&self.device_key).map_err(|_| Error::InvalidInvite)?;
         ed25519_dalek::VerifyingKey::from_bytes(&device_key).map_err(|_| Error::InvalidInvite)?;
         let noise_key = decode::<32>(&self.noise_key).map_err(|_| Error::InvalidInvite)?;
-        if noise_key == [0; 32] || self.room != room_id(&device_key) || !valid_code(&self.code) {
+        decode::<CODE_BYTES>(&self.code).map_err(|_| Error::InvalidInvite)?;
+        if noise_key == [0; 32] || self.room != room_id(&device_key) {
             return Err(Error::InvalidInvite);
         }
         Ok(())
@@ -164,7 +173,9 @@ impl BotInvite {
         if text.len() > MAX_INVITE_LEN {
             return Err(Error::SizeLimit);
         }
-        let payload = text.strip_prefix(INVITE_PREFIX).ok_or(Error::InvalidInvite)?;
+        let payload = text
+            .strip_prefix(INVITE_PREFIX)
+            .ok_or(Error::InvalidInvite)?;
         let bytes = URL_SAFE_NO_PAD
             .decode(payload)
             .map_err(|_| Error::InvalidInvite)?;
@@ -397,14 +408,8 @@ impl BotClientMessage {
             return Err(Error::InvalidMessage);
         }
         let message = match (raw.code, raw.call) {
-            (Some(code), None) => Self::Join {
-                code,
-                key: raw.key,
-            },
-            (None, Some(call)) => Self::Call {
-                key: raw.key,
-                call,
-            },
+            (Some(code), None) => Self::Join { code, key: raw.key },
+            (None, Some(call)) => Self::Call { key: raw.key, call },
             _ => return Err(Error::InvalidMessage),
         };
         message.validate()?;
@@ -505,9 +510,7 @@ fn validate_body(body: &str) -> Result<(), Error> {
 }
 
 fn valid_word(value: &str, max_bytes: usize) -> bool {
-    !value.trim().is_empty()
-        && value.len() <= max_bytes
-        && !value.chars().any(char::is_control)
+    !value.trim().is_empty() && value.len() <= max_bytes && !value.chars().any(char::is_control)
 }
 
 fn valid_intent(value: &str) -> bool {

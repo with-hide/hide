@@ -24,10 +24,15 @@ fn the_fixture_matches_the_invite_and_every_bot_wire_message_byte_for_byte() {
         .unwrap()
         .try_into()
         .unwrap();
+    let code_bytes: [u8; 16] = URL_SAFE_NO_PAD
+        .decode(field("code"))
+        .unwrap()
+        .try_into()
+        .unwrap();
     let invite = BotInvite::new(
         &DeviceKey::from_seed(&seed).public_key(),
         &noise,
-        field("code"),
+        &code_bytes,
     )
     .unwrap();
     assert_eq!(invite.encode().unwrap(), field("invite"));
@@ -117,7 +122,11 @@ fn the_fixture_matches_the_invite_and_every_bot_wire_message_byte_for_byte() {
     for (name, message) in client_cases {
         let expected = fixture["client"][name].as_str().unwrap();
         assert_eq!(message.encode().unwrap(), expected, "{name}");
-        assert_eq!(BotClientMessage::decode(expected).unwrap(), *message, "{name}");
+        assert_eq!(
+            BotClientMessage::decode(expected).unwrap(),
+            *message,
+            "{name}"
+        );
         let raw: Value = serde_json::from_str(expected).unwrap();
         assert!(is_bot(&raw), "{name}");
     }
@@ -163,7 +172,11 @@ fn the_fixture_matches_the_invite_and_every_bot_wire_message_byte_for_byte() {
     for (name, message) in server_cases {
         let expected = fixture["server"][name].as_str().unwrap();
         assert_eq!(message.encode().unwrap(), expected, "{name}");
-        assert_eq!(BotServerMessage::decode(expected).unwrap(), *message, "{name}");
+        assert_eq!(
+            BotServerMessage::decode(expected).unwrap(),
+            *message,
+            "{name}"
+        );
     }
 }
 
@@ -172,13 +185,13 @@ fn the_fixture_matches_the_invite_and_every_bot_wire_message_byte_for_byte() {
 fn invite_validation_checks_prefix_version_lengths_room_nonzero_key_code_and_cap() {
     let device = DeviceKey::generate().unwrap();
     let noise = NoiseKeypair::generate().unwrap();
-    let valid = BotInvite::new(&device.public_key(), &noise.public_key(), "K7Q4MZ2PX3RD").unwrap();
+    let valid = BotInvite::new(&device.public_key(), &noise.public_key(), &[17; 16]).unwrap();
     let encoded = valid.encode().unwrap();
     assert_eq!(BotInvite::decode(&encoded).unwrap(), valid);
 
     // Zero Noise public key is rejected.
     assert_eq!(
-        BotInvite::new(&device.public_key(), &[0; 32], "K7Q4MZ2PX3RD"),
+        BotInvite::new(&device.public_key(), &[0; 32], &[17; 16]),
         Err(Error::InvalidInvite)
     );
 
@@ -190,7 +203,10 @@ fn invite_validation_checks_prefix_version_lengths_room_nonzero_key_code_and_cap
         "hb1-{}",
         URL_SAFE_NO_PAD.encode(serde_json::to_vec(&wrong_room).unwrap())
     );
-    assert_eq!(BotInvite::decode(&wrong_room_text), Err(Error::InvalidInvite));
+    assert_eq!(
+        BotInvite::decode(&wrong_room_text),
+        Err(Error::InvalidInvite)
+    );
 
     // Wrong version is UnsupportedVersion.
     let mut wrong_v = valid.clone();
@@ -200,25 +216,23 @@ fn invite_validation_checks_prefix_version_lengths_room_nonzero_key_code_and_cap
         "hb1-{}",
         URL_SAFE_NO_PAD.encode(serde_json::to_vec(&wrong_v).unwrap())
     );
-    assert_eq!(BotInvite::decode(&wrong_v_text), Err(Error::UnsupportedVersion));
+    assert_eq!(
+        BotInvite::decode(&wrong_v_text),
+        Err(Error::UnsupportedVersion)
+    );
 
-    // Invalid code shapes (lowercase, hyphens, wrong length, excluded Crockford letters I/L/O/U).
+    // Invalid code shapes (not 16 raw bytes in unpadded base64url).
     for bad_code in [
         "",
-        "K7Q4-MZ2P-X3RD",
-        "k7q4mz2px3rd",
-        "K7Q4MZ2PX3R",
-        "K7Q4MZ2PX3RDD",
-        "I7Q4MZ2PX3RD",
-        "L7Q4MZ2PX3RD",
-        "O7Q4MZ2PX3RD",
-        "U7Q4MZ2PX3RD",
+        "K7Q4MZ2PX3RD",
+        "EREREREREREREREREREREQ==",
+        "ERERERERERERERERERERE",
+        "EREREREREREREREREREREQA",
+        "ERERERERERERERERERER+Q",
     ] {
-        assert_eq!(
-            BotInvite::new(&device.public_key(), &noise.public_key(), bad_code),
-            Err(Error::InvalidInvite),
-            "{bad_code:?}"
-        );
+        let mut mutated = valid.clone();
+        mutated.code = bad_code.to_owned();
+        assert_eq!(mutated.validate(), Err(Error::InvalidInvite), "{bad_code:?}");
     }
 
     // Wrong prefix, extra JSON field, non-base64url and over-cap text.
@@ -226,7 +240,10 @@ fn invite_validation_checks_prefix_version_lengths_room_nonzero_key_code_and_cap
         BotInvite::decode(&encoded.replacen("hb1-", "hb2-", 1)),
         Err(Error::InvalidInvite)
     );
-    assert_eq!(BotInvite::decode("K7Q4-MZ2P-X3RD"), Err(Error::InvalidInvite));
+    assert_eq!(
+        BotInvite::decode("K7Q4-MZ2P-X3RD"),
+        Err(Error::InvalidInvite)
+    );
     let mut extra = serde_json::to_value(&valid).unwrap();
     extra["extra"] = json!(true);
     let extra_text = format!(
@@ -239,7 +256,12 @@ fn invite_validation_checks_prefix_version_lengths_room_nonzero_key_code_and_cap
 
     // Debug never leaks code, keys or room.
     let debug = format!("{valid:?}");
-    for secret in [&valid.code, &valid.device_key, &valid.noise_key, &valid.room] {
+    for secret in [
+        &valid.code,
+        &valid.device_key,
+        &valid.noise_key,
+        &valid.room,
+    ] {
         assert!(!debug.contains(secret), "{debug} leaked {secret}");
     }
 }
@@ -248,7 +270,7 @@ fn invite_validation_checks_prefix_version_lengths_room_nonzero_key_code_and_cap
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn client_message_rejects_phone_shapes_extra_fields_and_bounds_violations() {
     let key = "0f".repeat(32);
-    let code = "K7Q4MZ2PX3RD";
+    let code = URL_SAFE_NO_PAD.encode([17_u8; 16]);
     assert!(!is_bot(&json!({"client_kind": "phone", "token": "abc"})));
 
     let invalid_messages = [
@@ -273,6 +295,7 @@ fn client_message_rejects_phone_shapes_extra_fields_and_bounds_violations() {
         // Bad key or bad code.
         json!({"client_kind": "bot", "v": 1, "code": code, "key": "short"}),
         json!({"client_kind": "bot", "v": 1, "code": code, "key": "0F".repeat(32)}),
+        json!({"client_kind": "bot", "v": 1, "code": "K7Q4MZ2PX3RD", "key": key}),
         json!({"client_kind": "bot", "v": 1, "code": "bad-code", "key": key}),
         // Bad call bounds.
         json!({"client_kind": "bot", "v": 1, "key": key, "call": {"type": "list", "limit": 5}}),
@@ -319,11 +342,11 @@ fn client_message_rejects_phone_shapes_extra_fields_and_bounds_violations() {
 
     // Debug never leaks key, code or post body.
     let join = BotClientMessage::Join {
-        code: code.into(),
+        code: code.clone(),
         key: key.clone(),
     };
     let join_debug = format!("{join:?}");
-    assert!(!join_debug.contains(code) && !join_debug.contains(&key));
+    assert!(!join_debug.contains(&code) && !join_debug.contains(&key));
     let send = BotClientMessage::Call {
         key: key.clone(),
         call: BotCall::Send {
@@ -333,7 +356,12 @@ fn client_message_rejects_phone_shapes_extra_fields_and_bounds_violations() {
         },
     };
     let send_debug = format!("{send:?}");
-    for secret in [&key, "secret-bot", "super secret post text", "secret-intent"] {
+    for secret in [
+        &key,
+        "secret-bot",
+        "super secret post text",
+        "secret-intent",
+    ] {
         assert!(!send_debug.contains(secret), "{send_debug} leaked {secret}");
     }
 }
@@ -379,7 +407,7 @@ fn server_message_validates_shape_bounds_and_redacts_debug() {
 fn bot_messages_round_trip_through_noise_nk_and_tamper_closes_session() {
     let device = DeviceKey::generate().unwrap();
     let noise = NoiseKeypair::generate().unwrap();
-    let invite_text = BotInvite::new(&device.public_key(), &noise.public_key(), "K7Q4MZ2PX3RD")
+    let invite_text = BotInvite::new(&device.public_key(), &noise.public_key(), &[17; 16])
         .unwrap()
         .encode()
         .unwrap();
@@ -397,7 +425,9 @@ fn bot_messages_round_trip_through_noise_nk_and_tamper_closes_session() {
         code: invite.code,
         key: "b2".repeat(32),
     };
-    let frames = client.send_message(join.encode().unwrap().as_bytes()).unwrap();
+    let frames = client
+        .send_message(join.encode().unwrap().as_bytes())
+        .unwrap();
     let mut received = None;
     for frame in frames {
         received = mac.recv_message(&frame, 100).unwrap();

@@ -431,7 +431,7 @@ The JSON is `{v: 1, device_key, noise_key, room, code}` with unknown fields reje
 - `device_key`: raw 32-byte Ed25519 public key in base64url, validated as a `VerifyingKey`.
 - `noise_key`: raw 32-byte X25519 static public key in base64url, nonzero.
 - `room`: base64url of SHA-256 of the raw `device_key`; the decoder checks `room == room_id(device_key)` as QR v2 does.
-- `code`: the Mac's one-time 12-character Crockford base32 code (`0123456789ABCDEFGHJKMNPQRSTVWXYZ`, uppercase, 60 random bits), valid for ten minutes in the Mac's memory only and spent on first join.
+- `code`: 16 random bytes encoded in unpadded base64url (22 characters, matching QR v2), valid for ten minutes in the Mac's memory only and spent on first join.
 
 The invite carries no secret other than the single-use `code`; neither the code nor the invite reaches the relay's control messages, logs or error strings.
 
@@ -443,7 +443,7 @@ The first encrypted message authenticates the caller; nothing is answered before
 
 | Message | Shape | Bounds and rules |
 | --- | --- | --- |
-| Join | `{"client_kind":"bot","v":1,"code":"<12 Crockford>","key":"<64 hex>"}` | Redeems the one-time `code` and binds a fresh 32-byte lowercase-hex `key` (whose SHA-256 alone the Mac stores). Retrying with the same `key` after a lost answer returns the existing connection. Must not carry `call`. |
+| Join | `{"client_kind":"bot","v":1,"code":"<22 base64url>","key":"<64 hex>"}` | Redeems the one-time 16-byte `code` and binds a fresh 32-byte lowercase-hex `key` (whose SHA-256 alone the Mac stores). Retrying with the same `key` after a lost answer returns the existing connection. Must not carry `call`. |
 | Call | `{"client_kind":"bot","v":1,"key":"<64 hex>","call":{...}}` | Authenticates with the standing `key` and runs one command below. Must not carry `code`. |
 | `list` | `{"type":"list","bot":"<id\|name>","limit":<1..=100>}` | Both `bot` and `limit` optional; `limit` requires `bot` (`bot` absent lists this connection's bot; `bot` present lists its threads). `bot` nonblank, at most 256 bytes, no control characters. |
 | `send` | `{"type":"send","bot":"<id\|name>","body":"<text>","intent":"<key>"}` | Text only (no `files` or `from` field). `body` nonblank, at most 64 KiB; `intent` nonblank, at most 256 bytes, no leading `-`, no control characters. |
@@ -461,6 +461,7 @@ The Mac answers with one `BotServerMessage` and closes the session immediately a
 | `refused` | `{"type":"refused","reason":"unauthorized"\|"busy"\|"invalid_request"}` | Refused before running a command. A wrong, used or expired `code` and an unknown, revoked, deleted-bot or legacy non-bot `key` all answer `unauthorized` identically, without revealing which failed. |
 
 An authenticated bot connection may hold at most two concurrent relay sessions (`bot::MAX_SESSIONS_PER_CONNECTION`), and all bot connections together at most two concurrent authenticated relay sessions (`bot::MAX_RELAY_SESSIONS`), leaving seats in the four-peer room for phones; crossing either cap answers `refused {reason: "busy"}`.
+Each Noise session permits at most one authentication attempt (`bot::MAX_AUTH_ATTEMPTS_PER_SESSION`) and closes immediately on failure; failed join attempts across the relay door are capped at 30 per 60-second window (`bot::MAX_FAILED_JOINS_PER_MINUTE`), refusing further joins with `unauthorized` until the window resets.
 Revoking a connection (`끊기`), deleting its bot or running `leave` immediately closes its open relay sessions.
 When the Mac is not registered in the room, the relay answers `refused {reason: "device_offline"}` before Noise begins, and the outside `hide` command fails immediately with `hide_offline`.
 
