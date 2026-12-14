@@ -12,15 +12,16 @@ The chord is ⌘⇧Space on macOS and Ctrl+Shift+Space on Windows.
 It is off until the operator turns it on with the checkable `⌘⇧Space 단축키로 묻기` item under Settings in the app menu (Windows: the same item in the tray's menu too); the choice is kept in `ask-hotkey.json` in the profile and taken again at the next launch.
 When another app already holds the chord, the item stays unchecked, the stored choice is off, and a system notification says so (`ask.hotkey_taken` in the host log); nothing else changes.
 The app stays running when its last window closes on every system, so the chord answers with no window open: on macOS the Dock icon opens a window again, and on Windows and Linux a tray icon does, with `Hide 열기`, the switch and Quit in its menu.
-Quitting from the menu or the tray still quits, and a ready update is installed when the last window closes on macOS and Windows, as quitting would (a Linux package's install asks for a password, so it waits for the operator's own quit).
+Quitting from the menu or the tray still quits, and a ready update is installed when the last window closes on macOS and Windows, as quitting would; the pick's own windows waiting hidden (the overlay, the small window between picks) do not count as open (`desktop/src/main/resident.ts`). A Linux package installs only through Restart, which asks for a password.
 Linux has no chord this round: no menu item, no reader in its package ([INSTALL.md](../INSTALL.md#what-each-system-supports)).
 
 ## The press and the pick
 
 Desktop owner: `desktop/src/main/ask/askHost.ts` (`AskHost`), `desktop/src/main/ask/pick.ts`, `desktop/src/main/ask/capture.ts`, `desktop/src/main/ask/coords.ts`, `desktop/static/pick.*`.
 
-A press reads the screen as it is at that moment, like a screenshot: the windows front to back (agent-desktop's `list-windows`) and one picture of every display, taken by the app before anything of its own is drawn.
-Everything a pick attaches comes from that moment, so nothing has to follow what the apps do after it.
+A press takes the screen as it is at that moment, like a screenshot: the windows front to back (agent-desktop's `list-windows`), every window's own picture in one capture, and one picture of every display, all taken by the app before anything of its own is drawn.
+A window pick's picture is that window alone as it was drawn at the press, whatever stood in front of it; a window the press took no picture of has none, never a cut of the screen with other windows in it; a region's picture is the screen there at the press.
+The windows' text is read right after the press, the front window first and the next three in stacking order after it, while the small window already has the keyboard (operator decision, 2026-12-14): each bundle says when its text was read (`readAt`) beside the press (`capturedAt`), since what changed in between is in the text and not in the picture.
 Then a dim covers every display, the frontmost window stays clear with a thin accent edge, and the small window opens beside it (Doop page 단축키로 묻기, frames ① and ⑧).
 Hide's own windows (the main window, the overlay, the small window) are never picked.
 Which window stands in front of which is the screen's own order: on Windows the order agent-desktop lists, on macOS CoreGraphics' on-screen list read by the system's `osascript` (numbers only), since agent-desktop's macOS list is not in stacking order and may name no window as focused.
@@ -33,11 +34,14 @@ They are made again when a display is added, removed or changed, and go when the
 | Moves over another window | It is outlined, with its app's name and `누르면 창 전체` |
 | Clicks another window | That window is picked: it stays clear and the small window's chip names it |
 | Drags | The rectangle is picked as a region (dashed edge, its size beside it); its window is the one the drag started on |
-| Presses Escape | The overlay and the small window both go; the small window is hidden, not closed, so what was typed is there at the next press |
+| Presses Escape | The overlay and the small window both go and the keyboard goes back to the app that had it (on macOS the small window is a panel that never made Hide the active app; on Windows the window under it is brought forward); the small window is hidden, not closed, so what was typed is there at the next press |
 | Presses the chord again while picking | Nothing; the pick that is up stays |
 
 While the overlay is up, the apps under it neither scroll nor resize, by design: the pick is of the moment of the press.
-Escape belongs to the pick while it is up, wherever the keyboard is, and is released when the pick ends.
+Escape belongs to the pick from the press until the pick ends, wherever the keyboard is: one pressed while the screen is still being taken cancels the press, and nothing shows.
+Every end of a pick (Escape, the small window's close or its `endPicking`, the switch going off, quit) stops what is still being read for it.
+When the overlay or the small window's page cannot be shown, the pick ends, a system notification says so, and the next press makes them again.
+The small window follows the pick: another window or a region places it beside the new target by the same rule.
 The pick ends when the page says the question went out (`endPicking`): the overlay goes and the small window stays for the answer.
 A press with no core attached does nothing but log `ask.refused`.
 Every press is an `ask.press` line in the host log, and the small window's keyboard an `ask.window_focus` line, so a press that changed nothing on the screen still shows there.
@@ -47,13 +51,16 @@ A second launch of an unpackaged build with `--hide-ask-press` presses in the ru
 
 Desktop owner: `desktop/src/main/ask/agentDesktop.ts`, `desktop/src/main/ask/bundle.ts`.
 
-Each picked window is read once per press by the agent-desktop CLI the app ships (pinned in `contracts/agent-desktop.json`, [BUILD.md](../BUILD.md)), run by the app itself as a short child, at a depth of 60, since a chat app's composer sits 24 to 26 levels down.
-The app never runs it from an agent pane, whose program macOS would hold responsible for the permission instead.
-The read becomes one bundle (`web/src/hostAsk.ts`, `AskBundle`): the app and window title, the page's address when an address field shows one, the element with the keyboard and its draft, the text in reading order with its role and its bounds on the screen and in the window, the elements that can be pressed or typed into with their refs and actions, whether each piece showed on the screen at the press, and the picture of the window or the region cut from the press-time capture (no shadow, its scale given).
+Each window is read once per press by the agent-desktop CLI the app ships (pinned in `contracts/agent-desktop.json`, [BUILD.md](../BUILD.md)), run by the app itself as a short child, at a depth of 60, since a chat app's composer sits 24 to 26 levels down.
+The app never runs it from an agent pane, whose program macOS would hold responsible for the permission instead, and hands it only the account's folders, PATH and language, not the rest of its environment.
+agent-desktop keeps each snapshot's refs (with the names and values it read) in a state folder: the app gives it one under the profile (`agent-desktop/`, one folder per pick), removes a pick's once its last read has exited, and clears what a crashed run left at the next start.
+On Windows the window list's bounds include the invisible resize border, so the app asks the system's PowerShell for each window's visible frame (DWM's extended frame) once per press, in parallel with the read and within four seconds; the bundle's window bounds and every `window` rectangle are measured from that frame, and a window it gave none for keeps the list's bounds with `frame: approximate`.
+The read becomes one bundle (`web/src/hostAsk.ts`, `AskBundle`): the app and window title, the page's address when an address field shows one, the element with the keyboard and its draft, the text in reading order with its role and its bounds on the screen and in the window, the elements that can be pressed or typed into with their refs and actions, whether each piece showed on the screen at the press, and the picture (the window's own or the region's, with the screen area it shows, its scale, where it came from, when it was taken and whether it shows all of the pick).
 A region adds its rectangle in screen and window coordinates and keeps only what lies in it, each piece marked `full` or `partial` with the share it covers; a partly covered element is given whole at confidence 0.5, since this round reads no word positions.
 A list the app reports rows of says how many were read of how many, and a list inside web content says it holds only what the app has loaded, since a virtualized list has more beyond it.
-Past its caps (16,000 characters of text, 80 elements) the bundle drops what did not show first, then the oldest lines, and counts each drop.
-A window whose text cannot be read in time is still sent, with its picture alone and `text: unavailable`.
+In a region, an element with no place on the screen cannot be shown to lie in it and is left out (`dropped.unplaced`).
+Past its caps (16,000 characters of text, 80 elements) the bundle drops what did not show first, from the top of the text and the end of the elements, then the oldest lines and the last elements, and counts each drop; a text past its own cap keeps its start within the cap, and the cut is counted.
+A window whose text cannot be read in time is still sent, with its picture alone and `text: unavailable`; with neither text nor a picture the pick is `failed` with `read`.
 
 ## Permissions
 

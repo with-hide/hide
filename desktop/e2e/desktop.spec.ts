@@ -219,8 +219,8 @@ test("links: external links open in the default browser and the window stays on 
   expect(await page.evaluate(() => [location.origin, !!document.querySelector("[data-main-screen], [data-workspace-screen]")])).toEqual([origin, true]);
 });
 
-// @platform: Closing the last window keeps the app on macOS and ends it elsewhere (`window-all-closed` in `index.ts`); hided outlives the app on every system.
-test("lifetime: a second launch brings the first back, closing the last window keeps the app on macOS and ends it elsewhere, and hided stays for the next launch", { tag: "@platform" }, async () => {
+// @platform: Closing the last window keeps the app on every system (D4, `window-all-closed` in `index.ts`); an explicit quit ends it; hided outlives the app.
+test("lifetime: a second launch brings the first back, closing the last window keeps the app, a quit ends it, and hided stays for the next launch", { tag: "@platform" }, async () => {
   await bareHome();
   ({ app } = await launch(run.env));
   let page = await app.firstWindow();
@@ -241,23 +241,20 @@ test("lifetime: a second launch brings the first back, closing the last window k
   await expect.poll(() => hostLog(run.env).some((line) => line.event === "host.reopen" && line.trigger === "second-instance")).toBe(true);
   expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
 
-  // B7: closing the last window keeps the app on macOS, and a Dock click (activate) brings a window back;
-  // on every other system the app ends with its last window, and the next launch attaches to the same hided.
+  // B7, D4: closing the last window keeps the app running on every system, so Ask with a hotkey still answers; the
+  // Dock (macOS) or the tray (Windows, Linux) brings a window back, which `activate` stands in for here.
   const first = app.process();
-  const closing = app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
-  if (process.platform === "darwin") {
-    await closing;
-    await expect.poll(() => app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(0);
-    const reopened = app.waitForEvent("window");
-    await app.evaluate(({ app: electronApp }) => electronApp.emit("activate"));
-    page = await reopened;
-    await shellShown(page);
-  } else {
-    // The app ends with its window, so the connection can drop before the answer returns.
-    await closing.catch(() => undefined);
-    if (first.exitCode === null && first.signalCode === null) await new Promise((resolve) => first.once("exit", resolve));
-    app = await relaunch(run.env);
-  }
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
+  await expect.poll(() => app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(0);
+  expect(first.exitCode).toBeNull();
+  const reopened = app.waitForEvent("window");
+  await app.evaluate(({ app: electronApp }) => electronApp.emit("activate"));
+  page = await reopened;
+  await shellShown(page);
+  // An explicit quit still ends the app (the menu's or the tray's Quit), and the next launch attaches to the same hided.
+  await app.evaluate(({ app: electronApp }) => electronApp.quit()).catch(() => undefined);
+  if (first.exitCode === null && first.signalCode === null) await new Promise((resolve) => first.once("exit", resolve));
+  app = await relaunch(run.env);
   expect(run.daemonPid()).toBe(pid);
 
   // B8: the size and position come back on the next launch.
@@ -284,8 +281,8 @@ test("lifetime: a second launch brings the first back, closing the last window k
   app = await relaunch(run.env);
   expect(run.daemonPid()).toBe(pid);
   expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getBounds())).toEqual(bounds);
-  // First launch, the reopened window (bounds written when the first closed), then the relaunch.
-  expect(hostLog(run.env).filter((line) => line.event === "window.bounds").map((line) => line.source)).toEqual(["default", "stored", "stored"]);
+  // First launch, the reopened window (bounds written when the first closed), then the two relaunches.
+  expect(hostLog(run.env).filter((line) => line.event === "window.bounds").map((line) => line.source)).toEqual(["default", "stored", "stored", "stored"]);
 });
 
 // @platform: The CLI is `hide.exe` on Windows and `hide` elsewhere, and the host looks for it in the system's own places (`cli.ts`).

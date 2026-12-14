@@ -32,6 +32,7 @@ const result = (stdout: string, extra: Partial<ChildResult> = {}): ChildResult =
   stdout,
   stderr: "",
   timedOut: false,
+  truncated: false,
   spawnError: null,
   ...extra,
 });

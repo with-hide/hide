@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { editorTarget, findEditor, VSCODE_BUNDLE_ID, type EditorProbeDeps } from "./editor";
 import type { ChildResult } from "./spawn";
 
-const answered = (stdout: string, code = 0): ChildResult => ({ code, signal: null, stdout, stderr: "", timedOut: false, spawnError: null });
+const answered = (stdout: string, code = 0): ChildResult => ({ code, signal: null, stdout, stderr: "", timedOut: false, truncated: false, spawnError: null });
 
 function deps(platform: NodeJS.Platform, files: string[], spotlight?: ChildResult): EditorProbeDeps & { runs: string[][] } {
   const runs: string[][] = [];

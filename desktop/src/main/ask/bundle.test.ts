@@ -55,7 +55,9 @@ const INPUT: BundleInput = {
   kind: "window",
   unit: "point",
   capturedAt: 1_797_250_000_000,
+  readAt: 1_797_250_000_180,
   window: WINDOW,
+  frame: "visible",
   snapshot: SNAPSHOT,
   displays: [box(0, 0, 1728, 1117)],
   inFront: [box(600, 400, 400, 300)],
@@ -71,8 +73,9 @@ describe("the ask bundle", () => {
       kind: "window",
       unit: "point",
       capturedAt: 1_797_250_000_000,
+      readAt: 1_797_250_000_180,
       app: { name: "Chat", pid: 4242 },
-      window: { id: "w-35883", title: "Chat", bounds: [100, 50, 800, 600], url: "example.com/chat" },
+      window: { id: "w-35883", title: "Chat", bounds: [100, 50, 800, 600], frame: "visible", url: "example.com/chat" },
       focus: { ref: "@s1:e3", role: "field", name: "Message", value: "draft" },
       pieces: [
         { role: "toolbar", text: "", depth: 0, bounds: { screen: [100, 55, 800, 30], window: [0, 5, 800, 30] }, visible: true },
@@ -109,8 +112,42 @@ describe("the ask bundle", () => {
     ]);
     expect(bundle.elements).toEqual([]);
     expect(bundle.focus).toBeNull();
-    // Back, Address, Older, Behind and Message lie outside; the image has no bounds and no words.
-    expect(bundle.completeness.dropped).toEqual({ outside: 5, empty: 1 });
+    // Back, Address, Older, Behind and Message lie outside; the image has no bounds, so nothing shows it lies inside.
+    expect(bundle.completeness.dropped).toEqual({ outside: 5, unplaced: 1 });
+  });
+
+  it("leaves out of a region what has no place on the screen, and counts it", () => {
+    const tree: AdNode = { role: "window", bounds: box(100, 50, 800, 600), children: [{ role: "statictext", value: "placed", bounds: box(110, 105, 100, 20) }, { role: "statictext", value: "nowhere" }, { role: "textfield", ref_id: "@s1:e9", name: "Search", states: ["focused"] }] };
+    const bundle = buildBundle({ ...INPUT, kind: "region", region: box(105, 100, 200, 30), snapshot: { ...SNAPSHOT, tree } });
+    expect(bundle.pieces.map((piece) => piece.text)).toEqual(["placed"]);
+    expect(bundle.elements).toEqual([]);
+    expect(bundle.focus).toBeNull();
+    expect(bundle.completeness.dropped).toEqual({ unplaced: 2 });
+  });
+
+  it("drops what did not show, then the end, past the element cap, and keeps a window's newest lines when none showed", () => {
+    // 85 buttons, the 3rd and 4th off screen: those two go first, then the last three.
+    const buttons = Array.from({ length: 85 }, (_, index): AdNode => ({ role: "button", ref_id: `@s1:e${index}`, name: `b${index}`, bounds: index === 2 || index === 3 ? box(110, 900, 20, 20) : box(110, 60, 20, 20) }));
+    const many = buildBundle({ ...INPUT, inFront: [], snapshot: { ...SNAPSHOT, tree: { role: "window", bounds: box(100, 50, 800, 600), children: buttons } } });
+    expect(many.elements.map((element) => element.name)).toEqual([0, 1, ...Array.from({ length: 78 }, (_, index) => index + 4)].map((n) => `b${n}`));
+    expect(many.completeness.dropped).toMatchObject({ offscreen_elements: 2, elements: 3 });
+    // Twenty lines of a thousand characters, all below the window: the newest sixteen stay.
+    const below = Array.from({ length: 20 }, (_, index): AdNode => ({ role: "statictext", value: `${String(index).padStart(3, "0")}${"x".repeat(997)}`, bounds: box(110, 700 + index * 25, 600, 20) }));
+    const hidden = buildBundle({ ...INPUT, inFront: [], snapshot: { ...SNAPSHOT, tree: { role: "window", bounds: box(100, 50, 800, 600), children: below } } });
+    expect(hidden.pieces.map((piece) => piece.text.slice(0, 3))).toEqual(Array.from({ length: 16 }, (_, index) => String(index + 4).padStart(3, "0")));
+    expect(hidden.completeness.dropped).toEqual({ offscreen: 4 });
+  });
+
+  it("cuts a text past its cap within the cap, and counts the cut", () => {
+    const long = buildBundle({ ...INPUT, snapshot: { ...SNAPSHOT, tree: { role: "window", bounds: box(100, 50, 800, 600), children: [{ role: "statictext", value: "y".repeat(2_500), bounds: box(110, 60, 600, 20) }] } } });
+    expect(long.pieces[0]!.text).toHaveLength(2_000);
+    expect(long.pieces[0]!.text.endsWith("…")).toBe(true);
+    expect(long.completeness.dropped).toEqual({ cut: 1 });
+  });
+
+  it("carries the picture it is given, with where it is and how it was taken", () => {
+    const image = { mime: "image/jpeg" as const, data: "anBlZw==", width: 1568, height: 1176, area: [100, 50, 800, 600] as [number, number, number, number], scale: 1.96, source: "window" as const, takenAt: 1_797_250_000_000, complete: true };
+    expect(buildBundle({ ...INPUT, image, imageState: "captured" }).image).toEqual(image);
   });
 
   it("drops what did not show, then the oldest lines, past the text cap, and counts both", () => {
@@ -143,5 +180,15 @@ describe("the ask bundle", () => {
     expect(readAskUpdate(JSON.parse(JSON.stringify(update)))).toEqual(update);
     expect(readAskUpdate({ ...update, bundle: { ...bundle, v: 2 } })).toBeNull();
     expect(readAskUpdate({ ...update, bundle: null })).toBeNull();
+    // Each state carries exactly its own: reading nothing, failed a reason and no bundle.
+    expect(readAskUpdate({ ...update, state: "reading" })).toBeNull();
+    expect(readAskUpdate({ ...update, state: "failed", bundle: null, failure: "read" })).not.toBeNull();
+    expect(readAskUpdate({ ...update, state: "failed", failure: "read" })).toBeNull();
+    // A bundle the page could not read whole is refused at the bridge, not where its text is drawn.
+    expect(readAskUpdate({ ...update, bundle: { ...bundle, completeness: { complete: true } } })).toBeNull();
+    expect(readAskUpdate({ ...update, bundle: { ...bundle, readAt: undefined } })).toBeNull();
+    expect(readAskUpdate({ ...update, bundle: { ...bundle, image: { mime: "image/jpeg", data: "x" } } })).toBeNull();
+    // Neither text nor a picture is no bundle.
+    expect(readAskUpdate({ ...update, bundle: { ...bundle, completeness: { ...bundle.completeness, text: "unavailable" } } })).toBeNull();
   });
 });

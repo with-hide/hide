@@ -7,8 +7,9 @@
 // refused unless its size and sha256 are the pinned ones, unpacked, and each
 // listed file refused unless its sha256 is the pinned one; the files are then
 // copied, executable, into `<folder>` (default: desktop/vendor/agent-desktop/
-// <target>/, where the app run unpackaged finds them). A folder already
-// holding exactly the pinned files is left as it is. The folder's path is the
+// <target>/, where the app run unpackaged finds them), replacing only those
+// files and only once all are checked; a folder holding anything else is
+// refused, and one already holding exactly the pinned files is left as it is. The folder's path is the
 // last line printed. Any difference fails the script, naming what differed,
 // so no build carries a reader it did not check. A target the pin has no
 // entry for (Linux this round) is refused by name.
@@ -58,26 +59,47 @@ async function download(entry, cache) {
   return archive;
 }
 
+/**
+ * Unpacks a .tar.gz into `into`. The archive is named relative to its own
+ * folder: GNU tar, first on a Windows runner's PATH through Git, reads
+ * `C:\…` as a remote host and fails ("Cannot connect to C: resolve failed"),
+ * while a plain name is a local file to it and to Windows' own bsdtar alike.
+ */
+export function extractArchive(archive, into) {
+  execFileSync("tar", ["-xzf", path.basename(archive), "-C", into], { cwd: path.dirname(archive), stdio: ["ignore", "ignore", "inherit"] });
+}
+
+/** Refuses an output folder holding anything but the reader's own files: the fetch replaces only those, never a folder's other contents. */
+export function checkOutput(out, files) {
+  const names = new Set(Object.keys(files));
+  const present = fs.existsSync(out) ? fs.readdirSync(out) : [];
+  const foreign = present.filter((name) => !names.has(name));
+  if (foreign.length > 0) throw new Error(`${out} holds files that are not agent-desktop's (${foreign.slice(0, 5).join(", ")}); give an empty or agent-desktop-only folder`);
+}
+
 export async function fetchAgentDesktop(target, out) {
   const contract = JSON.parse(fs.readFileSync(contractFile, "utf8"));
   const entry = pinnedTarget(contract, target);
+  checkOutput(out, entry.files);
   if (holdsPinned(out, entry.files)) return out;
   const archive = await download(entry, path.join(os.homedir(), ".cache", "hide", "agent-desktop"));
   const unpacked = fs.mkdtempSync(path.join(os.tmpdir(), "agent-desktop-"));
   try {
     // tar ships with macOS, Linux and Windows 10 and later.
-    execFileSync("tar", ["-xzf", archive, "-C", unpacked], { stdio: ["ignore", "ignore", "inherit"] });
+    extractArchive(archive, unpacked);
     for (const [name, sha] of Object.entries(entry.files)) {
       const file = path.join(unpacked, name);
       if (!fs.existsSync(file)) throw new Error(`agent-desktop archive has no ${name}`);
       const found = digest(file);
       if (found !== sha) throw new Error(`agent-desktop ${name} sha256 is ${found}, pinned ${sha}`);
     }
-    fs.rmSync(out, { recursive: true, force: true });
+    // Only once every file is checked are the old ones replaced, one by one, each through a rename in the same folder.
     fs.mkdirSync(out, { recursive: true });
     for (const name of Object.keys(entry.files)) {
-      fs.copyFileSync(path.join(unpacked, name), path.join(out, name));
-      fs.chmodSync(path.join(out, name), 0o755);
+      const staging = path.join(out, `.${name}.${process.pid}.tmp`);
+      fs.copyFileSync(path.join(unpacked, name), staging);
+      fs.chmodSync(staging, 0o755);
+      fs.renameSync(staging, path.join(out, name));
     }
   } finally {
     fs.rmSync(unpacked, { recursive: true, force: true });

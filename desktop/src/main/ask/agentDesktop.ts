@@ -7,8 +7,15 @@
 // Every call is one short child through `spawn.ts`, one at a time, each with
 // a deadline of its own and agent-desktop's own deadline under it; the
 // answer is agent-desktop's one JSON envelope, `{ok, data}` or `{ok, error}`.
+// agent-desktop keeps the refs of each snapshot (with the names and values it
+// read) in a state folder, `~/.agent-desktop` unless `AGENT_DESKTOP_HOME`
+// names another; the app gives it a folder of its own under the profile and
+// empties it when a pick ends, so nothing read stays behind or is shared with
+// another program's use of agent-desktop.
 
+import fs from "node:fs";
 import path from "node:path";
+import { ASK_LIMITS } from "../../../../web/src/hostAsk";
 import { ChildRunner, type ChildResult } from "../spawn";
 
 /** agent-desktop's rectangle, in points on macOS and physical pixels on Windows. */
@@ -50,8 +57,6 @@ export class AgentDesktopError extends Error {
   }
 }
 
-/** Deepest level read; Slack's composer sits 24 to 26 levels down, and reading deeper costs no more time. */
-export const SNAPSHOT_DEPTH = 60;
 /** agent-desktop's own deadlines, under the child's. */
 const LIST_DEADLINE_MS = 4_000;
 const SNAPSHOT_DEADLINE_MS = 4_000;
@@ -85,11 +90,13 @@ export function locateAgentDesktop(options: { override: string | null; packaged:
 export function readEnvelope(result: ChildResult): unknown {
   if (result.spawnError) throw new AgentDesktopError("read", "spawn_failed");
   if (result.timedOut) throw new AgentDesktopError("read", "timed_out");
+  // Past the cap the answer is its first bytes, never one to parse.
+  if (result.truncated) throw new AgentDesktopError("read", "too_large");
   let envelope: unknown;
   try {
     envelope = JSON.parse(result.stdout);
   } catch {
-    throw new AgentDesktopError("read", result.stdout.length >= OUTPUT_CAP_BYTES ? "too_large" : "not_json");
+    throw new AgentDesktopError("read", "not_json");
   }
   if (typeof envelope !== "object" || envelope === null) throw new AgentDesktopError("read", "not_json");
   const { ok, data, error } = envelope as { ok?: unknown; data?: unknown; error?: { code?: unknown } };
@@ -112,38 +119,91 @@ export function parseSnapshot(data: unknown): AdSnapshot {
   return { app: typeof value.app === "string" ? value.app : "", snapshot_id: typeof value.snapshot_id === "string" ? value.snapshot_id : "", complete: value.complete === true, tree: value.tree };
 }
 
+/** What of the app's environment the reader gets: where programs and the account's folders are, and the language; nothing of Hide's own or of another tool's. */
+const READER_KEYS = ["PATH", "HOME", "USERPROFILE", "SystemRoot", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "APPDATA", "LOCALAPPDATA"];
+
+export function readerEnvironment(inherited: Record<string, string | undefined>): Record<string, string> {
+  return Object.fromEntries(READER_KEYS.flatMap((key) => (inherited[key] ? [[key, inherited[key]!]] : [])));
+}
+
+/** The reader's state folder under the app's profile. */
+export function readerHome(userData: string): string {
+  return path.join(userData, "agent-desktop");
+}
+
 export class AgentDesktop {
   private readonly runner = new ChildRunner(OUTPUT_CAP_BYTES);
   private queue: Promise<unknown> = Promise.resolve();
   private waiting = 0;
+  /** Bumped by `cancel`: a read queued under an older one never starts. */
+  private generation = 0;
+  private stopped = false;
 
-  constructor(private readonly file: string, private readonly env: () => Record<string, string | undefined>) {}
+  /**
+   * `home` is the folder the app gives agent-desktop's state, private to this
+   * account; each pick gets a folder of its own inside it, so removing one
+   * pick's never touches the next. What a run that ended without its cleanup
+   * (a crash, a kill) left there is removed now.
+   */
+  constructor(private readonly file: string, private readonly env: () => Record<string, string | undefined>, private readonly home: string) {
+    this.remove(home);
+  }
 
-  /** Every window on the screen, front to back. */
+  /** This pick's state folder. */
+  private get folder(): string {
+    return path.join(this.home, String(this.generation));
+  }
+
+  /** Every window on the screen (macOS: not in stacking order, `stack.ts`). */
   async listWindows(): Promise<AdWindow[]> {
     return parseWindows(await this.run(["list-windows", "--timeout-ms", String(LIST_DEADLINE_MS)], LIST_DEADLINE_MS));
   }
 
-  /** One window's tree with bounds, as deep as `SNAPSHOT_DEPTH`. */
+  /** One window's tree with bounds, as deep as the bundle reads (`ASK_LIMITS.depth`). */
   async snapshot(windowId: string): Promise<AdSnapshot> {
-    return parseSnapshot(await this.run(["snapshot", "--window-id", windowId, "--include-bounds", "--max-depth", String(SNAPSHOT_DEPTH), "--timeout-ms", String(SNAPSHOT_DEADLINE_MS)], SNAPSHOT_DEADLINE_MS));
+    return parseSnapshot(await this.run(["snapshot", "--window-id", windowId, "--include-bounds", "--max-depth", String(ASK_LIMITS.depth), "--timeout-ms", String(SNAPSHOT_DEADLINE_MS)], SNAPSHOT_DEADLINE_MS));
   }
 
-  /** Ends the read in flight, on quit. */
-  stop(): void {
+  /**
+   * A pick ended: the read in flight is ended, every queued one refused, and
+   * the pick's state folder removed once its last child has exited, so the
+   * child cannot write into it after it went.
+   */
+  cancel(): void {
+    const folder = this.folder;
+    this.generation += 1;
     this.runner.stop();
+    void this.queue.then(() => this.remove(folder));
+  }
+
+  /** On quit or when the switch goes off: as `cancel`, and no read starts after it. */
+  stop(): void {
+    this.stopped = true;
+    this.cancel();
+  }
+
+  private remove(folder: string): void {
+    try {
+      fs.rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // A file Windows still holds is removed at the next start, which clears the whole folder.
+    }
   }
 
   private run(args: readonly string[], deadlineMs: number): Promise<unknown> {
+    if (this.stopped) return Promise.reject(new AgentDesktopError("read", "stopped"));
     if (this.waiting >= MAX_WAITING) return Promise.reject(new AgentDesktopError("read", "busy"));
     this.waiting += 1;
+    const generation = this.generation;
     const turn = this.queue.then(async () => {
       this.waiting -= 1;
-      return readEnvelope(await this.runner.run(this.file, args, deadlineMs + CHILD_SLACK_MS, this.env()));
+      if (generation !== this.generation || this.stopped) throw new AgentDesktopError("read", "cancelled");
+      fs.mkdirSync(this.home, { recursive: true, mode: 0o700 });
+      fs.mkdirSync(this.folder, { recursive: true, mode: 0o700 });
+      return readEnvelope(await this.runner.run(this.file, args, deadlineMs + CHILD_SLACK_MS, { ...this.env(), AGENT_DESKTOP_HOME: this.folder }));
     });
     // The next read waits for this one to end, whatever its outcome.
     this.queue = turn.catch(() => undefined);
     return turn;
   }
 }
-

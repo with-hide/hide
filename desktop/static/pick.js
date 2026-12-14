@@ -6,6 +6,7 @@
 // window cannot be focused, and Escape is the host's.
 "use strict";
 
+// A press that moves less than this many DIPs is a click; the main process takes the page's call (`ask/pick.ts`).
 const DRAG_THRESHOLD = 4;
 let state = null;
 let press = null;

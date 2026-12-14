@@ -26,6 +26,8 @@ export type ChildResult = {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  /** A stream passed the runner's byte cap: what is kept is its first bytes, which may end inside a character or a JSON value. */
+  truncated: boolean;
   /** The spawn itself failed (ENOENT, EACCES); the child never ran. A later stream error is not this. */
   spawnError: string | null;
 };
@@ -55,20 +57,30 @@ export class ChildRunner {
       // program, starts through `startDetached`.
       const child = spawn(file, args, { stdio: ["ignore", "pipe", "pipe"], env, windowsHide: true });
       this.current = child;
-      let stdout = "";
-      let stderr = "";
+      // Bytes are kept up to the cap and decoded once at the end, so a character split across two chunks stays whole.
+      const out: Buffer[] = [];
+      const err: Buffer[] = [];
+      const kept = { out: 0, err: 0 };
+      let truncated = false;
       let timedOut = false;
       let spawnError: string | null = null;
-      const keep = (buffer: string, chunk: Buffer) => (buffer.length < this.maxOutputBytes ? buffer + chunk.toString("utf8") : buffer);
-      child.stdout?.on("data", (chunk: Buffer) => (stdout = keep(stdout, chunk)));
-      child.stderr?.on("data", (chunk: Buffer) => (stderr = keep(stderr, chunk)));
+      const keep = (chunks: Buffer[], stream: "out" | "err", chunk: Buffer) => {
+        const room = this.maxOutputBytes - kept[stream];
+        if (chunk.length > room) truncated = true;
+        if (room <= 0) return;
+        const part = chunk.length > room ? chunk.subarray(0, room) : chunk;
+        chunks.push(part);
+        kept[stream] += part.length;
+      };
+      child.stdout?.on("data", (chunk: Buffer) => keep(out, "out", chunk));
+      child.stderr?.on("data", (chunk: Buffer) => keep(err, "err", chunk));
       let settled = false;
       const settle = (code: number | null, signal: NodeJS.Signals | null) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         this.current = null;
-        resolve({ code, signal, stdout, stderr, timedOut, spawnError });
+        resolve({ code, signal, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8"), timedOut, truncated, spawnError });
       };
       const timer = setTimeout(() => {
         timedOut = true;
