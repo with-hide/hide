@@ -173,6 +173,9 @@ describe("inspector hit-testing (I2, I5)", () => {
     const elements = extractPickElements(tree, WIN, DISPLAYS, []);
     expect(elementAt(elements, { x: WIN.x + WIN.width - 10, y: WIN.y + WIN.height - 10 })).toMatchObject({ role: "table", name: "주문 목록" });
     expect(elements.some((element) => element.role === "group")).toBe(false);
+    // An unnamed table as large as its window is a table all the same: its empty part picks it, not the window.
+    const unnamed: AdNode = { role: "window", bounds: WIN, children: [{ role: "table", bounds: WIN, children: [{ role: "row", bounds: box(100, 100, 800, 30), children: [{ role: "cell", bounds: box(100, 100, 200, 30), children: [{ role: "statictext", value: "1", bounds: box(102, 102, 20, 20) }] }] }] }] };
+    expect(elementAt(extractPickElements(unnamed, WIN, DISPLAYS, []), { x: 800, y: 600 })).toMatchObject({ role: "table" });
   });
 
   it("reads a Windows web heading, a statictext with the subrole heading, as the heading over its own text", () => {

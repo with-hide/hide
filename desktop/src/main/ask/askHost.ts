@@ -35,7 +35,7 @@ import { askWindowBounds, askWindowResized, askWindowUrl } from "./askWindow";
 import { buildBundle } from "./bundle";
 import { captureScreens, captureWindowPictures, cropShot, windowImage, type ScreenShot, type WindowPictures } from "./capture";
 import { coordsFor, type Coords } from "./coords";
-import { dragRegion, extractPickElements, frontWindow, inFrontOf, pickable, windowAt, type PickElement, type PickWindow } from "./pick";
+import { dragRegion, extractPickElements, frontWindow, MAX_PICK_ELEMENTS, inFrontOf, pickable, windowAt, type PickElement, type PickWindow } from "./pick";
 import { buildOverlayState, type PickTargetState } from "./pickPage";
 import { stackWindows, type MacStack } from "./stack";
 import type { WindowFrames } from "./winFrames";
@@ -331,6 +331,13 @@ export class AskHost {
     const window = shown.window !== null ? session.windows.find((candidate) => candidate.id === shown.window) : windowAt(session.windows, session.coords.toNative({ ...dip, width: 1, height: 1 }));
     if (!window) return;
     const hit = shown.element !== null ? session.elements.get(window.id)?.find((element) => element.id === shown.element) : undefined;
+    if (shown.element !== null && !hit) {
+      // The element the page outlined is no longer in the window's list (a redraw crossed the click): nothing is
+      // picked, never the whole window in its place, and the page redraws for the operator to point again.
+      this.deps.log.event("ask.pick_stale", {});
+      this.drawOverlays(session, this.deps.language().t);
+      return;
+    }
     if (hit) {
       if (session.target.kind === "element" && session.target.window.id === window.id && session.target.element.id === hit.id) return;
       this.retarget(session, { kind: "element", window, element: hit });
@@ -362,6 +369,13 @@ export class AskHost {
     void this.read(session, target);
   }
 
+  /** A window's elements a hover can outline, the smallest `MAX_PICK_ELEMENTS`; a cut is logged once, with the window's first read. */
+  private elementsOf(session: Session, window: PickWindow, snapshot: AdSnapshot, first: boolean): PickElement[] {
+    const all = extractPickElements(snapshot.tree, window.bounds, session.displays, inFrontOf(session.windows, window.id));
+    if (first && all.length > MAX_PICK_ELEMENTS) this.deps.log.event("ask.elements_cut", { kept: MAX_PICK_ELEMENTS, cut: all.length - MAX_PICK_ELEMENTS });
+    return all.slice(0, MAX_PICK_ELEMENTS);
+  }
+
   /** Starts reading a window's text once per pick; once loaded, its hit-testable elements are pushed to the overlay. */
   private readWindow(session: Session, window: PickWindow): Promise<WindowRead> {
     const known = session.reads.get(window.id);
@@ -376,7 +390,7 @@ export class AskHost {
       const latest = session.windows.find((candidate) => candidate.id === window.id) ?? window;
       if (result.snapshot) {
         session.snapshots.set(window.id, result.snapshot);
-        session.elements.set(window.id, extractPickElements(result.snapshot.tree, latest.bounds, session.displays, inFrontOf(session.windows, window.id)));
+        session.elements.set(window.id, this.elementsOf(session, latest, result.snapshot, true));
       } else {
         // An app that lists no elements has an empty tree, not a failure; a failed read is logged here, once per window and pick, by its fixed code.
         this.deps.log.event("ask.read_failed", { reason: result.failure!.reason, code: result.failure!.code });
@@ -454,7 +468,7 @@ export class AskHost {
     session.windows = session.windows.map((window) => ({ ...window, bounds: frames.get(window.id) ?? window.bounds }));
     for (const [windowId, snapshot] of session.snapshots) {
       const latest = session.windows.find((candidate) => candidate.id === windowId);
-      if (latest) session.elements.set(windowId, extractPickElements(snapshot.tree, latest.bounds, session.displays, inFrontOf(session.windows, windowId)));
+      if (latest) session.elements.set(windowId, this.elementsOf(session, latest, snapshot, false));
     }
     const target = session.target;
     const window = session.windows.find((candidate) => candidate.id === target.window.id) ?? target.window;

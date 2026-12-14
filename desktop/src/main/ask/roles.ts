@@ -1,9 +1,10 @@
 // How a pick and a bundle read a node of agent-desktop's tree: its role, the
-// role a reader is told, whether a person operates it, and whether its states
-// say it did not show. One place, so the element a pick names and the pieces
+// role a reader is told, whether a person operates it, whether it showed at
+// the press, and whether its name only repeats the words inside it. One place, so the element a pick names and the pieces
 // its bundle holds never call the same node two things (review O2).
 
-import type { AdNode } from "./agentDesktop";
+import type { AdNode, AdRect } from "./agentDesktop";
+import { contains, intersect } from "./rect";
 
 /**
  * A node's role: a web heading is `heading` on macOS, and on Windows
@@ -65,4 +66,31 @@ export const CONTROL_ROLES: ReadonlySet<string> = new Set([
 /** Whether a node's own states say it was not on the screen, whatever its bounds. */
 export function hiddenByState(states: readonly string[] | undefined): boolean {
   return (states ?? []).some((state) => state === "offscreen" || state === "invisible" || state === "hidden");
+}
+
+/**
+ * Whether some of `b` showed at the press: not hidden by its states, inside the
+ * window and a display, and not wholly under one window in front. A part
+ * covered by two windows together still reads as shown; that rare case is not
+ * worth a region union.
+ */
+export function shownAtPress(b: AdRect | undefined, states: readonly string[] | undefined, window: AdRect, displays: readonly AdRect[], inFront: readonly AdRect[]): boolean {
+  if (!b || hiddenByState(states) || b.width <= 1 || b.height <= 1) return false;
+  const inWindow = intersect(b, window);
+  if (!inWindow) return false;
+  const onScreen = displays.map((display) => intersect(inWindow, display)).filter((part): part is AdRect => part !== null);
+  return onScreen.some((part) => !inFront.some((front) => contains(front, part)));
+}
+
+const clean = (text: string | undefined): string => (text ?? "").replace(/[\u200b\ufeff]/g, "").trim();
+
+function texts(node: AdNode): string[] {
+  return (node.children ?? []).flatMap((child) => [...(child.role === "statictext" || child.role === "text" ? [clean(child.value) || clean(child.name)] : []), ...texts(child)]).filter(Boolean);
+}
+
+/** Whether a container's own name only repeats the words inside it, so a reader is told them once. */
+export function repeatsInnerText(node: AdNode, name: string): boolean {
+  if (!name || (node.children ?? []).length === 0) return false;
+  const inner = texts(node);
+  return inner.length > 0 && inner.every((words) => name.includes(words)) && inner.reduce((sum, words) => sum + words.length, 0) >= name.length * 0.5;
 }

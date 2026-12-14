@@ -172,6 +172,13 @@ describe("a press", () => {
     click(500, 400, "w-1", null);
     await flush();
     expect(updates().at(-1)!.target.kind).toBe("window");
+    // A click naming an element no longer in the list picks nothing, not the window in its place.
+    click(150, 135, "w-1", "0");
+    await flush();
+    const before = updates().length;
+    click(150, 135, "w-1", "9.9");
+    await flush();
+    expect(updates()).toHaveLength(before);
   });
 
   // Review S1: once Windows' frames replaced the windows' bounds, an element was cut from the window's picture as if the

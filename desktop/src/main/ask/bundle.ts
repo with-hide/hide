@@ -11,8 +11,8 @@
 import { ASK_BUNDLE_VERSION, ASK_LIMITS, type AskBounds, type AskBundle, type AskElement, type AskImage, type AskList, type AskPickedElement, type AskPiece, type AskRect } from "../../../../web/src/hostAsk";
 import type { AdNode, AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 import { findNodeByPath, type PickElement } from "./pick";
-import { area, contains, intersect } from "./rect";
-import { CONTROL_ROLES, foldRole, hiddenByState, nodeRole } from "./roles";
+import { area, intersect } from "./rect";
+import { CONTROL_ROLES, foldRole, nodeRole, repeatsInnerText, shownAtPress } from "./roles";
 
 /** agent-desktop's action names as the bundle spells them. */
 const ACTIONS: Readonly<Record<string, string>> = { Click: "click", SetValue: "set-value", TypeText: "type", Scroll: "scroll", Select: "select", Toggle: "toggle", Expand: "expand", Collapse: "collapse" };
@@ -60,22 +60,6 @@ export type BundleInput = {
 const clean = (text: string | undefined): string => (text ?? "").replace(/[\u200b\ufeff]/g, "").trim();
 const rect = (b: AdRect): AskRect => [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)];
 
-/**
- * Whether some of `b` showed at the press: inside the window and a display,
- * and not wholly under one window in front. A piece covered by two windows
- * together still reads as visible; that rare case is not worth a region union.
- */
-function shown(b: AdRect | undefined, states: readonly string[], window: AdRect, displays: readonly AdRect[], inFront: readonly AdRect[]): boolean {
-  if (!b || hiddenByState(states) || b.width <= 1 || b.height <= 1) return false;
-  const inWindow = intersect(b, window);
-  if (!inWindow) return false;
-  const onScreen = displays.map((display) => intersect(inWindow, display)).filter((part): part is AdRect => part !== null);
-  return onScreen.some((part) => !inFront.some((front) => contains(front, part)));
-}
-
-function descendants(node: AdNode): AdNode[] {
-  return (node.children ?? []).flatMap((child) => [child, ...descendants(child)]);
-}
 
 /** The address a window shows: a web area's own, else an address field's inside a toolbar. */
 function addressOf(tree: AdNode): string | null {
@@ -162,7 +146,7 @@ export function buildBundle(input: BundleInput): AskBundle {
       drop("duplicate");
       text = "";
     }
-    const visible = shown(node.bounds, states, win, input.displays, input.inFront);
+    const visible = shownAtPress(node.bounds, states, win, input.displays, input.inFront);
     const kept = states.filter((state) => KEPT_STATES.has(state)).sort();
     const value = VALUED.has(role) ? clean(node.value) : "";
     let piece: Drafted | null = null;
@@ -179,8 +163,7 @@ export function buildBundle(input: BundleInput): AskBundle {
       if (kept.length > 0) piece.states = kept;
     } else if (text && role !== "window") {
       // A container whose name only repeats the words inside it keeps its place and loses the name.
-      const inner = descendants(node).filter((child) => child.role === "statictext" || child.role === "text").map((child) => clean(child.value) || clean(child.name)).filter(Boolean);
-      if (kids.length > 0 && inner.length > 0 && inner.every((words) => text.includes(words)) && inner.reduce((sum, words) => sum + words.length, 0) >= text.length * 0.5) {
+      if (repeatsInnerText(node, text)) {
         drop("duplicate");
         text = "";
       }

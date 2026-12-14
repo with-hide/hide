@@ -8,7 +8,7 @@
 import { ASK_LIMITS } from "../../../../web/src/hostAsk";
 import type { AdNode, AdRect, AdWindow } from "./agentDesktop";
 import { area, contains, holds, intersect } from "./rect";
-import { CONTROL_ROLES, foldRole, hiddenByState, nodeRole } from "./roles";
+import { CONTROL_ROLES, foldRole, nodeRole, repeatsInnerText, shownAtPress } from "./roles";
 
 export type Point = { x: number; y: number };
 export type PickWindow = AdWindow & { bounds: AdRect };
@@ -16,11 +16,15 @@ export type PickWindow = AdWindow & { bounds: AdRect };
 /** Below this a window is a sliver (a status item, a hidden helper), not something a person picks. */
 const MIN_SIDE = 40;
 
-/** An unnamed container covering at least this share of its window is a window-sized wrapper, not a sub-element. */
-const WRAPPER_SHARE = 0.92;
 
-/** Short text snippet cap for the small window's element chip. */
-const CHIP_SNIPPET_CHARS = 36;
+/** How much of an element's text its preview collects for the small window's chip, which cuts it shorter (`web/src/ask/ask.ts`). */
+const PREVIEW_CHARS = 48;
+/**
+ * Elements a window offers a hover at most: the overlay tests the pointer against each on every move, and the
+ * list goes to every display's overlay on each redraw. The smallest are kept, as the hover prefers them; the long
+ * Aside page of I1 had 507, so the cap is met only by a page far longer, and a cut is logged (`ask.elements_cut`).
+ */
+export const MAX_PICK_ELEMENTS = 2000;
 /** Minimum side (in native units) for an unnamed image (e.g. a chat photo) to stand as a pickable element. */
 const MIN_UNNAMED_IMAGE_SIDE = 24;
 
@@ -62,36 +66,6 @@ const SEMANTIC_ROLES = new Set([
   "listitem",
   "treeitem",
   "cell",
-  "row",
-  "navigation",
-  "banner",
-  "main",
-  "contentinfo",
-  "complementary",
-  "form",
-  "search",
-  "region",
-  "article",
-  "dialog",
-  "alertdialog",
-  "alert",
-  "toolbar",
-  "tablist",
-  "tabpanel",
-  "menu",
-  "status",
-]);
-
-/** Container roles suppressed when they span nearly the whole window. */
-const CONTAINER_ROLES = new Set([
-  "group",
-  "table",
-  "grid",
-  "list",
-  "outline",
-  "listbox",
-  "listitem",
-  "treeitem",
   "row",
   "navigation",
   "banner",
@@ -258,7 +232,7 @@ export function findNodeByPath(tree: AdNode, id: string): AdNode | null {
 }
 
 /** Collects a short reading-order text preview from a node and its descendants. */
-function previewText(node: AdNode, limit = CHIP_SNIPPET_CHARS + 12): string {
+function previewText(node: AdNode, limit = PREVIEW_CHARS): string {
   const parts: string[] = [];
   let len = 0;
   const push = (text: string) => {
@@ -306,24 +280,6 @@ function isSimpleTextItem(node: AdNode): boolean {
   return check(node) && (hasText || Boolean(clean(node.name)));
 }
 
-/** True when a container's own name only repeats its descendants' text. */
-function repeatsChildren(node: AdNode, own: string): boolean {
-  if (!own) return false;
-  const inner: string[] = [];
-  const walk = (n: AdNode) => {
-    for (const child of n.children ?? []) {
-      if (child.role === "statictext" || child.role === "text") {
-        const text = clean(child.value) || clean(child.name);
-        if (text) inner.push(text);
-      } else {
-        walk(child);
-      }
-    }
-  };
-  walk(node);
-  return inner.length > 0 && inner.every((w) => own.includes(w)) && inner.reduce((s, w) => s + w.length, 0) >= own.length * 0.5;
-}
-
 /**
  * Extracts all visible, meaningful hit-testable elements from a window's
  * press-time snapshot (I2, I5). Pure layout containers with no text, role or
@@ -336,8 +292,7 @@ export function extractPickElements(
   displays: readonly AdRect[],
   inFront: readonly AdRect[],
 ): PickElement[] {
-  const winArea = area(windowBounds);
-  if (winArea <= 0) return [];
+  if (area(windowBounds) <= 0) return [];
   const out: PickElement[] = [];
 
   const visit = (node: AdNode, path: string, depth: number, absorbed: boolean) => {
@@ -345,8 +300,6 @@ export function extractPickElements(
     const states = node.states ?? [];
     const kids = node.children ?? [];
     const b = node.bounds;
-
-    const hidden = hiddenByState(states);
 
     const isControl = CONTROL_ROLES.has(rawRole);
     const isText = rawRole === "statictext" || rawRole === "text";
@@ -358,58 +311,34 @@ export function extractPickElements(
     const role = foldRole(rawRole);
 
     let included = false;
-    if (!hidden && depth > 0 && !SKIP_ROLES.has(rawRole) && b && b.width > 1 && b.height > 1) {
-      const hitBounds = intersect(b, windowBounds);
-      if (hitBounds && hitBounds.width > 1 && hitBounds.height > 1) {
-        const onScreen = displays.map((d) => intersect(hitBounds, d)).filter((part): part is AdRect => part !== null);
-        const visible = onScreen.some((part) => !inFront.some((front) => contains(front, part)));
-        if (visible) {
-          const hitArea = area(hitBounds);
-          // A container as large as its window, with no name of its own, is layout; a named one (a table, a list, a main area) stays a pick.
-          const giantWrapper = CONTAINER_ROLES.has(rawRole) && !isControl && !ownText && hitArea >= winArea * WRAPPER_SHARE;
-          let meaningful = false;
-          if (!giantWrapper) {
-            if (isControl) {
-              meaningful = true;
-            } else if (isText) {
-              meaningful = !absorbed && ownText.length > 0;
-            } else if (isImage) {
-              meaningful = ownText.length > 0 || hasActions || (!absorbed && hitBounds.width >= MIN_UNNAMED_IMAGE_SIDE && hitBounds.height >= MIN_UNNAMED_IMAGE_SIDE);
-            } else if (isSemantic) {
-              meaningful = ownText.length > 0 || hasActions || kids.length > 0;
-            } else if (isGroup) {
-              meaningful = !absorbed && (hasActions || (ownText.length > 0 && !repeatsChildren(node, ownText)));
-            } else {
-              // Other non-skipped roles: meaningful only when carrying text or an action.
-              meaningful = !absorbed && (hasActions || ownText.length > 0);
-            }
-          }
-          if (meaningful) {
-            const fullyVisible =
-              contains(windowBounds, b) &&
-              displays.some((d) => contains(d, b)) &&
-              !inFront.some((front) => intersect(front, b) !== null);
-            const rawSnippet = previewText(node) || ownText;
-            const labelSource = isText || rawRole === "paragraph" ? "" : ownText || (rawRole === "heading" ? rawSnippet : "");
-            const name = clip(labelSource, ASK_LIMITS.nameChars);
-            const snippet = clip(rawSnippet, CHIP_SNIPPET_CHARS);
-            const named = name.length > 0 && NAMED_TAG_ROLES.has(role);
-            out.push({
-              id: path,
-              role,
-              ...(node.ref_id ? { ref: node.ref_id } : {}),
-              name,
-              snippet,
-              named,
-              bounds: b,
-              hitBounds,
-              depth,
-              area: hitArea,
-              fullyVisible,
-            });
-            included = true;
-          }
-        }
+    const hitBounds = depth > 0 && !SKIP_ROLES.has(rawRole) && b ? intersect(b, windowBounds) : null;
+    // Whether it showed is decided as the bundle decides it for its pieces (`roles.ts`).
+    if (b && hitBounds && hitBounds.width > 1 && hitBounds.height > 1 && shownAtPress(b, states, windowBounds, displays, inFront)) {
+      // Every semantic block counts whatever its size, a table or a main area as large as its window included;
+      // only layout (a group with no action and no words of its own) is passed through.
+      let meaningful: boolean;
+      if (isControl) {
+        meaningful = true;
+      } else if (isText) {
+        meaningful = !absorbed && ownText.length > 0;
+      } else if (isImage) {
+        meaningful = ownText.length > 0 || hasActions || (!absorbed && hitBounds.width >= MIN_UNNAMED_IMAGE_SIDE && hitBounds.height >= MIN_UNNAMED_IMAGE_SIDE);
+      } else if (isSemantic) {
+        meaningful = ownText.length > 0 || hasActions || kids.length > 0;
+      } else if (isGroup) {
+        meaningful = !absorbed && (hasActions || (ownText.length > 0 && !repeatsInnerText(node, ownText)));
+      } else {
+        // Other non-skipped roles: meaningful only when carrying text or an action.
+        meaningful = !absorbed && (hasActions || ownText.length > 0);
+      }
+      if (meaningful) {
+        const fullyVisible = contains(windowBounds, b) && displays.some((d) => contains(d, b)) && !inFront.some((front) => intersect(front, b) !== null);
+        const snippet = previewText(node) || ownText;
+        const labelSource = isText || rawRole === "paragraph" ? "" : ownText || (rawRole === "heading" ? snippet : "");
+        const name = clip(labelSource, ASK_LIMITS.nameChars);
+        const named = name.length > 0 && NAMED_TAG_ROLES.has(role);
+        out.push({ id: path, role, ...(node.ref_id ? { ref: node.ref_id } : {}), name, snippet, named, bounds: b, hitBounds, depth, area: area(hitBounds), fullyVisible });
+        included = true;
       }
     }
 
