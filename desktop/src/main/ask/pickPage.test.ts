@@ -163,7 +163,7 @@ describe("the pick overlay page", () => {
     const t = ((key: string, values?: Record<string, string>) => {
       const map: Record<string, string> = {
         "ask.role.button": "버튼",
-        "ask.role.text": "글 한 줄",
+        "ask.role.text": "글",
         "native.pick.window": "누르면 창 전체",
         "native.pick.region": "고른 영역",
         "native.pick.element": "누르면 이것만",
@@ -187,7 +187,7 @@ describe("the pick overlay page", () => {
     expect(overlay.target.tag).toBe("Aside · 창");
     expect(overlay.windows[0]!.elements).toEqual([
       { id: "0", rect: { x: 200, y: 200, width: 80, height: 30 }, tag: "버튼 · 보내기" },
-      { id: "1", rect: { x: 200, y: 300, width: 200, height: 20 }, tag: "글 한 줄 · 누르면 이것만" },
+      { id: "1", rect: { x: 200, y: 300, width: 200, height: 20 }, tag: "글 · 누르면 이것만" },
     ]);
   });
 });

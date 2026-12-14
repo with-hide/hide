@@ -58,7 +58,7 @@ export type PickTargetState =
 
 const clip = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 
-/** The localized role + short name for an element (`버튼 · 보내기`, `글 한 줄`, `문단`). */
+/** The localized role + short name for an element (`버튼 · 보내기`, `글`, `문단`). */
 export function formatElementLabel(element: Pick<PickElement, "role" | "name" | "named">, t: TFunction<"translation">): string {
   const roleWord = t(`ask.role.${askRoleKey(element.role)}`);
   if (element.named && element.name) {
