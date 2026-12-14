@@ -369,6 +369,13 @@ export const SETUP_COMMAND = "setup_hide";
 export const CHECK_UPDATES_COMMAND = "check_updates";
 
 /**
+ * Ask with a hotkey's small window asked for Hide itself (`hideAsk.openHide`,
+ * `web/src/hostAsk.ts`): the host brings the window forward and the shell
+ * opens Hide Bot's room.
+ */
+export const OPEN_HIDE_BOT_COMMAND = "open_hide_bot";
+
+/**
  * Copy diagnostics, handed to another machine's screen by the window that
  * shows it, from its `?` Help (issue 3786): that screen's page puts
  * its own machine's diagnostics on the clipboard and says so.

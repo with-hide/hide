@@ -124,6 +124,7 @@ if (!app.requestSingleInstanceLock()) {
           log,
           reader,
           daemonUrl: () => host.daemonUrl(),
+          openHide: () => host.openHideBot(),
           language: () => ({ code: language.language, t: language.t }),
           notify: (id, title, body) => host.notifyHost(id, title, body),
           distDir: __dirname,

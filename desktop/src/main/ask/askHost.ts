@@ -16,7 +16,7 @@
 import path from "node:path";
 import { app, BrowserWindow, globalShortcut, ipcMain, screen, shell, systemPreferences, type IpcMainEvent, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
-import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import type { AskTarget, AskUpdate } from "../../../../web/src/hostAsk";
 import { AgentDesktopError, type AdRect, type AdSnapshot, type AgentDesktop } from "./agentDesktop";
 import { askWindowBounds, askWindowResized, askWindowUrl } from "./askWindow";
@@ -34,6 +34,8 @@ export type AskHostDeps = {
   /** The daemon URL the main window loads (its token in the hash), or null while no core is attached. */
   daemonUrl: () => string | null;
   language: () => { code: string; t: TFunction<"translation"> };
+  /** Hide's own window forward with Hide Bot's room (`DesktopHost.openHideBot`). */
+  openHide: () => void;
   /** A notice through the host's own notification path. */
   notify: (id: string, title: string, body: string) => void;
   /** `dist/`, where the preloads are; the overlay page is in its `static/`. */
@@ -89,6 +91,9 @@ export class AskHost {
     });
     ipcMain.on(ASK_CLOSE_CHANNEL, (event) => {
       if (this.fromAsk(event)) this.close("page");
+    });
+    ipcMain.on(ASK_OPEN_HIDE_CHANNEL, (event) => {
+      if (this.fromAsk(event)) this.deps.openHide();
     });
     ipcMain.on(ASK_HEIGHT_CHANNEL, (event, height: unknown) => {
       if (!this.fromAsk(event) || !this.ask) return;

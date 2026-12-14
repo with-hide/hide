@@ -1,11 +1,11 @@
 // The small window's whole view of the host (Ask with a hotkey,
-// `web/src/hostAsk.ts`): the pick's state in, the end of the pick, the close
-// and the height its content needs out. No Node API, no other channel; the
+// `web/src/hostAsk.ts`): the pick's state in, the end of the pick, the close,
+// Hide's own window and the height its content needs out. No Node API, no other channel; the
 // main process hears these only from that window's top frame on the daemon
 // origin (`ask/askHost.ts`).
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_UPDATE_CHANNEL } from "../channel";
+import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_UPDATE_CHANNEL } from "../channel";
 import { readAskUpdate, type AskUpdate, type HideAskBridge } from "../../../web/src/hostAsk";
 
 const bridge: HideAskBridge = {
@@ -24,6 +24,9 @@ const bridge: HideAskBridge = {
   },
   close(): void {
     ipcRenderer.send(ASK_CLOSE_CHANNEL);
+  },
+  openHide(): void {
+    ipcRenderer.send(ASK_OPEN_HIDE_CHANNEL);
   },
   setHeight(height: number): void {
     if (Number.isFinite(height)) ipcRenderer.send(ASK_HEIGHT_CHANNEL, height);

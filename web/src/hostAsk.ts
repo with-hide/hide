@@ -176,6 +176,11 @@ export type HideAskBridge = {
   endPicking(): void;
   /** Hide the small window and the overlay; the page keeps its draft for the next press. */
   close(): void;
+  /**
+   * Hide's own window, brought forward (made again when the operator closed it, as the Dock's or the tray's Open Hide
+   * makes it) and showing Hide Bot's room, where the conversation the small window asked in is kept (⌘Enter).
+   */
+  openHide(): void;
   /** The height the page's content needs, in CSS pixels; the host keeps it within `ASK_WINDOW`'s heights and on the screen. */
   setHeight(height: number): void;
 };

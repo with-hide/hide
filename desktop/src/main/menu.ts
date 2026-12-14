@@ -12,7 +12,7 @@
 import type { MenuItemConstructorOptions } from "electron";
 import type { TFunction } from "i18next";
 import { commandTitle } from "../../../web/src/commandTitle";
-import { CHECK_UPDATES_COMMAND, SETUP_COMMAND } from "../../../web/src/host";
+import { CHECK_UPDATES_COMMAND, OPEN_HIDE_BOT_COMMAND, SETUP_COMMAND } from "../../../web/src/host";
 import { AREA_COMMANDS, LANE_TOOL_COMMANDS, effectiveRegistry, isCycleCommand, isNumberedCommand, readStoredSet, REGISTRY, systemRegistry, type Chord, type Command, type CommandId, type EffectiveRegistry, type KeySystem } from "../../../web/src/shortcuts";
 
 const KEY_NAMES: Record<string, string> = {
@@ -140,8 +140,8 @@ export function askHotkeyItem(item: AskHotkeyItem, t: TFunction<"translation">):
   return { id: "ask_hotkey", type: "checkbox", label: t("native.menu.askHotkey", { chord: item.chord }), checked: item.on, click: (menuItem) => item.toggle(menuItem.checked) };
 }
 
-/** What a menu item sends the shell: a registry command, or the host's own Set up Hide and Check for Updates…. */
-export type MenuCommand = CommandId | typeof SETUP_COMMAND | typeof CHECK_UPDATES_COMMAND;
+/** What a menu item sends the shell: a registry command, or the host's own Set up Hide and Check for Updates…, or Ask with a hotkey's Open Hide. */
+export type MenuCommand = CommandId | typeof SETUP_COMMAND | typeof CHECK_UPDATES_COMMAND | typeof OPEN_HIDE_BOT_COMMAND;
 
 export function menuTemplate(options: {
   appName: string;
