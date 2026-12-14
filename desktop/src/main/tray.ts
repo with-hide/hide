@@ -3,10 +3,10 @@
 // opens a window again and quits there, since neither system keeps an app in
 // a Dock. macOS keeps its Dock icon and has no tray item.
 
-import path from "node:path";
 import { Menu, nativeImage, Tray, type MenuItemConstructorOptions } from "electron";
 import type { TFunction } from "i18next";
 import { askHotkeyItem, type AskHotkeyItem } from "./menu";
+import { staticFile } from "./statusPage";
 
 /** Whether this system gets the tray icon. */
 export function hasTray(platform: NodeJS.Platform): boolean {
@@ -24,9 +24,9 @@ export function trayTemplate(options: { appName: string; t: TFunction<"translati
   ];
 }
 
-/** The icon, from the app's own picture beside the status page (`dist/static`). */
-export function trayIconFile(staticDir: string): string {
-  return path.join(staticDir, "tray.png");
+/** The icon, the app's own picture beside the status page, read from beside the archive when packaged (`statusPage.ts`). */
+export function trayIconFile(distDir: string): string {
+  return staticFile(distDir, "tray.png");
 }
 
 export class HostTray {

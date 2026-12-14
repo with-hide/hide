@@ -1,48 +1,76 @@
-// The picture in an ask bundle, taken by the app itself at the press (D2,
-// D7): one capture of every display through Electron, before the overlay
-// shows, so the picture is the screen as the person saw it when they
-// pressed, with no window shadow and nothing of Hide's overlay in it. A
-// window or a region is cut from it and scaled to the bundle's long edge.
+// The picture in an ask bundle, taken by the app itself (D2, D7).
+//
+// A window pick's picture is that window alone, as it was drawn at the press,
+// whatever stood in front of it (Electron's window source of the window
+// agent-desktop names `w-<n>`, `window:<n>:0`), every window's taken in one
+// capture at the press; a window with none has no picture, never a cut of the
+// screen with other windows in it. A region's picture is cut from one capture of
+// every display taken at the press, before anything of the app's own shows,
+// since a region is what the screen showed there. Either is scaled to the
+// bundle's long edge.
 
 import { desktopCapturer, type Display, type NativeImage, type Rectangle } from "electron";
 import { ASK_LIMITS, type AskImage } from "../../../../web/src/hostAsk";
+import type { AdRect } from "./agentDesktop";
 import type { Coords } from "./coords";
+import { area, intersect, type Rect } from "./rect";
 
-export type ScreenShot = { dip: Rectangle; image: NativeImage };
+/** A display's picture; `scaleFactor` is the display's own, since one capture fits every display to the largest one's size. */
+export type ScreenShot = { dip: Rectangle; image: NativeImage; scaleFactor: number };
 
 /** JPEG quality: a full Slack window measured 132 KB at the long edge's 1568 px. */
 const JPEG_QUALITY = 82;
+/** All windows' pictures measured 0.22 to 0.27 s on a Mac with seven windows; past this the pick goes on without one. */
+const CAPTURE_DEADLINE_MS = 4_000;
 
-/** Every display at its full pixel size, or null when the system gave no picture (no Screen Recording grant on macOS). */
+/** `work`, or null when it has not answered by the deadline: a capture that never answers does not hold the press. */
+function withDeadline<T>(work: Promise<T>): Promise<T | null> {
+  return Promise.race([work.catch(() => null), new Promise<null>((resolve) => setTimeout(() => resolve(null), CAPTURE_DEADLINE_MS))]);
+}
+
+/** Every display at its full pixel size, or null when the system gave no picture (no Screen Recording grant on macOS) or none in time. */
 export async function captureScreens(displays: readonly Display[]): Promise<ScreenShot[] | null> {
   const width = Math.max(...displays.map((display) => Math.round(display.bounds.width * display.scaleFactor)));
   const height = Math.max(...displays.map((display) => Math.round(display.bounds.height * display.scaleFactor)));
-  const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width, height } });
+  const sources = await withDeadline(desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width, height } }));
+  if (!sources) return null;
   const shots: ScreenShot[] = [];
   for (const display of displays) {
     const source = sources.find((candidate) => candidate.display_id === String(display.id));
-    if (source && !source.thumbnail.isEmpty()) shots.push({ dip: display.bounds, image: source.thumbnail });
+    if (source && !source.thumbnail.isEmpty()) shots.push({ dip: display.bounds, image: source.thumbnail, scaleFactor: display.scaleFactor });
   }
   return shots.length > 0 ? shots : null;
 }
 
-function intersect(a: Rectangle, b: Rectangle): Rectangle | null {
-  const x = Math.max(a.x, b.x);
-  const y = Math.max(a.y, b.y);
-  const right = Math.min(a.x + a.width, b.x + b.width);
-  const bottom = Math.min(a.y + a.height, b.y + b.height);
-  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null;
+/** The picture scaled to the long edge, as the bundle carries it, of `area` (in the bundle's unit). */
+function toImage(image: NativeImage, shown: Rect, source: AskImage["source"], takenAt: number, complete: boolean): AskImage {
+  const { width, height } = image.getSize();
+  const longEdge = Math.max(width, height);
+  const scaled = longEdge > ASK_LIMITS.imageLongEdge ? image.resize({ width: Math.round((width * ASK_LIMITS.imageLongEdge) / longEdge), height: Math.round((height * ASK_LIMITS.imageLongEdge) / longEdge), quality: "best" }) : image;
+  const size = scaled.getSize();
+  return {
+    mime: "image/jpeg",
+    data: scaled.toJPEG(JPEG_QUALITY).toString("base64"),
+    width: size.width,
+    height: size.height,
+    area: [Math.round(shown.x), Math.round(shown.y), Math.round(shown.width), Math.round(shown.height)],
+    scale: Math.round((size.width / shown.width) * 1000) / 1000,
+    source,
+    takenAt,
+    complete,
+  };
 }
 
 /**
  * The part of the press-time screen under `dip`, from the display that holds
- * most of it, as the bundle's JPEG; null when no display shows any of it.
+ * most of it; `complete` is false when that display shows only part of it.
+ * Null when no display shows any of it.
  */
-export function cropShot(shots: readonly ScreenShot[], dip: Rectangle, coords: Coords): AskImage | null {
+export function cropShot(shots: readonly ScreenShot[], dip: Rectangle, coords: Coords, takenAt: number): AskImage | null {
   let best: { shot: ScreenShot; part: Rectangle } | null = null;
   for (const shot of shots) {
     const part = intersect(shot.dip, dip);
-    if (part && (!best || part.width * part.height > best.part.width * best.part.height)) best = { shot, part };
+    if (part && (!best || area(part) > area(best.part))) best = { shot, part };
   }
   if (!best) return null;
   const { shot, part } = best;
@@ -50,20 +78,36 @@ export function cropShot(shots: readonly ScreenShot[], dip: Rectangle, coords: C
   const scale = shot.image.getSize().width / shot.dip.width;
   const pixels = { x: Math.round((part.x - shot.dip.x) * scale), y: Math.round((part.y - shot.dip.y) * scale), width: Math.round(part.width * scale), height: Math.round(part.height * scale) };
   if (pixels.width < 1 || pixels.height < 1) return null;
-  let image = shot.image.crop(pixels);
-  const longEdge = Math.max(pixels.width, pixels.height);
-  if (longEdge > ASK_LIMITS.imageLongEdge) {
-    const factor = ASK_LIMITS.imageLongEdge / longEdge;
-    image = image.resize({ width: Math.round(pixels.width * factor), height: Math.round(pixels.height * factor), quality: "best" });
+  // A display smaller than the largest one comes enlarged; its part goes back to the display's own pixels, which hold all its detail.
+  const own = { width: Math.round(part.width * shot.scaleFactor), height: Math.round(part.height * shot.scaleFactor) };
+  const cropped = shot.image.crop(pixels);
+  const image = pixels.width > own.width + 1 ? cropped.resize({ ...own, quality: "best" }) : cropped;
+  return toImage(image, coords.toNative(part), "screen", takenAt, area(part) >= area(dip) - 1);
+}
+
+/** Each window's own picture, keyed by its macOS or Windows window number, each at most the bundle's long edge. */
+export type WindowPictures = Map<number, NativeImage>;
+
+/**
+ * Every window's own picture, taken at the press in one capture: a window
+ * clicked later is attached as it was drawn then, with nothing that stood in
+ * front of it. Null when the system gave none (no grant, no answer in time).
+ */
+export async function captureWindowPictures(): Promise<WindowPictures | null> {
+  const edge = ASK_LIMITS.imageLongEdge;
+  const sources = await withDeadline(desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: edge, height: edge }, fetchWindowIcons: false }));
+  if (!sources) return null;
+  const pictures: WindowPictures = new Map();
+  for (const source of sources) {
+    const number = Number(/^window:(\d+):/.exec(source.id)?.[1]);
+    if (Number.isFinite(number) && !source.thumbnail.isEmpty()) pictures.set(number, source.thumbnail);
   }
-  const size = image.getSize();
-  const area = coords.toNative(part);
-  return {
-    mime: "image/jpeg",
-    data: image.toJPEG(JPEG_QUALITY).toString("base64"),
-    width: size.width,
-    height: size.height,
-    area: [Math.round(area.x), Math.round(area.y), Math.round(area.width), Math.round(area.height)],
-    scale: Math.round((size.width / area.width) * 1000) / 1000,
-  };
+  return pictures;
+}
+
+/** The picture of the window agent-desktop names `id`, showing `frame`; null when the press took none of it. */
+export function windowImage(pictures: WindowPictures | null, id: string, frame: AdRect, takenAt: number): AskImage | null {
+  const number = Number(/^w-(\d+)$/.exec(id)?.[1]);
+  const picture = Number.isFinite(number) ? pictures?.get(number) : undefined;
+  return picture ? toImage(picture, frame, "window", takenAt, true) : null;
 }

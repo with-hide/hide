@@ -110,6 +110,15 @@ export type AskImage = {
   area: AskRect;
   /** Picture pixels per `unit`: `image px = (screen - area origin) * scale`. */
   scale: number;
+  /**
+   * `window`: the picked window alone, as it is drawn, whatever stood in front of it.
+   * `screen`: the screen as it showed at the press (a region, or a window whose own picture could not be taken), other windows included.
+   */
+  source: "window" | "screen";
+  /** When the picture was taken, in Unix milliseconds: the press for the front window and a region, the click for another window. */
+  takenAt: number;
+  /** False when the picture shows only part of what was picked (a region across two displays, a window partly off every display). */
+  complete: boolean;
 };
 
 export type AskBundle = {
@@ -117,14 +126,26 @@ export type AskBundle = {
   kind: "window" | "region";
   /** `point` on macOS (the main display's top left is 0,0; a display to its left has negative x), `pixel` on Windows. */
   unit: "point" | "pixel";
-  /** When the hotkey was pressed, in Unix milliseconds: everything here is the screen at that moment. */
+  /** When the hotkey was pressed, in Unix milliseconds: the window list and the region's picture are the screen at that moment. */
   capturedAt: number;
+  /**
+   * When the window's text was read: right after the press, the window in front first and the others in stacking order
+   * after it, while the small window already has the keyboard (operator decision, 2026-12-14). What changed in between
+   * is in the text and not in the press-time picture.
+   */
+  readAt: number;
   app: { name: string; pid: number };
   window: {
     /** agent-desktop's window id. */
     id: string;
     title: string;
+    /** The window's visible frame on the screen; every piece's `window` rectangle is measured from its top left. */
     bounds: AskRect;
+    /**
+     * `visible` when `bounds` is the frame a person sees. `approximate` on Windows when the system did not say the frame in
+     * time: `bounds` then includes the window's invisible resize border (about 9 px left, right and bottom at 150%).
+     */
+    frame: "visible" | "approximate";
     /** The page's address when the window shows one in an address field; null otherwise. */
     url: string | null;
   };
@@ -206,24 +227,48 @@ export function readAskUpdate(value: unknown): AskUpdate | null {
   if (!isRecord(value)) return null;
   const { session, picking, state, target, bundle, failure } = value;
   if (typeof session !== "string" || typeof picking !== "boolean") return null;
-  if (state !== "reading" && state !== "ready" && state !== "failed") return null;
-  if (failure !== null && failure !== "permission" && failure !== "read") return null;
   if (!isRecord(target) || (target.kind !== "window" && target.kind !== "region") || typeof target.app !== "string" || typeof target.title !== "string") return null;
-  if (bundle !== null && !isAskBundle(bundle)) return null;
-  if (state === "ready" && bundle === null) return null;
+  // Each state carries exactly what it says: reading nothing yet, ready its bundle, failed its reason.
+  if (state === "reading" && !(bundle === null && failure === null)) return null;
+  if (state === "ready" && !(failure === null && isAskBundle(bundle))) return null;
+  if (state === "failed" && !(bundle === null && (failure === "permission" || failure === "read"))) return null;
+  if (state !== "reading" && state !== "ready" && state !== "failed") return null;
   return value as AskUpdate;
+}
+
+const isCount = (value: unknown): boolean => typeof value === "number" && Number.isInteger(value) && value >= 0;
+const isBounds = (value: unknown): boolean => value === null || (isRecord(value) && isRect(value.screen) && isRect(value.window));
+
+function isImage(value: unknown): boolean {
+  if (value === null) return true;
+  if (!isRecord(value)) return false;
+  return value.mime === "image/jpeg" && typeof value.data === "string" && isCount(value.width) && isCount(value.height) && isRect(value.area) && typeof value.scale === "number" && value.scale > 0
+    && (value.source === "window" || value.source === "screen") && typeof value.takenAt === "number" && typeof value.complete === "boolean";
+}
+
+function isCompleteness(value: unknown): boolean {
+  if (!isRecord(value) || value.source !== "accessibility" || typeof value.complete !== "boolean") return false;
+  if (value.text !== "read" && value.text !== "unavailable") return false;
+  if (value.image !== "captured" && value.image !== "permission" && value.image !== "failed") return false;
+  if (!Array.isArray(value.lists) || !value.lists.every((list) => isRecord(list) && typeof list.role === "string" && isCount(list.shown) && (list.total === null || isCount(list.total)) && (list.range === "complete" || list.range === "loaded"))) return false;
+  return isRecord(value.dropped) && Object.values(value.dropped).every(isCount);
 }
 
 function isAskBundle(value: unknown): value is AskBundle {
   if (!isRecord(value) || value.v !== ASK_BUNDLE_VERSION) return false;
-  const { kind, unit, app, window, pieces, elements, completeness } = value;
+  const { kind, unit, app, window, focus, pieces, elements, completeness } = value;
   if ((kind !== "window" && kind !== "region") || (unit !== "point" && unit !== "pixel")) return false;
+  if (typeof value.capturedAt !== "number" || typeof value.readAt !== "number") return false;
   if (!isRecord(app) || typeof app.name !== "string" || typeof app.pid !== "number") return false;
-  if (!isRecord(window) || typeof window.id !== "string" || typeof window.title !== "string" || !isRect(window.bounds)) return false;
-  if (!Array.isArray(pieces) || !pieces.every((piece) => isRecord(piece) && typeof piece.role === "string" && typeof piece.text === "string" && typeof piece.visible === "boolean")) return false;
-  if (!Array.isArray(elements) || !elements.every((element) => isRecord(element) && typeof element.ref === "string" && Array.isArray(element.actions))) return false;
+  if (!isRecord(window) || typeof window.id !== "string" || typeof window.title !== "string" || !isRect(window.bounds) || (window.frame !== "visible" && window.frame !== "approximate") || (window.url !== null && typeof window.url !== "string")) return false;
+  if (focus !== null && !(isRecord(focus) && typeof focus.ref === "string" && typeof focus.role === "string" && typeof focus.name === "string" && typeof focus.value === "string")) return false;
+  if (!Array.isArray(pieces) || !pieces.every((piece) => isRecord(piece) && typeof piece.role === "string" && typeof piece.text === "string" && isCount(piece.depth) && typeof piece.visible === "boolean" && isBounds(piece.bounds))) return false;
+  if (!Array.isArray(elements) || !elements.every((element) => isRecord(element) && typeof element.ref === "string" && typeof element.role === "string" && typeof element.name === "string" && Array.isArray(element.actions) && typeof element.visible === "boolean" && isBounds(element.bounds))) return false;
   if (kind === "region" && !(isRecord(value.region) && isRect(value.region.screen) && isRect(value.region.window))) return false;
-  return isRecord(completeness) && typeof completeness.complete === "boolean";
+  if (!isImage(value.image)) return false;
+  // A bundle with neither text nor a picture says nothing; the host sends `failed` for it.
+  if (isRecord(completeness) && completeness.text === "unavailable" && value.image === null) return false;
+  return isCompleteness(completeness);
 }
 
 /**
@@ -234,6 +279,7 @@ function isAskBundle(value: unknown): value is AskBundle {
 export function askBundleText(bundle: AskBundle): string {
   const head = [`${bundle.app.name} · ${bundle.window.title}`];
   if (bundle.window.url) head.push(`url: ${bundle.window.url}`);
+  if (bundle.window.frame === "approximate") head.push("(window coordinates include the window's invisible border)");
   if (bundle.region) head.push(`region (${bundle.unit}, screen): ${bundle.region.screen.join(", ")}`);
   const lines = bundle.pieces.map((piece) => {
     const parts = [`${"  ".repeat(Math.min(piece.depth, 8))}${piece.role}`];
@@ -253,6 +299,7 @@ export function askBundleText(bundle: AskBundle): string {
   const dropped = Object.entries(bundle.completeness.dropped).filter(([, count]) => count > 0);
   if (dropped.length > 0) notes.push(`left out: ${dropped.map(([reason, count]) => `${count} ${reason}`).join(", ")}`);
   if (bundle.completeness.text === "unavailable") notes.push("the window's text could not be read; only its picture is attached");
+  if (bundle.image && !bundle.image.complete) notes.push("the picture shows only part of what was picked");
   else if (!bundle.completeness.complete) notes.push("the read stopped before the end of the window");
   return [...head, ...lines, ...notes.map((note) => `(${note})`)].join("\n");
 }

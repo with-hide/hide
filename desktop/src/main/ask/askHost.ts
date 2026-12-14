@@ -1,44 +1,56 @@
-// Ask with a hotkey, the host's side (UI_BEHAVIOR.md, Ask with a hotkey):
-// the press reads the screen as it is at that moment (agent-desktop's window
-// list and one capture of every display), then shows the pick overlay on
-// every display and the small window beside the frontmost window, which is
-// picked. A click on another window picks it, a drag picks a region, Escape
-// closes both. Each pick is read (agent-desktop's snapshot of its window) and
-// sent to the small window as a bundle (`web/src/hostAsk.ts`).
+// Ask with a hotkey, the host's side (UI_BEHAVIOR.md, Ask with a hotkey).
 //
-//   idle -> picking   the hotkey, once the press-time read is in
-//   picking -> idle   Escape, the small window's close, or its endPicking
+// The press takes the screen as it is at that moment: agent-desktop's window
+// list, every window's own picture and one picture of every display. Then the
+// pick overlay shows on every display and the small window beside the
+// frontmost window, which is picked, and takes the keyboard at once (D3). The
+// windows' text is read right after, the front window first and the others in
+// stacking order, each bundle saying when (operator decision, 2026-12-14). A
+// click on another window picks it, a drag picks a region, Escape closes both.
 //
+//   idle -> pressing  the hotkey; Escape is held from here, and cancels
+//   pressing -> picking   once the window list and the pictures are in
+//   picking -> idle   Escape, the small window's close, its endPicking,
+//                     the switch going off, quit, or a part failing to show
+//
+// Every end of a pick bumps `generation`: a read, a capture or a press still
+// running for an earlier one finds its generation gone and does nothing.
 // The overlay never takes the keyboard (a non-activating panel on macOS, a
-// window that cannot be focused on Windows), so typing goes to the small
-// window from the first key while the mouse picks (D3).
+// window that cannot be focused on Windows); typing goes to the small window
+// from the first key while the mouse picks.
 
 import path from "node:path";
-import { app, BrowserWindow, globalShortcut, ipcMain, screen, shell, systemPreferences, type IpcMainEvent, type Rectangle } from "electron";
+import { BrowserWindow, globalShortcut, ipcMain, screen, shell, systemPreferences, type IpcMainEvent, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
 import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
-import type { AskTarget, AskUpdate } from "../../../../web/src/hostAsk";
+import type { AskImage, AskTarget, AskUpdate } from "../../../../web/src/hostAsk";
+import { loadFailureFields, type LogFields } from "../log";
+import { staticFile } from "../statusPage";
 import { AgentDesktopError, type AdRect, type AdSnapshot, type AgentDesktop } from "./agentDesktop";
 import { askWindowBounds, askWindowResized, askWindowUrl } from "./askWindow";
 import { buildBundle } from "./bundle";
-import type { LogFields } from "../log";
-import { captureScreens, cropShot, type ScreenShot } from "./capture";
+import { captureScreens, captureWindowPictures, cropShot, windowImage, type ScreenShot, type WindowPictures } from "./capture";
 import { coordsFor, type Coords } from "./coords";
 import { dragRegion, frontWindow, inFrontOf, pickable, windowAt, type PickWindow } from "./pick";
 import { MacStack, stackWindows } from "./stack";
+import type { WindowFrames } from "./winFrames";
 
 type Log = { event(name: string, fields: LogFields): void };
 
 export type AskHostDeps = {
   log: Log;
   reader: AgentDesktop;
-  /** The daemon URL the main window loads (its token in the hash), or null while no core is attached. */
+  /** Windows' visible frames (`winFrames.ts`); null on macOS, whose bounds are the frame. */
+  frames: WindowFrames | null;
+  /** The daemon URL the main window loads (its token in the hash), or null while no core answers. */
   daemonUrl: () => string | null;
   language: () => { code: string; t: TFunction<"translation"> };
   /** Hide's own window forward with Hide Bot's room (`DesktopHost.openHideBot`). */
   openHide: () => void;
   /** A notice through the host's own notification path. */
   notify: (id: string, title: string, body: string) => void;
+  /** The small window was hidden or closed: whether the app's last window closed is asked again (`index.ts`). */
+  windowsChanged: () => void;
   /** `dist/`, where the preloads are; the overlay page is in its `static/`. */
   distDir: string;
   chord: string;
@@ -51,16 +63,24 @@ type Overlay = { window: BrowserWindow; display: Rectangle; ready: Promise<boole
 
 type Target = { kind: "window"; window: PickWindow } | { kind: "region"; window: PickWindow; region: AdRect };
 
+/** A window's text as the reader gave it, or why it did not, and when. */
+type WindowRead = { snapshot: AdSnapshot | null; failure: AgentDesktopError | null; readAt: number };
+
 type Session = {
   id: string;
+  generation: number;
   capturedAt: number;
   coords: Coords;
   windows: PickWindow[];
+  /** Each display's picture at the press, for a region. */
   shots: ScreenShot[] | null;
+  /** Each window's own picture at the press, for a window pick. */
+  pictures: WindowPictures | null;
+  /** Windows' visible frames once read; macOS's bounds are the frames. */
+  frames: Promise<Map<string, AdRect>> | null;
   displays: AdRect[];
   target: Target;
-  /** Each window is read once per press: the screen as it was then, not as it moves after. */
-  reads: Map<string, Promise<AdSnapshot>>;
+  reads: Map<string, Promise<WindowRead>>;
 };
 
 /** The macOS permissions a read needs, by the words a notice names them with. */
@@ -72,10 +92,17 @@ const PRIVACY_PANES: Record<Missing, string> = {
   screenRecording: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
 };
 
+/** Windows a pick offers and reads at most, front to back: more would keep more trees than a pick needs. */
+const MAX_WINDOWS = 16;
+/** Windows read right after the press besides the front one; the rest are read when picked. */
+const READ_AHEAD = 3;
+
 let sessions = 0;
 
 export class AskHost {
   private session: Session | null = null;
+  /** Bumped by every end of a pick, so work for an earlier one stops (see the top of this file). */
+  private generation = 0;
   private pressing = false;
   private ask: BrowserWindow | null = null;
   private askUrl: string | null = null;
@@ -118,7 +145,13 @@ export class AskHost {
     });
   }
 
-  /** The hotkey. A press while a pick is up is ignored; one while the last pick is still being read waits for none. */
+  /** Whether `window` is one of the pick's own: the overlay always, the small window while it is hidden (`index.ts`, the last window's close). */
+  owns(window: BrowserWindow): boolean {
+    if (this.overlays.some((overlay) => overlay.window === window)) return true;
+    return window === this.ask && !window.isVisible();
+  }
+
+  /** The hotkey. A press while a pick is up, or while one is being taken, is ignored. */
   async press(): Promise<void> {
     // Every press is one line, so a press that changes nothing on the screen still shows in the log.
     this.deps.log.event("ask.press", { picking: this.session !== null, reading: this.pressing });
@@ -136,32 +169,49 @@ export class AskHost {
       return;
     }
     this.pressing = true;
+    // Escape is the pick's from the press: one pressed while the screen is being taken cancels it, and nothing shows.
+    this.holdEscape();
+    const generation = this.generation;
     const capturedAt = Date.now();
     const id = `ask-${capturedAt}-${(sessions += 1)}`;
     try {
       const coords = coordsFor(process.platform, screen);
       const displays = screen.getAllDisplays();
-      const [listed, shots, stack] = await Promise.all([this.deps.reader.listWindows(), captureScreens(displays).catch(() => null), this.stack?.read().catch(() => null) ?? Promise.resolve(null)]);
+      const [listed, shots, pictures, stack] = await Promise.all([
+        this.deps.reader.listWindows(),
+        captureScreens(displays),
+        captureWindowPictures(),
+        this.stack?.read().catch(() => null) ?? Promise.resolve(null),
+      ]);
+      if (generation !== this.generation) {
+        this.deps.log.event("ask.press_cancelled", {});
+        return;
+      }
       if (this.stack && !stack) this.deps.log.event("ask.stack_unread", {});
-      const windows = stackWindows(pickable(listed, process.pid), stack);
+      const windows = stackWindows(pickable(listed, process.pid), stack).slice(0, MAX_WINDOWS);
       const front = frontWindow(windows, process.platform !== "darwin" || stack !== null);
       if (!front) {
         this.deps.log.event("ask.no_window", { listed: listed.length });
+        this.releaseEscape();
         return;
       }
-      const session: Session = { id, capturedAt, coords, windows, shots, displays: displays.map((display) => coords.toNative(display.bounds)), target: { kind: "window", window: front }, reads: new Map() };
+      const frames = this.deps.frames ? this.deps.frames.read(windows.map((window) => window.id)) : null;
+      const session: Session = { id, generation, capturedAt, coords, windows, shots, pictures, frames, displays: displays.map((display) => coords.toNative(display.bounds)), target: { kind: "window", window: front }, reads: new Map() };
       this.session = session;
-      this.deps.log.event("ask.pick_started", { windows: windows.length, displays: displays.length, picture: shots !== null });
-      // The windows a pick can take, front to back, by app only: which stood in front of which.
-      this.deps.log.event("ask.windows", { order: windows.slice(0, 16).map((window) => window.app_name).join(" > "), listed: listed.length, stacked: stack !== null });
+      // The front window's text first, before anything else is read; the next windows right after it.
+      for (const window of windows.slice(0, 1 + READ_AHEAD)) this.readWindow(session, window);
+      this.deps.log.event("ask.pick_started", { windows: windows.length, displays: displays.length, screen_picture: shots !== null, window_pictures: pictures?.size ?? 0 });
+      this.deps.log.event("ask.windows", { order: windows.map((window) => window.app_name).join(" > "), listed: listed.length, stacked: stack !== null });
       void this.showOverlays(session, t);
       this.showAsk(pageUrl, coords.toDip(front.bounds));
-      this.holdEscape();
       void this.read(session, session.target);
+      // Windows' frames come later than the list; the outline and the hits follow them once they are in.
+      void frames?.then((map) => this.applyFrames(session, map));
     } catch (error) {
-      const reason = error instanceof AgentDesktopError ? error.reason : "read";
-      this.deps.log.event("ask.press_failed", { reason, code: error instanceof AgentDesktopError ? error.code : String(error) });
-      if (reason === "permission") this.askPermissions(["accessibility"], t);
+      const failure = error instanceof AgentDesktopError ? error : null;
+      this.deps.log.event("ask.press_failed", { reason: failure?.reason ?? "read", code: failure?.code ?? String(error) });
+      if (generation === this.generation) this.endPicking("failed");
+      if (failure?.reason === "permission") this.askPermissions(["accessibility"], t);
     } finally {
       this.pressing = false;
     }
@@ -183,29 +233,29 @@ export class AskHost {
     if (this.overlays.length === 0) this.overlays = screen.getAllDisplays().map((display) => this.makeOverlay(display.bounds));
   }
 
-  /** The hotkey is off, or the displays changed: the overlay's windows go. */
+  /** The hotkey is off, or the displays changed: the pick ends and the overlay's windows go. */
   cool(): void {
-    if (this.session) this.endPicking("closed");
+    this.endPicking("closed");
     for (const overlay of this.overlays) if (!overlay.window.isDestroyed()) overlay.window.destroy();
     this.overlays = [];
   }
 
-  /** On quit: the overlay, the small window and Escape go with the app. */
+  /** On quit: the pick, its reads, the overlay, the small window and Escape go with the app, and no read starts after. */
   stop(): void {
-    this.endPicking("quit");
     this.cool();
-    this.ask?.destroy();
+    const ask = this.ask;
     this.ask = null;
+    ask?.destroy();
     this.deps.reader.stop();
     this.stack?.stop();
+    this.deps.frames?.stop();
   }
 
   // --- the pick ---------------------------------------------------------------
 
   private clicked(dip: { x: number; y: number }): void {
     const session = this.session!;
-    const point = session.coords.toNative({ ...dip, width: 1, height: 1 });
-    const window = windowAt(session.windows, point);
+    const window = windowAt(session.windows, session.coords.toNative({ ...dip, width: 1, height: 1 }));
     if (!window || (session.target.kind === "window" && session.target.window.id === window.id)) return;
     this.retarget(session, { kind: "window", window });
   }
@@ -213,9 +263,7 @@ export class AskHost {
   private dragged(from: { x: number; y: number }, to: { x: number; y: number }): void {
     const session = this.session!;
     const start = session.coords.toNative({ ...from, width: 1, height: 1 });
-    const end = session.coords.toNative({ ...to, width: 1, height: 1 });
-    const region = dragRegion(start, end);
-    if (!region) return this.clicked(from);
+    const region = dragRegion(start, session.coords.toNative({ ...to, width: 1, height: 1 }));
     // The region's window is the one it starts on, else the one picked before (a drag across the desktop).
     const window = windowAt(session.windows, start) ?? session.target.window;
     this.retarget(session, { kind: "region", window, region });
@@ -225,52 +273,73 @@ export class AskHost {
     session.target = target;
     this.deps.log.event("ask.target", { kind: target.kind });
     this.drawOverlays(session, this.deps.language().t);
+    // The small window follows the pick, beside it as at the press (D8).
+    if (this.ask && !this.ask.isDestroyed()) this.ask.setBounds(askWindowBounds(session.coords.toDip(target.kind === "region" ? target.region : target.window.bounds), screen.getDisplayMatching(session.coords.toDip(target.window.bounds)).workArea, this.ask.getBounds().height));
     void this.read(session, target);
+  }
+
+  /** Starts reading a window's text once per pick; a later ask for it waits for the same read. */
+  private readWindow(session: Session, window: PickWindow): Promise<WindowRead> {
+    const known = session.reads.get(window.id);
+    if (known) return known;
+    const read = this.deps.reader.snapshot(window.id).then(
+      (snapshot): WindowRead => ({ snapshot, failure: null, readAt: Date.now() }),
+      (error: unknown): WindowRead => ({ snapshot: null, failure: error instanceof AgentDesktopError ? error : new AgentDesktopError("read", String(error)), readAt: Date.now() }),
+    );
+    session.reads.set(window.id, read);
+    return read;
   }
 
   private async read(session: Session, target: Target): Promise<void> {
     const chip: AskTarget = { kind: target.kind, app: target.window.app_name, title: target.window.title };
-    const current = () => this.session === session && session.target === target;
+    const current = () => this.session === session && session.target === target && session.generation === this.generation;
     this.send({ session: session.id, picking: true, state: "reading", target: chip, bundle: null, failure: null });
-    let snapshot: AdSnapshot;
-    let textState: "read" | "unavailable" = "read";
-    try {
-      let pending = session.reads.get(target.window.id);
-      if (!pending) {
-        pending = this.deps.reader.snapshot(target.window.id);
-        session.reads.set(target.window.id, pending);
-      }
-      snapshot = await pending;
-    } catch (error) {
-      const failure = error instanceof AgentDesktopError ? error : new AgentDesktopError("read", String(error));
-      this.deps.log.event("ask.read_failed", { reason: failure.reason, code: failure.code });
-      if (!current()) return;
-      if (failure.reason === "permission") {
-        this.send({ session: session.id, picking: true, state: "failed", target: chip, bundle: null, failure: "permission" });
-        return;
-      }
-      // The picture alone stands for a window whose text could not be read in time.
-      snapshot = { app: target.window.app_name, snapshot_id: "", complete: false, tree: { role: "window" } };
-      textState = "unavailable";
-    }
+    const [read, frames] = await Promise.all([this.readWindow(session, target.window), session.frames ?? Promise.resolve(null)]);
     if (!current()) return;
-    const area = target.kind === "region" ? target.region : target.window.bounds;
-    const image = session.shots ? cropShot(session.shots, session.coords.toDip(area), session.coords) : null;
+    if (read.failure) this.deps.log.event("ask.read_failed", { reason: read.failure.reason, code: read.failure.code });
+    if (read.failure?.reason === "permission") {
+      this.send({ session: session.id, picking: true, state: "failed", target: chip, bundle: null, failure: "permission" });
+      return;
+    }
+    // On Windows the frame DWM gave, else the list's bounds marked approximate; macOS's bounds are the frame.
+    const frame = frames?.get(target.window.id);
+    const window = { ...target.window, bounds: frame ?? target.window.bounds };
+    const image: AskImage | null =
+      target.kind === "region"
+        ? session.shots ? cropShot(session.shots, session.coords.toDip(target.region), session.coords, session.capturedAt) : null
+        : windowImage(session.pictures, target.window.id, window.bounds, session.capturedAt);
+    // Neither text nor a picture says nothing about the pick: it failed, and another pick or press may do better.
+    if (!read.snapshot && !image) {
+      this.send({ session: session.id, picking: true, state: "failed", target: chip, bundle: null, failure: "read" });
+      return;
+    }
     const bundle = buildBundle({
       kind: target.kind,
       unit: session.coords.unit,
       capturedAt: session.capturedAt,
-      window: target.window,
-      snapshot,
+      readAt: read.readAt,
+      window,
+      frame: process.platform === "win32" && !frame ? "approximate" : "visible",
+      snapshot: read.snapshot ?? { app: target.window.app_name, snapshot_id: "", complete: false, tree: { role: "window" } },
       displays: session.displays,
       inFront: inFrontOf(session.windows, target.window.id),
       region: target.kind === "region" ? target.region : undefined,
       image,
-      imageState: image ? "captured" : session.shots ? "failed" : process.platform === "darwin" ? "permission" : "failed",
-      textState,
+      imageState: image ? "captured" : (target.kind === "region" ? session.shots : session.pictures) === null && process.platform === "darwin" ? "permission" : "failed",
+      textState: read.snapshot ? "read" : "unavailable",
     });
-    this.deps.log.event("ask.read", { kind: target.kind, pieces: bundle.pieces.length, elements: bundle.elements.length, picture: image !== null, text: textState });
+    this.deps.log.event("ask.read", { kind: target.kind, pieces: bundle.pieces.length, elements: bundle.elements.length, picture: image?.source ?? "none", text: bundle.completeness.text, frame: bundle.window.frame, read_after_ms: read.readAt - session.capturedAt });
     this.send({ session: session.id, picking: true, state: "ready", target: chip, bundle, failure: null });
+  }
+
+  /** Windows' frames arrived: the outline and the hits use what a person sees. */
+  private applyFrames(session: Session, frames: Map<string, AdRect>): void {
+    if (this.session !== session || frames.size === 0) return;
+    session.windows = session.windows.map((window) => ({ ...window, bounds: frames.get(window.id) ?? window.bounds }));
+    const target = session.target;
+    const window = session.windows.find((candidate) => candidate.id === target.window.id) ?? target.window;
+    session.target = target.kind === "window" ? { kind: "window", window } : { ...target, window };
+    this.drawOverlays(session, this.deps.language().t);
   }
 
   private send(update: AskUpdate): void {
@@ -278,13 +347,14 @@ export class AskHost {
     if (this.ask && !this.ask.isDestroyed()) this.ask.webContents.send(ASK_UPDATE_CHANNEL, update);
   }
 
-  /** The pick is over; the small window stays for the answer (`sent`) or goes too (`close`). */
-  private endPicking(why: "sent" | "escape" | "page" | "closed" | "quit"): void {
+  /** The pick is over: its reads stop, the overlay hides, Escape is released; the small window stays for the answer (`sent`) or goes too (`close`). */
+  private endPicking(why: "sent" | "escape" | "page" | "closed" | "quit" | "failed" | "load_failed"): void {
     const session = this.session;
     this.session = null;
+    this.generation += 1;
+    this.deps.reader.cancel();
     for (const overlay of this.overlays) if (!overlay.window.isDestroyed()) overlay.window.hide();
-    if (this.escape) globalShortcut.unregister("Escape");
-    this.escape = false;
+    this.releaseEscape();
     if (!session) return;
     this.deps.log.event("ask.pick_ended", { why });
     if (this.last?.session === session.id) this.send({ ...this.last, picking: false });
@@ -293,14 +363,35 @@ export class AskHost {
 
   private close(why: "escape" | "page"): void {
     this.endPicking(why);
+    const ask = this.ask;
+    if (!ask || ask.isDestroyed() || !ask.isVisible()) return;
+    // The keyboard goes back to the app that had it: on Windows `blur` hands the foreground to the window under the
+    // small one (which hiding alone does not), on macOS the small window is a panel that never made the app active.
+    ask.blur();
     // Hidden, not closed: the page keeps what was typed for the next press.
-    this.ask?.hide();
+    ask.hide();
+    this.deps.windowsChanged();
   }
 
-  /** Escape belongs to the pick while it is up, wherever the keyboard is. */
+  /** Something the pick needs did not show: it ends, says so, and the next press makes the overlay again. */
+  private failPick(reason: string): void {
+    this.deps.log.event("ask.pick_failed", { reason });
+    this.close("page");
+    for (const overlay of this.overlays) if (!overlay.window.isDestroyed()) overlay.window.destroy();
+    this.overlays = [];
+    const { t } = this.deps.language();
+    this.deps.notify("ask-failed", t("native.ask.failedTitle"), t("native.ask.failed", { chord: this.deps.chord }));
+  }
+
   private holdEscape(): void {
+    if (this.escape) return;
     this.escape = globalShortcut.register("Escape", () => this.close("escape"));
     if (!this.escape) this.deps.log.event("ask.escape_taken", {});
+  }
+
+  private releaseEscape(): void {
+    if (this.escape) globalShortcut.unregister("Escape");
+    this.escape = false;
   }
 
   // --- the windows ------------------------------------------------------------
@@ -331,27 +422,33 @@ export class AskHost {
     if (process.platform === "darwin") window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", (event) => event.preventDefault());
-    const ready = window.loadFile(path.join(this.deps.distDir, "static", "pick.html")).then(
+    // Read from beside the archive when packaged, where `loadFile` can reach it (`statusPage.ts`).
+    const ready = window.loadFile(staticFile(this.deps.distDir, "pick.html")).then(
       () => true,
       (error: unknown) => {
-        this.deps.log.event("ask.overlay_load_failed", { detail: String(error) });
+        this.deps.log.event("ask.overlay_load_failed", loadFailureFields(error));
         return false;
       },
     );
     return { window, display, ready };
   }
 
-  /** Draws the press on every display's overlay and shows it, without taking the keyboard. */
+  /** Draws the press on every display's overlay and shows it, without taking the keyboard; one that cannot show fails the pick. */
   private async showOverlays(session: Session, t: TFunction<"translation">): Promise<void> {
     this.warm();
+    const shown = await Promise.all(this.overlays.map((overlay) => overlay.ready));
+    if (this.session !== session) return;
+    if (shown.includes(false) || this.overlays.some((overlay) => overlay.window.isDestroyed())) {
+      this.failPick("overlay");
+      return;
+    }
     for (const overlay of this.overlays) {
-      if (!(await overlay.ready) || this.session !== session || overlay.window.isDestroyed()) continue;
       this.drawOverlay(overlay, session, t);
       overlay.window.showInactive();
-      this.deps.log.event("ask.overlay_shown", { after_ms: Date.now() - session.capturedAt });
     }
+    this.deps.log.event("ask.overlay_shown", { after_ms: Date.now() - session.capturedAt });
     // Shown after the overlay, the small window stays above it.
-    if (this.session === session) this.ask?.moveTop();
+    this.ask?.moveTop();
   }
 
   private drawOverlays(session: Session, t: TFunction<"translation">): void {
@@ -372,10 +469,7 @@ export class AskHost {
   }
 
   private showAsk(url: string, target: Rectangle): void {
-    if (this.ask && (this.ask.isDestroyed() || this.askUrl !== url)) {
-      this.ask.destroy();
-      this.ask = null;
-    }
+    if (this.ask && (this.ask.isDestroyed() || this.askUrl !== url)) this.dropAsk();
     const bounds = askWindowBounds(target, screen.getDisplayMatching(target).workArea, this.ask?.getBounds().height);
     if (!this.ask) {
       const window = new BrowserWindow({
@@ -387,6 +481,9 @@ export class AskHost {
         maximizable: false,
         fullscreenable: false,
         skipTaskbar: true,
+        // On macOS a panel takes the keyboard without making the app active, so the app the operator was in is still
+        // active and gets the keyboard back when the panel hides.
+        ...(process.platform === "darwin" ? { type: "panel" as const } : {}),
         backgroundColor: this.deps.background,
         webPreferences: { preload: path.join(this.deps.distDir, "ask-preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: false },
       });
@@ -400,7 +497,7 @@ export class AskHost {
         this.deps.log.event("ask.window_refused", {});
         return { action: "deny" };
       });
-      // Whether the keyboard is with the small window while a pick is up is the focus split's one sign (D3); the log says when it comes and goes.
+      // Whether the keyboard is with the small window while a pick is up is the focus split's one sign (D3).
       window.on("focus", () => this.deps.log.event("ask.window_focus", { focused: true, picking: this.session !== null }));
       window.on("blur", () => this.deps.log.event("ask.window_focus", { focused: false, picking: this.session !== null }));
       window.on("closed", () => {
@@ -408,8 +505,16 @@ export class AskHost {
         this.ask = null;
         this.askUrl = null;
         this.endPicking("closed");
+        this.deps.windowsChanged();
       });
-      window.loadURL(url).catch((error: unknown) => this.deps.log.event("ask.load_failed", { detail: String(error) }));
+      // A page that did not load is not kept: the pick ends and the next press makes the window again.
+      window.loadURL(url).catch((error: unknown) => {
+        this.deps.log.event("ask.load_failed", loadFailureFields(error));
+        if (this.ask !== window) return;
+        if (this.session) this.endPicking("load_failed");
+        this.dropAsk();
+        this.deps.windowsChanged();
+      });
       this.ask = window;
       this.askUrl = url;
     } else {
@@ -419,11 +524,17 @@ export class AskHost {
     this.ask.setAlwaysOnTop(true, "screen-saver");
     if (this.deps.showInactive) this.ask.showInactive();
     else {
-      // The press asked for the small window, so the app takes the keyboard from whatever had it; macOS needs the app active for that.
-      if (process.platform === "darwin") app.focus({ steal: true });
       this.ask.show();
       this.ask.focus();
     }
+  }
+
+  /** The small window goes without its `closed` ending a later pick: it is no longer the small window when that fires. */
+  private dropAsk(): void {
+    const ask = this.ask;
+    this.ask = null;
+    this.askUrl = null;
+    if (ask && !ask.isDestroyed()) ask.destroy();
   }
 
   /** A message from the small window's own top frame, on the daemon origin it loaded. */

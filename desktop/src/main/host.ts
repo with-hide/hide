@@ -590,7 +590,7 @@ export class DesktopHost {
       if (!this.fromShell(event) || !this.cli) return "failed";
       const answer = await allowFirewall(process.platform, this.cli.path, (file, args, timeoutMs) =>
         this.firewallRunner.run(file, args, timeoutMs, this.childEnvironment()).catch(
-          (error: unknown): ChildResult => ({ code: null, signal: null, stdout: "", stderr: "", timedOut: false, spawnError: String(error) }),
+          (error: unknown): ChildResult => ({ code: null, signal: null, stdout: "", stderr: "", timedOut: false, truncated: false, spawnError: String(error) }),
         ),
       );
       this.log.event("firewall.asked", { answer });
@@ -784,9 +784,9 @@ export class DesktopHost {
     });
   }
 
-  /** The daemon URL the main window loads (its token in the hash), while a core is attached or being looked for again. */
+  /** The daemon URL the main window loads (its token in the hash), while a core answers; a lost one gives none, so nothing opens a page on it. */
   daemonUrl(): string | null {
-    return this.state.kind === "attached" || this.state.kind === "lost" ? this.state.url : null;
+    return this.state.kind === "attached" ? this.state.url : null;
   }
 
   /**
@@ -1209,7 +1209,7 @@ export class DesktopHost {
   private runChild(file: string, args: readonly string[], timeoutMs: number, env: Record<string, string | undefined>): Promise<ChildResult> {
     const run = this.cliChain.then(() =>
       this.quitting
-        ? { code: null, signal: null, stdout: "", stderr: "", timedOut: false, spawnError: "host is quitting" }
+        ? { code: null, signal: null, stdout: "", stderr: "", timedOut: false, truncated: false, spawnError: "host is quitting" }
         : this.runner.run(file, args, timeoutMs, env),
     );
     this.cliChain = run.catch(() => undefined);

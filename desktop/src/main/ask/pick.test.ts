@@ -30,8 +30,8 @@ describe("a pick", () => {
     expect(inFrontOf(windows, "chat")).toEqual([]);
   });
 
-  it("makes a region from a drag in any direction, and a press that barely moved is a click", () => {
+  it("makes a region from a drag in any direction, never an empty one", () => {
     expect(dragRegion({ x: 500, y: 400 }, { x: 300, y: 250 })).toEqual({ x: 300, y: 250, width: 200, height: 150 });
-    expect(dragRegion({ x: 500, y: 400 }, { x: 502, y: 403 })).toBeNull();
+    expect(dragRegion({ x: 500, y: 400 }, { x: 500, y: 403 })).toEqual({ x: 500, y: 400, width: 1, height: 3 });
   });
 });

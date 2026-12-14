@@ -10,6 +10,7 @@
 
 import { ASK_BUNDLE_VERSION, ASK_LIMITS, type AskBounds, type AskBundle, type AskElement, type AskImage, type AskList, type AskPiece, type AskRect } from "../../../../web/src/hostAsk";
 import type { AdNode, AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
+import { area, contains, intersect } from "./rect";
 
 /** agent-desktop's action names as the bundle spells them. */
 const ACTIONS: Readonly<Record<string, string>> = { Click: "click", SetValue: "set-value", TypeText: "type", Scroll: "scroll", Select: "select", Toggle: "toggle", Expand: "expand", Collapse: "collapse" };
@@ -39,7 +40,11 @@ export type BundleInput = {
   kind: "window" | "region";
   unit: "point" | "pixel";
   capturedAt: number;
+  /** When the window's tree was read. */
+  readAt: number;
+  /** The picked window, `bounds` being its visible frame when `frame` says so. */
   window: AdWindow & { bounds: AdRect };
+  frame: AskBundle["window"]["frame"];
   snapshot: AdSnapshot;
   /** The displays' bounds, in `unit`. */
   displays: readonly AdRect[];
@@ -53,19 +58,7 @@ export type BundleInput = {
 };
 
 const clean = (text: string | undefined): string => (text ?? "").replace(/[\u200b\ufeff]/g, "").trim();
-const cut = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max)}…(+${text.length - max})`);
 const rect = (b: AdRect): AskRect => [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)];
-const area = (b: AdRect): number => Math.max(0, b.width) * Math.max(0, b.height);
-
-function intersect(a: AdRect, b: AdRect): AdRect | null {
-  const x = Math.max(a.x, b.x);
-  const y = Math.max(a.y, b.y);
-  const right = Math.min(a.x + a.width, b.x + b.width);
-  const bottom = Math.min(a.y + a.height, b.y + b.height);
-  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null;
-}
-
-const contains = (outer: AdRect, inner: AdRect): boolean => inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
 
 /**
  * Whether some of `b` showed at the press: inside the window and a display,
@@ -110,6 +103,12 @@ export function buildBundle(input: BundleInput): AskBundle {
   const elements: AskElement[] = [];
   let focus: AskBundle["focus"] = null;
 
+  // A text past its cap keeps its first characters and an ellipsis, within the cap, and the cut is counted.
+  const cut = (text: string, max: number): string => {
+    if (text.length <= max) return text;
+    drop("cut");
+    return `${text.slice(0, max - 1)}…`;
+  };
   const bounds = (b: AdRect | undefined): AskBounds | null => (b ? { screen: rect(b), window: rect({ ...b, x: b.x - win.x, y: b.y - win.y }) } : null);
 
   const visit = (node: AdNode, depth: number, labelAbove: string, inWeb: boolean) => {
@@ -124,6 +123,12 @@ export function buildBundle(input: BundleInput): AskBundle {
       lists.push({ role: ROLES[role] ?? role, shown: kids.length, total: null, range: "loaded" });
     }
     let coverage: Pick<AskPiece, "coverage" | "covered" | "confidence"> = {};
+    if (region && !node.bounds && role !== "window") {
+      // With no place on the screen it cannot be shown to lie in the region: a control or a leaf is left out and counted, a container walked.
+      if (kids.length === 0 || CONTROLS.has(role)) drop("unplaced");
+      else for (const child of kids) visit(child, depth, labelAbove, web);
+      return;
+    }
     if (region && node.bounds && role !== "window") {
       const inside = intersect(node.bounds, region);
       if (!inside) {
@@ -179,36 +184,42 @@ export function buildBundle(input: BundleInput): AskBundle {
   visit(input.snapshot.tree, 0, "", false);
 
   let kept = prune(pieces);
-  // Over the cap: what did not show goes first, then the oldest lines from the top, never the newest at the bottom, where a composer and the latest messages sit.
-  const size = (list: readonly Drafted[]) => list.reduce((sum, piece) => sum + piece.text.length + (piece.value?.length ?? 0), 0);
-  if (size(kept) > ASK_LIMITS.textChars) {
-    const before = kept.filter((piece) => !piece.structural).length;
-    kept = prune(kept.filter((piece) => piece.visible || piece.structural));
-    drop("offscreen", before - kept.filter((piece) => !piece.structural).length);
-  }
-  if (size(kept) > ASK_LIMITS.textChars) {
-    const tail: Drafted[] = [];
-    let total = 0;
-    for (const piece of [...kept].reverse()) {
-      const length = piece.text.length + (piece.value?.length ?? 0);
-      if (total + length > ASK_LIMITS.textChars) {
-        if (!piece.structural) drop("over_budget");
+  // Over the cap: what did not show goes first, from the top, then the oldest lines from the top, never the newest at
+  // the bottom, where a composer and the latest messages sit; a window whose text is all off screen keeps its newest.
+  const length = (piece: Drafted) => piece.text.length + (piece.value?.length ?? 0);
+  let total = kept.reduce((sum, piece) => sum + length(piece), 0);
+  if (total > ASK_LIMITS.textChars) {
+    const left = [...kept];
+    for (let index = 0; index < left.length && total > ASK_LIMITS.textChars; ) {
+      const piece = left[index]!;
+      if (piece.structural || piece.visible) {
+        index += 1;
         continue;
       }
-      tail.unshift(piece);
-      total += length;
+      left.splice(index, 1);
+      total -= length(piece);
+      drop("offscreen");
     }
-    kept = prune(tail);
+    while (total > ASK_LIMITS.textChars) {
+      const oldest = left.findIndex((piece) => !piece.structural);
+      if (oldest < 0) break;
+      total -= length(left[oldest]!);
+      left.splice(oldest, 1);
+      drop("over_budget");
+    }
+    kept = prune(left);
   }
-  let shownElements = elements;
-  if (shownElements.length > ASK_LIMITS.elements) {
-    const visibleOnly = shownElements.filter((element) => element.visible);
-    drop("offscreen_elements", shownElements.length - visibleOnly.length);
-    shownElements = visibleOnly;
+  // Over the element cap: what did not show goes first, from the end, then the end of the list (report-round3-context).
+  const shownElements = [...elements];
+  while (shownElements.length > ASK_LIMITS.elements) {
+    const hidden = shownElements.findLastIndex((element) => !element.visible);
+    if (hidden < 0) break;
+    shownElements.splice(hidden, 1);
+    drop("offscreen_elements");
   }
   if (shownElements.length > ASK_LIMITS.elements) {
     drop("elements", shownElements.length - ASK_LIMITS.elements);
-    shownElements = shownElements.slice(-ASK_LIMITS.elements);
+    shownElements.length = ASK_LIMITS.elements;
   }
 
   // A list the app reported its total for is noted before a web list, then the longest first.
@@ -219,8 +230,9 @@ export function buildBundle(input: BundleInput): AskBundle {
     kind: input.kind,
     unit: input.unit,
     capturedAt: input.capturedAt,
+    readAt: input.readAt,
     app: { name: input.snapshot.app || input.window.app_name, pid: input.window.pid },
-    window: { id: input.window.id, title: cut(clean(input.window.title), ASK_LIMITS.nameChars), bounds: rect(win), url: addressOf(input.snapshot.tree) },
+    window: { id: input.window.id, title: cut(clean(input.window.title), ASK_LIMITS.nameChars), bounds: rect(win), frame: input.frame, url: addressOf(input.snapshot.tree) },
     focus,
     pieces: kept.map(published),
     elements: shownElements,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fallbackScreen, fallbackScript, statusPageFile } from "./statusPage";
+import { fallbackScreen, fallbackScript, staticFile, statusPageFile } from "./statusPage";
 
 const WORDS = {
   lang: "en",
@@ -20,6 +20,11 @@ describe("the status page file", () => {
     expect(file("/Applications/hide.app/Contents/Resources/app.asar/dist")).toBe("/Applications/hide.app/Contents/Resources/app.asar.unpacked/dist/static/status.html");
     expect(file("C:\\Program Files\\hide\\resources\\app.asar\\dist")).toBe("C:/Program Files/hide/resources/app.asar.unpacked/dist/static/status.html");
     expect(file("/Applications/hide.app/Contents/Resources/app.asar/dist")).not.toMatch(/app\.asar\/dist/);
+  });
+
+  // The pick overlay and the tray icon are read from the same folder; a packaged app that loaded them from inside the archive got ERR_FILE_NOT_FOUND.
+  it("reads every static file the host loads from beside the archive", () => {
+    for (const name of ["pick.html", "tray.png"]) expect(staticFile("/Applications/hide.app/Contents/Resources/app.asar/dist", name).replace(/\\/g, "/")).toBe(`/Applications/hide.app/Contents/Resources/app.asar.unpacked/dist/static/${name}`);
   });
 
   it("stays where an unpackaged run keeps it, and does not unpack twice", () => {

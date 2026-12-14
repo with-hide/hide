@@ -2,7 +2,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { app, globalShortcut, Menu } from "electron";
+import { app, BrowserWindow, globalShortcut, Menu } from "electron";
 import { loadEnv } from "./env";
 import { DesktopHost } from "./host";
 import { HostLog } from "./log";
@@ -13,10 +13,12 @@ import { HostLanguage, languageFile } from "./language";
 import { recordUncaught } from "./uncaught";
 import { APP_ID } from "./notificationPermission";
 import { registerRemoteScheme } from "./remoteScreens";
-import { AgentDesktop, locateAgentDesktop } from "./ask/agentDesktop";
+import { AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from "./ask/agentDesktop";
 import { AskHost } from "./ask/askHost";
 import { AskHotkey, askAccelerator, askChord, askHotkeyFile, askSupported } from "./ask/hotkey";
 import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
+import { lastWindowClosed } from "./resident";
+import { WindowFrames } from "./ask/winFrames";
 import type { AskHotkeyItem } from "./menu";
 
 declare const __HIDE_BACKGROUND__: string;
@@ -63,9 +65,13 @@ if (!app.requestSingleInstanceLock()) {
   // so Ask with a hotkey answers with no window open; Windows and Linux reopen
   // and quit from the tray. A ready update is installed by quitting then
   // (macOS and Windows), and the core and its agents keep running.
-  app.on("window-all-closed", () => {
-    if (host.installOnWindowClose()) app.quit();
-  });
+  // Ask with a hotkey's own windows waiting hidden do not count, so they never keep a ready update from installing (`resident.ts`).
+  let ask: AskHost | null = null;
+  const lastWindowCheck = () => {
+    if (lastWindowClosed(BrowserWindow.getAllWindows(), (window) => ask?.owns(window) ?? false) && host.installOnWindowClose()) app.quit();
+  };
+  app.on("browser-window-created", (_event, window) => window.on("closed", () => setImmediate(lastWindowCheck)));
+  app.on("window-all-closed", lastWindowCheck);
 
   // Ask with a hotkey (D1, D5): the reader the app ships, the switch, and the session they drive; none on a system without the feature.
   const readerFile = askSupported(process.platform)
@@ -73,7 +79,6 @@ if (!app.requestSingleInstanceLock()) {
     : null;
   if (askSupported(process.platform) && !readerFile) log.event("ask.reader_missing", { packaged: app.isPackaged });
   const chord = askChord(process.platform);
-  let ask: AskHost | null = null;
   let hotkey: AskHotkey | null = null;
   let tray: HostTray | null = null;
   const askItem = (): AskHotkeyItem | undefined => (hotkey ? { on: hotkey.on, chord, toggle: (on) => setHotkey(on) } : undefined);
@@ -131,14 +136,16 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(
     () => {
       if (readerFile) {
-        const reader = new AgentDesktop(readerFile, () => env.inherited);
+        const reader = new AgentDesktop(readerFile, () => readerEnvironment(env.inherited), readerHome(app.getPath("userData")));
         ask = new AskHost({
           log,
           reader,
+          frames: process.platform === "win32" ? new WindowFrames(() => readerEnvironment(env.inherited)) : null,
           daemonUrl: () => host.daemonUrl(),
           openHide: () => host.openHideBot(),
           language: () => ({ code: language.language, t: language.t }),
           notify: (id, title, body) => host.notifyHost(id, title, body),
+          windowsChanged: () => setImmediate(lastWindowCheck),
           distDir: __dirname,
           chord,
           background: __HIDE_BACKGROUND__,
@@ -149,7 +156,7 @@ if (!app.requestSingleInstanceLock()) {
         if (started === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
         if (started === "on") ask.warm();
       }
-      if (hasTray(process.platform)) tray = new HostTray(trayIconFile(path.join(__dirname, "static")), () => host.reopen("tray"));
+      if (hasTray(process.platform)) tray = new HostTray(trayIconFile(__dirname), () => host.reopen("tray"));
       showMenu(current, true);
       host.start();
     },

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { holdsPinned, pinnedTarget } from "./agent-desktop.mjs";
+import { checkOutput, holdsPinned, pinnedTarget } from "./agent-desktop.mjs";
 
 const contract = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "..", "..", "contracts", "agent-desktop.json"), "utf8"));
 const dirs = [];
@@ -29,5 +29,17 @@ describe("the pinned agent-desktop", () => {
     expect(holdsPinned(dir, { "agent-desktop": sha })).toBe(true);
     expect(holdsPinned(dir, { "agent-desktop": "0".repeat(64) })).toBe(false);
     expect(holdsPinned(dir, { "agent-desktop": sha, "agent-desktop-macos-helper": sha })).toBe(false);
+  });
+
+  it("refuses an output folder holding anything but the reader's files, and takes an empty or a reader-only one", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-desktop-out-"));
+    dirs.push(dir);
+    const files = { "agent-desktop": "0".repeat(64) };
+    expect(() => checkOutput(path.join(dir, "missing"), files)).not.toThrow();
+    fs.writeFileSync(path.join(dir, "agent-desktop"), "old");
+    expect(() => checkOutput(dir, files)).not.toThrow();
+    fs.writeFileSync(path.join(dir, "notes.md"), "mine");
+    expect(() => checkOutput(dir, files)).toThrow(/notes\.md/);
+    expect(fs.readFileSync(path.join(dir, "notes.md"), "utf8")).toBe("mine");
   });
 });
