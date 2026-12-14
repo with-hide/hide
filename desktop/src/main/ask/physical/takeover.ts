@@ -341,7 +341,7 @@ export class Takeover {
     }
     this.running = null;
     if (this.quitting) return;
-    this.deps.log.event("ask.screen_ran", { request: request.id, outcome: outcome.outcome, restored: outcome.restored, refocused: outcome.refocused, typed: outcome.typed, elapsed_ms: Date.now() - started, ...(outcome.code ? { code: outcome.code } : {}) });
+    this.deps.log.event("ask.screen_ran", { request: request.id, outcome: outcome.outcome, restored: outcome.restored, refocused: outcome.refocused, typed: outcome.typed, elapsed_ms: Date.now() - started, ...(outcome.code ? { code: outcome.code } : {}), ...(outcome.check ? { check: outcome.check } : {}) });
     this.keepFor(request.conversationId, { id: request.id, outcome: outcome.outcome, did: outcome.restored ? outcome.did : `${outcome.did}; the window in front or the pointer could not be put back` });
     const action = request.action;
     const view: MiniView = {

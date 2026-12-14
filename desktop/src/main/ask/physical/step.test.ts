@@ -37,13 +37,19 @@ type World = {
   address: string | null;
   /** The field's value cannot be read. */
   unreadable: boolean;
+  /** A rich editor: no value, its text in a child (`readFieldText`). */
+  rich: boolean;
+  /** Where the read says the keyboard is once the field holds it: the field, or the page around it (Windows). */
+  focusOn: "field" | "page";
+  /** The erase key does nothing. */
+  eraseIgnored: boolean;
 };
 
 const TARGET: AdWindow = { id: "w-kakao", title: "Friends", app_name: "KakaoTalk", pid: 11, bounds: { x: 100, y: 100, width: 400, height: 640 }, is_focused: false };
 const OTHER: AdWindow = { id: "w-hide", title: "Hide", app_name: "Hide", pid: 12, bounds: { x: 600, y: 0, width: 800, height: 900 }, is_focused: true };
 
 function world(overrides: Partial<World> = {}): World {
-  return { windows: [TARGET, OTHER], front: OTHER.id, cursor: { x: 5, y: 6, unit: "point" }, log: [], value: "", fieldFocused: false, stealAfterReads: null, blurAfter: null, stuck: false, stopOn: null, gone: false, twin: false, drops: false, pointerStuck: false, cutOn: null, operatorTypesAfter: null, address: null, unreadable: false, ...overrides };
+  return { windows: [TARGET, OTHER], front: OTHER.id, cursor: { x: 5, y: 6, unit: "point" }, log: [], value: "", fieldFocused: false, stealAfterReads: null, blurAfter: null, stuck: false, stopOn: null, gone: false, twin: false, drops: false, pointerStuck: false, cutOn: null, operatorTypesAfter: null, address: null, unreadable: false, rich: false, focusOn: "field", eraseIgnored: false, ...overrides };
 }
 
 /** The target window's tree where the window stands now: the Search button and the Message field move with it. */
@@ -54,9 +60,18 @@ function tree(w: World): AdNode {
     { role: "button", name: "Search", ref_id: "@s1:e2", bounds: { x: 455 + dx, y: 115 + dy, width: 30, height: 30 } },
     ...(w.twin ? [{ role: "button", name: "Search", ref_id: "@s1:e3", bounds: { x: 488 + dx, y: 115 + dy, width: 30, height: 30 } }] : []),
     ...(w.address ? [{ role: "webarea", value: w.address }] : []),
-    { role: "textfield", name: "Message", ref_id: "@s1:e4", ...(w.unreadable ? {} : { value: w.value }), states: w.fieldFocused ? ["focused"] : [], bounds: { x: 120 + dx, y: 700 + dy, width: 300, height: 24 } },
+    {
+      role: "textfield",
+      name: "Message",
+      ref_id: "@s1:e4",
+      ...(w.unreadable || w.rich ? {} : { value: w.value }),
+      ...(w.rich && w.value ? { children: [{ role: "statictext", name: w.value }] } : {}),
+      states: w.fieldFocused && w.focusOn === "field" ? ["focused"] : [],
+      bounds: { x: 120 + dx, y: 700 + dy, width: 300, height: 24 },
+    },
   ];
-  return { role: "window", children: w.gone ? [] : nodes };
+  const page: AdNode = { role: "group", ref_id: "@s1:e1", states: w.fieldFocused && w.focusOn === "page" ? ["focused"] : [], bounds: { x: 100 + dx, y: 100 + dy, width: 400, height: 640 }, children: w.gone ? [] : nodes };
+  return { role: "window", children: [page] };
 }
 
 function tool(w: World, stop: { stopped: boolean; restoring: boolean }): HeadedTool {
@@ -114,7 +129,7 @@ function tool(w: World, stop: { stopped: boolean; restoring: boolean }): HeadedT
     async press(key, id) {
       step(`press ${key} ${id}`);
       if (key === "cmd+a") selected = true;
-      if (key === "backspace" && selected) {
+      if (key === "backspace" && selected && !w.eraseIgnored) {
         w.value = "";
         selected = false;
       }
@@ -264,6 +279,35 @@ describe("what a screen step never does", () => {
     expect(blind.log.filter((line) => line.startsWith("type"))).toHaveLength(1);
     const short = world({ unreadable: true });
     expect(await run(message("type", "hi"), short)).toMatchObject({ outcome: "unconfirmed", typed: 0 });
+  });
+
+  // Review S2, S3 (round 3): a rich editor's draft is its text, as the act reads it.
+  it("takes a rich editor's text for its draft: a draft changed while asked takes nothing, an emptying it cannot read back is not done", async () => {
+    const changed = world({ rich: true, value: "new draft" });
+    expect(await run(message("type", "hi", "old draft"), changed)).toMatchObject({ outcome: "failed", code: "target_changed", check: "field_value" });
+    expect(changed.log.filter((line) => line.startsWith("type") || line.startsWith("press"))).toEqual([]);
+    const same = world({ rich: true, value: "draft" });
+    expect(await run(message("type", "!", "draft"), same)).toMatchObject({ outcome: "done", typed: 1 });
+    const ignored = world({ rich: true, value: "draft", eraseIgnored: true });
+    expect(await run(message("fill", "", "draft"), ignored)).toMatchObject({ outcome: "unconfirmed" });
+    const emptied = world({ unreadable: true, value: "" });
+    expect(await run(message("fill", "", ""), emptied)).toMatchObject({ outcome: "unconfirmed" });
+  });
+
+  // Verify round 4: Windows' agent-desktop marks the page focused, not the edit; the typing goes to the field's own ref.
+  it("types into the field it clicked when the read marks the page around it focused", async () => {
+    const w = world({ focusOn: "page" });
+    const outcome = await run(message("type", "a".repeat(TYPE_CHUNK + 3)), w);
+    expect(outcome).toMatchObject({ outcome: "done", typed: TYPE_CHUNK + 3 });
+    expect(w.log.filter((line) => line.startsWith("type")).every((line) => line.startsWith("type @s1:e4"))).toBe(true);
+  });
+
+  // Review S9 (round 3): a whole-window scroll still checks the page it was asked on.
+  it("scrolls a whole window only on the page it was asked on", async () => {
+    const w = world({ address: "https://example.test/b" });
+    const outcome = await run({ kind: "scroll", app: "KakaoTalk", windowId: TARGET.id, windowTitle: "Friends", address: "https://example.test/a", label: "down scroll", point: { x: 300, y: 420, unit: "point" }, direction: "down", amount: 2, whole: true }, w);
+    expect(outcome).toMatchObject({ outcome: "failed", code: "target_changed", check: "address" });
+    expect(w.log.filter((line) => line.startsWith("wheel"))).toEqual([]);
   });
 
   it("types no further part once the field holds more than what was typed so far", async () => {

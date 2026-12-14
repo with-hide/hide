@@ -7,17 +7,17 @@
 //! in the order they came, and tries a note again every second until the
 //! host answers it or the host that holds its request no longer runs here,
 //! when the host's questions go with it (review S6). It keeps one note per
-//! request, the newest (an answer takes the place of where it was asked),
-//! so what waits is bounded by the requests the running hosts hold (at most
-//! four each, `MAX_ASKING` in the host): nothing a host still holds is
-//! dropped. A host that answers that it does not hold a request it was told
+//! request, the newest, an answer never giving way to a late note of where
+//! the request was asked; what waits is capped well past what running hosts
+//! hold (four requests each), and at the cap the notes of where something
+//! was asked go before any answer (review O5). A host that answers that it does not hold a request it was told
 //! was asked ended it, so that question goes too (review S5). A withdrawal
 //! reads which hosts run when it runs, and takes only questions asked
 //! before that read, so a host that registered meanwhile keeps its own
 //! (review S7).
 
 use std::collections::VecDeque;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -34,6 +34,12 @@ const NOTE_TIMEOUT: Duration = Duration::from_secs(5);
 const NOTE_ANSWER_BYTES: u64 = 1024;
 /// How often notes a host did not answer are tried again.
 const RETRY_EVERY: Duration = Duration::from_secs(1);
+/// Notes waiting for a host: far past what running hosts hold (four
+/// requests each), so it is reached only when a host stops answering.
+const MAX_WAITING: usize = 64;
+/// Jobs handed in and not yet taken; past it a job is dropped and logged,
+/// a withdrawal being asked again by the next registration (review O5).
+const MAX_QUEUED: usize = 256;
 
 enum Job {
     Note { id: String, body: Value },
@@ -42,14 +48,14 @@ enum Job {
 
 /// The one owner of the notes to the desktop host.
 pub struct ScreenNotes {
-    jobs: Option<Sender<Job>>,
+    jobs: Option<SyncSender<Job>>,
 }
 
 impl ScreenNotes {
     /// Starts the notes' thread. It holds the core weakly, so it ends with
     /// the daemon once every sender is gone.
     pub fn start(control: Arc<BrowserControl>, core: Weak<CoreHandle>) -> Arc<Self> {
-        let (jobs, taken) = std::sync::mpsc::channel();
+        let (jobs, taken) = std::sync::mpsc::sync_channel(MAX_QUEUED);
         let spawned = std::thread::Builder::new()
             .name("screen-notes".into())
             .spawn(move || run(&taken, &control, &core));
@@ -94,15 +100,13 @@ impl ScreenNotes {
             Job::Note { id, .. } => Some(id.clone()),
             Job::Withdraw => None,
         };
-        if !self
-            .jobs
-            .as_ref()
-            .is_some_and(|jobs| jobs.send(job).is_ok())
-        {
+        let handed = self.jobs.as_ref().map(|jobs| jobs.try_send(job));
+        if !matches!(handed, Some(Ok(()))) {
             hide_core::diagnostic!(json!({
                 "component": "ask_act",
                 "kind": "app.screen_note_unsent",
                 "request": id,
+                "full": matches!(handed, Some(Err(TrySendError::Full(_)))),
             }));
         }
     }
@@ -118,10 +122,7 @@ fn run(taken: &Receiver<Job>, control: &BrowserControl, core: &Weak<CoreHandle>)
         };
         let Some(core) = core.upgrade() else { return };
         match job {
-            Ok(Job::Note { id, body }) => {
-                waiting.retain(|(held, _)| *held != id);
-                waiting.push_back((id, body));
-            }
+            Ok(Job::Note { id, body }) => keep(&mut waiting, id, body),
             Ok(Job::Withdraw) => {
                 let before = hide_core::links::now_ms();
                 core.desk_withdraw_screen_asks(control.owner_marks(), before);
@@ -153,6 +154,31 @@ fn run(taken: &Receiver<Job>, control: &BrowserControl, core: &Weak<CoreHandle>)
     }
 }
 
+/// Keeps one note per request: the newest, except that where a request was
+/// asked never takes the place of how it was answered, which the host needs
+/// to end it (review S6: the answer can come before the note of where it
+/// was asked); past `MAX_WAITING` the oldest note of where something was
+/// asked goes first, logged, and an answer only when none is left (review O5).
+fn keep(waiting: &mut VecDeque<(String, Value)>, id: String, body: Value) {
+    let answer = |body: &Value| body.get("answer").is_some();
+    if let Some(at) = waiting.iter().position(|(held, _)| *held == id) {
+        if answer(&waiting[at].1) && !answer(&body) {
+            return;
+        }
+        waiting.remove(at);
+    }
+    waiting.push_back((id, body));
+    while waiting.len() > MAX_WAITING {
+        let at = waiting
+            .iter()
+            .position(|(_, body)| !answer(body))
+            .unwrap_or(0);
+        if let Some((gone, _)) = waiting.remove(at) {
+            lost(&gone, "full");
+        }
+    }
+}
+
 /// The process id a request id names (`s-<pid>-…`, `Takeover` in the host).
 fn host_of(id: &str) -> Option<i32> {
     id.strip_prefix("s-")?.split_once('-')?.0.parse().ok()
@@ -169,7 +195,30 @@ fn lost(id: &str, why: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::host_of;
+    use super::{MAX_WAITING, host_of, keep};
+    use serde_json::json;
+    use std::collections::VecDeque;
+
+    /// Review S6: an answer that has not reached the host yet is never
+    /// replaced by the late note of where its request was asked, and a newer
+    /// answer still takes an older one's place; review O5: past the cap the
+    /// notes of where something was asked go first, never an answer.
+    #[test]
+    fn an_answer_outlives_a_late_note_of_where_it_was_asked() {
+        let mut waiting = VecDeque::new();
+        keep(&mut waiting, "s-1-a".into(), json!({"id": "s-1-a", "answer": {"allow": true}}));
+        keep(&mut waiting, "s-1-a".into(), json!({"id": "s-1-a", "asked": "thread"}));
+        assert_eq!(waiting.len(), 1);
+        assert!(waiting[0].1.get("answer").is_some());
+        keep(&mut waiting, "s-1-a".into(), json!({"id": "s-1-a", "answer": {"allow": false}}));
+        assert_eq!(waiting[0].1["answer"]["allow"], false);
+
+        for at in 0..MAX_WAITING {
+            keep(&mut waiting, format!("s-1-q{at}"), json!({"asked": "thread"}));
+        }
+        assert_eq!(waiting.len(), MAX_WAITING);
+        assert!(waiting.iter().any(|(id, _)| id == "s-1-a"), "the answer stays");
+    }
 
     #[test]
     fn a_request_names_the_host_process_that_holds_it() {

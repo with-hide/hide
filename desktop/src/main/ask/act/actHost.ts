@@ -170,7 +170,8 @@ const isPermission = (error: unknown): boolean =>
  * never reads back stops the step after its first part (`runScreenStep`).
  */
 function markOf(field: AdNode | null | undefined): { valueMark?: string } {
-  return field ? { valueMark: valueMark(field.value ?? "") } : {};
+  // The same text the act reads and verifies a field by (`readFieldText`): a rich editor's draft is its text (review S2).
+  return field ? { valueMark: valueMark(readFieldText(field)) } : {};
 }
 
 function physicalReasonFrom(attempts: readonly ActStepAttempt[]): ActPhysicalReason {
@@ -714,6 +715,8 @@ export class ActHost {
       container = findScrollContainer(current.snapshot.tree);
       direction = action.direction!;
     }
+    // A screen step scrolls the whole window only when no list stood there from the start; one that went meanwhile is gone (review S9).
+    const listed = container !== null;
 
     // Each rung moves the container; scrolling to an element repeats a rung while the list moves and the element is still out of view.
     const rungs: { step: string; run: (at: ReadSession, box: AdNode | null) => ((ms: number) => Promise<unknown>) | null }[] = [
@@ -776,6 +779,7 @@ export class ActHost {
       }
     }
 
+    if (listed && !container) return gone();
     const reason: ActPhysicalReason = attempts.length === 0 ? "no_scrollable_container" : physicalReasonFrom(attempts);
     return this.needsPhysical(
       "Background scroll did not bring the view where it was asked; physical wheel scroll is needed",

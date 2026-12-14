@@ -179,6 +179,22 @@ describe("screen control asks before anything moves", () => {
     expect(refused.takeover).toBeUndefined();
   });
 
+  // Review S6 (round 3): the answer can reach the host before the note of where its request was asked; that late note
+  // reopens nothing and the request ends once.
+  it("ends a request once when its answer comes before the note of where it was asked", async () => {
+    const h = harness([needsPhysical()]);
+    const id = await opened(h);
+    expect(h.takeover.note(answer(id, true))).toEqual({ known: true });
+    expect(h.takeover.note({ id, asked: "thread" })).toEqual({ known: false });
+    await tick();
+    expect(h.runs).toHaveLength(1);
+    h.runs[0]!.finish(done);
+    await h.idle();
+    expect(h.takeover.note(answer(id, true))).toEqual({ known: true });
+    await tick();
+    expect(h.runs).toHaveLength(1);
+  });
+
   // Review S5: a request hided could not place, or never said where it did, is decided nowhere else: it ends failed.
   it("ends a request hided could not place as failed, which no mini answer runs", async () => {
     for (const unplaced of ["failed", "unheard"] as const) {
