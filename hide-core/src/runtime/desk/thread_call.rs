@@ -2268,7 +2268,7 @@ pub(super) mod tests {
     /// when unsure.
     #[test]
     fn hotkey_prompt_carries_agent_neutral_app_act_guidance() {
-        let prompt = super::with_context("답장 써줘", "Slack · Self DM\nfield @s1:e2");
+        let prompt = crate::runtime::desk::with_context("답장 써줘", "Slack · Self DM\nfield @s1:e2");
         for phrase in [
             "hide app read",
             "hide app fill",
