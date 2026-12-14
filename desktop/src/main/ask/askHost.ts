@@ -356,6 +356,9 @@ export class AskHost {
         this.deps.log.event("ask.window_refused", {});
         return { action: "deny" };
       });
+      // Whether the keyboard is with the small window while a pick is up is the focus split's one sign (D3); the log says when it comes and goes.
+      window.on("focus", () => this.deps.log.event("ask.window_focus", { focused: true, picking: this.session !== null }));
+      window.on("blur", () => this.deps.log.event("ask.window_focus", { focused: false, picking: this.session !== null }));
       window.on("closed", () => {
         if (this.ask !== window) return;
         this.ask = null;
