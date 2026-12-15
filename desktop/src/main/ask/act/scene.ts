@@ -14,9 +14,9 @@ import { hiddenByState } from "../roles";
 import { holds, intersect } from "../rect";
 import { isSendControl, type PhysicalPoint, type PhysicalTarget } from "./contract";
 import { alike, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, shownWhole } from "./find";
-import { pressSends, takesPress } from "./press";
+import { isOwnControl, pressSends, takesPress } from "./press";
 import { scrolls, scrollsOnly } from "./scroll";
-import { isSecure } from "./box";
+import { isEditable, isSecure } from "./box";
 
 export type SceneRead = { window: { pid: number; bounds?: AdRect }; snapshot: AdSnapshot };
 
@@ -114,6 +114,11 @@ function shownPart(frame: AdRect, nodes: readonly AdNode[]): AdRect | null {
  * stands at a place not known and so may (`shownPart`).
  */
 function pointOf(frame: AdRect, lines: readonly (readonly AdNode[])[], unit: "point" | "pixel"): PhysicalPoint | null {
+  return pointIn(shownOf(frame, lines), unit);
+}
+
+/** Where `parts` show at once, as `pointOf` tells it; null as it is. */
+function shownOf(frame: AdRect, lines: readonly (readonly AdNode[])[]): AdRect | null {
   const line = new Set(lines.flat());
   if ([...line].some((node) => hiddenByState(node.states))) return null;
   const parts = lines.map((way) => way[way.length - 1]!);
@@ -123,7 +128,7 @@ function pointOf(frame: AdRect, lines: readonly (readonly AdNode[])[], unit: "po
   const limits = [...line].filter((node) => scrolls(node) || holders.includes(node) || between.includes(node));
   // The window itself is told by its frame, whether or not its tree gives its place.
   const root = lines[0]?.[0];
-  return pointIn(shownPart(frame, [...limits, ...parts].filter((node) => node !== root || node.bounds)), unit);
+  return shownPart(frame, [...limits, ...parts].filter((node) => node !== root || node.bounds));
 }
 
 /** Where the mouse, or a wheel sent in the background, goes for `nodes` of `tree`, as `pointOf` tells it; the window's own middle with none. */
@@ -134,6 +139,36 @@ export function pointFor(frame: AdRect, tree: AdNode, nodes: readonly AdNode[], 
 
 /** Whether `node` may be what stands at `point`: its place holds it, or it is drawn over the window at a place the read does not know. */
 const standsAt = (node: AdNode, point: PhysicalPoint): boolean => !hiddenByState(node.states) && (node.bounds ? holds(node.bounds, point) : OVER_ROLES.has(node.role));
+
+/** What is drawn inside `node` at `point` and takes a press or words of its own, the outermost first; one whose place is not known may be there. */
+const drawnAt = (node: AdNode, point: PhysicalPoint): AdNode[] =>
+  nodesWhere(node, (part) => part !== node && (takesPress(part) || isOwnControl(part) || isEditable(part)) && !hiddenByState(part.states) && (!part.bounds || holds(part.bounds, point)));
+
+/** Places tried along the middle of what shows where its very middle holds something else. */
+const SPOTS = [0.125, 0.875, 0.25, 0.75] as const;
+
+/**
+ * Where a click on `node` goes in `shown`: its middle, unless something that
+ * takes a press of its own is drawn there (a delete button in a row) and
+ * another place has none, or has only a part that may be the element's own
+ * (`isOwnControl`). What it may reach is told by all in it, wherever it goes
+ * (`reachOf`, `byPlace`). `refused` says whether a place cannot be clicked at all.
+ */
+function clickPoint(node: AdNode, shown: AdRect, middle: PhysicalPoint, refused: (point: PhysicalPoint) => boolean): PhysicalPoint {
+  const cost = (point: PhysicalPoint): number => {
+    const drawn = drawnAt(node, point);
+    return drawn.some((part) => isOwnControl(part) || isEditable(part)) ? 2 : drawn.length > 0 ? 1 : 0;
+  };
+  let best = { point: middle, cost: cost(middle) };
+  for (const along of SPOTS) {
+    if (best.cost === 0) break;
+    const point = { ...middle, x: Math.round(shown.x + shown.width * along) };
+    if (!(point.x > shown.x && point.x < shown.x + shown.width)) continue;
+    const at = cost(point);
+    if (at < best.cost && !refused(point)) best = { point, cost: at };
+  }
+  return best.point;
+}
 
 /**
  * The fingerprint of the step at `places`: the element to click, or the pane
@@ -156,22 +191,27 @@ export function sceneOf(read: SceneRead, kind: "click" | "scroll", places: reado
   if (first && list && !scrollsOnly(first, list)) return "moved";
   // Every part on the way down, the window first: what holds the target, never what stands over it.
   const line = [...new Set([tree, ...lines.flatMap((nodes) => nodes!)])];
-  const point = pointOf(frame, lines as AdNode[][], unit);
-  if (!point) return "moved";
+  const shown = shownOf(frame, lines as AdNode[][]);
+  const middle = pointIn(shown, unit);
+  if (!shown || !middle) return "moved";
 
   const around = kind === "click" ? (line.find((node) => PAGE_ROLES.has(node.role)) ?? tree) : (first ?? tree);
   const inAround = new Set(nodesWhere(around, () => true));
-  const standing = nodesWhere(tree, (node) => standsAt(node, point));
-  const beside = standing.filter((node) => !line.includes(node) && !inAround.has(node));
-  if (standing.some((node) => OVER_ROLES.has(node.role) && !line.includes(node))) return "covered";
-  if (kind === "click") {
-    const inside = new Set(nodesWhere(first!, () => true));
+  const inside = new Set(first ? nodesWhere(first, () => true) : []);
+  const standingAt = (point: PhysicalPoint): AdNode[] => nodesWhere(tree, (node) => standsAt(node, point));
+  const refusedAt = (standing: readonly AdNode[]): SceneRefusal | null => {
+    if (standing.some((node) => OVER_ROLES.has(node.role) && !line.includes(node))) return "covered";
+    if (kind === "scroll") return null;
     // The press reaches what it is drawn in (`pressSends`), and what is drawn at the point, in it or over it; one in it whose place is not known may be there.
     const reached = (node: AdNode): boolean => !line.includes(node) && takesPress(node) && isSendControl(node.name, node.description) && !hiddenByState(node.states) && (standing.includes(node) || (inside.has(node) && !node.bounds));
     if (pressSends(line) || nodesWhere(tree, reached).length > 0) return "sends";
     // Another control at the same point, not inside the one asked about: which of the two a click reaches is not known.
-    if (standing.some((node) => takesPress(node) && !line.includes(node) && !inside.has(node))) return "covered";
-  }
+    return standing.some((node) => takesPress(node) && !line.includes(node) && !inside.has(node)) ? "covered" : null;
+  };
+  const refused = refusedAt(standingAt(middle));
+  if (refused) return refused;
+  const point = kind === "click" ? clickPoint(first!, shown, middle, (place) => refusedAt(standingAt(place)) !== null) : middle;
+  const beside = standingAt(point).filter((node) => !line.includes(node) && !inAround.has(node));
   return {
     point,
     target: {

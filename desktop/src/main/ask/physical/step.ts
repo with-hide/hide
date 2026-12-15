@@ -77,7 +77,7 @@ export type StopSignal = { readonly stopped: boolean; restoring: boolean };
 export type StepOptions = {
   cursor: () => PhysicalPoint;
   stop: StopSignal;
-  /** What a click on `target` of `window` could send, by the act host's own judge (`ActHost.reach`): Hide's write this turn, or a draft. */
+  /** What a click by place on `target` of `window` could send, by the act host's own judge (`ActHost.reach`): Hide's write this turn, or a draft. */
   holds: (window: AdWindow, snapshot: AdSnapshot, target: AdNode, ask: AskBox) => Promise<Reach>;
   /** Moves the mini off `point` before anything else. */
   avoid?: (point: PhysicalPoint) => Promise<void>;

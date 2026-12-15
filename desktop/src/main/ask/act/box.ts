@@ -38,6 +38,13 @@ const SETTING_ROLES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Lists Chromium on Windows says take a value and typed text, whatever the
+ * page made them: one that gives no words of its own is a list, and one
+ * that does may hold what someone wrote.
+ */
+const WRITTEN_LISTS: ReadonlySet<string> = new Set(["listbox", "grid"]);
+
+/**
  * Whether `node` is a box a person can write into now, by what it takes:
  * text typed in (`TypeText`) or a value written (`SetValue`), so an editable
  * combobox or an editor of any role counts, or a box's own role; never a
@@ -47,6 +54,7 @@ const SETTING_ROLES: ReadonlySet<string> = new Set([
 export function isEditable(node: AdNode): boolean {
   const states = node.states ?? [];
   if (states.includes("readonly") || states.includes("disabled") || PAGE_ROLES.has(node.role) || SETTING_ROLES.has(node.role)) return false;
+  if (WRITTEN_LISTS.has(node.role) && !isFilled(node.value ?? "")) return false;
   const actions = node.available_actions ?? [];
   return EDITABLE_ROLES.has(node.role) || actions.includes("TypeText") || actions.includes("SetValue");
 }

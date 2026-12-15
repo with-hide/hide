@@ -49,8 +49,8 @@ import {
 import { fieldValueMatches, findComposer, heldOnOneLine, inSecure, insertedInto, isEditable, isWritable, mayHideBox, normalizeFieldValue, pageAddress, readBox, readFieldText, sameBox, saysNothing, type BoxRead } from "./box";
 import { detectScrollChange, detectUiChange } from "./change";
 import { alike, findSameNode, followList, indexNodes, inPage, insideFrame, isFocused, isNodeVisible, isWhole, pathTo, pinList, shownWhole, type PinnedList } from "./find";
-import { pressSends } from "./press";
-import { plainKey, reachOf, type AskBox, type Reach } from "./reach";
+import { pressedByMouse, pressSends } from "./press";
+import { plainKey, reachOf, type AskBox, type Pressing, type Reach } from "./reach";
 import { directionToward, findScrollbar, findScrollContainer, listAround, nextScrollbarValue, scrollsOnly } from "./scroll";
 import { resolveTargetWindow, type PickedTarget } from "./target";
 import { buildReadView, elementLabel, fitReadView } from "./view";
@@ -519,23 +519,23 @@ export class ActHost {
    * nor a draft a box holds or may hold. A box a read says nothing of is
    * asked itself, by `ask`.
    */
-  reach(window: { id: string; pid: number }, snapshot: AdSnapshot, target: AdNode | null, ask?: AskBox, writing?: AdNode): Promise<Reach> {
+  reach(window: { id: string; pid: number }, snapshot: AdSnapshot, target: AdNode | null, ask?: AskBox, how: Pressing = {}): Promise<Reach> {
     const key = windowKey(window);
     const written: AdNode[] = [];
     for (const held of this.locks.values()) {
       const boxes = held.windows.get(key);
-      if (boxes === null) return reachOf(snapshot, target, null);
+      if (boxes === null) return reachOf(snapshot, target, null, ask, how);
       for (const box of boxes ?? []) {
         const found = findSameNode(snapshot.tree, box);
-        if (!found) return reachOf(snapshot, target, null);
+        if (!found) return reachOf(snapshot, target, null, ask, how);
         written.push(found);
       }
     }
-    return reachOf(snapshot, target, written, ask, writing);
+    return reachOf(snapshot, target, written, ask, how);
   }
 
   /** What `at` reaches for a press on `target`, its boxes asked through the act's own reader. */
-  private reachIn(at: ReadSession, target: AdNode | null, writing?: AdNode): Promise<Reach> {
+  private reachIn(at: ReadSession, target: AdNode | null, how: Pressing = {}): Promise<Reach> {
     return this.reach(at.window, at.snapshot, target, async (box) => {
       try {
         return await this.deps.reader!.actValue(box.ref_id!, at.homeDir, this.stepMs());
@@ -543,7 +543,7 @@ export class ActHost {
         if (isPermission(error)) throw error;
         return null;
       }
-    }, writing);
+    }, how);
   }
 
   /**
@@ -1197,31 +1197,36 @@ export class ActHost {
     if (pending !== "clear") return draftPending(pending);
     const before = { tree: session.snapshot.tree, view: session.view };
     const mark = await this.markAt(session, node);
-    const pressed = await this.attempt(
-      (ms) => this.marked(mark, () => this.deps.reader!.actClick(node.ref_id!, session.homeDir, ms)),
-      session.window,
-      request.conversationId,
-      (after) => detectUiChange(before, { tree: after.snapshot.tree, view: after.view }, node),
-    );
+    // A press Windows would make with the real mouse is not made: the next way goes, as after one the app refused.
+    const made = this.deps.platform !== "win32" || !pressedByMouse(node);
+    const pressed: Attempted =
+      !made
+        ? { observed: null, after: session, error: { outcome: "unsupported", detail: "real_mouse" } }
+        : await this.attempt(
+            (ms) => this.marked(mark, () => this.deps.reader!.actClick(node.ref_id!, session.homeDir, ms)),
+            session.window,
+            request.conversationId,
+            (after) => detectUiChange(before, { tree: after.snapshot.tree, view: after.view }, node),
+          );
     const attempts = [attemptOf("ax_press", pressed, "reported success but nothing around the element changed")];
     if (pressed.observed) return this.ok("ax_press", true, pressed.observed, attempts, pressed.after);
     // A box that has the focus now was the click's whole effect when it already had it before.
     const now = findSameNode(pressed.after.snapshot.tree, node);
-    if (now && isEditable(now) && isFocused(now)) {
+    if (made && now && isEditable(now) && isFocused(now)) {
       attempts[0] = { step: "ax_press", outcome: "verified", detail: "the field has the focus" };
       return this.ok("ax_press", false, "the field has the focus", attempts, pressed.after);
     }
     if (this.effectUnseen(pressed)) return this.readInPart();
     // Unless the app refused it, the press went, and an effect may come late: it is never made again by itself (principle 11); the operator, who sees the screen, is asked.
     if (!pressed.error || pressed.error.outcome === "failed") return this.askIfNotPressed(pressed.after, node, attempts);
-    // The app refused it, so nothing ran: the next way may go, the window's own event first where its kind is known to take one.
+    // The app refused it, or it was not made, so nothing ran: the next way may go, the window's own event first where its kind is known to take one.
     let latest = pressed.after;
     const at = this.locate(latest, node);
     if ("refusal" in at) return at.refusal;
     const asked = this.askAbout(latest, "click", [at.node]);
     if ("refusal" in asked) return asked.refusal;
-    // What the next press would reach is judged by the read it goes by, as the first one was.
-    const reached = await this.reachIn(latest, at.node);
+    // What the next press would reach is judged by the read it goes by, as the first one was, and by all it may land on: from here it goes to a place.
+    const reached = await this.reachIn(latest, at.node, { byPlace: true });
     if (reached !== "clear") return draftPending(reached);
     if (this.deps.platform === "win32" && this.deps.winFallback && this.fallbackFits()) {
       const point = asked.point;
@@ -1709,7 +1714,7 @@ export class ActHost {
       box = fresh;
     }
     // A plain key reaches what has the focus; one with a modifier is an app's shortcut, which may reach any box of the window; a password box a key writes into shows nothing of what it holds, so it is judged as the write it is, never as a draft that cannot be read.
-    const pending = await this.reachIn(session, plainKey(key) && node ? node : null, box?.held.secret ? box.node : undefined);
+    const pending = await this.reachIn(session, plainKey(key) && node ? node : null, box?.held.secret ? { writing: box.node } : {});
     if (pending !== "clear") return draftPending(pending);
     // With no focus read, the key's receiver is unknown: it is never pressed blind (principle 4).
     if (!node) return refused("not_focused", "No element with the focus could be read, so where the key would go is unknown", "Click the element the key is for first, or leave the key to the operator");
@@ -1744,10 +1749,13 @@ export class ActHost {
       return refused("unconfirmed", "The key went into the box, and what the box holds now is not known to have changed", "Run `hide app read` and check the box before pressing again");
     }
     const at = this.locate(pressed.after, node);
+    const went = !pressed.error || pressed.error.outcome === "failed";
     return this.needsPhysical(
-      "Background key press did not take effect; physical keyboard input is needed",
+      went
+        ? "The key went and nothing it reaches changed, so it may have run: ask the operator to look, and to press it only if it did not; never press it again yourself"
+        : "Background key press did not take effect; physical keyboard input is needed",
       attempts,
-      { kind: "press", ...this.window(pressed.after), ...("refusal" in at ? {} : at.at), label: this.labelOf(pressed.after, node, box?.held.secret ? "input field" : key), ...(box?.held.secret ? {} : { key }) },
+      { ...(went ? { mayHaveRun: true as const } : {}), kind: "press", ...this.window(pressed.after), ...("refusal" in at ? {} : at.at), label: this.labelOf(pressed.after, node, box?.held.secret ? "input field" : key), ...(box?.held.secret ? {} : { key }) },
       pressed.after,
     );
   }

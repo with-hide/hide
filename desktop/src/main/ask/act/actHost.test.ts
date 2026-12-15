@@ -754,6 +754,80 @@ describe("ActHost", () => {
     }
   });
 
+  // Measured on Windows 11 with agent-desktop 1.4.1: the reader's press on one of these is a real double click where it is in sight, and nothing where another window stands over it.
+  it("never has the reader press what Windows presses with the real mouse: the window's own event goes, then the mouse is asked for", async () => {
+    const press = async (entry: Partial<AdNode>, postMode: FakeWorld["postMode"], platform: "darwin" | "win32" = "win32") => {
+      const harness: Harness = makeHarness({ clickMode: "silent_noop", postMode, change: (snapshot) => {
+        const done = harness.world.posted.length + harness.world.clickCalls.length > 0 && postMode === "took";
+        snapshot.tree.children = [{ role: "group", name: done ? "열림" : "목록", bounds: { x: 0, y: 0, width: 800, height: 600 }, children: done ? [] : [{ ref_id: "@x:entry", role: "option", name: "결과 줄", available_actions: ["Click", "ScrollTo"], bounds: { x: 20, y: 100, width: 400, height: 30 }, ...entry }] }];
+      } }, platform);
+      ok(await harness.act({ conversationId: "thread:13", action: { kind: "read" } }));
+      const result = await harness.act({ conversationId: "thread:13", action: { kind: "click", ref: "@x:entry" } });
+      return { status: result.status, mayHaveRun: result.status === "needs_physical" && result.physical.kind === "click" ? result.physical.mayHaveRun === true : undefined, reader: harness.world.clickCalls.length, posted: harness.world.posted.length };
+    };
+    const select = ["Click", "Select", "ScrollTo"];
+    for (const entry of [{ role: "option" }, { role: "treeitem" }, { role: "row" }, { role: "row", available_actions: select }, { role: "cell" }, { role: "cell", available_actions: select }]) {
+      expect(await press(entry, "took"), JSON.stringify(entry)).toEqual({ status: "ok", mayHaveRun: undefined, reader: 0, posted: 1 });
+      // No window there that takes a posted click: nothing ran, so the operator is asked for the mouse with no warning.
+      expect(await press(entry, "kind"), JSON.stringify(entry)).toEqual({ status: "needs_physical", mayHaveRun: false, reader: 0, posted: 1 });
+      // macOS makes none of these with the mouse.
+      expect(await press(entry, "took", "darwin"), JSON.stringify(entry)).toMatchObject({ status: "ok", reader: 1, posted: 0 });
+    }
+    // An entry the reader selects, and every other control, goes through the reader as before.
+    for (const entry of [{ role: "option", available_actions: select }, { role: "treeitem", available_actions: select }, { role: "menuitem" }, { role: "tab" }, { role: "link" }, { role: "button" }]) {
+      expect(await press(entry, "took"), JSON.stringify(entry)).toMatchObject({ status: "ok", reader: 1, posted: 0 });
+    }
+  });
+
+  it("posts a click for a row where nothing in it takes a press of its own, else judges what it would land on", async () => {
+    const box = (width: number, x = 20) => ({ x, y: 100, width, height: 30 });
+    const press = async (inside: AdNode[], { draft = "", postMode = "took", entry = {} }: { draft?: string; postMode?: FakeWorld["postMode"]; entry?: Partial<AdNode> } = {}) => {
+      const harness: Harness = makeHarness({ focus: "none", clickMode: "silent_noop", postMode, change: (snapshot) => {
+        const done = harness.world.posted.length > 0 && postMode === "took";
+        const words: AdNode = { ref_id: "@x:words", role: "textfield", name: "찾기", value: draft, available_actions: ["SetValue", "TypeText"], bounds: { x: 20, y: 20, width: 400, height: 30 } };
+        snapshot.tree.children = [{ role: "dialog", name: done ? "열림" : "찾기", bounds: { x: 0, y: 0, width: 800, height: 600 }, children: done ? [] : [words, { ref_id: "@x:entry", role: "option", name: "결과 줄", available_actions: ["Click"], bounds: box(400), children: inside, ...entry }] }];
+      } }, "win32");
+      ok(await harness.act({ conversationId: "thread:13", action: { kind: "read" } }));
+      const result = await harness.act({ conversationId: "thread:13", action: { kind: "click", ref: "@x:entry" } });
+      return { answer: result.status === "refused" ? result.code : result.status, at: harness.world.posted, reader: harness.world.clickCalls.length };
+    };
+    const inner = (role: string, bounds: AdRect | undefined, name = "삭제"): AdNode => ({ ref_id: "@x:in", role, name, available_actions: ["Click"], ...(bounds ? { bounds } : {}) });
+    const middle = { x: 220, y: 115 };
+    expect((await press([])).at).toMatchObject([middle]);
+    // A control in the middle: the click goes beside it.
+    for (const role of ["button", "link", "checkbox"]) {
+      const beside = await press([inner(role, box(100, 170))]);
+      expect(beside, role).toMatchObject({ answer: "ok", reader: 0 });
+      expect(beside.at[0]!.x < 170 || beside.at[0]!.x > 270, role).toBe(true);
+    }
+    // One that fills the row, or whose place is not known, is pressed as a person's click would.
+    for (const bounds of [box(400), undefined]) expect(await press([inner("button", bounds)])).toMatchObject({ answer: "ok", at: [middle] });
+    // Beside words someone wrote, the row reaches what anything in it does, wherever the click goes: a button, or a group with no name, may send them.
+    for (const bounds of [box(100, 170), box(400), undefined]) {
+      for (const role of ["button", "group", "image"]) {
+        for (const name of ["", "삭제"]) expect(await press([inner(role, bounds, name)], { draft: "알림" }), `${role} ${name}`).toEqual({ answer: "draft_pending", at: [], reader: 0 });
+      }
+      // A search's result with its link, as most are, goes on.
+      expect(await press([inner("link", bounds, "알림 채널")], { draft: "알림" })).toMatchObject({ answer: "ok", reader: 0 });
+    }
+    expect(await press([{ role: "statictext", value: "알림 채널", bounds: box(400) }], { draft: "알림" })).toMatchObject({ answer: "ok", at: [middle] });
+    // Nothing pressed yet is never answered as done because the cell already had the focus.
+    for (const postMode of ["kind", "silent"] as const) {
+      const cell = await press([], { postMode, entry: { role: "option", states: ["focused"], available_actions: ["Click", "SetValue", "TypeText"], value: "" } });
+      expect(cell, postMode).toMatchObject({ answer: "needs_physical", reader: 0 });
+    }
+  });
+
+  it("says a key that went and changed nothing may have run, and one the app refused did not", async () => {
+    const press = async (pressMode: FakeWorld["pressMode"]) => {
+      const harness = makeHarness({ focus: "none", pressMode, change: (snapshot) => void snapshot.tree.children!.push({ ref_id: "@x:row", role: "option", name: "줄", states: ["focused"], available_actions: ["Click"], bounds: { x: 20, y: 560, width: 300, height: 30 } }) }, "win32");
+      const result = await harness.act({ conversationId: "thread:13", action: { kind: "press", key: "space" } });
+      expect(result).toMatchObject({ status: "needs_physical", physical: { kind: "press", key: "space" } });
+      return result.status === "needs_physical" && result.physical.kind === "press" ? result.physical.mayHaveRun === true : undefined;
+    };
+    expect([await press("silent_noop"), await press("unsupported")]).toEqual([true, false]);
+  });
+
   it("goes to the window's own event only after the app refused the press, then to the real mouse only when that went nowhere", async () => {
     const press = async (postMode: FakeWorld["postMode"]) => {
       const harness = makeHarness({ clickMode: "unsupported", postMode }, "win32");
@@ -1203,7 +1277,8 @@ describe("ActHost", () => {
       Object.assign(cellOf(named), { ref_id: "@x:cell0", name: "달력 0", available_actions: ["Click"] });
       named[1]!.children![0]!.ref_id = "@x:list";
       named[1]!.children![0]!.available_actions = ["Click"];
-      expect(await pressing({}, named, "@x:cell0")).toMatchObject({ code: "pressed" });
+      // On Windows a cell is pressed by its place, which may land on what is in it: its own check box is beside the name.
+      expect(await pressing({}, named, "@x:cell0")).toMatchObject({ code: platform === "win32" ? "draft_pending" : "pressed" });
       expect(await pressing({}, named, "@x:list")).toMatchObject({ code: "draft_pending", presses: 0 });
     });
 
@@ -1225,20 +1300,32 @@ describe("ActHost", () => {
         { ref_id: "@x:drawn", role: "group", name: "적용", available_actions: ["Click"], bounds: at(640, 510, 50, 30) },
       ] });
       const finding = async (ref: string, part = "dialog", choice = "option") => {
-        const harness: Harness = makeHarness({ focus: "none", clickMode: "silent_noop", change: (snapshot) => {
+        const presses = () => harness.world.clickCalls.length + harness.world.posted.length;
+        const harness: Harness = makeHarness({ focus: "none", clickMode: "silent_noop", postMode: "took", change: (snapshot) => {
           // The result pressed, the finder goes and what it named stands in its place.
-          snapshot.tree.children = harness.world.clickCalls.length > 0 ? [{ role: "group", name: "알림", bounds: at(0, 0, 800, 600) }] : [finder(harness.world.writes.length > 0 ? "알림" : "", part, choice)];
+          snapshot.tree.children = presses() > 0 ? [{ role: "group", name: "알림", bounds: at(0, 0, 800, 600) }] : [finder(harness.world.writes.length > 0 ? "알림" : "", part, choice)];
         } }, platform);
         ok(await harness.act({ conversationId: "thread:12", turn: 1, action: { kind: "read" } }));
         await harness.act({ conversationId: "thread:12", turn: 1, action: { kind: "fill", ref: "@x:find", text: "알림" } });
         ok(await harness.act({ conversationId: "thread:12", turn: 1, action: { kind: "read" } }));
         const result = await harness.act({ conversationId: "thread:12", turn: 1, action: { kind: "click", ref } });
-        return [result.status === "refused" ? result.code : result.status, harness.world.clickCalls.length];
+        return [result.status === "refused" ? result.code : result.status, presses()];
       };
       for (const choice of ["option", "row", "listitem", "treeitem", "link", "tab", "menuitem"]) expect(await finding("@x:hit0", "dialog", choice), choice).toEqual(["ok", 1]);
       for (const part of ["form", "search", "popover", "group"]) expect(await finding("@x:hit0", part), part).toEqual(["ok", 1]);
       // A button in the same part, and a drawn control whose kind says nothing, may send the words.
       for (const part of ["dialog", "form", "search"]) for (const ref of ["@x:apply", "@x:drawn"]) expect(await finding(ref, part), `${part} ${ref}`).toEqual(["draft_pending", 0]);
+    });
+
+    it("takes no list or table for a box, whatever it says it takes: its entries and the buttons beside it are pressed", async () => {
+      // As a web listbox and a grid read on Windows (measured): they take a value and typed text, and hold none.
+      for (const [list, entry] of [["listbox", "option"], ["grid", "cell"]] as const) {
+        const page: AdNode = { role: "document", bounds: at(0, 0, 800, 600), children: [{ ref_id: "@x:list", role: list, name: "결과", available_actions: ["Select", "SetValue", "TypeText", "ScrollTo"], bounds: at(0, 50, 600, 200), children: [{ ref_id: "@x:one", role: entry, name: "하나", available_actions: ["Click", "Select", "ScrollTo"], bounds: at(0, 50, 600, 30) }] }, { ref_id: "@x:more", role: "button", name: "더 보기", available_actions: ["Click"], bounds: at(0, 300, 100, 30) }] };
+        for (const ref of ["@x:one", "@x:more"]) expect(await pressing({}, [page], ref), `${list} ${ref}`).toMatchObject({ code: "pressed" });
+        // One that gives words of its own may hold what someone wrote.
+        page.children![0]!.value = "쓰던 글";
+        for (const ref of ["@x:one", "@x:more"]) expect(await pressing({}, [{ ...page, role: "form" }], ref), `${list} ${ref} with words`).toMatchObject({ code: "draft_pending", presses: 0 });
+      }
     });
 
     it("presses no link inside the box a draft is in", async () => {
@@ -2704,7 +2791,7 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
       click: async (point) => void mouse.push([point.x, point.y]),
       wheel: async (point) => void mouse.push([point.x, point.y]),
     };
-    const outcome = await harness.host.exclusive(() => runScreenStep(step, tool, { holds: (at, snapshot, target, ask) => harness.host.reach(at, snapshot, target, ask), cursor: () => ({ x: 2, y: 3, unit: "point" }), stop: { stopped: false, restoring: false } }));
+    const outcome = await harness.host.exclusive(() => runScreenStep(step, tool, { holds: (at, snapshot, target, ask) => harness.host.reach(at, snapshot, target, ask, { byPlace: true }), cursor: () => ({ x: 2, y: 3, unit: "point" }), stop: { stopped: false, restoring: false } }));
     return { step, mouse, outcome };
   }
 
