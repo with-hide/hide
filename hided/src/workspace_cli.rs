@@ -755,7 +755,7 @@ pub fn request_memory(
     })
 }
 
-/// `hide app read|fill|click|scroll|type|press`: forwarded by `hided`
+/// `hide app read|fill|click|scroll|type|press|note`: forwarded by `hided`
 /// to the desktop host's act module over its loopback gateway.
 pub fn request_app_act(
     credential: &mut Credential,

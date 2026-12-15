@@ -201,6 +201,16 @@ export type AskHotkeyBridge = {
   set(on: boolean): void;
 };
 
+/** One app's notes (`desktop/src/main/ask/notes/`): its name, how many tries did not go through in the background, and the lines agents left, the newest first. */
+export type AppNotesRow = { key: string; name: string; tries: number; lines: string[] };
+
+export type AppNotesBridge = {
+  /** Delivers every app with notes, the one learned about last first, at once and on every change; none while Ask with a hotkey is off. Returns the unsubscribe. */
+  onList(listener: (apps: AppNotesRow[]) => void): () => void;
+  /** Forgets one app by its key, or all of them with none; false when it could not be deleted. */
+  forget(key?: string): Promise<boolean>;
+};
+
 export type HostBridge = {
   kind: "electron";
   /** Replays system use once, then reports transitions only; absent on an older host. */
@@ -289,6 +299,8 @@ export type HostBridge = {
   whatsNew: WhatsNewBridge;
   /** Settings › Labs' switch for Ask with a hotkey; absent from an older host. */
   askHotkey?: AskHotkeyBridge;
+  /** What Ask with a hotkey learned about each app, for Settings › Labs; absent from an older host. */
+  appNotes?: AppNotesBridge;
 };
 
 /**

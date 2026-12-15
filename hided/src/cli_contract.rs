@@ -3853,6 +3853,17 @@ pub const COMMANDS: &[Spec] = &[
         APP_PRESS_OPTIONS,
         &[],
     ),
+    spec(
+        &["app", "note"],
+        &[Arg {
+            name: "line",
+            value: Text,
+            required: true,
+            value_with: None,
+        }],
+        APP_BASE_OPTIONS,
+        &[],
+    ),
 ];
 
 /// A topic inside a topic: its next word is the command's verb.
@@ -3937,6 +3948,10 @@ pub const VERBS: &[(&str, &str)] = &[
     ("move", "move a View to another area"),
     ("network", "show a page's network requests"),
     ("node", "change one node or step of a plan"),
+    (
+        "note",
+        "leave one line about an app for the next agent that works in it",
+    ),
     ("off", "turn a store item off for agents"),
     ("on", "turn a store item on for agents"),
     (

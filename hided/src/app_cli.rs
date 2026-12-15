@@ -18,9 +18,10 @@ pub const USAGE: &str = "hide app read [--app <name>] [--window <id>] [--json]\n
      hide app click <ref> [--final] [--app <name>] [--window <id>] [--json]\n\
      hide app scroll (up|down|left|right|<ref>) [--amount <n>] [--app <name>] [--window <id>] [--json]\n\
      hide app type <text> [--ref <ref>] [--app <name>] [--window <id>] [--json]\n\
-     hide app press <key> [--ref <ref>] [--final] [--app <name>] [--window <id>] [--json]";
+     hide app press <key> [--ref <ref>] [--final] [--app <name>] [--window <id>] [--json]\n\
+     hide app note <line> [--app <name>] [--window <id>] [--json]";
 
-pub const NOTE: &str = "These commands act on another desktop app's window through Hide's desktop host (macOS and Windows): by default the window picked with the hotkey, or the frontmost window of `--app <name>`. Element refs are valid only for the latest read; every action re-reads the window. Use `fill` to put text in a box and stop there; over words Hide did not write it is refused (`replaces_text`) unless `--replace` says the operator means them replaced. A step that is hard to undo (sending, submitting, deleting, paying) is confirmed by the operator once before Hide makes it: run it as any other, and it answers `needs_confirm`. Add `--final` to a click or a key that reaches other people or is hard to undo when its name does not say so; it only adds that question.";
+pub const NOTE: &str = "These commands act on another desktop app's window through Hide's desktop host (macOS and Windows): by default the window picked with the hotkey, or the frontmost window of `--app <name>`. Element refs are valid only for the latest read; every action but `note` re-reads the window. Use `fill` to put text in a box and stop there; over words Hide did not write it is refused (`replaces_text`) unless `--replace` says the operator means them replaced. A step that is hard to undo (sending, submitting, deleting, paying) is confirmed by the operator once before Hide makes it: run it as any other, and it answers `needs_confirm`. Add `--final` to a click or a key that reaches other people or is hard to undo when its name does not say so; it only adds that question. `note` reads and does nothing in the window: it leaves one short line about how an app works, which the next hotkey conversation over that app starts with: never what the app shows or holds, names of people or rooms, titles or addresses.";
 
 /// The desktop host's call for `hide app` (`ACT_PATH`, `desktop/src/main/ask/act/contract.ts`).
 const HOST_PATH: &str = "/app-act";
@@ -34,6 +35,9 @@ const MAX_ANSWER_BYTES: u64 = 512 * 1024;
 /// `ACT_MAX_TEXT_BYTES`): with JSON's escapes it fits the 64 KiB frame a
 /// command comes in.
 pub const MAX_TEXT_BYTES: usize = 16_000;
+/// The longest line `note` leaves about an app, in characters (matches
+/// `ACT_MAX_NOTE_CHARS`).
+pub const MAX_NOTE_CHARS: usize = 200;
 /// Maximum scroll amount forwarded to the desktop host (matches `ACT_MAX_SCROLL_AMOUNT`).
 pub const MAX_SCROLL_AMOUNT: u32 = 50;
 
@@ -91,6 +95,10 @@ pub enum AppActAction {
         #[serde(default, rename = "final", skip_serializing_if = "std::ops::Not::not")]
         is_final: bool,
     },
+    /// A line about how the target window's app works, for the next agent.
+    Note {
+        text: String,
+    },
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
@@ -142,12 +150,13 @@ impl AppActCommand {
             AppActAction::Press { key, r#ref, .. } => {
                 valid_text(key) && key.len() <= 64 && r#ref.as_deref().is_none_or(valid_ref)
             }
+            AppActAction::Note { text } => valid_note(text),
         }
     }
 
-    /// Whether the command changes the window: anything but a read.
+    /// Whether the command changes the window: anything but a read or a note.
     pub fn acts(&self) -> bool {
-        !matches!(self.action, AppActAction::Read)
+        !matches!(self.action, AppActAction::Read | AppActAction::Note { .. })
     }
 
     /// Builds the `POST /app-act` JSON frame sent to the desktop host: the
@@ -268,6 +277,17 @@ fn valid_field_text(text: &str) -> bool {
             .chars()
             .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
 }
+
+/// A line `note` keeps: one line of words, within [`MAX_NOTE_CHARS`].
+fn valid_note(text: &str) -> bool {
+    !text.trim().is_empty()
+        && text.chars().count() <= MAX_NOTE_CHARS
+        && !text.chars().any(char::is_control)
+}
+
+/// Why `note` refused its line.
+const NOTE_LINE: &str =
+    "hide app note takes one short line, at most 200 characters, with no line break";
 
 /// Why a scroll's `--amount` was refused.
 const AMOUNT_RANGE: &str = "--amount takes a whole number from 1 to 50";
@@ -403,6 +423,14 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 key: words[0].to_owned(),
                 r#ref: ref_opt,
                 is_final,
+            }
+        }
+        "note" if words.len() == 1 && amount.is_none() && ref_opt.is_none() => {
+            if !valid_note(words[0]) {
+                return Err(format!("{NOTE_LINE}\n{USAGE}"));
+            }
+            AppActAction::Note {
+                text: words[0].to_owned(),
             }
         }
         _ => return Err(USAGE.to_owned()),
@@ -552,12 +580,18 @@ fn confirm_line(result: &Value) -> String {
     }
 }
 
-/// Formats an `ok`, `needs_physical` or `needs_confirm` `ActResult` as concise text an agent can read directly.
+/// Formats an `ok`, `needs_physical`, `needs_confirm` or `noted` `ActResult` as concise text an agent can read directly.
 pub(crate) fn format_result(result: &Value) -> String {
     let mut out = String::new();
     let status = result["status"].as_str().unwrap_or("unknown");
     let changed = result["changed"].as_bool().unwrap_or(false);
-    if status == "ok" {
+    if status == "noted" {
+        let app = result["app"].as_str().unwrap_or("");
+        let _ = writeln!(
+            out,
+            "status: noted for {app}; the next hotkey conversation over it starts with this line"
+        );
+    } else if status == "ok" {
         let via = result["via"].as_str().unwrap_or("");
         let observed = result["observed"].as_str().unwrap_or("");
         let _ = writeln!(out, "status: ok  changed: {changed}  via: {via}");
@@ -799,6 +833,18 @@ mod tests {
         );
         assert!(parse(words(&["type", "새 글", "--replace"]).iter()).is_err());
 
+        let note = parse(words(&["note", "the + button opens a box", "--app", "Calendar"]).iter())
+            .unwrap();
+        assert_eq!(
+            note.command.host_frame("pane:1", None),
+            json!({
+                "conversationId": "pane:1",
+                "target": {"app": "Calendar"},
+                "action": {"kind": "note", "text": "the + button opens a box"},
+            })
+        );
+        assert!(note.command.valid() && !note.command.acts());
+
         let click = parse(words(&["click", "@e3", "--window", "w-10"]).iter()).unwrap();
         assert_eq!(
             click.command.target,
@@ -901,6 +947,20 @@ mod tests {
             },
         };
         assert!(!bell.valid());
+        // A line about an app is one short line, counted in characters.
+        assert!(parse(words(&["note", &"가".repeat(MAX_NOTE_CHARS)]).iter()).is_ok());
+        for line in ["", " ", "two\nlines", &"가".repeat(MAX_NOTE_CHARS + 1)] {
+            let refused = parse(words(&["note", line]).iter()).unwrap_err();
+            assert!(refused.contains("one short line"), "{refused}");
+            let command = AppActCommand {
+                target: None,
+                action: AppActAction::Note {
+                    text: line.to_owned(),
+                },
+            };
+            assert!(!command.valid());
+        }
+        assert!(parse(words(&["note", "a line", "--ref", "@s1:e2"]).iter()).is_err());
         assert!(parse(words(&["read", "--app", "  "]).iter()).is_err());
         let trimmed = parse(words(&["read", "--app", " Slack "]).iter()).unwrap();
         assert_eq!(
@@ -955,6 +1015,10 @@ mod tests {
             }
         });
         let text = format_result(&ok);
+        assert_eq!(
+            format_result(&json!({"status": "noted", "changed": false, "app": "Calendar"})),
+            "status: noted for Calendar; the next hotkey conversation over it starts with this line\n"
+        );
         assert!(text.contains("status: ok  changed: true  via: set_value"));
         assert!(!text.contains("read cut"), "{text}");
         let mut cut = ok.clone();

@@ -1,6 +1,6 @@
 # Settings: general, notifications, skills, missions and Hide AI
 
-- Code: `web/src/settings.ts`, `web/src/settingsCopy.ts`, `web/src/settings/SettingsCopy.tsx`, `web/src/settings/SignInCommand.tsx`, `web/src/settings/MachineKit.tsx`, `web/src/settings/GeneralTab.tsx`, `web/src/settings/OpeningGroup.tsx`, `web/src/settings/NotificationsTab.tsx`, `web/src/settings/AboutTab.tsx`, `web/src/settings/LabsTab.tsx`, `web/src/askHotkey.ts`, `web/src/settings/SkillsTab.tsx`, `web/src/settings/HideAiTab.tsx`, `hide-core/src/settings_copy.rs`, `hide-core/src/runtime/settings_copy.rs`
+- Code: `web/src/settings.ts`, `web/src/settingsCopy.ts`, `web/src/settings/SettingsCopy.tsx`, `web/src/settings/SignInCommand.tsx`, `web/src/settings/MachineKit.tsx`, `web/src/settings/GeneralTab.tsx`, `web/src/settings/OpeningGroup.tsx`, `web/src/settings/NotificationsTab.tsx`, `web/src/settings/AboutTab.tsx`, `web/src/settings/LabsTab.tsx`, `web/src/settings/AppNotes.tsx`, `web/src/askHotkey.ts`, `web/src/settings/SkillsTab.tsx`, `web/src/settings/HideAiTab.tsx`, `hide-core/src/settings_copy.rs`, `hide-core/src/runtime/settings_copy.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Settings: each machine's install kit
@@ -22,12 +22,16 @@ Settings opens on General unless the way in names a page: Explorer's and a devic
 ### Labs
 
 Settings › 실험실 (`Labs`, the App group's last page) holds features a person turns on themselves before they are everyone's (operator decision, 2026-12-15).
-It has one row now: `단축키로 묻기` with its chord as a keycap (⌘⇧Space, Ctrl+Shift+Space on Windows), one line of what it does, and its switch, off at first ([Ask with a hotkey](ask-hotkey.md#the-switch-and-the-resident-app)).
+It has one feature now: `단축키로 묻기` with its chord as a keycap (⌘⇧Space, Ctrl+Shift+Space on Windows), one line of what it does, and its switch, off at first ([Ask with a hotkey](ask-hotkey.md#the-switch-and-the-resident-app)).
 The switch is the desktop app's own (`ask-hotkey.json`), read and turned over the bridge (`hideHost.askHotkey`), so it moves when the app says so, also when the app menu or the tray turned it off.
 When another app holds the chord the switch stays off and the row says so in the warning colour (`다른 앱이 ⌘⇧Space 단축키를 쓰고 있어서 켤 수 없어요.`), until it can be turned on; macOS refuses no chord, so the line is seen on Windows.
+While the switch is on and Hide has learned something about an app, one folded line stands under it, `앱별로 알게 된 것 N개`, N being the apps; it opens the plain list of them, the one learned about last first: the app's name, the lines agents left, how many tries did not go through in the background (`뒤에서 안 된 시도 N번`), and `지우기`, with `모두 지우기` at the foot ([What Hide learns about each app](ask-window.md#what-hide-learns-about-each-app)).
+What is deleted does not come back, so each delete is pressed twice in place: the first press turns it into `정말 지우기`, and looking elsewhere turns it back.
+The list follows what Hide learns while the page is open, and a delete that did not go through says so in the warning colour where it was pressed (`지우지 못했어요. 다시 해 보세요.`).
+With nothing learned, or the switch off, there is no such line.
 The page is there only in the macOS and Windows desktop app's own window; a browser tab, the phone, Linux and another computer's screen have no Labs page at all, rather than an empty one (`settingsGroups`).
 
-Check: `web/src/settings/LabsTab.test.tsx`, `desktop/src/main/ask/hotkey.test.ts` (the switch), `desktop/e2e/ask-labs.spec.ts` (nothing of it in the app before it is turned on or after it is turned off).
+Check: `web/src/settings/LabsTab.test.tsx`, `web/src/settings/AppNotes.test.tsx`, `desktop/src/main/ask/hotkey.test.ts` (the switch), `desktop/e2e/ask-labs.spec.ts` (nothing of it in the app before it is turned on or after it is turned off, and what was learned about an app deleted from the page).
 
 ### Copying settings from the window's computer
 

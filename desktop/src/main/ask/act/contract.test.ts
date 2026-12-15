@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ACT_MAX_NOTE_CHARS,
   ACT_MAX_SCROLL_AMOUNT,
   ACT_MAX_TEXT_BYTES,
   ACT_PHYSICAL_REASONS,
@@ -59,6 +60,7 @@ describe("act contract", () => {
       conversationId: "local",
       action: { kind: "press", key: "escape" },
     });
+    expect(parseActRequest({ conversationId: "thread:7", action: { kind: "note", text: "가".repeat(ACT_MAX_NOTE_CHARS) } })?.action.kind).toBe("note");
     // A send is a press like any other: there is no second command for it.
     expect(parseActRequest({ conversationId: "thread:7", action: { kind: "submit" } })).toBeNull();
   });
@@ -82,6 +84,7 @@ describe("act contract", () => {
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "scroll", direction: "down", ref: "@e1" } })).toBeNull();
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "scroll", direction: "down", amount: ACT_MAX_SCROLL_AMOUNT + 1 } })).toBeNull();
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "type", text: "" } })).toBeNull();
+    for (const text of ["", "  ", "two\nlines", "x".repeat(ACT_MAX_NOTE_CHARS + 1)]) expect(parseActRequest({ conversationId: "thread:1", action: { kind: "note", text } }), text.slice(0, 10)).toBeNull();
     expect(isActRef("@1")).toBe(true);
     expect(isActRef("@snap-1:e4")).toBe(true);
     expect(isActRef("1")).toBe(false);
@@ -143,6 +146,7 @@ describe("act contract", () => {
     expect(isActResult(ok)).toBe(true);
     expect(isActResult(physical)).toBe(true);
     expect(isActResult(refused)).toBe(true);
+    expect(isActResult({ status: "noted", changed: false, app: "Slack" })).toBe(true);
     expect(isActResult({ ...physical, changed: true })).toBe(false);
     expect(isActResult({ ...refused, code: "unknown_code" })).toBe(false);
     expect(ACT_REFUSAL_CODES.has("stale_ref")).toBe(true);

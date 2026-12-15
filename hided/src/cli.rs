@@ -157,8 +157,9 @@ pub enum CommandKind {
     /// `hide thread list|read`: Hide Bot's threads, read as `Session` is
     /// (PRD hide-bot-threads D-05).
     Thread(crate::thread_cli::Cli),
-    /// `hide app read|fill|click|scroll|type|press`: read and act inside
-    /// another desktop app's window through the desktop host (mission-156 round 2).
+    /// `hide app read|fill|click|scroll|type|press|note`: read and act inside
+    /// another desktop app's window through the desktop host, and leave a line
+    /// about how it works.
     App(crate::app_cli::Cli),
     /// `hide memory show|search|add|forget|undo|placed|building|unbuilt|outdated|skipped|stale|release`
     /// (PRD project-memory-v2 D-03, D-11; PRD memory-stale-cards).

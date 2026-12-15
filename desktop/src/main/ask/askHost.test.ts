@@ -86,7 +86,7 @@ const tree = (text: string): AdSnapshot => ({ app: "App", snapshot_id: "s", comp
 const CHAT = win("w-1", "Chat", { x: 100, y: 100, width: 600, height: 400 });
 const BROWSER = win("w-2", "Browser", { x: 800, y: 100, width: 600, height: 600 }, true);
 
-function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<void>; list?: Promise<AdWindow[]>; focus?: boolean; noFrames?: true; appIcon?: (pid: number) => Promise<never> } = {}) {
+function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<void>; list?: Promise<AdWindow[]>; focus?: boolean; noFrames?: true; appIcon?: (pid: number) => Promise<never>; known?: (app: string) => string[] } = {}) {
   world.windows.length = 0;
   world.ipc.clear();
   const logged: [string, unknown][] = [];
@@ -111,6 +111,7 @@ function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<voi
     frames: stops.noFrames ? null : { read: () => frames.promise, cancel: vi.fn(), stop: stops.frames ?? (() => Promise.resolve()) },
     stack: { windows: () => stops.list ?? Promise.resolve([CHAT, BROWSER]), cancel: vi.fn(), stop: () => Promise.resolve() },
     appIcon: stops.appIcon ?? null,
+    notes: stops.known ? { known: stops.known } : null,
     daemonUrl: () => "http://127.0.0.1:4100/#token=t",
     language: () => ({ code: "en", t: ((key: string) => key) as never }),
     openHide: () => undefined,
@@ -548,6 +549,22 @@ describe("a press", () => {
     // With no picture of the displays, a region has its app's icon alone.
     drag(120, 120, 300, 200);
     expect(told().at(-1)).toEqual([2, "reading", "data:image/png;base64,icon", null]);
+    host.cool();
+  });
+
+  it("sends what is known about the picked app with the pick, and nothing for an app with no lines", async () => {
+    const { host, reads, frames, updates, click } = setup({ known: (app) => (app === "Chat" ? ["the + button opens a box"] : []) });
+    await host.press();
+    frames.resolve(new Map());
+    click(300, 300, "w-1");
+    reads.get("w-1")!.resolve(tree("hello"));
+    await flush();
+    expect(updates().at(-1)).toMatchObject({ state: "ready", target: { app: "Chat" }, bundle: { known: ["the + button opens a box"] } });
+    click(900, 200, "w-2");
+    reads.get("w-2")!.resolve(tree("page"));
+    await flush();
+    expect(updates().at(-1)).toMatchObject({ state: "ready", target: { app: "Browser" } });
+    expect(updates().at(-1)!.bundle).not.toHaveProperty("known");
     host.cool();
   });
 

@@ -16,6 +16,7 @@ import { registerRemoteScheme } from "./remoteScreens";
 import { AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from "./ask/agentDesktop";
 import { ACT_PATH, ActHost, actHostCall, WinMsaaFallback } from "./ask/act";
 import { AskHost } from "./ask/askHost";
+import { AppNotes, appNotesFile } from "./ask/notes/appNotes";
 import { MiniWindow } from "./ask/mini/miniWindow";
 import { confirmWords, FinalJournal, HeadedAgentDesktop, runScreenStep, screenLine, SCREEN_PATH, Takeover } from "./ask/physical";
 import { coordsFor } from "./ask/coords";
@@ -175,6 +176,8 @@ if (!app.requestSingleInstanceLock()) {
           return screen.getAllDisplays().map((display) => coords.toNative(display.bounds));
         };
         arrow = new PressArrow(arrowFile(app.getPath("userData")), makeArrowWindow, (point) => (process.platform === "win32" ? screen.screenToDipPoint(point) : point));
+        const notes = new AppNotes({ file: appNotesFile(app.getPath("userData")), on: askOn, log, changed: () => learned.tell() });
+        const learned = host.serveAppNotes(notes);
         act = new ActHost({
           on: askOn,
           platform: process.platform,
@@ -185,6 +188,7 @@ if (!app.requestSingleInstanceLock()) {
           displays,
           log,
           marker: arrow,
+          notes,
         });
         // Screen control (mission-156 takeover): a click or a scroll that needs the real mouse asks first, in the mini and as the thread's question.
         const tool = new HeadedAgentDesktop(readerFile, () => readerEnvironment(env.inherited), `${readerHome(app.getPath("userData"))}-headed`, process.platform === "darwin" ? new MacStack() : null, displays);
@@ -235,6 +239,7 @@ if (!app.requestSingleInstanceLock()) {
           reader,
           frames: process.platform === "win32" ? new WindowFrames(() => readerEnvironment(env.inherited)) : null,
           stack: standing,
+          notes,
           appIcon: standing && (async (pid) => {
             const file = await standing.appPath(pid);
             return file === null ? null : macAppIcon(file);

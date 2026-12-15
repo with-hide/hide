@@ -3,6 +3,7 @@ import { Group, Note, Row } from "../components/settings-rows";
 import { Kbd } from "../components/ui/kbd";
 import { Switch } from "../components/ui/switch";
 import { useInterfaceTranslation } from "../i18n/client";
+import { AppNotes } from "./AppNotes";
 
 /**
  * Features a person turns on themselves before they are everyone's (operator decision, 2026-12-15). One now: Ask with a
@@ -20,6 +21,7 @@ export function LabsTab() {
       >
         <Switch aria-label={t("settings.labs.askHotkey")} checked={hotkey.on} onCheckedChange={setAskHotkey} data-ask-hotkey-switch="true" />
       </Row>
+      {hotkey.on ? <AppNotes /> : null}
     </Group>
   );
 }

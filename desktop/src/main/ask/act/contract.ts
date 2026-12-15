@@ -11,6 +11,7 @@
 //                      and `physical` name the exact physical step to ask for
 //   - `needs_confirm`  the step is hard to undo (`final.ts`): nothing was pressed, and
 //                      `confirm` is what the operator is asked about once
+//   - `noted`          a line about the window's app was kept; nothing in the window was read or done
 //   - `refused`        precondition or system error, with a stable `code`
 
 import { ASK_LIMITS, type AskList } from "../../../../../web/src/hostAsk";
@@ -42,6 +43,9 @@ export const ACT_MAX_TEXT_BYTES = 16_000;
 
 /** The most one answer's read may take as JSON, in bytes: it is cut to this, oldest lines first, and says so (`dropped.bytes`). */
 export const ACT_MAX_READ_BYTES = 256 * 1024;
+
+/** The longest line `hide app note` leaves about an app, in characters (`MAX_NOTE_CHARS` in `hided/src/app_cli.rs`). */
+export const ACT_MAX_NOTE_CHARS = 200;
 
 /** Maximum scroll amount accepted in one `scroll` call. */
 export const ACT_MAX_SCROLL_AMOUNT = 50;
@@ -105,7 +109,9 @@ export type ActAction =
   | { kind: "click"; ref: string; final?: true }
   | { kind: "scroll"; direction?: ActDirection; ref?: string; amount?: number }
   | { kind: "type"; text: string; ref?: string }
-  | { kind: "press"; key: string; ref?: string; final?: true };
+  | { kind: "press"; key: string; ref?: string; final?: true }
+  /** A line the agent leaves about the target window's app (`../notes/`); nothing in the window is read or done. */
+  | { kind: "note"; text: string };
 
 /** Host call frame sent by `hided` over `POST /app-act`. */
 export type ActRequest = {
@@ -341,6 +347,8 @@ export type ActResult =
       /** The screen request `takeover` holds for it and the line its mini and question show (`../physical/`). */
       takeover?: ActTakeover;
     }
+  /** The line was kept for `app`. */
+  | { status: "noted"; changed: false; app: string }
   | {
       status: "needs_confirm";
       changed: false;
@@ -490,6 +498,9 @@ function parseAction(value: unknown): ActAction | null {
       if (!isNonEmptyLine(value.key, 64)) return null;
       if ((value.ref !== undefined && !isActRef(value.ref)) || !isFlag(value.final)) return null;
       return { kind: "press", key: value.key, ...(value.ref === undefined ? {} : { ref: value.ref }), ...(value.final ? { final: true as const } : {}) };
+    case "note":
+      if (typeof value.text !== "string" || value.text.trim() === "" || hasControlChar(value.text) || [...value.text].length > ACT_MAX_NOTE_CHARS) return null;
+      return { kind: "note", text: value.text };
     default:
       return null;
   }
@@ -596,6 +607,7 @@ export function isActResult(value: unknown): value is ActResult {
     );
   }
   if (value.status === "needs_confirm") return value.changed === false && typeof value.message === "string" && isRecord(value.confirm) && typeof value.confirm.kind === "string" && isReadView(value.read);
+  if (value.status === "noted") return value.changed === false && typeof value.app === "string";
   if (value.status === "refused") {
     return (
       value.changed === false &&

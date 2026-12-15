@@ -122,6 +122,11 @@ export const UPDATE_RESTART_CHANNEL = "hide:update-restart";
 export const UPDATE_PRERELEASE_CHANNEL = "hide:update-prerelease";
 export const UPDATE_DISMISS_CHANNEL = "hide:update-dismiss";
 
+/** What Ask with a hotkey learned about each app (`ask/notes/`): Settings › Labs asks for the list once (invoke), hears every change (main -> renderer), and forgets one app or all (invoke, answering whether it was deleted). */
+export const APP_NOTES_LIST_CHANNEL = "hide:app-notes-list";
+export const APP_NOTES_CHANNEL = "hide:app-notes";
+export const APP_NOTES_FORGET_CHANNEL = "hide:app-notes-forget";
+
 /**
  * Ask with a hotkey's switch (`ask/hotkey.ts`), which Settings › Labs shows:
  * the shell asks for the status once (invoke; null where this app has no
