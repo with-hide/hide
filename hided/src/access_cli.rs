@@ -1551,7 +1551,11 @@ mod tests {
         let path = folder.join(JOIN_FILE);
         let old_key = "a".repeat(64);
         let old = json!({"schema_version": KEY_SCHEMA_VERSION, "code": "EREREREREREREREREREREQ", "key": old_key});
-        assert!(put_new(&folder, &path, &serde_json::to_vec(&old).unwrap()).unwrap());
+        assert!(
+            put_new(&folder, &path, &serde_json::to_vec(&old).unwrap())
+                .ok()
+                .unwrap()
+        );
         assert!(
             read_join(&path).is_err(),
             "an inner code alone proves no invite"
