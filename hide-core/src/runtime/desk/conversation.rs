@@ -60,47 +60,23 @@ impl Runtime {
 
     /// A positive sign-in change releases only that account's waiting
     /// messages. An unrelated catalog refresh or an open session is no proof.
-    pub(super) fn desk_resume_accounts(&mut self, catalog: &[super::CatalogAgent]) {
-        for agent in catalog {
-            let old = self.desk.catalog.iter().find(|old| old.id == agent.id);
-            let default_in =
-                agent.signed_in == Some(true) && old.and_then(|old| old.signed_in) != Some(true);
-            let profiles: Vec<_> = agent
-                .profiles
-                .iter()
-                .flatten()
-                .filter(|profile| {
-                    profile.refused.is_none()
-                        && old
-                            .and_then(|old| old.profiles.as_ref())
-                            .is_some_and(|profiles| {
-                                profiles.iter().any(|prior| {
-                                    prior.id == profile.id
-                                        && prior.refused
-                                            == Some(crate::model::DeskProfileRefusal::SignedOut)
-                                })
-                            })
-                        && self
-                            .machine_profiles(self.node.as_str())
-                            .is_some_and(|list| {
-                                list.profiles.iter().any(|entry| {
-                                    entry.id == profile.id
-                                        && entry.kind == agent.id.catalog().id
-                                        && entry.login
-                                            == Some(
-                                                hide_node_link::profiles::ProfileLogin::SignedIn,
-                                            )
-                                })
-                            })
-                })
-                .collect();
-            if default_in {
-                self.desk_signed_in(agent.id, None);
-            }
-            for profile in profiles {
-                self.desk_signed_in(agent.id, Some(&profile.id));
-            }
+    pub(super) fn desk_resume_accounts(&mut self, catalog: &[super::CatalogAgent]) -> bool {
+        let confirmed: Vec<_> = catalog
+            .iter()
+            .flat_map(super::CatalogAgent::signed_in_accounts)
+            .filter(|account| {
+                !self
+                    .desk
+                    .catalog
+                    .iter()
+                    .flat_map(super::CatalogAgent::signed_in_accounts)
+                    .any(|old| old == *account)
+            })
+            .collect();
+        for &(agent, profile) in &confirmed {
+            self.desk_signed_in(agent, profile);
         }
+        !confirmed.is_empty()
     }
 
     /// Switching a blocked thread reuses the queue, including the message the

@@ -2542,8 +2542,14 @@ pub(super) mod tests {
             error: hide_desk::session::OpenError::Login,
             turn: send.tag,
         });
-        // The next message starts the line again, from the one put back.
+        // The next message waits behind the refused turn until restart.
         call(&mut runtime, json!({"send": {"thread": 1, "text": "다시"}})).unwrap();
+        assert!(
+            received
+                .try_iter()
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_))))
+        );
+        assert!(event(&mut runtime, "desk_restart", json!({"thread": 1})));
         assert!(sent(&received).text.contains("써줘"));
         let grant = opened(&mut runtime, AdapterId::CLAUDE);
         assert_eq!(

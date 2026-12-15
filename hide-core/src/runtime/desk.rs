@@ -269,6 +269,23 @@ struct CatalogAgent {
     runs: BTreeMap<String, String>,
 }
 
+impl CatalogAgent {
+    /// Accounts this read explicitly confirmed. An unknown state proves no sign-in.
+    fn signed_in_accounts(&self) -> impl Iterator<Item = (AdapterId, Option<&str>)> {
+        self.signed_in
+            .filter(|yes| *yes)
+            .map(|_| (self.id, None))
+            .into_iter()
+            .chain(
+                self.profiles
+                    .iter()
+                    .flatten()
+                    .filter(|p| p.signed_in && p.refused.is_none())
+                    .map(|p| (self.id, Some(p.id.as_str()))),
+            )
+    }
+}
+
 /// What of the catalog decides which agents' commands are read and when:
 /// the agents switched on, and those the operator is signed out of.
 fn reading(catalog: &[CatalogAgent]) -> (BTreeSet<AdapterId>, BTreeSet<AdapterId>) {
@@ -2657,8 +2674,8 @@ impl Runtime {
     }
 
     /// Agent `agent`'s account in `profile` (none for its built-in one) is
-    /// signed in as far as Desk can tell: a message turn in it was answered,
-    /// or the operator restarted a thread in it (B35). The one place a
+    /// signed in as far as Desk can tell: a checked sign-in, an answered
+    /// message or the operator restarting a thread in it (B35). The one place a
     /// sign-in refusal ends: that account no longer reads signed out, and
     /// every thread its sign-in held waits again; another profile's threads
     /// stay as they are, since each profile is its own account (mission-132). A session that
@@ -4361,8 +4378,8 @@ impl Runtime {
         // again: the reader reads only the agents switched on, and a sign-in
         // reads again a list its sign-out left unread.
         let moved = reading(&catalog) != reading(&self.desk.catalog);
-        self.desk_resume_accounts(&catalog);
-        if self.desk_dispatch() {
+        let signed_in = self.desk_resume_accounts(&catalog);
+        if (moved || signed_in) && self.desk_dispatch() {
             self.save_desk();
         }
         self.compose_desk();
@@ -7513,6 +7530,12 @@ mod tests {
             Some(DeskHostState::Idle)
         );
         assert!(say(&mut runtime, json!({"text": "hello"})));
+        assert!(
+            received
+                .try_iter()
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_))))
+        );
+        assert!(event(&mut runtime, "desk_restart", json!({"thread": 1})));
         assert_eq!(sent(&received).text, "hello");
     }
 
@@ -7764,6 +7787,12 @@ mod tests {
         no_send(&received);
 
         assert!(say(&mut runtime, json!({"text": "signed in"})));
+        assert!(
+            received
+                .try_iter()
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_))))
+        );
+        assert!(event(&mut runtime, "desk_restart", json!({"thread": 1})));
         let again = sent(&received);
         assert_eq!(again.text, format!("\"{}\" look", shot.display()));
         assert_eq!(again.files, [shot.display().to_string()]);
@@ -7977,6 +8006,12 @@ mod tests {
         });
         no_send(&received);
         assert!(say(&mut runtime, json!({"text": "after sign-in"})));
+        assert!(
+            received
+                .try_iter()
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_))))
+        );
+        assert!(event(&mut runtime, "desk_restart", json!({"thread": 1})));
         // The one the agent never took goes first, kept by the core.
         assert_eq!(sent(&received).text, "kept");
         assert_eq!(
@@ -8119,6 +8154,12 @@ mod tests {
         );
         assert_eq!(sends(&received), Vec::<String>::new());
         say(&mut runtime, json!({"text": "C"}));
+        assert!(
+            received
+                .try_iter()
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_))))
+        );
+        assert!(event(&mut runtime, "desk_restart", json!({"thread": 1})));
         let again = sent(&received);
         assert_eq!(again.text, "A");
         // The process does not open again: back as the head, ahead of B and C.

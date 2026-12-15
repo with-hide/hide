@@ -42,6 +42,7 @@ impl Runtime {
             .iter()
             .filter(|profile| profile.kind == agent.catalog().id)
             .map(|profile| DeskAgentProfileSnapshot {
+                signed_in: profile.login == Some(ProfileLogin::SignedIn),
                 id: profile.id.clone(),
                 name: profile.name.clone(),
                 refused: refusal(agent, profile),
@@ -647,6 +648,14 @@ pub(in crate::runtime::desk) mod tests {
             order,
             super::super::worker::Order::Seat(_, super::super::seat::SeatOrder::Send(_))
         )));
+        listed(
+            &mut runtime,
+            vec![ListedProfile {
+                login: Some(ProfileLogin::Unknown),
+                ..profile(AdapterId::CLAUDE, "p-work", "work")
+            }],
+        );
+        assert_eq!(runtime.desk.threads.line(1).unwrap().queued, 1);
         listed(
             &mut runtime,
             vec![profile(AdapterId::CLAUDE, "p-work", "work")],

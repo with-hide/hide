@@ -1021,6 +1021,10 @@ pub struct DeskSelection {
 /// cannot open in it now.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct DeskAgentProfileSnapshot {
+    /// The catalog distinguishes a confirmed sign-in from an unknown
+    /// profile state. Neither prevents a pick in the box.
+    #[serde(skip)]
+    pub(crate) signed_in: bool,
     pub id: String,
     pub name: String,
     /// Why it cannot be picked for a bot now; none when it can.

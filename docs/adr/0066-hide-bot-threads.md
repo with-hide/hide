@@ -28,7 +28,9 @@ A page links the lines under its items and a thread reads its starting words eve
 Every adapter receives the same text handover, up to 64 KiB of the latest words through that message in placement order, with a read command when earlier words were left out.
 A draft omits current previews that could reveal later words.
 If a session opened while the operator was typing, its first prompt takes the handover at send time.
-Only a blocked conversation can continue on another ready agent by explicit choice, keeping its queue and marking the switch like a profile change.
+A conversation or a thread whose agent is signed out, switched off or missing can continue on another ready agent by explicit choice.
+The choice keeps the queue, marks the switch like a profile change, carries the available text and changes only that thread.
+An empty `continue_with` send resumes the waiting message once per intent, while a send with words places them behind it.
 Agent and profile defaults govern new threads, while a compatible model and effort follow the bot.
 The conversation includes the bot's words, default project and enabled Memory in the existing guide digest.
 The next ordinary turn gives a changed guide even on a running session.
@@ -38,7 +40,7 @@ The bot's unread dot and mark-all-read include it, as does weekly cost, outside 
 
 ### Threads on disk
 
-A thread is a number, its first post, its conversation and its waiting messages, and it keeps the agent it started with to its end (D-10).
+A thread is a number, its first post, its conversation and its waiting messages, and it keeps the agent it started with until an explicit choice on a blocked thread (D-10).
 Its line keeps who opened it (`opener`), the operator, a connection, a bot or an automation with its id, name and day then, whose thread is titled `<name> · <MM-DD>` with its task as the first post and is named by the automation in the room, the thread and the phone (PRD bot-automation D-16, B9, [ADR 0031, Bot automations](0031-automations.md#bot-automations)).
 They live in `~/.hide/state/desk/threads/` (`hide_kit::layout::desk_threads_dir`), beside `desk.json` and outside it, so an older Hide neither reads nor removes them (B44).
 `index.json` holds the next number, the mark of the move from `desk.json`, and one line per thread (`ThreadLine`), which carries every fact the thread's state, counts and unread are read from: the stop cause, a paused line, its agent session, Hide AI's verdict, the reply the operator last read, the last reply, and the sessions it started (at most 64, D-28), each with the session identity its row last ran once a row was seen.
@@ -174,7 +176,11 @@ The log names each step by seat and thread (D-23): `desk.preload_started`, `desk
 `desk_dispatch` runs after every event and every report and is the only start path (D-09).
 A refusal due to its agent goes first, in its own seat; then for each thread that can go (`ThreadLine::can_go`, the one predicate the wanting list, a seat's keep and the waiting state read), oldest in the seat line first, its next message goes once nothing stands before it: no turn or refusal in its seat, its agent ready and Hide Bot on.
 A thread can go while it is not held (a `Process` or `SignIn` stop) and has a message marked `once`, or waiting messages on a line that is not paused.
-A hold ends only by the operator (a reply to the thread, `보내기` on its message, `다시 시작`) or, for a `SignIn` hold, once its account is signed in (`desk_signed_in`: a message turn answered in any thread of that agent and profile, or `다시 시작` on any thread of them, B35; each profile is its own account, mission-132); a session that opens frees nothing, since claude-agent-acp opens one signed out and refuses only the prompt, and two threads that freed each other at every open repeated the sign-in notice with no one pressing anything (mission-130 login-loop).
+A reply releases a process hold.
+While its agent is unavailable, a conversation message or a reply waits in the same bounded queue.
+A sign-in hold ends when that account reports a checked sign-in, a message succeeds in the same account or the operator restarts a thread on that account (`desk_signed_in`, B35).
+A session opening alone proves nothing, since an agent can ask for sign-in only on its first prompt (mission-130 login-loop).
+A different agent chosen for one blocked thread releases that thread alone.
 A reply to a paused thread, and `보내기` on one of its stopped messages, mark that message `once`: it goes ahead of the line alone, in a seat it has or the next one free, and the rest stay stopped; `보내기` is refused while the thread's own turn runs (PRD desk-queue B16).
 Each kind has its own cap of eight, so a full stopped line never refuses the reply that would go, and the check hided makes before committing files reads the same rule.
 A thread in a seat starts it there; one without takes a free or quiet seat, or stands in the line, where it reads `대기 중 · n번째`, and leaves the line once it can no longer go.
