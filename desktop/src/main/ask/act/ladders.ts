@@ -249,6 +249,18 @@ const isCut = (node: AdNode): boolean => node.subtree_truncated === true || (nod
 const readWhole = (node: AdNode): boolean => !isCut(node) && (node.children ?? []).every(readWhole);
 
 /**
+ * Whether a read of a window is all of it. One that is not, whatever cut it
+ * (its time, its depth limit, rows not loaded), only leaves things out: what
+ * it shows is so, and what it does not show is not known to be gone.
+ */
+export const isWhole = (read: { complete: boolean; tree: AdNode }): boolean => read.complete && readWhole(read.tree);
+
+/** Whether what stood at `place` may be in a part `read` left out: the read stopped short, or a part it cut covers that place (any cut part, when a place is not known). */
+export function mayHide(read: { complete: boolean; tree: AdNode }, place: AdRect | undefined): boolean {
+  return !read.complete || nodesWhere(read.tree, isCut).some(({ bounds }) => !place || !bounds || intersect(bounds, place) !== null);
+}
+
+/**
  * What a box holds and whether that was read: its own `value`, or (for rich
  * editors such as Slack/Chromium contenteditable) the words inside it, read
  * by the one reader a bundle's lines use (`innerText`: nested runs and a
@@ -507,7 +519,10 @@ const focusKey = (view: ActReadView): string => (view.focus ? `${view.focus.role
  * what was acted on: the window's title or address, a sheet or popup opening
  * or closing, the focus, and, with an element, the element itself (gone, its
  * state, its value) and the content of the container it sits in
- * (`effectScope`). Nothing else in the window counts.
+ * (`effectScope`). Nothing else in the window counts. The read before is
+ * always whole, since nothing is pressed in a window read in part
+ * (`boxesHold`); after a read that is not (`isWhole`), only what it shows
+ * counts (`shownChange`).
  */
 export function detectUiChange(
   before: { tree: AdNode; view: ActReadView },
@@ -516,6 +531,7 @@ export function detectUiChange(
   options: { focus: boolean } = { focus: true },
 ): string | null {
   if (before.view.window.title !== after.view.window.title) return "window title changed";
+  if (!isWhole({ complete: after.view.complete, tree: after.tree })) return beforeNode ? shownChange(before.tree, after.tree, beforeNode, options.focus) : null;
   if (before.view.window.url !== after.view.window.url) return "window url changed";
   if (topLevel(before.tree) !== topLevel(after.tree)) return "a sheet or popup opened or closed";
   if (options.focus && focusKey(before.view) !== focusKey(after.view)) return "focus changed";
@@ -529,6 +545,29 @@ export function detectUiChange(
   if (normalizeFieldValue(readFieldText(beforeNode)) !== normalizeFieldValue(readFieldText(afterNode))) return "element value changed";
   if (contentOf(scope, options.focus) !== contentOf(afterScope, options.focus)) return "content changed around the element";
   return null;
+}
+
+/** Whether `now` could be `then` with part of what it says left out: the same role, and no word or state `then` did not have. */
+const saysNoMore = (now: AdNode, then: AdNode, focus: boolean): boolean =>
+  now.role === then.role &&
+  (then.name ?? "").includes((now.name ?? "").trim()) &&
+  (then.value ?? "").includes(now.value ?? "") &&
+  (now.states ?? []).every((state) => (!focus && state === "focused") || (then.states ?? []).includes(state));
+
+/**
+ * What `detectUiChange` sees in a read after that left a part out: in the
+ * element acted on, or else in its container, each found again for sure, a
+ * node that says something none there said in the whole read before. What is
+ * missing, moved up in order or cut short says nothing.
+ */
+function shownChange(before: AdNode, after: AdNode, beforeNode: AdNode, focus: boolean): string | null {
+  const adds = (part: AdNode): boolean => {
+    const now = part === before ? after : findSameNode(before, part) === part ? findSameNode(after, part) : undefined;
+    const said = nodesWhere(part, () => true);
+    return now !== undefined && nodesWhere(now, (node) => !said.some((then) => saysNoMore(node, then, focus))).length > 0;
+  };
+  if (adds(beforeNode)) return "element state changed";
+  return adds(effectScope(before, beforeNode)) ? "content changed around the element" : null;
 }
 
 /** Roles of a box whatever its read actions say (a composer, a form's box). */
@@ -674,17 +713,21 @@ const showsAddress = (shown: string | undefined, own: string | undefined): boole
  */
 type BrowserFrame = { address: AdNode; toolbar: AdNode; above: (node: AdNode) => boolean };
 
-/** Whether a page's document holds nothing: no words, no address and no element to act on, at any depth, in a read that cut none of it. */
-const isShell = (page: AdNode): boolean => readWhole(page) && nodesWhere(page, (node) => Boolean(node.ref_id) || [node.name, node.value, node.description].some((text) => hasWords(text ?? ""))).length === 0;
+/** Whether a node only holds others: a page or a group with no words, nothing to act on it by but being scrolled to, and no ref. */
+const isBlank = (node: AdNode): boolean =>
+  (PAGE_ROLES.has(node.role) || node.role === "group") && !node.ref_id && !(node.available_actions ?? []).some((action) => action !== "ScrollTo") && ![node.name, node.value, node.description].some((text) => hasWords(text ?? ""));
+
+/** Whether a page's document holds nothing at any depth, in a read that cut none of it. */
+const isShell = (page: AdNode): boolean => readWhole(page) && nodesWhere(page, (node) => !isBlank(node)).length === 0;
 
 /**
  * The pages a window shows, each whole: not a frame inside another, nor one
  * that is hidden (another tab's), has no area or lies beside the window.
  * Windows' Aside hands an empty document (`isShell`) where the page itself
  * stands, its bounds a pixel off at a fractional scale: one that covers the
- * same place as a page that holds something is that page's, not another.
- * Two that both hold something stay two, as does an empty one in a place of
- * its own (a side panel still loading).
+ * same place as the one page that holds something is that page's, not
+ * another. Two that both hold something stay two, as does an empty one in a
+ * place of its own (a side panel still loading).
  */
 function shownPages(tree: AdNode): AdNode[] {
   const walk = (node: AdNode): AdNode[] => {
@@ -694,7 +737,8 @@ function shownPages(tree: AdNode): AdNode[] {
     return !bounds || (bounds.width > 1 && bounds.height > 1 && (!tree.bounds || intersect(bounds, tree.bounds))) ? [node] : [];
   };
   const shown = walk(tree);
-  return shown.filter((page) => !isShell(page) || !shown.some((other) => samePlace(page.bounds, other.bounds) && !isShell(other)));
+  const [page, another] = shown.filter((one) => !isShell(one));
+  return page && !another ? shown.filter((one) => one === page || !samePlace(one.bounds, page.bounds)) : shown;
 }
 
 /** The address a browser's own bar shows in this read (`browserFrame`), or null. */
@@ -777,6 +821,14 @@ export function boxesHold(snapshot: AdSnapshot): BoxesHold {
   walk(snapshot.tree, null);
   return held;
 }
+
+/**
+ * Whether `read` may have left out a page or a box, so the one a message is
+ * written in cannot be picked from what it shows (`findComposer`): it
+ * stopped short, or cut a part other than a list's rows that are not loaded.
+ */
+export const mayHideBox = (read: { complete: boolean; tree: AdNode }): boolean =>
+  !read.complete || nodesWhere(read.tree, (node) => node.subtree_truncated === true || (isCut(node) && !LIST_ROLES.has(node.role))).length > 0;
 
 /** Whether `node` has the keyboard focus in the read it is from. */
 export const isFocused = (node: AdNode): boolean => (node.states ?? []).includes("focused");

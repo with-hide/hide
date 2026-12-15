@@ -55,6 +55,9 @@ import {
   findComposer,
   findSameNode,
   inPage,
+  isWhole,
+  mayHide,
+  mayHideBox,
   insideFrame,
   isEditable,
   isFocused,
@@ -535,18 +538,15 @@ export class ActHost {
   /**
    * Takes a fresh snapshot of `window` into a new state folder and installs
    * it as `latestRead`. agent-desktop answers a read its time cut with what
-   * it had by then and no error, so one given less than a read's full time
-   * that stopped short is the act's time running out: what is missing in it
-   * is never taken for gone.
+   * it had by then and no error: what is missing in one is never taken for
+   * gone (`missed`, `detectUiChange`).
    */
   private async readWindow(window: PickWindow, conversationId: string): Promise<ReadSession> {
     const { readId, homeDir } = this.nextReadFolder();
     try {
-      const ms = this.stepMs();
       const started = this.now();
-      const snapshot = await this.deps.reader!.actSnapshot(window.id, homeDir, ms);
-      if (!snapshot.complete && ms < STEP_MS) throw new AgentDesktopError("read", "timed_out");
-      this.readMs = this.now() - started;
+      const snapshot = await this.deps.reader!.actSnapshot(window.id, homeDir, this.stepMs());
+      if (snapshot.complete) this.readMs = this.now() - started;
       const view = fitReadView(
         buildReadView({ readId, readAt: this.now(), unit: this.unit(), window, snapshot, displays: this.deps.displays() }),
         ACT_MAX_READ_BYTES,
@@ -675,7 +675,7 @@ export class ActHost {
    */
   private boxNow(after: ReadSession, node: AdNode): { node: AdNode } | { refusal: ActResult } {
     const same = findSameNode(after.snapshot.tree, node, after.window.bounds);
-    if (!same?.ref_id) return { refusal: this.outOfView(after, node) ? outOfFrame() : notOneBox() };
+    if (!same?.ref_id) return { refusal: this.missed(after, node, notOneBox()) };
     return isWritable(same) ? { node: same } : { refusal: notABox() };
   }
 
@@ -706,13 +706,7 @@ export class ActHost {
         await this.sleep(wait);
         if (!this.timeFor()) break;
       }
-      try {
-        last = await this.readWindow(window, conversationId);
-      } catch (error) {
-        // A repeat the act's time cut says nothing: the whole read before it is the answer.
-        if (last && classifyError(error).timedOut) break;
-        throw error;
-      }
+      last = await this.readWindow(window, conversationId);
       const observed = judge(last);
       if (observed !== null) return { observed, after: last };
     }
@@ -778,10 +772,28 @@ export class ActHost {
     return !insideFrame(node, after.window.bounds) || findSameNode(after.snapshot.tree, node) !== undefined;
   }
 
+  /** Why `node` is not found for sure in the read `after`: it does not stand in the window's frame, the read may have left it out, or else `otherwise`. */
+  private missed(after: ReadSession, node: AdNode, otherwise: ActResult): ActResult {
+    if (this.outOfView(after, node)) return outOfFrame();
+    return mayHide(after.snapshot, node.bounds) ? this.readInPart() : otherwise;
+  }
+
+  /** The window was read only in part, and what the act goes by is not in that part: whether it is gone, or what a step that ran did, is not known. */
+  private readInPart(): ActResult {
+    return this.acted
+      ? refused("unconfirmed", "The step ran, but the window was read only in part after it, so what it did is not known", "Run `hide app read` and check what changed before acting again; never send twice")
+      : refused("read_failed", "The window was read only in part, and the element is not in that part, so whether it is still there is not known", "Run `hide app read` and act on a fresh ref");
+  }
+
+  /** Whether a press or a key that showed no effect may have had one the read after it left out; one the app refused did nothing. */
+  private effectUnseen(pressed: Attempted): boolean {
+    return (!pressed.error || pressed.error.outcome === "failed") && !isWhole(pressed.after.snapshot);
+  }
+
   /** Where a screen step may go for `node` in the latest read `after`: its fresh ref and its middle, or why it may not (gone, or not showing whole in the window's frame). */
   private locate(after: ReadSession, node: AdNode): { at: { ref?: string; point: PhysicalPoint }; node: AdNode } | { refusal: ActResult } {
     const matched = findSameNode(after.snapshot.tree, node, after.window.bounds);
-    if (!matched?.bounds) return { refusal: this.outOfView(after, node) ? outOfFrame() : gone() };
+    if (!matched?.bounds) return { refusal: this.missed(after, node, gone()) };
     const point = shownWhole(matched, after.window.bounds) ? pointIn(matched.bounds, this.unit()) : null;
     if (!point) return { refusal: outOfFrame() };
     return { at: { ...(matched.ref_id ? { ref: matched.ref_id } : {}), point }, node: matched };
@@ -960,6 +972,7 @@ export class ActHost {
       attempts[0] = { step: "ax_press", outcome: "verified", detail: "the field has the focus" };
       return this.ok("ax_press", false, "the field has the focus", attempts, pressed.after);
     }
+    if (this.effectUnseen(pressed)) return this.readInPart();
     const at = this.locate(pressed.after, node);
     const asked = "refusal" in at ? at : this.askAbout(pressed.after, "click", [at.node]);
     // Unless the app refused it, the press may have run: with nowhere to point a screen step, what it did is unknown, never "not done", so it is not pressed twice (principle 11).
@@ -987,17 +1000,17 @@ export class ActHost {
     let target: AdNode | undefined;
     // What is scrolled, then the list the element sits in when that is another: fixed before the first step, what "moved" and "in view" are judged inside.
     let pins: PinnedList[] = [];
-    // Every read is followed: once one of them is gone from a read, or cannot be told from another, the act ends, whatever stands there later.
-    let lost = false;
+    // Every read is followed: once one of them is gone from a read, or cannot be told from another, the act ends with this answer, whatever stands there later.
+    let lost: ActResult | null = null;
     const follow = (after: ReadSession): void => {
       pins = pins.map((pin) => {
         const found = followList(after.snapshot.tree, pin);
-        lost ||= !found.here;
+        if (!found.here) lost ??= mayHide(after.snapshot, pin.node.bounds) ? this.readInPart() : listGone();
         return found.pin;
       });
       // A pane stands for the list only while it holds that list and scrolls nothing else.
       const [moved, list] = pins;
-      if (moved && list) lost ||= !scrollsOnly(moved.node, list.node);
+      if (moved && list && !scrollsOnly(moved.node, list.node)) lost ??= listGone();
     };
     const scrolledNode = (): AdNode | undefined => pins[0]?.node;
 
@@ -1025,7 +1038,7 @@ export class ActHost {
       const list = scrolledNode();
       if (!list) return noListAround();
       // That list, found again for sure; one that left the window is never replaced by another, its twin or the window's middle (review S9).
-      if (lost) return listGone();
+      if (lost) return lost;
       direction = directionToward(matchedTarget?.bounds, list.bounds ?? current.window.bounds);
     } else {
       const base = await this.baseline(request);
@@ -1084,7 +1097,7 @@ export class ActHost {
         });
         last = attempted;
         current = attempted.after;
-        if (lost) return listGone();
+        if (lost) return lost;
         if (attempted.observed) {
           attempts.push({ ...attemptOf(rung.step, attempted, ""), ...(moves > 0 ? { detail: `in view after ${moves + 1} moves` } : {}) });
           return this.ok(rung.step, true, attempted.observed, attempts, current);
@@ -1147,6 +1160,9 @@ export class ActHost {
       const base = await this.baseline(request);
       if ("refusal" in base) return base.refusal;
       session = base.session;
+      if (mayHideBox(session.snapshot)) {
+        return refused("read_failed", "The window was read only in part, so which box a message goes in is not known", "Run `hide app read` and pass `--ref <@ref>`");
+      }
       const composer = findComposer(session.snapshot.tree, session.window.bounds);
       if (!composer?.ref_id) {
         return refused("element_not_found", "No focused or writable input field found in the window", "Run `hide app read` and pass `--ref <@ref>`");
@@ -1262,6 +1278,7 @@ export class ActHost {
     if ("refusal" in base) return base.refusal;
     const session: ReadSession = base.session;
     const node: AdNode | undefined = session.view.focus ? session.nodesByRef.get(session.view.focus.ref) : undefined;
+    if (named && !node && !isWhole(session.snapshot)) return this.readInPart();
     if (named && (!node || findSameNode(session.snapshot.tree, named.node) !== node)) {
       return refused("not_focused", "The key would go to the element that has the focus, not to the one named", "Click the element first, or press the key with no ref");
     }
@@ -1282,6 +1299,7 @@ export class ActHost {
     );
     const attempts = [attemptOf("press", pressed, "reported success but nothing the key reaches changed")];
     if (pressed.observed) return this.ok("press", true, pressed.observed, attempts, pressed.after);
+    if (this.effectUnseen(pressed)) return this.readInPart();
     const at = this.locate(pressed.after, node);
     return this.needsPhysical(
       "Background key press did not take effect; physical keyboard input is needed",
