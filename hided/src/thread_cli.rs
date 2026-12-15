@@ -16,7 +16,7 @@ use crate::env::Env;
 use crate::session_cli::{age, one_line};
 
 pub const USAGE: &str = "hide thread list [--limit <n>] [--json]\n\
-     hide thread read <n> [--before <item>] [--device <device id>] [--json]\n\
+     hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]\n\
      hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]";
 
 #[derive(Debug, Eq, PartialEq)]
@@ -38,7 +38,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 let value = args.next().filter(|value| text(value)).ok_or(USAGE)?;
                 offered.push(value.clone());
             }
-            name @ ("--limit" | "--before" | "--pane" | "--device") => {
+            name @ ("--limit" | "--before" | "--after" | "--pane" | "--device") => {
                 if options.iter().any(|(seen, _)| *seen == name) {
                     return Err(USAGE.to_owned());
                 }
@@ -76,15 +76,22 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 .transpose()?,
             bot: None,
         },
-        ("read", [number]) if allowed(&["--before", "--device"]) => DeskThreadCommand::Read {
-            thread: thread_number(number).ok_or(USAGE)?,
-            before: option("--before")
-                .map(|value| value.parse::<u64>().map_err(|_| USAGE.to_owned()))
-                .transpose()?,
-            device: option("--device").map(str::to_owned),
-            after: None,
-            wait: false,
-        },
+        ("read", [number])
+            if allowed(&["--before", "--after", "--device"])
+                && (option("--before").is_none() || option("--after").is_none()) =>
+        {
+            DeskThreadCommand::Read {
+                thread: thread_number(number).ok_or(USAGE)?,
+                before: option("--before")
+                    .map(|value| value.parse::<u64>().map_err(|_| USAGE.to_owned()))
+                    .transpose()?,
+                device: option("--device").map(str::to_owned),
+                after: option("--after")
+                    .map(|value| value.parse::<u64>().map_err(|_| USAGE.to_owned()))
+                    .transpose()?,
+                wait: false,
+            }
+        }
         _ => return Err(USAGE.to_owned()),
     };
     Ok(Cli { command, json })
@@ -611,6 +618,17 @@ mod tests {
                 }
             );
         }
+        assert!(matches!(
+            parse(args(&["read", "12", "--after", "40"]).iter())
+                .unwrap()
+                .command,
+            DeskThreadCommand::Read {
+                after: Some(40),
+                before: None,
+                ..
+            }
+        ));
+        assert!(parse(args(&["read", "12", "--after", "40", "--before", "50"]).iter()).is_err());
         // A thread's copied reference names the machine whose core keeps it.
         assert_eq!(
             parse(args(&["read", "11", "--device", "14ad0319"]).iter())

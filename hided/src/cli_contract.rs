@@ -3695,7 +3695,14 @@ pub const COMMANDS: &[Spec] = &[
             value_with: None,
         }],
         &[
-            optional("--before", Unsigned),
+            Opt {
+                conflicts: &["--before"],
+                ..optional("--after", Unsigned)
+            },
+            Opt {
+                conflicts: &["--after"],
+                ..optional("--before", Unsigned)
+            },
             optional("--device", Text),
             switch("--json"),
         ],
