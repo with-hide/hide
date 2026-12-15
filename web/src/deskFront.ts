@@ -10,18 +10,18 @@ import type { DeskRoomWindow } from "./deskRoom";
 import { deskOnScreen } from "./pairView";
 import { sameDetailItem, type DeskThreadsSection, type DetailItem, type SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
-import { conversationRow } from "./talkLines";
+import { botThreads } from "./deskBots";
 import { useUiStore } from "./ui";
 import { frontCard, workspaceViewOf } from "./workspace";
 
 /**
  * The thread whose desk the room shows (operator decision 2026-12-04): the thread at the right, else the bot's lasting
- * conversation (contract Q-11), by the number the core gives that bot; null, the desk no conversation has yet, before its
- * first message and from a core before conversations. The window names its room to the core, which brings this desk in
- * front (`desk_front`, `deskSides.ts`), and an open in the room lands on it.
+ * conversation, even before its first message. Older cores only give the number on a conversation row and use null
+ * for rooms with no row. The window names the same desk when opening a file or showing the room.
  */
 export function deskThread(room: Pick<DeskRoomWindow, "thread" | "bot">, threads: Pick<DeskThreadsSection, "bots"> | null): number | null {
-  return room.thread ?? conversationRow(threads, room.bot)?.number ?? null;
+  const bot = botThreads(threads, room.bot);
+  return room.thread ?? bot?.desk ?? bot?.conversation?.number ?? null;
 }
 
 /** The thread whose desk this window's room shows (`deskThread`). */

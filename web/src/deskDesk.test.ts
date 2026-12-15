@@ -18,3 +18,12 @@ it("reads the room's desk as its own bot's conversation's, and no other bot's", 
   expect(deskViewOf(rest(null), deskThread({ thread: null, bot: "hide" }, threads([{ bot: "hide", conversation: null }]))), "no conversation yet").not.toBeNull();
   expect(deskViewOf(rest(null), deskThread({ thread: null, bot: "hide" }, null)), "a core before conversations").not.toBeNull();
 });
+
+it("uses the bot's desk before its first message without inventing a conversation", () => {
+  const bots = [{ bot: "hide", desk: 2 ** 52 }, { bot: "b1", desk: 2 ** 52 + 1 }] as const;
+  const section = { bots } as unknown as DeskThreadsSection;
+  const room = { thread: null, bot: "b1" };
+  expect(deskThread(room, section)).toBe(bots[1].desk);
+  expect(deskViewOf(rest(bots[0].desk), deskThread(room, section))).toBeNull();
+  expect(deskThread({ ...room, thread: 7 }, section)).toBe(7);
+});

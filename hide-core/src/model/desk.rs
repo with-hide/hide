@@ -179,8 +179,8 @@ impl DeskBotLook {
 pub struct DeskViewSnapshot {
     pub device_id: String,
     pub path: String,
-    /// The thread whose desk this is, null for the room's: the window draws
-    /// it only while its room shows that thread.
+    /// The thread or conversation the window is showing. Null only for
+    /// the unnumbered room path used by older windows.
     pub thread: Option<u64>,
     pub layout: crate::model::ViewLayoutSnapshot,
     /// The number of the last file Desk's agent placed on this desk with
@@ -2855,6 +2855,8 @@ pub struct DeskThreadsSection {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct DeskBotThreads {
     pub bot: String,
+    /// The lasting conversation's number, even before it has a row.
+    pub desk: u64,
     /// Absent on an older host, null until the first message.
     pub conversation: Option<DeskThreadRow>,
     /// The latest row revision of this bot, including rows left out of a frame.

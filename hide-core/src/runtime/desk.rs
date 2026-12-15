@@ -190,6 +190,8 @@ pub(super) struct Desk {
     /// operator last opened on, as the front Workspace is the core's
     /// (`views.rs`); the room's at launch, never stored.
     front: crate::desk::DeskSlot,
+    /// Only older windows address a room by the unnumbered wire path.
+    legacy_room: Option<u64>,
     /// The open number (`views_opened`) when a window last named the desk
     /// in front: an open numbered above it was made while that desk was in
     /// front, so the window that just came to it shows it; never stored.
@@ -766,23 +768,6 @@ impl Runtime {
         self.desk
             .threads
             .install(desk.threads, desk.threads_restored);
-        // A desk of a thread that left while Hide was stopped goes with it;
-        // no document of it was read yet.
-        if !self.desk.threads.unreadable() {
-            let threads = &self.desk.threads;
-            let before = self.desk.stored.thread_views.len();
-            self.desk
-                .stored
-                .thread_views
-                .retain(|desk| threads.line(desk.thread).is_some());
-            if self.desk.stored.thread_views.len() < before {
-                crate::diagnostic!(serde_json::json!({
-                    "component": "desk", "kind": "desk_views.thread_desks_left",
-                    "dropped": before - self.desk.stored.thread_views.len(),
-                }));
-                self.save_desk();
-            }
-        }
         let mut bots_changed = self.desk.bots.install(
             desk.folder,
             desk.folder_canonical,
@@ -793,6 +778,8 @@ impl Runtime {
         if bots_changed {
             self.desk_bots_save();
         }
+        // An unopened conversation has a bot but no thread index entry.
+        self.drop_left_thread_desks();
         self.desk_sides_settle();
         self.compose_desk_sections();
         // Restoring the index is not a change to every thread. Outstanding
