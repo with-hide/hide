@@ -395,6 +395,22 @@ mod tests {
         let read = call(json!({"read": {"thread": 3}})).unwrap();
         assert_eq!(core_call(&read, &bots(&[])).err(), Some("desk_off"));
         assert!(core_call(&read, &bots(&["hide"])).is_ok());
+        let next = call(json!({"read":{"thread":3,"after":12}})).unwrap();
+        let CoreCall::Call(next) = core_call(&next, &bots(&["hide"])).unwrap() else {
+            panic!("a read");
+        };
+        let hide_core::DeskThreadCall::Read(next) = *next else {
+            panic!("a thread page");
+        };
+        assert_eq!(
+            (next.thread, next.after, next.before),
+            (Some(3), Some(12), None)
+        );
+        let both = call(json!({"read":{"thread":3,"after":12,"before":17}})).unwrap();
+        assert_eq!(
+            core_call(&both, &bots(&["hide"])).err(),
+            Some("invalid_request")
+        );
         let list = call(json!({"list": {"bot": "b9", "before": 10}})).unwrap();
         assert_eq!(core_call(&list, &bots(&["hide"])).err(), Some("gone"));
         let refresh = call(json!({"list": {"bot": "hide", "before": 10, "since": 5}})).unwrap();

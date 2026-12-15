@@ -1460,3 +1460,60 @@ fn an_open_question_stays_answerable_in_place_across_parts_and_a_restart() {
         items[1..3]
     );
 }
+
+#[test]
+fn a_letter_an_end_and_a_reply_keep_their_places_past_two_mib_and_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    written_body(dir, 1, None);
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    let mut expected = vec![
+        DeskItem::Letter {
+            id: 1,
+            agent_id: "agent-1".into(),
+            pane_id: "pane".into(),
+            name: "sender".into(),
+            letter_kind: "report".into(),
+            line: "summary".into(),
+            body: "편지 원문".into(),
+            letter_id: "letter-1".into(),
+            at_ms: 1,
+            agent_kind: None,
+            mark: None,
+        },
+        DeskItem::SessionEnd {
+            id: 2,
+            agent_id: "agent-1".into(),
+            pane_id: "pane".into(),
+            name: "sender".into(),
+            end: crate::model::SessionEnd::Done,
+            turn: 1,
+            at_ms: 2,
+        },
+        reply(
+            3,
+            "answer",
+            vec![DeskTurnLine::Tool {
+                at: 0,
+                call: serde_json::json!({"title":"read"}),
+            }],
+        ),
+    ];
+    expected.extend((4..=44).map(|id| user(id, &"x".repeat(64 * 1024), id)));
+    for item in &expected {
+        body.conversation.push(item.clone());
+    }
+    body.conversation.next_id = 45;
+    assert!(!body.conversation.items.iter().any(|item| item.id() == 1));
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    let saved = read_body(dir, 1).unwrap().unwrap();
+    assert_eq!(read_history(dir, &saved), expected);
+    let read = crate::model::DeskThreadRead {
+        through: Some(2),
+        ..Default::default()
+    };
+    let page = saved.window(Some(dir), &read, 1024).unwrap();
+    assert_eq!(page.items, expected[1..3]);
+    assert!(page.more && page.newer);
+}
