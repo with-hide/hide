@@ -3589,7 +3589,8 @@ impl DeskThreadCommand {
                 !brief.trim().is_empty()
                     && brief.len() <= crate::desk::MAX_MESSAGE_BYTES
                     && !intent.trim().is_empty()
-                    && intent.len() <= DESK_BOT_VALUE_BYTES
+                    && !intent.starts_with('-')
+                    && crate::delivery::valid_key(intent)
             }
             Self::Stop { thread } => *thread > 0,
             Self::Bots {} => true,
