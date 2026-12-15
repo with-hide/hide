@@ -21,7 +21,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import type { AdNode, AdSnapshot, AdWindow } from "../agentDesktop";
-import { addressOf } from "../bundle";
+import { pageAddress } from "../act/box";
 import type { PhysicalAction, PhysicalPoint } from "../act/contract";
 import type { AskBox, Reach } from "../act/reach";
 import { changedPart, lineTo, SCENE_PARTS, sceneOf } from "../act/scene";
@@ -144,7 +144,7 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
   const unchanged = async (window: AdWindow) => {
     check();
     const snapshot = await tool.snapshot(action.windowId);
-    if (addressOf(snapshot.tree) !== (action.address ?? null)) throw new Halt("target_changed", "address");
+    if (pageAddress(snapshot.tree) !== (action.address ?? null)) throw new Halt("target_changed", "address");
     // A click goes by the act's own rule too: never where it reaches a box Hide wrote into in a turn still under way, a
     // draft, or a box that cannot be told (`holds`); with nothing where it was asked about, the screen is another.
     const target = lineTo(snapshot.tree, asked.at[0] ?? [])?.at(-1);

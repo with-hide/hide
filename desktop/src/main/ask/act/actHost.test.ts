@@ -24,6 +24,8 @@ type FakeWorld = {
   clears: string[];
   /** What a box's own states read live right before a write: a list, or the read fails. */
   liveStates: string[] | "fails";
+  /** How long a check inside a write's turn takes on the act's clock. */
+  getCost: number;
   /** Turns of the reader's line a write took, and the commands in them. */
   units: number;
   unitSteps: string[];
@@ -191,7 +193,8 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     writes: [],
     clears: [],
     ownValue: "nothing",
-    liveStates: [],
+    liveStates: ["focused"],
+    getCost: 0,
     units: 0,
     unitSteps: [],
     asked: [],
@@ -437,6 +440,7 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
           world.unitSteps.push(args[0] === "get" ? `get ${args[2]}` : args[0]!);
           switch (args[0]) {
             case "get":
+              clock.now += world.getCost;
               if (args[2] === "states") {
                 if (world.liveStates === "fails") throw new AgentDesktopError("read", "AMBIGUOUS_TARGET");
                 return { value: world.liveStates };
@@ -1158,9 +1162,9 @@ describe("ActHost", () => {
           }, press);
           expect([shaped.answer, shaped.world.clickCalls.length], String(shape)).toEqual(["unconfirmed", 1]);
         }
-        // What it does show is so: the same press that worked, and a write its box holds.
+        // What it does show is so for a press; a write is done only by a whole read of its box, so one cut short is not known.
         expect((await acting({}, 2, half, press)).answer).toBe("ok");
-        expect((await acting({}, 2, cut, fill)).answer).toBe("ok");
+        expect((await acting({}, 2, cut, fill)).answer).toBe(how === "a read that stopped short" ? "unconfirmed" : "ok");
       });
     }
 
@@ -1867,6 +1871,82 @@ describe("ActHost after a write and around drafts", () => {
       expect(script).toContain('if (!(now is int)) return "refused";');
     });
 
+    it("writes into no box its live states call read-only or disabled", async () => {
+      for (const liveStates of [["readonly"], ["disabled"]]) {
+        const harness = makeHarness({ liveStates }, "win32");
+        await readNow(harness);
+        expect(await harness.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "x" } })).toMatchObject({ status: "refused", code: "element_not_found" });
+        expect(tries(harness)).toEqual(none);
+      }
+    });
+
+    it("takes every key that may write for a write, with a modifier too, and presses none once the focus moved or went into a password box", async () => {
+      for (const key of ["cmd+v", "ctrl+v", "alt+backspace", "ctrl+backspace", "shift+a"]) {
+        const cut = makeHarness({ fieldCut: true });
+        expect(await cut.act({ ...conversation, action: { kind: "press", key } }), key).toMatchObject({ status: "refused", code: "read_failed" });
+        expect(cut.world.pressCalls).toEqual([]);
+        const fine = makeHarness({ fieldValue: "" });
+        await fine.act({ ...conversation, action: { kind: "press", key } });
+        expect(fine.world.unitSteps, key).toEqual(["get states", "press"]);
+      }
+      // The focus left the box, or a password box has it now: nothing is pressed.
+      for (const [liveStates, code] of [[[], "not_focused"], [["focused", "secure"], "protected_field"]] as const) {
+        const moved = makeHarness({ fieldValue: "", liveStates: [...liveStates] });
+        expect(await moved.act({ ...conversation, action: { kind: "press", key: "cmd+v" } })).toMatchObject({ status: "refused", code });
+        expect(moved.world.pressCalls).toEqual([]);
+      }
+      // A key that may write goes to a control that is no box the same way; one that only moves goes as it is.
+      const onButton = makeHarness({ focus: "send", liveStates: ["focused", "secure"] });
+      expect(await onButton.act({ ...conversation, action: { kind: "press", key: "a" } })).toMatchObject({ status: "refused", code: "protected_field" });
+      const moving = makeHarness({ focus: "send", liveStates: [] });
+      await moving.act({ ...conversation, action: { kind: "press", key: "left" } });
+      expect([moving.world.units, moving.world.pressCalls.length]).toEqual([0, 1]);
+    });
+
+    it("hands nothing a password box is called or described, and makes no page address of what one holds", async () => {
+      const named = makeHarness({ change: (snapshot) => void Object.assign(composer(snapshot), { states: ["secure"], name: "비밀 칸 이름", description: "비밀 설명" }) });
+      const answer = JSON.stringify(await named.act({ ...conversation, action: { kind: "read" } }));
+      expect([answer.includes("비밀 칸 이름"), answer.includes("비밀 설명")]).toEqual([false, false]);
+      // A browser whose bar is a password box holding an address: no screen step names that address.
+      const bar = makeHarness({ browser: true, clickMode: "unsupported", change: (snapshot) => void Object.assign(snapshot.tree.children![0]!.children![0]!, { states: ["secure"], value: "https://secret.test/x" }) });
+      const view = await readNow(bar);
+      const asked = await bar.act({ ...conversation, action: { kind: "click", ref: refOf(view, "Emoji") } });
+      expect(asked.status === "needs_physical" && asked.physical.address).toBeUndefined();
+      expect(JSON.stringify(asked).includes("secret.test")).toBe(false);
+    });
+
+    it("says a write is not known, never asks for the keyboard, once the box says nothing after the last write", async () => {
+      // A box the read says nothing of, which answers nothing either once a write ran: the write may have gone in.
+      const silent: Harness = makeHarness({ setValueMode: "silent_noop", ownValue: "nothing", change: (snapshot) => void delete composer(snapshot).value });
+      silent.world.ownValue = "words";
+      const view = await readNow(silent);
+      silent.world.ownValue = "words";
+      const original = silent.world.change!;
+      silent.world.change = (snapshot) => {
+        original(snapshot);
+        if (silent.world.writes.length > 0) silent.world.ownValue = "nothing";
+      };
+      expect(await silent.act({ ...conversation, action: { kind: "fill", ref: refOf(view, "Message"), text: "x" } })).toMatchObject({ status: "refused", code: "unconfirmed" });
+    });
+
+    it("locks nothing when the check stopped the write before it was tried", async () => {
+      const harness = makeHarness({ liveStates: ["focused", "secure"] });
+      await readNow(harness);
+      expect(await harness.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "x" } })).toMatchObject({ code: "protected_field" });
+      harness.world.liveStates = ["focused"];
+      const view = await readNow(harness);
+      expect(await harness.act({ ...conversation, action: { kind: "click", ref: refOf(view, "Emoji") } })).toMatchObject({ status: "ok" });
+    });
+
+    it("checks and writes within the act's own time: no write starts once too little is left, and the act ends in time", async () => {
+      const clock = { now: 0 };
+      const harness = makeHarness({ getCost: 11_500 }, "darwin", clock);
+      const view = await readNow(harness);
+      clock.now = 0;
+      expect(await harness.act({ ...conversation, action: { kind: "fill", ref: refOf(view, "Message"), text: "x" } })).toMatchObject({ status: "refused", code: "timed_out" });
+      expect([harness.world.writes, clock.now <= 14_000]).toEqual([[], true]);
+    });
+
     it("writes once into an empty box and keeps what it was given as it was", async () => {
       const text = "첫 줄\n\t둘째  줄 ";
       for (const world of [{}, { browser: true }]) {
@@ -2029,7 +2109,8 @@ describe("ActHost after a write and around drafts", () => {
     ];
     for (const [fieldValue, shape, after, writes] of shapes) {
       const harness = makeHarness({ fieldValue, typeMode: "unsupported", change: (snapshot) => shape(composer(snapshot)) });
-      await typeInto(harness);
+      // A password box goes by no name in a read: its ref is the read's own.
+      await typeInto(harness, "@s1:e2");
       expect([harness.world.fieldValue, harness.world.writes.length]).toEqual([after, writes]);
     }
   });

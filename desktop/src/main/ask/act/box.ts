@@ -2,6 +2,7 @@
 // was read exactly, and which one a message goes in.
 
 import type { AdNode, AdRect } from "../agentDesktop";
+import { addressOf } from "../bundle";
 import { isTextRole, nodeRole, ownText } from "../roles";
 import { isSendControl } from "./contract";
 import { insideFrame, isCut, isFocused, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, readWhole } from "./find";
@@ -58,11 +59,16 @@ export const SECRET_STATES: ReadonlySet<string> = new Set(["secure", "protected"
 export const isSecure = (node: Pick<AdNode, "role" | "subrole" | "states">): boolean =>
   (node.states ?? []).some((state) => SECRET_STATES.has(state)) || /secure|password/i.test(`${node.role} ${node.subrole ?? ""}`);
 
-/** `tree` with every password box's value and all inside it left out, for what an agent is handed (`buildReadView`). */
+/** The page's address a window shows (`addressOf`), never read from a password box. */
+export const pageAddress = (tree: AdNode): string | null => addressOf(withoutSecrets(tree));
+
+/** `tree` with every password box's value, name, description and all inside it left out, for what an agent is handed (`buildReadView`). */
 export function withoutSecrets(tree: AdNode): AdNode {
   if (isSecure(tree)) {
     const kept: AdNode = { ...tree };
     delete kept.value;
+    delete kept.name;
+    delete kept.description;
     delete kept.children;
     delete kept.children_count;
     return kept;
