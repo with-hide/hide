@@ -1011,10 +1011,23 @@ impl Mobile {
         }
     }
 
+    fn close_all_bots(&self) {
+        let bots = self
+            .live_bots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for bot in bots.values() {
+            let _ = bot.revoked.send(true);
+        }
+    }
+
     async fn watch_bot_relay(self: Arc<Self>) {
         let mut demand = self.bot_relay.clone();
         let mut stopping = self.stopping.subscribe();
         loop {
+            if *stopping.borrow_and_update() {
+                break;
+            }
             let current = demand.borrow_and_update().clone();
             self.close_revoked_bots(&current);
             if self.relay_wanted() {
@@ -1038,7 +1051,7 @@ impl Mobile {
                             }
                         }
                         _ = tokio::time::sleep(wait) => {}
-                        _ = stopping.changed() => break,
+                        _ = stopping.wait_for(|stopping| *stopping) => break,
                     }
                 }
                 None => {
@@ -1048,7 +1061,7 @@ impl Mobile {
                                 break;
                             }
                         }
-                        _ = stopping.changed() => break,
+                        _ = stopping.wait_for(|stopping| *stopping) => break,
                     }
                 }
             }
@@ -1392,6 +1405,7 @@ impl Mobile {
     pub async fn shutdown(&self) {
         self.stopping.send_replace(true);
         self.close_phones("stopping");
+        self.close_all_bots();
         let resident = self
             .resident_task
             .lock()
