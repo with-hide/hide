@@ -21,7 +21,7 @@ import { BotFace } from "./BotFace";
 import { BotTalk, useBotPage, useDimmed } from "./BotTalk";
 import { ThreadLooksPage } from "./BotThread";
 import { deskRowOf, postsOf } from "./botDesk";
-import { boxKey, readOlderRows, sendBot, type BotBox } from "./botThreads";
+import { boxKey, clearStart, readOlderRows, sendBot, type BotBox } from "./botThreads";
 import { goBack, openPrPage } from "./connection";
 import { PageHead } from "./layout";
 import { ConnectionLine } from "./OfflineText";
@@ -47,7 +47,7 @@ const PHONE_LINES: ThreadLineSource = {
   }),
   useDraft: (start) => {
     const key = startBox(start);
-    return { words: usePhone((s) => s.botDrafts[key]?.text ?? ""), files: usePhone((s) => (s.filesFor === key ? s.files.length : 0)) };
+    return { words: usePhone((s) => s.botDrafts[key]?.text ?? ""), files: usePhone((s) => s.files.filter((file) => file.box === key).length) };
   },
 };
 
@@ -73,7 +73,7 @@ function Lines({ rows, draft, actions, onDraft }: { rows: readonly DeskThreadRow
   return (
     <ThreadLines
       rows={rows} draft={draft} open={null} openDraft={false} arrived={NO_ARRIVALS} jobs={NO_JOBS} failure={null} actions={actions}
-      onDraft={(start) => onDraft(start.item)} onClearDraft={(start) => setBotDraft(startBox(start), { text: "", quote: undefined, next: undefined })}
+      onDraft={(start) => onDraft(start.item)} onClearDraft={clearStart}
     />
   );
 }
@@ -138,12 +138,11 @@ function TalkRoom({ bot, conversation }: { bot: PhoneBot; conversation: NonNulla
   }, [cut, unlisted, bot.id]);
   const started = useMemo(() => startedByItem(room.rows.filter((row) => row.origin?.conversation === number).map(deskRowOf)), [room.rows, number]);
   // Which messages hold a new thread not sent yet, as one string, so a key in its box redraws its line alone.
-  const written = usePhone((s) => Object.entries(s.botDrafts).flatMap(([key, draft]) => {
-    const start = draft.text.trim() === "" ? null : boxStart(key);
+  const written = usePhone((s) => [...Object.entries(s.botDrafts).flatMap(([key, draft]) => (draft.text.trim() === "" ? [] : [key])), ...s.files.map((file) => file.box)].flatMap((key) => {
+    const start = boxStart(key);
     return start?.conversation === number ? [start.item] : [];
   }).join(" "));
-  const attached = usePhone((s) => (s.files.length > 0 && s.filesFor !== null ? boxStart(s.filesFor) : null)?.item ?? null);
-  const drafts = useMemo(() => new Set([...written.split(" ").filter(Boolean).map(Number), ...(attached === null ? [] : [attached])]), [written, attached]);
+  const drafts = useMemo(() => new Set(written.split(" ").filter(Boolean).map(Number)), [written]);
   const onStart = useCallback((item: number) => openStart(bot.id, item), [bot.id]);
   const lines = useMemo<MessageLines>(() => {
     const draw = (item: number): ReactNode => {

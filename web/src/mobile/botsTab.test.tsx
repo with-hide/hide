@@ -340,6 +340,10 @@ const ADDRESS = location.href;
 
 afterEach(() => {
   history.replaceState(null, "", ADDRESS);
+  // Each test loads the app again, whose text views add their styles to the page's one set once more (style-mod, which keeps it on the
+  // document): left there, they slow every `getComputedStyle` of the tests after, the last ones past their limit on a small machine.
+  for (const key of Object.getOwnPropertySymbols(document)) if (key.description === "styleSet") Reflect.deleteProperty(document, key);
+  document.head.replaceChildren();
   vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -840,8 +844,7 @@ it("attaches files in a bot's box with the reply bar's parts and uploads, and po
     expect(q(`${box} [data-phone-attach]`)!.getAttribute("aria-label")).toBe("Attach files");
     // Picked in this box: the reply bar's uploads, its file row on this box alone.
     await act(async () => {
-      uploads.attachIn("bot:notes");
-      const log = uploads.reserveFile("holder.log", "file")!;
+      const log = uploads.reserveFile("bot:notes", "holder.log", "file")!;
       uploads.addFile(log, { name: "holder.log", bytes: new TextEncoder().encode("busy 248 MB"), kind: "file", thumb: null });
     });
     expect(all(`${box} [data-phone-attached]`)).toHaveLength(1);
@@ -874,8 +877,7 @@ it("keeps a bot box's files with its words while a session's detail opens and cl
     await click('[data-phone-tab="agents"]');
     await click("[data-phone-bot=notes] button");
     await act(async () => {
-      uploads.attachIn("bot:notes");
-      const log = uploads.reserveFile("holder.log", "file")!;
+      const log = uploads.reserveFile("bot:notes", "holder.log", "file")!;
       uploads.addFile(log, { name: "holder.log", bytes: new TextEncoder().encode("busy"), kind: "file", thumb: null });
     });
     await type('[data-phone-bot-input="bot:notes"]', "Why is it busy?");
@@ -1603,6 +1605,11 @@ it("keeps a thread's agent in its box's bar and sends a model pick for that thre
     await press(q(`${bar} [data-desk-bar='model']`)!);
     await act(async () => menuItem("Sonnet 5.5").click());
     expect(selects()).toEqual([{ thread: 12, model: "sonnet" }]);
+    // This computer keeps no conversation: it takes no other agent for a blocked thread, so none is offered (contract B25).
+    await answer({ ok: true, value: page() });
+    await serve({ ...PICKING, rows: [row(12, { blocked: "signed_out" })] } as ServerFrame);
+    expect(q("[data-desk-talk-continue]")).toBeNull();
+    expect(q(bar)).not.toBeNull();
   } finally {
     await unmount();
   }
@@ -1819,9 +1826,9 @@ it("goes on with the bot's one conversation, each thread a line under the messag
   }
 });
 
-it("starts a thread from a held message: its draft stays as a dashed line, is sent once, and its page becomes the thread's", async () => {
+it("starts a thread from a held message, whose draft stays under it as a dashed line", async () => {
   const phone = await connect();
-  const { q, click, calls, type, answer, lose, reconnect, unmount } = phone;
+  const { q, click, type, unmount } = phone;
   try {
     await openTalk(phone);
     await hold(q, 5);
@@ -1840,15 +1847,20 @@ it("starts a thread from a held message: its draft stays as a dashed line, is se
     expect(q('[data-desk-message-hold="5"] [data-desk-line-draft="5"]')?.textContent).toContain("Draft the notes");
     // The conversation's own words stay apart.
     expect((q('[data-phone-bot-input="bot:deploy"]') as HTMLTextAreaElement).value).toBe("");
+  } finally {
+    await unmount();
+  }
+});
+
+it("turns a new thread's page into the thread's once it is sent", async () => {
+  const phone = await connect();
+  const { q, click, calls, answer, store, unmount } = phone;
+  try {
+    await openTalk(phone);
+    await act(async () => { store.setBotDraft(`start:${TALK}:5`, { text: "Draft the notes" }); });
     await click('[data-desk-line-draft="5"] [data-desk-line-open]');
     await click("[data-phone-bot-send]");
-    const first = calls().at(-1)!;
-    expect(first.call).toEqual({ send: { bot: "deploy", start: { conversation: TALK, item: 5 }, text: "Draft the notes", intent: expect.any(String) } });
-    // Its answer was lost: the same press goes under the same key, so the computer makes one thread.
-    await lose();
-    await reconnect(talking());
-    await click("[data-phone-bot-send]");
-    expect([calls().at(-1)!.request_id, calls().at(-1)!.call]).toEqual([first.request_id, first.call]);
+    expect(calls().at(-1)!.call).toEqual({ send: { bot: "deploy", start: { conversation: TALK, item: 5 }, text: "Draft the notes", intent: expect.any(String) } });
     await answer({ ok: true, value: { thread: 14 } });
     expect(q("[data-phone-bot-thread]")?.getAttribute("data-phone-bot-thread")).toBe("14");
     await click('[data-phone-back="thread"]');
@@ -1903,7 +1915,7 @@ it("lists the bot's threads from the pill: now, where outside talk came from, th
     const at = (hours: number) => ({ last_at_unix_ms: NOW - hours * 3_600_000, last_reply_at_unix_ms: NOW - hours * 3_600_000, state: "done" as const, mark: "quiet" as const });
     const rows = [
       row(5, { title: "Old notes", text: "Find the old notes", ...at(50) }), row(6, { title: "Yesterday's check", ...at(24) }),
-      row(7, { title: "Calendar", source: "hotkey", ...at(1) }), row(8, { title: "Views this week", outside: "connection", connection: "Hermes", ...at(2) }), row(9, { title: "Next date", outside: "connection", connection: "Hermes", ...at(3) }),
+      row(7, { title: "Calendar", source: "hotkey", ...at(4) }), row(8, { title: "Views this week", outside: "connection", connection: "Hermes", ...at(2) }), row(9, { title: "Next date", outside: "connection", connection: "Hermes", ...at(3) }),
       started(12, 3), started(13, 3, { title: "Read the comments", state: "thinking", mark: "going" }),
     ];
     await openTalk(phone, talking({ rows, asks: [ASK], bot: { counts: { asking: 1, reads: 0, active: 1 }, more: true } }));

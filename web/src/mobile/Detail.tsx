@@ -36,7 +36,7 @@ import { AskCardView, AskStrip } from "./AskCard";
 import { phoneBots, phoneLines } from "./messages";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
 import { attachPicked, pickFiles } from "./pickFiles";
-import { attachIn, removeFile, REPLY_BAR, retryFile, useBoxFiles } from "./uploads";
+import { removeFile, REPLY_BAR, retryFile, useBoxFiles } from "./uploads";
 import {
   agentWorking,
   askIdentity,
@@ -620,7 +620,7 @@ function ReplyBar({ text, setText, disabled, about, keys, ask, working, onCompos
             about ? t(about.kind === "page" || about.kind === "html" ? "mobile.look.replyAboutPage" : "mobile.look.replyAboutFile") : keys ? t("mobile.replyToTerminal") : ask?.kind === "question" ? t("mobile.ask.replyInstead") : t("mobile.replyPlaceholder")
           }
           disabled={disabled}
-          lead={takesFiles ? <AttachButton disabled={disabled} onPick={() => { attachIn(REPLY_BAR); void pickFiles().then(attachPicked); }} /> : undefined}
+          lead={takesFiles ? <AttachButton disabled={disabled} onPick={() => { void pickFiles().then((picked) => attachPicked(REPLY_BAR, picked)); }} /> : undefined}
           sendDisabled={blocked || (text.trim().length === 0 && files.length === 0) || !filesReady || tooLong}
           input={{
             "aria-label": t("mobile.reply"),

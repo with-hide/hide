@@ -101,10 +101,9 @@ it("sends the words and the files as one input once every file is in, and draws 
   const { container, serve, type, submit, of, send, uploads, unmount } = await openDetail({ attachments: true });
   try {
     expect(container.querySelector("[data-phone-attach]")!.getAttribute("aria-label")).toBe("Attach files");
-    uploads.attachIn(uploads.REPLY_BAR);
-    const photo = uploads.reserveFile("IMG_0001.jpg", "photo")!;
+    const photo = uploads.reserveFile(uploads.REPLY_BAR, "IMG_0001.jpg", "photo")!;
     await act(async () => uploads.addFile(photo, { name: "IMG_0001.jpg", bytes: new Uint8Array([1, 2, 3]), kind: "photo", thumb: "data:image/jpeg;base64,AA==" }));
-    const log = uploads.reserveFile("holder.log", "file")!;
+    const log = uploads.reserveFile(uploads.REPLY_BAR, "holder.log", "file")!;
     await act(async () => uploads.addFile(log, { name: "holder.log", bytes: new TextEncoder().encode("busy 248 MB"), kind: "file", thumb: null }));
     expect(container.querySelectorAll("[data-phone-attached]")).toHaveLength(2);
     // Only the file in front uploads; send waits for both.
@@ -119,7 +118,7 @@ it("sends the words and the files as one input once every file is in, and draws 
     expect(of("input")).toEqual([expect.objectContaining({ text: "어제 잰 화면이랑 오늘 holder 로그야.", stages: [shot!.stage, logStage] })]);
 
     // A file picked while the reply is on its way is not the reply's: it stays on the bar once the reply lands.
-    const later = uploads.reserveFile("later.log", "file")!;
+    const later = uploads.reserveFile(uploads.REPLY_BAR, "later.log", "file")!;
     await act(async () => uploads.addFile(later, { name: "later.log", bytes: new Uint8Array([4]), kind: "file", thumb: null }));
     const requestId = (of("input")[0] as { request_id: string }).request_id;
     await serve({ type: "input_result", request_id: requestId, ok: true, reason: null });
@@ -154,10 +153,9 @@ it("offers the same + on a page the agent opened, sending a photo and a log with
     await act(async () => container.querySelector<HTMLElement>('[data-phone-look="v1"]')!.click());
     expect(container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!.placeholder).toBe("Reply about this page");
     expect(container.querySelector("[data-phone-attach]")!.getAttribute("aria-label")).toBe("Attach files");
-    uploads.attachIn(uploads.REPLY_BAR);
-    const photo = uploads.reserveFile("IMG_0002.jpg", "photo")!;
+    const photo = uploads.reserveFile(uploads.REPLY_BAR, "IMG_0002.jpg", "photo")!;
     await act(async () => uploads.addFile(photo, { name: "IMG_0002.jpg", bytes: new Uint8Array([1, 2, 3]), kind: "photo", thumb: "data:image/jpeg;base64,AA==" }));
-    const log = uploads.reserveFile("build.log", "file")!;
+    const log = uploads.reserveFile(uploads.REPLY_BAR, "build.log", "file")!;
     await act(async () => uploads.addFile(log, { name: "build.log", bytes: new TextEncoder().encode("ok"), kind: "file", thumb: null }));
     expect(container.querySelectorAll("[data-phone-attached]")).toHaveLength(2);
     const shot = (of("attach_begin")[0] as { stage: string }).stage;
@@ -182,8 +180,7 @@ it("draws a photo the agent took in as an image over the message that names its 
     const conversation = (mode: "reset" | "append", ...messages: ReturnType<typeof said>[]) =>
       serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode, before: null, running: null, messages });
     const reply = async (name: string, words: string) => {
-      uploads.attachIn(uploads.REPLY_BAR);
-      const photo = uploads.reserveFile(name, "photo")!;
+      const photo = uploads.reserveFile(uploads.REPLY_BAR, name, "photo")!;
       await act(async () => uploads.addFile(photo, { name, bytes: new Uint8Array([1, 2, 3]), kind: "photo", thumb: "data:image/jpeg;base64,AA==" }));
       const stage = (of("attach_begin").at(-1) as { stage: string }).stage;
       await serve({ type: "attach_ack", stage, done: true });

@@ -937,7 +937,7 @@ export function sendReply(text: string): boolean {
   const detail = state.detail;
   if (!detail || state.pendingInput) return false;
   // The files picked on the reply bar; a bot box's are its own.
-  const attached = state.filesFor === REPLY_BAR ? replyFiles() : { ids: [], stages: [] };
+  const attached = replyFiles(REPLY_BAR);
   if (!attached) return false;
   const problem = replyProblem(text, state.answer, detail.key, attached.stages.length);
   if (problem) {
@@ -1089,7 +1089,7 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
     const detail = usePhone.getState().detail;
     if (ok && detail && lastReply) filesTaken(lastReply.files);
     // The computer no longer holds a file the reply named: every file goes up again, and the reply is sent once they are in.
-    if (!ok && reason === "attachment_lost") reuploadFiles();
+    if (!ok && reason === "attachment_lost") reuploadFiles(REPLY_BAR);
     if (ok) lastReply = null;
     for (const listener of replyListeners) listener(ok);
   }

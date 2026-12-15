@@ -23,7 +23,7 @@ import { Composer } from "./layout";
 import type { DeskAgent, DeskAgentId, DeskContextUsage, DeskThreadBlocked, ThreadChoice } from "../snapshot";
 import type { PhoneBot } from "./protocol";
 import { setBotDraft, usePhone } from "./store";
-import { attachIn, removeFile, retryFile, useBoxFiles } from "./uploads";
+import { removeFile, retryFile, useBoxFiles } from "./uploads";
 
 type T = ReturnType<typeof useInterfaceTranslation>["t"];
 
@@ -169,7 +169,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
           lines
           placeholder={stuck ? t("desk.talk.blockedWrite") : placeholder}
           disabled={!connected}
-          lead={takesFiles ? <AttachButton disabled={!connected} onPick={() => { attachIn(key); void pickFiles().then(attachPicked); }} /> : undefined}
+          lead={takesFiles ? <AttachButton disabled={!connected} onPick={() => { void pickFiles().then((picked) => attachPicked(key, picked)); }} /> : undefined}
           sendDisabled={!connected || busy || !(sends || blocked !== null) || !says || !filesReady || tooLong}
           input={{ "aria-label": label, "aria-invalid": tooLong || undefined, "data-phone-bot-input": key }}
           send={{ "data-phone-bot-send": sending ? "sending" : "true", ...(stuck ? { "aria-label": t("desk.talk.sendWaits") } : {}) }}

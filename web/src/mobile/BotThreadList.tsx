@@ -53,7 +53,7 @@ function placeKey(row: PhoneThreadRow): string | null {
   return name === undefined ? null : nameKey(name);
 }
 
-/** The places of `rows`, the one that moved last first, with what the computer says of each (`bot.outside`) where it does; the hotkey's
+/** The places of `rows`, the hotkey first and then the one that moved last (contract B17), with what the computer says of each (`bot.outside`) where it does; the hotkey's
  * stands by its number (`bot.sources`) when its row did not fit the frame, since no page brings it. */
 function placesOf(rows: readonly PhoneThreadRow[], { outside = [], sources = [] }: PhoneBot): OutsidePlace[] {
   const places = new Map<string, OutsidePlace>();
@@ -70,7 +70,7 @@ function placesOf(rows: readonly PhoneThreadRow[], { outside = [], sources = [] 
     places.set(key, { ...place, threads: Math.max(place.threads, place.rows.length) });
   }
   if (sources.length > 0 && !places.has("hotkey")) places.set("hotkey", { key: "hotkey", name: null, threads: 1, at: null, rows: [] });
-  return [...places.values()].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+  return [...places.values()].sort((a, b) => Number(b.key === "hotkey") - Number(a.key === "hotkey") || (b.at ?? 0) - (a.at ?? 0));
 }
 
 /** Keeps the list where it was left while a thread opened from it is read. */

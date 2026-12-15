@@ -14,8 +14,8 @@ import { keepThreadWindow } from "../threadHistory";
 import type { DeskAgentId } from "../snapshot";
 import type { BotSelect, BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, PhoneThreadsPage, ServerFrame } from "./protocol";
 import { MAX_FRAME_BYTES, STAGE_CHARS } from "./protocol";
-import { patch, startSent, usePhone, type BotDraft, type BotPage, type BotRoomOlder } from "./store";
-import { filesTaken, replyFiles, reuploadFiles } from "./uploads";
+import { patch, setBotDraft, startSent, usePhone, type BotDraft, type BotPage, type BotRoomOlder } from "./store";
+import { dropFilesOf, filesTaken, moveFiles, replyFiles, reuploadFiles } from "./uploads";
 
 type Send = (message: PhoneMessage) => boolean;
 
@@ -32,7 +32,8 @@ export function bindBotThreads(send: Send, newRequestId: () => string): void {
  * The box a send leaves from: a bot's conversation, a new thread from a message of it, a thread's reply, or a card's answer; a
  * `post` is a new thread in the room of a computer whose bots keep no conversation.
  */
-export type BotBox = { kind: "talk"; bot: string } | { kind: "start"; bot: string; start: ThreadStart } | { kind: "post"; bot: string } | { kind: "reply"; thread: number } | { kind: "answer"; thread: number; ask: number; way: "choice" | "direct" };
+type StartBox = { kind: "start"; bot: string; start: ThreadStart };
+export type BotBox = { kind: "talk"; bot: string } | StartBox | { kind: "post"; bot: string } | { kind: "reply"; thread: number } | { kind: "answer"; thread: number; ask: number; way: "choice" | "direct" };
 
 export function boxKey(box: BotBox): string {
   switch (box.kind) {
@@ -54,7 +55,9 @@ type Waiting =
   | { kind: "list"; bot: string; rowsRev: number | null }
   | RoomRefresh
   | { kind: "threads"; settle: (page: PhoneThreadsPage | null) => void }
-  | { kind: "send"; from: BotBox; box: string; sent: Unanswered; unanswered: string };
+  | { kind: "send"; from: BotBox; box: string; sent: Unanswered; unanswered: string }
+  /** Whether the core took the new thread's press `sent`, by its intent alone; `then` is what was pressed since, sent once it did not. */
+  | { kind: "receipt"; from: StartBox; box: string; sent: Unanswered; unanswered: string; then: { text: string; draft: BotDraft | undefined; agent: DeskAgentId | null } | null };
 
 /** One scan of the changed rows, sharing the ordinary list's page and byte limits. */
 type RoomRefresh = { kind: "refresh"; bot: string; since: number | null; rev: number };
@@ -212,14 +215,18 @@ export function botSendFits(box: BotBox, text: string, files = 0): boolean {
  * new thread, as a reply to its thread, or as a card's answer (B36, B46). One send at a time; the words and files stay in their box
  * until the core took them, and a refusal stays under the box until the words change. `agent` goes on with another agent where the
  * box's own is blocked (contract, Q-5), which may carry no words of its own: what waits goes with it.
+ *
+ * A new thread whose last press got no answer and was edited since is asked about first (`receipt`): the core may have taken that
+ * press, and the edited words would make a second thread.
  */
 export function sendBot(box: BotBox, text: string, draft?: BotDraft, agent: DeskAgentId | null = null): boolean {
   const state = usePhone.getState();
   const key = boxKey(box);
-  const own = box.kind !== "answer" && state.filesFor === key && state.files.length > 0;
-  const attached = own ? replyFiles() : { ids: [], stages: [] };
+  const attached = box.kind === "answer" ? { ids: [], stages: [] } : replyFiles(key);
   if (state.botSending || !attached || (!text.trim() && attached.ids.length === 0 && agent === null)) return false;
   const kept = unansweredKey(key);
+  // A computer whose bots keep a list of posts takes no other agent for one, and refuses a call that names it (contract B25).
+  if (agent !== null && !state.bots?.bots.some((bot) => bot.conversation !== undefined)) return false;
   const last = unanswered.get(kept);
   // The box's own unanswered send is replaced by its new words; another box's never is.
   if (!last && unanswered.size >= UNANSWERED_MAX) {
@@ -228,6 +235,7 @@ export function sendBot(box: BotBox, text: string, draft?: BotDraft, agent: Desk
   }
   // The files by what was picked, not by their stages: a file uploaded again after a lost connection is the same send's.
   const again = last?.text === text && last.agent === agent && sameParts(last, draft, attached.ids) ? last : null;
+  if (last && !again && box.kind === "start") return askReceipt(box, key, kept, last, { text, draft, agent });
   const id = again?.requestId ?? requestId();
   // What the core could take twice carries a key of its own: a message with no thread yet, and one that changes the agent.
   const keyed = box.kind === "talk" || box.kind === "start" || box.kind === "post" || agent !== null;
@@ -237,6 +245,55 @@ export function sendBot(box: BotBox, text: string, draft?: BotDraft, agent: Desk
   const sent = call(id, sendCall(box, text, intent, attached.stages, agent), { kind: "send", from: box, box: key, sent: press, unanswered: kept });
   patch(sent ? { botSending: { requestId: id, box: key }, botRefusal: null } : { botRefusal: { box: key, code: "offline" } });
   return sent;
+}
+
+/**
+ * Asks whether the core took press `sent` of a new thread: its intent with no words, which the core answers with the thread it made
+ * for that intent before it looks at the words, and refuses `message_size` when it made none.
+ */
+function askReceipt(from: StartBox, box: string, kept: string, sent: Unanswered, then: Extract<Waiting, { kind: "receipt" }>["then"]): boolean {
+  unanswered.set(kept, sent);
+  const id = requestId();
+  const asked = call(id, sendCall(from, "", sent.intent, []), { kind: "receipt", from, box, sent, unanswered: kept, then });
+  patch(asked ? { botSending: { requestId: id, box }, botRefusal: null } : { botSending: null, botRefusal: { box, code: "offline" } });
+  return asked;
+}
+
+/**
+ * The core took press `sent` of `box`: what it named leaves the box, and what was written or picked since stays. A new thread's goes
+ * on as a reply to the thread it made, whose page takes the place of the new one's.
+ */
+function accepted(from: BotBox, box: string, sent: Unanswered, thread: number | null): void {
+  const { files, botDrafts } = usePhone.getState();
+  const now = botDrafts[box];
+  const taken = takenParts(sent, now, files);
+  patch({ botSending: null });
+  setBotDraft(box, { text: taken.draft ? "" : (now?.text ?? ""), quote: taken.draft || now?.quote === sent.draft?.quote ? undefined : now?.quote, next: taken.draft || now?.next === sent.agent ? undefined : now?.next });
+  if (taken.files.length) filesTaken(taken.files);
+  if (from.kind !== "start") return;
+  if (thread !== null) {
+    const to = boxKey({ kind: "reply", thread });
+    const left = usePhone.getState().botDrafts[box];
+    if (left) {
+      const there = usePhone.getState().botDrafts[to];
+      setBotDraft(to, { text: [there?.text, left.text].filter(Boolean).join("\n"), quote: there?.quote ?? left.quote, next: there?.next ?? left.next });
+      setBotDraft(box, EMPTIED);
+    }
+    moveFiles(box, to);
+  }
+  startSent(from.bot, from.start.item, thread);
+}
+
+const EMPTIED = { text: "", quote: undefined, next: undefined };
+
+/**
+ * A new thread not sent yet is cleared (contract B6): its words and files go. A press of it that got no answer stays known, since an
+ * emptied box does not say the core never took it: what is written there next asks about it first.
+ */
+export function clearStart(start: ThreadStart): void {
+  const box = startBox(start);
+  setBotDraft(box, EMPTIED);
+  dropFilesOf(box);
 }
 
 /**
@@ -338,15 +395,35 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       if (state.botSending?.requestId !== frame.request_id || pending.unanswered !== unansweredKey(pending.box)) return;
       // Taken, or refused for a reason a new press would meet again: the next press is a new send.
       if (frame.ok || (frame.code !== "in_flight" && frame.code !== "uncertain")) unanswered.delete(pending.unanswered);
-      const drafts = { ...state.botDrafts };
-      // Words written while the send was on its way stay in the box.
-      const taken = takenParts(pending.sent, drafts[pending.box], state.files);
-      if (frame.ok && taken.draft) delete drafts[pending.box];
-      patch({ botSending: null, botDrafts: drafts, botRefusal: frame.ok ? null : { box: pending.box, code: frame.code ?? "failed" } });
-      if (frame.ok && pending.from.kind === "start") startSent(pending.from.bot, pending.from.start.item, (frame.value as { thread?: number | null } | undefined)?.thread ?? null);
-      if (frame.ok && taken.files.length) filesTaken(taken.files);
-      // The computer no longer holds a file the send named: every file goes up again, and the send waits for them.
-      else if (frame.code === "attachment_lost") reuploadFiles();
+      if (!frame.ok) {
+        patch({ botSending: null, botRefusal: { box: pending.box, code: frame.code ?? "failed" } });
+        // The computer no longer holds a file the send named: every file goes up again, and the send waits for them.
+        if (frame.code === "attachment_lost") reuploadFiles(pending.box);
+        return;
+      }
+      const thread = (frame.value as { thread?: number | null } | undefined)?.thread ?? null;
+      // A press sent twice under one request is answered without its thread, which its intent names.
+      if (pending.from.kind === "start" && thread === null && askReceipt(pending.from, pending.box, pending.unanswered, pending.sent, null)) return;
+      return accepted(pending.from, pending.box, pending.sent, thread);
+    }
+    case "receipt": {
+      if (state.botSending?.requestId !== frame.request_id || pending.unanswered !== unansweredKey(pending.box)) return;
+      const thread = frame.ok ? ((frame.value as { thread?: number | null } | undefined)?.thread ?? null) : null;
+      if (thread !== null) {
+        unanswered.delete(pending.unanswered);
+        return accepted(pending.from, pending.box, pending.sent, thread);
+      }
+      if (pending.then === null) {
+        // The press was taken and its thread is not known yet: what was written since still asks for it.
+        accepted(pending.from, pending.box, pending.sent, null);
+        if (!usePhone.getState().botDrafts[pending.box] && !usePhone.getState().files.some((file) => file.box === pending.box)) unanswered.delete(pending.unanswered);
+        return;
+      }
+      patch({ botSending: null });
+      // Only this refusal says the press was never taken; after any other answer the key and the words wait for the next press.
+      if (frame.ok || frame.code !== "message_size") return patch({ botRefusal: { box: pending.box, code: frame.code ?? "uncertain" } });
+      unanswered.delete(pending.unanswered);
+      sendBot(pending.from, pending.then.text, pending.then.draft, pending.then.agent);
       return;
     }
   }

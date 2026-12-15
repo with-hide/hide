@@ -12,7 +12,7 @@ import { AttachButton, ComposerFiles, FileNoticeLine } from "../../mobile/Attach
 import { Composer } from "../../mobile/layout";
 import { SceneConversation } from "../../mobile/SceneConversation";
 import type { SentAttachment } from "../../deskComposer";
-import type { ComposerFile } from "../../mobile/uploads";
+import type { DrawnFile } from "../../mobile/uploads";
 import { AgentLogo } from "../agent-logo";
 import { sampleShot } from "../sample-shot";
 import { ScenePointer } from "./pointer";
@@ -48,7 +48,7 @@ export function AttachmentsScene({ at }: SceneProps) {
   const picked = at >= PICK && at < SEND;
   const sent = at >= SEND;
   const share = Math.min(1, Math.max(0, (at - PICK) / (READY - PICK)));
-  const files: ComposerFile[] = picked
+  const files: DrawnFile[] = picked
     ? [
         { id: "photo", name: PHOTO, size: PHOTO_BYTES, kind: "photo", thumb, state: "ready", sent: PHOTO_BYTES, reason: null },
         { id: "log", name: LOG, size: LOG_BYTES, kind: "file", thumb: null, state: at >= READY ? "ready" : "uploading", sent: Math.round(LOG_BYTES * share), reason: null },

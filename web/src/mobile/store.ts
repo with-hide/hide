@@ -332,12 +332,10 @@ type PhoneState = {
   sentFiles: boolean;
   /** Whether the open computer holds a pane's waiting words and takes ■ (`queue` in its hello on this page); false until it says so. */
   queues: boolean;
-  /** The files on the box they were picked in (`filesFor`), in the order they were picked (`uploads.ts`). */
+  /** The files picked in every box, each naming its own (`ComposerFile.box`), in the order they were picked (`uploads.ts`). */
   files: ComposerFile[];
-  /** The box the files belong to: the open detail's reply bar (`REPLY_BAR`) or a bot's box (`boxKey`); null while there are none. */
-  filesFor: string | null;
-  /** The one line under them: what was left out, or why an upload stopped. */
-  fileNotice: FileNotice | null;
+  /** The one line under a box's files: what was left out, or why an upload stopped. */
+  fileNotices: Readonly<Record<string, FileNotice>>;
   /** The other machines the open computer opens that run work of their own, as its last meta frame named them (B56). */
   otherMachines: readonly OtherMachine[];
   missionOpen: string | null;
@@ -479,8 +477,7 @@ const initial: PhoneState = {
   sentFiles: false,
   queues: false,
   files: [],
-  filesFor: null,
-  fileNotice: null,
+  fileNotices: {},
   otherMachines: [],
   missionOpen: null,
   missions: null,
@@ -953,7 +950,7 @@ export function openStart(bot: string, item: number): void {
   usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
 }
 
-/** A new thread's first message was taken: its page becomes thread `thread`'s in place, or the conversation where its number is not known. */
+/** A new thread's first message was taken: its page becomes thread `thread`'s in place, or the conversation while its number is not known. */
 export function startSent(bot: string, item: number, thread: number | null): void {
   usePhone.setState((state) => {
     if (state.botOpen !== bot || state.startOpen !== item) return {};

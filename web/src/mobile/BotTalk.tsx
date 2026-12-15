@@ -182,7 +182,9 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const [raised, setRaised] = useState<QuotedPost | null>(null);
   const [lift, setLift] = useState(0);
   const hold = useMemo<MessageHold>(() => ({ item: raised?.item ?? null, lift, onHold: (post) => { setLift(0); setRaised(post); } }), [raised, lift]);
-  const blocked = row?.blocked ?? null;
+  // A computer whose bots keep a list of posts holds no message for a blocked agent and takes no other agent for one, so its box
+  // says a refusal as it comes (contract B25).
+  const blocked = bot.conversation === undefined ? null : (row?.blocked ?? null);
   const bar = useBotBar(thread === null || !held ? { bot } : { thread, agent: row?.agent ?? null, selection: held.selection ?? null, choice: held.choice });
   return (
     <>
