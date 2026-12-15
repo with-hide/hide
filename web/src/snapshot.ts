@@ -4029,7 +4029,7 @@ export type DeskThreadCounts = { asking: number; reads: number; active: number }
  * One bot's threads over all of them (B2, B7): its tile's dots, its room's head, 개요's first line and `개요 › 지금`
  * (`counts`) and its 개요's parts, which the core composes from every thread of the bot (absent from a core before them).
  */
-export type DeskBotThreads = { bot: string; rows_rev?: number; conversation?: DeskThreadRow | null; unread: boolean; turn: boolean; counts: DeskThreadCounts; more: boolean; parts?: DeskBotPart[]; parts_more?: number };
+export type DeskBotThreads = { bot: string; desk?: number; rows_rev?: number; conversation?: DeskThreadRow | null; unread: boolean; turn: boolean; counts: DeskThreadCounts; more: boolean; parts?: DeskBotPart[]; parts_more?: number };
 
 /**
  * A project a thread worked in as every screen names it (operator 2026-12-04, drawing ⑫): the catalog's name while

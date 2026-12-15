@@ -1826,9 +1826,9 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * The room this window shows (`deskSides.ts`): the core keeps its right side for its bot and brings the desk of its
      * thread in front (`desk_front`).
      */
-    noteDeskFront({ bot, thread }: DeskRoomSide) {
+    noteDeskFront({ bot, thread, desk }: DeskRoomSide) {
       // A session no longer stands at the right (operator decision 2026-12-09, thread #66), so the side names none.
-      dispatch({ schema_version: 2, kind: "desk_front", payload: { bot, thread, session: null, from: null } });
+      dispatch({ schema_version: 2, kind: "desk_front", payload: { bot, thread, session: null, from: null, ...(desk === undefined ? {} : { desk }) } });
     },
     /** The bot's conversation and the thread this window draws (`windowThread.ts`): the core reads both while they show. */
     noteShownTalk({ thread, conversation }: ShownTalk) {
