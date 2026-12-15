@@ -68,6 +68,7 @@ const saved = useShellStore.getState();
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   calls.sends = [];
   calls.staged = [];
@@ -83,6 +84,7 @@ beforeEach(() => {
     endPicking: vi.fn(),
     close: vi.fn(),
     openHide: vi.fn(),
+    openSettings: vi.fn(),
     setHeight: () => undefined,
   };
   useShellStore.setState({ connection: "live" });
