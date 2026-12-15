@@ -71,10 +71,10 @@ fn seeded_desk_with_paths() -> Value {
             {
                 "kind": "user",
                 "id": 1,
-                "text": "check @project(/Users/mac-owner/secret-repo secret-repo) please",
+                "text": "check @project(/srv/mac-owner/secret-repo secret-repo) please",
                 "at_ms": 1000,
-                "mentions": [{"kind": "project", "id": "/Users/mac-owner/secret-repo", "name": "secret-repo"}],
-                "attachments": [{"name": "notes.md", "bytes": 12, "path": "/Users/mac-owner/.hide/desk/notes.md"}],
+                "mentions": [{"kind": "project", "id": "/srv/mac-owner/secret-repo", "name": "secret-repo"}],
+                "attachments": [{"name": "notes.md", "bytes": 12, "path": "/srv/mac-owner/.hide/desk/notes.md"}],
             },
             {
                 "kind": "reply",
@@ -87,7 +87,7 @@ fn seeded_desk_with_paths() -> Value {
                 "steps": {"sessions": 0, "files": 0, "letters": 0, "starts": 0, "other": 0},
                 "mentions": [],
                 "missions": [],
-                "files": [{"device": "here", "root": "/Users/mac-owner/secret-repo", "path": "/Users/mac-owner/secret-repo/summary.md"}],
+                "files": [{"device": "here", "root": "/srv/mac-owner/secret-repo", "path": "/srv/mac-owner/secret-repo/summary.md"}],
             },
         ]},
         "sessions": [],
@@ -256,14 +256,14 @@ async fn outside_hide_cli_joins_talks_and_stays_inside_its_one_bot_through_the_r
     let read = outside.run_with(&["bot", "read", "1", "--json"], &relay_env);
     assert!(read.ok, "{}", read.out);
     assert!(
-        !read.out.contains("/Users/mac-owner"),
+        !read.out.contains("/srv/mac-owner"),
         "Mac filesystem paths must be scrubbed over relay: {}",
         read.out
     );
     let read_value = &read.json()["value"];
     assert_eq!(read_value["items"][0]["text"], "check @secret-repo please");
     assert_eq!(read_value["items"][0]["files"][0]["name"], "notes.md");
-    assert!(!threads.out.contains("/Users/mac-owner"), "{}", threads.out);
+    assert!(!threads.out.contains("/srv/mac-owner"), "{}", threads.out);
 
     // Without --json the same page is drawn as text, its words without
     // control characters.
