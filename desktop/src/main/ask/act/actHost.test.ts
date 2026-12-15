@@ -1838,7 +1838,7 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
     "what holds it is hidden": [(snapshot) => void (composerRow(snapshot).states = ["hidden"]), "element_not_found"],
     "a send button in it stands at a place not known": [(snapshot) => void (composerRow(snapshot).children![1]!.children = [{ role: "button", name: "Send" }]), "send_by_user"],
     "another control stands at a part of it, where the click would go": [(snapshot) => void snapshot.tree.children!.push({ role: "group", name: "Veil", available_actions: ["Click"], bounds: { x: 655, y: 515, width: 10, height: 10 } }), "element_not_found"],
-    "its middle is on no display": [(snapshot) => void (snapshot.tree.children = [{ ...composerRow(snapshot), bounds: { x: 1020, y: 500, width: 760, height: 40 }, children: composerRow(snapshot).children!.map((node) => ({ ...node, bounds: { ...node.bounds!, x: node.bounds!.x + 1000 } })) }]), "element_not_found"],
+    "its middle is on no display": [(snapshot) => void ((snapshot.tree.bounds = { x: 0, y: 0, width: 1800, height: 600 }), snapshot.tree.children = [{ ...composerRow(snapshot), bounds: { x: 1020, y: 500, width: 760, height: 40 }, children: composerRow(snapshot).children!.map((node) => ({ ...node, bounds: { ...node.bounds!, x: node.bounds!.x + 1000 } })) }]), "element_not_found"],
   };
   for (const [what, [change, code]] of Object.entries(unaskable)) {
     it(`asks for no click when ${what}`, async () => {
