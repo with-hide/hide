@@ -1007,11 +1007,14 @@ describe("ActHost after a write and around drafts", () => {
   it("keeps a lock through an earlier or no turn number, and a pane's for as long as its window is open", async () => {
     const harness = makeHarness();
     await harness.act({ ...conversation, turn: 9, action: { kind: "type", text: "x" } });
+    // The box reads empty again (the operator cleared it): the lock holds all the same.
+    harness.world.fieldValue = "";
     for (const turn of [9, 3, undefined]) {
       expect(await harness.act({ ...conversation, turn, action: { kind: "press", key: "escape" } }), String(turn)).toMatchObject({ status: "refused", code: "draft_pending" });
     }
     const pane = makeHarness();
     await pane.act({ conversationId: "pane:h1:p1", action: { kind: "type", text: "x" } });
+    pane.world.fieldValue = "";
     expect(await pane.act({ conversationId: "pane:h1:p1", action: { kind: "press", key: "escape" } })).toMatchObject({ status: "refused", code: "draft_pending" });
   });
 
