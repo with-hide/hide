@@ -116,11 +116,15 @@ export function iconUrl(icon: NativeImage): string {
 /**
  * Every window's own picture, taken at the press in one capture: a window
  * clicked later is attached as it was drawn then, with nothing that stood in
- * front of it, with its app's icon. Null when the system gave none (no grant, no answer in time).
+ * front of it. On Windows its app's icon comes with it; on macOS drawing
+ * every app's icon held the app for 0.22 s as the capture ended, after the
+ * pick too, and a press in that time came late (measured 2026-12-16), so the
+ * one picked is asked for by itself there (`AskHostDeps.appIcon`). Null when
+ * the system gave none (no grant, no answer in time).
  */
 export async function captureWindowPictures(): Promise<{ pictures: WindowPictures; icons: WindowIcons } | null> {
   const edge = ASK_LIMITS.imageLongEdge;
-  const sources = await bounded("window", () => desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: edge, height: edge }, fetchWindowIcons: true }));
+  const sources = await bounded("window", () => desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: edge, height: edge }, fetchWindowIcons: process.platform === "win32" }));
   if (!sources) return null;
   const pictures: WindowPictures = new Map();
   const icons: WindowIcons = new Map();

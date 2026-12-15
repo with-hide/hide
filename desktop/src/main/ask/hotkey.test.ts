@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { AskHotkey, askAccelerator, askHotkeyFile } from "./hotkey";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AskHotkey, AskSwitch, askAccelerator, askHotkeyFile } from "./hotkey";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -76,5 +76,59 @@ describe("the ask hotkey", () => {
     const { hotkey, events } = setup([], "{not json");
     expect(hotkey.start()).toBe("off");
     expect(events).toContain("ask.hotkey_file_unreadable");
+  });
+});
+
+// Operator, 2026-12-15: only a person who turned it on in Settings › Labs has any of it.
+describe("the switch", () => {
+  function labs(held: string[] = [], stored?: string) {
+    const made = setup(held, stored);
+    const done: string[] = [];
+    const turn = new AskSwitch(made.hotkey, "⌘⇧Space", { on: () => done.push("on"), off: () => done.push("off"), changed: (status) => done.push(`told ${status.on} ${status.taken}`) });
+    return { ...made, done, turn };
+  }
+
+  it("does nothing at launch while off: no chord, no window made ahead, nothing taken down", () => {
+    const { turn, done, shortcuts, events } = labs();
+    expect(turn.start()).toBe("off");
+    expect([done, shortcuts.registered.size, events]).toEqual([[], 0, []]);
+    expect(turn.status()).toEqual({ on: false, chord: "⌘⇧Space", taken: false });
+  });
+
+  it("keeps someone who had turned it on before turned on", () => {
+    const { turn, done } = labs([], '{"on":true}');
+    expect(turn.start()).toBe("on");
+    expect([done, turn.status().on]).toEqual([["on"], true]);
+  });
+
+  it("makes and takes down what stands with it once per change, and tells whoever shows it", () => {
+    const { turn, done } = labs();
+    turn.start();
+    turn.set(true);
+    turn.set(true);
+    turn.set(false);
+    expect(done).toEqual(["on", "told true false", "told true false", "off", "told false false"]);
+  });
+
+  it("turns off for this run and leaves the failure in the log when the choice cannot be kept", () => {
+    const { turn, shortcuts, events } = labs([], '{"on":true}');
+    turn.start();
+    const write = vi.spyOn(fs, "writeFileSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error("no space left"), { code: "ENOSPC" });
+    });
+    turn.set(false);
+    write.mockRestore();
+    expect([turn.status().on, shortcuts.registered.size, events.includes("ask.hotkey_store_failed")]).toEqual([false, 0, true]);
+  });
+
+  it("goes back to off and says the chord is taken, making nothing, until it can be turned on", () => {
+    const held = ["Command+Shift+Space"];
+    const { turn, done } = labs(held);
+    turn.start();
+    turn.set(true);
+    expect([turn.status(), done]).toEqual([{ on: false, chord: "⌘⇧Space", taken: true }, ["told false true"]]);
+    held.length = 0;
+    turn.set(true);
+    expect([turn.status(), done.slice(1)]).toEqual([{ on: true, chord: "⌘⇧Space", taken: false }, ["on", "told true false"]]);
   });
 });

@@ -1,6 +1,6 @@
 // Where and at which address the small window opens (`web/src/hostAsk.ts`):
 // the shell's own page on the daemon origin with `?ask=1`, the token kept in
-// the hash as the main window has it, beside the picked target.
+// the hash as the main window has it, where the operator picked.
 
 import type { Rectangle } from "electron";
 import { ASK_PARAM, ASK_WINDOW, CARD_SHADOW } from "../../../../web/src/hostAsk";
@@ -21,6 +21,10 @@ export function askWindowUrl(daemonUrl: string, language: unknown, platform: str
 
 /** The gap between the target and the small window's card. */
 const GAP = 12;
+/** Where the card's corner opens from the pointer over a window: where Hide's face stood (`desktop/static/pick.js`, `FACE_OFFSET`), which unfolds into it. */
+const FROM_POINTER = { x: 16, y: 18 };
+/** The height a card with its picture in it takes: a side is chosen by whether this much fits there, so the card never changes sides as its picture comes in. */
+const ROOM = 260;
 
 const SHADOW = CARD_SHADOW;
 
@@ -34,21 +38,47 @@ export function cardOf(window: Rectangle): Rectangle {
   return { x: window.x + SHADOW.side, y: window.y + SHADOW.top, width: window.width - SHADOW.side * 2, height: window.height - SHADOW.top - SHADOW.bottom };
 }
 
+const within = (value: number, least: number, most: number): number => Math.min(Math.max(value, least), Math.max(least, most));
+
+/** Where a pick was made: the pointer as it was let go, and the region or the element picked; none for a window, whose card opens over it. */
+export type AskPlace = { pointer: { x: number; y: number }; beside: Rectangle | null };
+
 /**
- * Where the small window opens for a target (a window or a region, in the
- * screen's DIPs): its card to the right of it when the screen has the room,
- * else to its left, else just inside its right edge, top-aligned with it and
- * kept within the screen's work area (Doop ①); the room for the shadow may
- * reach past it.
+ * Where the small window opens for a pick (screen DIPs): its card clear of the region or element picked, on the side
+ * with room for it that is nearest the pointer, else where Hide's face stood beside the pointer, on the side of it with
+ * room; kept within the screen's work area, which only the room for the shadow may reach past.
  */
-export function askWindowBounds(target: Rectangle, workArea: Rectangle, height: number = ASK_WINDOW.initialHeight): Rectangle {
+export function askWindowBounds({ pointer, beside }: AskPlace, workArea: Rectangle, height: number = ASK_WINDOW.initialHeight): Rectangle {
   const width = Math.min(ASK_WINDOW.width, workArea.width);
   const tall = Math.min(Math.max(height, ASK_WINDOW.minHeight), ASK_WINDOW.maxHeight, workArea.height);
-  const right = target.x + target.width + GAP;
-  const left = target.x - GAP - width;
-  const x = right + width <= workArea.x + workArea.width ? right : left >= workArea.x ? left : target.x + target.width - width - GAP;
-  const y = Math.min(Math.max(target.y, workArea.y), workArea.y + workArea.height - tall);
-  return windowOf({ x: Math.round(Math.max(workArea.x, Math.min(x, workArea.x + workArea.width - width))), y: Math.round(y), width, height: tall });
+  const room = Math.max(tall, ROOM);
+  const right = workArea.x + workArea.width, bottom = workArea.y + workArea.height;
+  const at = (x: number, y: number): Rectangle => windowOf({ x: Math.round(within(x, workArea.x, right - width)), y: Math.round(within(y, workArea.y, bottom - tall)), width, height: tall });
+  if (beside) {
+    const along = { x: within(pointer.x, beside.x, beside.x + beside.width - width), y: within(pointer.y, beside.y, beside.y + beside.height - room) };
+    const below = beside.y + beside.height + GAP, after = beside.x + beside.width + GAP;
+    // Each side: whether the card fits there, how far it is from the pointer, and the card's corner.
+    const sides = [
+      { fits: below + room <= bottom, far: below - pointer.y, x: along.x, y: below },
+      { fits: after + width <= right, far: after - pointer.x, x: after, y: along.y },
+      { fits: beside.y - GAP - room >= workArea.y, far: pointer.y - (beside.y - GAP), x: along.x, y: beside.y - GAP - tall },
+      { fits: beside.x - GAP - width >= workArea.x, far: pointer.x - (beside.x - GAP), x: beside.x - GAP - width, y: along.y },
+    ].filter((side) => side.fits);
+    if (sides.length > 0) {
+      const nearest = sides.reduce((best, side) => (side.far < best.far ? side : best));
+      return at(nearest.x, nearest.y);
+    }
+  }
+  return at(
+    pointer.x + FROM_POINTER.x + width <= right ? pointer.x + FROM_POINTER.x : pointer.x - FROM_POINTER.x - width,
+    pointer.y + FROM_POINTER.y + room <= bottom ? pointer.y + FROM_POINTER.y : pointer.y - FROM_POINTER.y - tall,
+  );
+}
+
+/** Whether the small window at `window` stands above the region or element it opened beside, whose name then goes below. */
+export function cardAbove(window: Rectangle, beside: Rectangle | null): boolean {
+  const card = cardOf(window);
+  return beside !== null && card.y + card.height <= beside.y;
 }
 
 /**
