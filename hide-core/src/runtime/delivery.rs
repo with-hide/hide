@@ -4054,6 +4054,18 @@ pub(crate) mod tests {
         observation.status_changed_at_unix_ms = hook + 2;
     }
 
+    /// The pane as a core that started since its last prompt first observes
+    /// it (`observe_delivery`): its input clocks start at this observation
+    /// and no prompt hook has run in this core's life.
+    pub(crate) fn observe_after_restart(runtime: &mut Runtime, pane: &str) {
+        let now = unix_milliseconds();
+        let observation = runtime.delivery_observations.get_mut(pane).unwrap();
+        observation.last_input_at_unix_ms = now;
+        observation.last_submit_at_unix_ms = now;
+        observation.hook_submit_at_unix_ms = 0;
+        observation.hide_typed_at_unix_ms = 0;
+    }
+
     /// The engine's state of the pane moves to `status` at `at` without a
     /// read seeing what came between, as a turn that began and ended between
     /// two reads does.

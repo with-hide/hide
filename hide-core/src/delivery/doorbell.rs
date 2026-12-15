@@ -3964,8 +3964,7 @@ mod tests {
                 runtime.note_hide_typing("recipient");
             }),
             ("a restart", "omp", OMP_PREDICTED, |runtime, _| {
-                let observation = runtime.delivery_observations.get_mut("recipient").unwrap();
-                observation.hook_submit_at_unix_ms = 0;
+                crate::runtime::delivery::tests::observe_after_restart(runtime, "recipient");
             }),
             ("a Codex draft", "codex", CODEX_DRAFT, |_, _| {}),
         ];
