@@ -1,4 +1,4 @@
-// The rules of a pick, apart from any window or screen (D2, mission-156 round 2):
+// The rules of a pick, apart from any window or screen (D2):
 // which windows a press offers, which window or element sits under the
 // pointer, what a drag makes and whose window it is, and which windows stood
 // in front of a picked one. Every rectangle is in agent-desktop's unit (points on macOS,

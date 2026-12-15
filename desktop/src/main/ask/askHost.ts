@@ -135,12 +135,6 @@ type Session = {
 /** The macOS permissions a read needs, by the words a notice names them with. */
 type Missing = "accessibility" | "screenRecording";
 
-/**
- * Where an overlay waits between presses on Windows: left of every display, as far as it is wide and once more, so no
- * display shows any of it and the pointer never reaches it.
- */
-
-
 /** The System Settings page of each permission, opened at a press that still lacks it. */
 const PRIVACY_PANES: Record<Missing, string> = {
   accessibility: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
@@ -194,9 +188,10 @@ export class AskHost {
    * app under it; made again after each pick, its first face took 0.1 to 0.3 s
    * more to reach the screen than a page that had drawn before (measured
    * 2026-12-15). Between picks macOS keeps it hidden, and Windows keeps it
-   * shown outside every display (`awayFrom`): showing a hidden window there
-   * takes 0.17 s, and a hidden and shown again transparent window that takes
-   * no focus there stopped getting the left button's press.
+   * on its display at opacity 0, letting every mouse event through: showing a
+   * hidden window there takes 0.17 s, and one that takes no focus and was
+   * hidden, or moved off every display, and then brought back no longer got
+   * the left button's press.
    */
   private overlays: Overlay[] = [];
   /** Whether the hotkey switch keeps a fresh overlay and the small window ready between picks. */
