@@ -43,6 +43,7 @@ An open question or approval stays in the body with its position reserved until 
 The old dropped count records only losses from earlier versions.
 
 The same writer durably writes parts, id maps and the reduced body before replacing the body.
+Once a thread has parts, each body save compares the recovery file and adds one durable replacement when its contents change, including when a new id is assigned.
 It preserves any different unpublished part and any damaged map or recovery file beside the original path with an `.unreadable-<time>` suffix and logs the move.
 Each such incident keeps at most one extra file per affected path.
 Retrying identical bytes adds none, and the folder goes with its thread.
@@ -186,6 +187,8 @@ Each active or resting ask carries its desktop menu's reply count, unread flag a
 A window reads a body with the call `desk_thread_call` (`read`, `list`, `send`, `cancel`, `delete`), answered by `desk_thread_result` to the asking window only, a page of at most 100 items and 256 KiB, its head (the first post) never repeated among them and never counted in the cut, so `more` says only that an older reply is left out.
 `hide thread list [--limit <n>]` (20 by default, at most 100, newest first) and `hide thread read <n> [--before <item> | --after <item>]` (the first post, then a chronological page up to 64 KiB) are scoped requests answered from the same pages, allowed and refused exactly as `hide session` is, a limit outside 1 to 100 or thread 0 refused `invalid_request` rather than shortened (D-05).
 A read names a chip by its name, never its hidden form, and carries no guide.
+The single owner keeps the requested body resident until it finishes the answer, even if a report would normally evict it during an unlocked file read.
+An actual deletion still wins.
 Pages follow placement across the live tail and at most six ranges per call, by `before` going back and `after` going forward, allowing one whole item even past a page's byte budget.
 A wait on a live item can keep waiting without making a page.
 A poll anchored farther back copies the bounded body and pending references under the runtime lock, then reads up to two 32 KiB maps and six 8 MiB ranges outside it.

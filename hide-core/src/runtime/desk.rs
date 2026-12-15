@@ -1032,6 +1032,23 @@ impl Runtime {
         Some(thread)
     }
 
+    /// Only the owner issues calls, one at a time. Mark even an already
+    /// resident body before returning to the owner: a report could evict
+    /// it before the call takes the lock again, or while it reads a part.
+    pub(crate) fn desk_thread_begin_call(
+        &mut self,
+        thread: Option<u64>,
+    ) -> Option<(u64, std::path::PathBuf)> {
+        let thread = thread.or_else(|| self.desk.threads.newest());
+        self.desk.threads.reading = thread;
+        self.desk_thread_to_load(thread)
+    }
+
+    pub(crate) fn desk_thread_end_call(&mut self, loaded: Option<u64>) {
+        self.desk.threads.reading = None;
+        self.desk_thread_let_go(loaded);
+    }
+
     /// The thread whose body an event needs and memory does not hold, so
     /// the caller reads it off the lock first.
     pub(crate) fn desk_thread_to_load(

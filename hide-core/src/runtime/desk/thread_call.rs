@@ -3062,21 +3062,9 @@ pub(super) mod tests {
         );
     }
 
-    /// The find a session's conversation has reads a Hide Bot thread's
-    /// whole saved record in its place (mission-132 `find`): with the body
-    /// out of memory it is read from its file, the operator's words matched
-    /// in any case, newest first and the first post last; each step goes
-    /// older, round from the oldest; and the hit on a reply past the newest
-    /// page comes in one read that reaches back to it (`through`).
-    #[test]
-    fn a_find_over_a_bot_thread_searches_its_whole_saved_record_and_a_read_through_a_hit_brings_it_in()
-     {
-        use crate::model::{BotConversation, DESK_THREAD_PAGE_ITEMS, DeskItem};
+    fn save_long_thread(runtime: &mut Runtime) -> (u64, Vec<u64>) {
+        use crate::model::{DESK_THREAD_PAGE_ITEMS, DeskItem};
         use std::time::Duration;
-        let root = tempfile::tempdir().unwrap();
-        let (mut runtime, received) = started(root.path());
-        call(&mut runtime, json!({"send": {"text": "배포 PORT 점검"}})).unwrap();
-        sent(&received);
         let body = runtime.desk.threads.body_mut(1).unwrap();
         let mut ids = Vec::new();
         for at in 0..DESK_THREAD_PAGE_ITEMS * 12 + 20 {
@@ -3105,6 +3093,79 @@ pub(super) mod tests {
             .expect("a store keeps the thread")
             .wait(Duration::from_secs(10))
             .unwrap();
+        (head, ids)
+    }
+
+    /// Force both ways a report can release a saved body, first after
+    /// the owner's residency check and then during the unlocked part read.
+    #[test]
+    fn a_report_cannot_evict_a_thread_mid_page_but_deleting_it_still_wins() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "첫 글"}})).unwrap();
+        sent(&received);
+        let (head, ids) = save_long_thread(&mut runtime);
+        let command = DeskThreadCommand::Read {
+            thread: 1,
+            before: None,
+            after: Some(head),
+            wait: false,
+            device: None,
+        };
+        assert!(runtime.desk_thread_begin_call(Some(1)).is_none());
+        runtime.desk.threads.evict(|_| false);
+        let load = runtime.desk_command_history("", &command).unwrap();
+        runtime.desk.threads.drop_body(1);
+        let page = runtime
+            .desk_thread_command_prepared("", &command, Some(load()))
+            .unwrap();
+        runtime.desk_thread_end_call(None);
+        assert_eq!(page["items"][0]["id"], ids[0]);
+        runtime.desk.threads.evict(|_| false);
+        let (thread, dir) = runtime
+            .desk_thread_begin_call(Some(1))
+            .expect("evictable again");
+        let loaded = runtime.desk_thread_read_in(Some(crate::runtime::DeskBodyRead {
+            thread,
+            body: crate::desk::thread_store::read_body(&dir, thread),
+        }));
+        let read = crate::model::DeskThreadRead {
+            thread: Some(thread),
+            through: Some(ids[0]),
+            ..Default::default()
+        };
+        let budget = crate::model::DESK_THREAD_PAGE_BYTES;
+        let load = runtime.desk_history(Some(thread), &read, budget).unwrap();
+        runtime.desk.threads.evict(|_| false);
+        let page = runtime
+            .desk_thread_page_prepared(&read, budget, Some(load()))
+            .unwrap();
+        assert_eq!(page.items[0].id(), ids[0]);
+        let window = runtime.desk_history(Some(thread), &read, budget).unwrap()();
+        runtime.desk.threads.remove(thread).unwrap();
+        assert!(matches!(
+            runtime.desk_thread_page_prepared(&read, budget, Some(window)),
+            Err(reason) if reason == "thread_not_found"
+        ));
+        runtime.desk_thread_end_call(loaded);
+        assert!(runtime.desk.threads.body(thread).is_none());
+    }
+
+    /// The find a session's conversation has reads a Hide Bot thread's
+    /// whole saved record in its place (mission-132 `find`): with the body
+    /// out of memory it is read from its file, the operator's words matched
+    /// in any case, newest first and the first post last; each step goes
+    /// older, round from the oldest; and the hit on a reply past the newest
+    /// page comes in one read that reaches back to it (`through`).
+    #[test]
+    fn a_find_over_a_bot_thread_searches_its_whole_saved_record_and_a_read_through_a_hit_brings_it_in()
+     {
+        use crate::model::{BotConversation, DESK_THREAD_PAGE_ITEMS};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "배포 PORT 점검"}})).unwrap();
+        sent(&received);
+        let (head, ids) = save_long_thread(&mut runtime);
         runtime.desk.threads.drop_body(1);
         assert!(
             runtime.desk.threads.body(1).is_none(),
