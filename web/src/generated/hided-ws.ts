@@ -1390,7 +1390,7 @@ export interface DeskMentionThread {
   state: "asking" | "thinking" | "waiting" | "stopped" | "working" | "done";
 }
 /**
- * One bot's threads, the one that moved last first, at most 50 a page. `place` is `room` (every thread started in Hide, the default) or `outside` (those a connection, a program or a terminal wrote); the lasting conversations stand in `desk_threads.bots[].conversation` and `desk_threads.sources`, never here. `find` finds words in a title, a first post, the line under a title or anything written in a thread, in either case, or a number (`#12` finds 12 and 120). `from` is the `next` of the page before. A thread that moves stands ahead of every `from`, so a list catches up with `until`, the `newest` of a page it read before: only the threads that moved after it. `unread` keeps those of `desk_threads.reads`. `search` names the list that asks and its turn: its next read, or a `threads_stop` of that turn, ends what it still has reading, answered `desk_threads_stopped`. A core that takes this call sends `desk_threads.bots[].listed`.
+ * One bot's threads, the one that moved last first, at most 50 a page. `place` is `room` (every thread started in Hide, the default) or `outside` (those a connection, a program or a terminal wrote); the lasting conversations stand in `desk_threads.bots[].conversation` and `desk_threads.sources`, never here. `find` finds words in a title, a first post, the line under a title or anything written in a thread, in either case, or a number (`#12` finds 12 and 120). `from` is the `next` of the page before. A thread that moves can stand ahead of every `from`, so a list catches up with `since`, the `rev` of a page it read before: only the threads that changed after it. `unread` keeps those of `desk_threads.reads`. `search` names the list that asks and its turn: its next read, or a `threads_stop` of that turn, ends what it still has reading, answered `desk_threads_stopped`. A core that takes this call sends `desk_threads.bots[].listed`.
  */
 export interface DeskThreadsRead {
   bot: string;
@@ -1406,7 +1406,7 @@ export interface DeskThreadsRead {
       };
   find?: string | null;
   from?: null | DeskThreadSpot;
-  until?: null | DeskThreadSpot;
+  since?: number | null;
   unread?: boolean;
   search?: DeskThreadsSearch;
 }
@@ -1426,13 +1426,13 @@ export interface DeskThreadsSearch {
   turn: number;
 }
 /**
- * The answer to `threads`. `rows` are `desk_threads` rows (`DeskThreadRow`). A find reads a bounded part of the record at a time, so a page can hold few rows or none and still name a `next`, the place to go on from; null once every thread was read. `newest` is the thread of the list that moved last, found or not, null in an empty list, and `unreadable` the threads a find could not read whole and found nothing in, so the words may still be there.
+ * The answer to `threads`. `rows` are `desk_threads` rows (`DeskThreadRow`). A find reads a bounded part of the record at a time, so a page can hold few rows or none and still name a `next`, the place to go on from; null once every thread was read. `rev` is how far the threads had changed when this was answered, counted anew by each core that starts, and `unreadable` the threads a find could not read whole and found nothing in, so the words may still be there.
  */
 export interface DeskThreadsPage {
   rows: DeskThreadRowLabel[];
   hits: DeskThreadHit[];
   next: null | DeskThreadSpot;
-  newest: null | DeskThreadSpot;
+  rev: number;
   unreadable: number[];
 }
 /**

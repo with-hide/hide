@@ -3289,11 +3289,12 @@ pub struct DeskThreadsRead {
     /// Where the page before ended (its `next`); none from the newest.
     #[serde(default)]
     pub from: Option<DeskThreadSpot>,
-    /// Only the threads that moved after this spot, the `newest` of a page
-    /// read earlier: what a list read before has to catch up on, since a
-    /// thread that moves stands ahead of every `from`.
+    /// Only the threads that changed after this, the `rev` of a page read
+    /// earlier: what a list read before has to catch up on, since a thread
+    /// that moves stands ahead of every `from`. A change is counted, never
+    /// timed, so none shares another's or comes before it.
     #[serde(default)]
-    pub until: Option<DeskThreadSpot>,
+    pub since: Option<u64>,
     /// Only the threads in 읽을 것 (`desk_threads.reads`).
     #[serde(default)]
     pub unread: bool,
@@ -3356,9 +3357,9 @@ pub struct DeskThreadsPage {
     /// reads a bounded part of the record at a time, so a page can hold few
     /// rows or none and still have a `next`.
     pub next: Option<DeskThreadSpot>,
-    /// The thread of the list that moved last, whether the words are in it
-    /// or not; none in an empty list. A later read takes it as `until`.
-    pub newest: Option<DeskThreadSpot>,
+    /// How far the threads had changed when this was answered, which a
+    /// later read takes as `since`; counted anew by each core that starts.
+    pub rev: u64,
     /// The threads a find could not read whole, on none of whose read words
     /// it found anything: the words may still be in them.
     pub unreadable: Vec<u64>,

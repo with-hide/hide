@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock};
 use hide_platform::fs::{atomic, below};
 use serde::{Deserialize, Serialize};
 
-use super::{Capped, DeskItem, ThreadBody, ThreadFile, Within, read_capped, read_within};
+use super::{DeskItem, ThreadBody, ThreadFile, Within, read_capped};
 use crate::desk::{
     MAX_END_ITEMS, MAX_ITEMS, MAX_RECORD_LINE_BYTES, MAX_RECORD_LINES, MAX_TEXT_BYTES,
 };
@@ -328,27 +328,40 @@ pub(super) fn text_bytes(items: &[DeskItem]) -> u64 {
         .sum()
 }
 
-pub(super) fn recover(dir: &Path, thread: u64) -> Result<Option<ThreadBody>, String> {
-    let Some(folder) =
-        below::dir_below(dir, &[&hide_kit::layout::desk_thread_parts(thread)], false)
-            .map_err(|error| format!("thread {thread} history folder: {error}"))?
-    else {
-        return Ok(None);
+pub(super) fn recover(dir: &Path, thread: u64, allowed: u64) -> Within<ThreadBody> {
+    let failed = |reason: String| Within::Failed { reason, bytes: 0 };
+    let folder = match below::dir_below(dir, &[&hide_kit::layout::desk_thread_parts(thread)], false)
+    {
+        Ok(Some(folder)) => folder,
+        Ok(None) => return Within::Missing,
+        Err(error) => return failed(format!("thread {thread} history folder: {error}")),
     };
-    let bytes = read_capped(&folder.join(RECOVERY), super::BODY_READ_CAP)?
-        .ok_or("missing body and history recovery file")?;
-    let mut body = super::decode_body(&bytes, thread)?;
-    let live = &mut body.conversation;
-    if live.archive.empty() || live.items.len() != live.archive.pins.len() {
-        return Err("invalid thread history recovery file".into());
+    let read = super::read_file_within(
+        &folder.join(RECOVERY),
+        super::BODY_READ_CAP,
+        allowed,
+        |bytes| {
+            let mut body = super::decode_body(bytes, thread)?;
+            let live = &mut body.conversation;
+            if live.archive.empty() || live.items.len() != live.archive.pins.len() {
+                return Err("invalid thread history recovery file".into());
+            }
+            live.archive.recovered = true;
+            let id = live.next_id();
+            live.items.push(gap(id));
+            Ok(body)
+        },
+    );
+    match read {
+        Within::Missing => failed("missing body and history recovery file".into()),
+        Within::Read { value, bytes } => {
+            crate::diagnostic!(serde_json::json!({
+                "component":"desk", "kind":"desk.thread_body_lost", "thread":thread, "parts":value.conversation.archive.parts,
+            }));
+            Within::Read { value, bytes }
+        }
+        read => read,
     }
-    live.archive.recovered = true;
-    let id = live.next_id();
-    live.items.push(gap(id));
-    crate::diagnostic!(serde_json::json!({
-        "component":"desk", "kind":"desk.thread_body_lost", "thread":thread, "parts":live.archive.parts,
-    }));
-    Ok(Some(body))
 }
 
 fn durable(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -495,29 +508,29 @@ impl ThreadBody {
     /// position, so the next turn of the page can pass it either way.
     pub(crate) fn history_part(&self, dir: Option<&Path>, number: u64) -> Cow<'_, [DeskItem]> {
         match self.history_part_within(dir, number, u64::MAX) {
-            Some(Within::Read { value, .. }) => value,
-            Some(Within::Over) | None => Cow::Owned(vec![gap(GAP_TOP - number)]),
+            Within::Read { value, .. } => value,
+            _ => Cow::Owned(vec![gap(GAP_TOP - number)]),
         }
     }
 
     /// [`Self::history_part`] while it takes no more than `allowed` bytes,
-    /// from disk or looked through in memory; none for a part that cannot be
-    /// read.
+    /// from disk or looked through in memory, with a part that cannot be
+    /// read said as one.
     pub(crate) fn history_part_within(
         &self,
         dir: Option<&Path>,
         number: u64,
         allowed: u64,
-    ) -> Option<Within<Cow<'_, [DeskItem]>>> {
+    ) -> Within<Cow<'_, [DeskItem]>> {
         let archive = &self.conversation.archive;
         let held = |items| {
             let bytes = text_bytes(items);
-            Some(if bytes > allowed {
+            if bytes > allowed {
                 Within::Over
             } else {
                 let value = Cow::Borrowed(items);
                 Within::Read { value, bytes }
-            })
+            }
         };
         if number > archive.parts {
             return held(&self.conversation.items[archive.pins.len()..]);
@@ -535,29 +548,26 @@ impl ThreadBody {
             return held(&part.items);
         }
         let thread = self.number;
-        let load = || {
-            let folder = folder(dir.ok_or("no history folder")?, thread, false)?;
-            match read_within(&part_path(&folder, number), allowed.min(PART_BYTES))? {
-                Capped::Over(length) if length <= PART_BYTES && allowed < PART_BYTES => {
-                    Ok(Within::Over)
-                }
-                Capped::Over(length) => {
-                    Err(format!("is {length} bytes, past the {PART_BYTES} byte cap"))
-                }
-                Capped::Missing => Err("missing history part".to_owned()),
-                Capped::Bytes(bytes) => Ok(Within::Read {
-                    value: Cow::Owned(decode_part(&bytes, thread, number)?),
-                    bytes: bytes.len() as u64,
-                }),
+        let folder = dir
+            .ok_or_else(|| "no history folder".to_owned())
+            .and_then(|dir| folder(dir, thread, false));
+        let read = match folder {
+            Ok(folder) => {
+                super::read_file_within(&part_path(&folder, number), PART_BYTES, allowed, |bytes| {
+                    decode_part(bytes, thread, number).map(Cow::Owned)
+                })
             }
+            Err(reason) => Within::Failed { reason, bytes: 0 },
         };
-        load()
-            .inspect_err(|reason| {
-                crate::diagnostic!(
-                    serde_json::json!({"component":"desk","kind":"desk.history_gap","thread":thread,"part":number,"reason":reason})
-                );
-            })
-            .ok()
+        let (reason, bytes) = match read {
+            Within::Missing => ("missing history part".to_owned(), 0),
+            Within::Failed { reason, bytes } => (reason, bytes),
+            read => return read,
+        };
+        crate::diagnostic!(
+            serde_json::json!({"component":"desk","kind":"desk.history_gap","thread":thread,"part":number,"reason":reason})
+        );
+        Within::Failed { reason, bytes }
     }
 
     /// Locate by id, walk by placement. A distant find returns a bounded

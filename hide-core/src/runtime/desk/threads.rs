@@ -374,6 +374,12 @@ impl Threads {
         self.revs.get(&number).copied().unwrap_or(0)
     }
 
+    /// The last change of any thread: every later one has a greater
+    /// [`Self::rev`].
+    pub(super) fn last_rev(&self) -> u64 {
+        self.next_rev
+    }
+
     #[cfg(test)]
     pub(super) fn index_writes(&self) -> u64 {
         self.index_saves.load(std::sync::atomic::Ordering::Relaxed)

@@ -128,7 +128,7 @@ struct ThreadsRead {
     threads: Vec<Thread>,
     /// A thread stands past the last of `threads`.
     more: bool,
-    newest: Option<DeskThreadSpot>,
+    rev: u64,
     needle: String,
     dir: Option<PathBuf>,
     stopped: Arc<AtomicBool>,
@@ -212,9 +212,9 @@ impl Runtime {
             thread: line.number,
             part: None,
         };
-        let newest = lines.first().map(|line| spot(line));
         lines.retain(|line| {
-            read.until.is_none_or(|until| order(line) > place(until))
+            read.since
+                .is_none_or(|since| self.desk.threads.rev(line.number) > since)
                 && read.from.is_none_or(|from| {
                     order(line) < place(from) || (from.part.is_some() && order(line) == place(from))
                 })
@@ -266,7 +266,7 @@ impl Runtime {
         let page = ThreadsRead {
             threads,
             more,
-            newest,
+            rev: self.desk.threads.last_rev(),
             needle,
             dir: self.desk.threads.dir(),
             stopped,
@@ -281,7 +281,7 @@ impl ThreadsRead {
     fn run(self) -> Result<DeskThreadsPage, String> {
         let dir = self.dir.as_deref();
         let mut page = DeskThreadsPage {
-            newest: self.newest,
+            rev: self.rev,
             ..DeskThreadsPage::default()
         };
         let mut budget = Budget::default();
@@ -309,15 +309,19 @@ impl ThreadsRead {
                     let body = match held {
                         Some(body) => Some(body),
                         None => match read_file(dir, number, allowed) {
-                            Some(Within::Over) => {
+                            Within::Over => {
                                 page.next = done;
                                 return Ok(page);
                             }
-                            Some(Within::Read { value, bytes }) => {
+                            Within::Read { value, bytes } => {
                                 budget.charge(bytes);
-                                Some(value)
+                                Some(Box::new(value))
                             }
-                            None => {
+                            Within::Failed { bytes, .. } => {
+                                budget.charge(bytes);
+                                None
+                            }
+                            Within::Missing => {
                                 budget.charge(0);
                                 None
                             }
@@ -391,25 +395,20 @@ impl Budget {
 /// Thread `number`'s record from its file, unless it takes more than
 /// `allowed`. One that is gone or cannot be read is said in the log and in
 /// the page: the rest of the list is still found.
-fn read_file(dir: Option<&Path>, number: u64, allowed: u64) -> Option<Within<Box<ThreadBody>>> {
-    let read = dir
-        .ok_or_else(|| "no threads folder".to_owned())
-        .and_then(|dir| read_body_within(dir, number, allowed))
-        .and_then(|body| body.ok_or_else(|| "no file".to_owned()));
-    match read {
-        Ok(Within::Over) => Some(Within::Over),
-        Ok(Within::Read { value, bytes }) => Some(Within::Read {
-            value: Box::new(value),
-            bytes,
-        }),
-        Err(reason) => {
-            crate::diagnostic!(serde_json::json!({
-                "component": "desk", "kind": "desk.threads_find_unread",
-                "thread": number, "reason": reason,
-            }));
-            None
-        }
-    }
+fn read_file(dir: Option<&Path>, number: u64, allowed: u64) -> Within<ThreadBody> {
+    let read = dir.map_or(Within::Missing, |dir| {
+        read_body_within(dir, number, allowed)
+    });
+    let reason = match &read {
+        Within::Missing => "no file",
+        Within::Failed { reason, .. } => reason,
+        Within::Over | Within::Read { .. } => return read,
+    };
+    crate::diagnostic!(serde_json::json!({
+        "component": "desk", "kind": "desk.threads_find_unread",
+        "thread": number, "reason": reason,
+    }));
+    read
 }
 
 /// What a thread's line says of `needle`, without its record: none when only
@@ -489,14 +488,19 @@ impl Walk<'_> {
                 }
             };
             let part = match body.history_part_within(self.dir, number, allowed) {
-                Some(Within::Over) => return Ok(Walked::Until(number)),
-                Some(Within::Read { value, bytes }) => {
+                Within::Over => return Ok(Walked::Until(number)),
+                Within::Read { value, bytes } => {
                     if !paid {
                         budget.charge(bytes);
                     }
                     value
                 }
-                None => {
+                Within::Failed { bytes, .. } => {
+                    budget.charge(bytes);
+                    *self.whole = false;
+                    continue;
+                }
+                Within::Missing => {
                     budget.charge(0);
                     *self.whole = false;
                     continue;
@@ -825,16 +829,18 @@ mod tests {
         );
     }
 
-    /// A thread that moves while a find goes on stands ahead of where it
-    /// goes on from, so the list reads what moved past the newest it saw,
-    /// and the words written meanwhile are found in no line the window has.
+    /// A thread that changes while a find goes on can stand ahead of where
+    /// it goes on from, so the list reads what changed since the answer it
+    /// has, by the count of changes: one that moves within the same
+    /// millisecond as the newest, or behind it by a clock set back, too.
     #[test]
-    fn what_moved_while_a_list_was_read_is_read_again_by_itself() {
+    fn what_changed_while_a_list_was_read_is_read_again_by_itself() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _received) = started(root.path());
         let made: Vec<u64> = (1..=super::FIND_FILES as u64 + 2)
             .map(|at| thread(&mut runtime, "조용한 글", at, |_| {}))
             .collect();
+        let newest = made.len() as u64;
         let find = |more: Value| {
             let mut read = json!({"bot": "hide", "find": "찾을 말"});
             read.as_object_mut()
@@ -844,22 +850,18 @@ mod tests {
         };
         let first = read(&mut runtime, find(json!({})));
         assert!(numbers(&first).is_empty());
-        assert_eq!(
-            first["newest"],
-            json!({"at_unix_ms": made.len(), "thread": made.last()})
-        );
-        // The oldest, not read yet, takes the words and a later one on.
-        say(&mut runtime, made[0], &["찾을 말", "다른 말"]);
-        runtime.desk.threads.line_mut(made[0]).unwrap().last_at_ms = 1_000;
+        // The two oldest, not read yet, take the words: one at the very time
+        // of the newest, whose number is greater, one a little before it.
+        for (thread, at) in [(made[0], newest), (made[1], newest - 1)] {
+            say(&mut runtime, thread, &["찾을 말", "다른 말"]);
+            runtime.desk.threads.line_mut(thread).unwrap().last_at_ms = at;
+            runtime.desk.threads.changed(thread);
+        }
         let rest = read(&mut runtime, find(json!({"from": first["next"]})));
         assert_eq!((numbers(&rest), &rest["next"]), (vec![], &Value::Null));
-        let moved = read(&mut runtime, find(json!({"until": first["newest"]})));
-        assert_eq!(numbers(&moved), [made[0]]);
-        assert_eq!(
-            moved["newest"],
-            json!({"at_unix_ms": 1_000, "thread": made[0]})
-        );
-        let still = read(&mut runtime, find(json!({"until": moved["newest"]})));
+        let moved = read(&mut runtime, find(json!({"since": first["rev"]})));
+        assert_eq!(numbers(&moved), made[..2]);
+        let still = read(&mut runtime, find(json!({"since": moved["rev"]})));
         assert_eq!((numbers(&still), &still["next"]), (vec![], &Value::Null));
     }
 
@@ -1030,6 +1032,39 @@ mod tests {
         assert_eq!(rest["next"], Value::Null);
     }
 
+    /// What could not be read cost what was read of it: broken records and
+    /// the ones lost records are recovered from are in the same share.
+    #[test]
+    fn a_find_pays_for_what_it_could_not_read() {
+        let broken = "{".repeat(super::FIND_BYTES as usize / 3);
+        for recovered in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, _received) = started(root.path());
+            let made: Vec<u64> = (1..=5)
+                .map(|at| {
+                    let number = thread(&mut runtime, "깨진 글", at, |_| {});
+                    rest_on_disk(&mut runtime, number);
+                    number
+                })
+                .collect();
+            let dir = runtime.desk.threads.dir().unwrap();
+            for &number in &made {
+                let file = hide_kit::layout::desk_thread_file(&dir, number);
+                if recovered {
+                    std::fs::remove_file(&file).unwrap();
+                    let parts = dir.join(hide_kit::layout::desk_thread_parts(number));
+                    std::fs::create_dir_all(&parts).unwrap();
+                    std::fs::write(parts.join("recovery.json"), &broken).unwrap();
+                } else {
+                    std::fs::write(&file, &broken).unwrap();
+                }
+            }
+            let first = read(&mut runtime, json!({"bot": "hide", "find": "찾을 말"}));
+            assert_eq!(first["unreadable"], json!([made[4], made[3], made[2]]));
+            assert_eq!(first["next"]["thread"], made[2], "recovered: {recovered}");
+        }
+    }
+
     /// The places past the cap leave the longest at rest first, and one a
     /// connection still stands in never.
     #[test]
@@ -1085,7 +1120,7 @@ mod tests {
         let every = json!({
             "bot": "hide", "place": "room", "filter": {"kind": "no_project"}, "find": "말",
             "from": {"at_unix_ms": 99, "thread": 99, "part": 1},
-            "until": {"at_unix_ms": 1, "thread": 1}, "unread": false,
+            "since": 0, "unread": false,
             "search": {"list": "list-1", "turn": 1},
         });
         assert_eq!(names(&every), names(&defs["deskThreadsRead"]["properties"]));
