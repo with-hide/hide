@@ -132,21 +132,10 @@ pub(in crate::desk) fn restore(
         .collect();
     // If only the body made it to disk, adopt it before placing anything.
     // This includes the very first shortcut, before either index existed.
+    let files = sweep_orphans(dir, index, bots)?;
     for bot in bots.live() {
         let n = checked_conversation_number(Some(&bot.id)).ok_or("invalid bot number")?;
-        if rooms.lines.iter().any(|line| line.number == n) {
-            continue;
-        }
-        // If the file cannot be inspected, let the per-room read below
-        // report the error. Never create an empty room over that file.
-        if layout::desk_thread_file(dir, n)
-            .try_exists()
-            .unwrap_or(true)
-            || dir
-                .join(layout::desk_thread_parts(n))
-                .try_exists()
-                .unwrap_or(true)
-        {
+        if files.contains(&n) && !rooms.lines.iter().any(|line| line.number == n) {
             let owner = (!bot.is_default()).then(|| bot.id.clone());
             let mut line = centre(bot, owner, selection, 0);
             line.number = n;
@@ -299,7 +288,6 @@ pub(in crate::desk) fn restore(
         moving.insert(line.number);
     }
     index.lines.extend(centres.into_values());
-    sweep_rooms(dir, bots);
     if changed {
         let bytes = read_capped(&layout::desk_threads_index(dir), INDEX_READ_CAP)?
             .ok_or("post index missing")?;
@@ -333,37 +321,6 @@ fn centre(
         };
     }
     ThreadLine::centre(owner, &bot.name, own, at_ms)
-}
-
-fn sweep_rooms(dir: &Path, bots: &BotList) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(n) = name
-            .to_str()
-            .and_then(|s| s.strip_suffix(".json").or_else(|| s.strip_suffix(".parts")))
-            .and_then(|s| s.strip_prefix("room-"))
-            .and_then(|s| s.parse::<u64>().ok())
-        else {
-            continue;
-        };
-        let Some(id) = n.checked_sub(layout::DESK_CONVERSATION_BASE) else {
-            continue;
-        };
-        if id == 0 || id >= bots.next_id || bots.get(&crate::desk::bots::made_id(id)).is_some() {
-            continue;
-        }
-        if let Err(reason) = archive::remove(dir, n) {
-            unreadable(n, &reason);
-        }
-        if let Err(e) = std::fs::remove_file(layout::desk_thread_file(dir, n))
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            unreadable(n, &e.to_string());
-        }
-    }
 }
 
 fn finish(

@@ -355,6 +355,13 @@ fn desk_thread_stem(number: u64) -> String {
     }
 }
 
+/// The inverse used when sweeping the folder. Only a name the writer
+/// could have made belongs to this store.
+pub fn desk_thread_number(stem: &str) -> Option<u64> {
+    let n = stem.strip_prefix("room-").unwrap_or(stem).parse().ok()?;
+    (desk_thread_stem(n) == stem).then_some(n)
+}
+
 /// One thread's file: its first post, conversation and waiting messages.
 pub fn desk_thread_file(threads_dir: &Path, number: u64) -> PathBuf {
     threads_dir.join(format!("{}.json", desk_thread_stem(number)))
@@ -1151,6 +1158,24 @@ pub fn pane_incarnations(state_dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_thread_sweep_recognises_only_the_stores_own_file_names() {
+        assert_eq!(desk_thread_number("1"), Some(1));
+        assert_eq!(
+            desk_thread_number("room-4503599627370497"),
+            Some(DESK_CONVERSATION_BASE + 1)
+        );
+        for other in [
+            "room-1",
+            "4503599627370497",
+            "01",
+            "rooms",
+            "posts.before-rooms",
+        ] {
+            assert_eq!(desk_thread_number(other), None);
+        }
+    }
 
     /// A daemon `hide connect` started always has `HIDE_STATE_DIR`, naming
     /// the folder that connect chose; only a folder other than the account's

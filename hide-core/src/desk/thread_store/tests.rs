@@ -358,7 +358,8 @@ fn a_thread_file_no_line_names_is_removed_at_the_start() {
     start(&threads, &file);
     let orphan = hide_kit::layout::desk_thread_file(&threads, 7);
     std::fs::copy(hide_kit::layout::desk_thread_file(&threads, 1), &orphan).unwrap();
-    start(&threads, &file);
+    let restored = crate::desk::restore(root.path());
+    assert!(restored.threads_restored.unreadable.is_none());
     assert!(!orphan.exists());
     assert!(hide_kit::layout::desk_thread_file(&threads, 1).exists());
 }
@@ -1384,7 +1385,12 @@ fn missing_and_unreadable_parts_have_pageable_gaps_between_the_readable_ones() {
     body.conversation.push(user(902, "still writable", 902));
     write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
     assert_eq!(std::fs::read(folder.join("3.json")).unwrap(), b"{");
-    sweep_orphans(dir, &ThreadIndex::default());
+    sweep_orphans(
+        dir,
+        &ThreadIndex::default(),
+        &crate::desk::bots::BotList::of(&Default::default()),
+    )
+    .unwrap();
     assert!(!folder.exists());
 }
 
