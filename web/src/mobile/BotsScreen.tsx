@@ -136,7 +136,7 @@ function roomSources(bot: PhoneBot, rows: readonly PhoneThreadRow[]): SourceLine
 type SourceLineRow = Parameters<typeof SourceRow>[0]["row"];
 
 /**
- * The room's top part `다른 곳에서 온 대화 n` (mission-156, Doop frame ⑨): where talk came from outside the room, each
+ * The room's top part `외부 대화 n` (mission-156, Doop frame ⑨): where talk came from outside the room, each
  * place one row, the desktop 개요's own (`SourceRow`) at the phone's size; a press opens that conversation.
  */
 function SourcesLine({ rows, dim, onOpen }: { rows: readonly SourceLineRow[]; dim: boolean; onOpen: (thread: number) => void }) {

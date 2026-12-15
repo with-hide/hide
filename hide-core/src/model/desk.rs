@@ -2810,7 +2810,7 @@ pub struct DeskThreadsSection {
     /// Every bot's source conversations (mission-156, E3), at most one per
     /// bot and source, by bot then source: never in `rows`, `live_rows` or
     /// a `list` page, so the center list holds only threads a person started
-    /// in Hide, while 개요's `다른 곳에서 온 대화`, the sidebar's lists and
+    /// in Hide, while 개요's `외부 대화`, the sidebar's lists and
     /// every reader of a thread by its number still find them here.
     pub sources: Vec<DeskThreadRow>,
     /// Moves each time threads are swept, so a window reads again every

@@ -1423,8 +1423,8 @@ impl Runtime {
     }
 }
 
-/// Whether the room's project filter lists `line`, as the room's list
-/// draws it (`roomRows` in `web/src/deskBots.ts`).
+/// Whether the room's project filter lists `line`, as 모든 스레드
+/// draws it (`passesFilter` in `web/src/deskBots.ts`).
 fn passes_filter(line: &ThreadLine, filter: Option<&crate::model::DeskBotFilter>) -> bool {
     match filter {
         None => true,

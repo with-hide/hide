@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { botDraft, botEditOf, botTiles, handingCard, roomProjects, roomRows, rowProjectNames } from "./deskBots";
+import { botDraft, botEditOf, botTiles, handingCard, passesFilter, roomProjects, rowBot, rowProjectNames } from "./deskBots";
 import type { Notice, Notices } from "./notices";
 import { openBot, openSession, openThread, DESK_ROOM_CLOSED } from "./deskRoom";
 import type { DeskBot, DeskBotPart, DeskJob, DeskThreadProject, DeskThreadRow } from "./snapshot";
@@ -9,12 +9,12 @@ const row = (number: number, bot: string | undefined, projects: { id: string; la
 const ROWS = [row(1, undefined), row(2, "b1", [{ id: "ws-app", label: "app" }]), row(3, "b1"), row(4, "b1", [{ id: "ws-app", label: "app" }, { id: "ws-api", label: "api" }]), row(5, "hide", [{ id: "ws-api", label: "api" }])];
 
 describe("a bot's room", () => {
-  it("lists its own threads alone, a row from an older core being the default bot's, filtered by where they went", () => {
-    expect(roomRows(ROWS, "hide", null).map((one) => one.number)).toEqual([1, 5]);
-    expect(roomRows(ROWS, "b1", null).map((one) => one.number)).toEqual([2, 3, 4]);
-    expect(roomRows(ROWS, "b1", { kind: "project", id: "ws-app" }).map((one) => one.number)).toEqual([2, 4]);
-    expect(roomRows(ROWS, "b1", { kind: "no_project" }).map((one) => one.number)).toEqual([3]);
-    expect(roomRows(ROWS, "b9", null)).toEqual([]);
+  it("owns its own threads, a row from an older core being the default bot's, and a filter keeps those that went to its project or to none", () => {
+    expect(ROWS.map(rowBot)).toEqual(["hide", "b1", "b1", "b1", "hide"]);
+    const kept = (filter: Parameters<typeof passesFilter>[1]) => ROWS.filter((one) => passesFilter(one, filter)).map((one) => one.number);
+    expect(kept(null)).toEqual([1, 2, 3, 4, 5]);
+    expect(kept({ kind: "project", id: "ws-app" })).toEqual([2, 4]);
+    expect(kept({ kind: "no_project" })).toEqual([1, 3]);
   });
 
   it("comes forward on its tile with the right side kept for it, 개요 where none is, and a thread or a session of another bot brings that bot's room", () => {
