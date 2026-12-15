@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "../agentDesktop";
 import { ActHost, actHostCall, type ActReader } from "./actHost";
+import type { PressMarker } from "./arrow";
 import { isActResult, parseActRequest, type ActPicked, type ActReadView, type ActResult } from "./contract";
 import { isWritable, readBox } from "./box";
 import { findSameNode } from "./find";
@@ -295,7 +296,7 @@ type Harness = {
   act: (raw: Record<string, unknown>) => Promise<ActResult>;
 };
 
-function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platform = "darwin", clock: { now: number } = { now: 1_000 }): Harness {
+function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platform = "darwin", clock: { now: number } = { now: 1_000 }, marker: PressMarker | null = null): Harness {
   const world = makeWorld(overrides);
   const events: { name: string; fields: Record<string, unknown> }[] = [];
   const acting = async (ms: number) => {
@@ -503,6 +504,7 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
     log: { event: (name, fields) => events.push({ name, fields }) },
     sleep: async () => undefined,
     now: () => clock.now,
+    marker,
   });
   const act = (raw: Record<string, unknown>) => host.handle({ picked: SLACK_PICKED, ...raw });
   return { host, world, events, act };
@@ -605,6 +607,26 @@ describe("ActHost", () => {
       reason: "no_background_action",
       physical: { kind: "click", label: "Emoji", point: { x: 660, y: 520, unit: "point" } },
     });
+  });
+
+  it("shows where it presses only while the press runs, gone before its result is read, and only over a target in sight", async () => {
+    const order: string[] = [];
+    const marker = { on: true, show: (point: { x: number; y: number }) => order.push(`show ${point.x},${point.y}`), hide: () => order.push("hide") };
+    const press = async (world: Partial<FakeWorld>, on = true) => {
+      order.length = 0;
+      const harness = makeHarness({ clickMode: "silent_noop", ...world }, "darwin", { now: 1_000 }, { ...marker, on });
+      const read = ok(await harness.act({ conversationId: "thread:13", action: { kind: "read" } }));
+      const reads = harness.world.snapshotSeq;
+      harness.world.change = () => void order.push(`read ${harness.world.snapshotSeq - reads}`);
+      await harness.act({ conversationId: "thread:13", action: { kind: "click", ref: refOf(read.read, "Emoji") } });
+      return order.filter((step) => !step.startsWith("read") || order.indexOf(step) < order.indexOf("hide") + 2);
+    };
+    // Read before the press, the arrow, the press, gone, then the read that judges it.
+    expect(await press({})).toEqual(["read 1", "show 660,520", "hide", "read 2"]);
+    // Slack's window stands behind Calendar's where the button is, or the order is not known, or it is off: no arrow, the press all the same.
+    expect((await press({ stack: [200, 100], windows: [{ ...WINDOW_SLACK }, { ...WINDOW_CALENDAR, bounds: { x: 600, y: 480, width: 300, height: 100 } }] })).filter((step) => step !== "hide")).not.toContain("show 660,520");
+    expect((await press({ stack: null })).some((step) => step.startsWith("show"))).toBe(false);
+    expect((await press({}, false)).some((step) => step.startsWith("show"))).toBe(false);
   });
 
   it("never presses again another way once a press may have run, its effect late or unseen", async () => {

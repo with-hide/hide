@@ -24,7 +24,8 @@ import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
 import { watchLastWindow } from "./resident";
 import { WindowFrames } from "./ask/winFrames";
 import { MacStack } from "./ask/stack";
-import type { AskHotkeyItem } from "./menu";
+import type { AskArrowItem, AskHotkeyItem } from "./menu";
+import { arrowFile, makeArrowWindow, PressArrow } from "./ask/act/arrowWindow";
 
 const env = loadEnv(process.env);
 // Pinned before anything reads it: the single-instance lock, web storage and
@@ -84,6 +85,8 @@ if (!app.requestSingleInstanceLock()) {
   const chord = askChord(process.platform);
   let hotkey: AskHotkey | null = null;
   let tray: HostTray | null = null;
+  let arrow: PressArrow | null = null;
+  const arrowItem = (): AskArrowItem | undefined => (arrow ? { on: arrow.on, toggle: (on) => (arrow?.set(on), showMenu(current, true)) } : undefined);
   const askItem = (): AskHotkeyItem | undefined => (hotkey ? { on: hotkey.on, chord, toggle: (on) => setHotkey(on) } : undefined);
   const setHotkey = (on: boolean) => {
     const outcome = hotkey?.set(on);
@@ -95,6 +98,7 @@ if (!app.requestSingleInstanceLock()) {
   };
   app.on("before-quit", () => {
     hotkey?.stop();
+    arrow?.stop();
     // The quit waits (bounded) for the pick's children to exit and the reader's state to go; the host's own hold carries it.
     if (act) host.holdQuitFor(act.stop());
     // A running screen step puts the window and the pointer back before its headed child ends (review O4).
@@ -116,13 +120,13 @@ if (!app.requestSingleInstanceLock()) {
   let desk = false;
   const showMenu = (registry: readonly Command[], force = false) => {
     current = registry;
-    const key = JSON.stringify([language.language, desk, registry.map((command) => command.electron), hotkey?.on]);
+    const key = JSON.stringify([language.language, desk, registry.map((command) => command.electron), hotkey?.on, arrow?.on]);
     if (key === shown && !force) return;
     shown = key;
     Menu.setApplicationMenu(
-      Menu.buildFromTemplate(menuTemplate({ appName: app.getName(), send: (id) => host.sendCommand(id), developer: !app.isPackaged, system, registry, desk, t: language.t, askHotkey: askItem() })),
+      Menu.buildFromTemplate(menuTemplate({ appName: app.getName(), send: (id) => host.sendCommand(id), developer: !app.isPackaged, system, registry, desk, t: language.t, askHotkey: askItem(), askArrow: arrowItem() })),
     );
-    tray?.show(trayTemplate({ t: language.t, open: () => host.reopen("tray"), quit: () => app.quit(), askHotkey: askItem() }));
+    tray?.show(trayTemplate({ t: language.t, open: () => host.reopen("tray"), quit: () => app.quit(), askHotkey: askItem(), askArrow: arrowItem() }));
   };
   host.listenDesk((on) => {
     desk = on;
@@ -160,6 +164,7 @@ if (!app.requestSingleInstanceLock()) {
           const coords = coordsFor(process.platform, screen);
           return screen.getAllDisplays().map((display) => coords.toNative(display.bounds));
         };
+        arrow = new PressArrow(arrowFile(app.getPath("userData")), makeArrowWindow, (point) => (process.platform === "win32" ? screen.screenToDipPoint(point) : point));
         act = new ActHost({
           platform: process.platform,
           ownPid: process.pid,
@@ -168,6 +173,7 @@ if (!app.requestSingleInstanceLock()) {
           winFallback: process.platform === "win32" ? new WinMsaaFallback(() => readerEnvironment(env.inherited), (fields) => log.event("ask.act_fallback_failed", fields)) : null,
           displays,
           log,
+          marker: arrow,
         });
         // Screen control (mission-156 takeover): a click or a scroll that needs the real mouse asks first, in the mini and as the thread's question.
         const tool = new HeadedAgentDesktop(readerFile, () => readerEnvironment(env.inherited), `${readerHome(app.getPath("userData"))}-headed`, process.platform === "darwin" ? new MacStack() : null, displays);

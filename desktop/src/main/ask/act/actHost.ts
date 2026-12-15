@@ -54,6 +54,7 @@ import { directionToward, findScrollbar, findScrollContainer, listAround, nextSc
 import { resolveTargetWindow, type PickedTarget } from "./target";
 import { buildReadView, elementLabel, fitReadView } from "./view";
 import { placeIn, pointFor, pointIn, sceneOf, type Scene } from "./scene";
+import { inSight, type PressMarker } from "./arrow";
 import { WIN_ACT_DEADLINE_MS, type MsaaOutcome, type WinBackgroundFallback } from "./winMsaa";
 
 type Log = { event(name: string, fields: LogFields): void };
@@ -83,6 +84,8 @@ export type ActHostDeps = {
   winFallback: WinBackgroundFallback | null;
   displays: () => readonly AdRect[];
   log: Log;
+  /** Where Hide presses in the background, drawn for a moment over a target in sight (`arrow.ts`); none in tests. */
+  marker?: PressMarker | null;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 };
@@ -859,6 +862,39 @@ export class ActHost {
     return { status: "needs_physical", changed: false, reason, message, attempts, physical, read: after.view };
   }
 
+  /**
+   * Where the arrow goes for a press on `node` of `at` (`PressMarker`): the
+   * element's middle, when it shows whole in its window and that window is
+   * the first on the screen there, in an order read now; null otherwise, or
+   * with the arrow off.
+   */
+  private async markAt(at: ReadSession, node: AdNode): Promise<PhysicalPoint | null> {
+    if (!this.deps.marker?.on || !node.bounds || !shownWhole(node, at.window.bounds)) return null;
+    const point = pointIn(node.bounds, this.unit());
+    if (!point) return null;
+    const { homeDir } = this.nextReadFolder();
+    try {
+      const listed = await this.listStackedWindows(homeDir);
+      return inSight(listed.windows, listed.ordered, at.window, point, this.deps.displays()) ? point : null;
+    } catch (error) {
+      if (isPermission(error)) throw error;
+      return null;
+    } finally {
+      this.deps.reader!.releaseActFolder(homeDir);
+    }
+  }
+
+  /** Runs a press with the arrow at `point` while it runs, gone again before anything reads the result. */
+  private async marked<T>(point: PhysicalPoint | null, press: () => Promise<T>): Promise<T> {
+    if (!point) return press();
+    this.deps.marker!.show(point);
+    try {
+      return await press();
+    } finally {
+      this.deps.marker!.hide();
+    }
+  }
+
   /** Whether a press on `node` of the read `at` sends: it does, or a control it sits in does (`pressSends`). */
   private sends(at: ReadSession, node: AdNode): boolean {
     return pressSends(pathTo(at.snapshot.tree, node) ?? [node]);
@@ -1052,8 +1088,9 @@ export class ActHost {
     const pending = await this.reachIn(session, node);
     if (pending !== "clear") return draftPending(pending);
     const before = { tree: session.snapshot.tree, view: session.view };
+    const mark = await this.markAt(session, node);
     const pressed = await this.attempt(
-      (ms) => this.deps.reader!.actClick(node.ref_id!, session.homeDir, ms),
+      (ms) => this.marked(mark, () => this.deps.reader!.actClick(node.ref_id!, session.homeDir, ms)),
       session.window,
       request.conversationId,
       (after) => detectUiChange(before, { tree: after.snapshot.tree, view: after.view }, node),
@@ -1079,10 +1116,11 @@ export class ActHost {
       const point = asked.point;
       const before2 = { tree: latest.snapshot.tree, view: latest.view };
       const posted = await this.attempt(
-        async () => {
-          const sent = await this.deps.winFallback!.postClick(latest.window.id, point);
-          if (sent !== "sent") throw new StepFailure({ outcome: "unsupported", detail: sent });
-        },
+        () =>
+          this.marked(mark && point, async () => {
+            const sent = await this.deps.winFallback!.postClick(latest.window.id, point);
+            if (sent !== "sent") throw new StepFailure({ outcome: "unsupported", detail: sent });
+          }),
         latest.window,
         request.conversationId,
         (after) => detectUiChange(before2, { tree: after.snapshot.tree, view: after.view }, at.node),

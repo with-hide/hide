@@ -5,7 +5,7 @@
 
 import { Menu, nativeImage, Tray, type MenuItemConstructorOptions } from "electron";
 import type { TFunction } from "i18next";
-import { askHotkeyItem, QUIT_CHORD_PC, type AskHotkeyItem } from "./menu";
+import { askArrowItem, askHotkeyItem, QUIT_CHORD_PC, type AskArrowItem, type AskHotkeyItem } from "./menu";
 import { staticFile } from "./statusPage";
 
 /** Whether this system gets the tray icon. */
@@ -20,11 +20,12 @@ const TRAY_NAME = "Hide";
  * The tray's menu (Doop ⑦): open a window and Ask with a hotkey's switch where the system has it, then quit with the
  * app menu's chord beside it, which the app menu already holds (so the tray only shows it).
  */
-export function trayTemplate(options: { t: TFunction<"translation">; open: () => void; quit: () => void; askHotkey?: AskHotkeyItem }): MenuItemConstructorOptions[] {
+export function trayTemplate(options: { t: TFunction<"translation">; open: () => void; quit: () => void; askHotkey?: AskHotkeyItem; askArrow?: AskArrowItem }): MenuItemConstructorOptions[] {
   const { t } = options;
   return [
     { id: "tray_open", label: t("native.tray.open"), click: options.open },
     ...(options.askHotkey ? [askHotkeyItem(options.askHotkey, t)] : []),
+    ...(options.askArrow ? [askArrowItem(options.askArrow, t)] : []),
     { type: "separator" },
     { id: "tray_quit", label: t("native.menu.quit", { appName: TRAY_NAME }), accelerator: QUIT_CHORD_PC, registerAccelerator: false, click: options.quit },
   ];
