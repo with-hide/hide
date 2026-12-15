@@ -3487,8 +3487,7 @@ pub struct DeskThreadListPage {
 
 /// `hide thread list|read|ask` (PRD hide-bot-threads D-05, B40, B41; PRD
 /// Hide Bot 2 B18): what an agent, the operator's terminal or a bot reads of
-/// Hide Bot's threads, changing nothing, and the one change a thread's own
-/// agent makes there, its question to the operator.
+/// Reads of Hide Bot, its agents' own commands and connection posts.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeskThreadCommand {
@@ -3549,6 +3548,14 @@ pub enum DeskThreadCommand {
         #[serde(default)]
         intent: Option<String>,
     },
+    /// A conversation hands the work of its current turn to its own bot.
+    Open {
+        brief: String,
+        intent: String,
+    },
+    Stop {
+        thread: u64,
+    },
     /// The caller's thread asks the operator (`DeskItem::Ask`): only a
     /// Hide Bot thread's agent, in its own thread, offering `options` as
     /// the card's choices, about one of its own sessions when it names its
@@ -3578,6 +3585,13 @@ impl DeskThreadCommand {
                 after,
                 ..
             } => *thread > 0 && (before.is_none() || after.is_none()),
+            Self::Open { brief, intent } => {
+                !brief.trim().is_empty()
+                    && brief.len() <= crate::desk::MAX_MESSAGE_BYTES
+                    && !intent.trim().is_empty()
+                    && intent.len() <= DESK_BOT_VALUE_BYTES
+            }
+            Self::Stop { thread } => *thread > 0,
             Self::Bots {} => true,
             Self::Send {
                 text,

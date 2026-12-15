@@ -1751,6 +1751,9 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "intent_conflict" => {
             "Use a new --intent for each new spawn; spawn again with this intent only to repeat the same spawn"
         }
+        "desk_open_thread" => {
+            "Open a thread for it with hide thread open --brief <text> --intent <key>"
+        }
         "desk_intent_taken" => {
             "Another Hide Bot thread already started a session with this intent; spawn again with an intent of your own"
         }

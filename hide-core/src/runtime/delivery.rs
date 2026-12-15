@@ -2349,6 +2349,7 @@ impl Runtime {
                 },
         } = &mut command
         {
+            self.desk_require_work_thread(&actor)?;
             // A plan's child and a mission's worker or checker start no
             // agents, and a step's spawn takes the intent the core makes for
             // its attempt (PRD hide-plan-delegate B1, B7, B8).
@@ -2547,6 +2548,13 @@ impl Runtime {
         // the letter, its retry and the watch run on it, never on the key
         // read again.
         let named = match &command {
+            Command::Send { target, .. }
+                if let Some(recipient) = self.desk_letter_to_work(&actor, target)? =>
+            {
+                Some(Target::Observed(Box::new(
+                    super::agent_sleep::letters::asleep_observation(recipient),
+                )))
+            }
             Command::Send { target, .. }
             | Command::WatchStart { target, .. }
             | Command::WatchAssign {

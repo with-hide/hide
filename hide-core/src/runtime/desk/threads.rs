@@ -693,7 +693,7 @@ impl Threads {
     }
 
     /// [`Self::save_index`], with the wait for it to reach the disk.
-    fn save_index_written(&self) -> Option<crate::latest_file::Written> {
+    pub(super) fn save_index_written(&self) -> Option<crate::latest_file::Written> {
         if self.unreadable.is_some() {
             return None;
         }

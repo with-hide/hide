@@ -23,6 +23,7 @@ pub(super) mod bots;
 mod conducting;
 mod connections;
 mod conversation;
+mod delegate;
 mod glance;
 pub(super) mod jobs;
 pub(crate) mod labels;
@@ -325,6 +326,8 @@ struct Ended {
 }
 
 struct Turn {
+    /// An open command may need the reply's permanent address before its words.
+    anchor: Option<u64>,
     tag: u64,
     /// What this prompt was given. An edit while it runs belongs to
     /// the next turn, even if this one finishes successfully.
@@ -2341,6 +2344,7 @@ impl Runtime {
         // ordinary seat from now (mission-132).
         held.preload = None;
         held.turn = Some(Turn {
+            anchor: None,
             tag,
             thread,
             agent,
@@ -2441,6 +2445,7 @@ impl Runtime {
             return false;
         };
         held.turn = Some(Turn {
+            anchor: None,
             tag,
             thread,
             agent,
@@ -3294,7 +3299,7 @@ impl Runtime {
         // A successful wake with no closing words can leave its own items
         // in the conversation without making a reply out of its activity.
         let keep_activity = turn.message.is_some() || state != DeskReplyState::Done || turn.cut;
-        if finished_command
+        if turn.anchor.is_some() || finished_command
             || !closing.trim().is_empty()
             || keep_activity && (turn.answer.written() > 0 || turn.lines.worked())
             // The files it opened ride on a reply, words or none (PRD
@@ -3316,7 +3321,12 @@ impl Runtime {
             let Some(body) = self.desk.threads.body_mut(thread) else {
                 return;
             };
-            let id = body.conversation.next_id();
+            let id = if let Some(anchor) = turn.anchor {
+                body.conversation.items.retain(|item| item.id() != anchor);
+                anchor
+            } else {
+                body.conversation.next_id()
+            };
             if let Some(ended) = self.desk.ended.back_mut() {
                 ended.reply = Some(id);
             }
@@ -4725,6 +4735,7 @@ impl Runtime {
     pub(in crate::runtime) fn test_turn_start(&mut self) {
         let thread = self.test_thread();
         self.desk.test_seat_mut().turn = Some(Turn {
+            anchor: None,
             tag: 1,
             guide: hide_desk::instructions_digest(),
             thread,

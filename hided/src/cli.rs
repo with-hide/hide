@@ -508,7 +508,7 @@ pub(crate) const TOPICS: &[Topic] = &[
     },
     Topic {
         word: "thread",
-        shown: Shown::Row("Hide", "Hide Bot's threads: list, read"),
+        shown: Shown::Row("Hide", "Hide Bot's threads: list, read, open, stop, ask"),
         usage: || usage(crate::thread_cli::USAGE),
     },
     Topic {

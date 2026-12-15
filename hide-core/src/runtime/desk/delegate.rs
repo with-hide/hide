@@ -1,0 +1,327 @@
+//! The conversation uses the ordinary post, seat, stop and letter paths.
+//! Only the running conversation can attach new work to its own reply.
+use crate::delivery::Actor;
+use crate::desk::Initial;
+use crate::model::{DeskItem, DeskReplyState, DeskThreadCommand, DeskThreadOpener, OldSteps};
+use crate::runtime::Runtime;
+use crate::workspace_control::Caller;
+use serde_json::{Value, json};
+
+impl Runtime {
+    pub(in crate::runtime) fn desk_require_work_thread(&self, actor: &Actor) -> Result<(), String> {
+        if actor
+            .desk_thread_on(self.node.as_str())
+            .and_then(|n| self.desk.threads.line(n))
+            .is_some_and(|line| line.is_conversation())
+        {
+            return Err("desk_open_thread".into());
+        }
+        Ok(())
+    }
+
+    fn own_work(&self, room: u64, target: u64) -> Result<(), String> {
+        let source = self
+            .desk
+            .threads
+            .line(room)
+            .ok_or("desk_conversation_only")?;
+        let line = self.desk.threads.line(target).ok_or("thread_not_found")?;
+        if !source.is_conversation()
+            || line.bot != source.bot
+            || line.source.is_some()
+            || matches!(line.opener, DeskThreadOpener::Connection { .. })
+        {
+            return Err("thread_not_found".into());
+        }
+        Ok(())
+    }
+
+    // A thread need never have spawned a session (and hence have no
+    // registration). Resolve the canonical local address for sends only.
+    pub(in crate::runtime) fn desk_letter_to_work(
+        &self,
+        actor: &Actor,
+        key: &str,
+    ) -> Result<Option<Actor>, String> {
+        let Some(room) = actor.desk_thread_on(self.node.as_str()).filter(|n| {
+            self.desk
+                .threads
+                .line(*n)
+                .is_some_and(|line| line.is_conversation())
+        }) else {
+            return Ok(None);
+        };
+        let Some(digits) = key.strip_prefix("hide:thread:") else {
+            return Ok(None);
+        };
+        let n = digits.parse().map_err(|_| "thread_not_found")?;
+        let recipient = Actor::desk_thread(n, self.node.as_str());
+        if recipient.pane_id != key {
+            return Err("thread_not_found".into());
+        }
+        self.own_work(room, n)?;
+        Ok(Some(recipient))
+    }
+
+    fn work_turn(&self, device: &str, caller: &str) -> Result<(usize, &super::Turn), String> {
+        let Caller::Desk { grant } = Caller::parse(caller) else {
+            return Err("desk_conversation_only".into());
+        };
+        self.desk_authority(device, grant)?;
+        let seat = self.desk.seats.granted(grant).ok_or("desk_not_running")?;
+        let turn = self
+            .desk
+            .seats
+            .get(seat)
+            .and_then(|held| held.turn.as_ref())
+            .ok_or("desk_not_running")?;
+        if !self
+            .desk
+            .threads
+            .line(turn.thread)
+            .is_some_and(|line| line.is_conversation())
+        {
+            return Err("desk_conversation_only".into());
+        }
+        Ok((seat, turn))
+    }
+
+    pub(crate) fn desk_prepare_work(
+        &self,
+        device: &str,
+        caller: &str,
+        command: &DeskThreadCommand,
+    ) -> Result<impl FnOnce() -> Result<(u64, Initial), String> + use<>, String> {
+        if !command.valid() {
+            return Err("invalid_request".into());
+        }
+        let (_, turn) = self.work_turn(device, caller)?;
+        let tag = turn.tag;
+        let load = match command {
+            DeskThreadCommand::Open { .. } => {
+                let message = turn.message.ok_or("desk_conversation_only")?;
+                Some(
+                    self.desk
+                        .threads
+                        .body(turn.thread)
+                        .ok_or("desk_conversation_unreadable")?
+                        .initial(Some(message), false),
+                )
+            }
+            DeskThreadCommand::Stop { thread } => {
+                self.own_work(turn.thread, *thread)?;
+                None
+            }
+            _ => return Err("invalid_request".into()),
+        };
+        let dir = self.desk.threads.dir();
+        Ok(move || {
+            Ok((
+                tag,
+                load.map(|load| load(dir.as_deref()))
+                    .transpose()?
+                    .unwrap_or_default(),
+            ))
+        })
+    }
+
+    pub(crate) fn desk_apply_work(
+        &mut self,
+        device: &str,
+        caller: &str,
+        command: &DeskThreadCommand,
+        (tag, mut initial): (u64, Initial),
+    ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
+        let (seat, turn) = self.work_turn(device, caller)?;
+        if turn.tag != tag {
+            return Err("desk_not_running".into());
+        }
+        let room = turn.thread;
+        let thread = match command {
+            DeskThreadCommand::Open { brief, intent } => {
+                let line = self.desk.threads.line(room).ok_or("desk_not_running")?;
+                let bot = self.desk.bots.owner(line.bot.as_deref()).to_owned();
+                let opener = DeskThreadOpener::Bot {
+                    id: bot.clone(),
+                    name: self.desk_bot_name(&bot).ok_or("desk_bot_unknown")?,
+                };
+                if let Some(thread) = self.desk.threads.by_intent(intent, Some(&opener)) {
+                    return Ok((
+                        json!({"thread":thread}),
+                        self.desk.threads.changed_written(thread),
+                    ));
+                }
+                let selection = self.desk_post_selection(&bot, None);
+                let old = turn.anchor;
+                let agent = turn.agent;
+                let at_ms = turn.started_at_ms;
+                let anchor = match old {
+                    Some(id) => id,
+                    None => self
+                        .desk
+                        .threads
+                        .body_mut(room)
+                        .ok_or("desk_conversation_unreadable")?
+                        .conversation
+                        .next_id(),
+                };
+                initial.start = Some(anchor);
+                let thread = self.desk_thread_from_post(super::Post {
+                    initial: Some(Box::new(initial)),
+                    bot: &bot,
+                    text: brief,
+                    mentions: vec![],
+                    files: vec![],
+                    intent: Some(intent.clone()),
+                    selection,
+                    opener,
+                    to_agent: None,
+                    source: None,
+                    surface: None,
+                })?;
+                if old.is_none() {
+                    let turn = self
+                        .desk
+                        .seats
+                        .get_mut(seat)
+                        .and_then(|held| held.turn.as_mut())
+                        .ok_or("desk_not_running")?;
+                    turn.anchor = Some(anchor);
+                    // Even if this process ends before the first word, the
+                    // origin has a real address in the conversation.
+                    self.desk
+                        .threads
+                        .body_mut(room)
+                        .ok_or("desk_conversation_unreadable")?
+                        .conversation
+                        .push(DeskItem::Reply {
+                            id: anchor,
+                            agent,
+                            text: String::new(),
+                            at_ms,
+                            state: DeskReplyState::Stopped,
+                            mission_wake: false,
+                            thought_ms: None,
+                            end: None,
+                            lines: vec![],
+                            lines_cut: 0,
+                            compactions: vec![],
+                            steps: OldSteps,
+                            mentions: vec![],
+                            missions: vec![],
+                            automations: vec![],
+                            files: vec![],
+                        });
+                    self.desk.threads.save_body(room);
+                }
+                thread
+            }
+            DeskThreadCommand::Stop { thread } => {
+                self.own_work(room, *thread)?;
+                if self.desk_stop(*thread).is_none() {
+                    self.desk_thread_cancel(*thread)?;
+                }
+                *thread
+            }
+            _ => return Err("invalid_request".into()),
+        };
+        self.desk_changed();
+        Ok((
+            json!({"thread":thread}),
+            self.desk.threads.save_index_written(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::seat::{SeatReport, TurnOutcome};
+    use super::super::tests::{opened, sent};
+    use super::super::thread_call::tests::{call, started};
+    use super::*;
+    use crate::model::{DeskThreadAskedIn, DeskThreadOpenedBy};
+
+    #[test]
+    fn only_the_room_can_open_under_its_reply_and_address_or_stop_its_work() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, rx) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send":{"text":"change the file","source":"conversation"}}),
+        )
+        .unwrap();
+        let send = sent(&rx);
+        let caller = crate::workspace_control::desk_caller_id(opened(&mut runtime, send.adapter));
+        let device = runtime.node.as_str().to_owned();
+        let actor = Actor::desk_thread(send.thread, &device);
+        assert_eq!(
+            runtime.desk_require_work_thread(&actor),
+            Err("desk_open_thread".into())
+        );
+        let run = |runtime: &mut Runtime, command: DeskThreadCommand| -> Result<u64, String> {
+            let prepared = runtime.desk_prepare_work(&device, &caller, &command)?()?;
+            let (answer, _) = runtime.desk_apply_work(&device, &caller, &command, prepared)?;
+            Ok(answer["thread"].as_u64().unwrap())
+        };
+        let open = |intent: usize| DeskThreadCommand::Open {
+            brief: "edit it".into(),
+            intent: intent.to_string(),
+        };
+        assert!(
+            runtime
+                .desk_prepare_work(&device, "pane", &open(1))
+                .is_err()
+        );
+        let n = run(&mut runtime, open(1)).unwrap();
+        assert_eq!(run(&mut runtime, open(1)), Ok(n));
+        let origin = runtime.desk.threads.line(n).unwrap().origin.unwrap();
+        assert_eq!(origin.opened_by, DeskThreadOpenedBy::Bot);
+        assert_eq!(origin.asked_in, DeskThreadAskedIn::Conversation);
+        assert_eq!(origin.conversation, send.thread);
+        let child = Actor::desk_thread(n, &device);
+        assert_eq!(
+            runtime.desk_letter_to_work(&actor, &child.pane_id),
+            Ok(Some(child.clone()))
+        );
+        assert!(runtime.desk_require_work_thread(&child).is_ok());
+        assert!(
+            run(
+                &mut runtime,
+                DeskThreadCommand::Stop {
+                    thread: send.thread
+                }
+            )
+            .is_err()
+        );
+        let mut last = n;
+        for i in 2..=8 {
+            last = run(&mut runtime, open(i)).unwrap();
+        }
+        assert_eq!(run(&mut runtime, open(9)), Err("desk_posts_full".into()));
+        assert_eq!(
+            run(&mut runtime, DeskThreadCommand::Stop { thread: last }),
+            Ok(last)
+        );
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: send.tag,
+            outcome: TurnOutcome::Done,
+        });
+        let work = sent(&rx);
+        assert_eq!(work.thread, n);
+        assert!(work.carried.unwrap().contains("change the file"));
+        let items = &runtime
+            .desk
+            .threads
+            .body(send.thread)
+            .unwrap()
+            .conversation
+            .items;
+        assert_eq!(
+            items
+                .iter()
+                .filter(|item| matches!(item,DeskItem::Reply{id,..} if *id==origin.item))
+                .count(),
+            1
+        );
+    }
+}

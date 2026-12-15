@@ -781,12 +781,13 @@ impl Runtime {
     /// lock first.
     pub(crate) fn desk_thread_command_target(command: &DeskThreadCommand) -> Option<u64> {
         match command {
-            DeskThreadCommand::Read { thread, .. } | DeskThreadCommand::Reply { thread, .. } => {
-                Some(*thread)
-            }
+            DeskThreadCommand::Stop { thread }
+            | DeskThreadCommand::Read { thread, .. }
+            | DeskThreadCommand::Reply { thread, .. } => Some(*thread),
             DeskThreadCommand::List { .. }
             | DeskThreadCommand::Bots {}
             | DeskThreadCommand::Send { .. }
+            | DeskThreadCommand::Open { .. }
             | DeskThreadCommand::Ask { .. } => None,
         }
     }
@@ -904,7 +905,9 @@ impl Runtime {
             }
             // Changes, run by `Core::desk_thread_ask` and
             // `Core::desk_thread_talk` with their caller.
-            DeskThreadCommand::Ask { .. }
+            DeskThreadCommand::Open { .. }
+            | DeskThreadCommand::Stop { .. }
+            | DeskThreadCommand::Ask { .. }
             | DeskThreadCommand::Send { .. }
             | DeskThreadCommand::Reply { .. }
             | DeskThreadCommand::Bots {} => return Err("invalid_request".into()),
@@ -1253,7 +1256,10 @@ impl Runtime {
         Ok(stopped)
     }
 
-    fn desk_thread_cancel(&mut self, thread: u64) -> Result<DeskThreadCancelled, String> {
+    pub(super) fn desk_thread_cancel(
+        &mut self,
+        thread: u64,
+    ) -> Result<DeskThreadCancelled, String> {
         let waits = !self
             .desk
             .threads

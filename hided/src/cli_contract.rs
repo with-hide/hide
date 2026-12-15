@@ -1297,6 +1297,7 @@ pub const COMMANDS: &[Spec] = &[
             "actor_identity_conflict",
             "machine_unavailable",
             "pane_close_failed",
+            "desk_open_thread",
             "spawn_busy",
         ],
     },
@@ -2519,6 +2520,7 @@ pub const COMMANDS: &[Spec] = &[
             "mission_full",
             "mission_projects_loading",
             "mission_project_unknown",
+            "desk_open_thread",
             "mission_thread_project_unknown",
             "mission_thread_session",
             "mission_cap_out_of_range",
@@ -3708,6 +3710,43 @@ pub const COMMANDS: &[Spec] = &[
         ],
         &[],
     ),
+    Spec {
+        words: &["thread", "open"],
+        arguments: &[],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[
+            required("--brief", Body),
+            required("--intent", Key),
+            switch("--json"),
+        ],
+        rest: None,
+        answers: &[],
+        refusals: &[
+            "desk_conversation_only",
+            "desk_posts_full",
+            "desk_thread_unsaved",
+        ],
+    },
+    Spec {
+        words: &["thread", "stop"],
+        arguments: &[Arg {
+            name: "thread",
+            value: Thread,
+            required: true,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[switch("--json")],
+        rest: None,
+        answers: &[],
+        refusals: &[
+            "desk_conversation_only",
+            "thread_not_found",
+            "desk_thread_taken",
+        ],
+    },
     // A Hide Bot thread's agent asks the operator in its own thread: a card
     // there and one bot line in Needs You until they answer (PRD Hide Bot 2
     // B18); `--option` repeats like `mission decide`'s.
@@ -3922,7 +3961,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ("on", "turn a store item on for agents"),
     (
         "open",
-        "open a pane, or a file, a change or a page as a View",
+        "open a thread, a pane, or a file, a change or a page as a View",
     ),
     ("outdated", "say a card's text is outdated"),
     ("pair", "pair a phone"),
@@ -3982,7 +4021,7 @@ pub const VERBS: &[(&str, &str)] = &[
         "status",
         "show where a connection stands, or every connection",
     ),
-    ("stop", "stop a watch"),
+    ("stop", "stop a watch or a thread"),
     ("switch", "switch a device to another connection"),
     ("take", "take a mission over as its Conductor"),
     ("type", "type text into a page or an app window"),

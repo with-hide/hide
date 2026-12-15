@@ -1,4 +1,4 @@
-//! `hide thread list|read|ask` (PRD hide-bot-threads D-05, B40-B42; PRD
+//! `hide thread list|read|open|stop|ask` (PRD hide-bot-threads D-05, B40-B42; PRD
 //! Hide Bot 2 B18): Hide Bot's threads as the core answers them
 //! (`hide_core::DeskThreadCommand`), drawn as text for an agent to read or
 //! printed with `--json`. Both forms carry the same threads and items; a
@@ -17,6 +17,8 @@ use crate::session_cli::{age, one_line};
 
 pub const USAGE: &str = "hide thread list [--limit <n>] [--json]\n\
      hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]\n\
+     hide thread open --brief <text> --intent <key> [--json]\n\
+     hide thread stop <n> [--json]\n\
      hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]";
 
 #[derive(Debug, Eq, PartialEq)]
@@ -38,12 +40,13 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 let value = args.next().filter(|value| text(value)).ok_or(USAGE)?;
                 offered.push(value.clone());
             }
-            name @ ("--limit" | "--before" | "--after" | "--pane" | "--device") => {
+            name @ ("--limit" | "--before" | "--after" | "--pane" | "--device" | "--brief"
+            | "--intent") => {
                 if options.iter().any(|(seen, _)| *seen == name) {
                     return Err(USAGE.to_owned());
                 }
                 let value = args.next().ok_or(USAGE)?;
-                if matches!(name, "--pane" | "--device") && !text(value) {
+                if matches!(name, "--pane" | "--device" | "--intent") && !text(value) {
                     return Err(USAGE.to_owned());
                 }
                 options.push((name, value.as_str()));
@@ -63,6 +66,19 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             && (offered.is_empty() || names.contains(&"--option"))
     };
     let command = match (verb, words.as_slice()) {
+        ("open", []) if allowed(&["--brief", "--intent"]) => {
+            let command = DeskThreadCommand::Open {
+                brief: option("--brief").ok_or(USAGE)?.to_owned(),
+                intent: option("--intent").ok_or(USAGE)?.to_owned(),
+            };
+            if !command.valid() {
+                return Err(USAGE.to_owned());
+            }
+            command
+        }
+        ("stop", [number]) if allowed(&[]) => DeskThreadCommand::Stop {
+            thread: thread_number(number).ok_or(USAGE)?,
+        },
         ("ask", [question]) if allowed(&["--option", "--pane"]) && !question.trim().is_empty() => {
             DeskThreadCommand::Ask {
                 question: (*question).to_owned(),
@@ -191,6 +207,8 @@ pub(crate) fn draw(
             draw_list(&one_line(value), now, &more)
         }
         DeskThreadCommand::Read { thread, .. } => draw_read(value, *thread, now, spelling),
+        DeskThreadCommand::Open { .. } => format!("opened thread #{}\n", value["thread"]),
+        DeskThreadCommand::Stop { .. } => format!("stopped thread #{}\n", value["thread"]),
         DeskThreadCommand::Ask { .. } => format!(
             "asked the operator in thread #{}; end your turn, their answer comes as your next message\n",
             value["thread"]
@@ -236,6 +254,12 @@ pub fn next_action(code: &str) -> &'static str {
         "invalid_request" => {
             "Check hide thread arguments: --limit 1-100, a thread number above 0, a question of at most 2 KiB with at most 6 options of 200 bytes"
         }
+        "desk_conversation_only" => "Open or stop work from this bot's conversation",
+        "desk_posts_full" => {
+            "Tell the operator eight threads are waiting and try again when a seat opens"
+        }
+        "desk_thread_taken" => "Read the thread with hide thread read <n> to see its current work",
+        "desk_thread_unsaved" => "Check storage and retry the same intent",
         "desk_ask_not_bot" => {
             "Only a Hide Bot thread's agent asks with hide thread ask; a session asks its parent with hide letter send"
         }
@@ -695,7 +719,24 @@ mod tests {
                 pane: Some("w1:p4".into()),
             }
         );
+        assert_eq!(
+            parse(args(&["open", "--intent", "job", "--brief", "fix it"]).iter())
+                .unwrap()
+                .command,
+            DeskThreadCommand::Open {
+                brief: "fix it".into(),
+                intent: "job".into()
+            }
+        );
+        assert_eq!(
+            parse(args(&["stop", "#3"]).iter()).unwrap().command,
+            DeskThreadCommand::Stop { thread: 3 }
+        );
         for wrong in [
+            &["open", "--brief", "hi"][..],
+            &["open", "--brief", " ", "--intent", "a"],
+            &["stop", "0"],
+            &["stop", "1", "--intent", "k"],
             &["ask"][..],
             &["ask", "a", "b"],
             &["ask", "a", "--pane", "w1:p1", "--pane", "w1:p2"],
