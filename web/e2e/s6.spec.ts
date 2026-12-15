@@ -279,7 +279,7 @@ test("a delegated child is reached from its parent's chip and left by its Return
     await screenshot(page, "s6-child-chip");
     await chip.click();
     const ownTab = page.locator(`[data-session-card="${child}"] [data-session-card-own-tab]`);
-    await expect(ownTab).toBeVisible({ timeout: 15_000 });
+    await expect(ownTab).toBeVisible();
     await expect(page.locator(`[data-pane-view="${parent}"]`)).toHaveAttribute("data-focused", "true");
     await ownTab.click();
     await expect.poll(() => last.get("focus_pane")?.pane_id).toBe(child);
