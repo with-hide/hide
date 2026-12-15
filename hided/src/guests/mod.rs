@@ -1802,7 +1802,14 @@ pub(crate) mod stand_in {
     /// endpoint a test listens on, and end when told to or when their input
     /// ends.
     pub(crate) fn programs(folder: &Path) {
-        write(folder, &node("[]", ""));
+        write(folder, &node("[]", "", true));
+    }
+
+    /// An older node can accept the tap while its initial pane map is
+    /// still empty. Keep the first scan pending until the test releases it.
+    pub(crate) fn before_scan(folder: &Path) {
+        let cases = "    *'\"after_last_pane\"'*) echo '{\"idle\":false}' ;;\n";
+        write(folder, &node("[]", cases, false));
     }
 
     /// The same programs with a node that keeps a box: it names the
@@ -1816,16 +1823,21 @@ pub(crate) mod stand_in {
         let lines = format!(
             "    *'\"resume\"'*) from=$(printf '%s' \"$line\" | sed 's/.*\"seq\":\\([0-9]*\\).*/\\1/'); {event} ;;\n    *'\"ack\"'*) acked=$((acked+1)); if [ \"$acked\" = 1 ]; then {event}; fi ;;\n    *'\"away\"'*) away=$((away+1)) ;;\n"
         );
-        write(folder, &node(r#"["events"]"#, &lines));
+        write(folder, &node(r#"["events"]"#, &lines, true));
     }
 
     /// The node's script: its ready line, then what it does with each line
     /// of its host (`cases`, the arms of a `case "$line"`), ending when
     /// told to end now or when its input ends. Told to end with its last
     /// pane it stays, as a node whose panes still run does.
-    fn node(capabilities: &str, cases: &str) -> String {
+    fn node(capabilities: &str, cases: &str, listed: bool) -> String {
+        let first = if listed {
+            "echo '{\"idle\":false}'\n"
+        } else {
+            ""
+        };
         format!(
-            "#!/bin/sh\nseq=0; from=0; acked=0; away=0\nprintf '%s\\n' '{{\"guest_node\":{},\"build\":\"9.9.9\",\"build_id\":\"0000000000000000\",\"pid\":'\"$$\"',\"link\":\"{}\",\"tap\":\"{}\",\"tap_versions\":[{},{}],\"capabilities\":{capabilities}}}'\nwhile read -r line; do\n  case \"$line\" in\n{cases}    *'\"end\":\"now\"'*) exit 0 ;;\n  esac\ndone\nexit 0\n",
+            "#!/bin/sh\nseq=0; from=0; acked=0; away=0\nprintf '%s\\n' '{{\"guest_node\":{},\"build\":\"9.9.9\",\"build_id\":\"0000000000000000\",\"pid\":'\"$$\"',\"link\":\"{}\",\"tap\":\"{}\",\"tap_versions\":[{},{}],\"capabilities\":{capabilities}}}'\n{first}while read -r line; do\n  case \"$line\" in\n{cases}    *'\"end\":\"now\"'*) exit 0 ;;\n  esac\ndone\nexit 0\n",
             launch::GUEST_NODE,
             launch::LINK_ENDPOINT,
             launch::TAP_ENDPOINT,
@@ -2761,17 +2773,24 @@ mod tests {
             home,
             guest,
             &layout::guest_install_root(state, guest),
+            stand_in::programs,
         );
     }
 
     /// The same, with the build under the install root `root`: a guest's
     /// own, or the device helper's root of a guest that took it over.
     #[cfg(unix)]
-    fn left_by_an_earlier_run_from(state: &Path, home: &Path, guest: &PeerKey, root: &Path) {
+    fn left_by_an_earlier_run_from(
+        state: &Path,
+        home: &Path,
+        guest: &PeerKey,
+        root: &Path,
+        place: fn(&Path),
+    ) {
         use hide_peer::protocol::panes::{self, Pane, Panes};
 
         let programs = tempfile::tempdir().unwrap();
-        stand_in::programs(programs.path());
+        place(programs.path());
         let build = HelperPackages::new(Some(programs.path().to_path_buf()), crate::cli::RELEASE)
             .guest_build(std::env::consts::OS, std::env::consts::ARCH)
             .unwrap_or_else(|error| panic!("the stand-in build is whole: {error}"));
@@ -2904,7 +2923,13 @@ mod tests {
         let helper_root = layout::expand_home(spelled, home.path());
         let node_dir = layout::device_node_state(home.path());
         std::fs::create_dir_all(layout::pane_records(&node_dir)).unwrap();
-        left_by_an_earlier_run_from(state.path(), home.path(), &guest, &helper_root);
+        left_by_an_earlier_run_from(
+            state.path(),
+            home.path(),
+            &guest,
+            &helper_root,
+            stand_in::programs,
+        );
         took_the_helpers_folder(home.path(), &guest, &helper_root, false);
         let guests = Guests::new(
             state.path().to_path_buf(),
@@ -3155,7 +3180,13 @@ mod tests {
         let state = short_root();
         let home = tempfile::tempdir().unwrap();
         let guest = key(7);
-        left_by_an_earlier_run(state.path(), home.path(), &guest);
+        left_by_an_earlier_run_from(
+            state.path(),
+            home.path(),
+            &guest,
+            &layout::guest_install_root(state.path(), &guest),
+            stand_in::before_scan,
+        );
         // This test is the tap of the node the stand-in says is ready.
         let node_dir = layout::guest_node_side(state.path(), &guest);
         std::fs::create_dir_all(&node_dir).unwrap();
@@ -3191,15 +3222,23 @@ mod tests {
             }],
             "the panes show before the node is back"
         );
-        let hello = within(
-            "the tap of the node that was started again",
-            tokio::task::spawn_blocking(move || {
-                let mut node = taps.accept().unwrap();
-                tap::tests::heard(&mut node)
-            }),
-        )
-        .await
-        .unwrap();
+        let running = guests.node(&guest).unwrap();
+        until("the older node's ready line", || {
+            running.running().is_some()
+        })
+        .await;
+        let mut hello = tokio::task::spawn_blocking(move || {
+            let mut node = taps.accept().unwrap();
+            tap::tests::heard(&mut node)
+        });
+        // An earlier Hello would receive an empty Welcome, replacing the
+        // saved pane and retiring its project before the scan catches up.
+        let early = tokio::time::timeout(std::time::Duration::from_millis(200), &mut hello).await;
+        running.end(EndMode::AfterLastPane);
+        assert!(early.is_err(), "asked for the empty first list: {early:?}");
+        let hello = within("the tap after the first holder scan", hello)
+            .await
+            .unwrap();
         assert!(matches!(hello, ToNode::Hello { .. }), "{hello:?}");
         assert!(
             guests.node(&guest).unwrap().running().is_some(),
