@@ -25,6 +25,7 @@ import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
 import { staysWithoutWindow, watchLastWindow } from "./resident";
 import { WindowFrames } from "./ask/winFrames";
 import { MacStack } from "./ask/stack";
+import { macAppIcon } from "./ask/capture";
 import type { AskArrowItem, AskHotkeyItem } from "./menu";
 import { arrowFile, makeArrowWindow, PressArrow } from "./ask/act/arrowWindow";
 
@@ -238,7 +239,7 @@ if (!app.requestSingleInstanceLock()) {
           notes,
           appIcon: standing && (async (pid) => {
             const file = await standing.appPath(pid);
-            return file === null ? null : app.getFileIcon(file, { size: "normal" });
+            return file === null ? null : macAppIcon(file);
           }),
           daemonUrl: () => host.daemonUrl(),
           openHide: () => host.openHideBot(),
