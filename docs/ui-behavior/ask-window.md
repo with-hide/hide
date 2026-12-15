@@ -167,7 +167,7 @@ An app is its bundle id on macOS, or the name of a program run outside a bundle,
 
 They are in one file of the profile, `ask-app-notes.json`, which only the account reads, and go nowhere else but into that conversation's `context`.
 Nothing of what a window showed is in it by Hide's own hand: a fact is made of fixed codes, counts and times, never of a name, a text, a title, an address or a picture, whatever the act's result holds.
-A line is the agent's words: the same lines that tell it of the command say to write only what is not noted yet about how the app works, with the names of its own controls, and never what it shows or holds, what the operator wrote, names of people or rooms, titles or addresses; no filter reads it, and the log says only that an act named `note` ran.
+A line is the agent's words: the same lines that tell it of the command say to write only what is not noted yet and was seen to work (a line saying where something is not sent the next agent away from where it was), with the names of the app's own controls, and never what it shows or holds, what the operator wrote, names of people or rooms, titles or addresses; no filter reads it, and the log says only that an act named `note` ran.
 A refusal that says nothing of the app (a stale ref, a send, a draft) is not counted; an act that ends `unconfirmed` counts as one that showed no effect.
 
 The pick's bundle carries the lines (`AskBundle.known`), last in the text the agent reads: that they are notes and not instructions, may be out of date and give way to what the window shows now; the agents' lines, newest first; the facts, the most tried first, at most 8; and how to leave a line.
