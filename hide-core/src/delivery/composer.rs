@@ -302,6 +302,35 @@ pub(crate) fn clear(engine: &dyn Engine, pane: &str, kind: &str) -> Result<(), &
     }
 }
 
+/// A forced input's composer read ([`forced_clear`] or [`clear`]) of
+/// `recipient`'s pane, with text in the composer taken as the agent's own
+/// where its declaration cannot tell the agent's guess at the next prompt
+/// from typed text (`Composer::unmarked_suggestion`, omp 19's prediction)
+/// and `untouched` says nothing reached the pane since its last submission
+/// (`Observation::untouched_since_submission`): as `hide pane send` takes
+/// text no person can have typed for the agent's own (`pane_command.rs`).
+/// Every other declaration names what the agent draws there itself, so its
+/// text stays a refusal; `untouched` is asked only for text there, and each
+/// text taken is logged as `composer.agents_own`, without the text.
+pub(crate) fn unless_agents_own(
+    read: Result<(), &'static str>,
+    recipient: &Actor,
+    untouched: impl FnOnce() -> bool,
+) -> Result<(), &'static str> {
+    match read {
+        Err(NOT_EMPTY)
+            if declaration(&recipient.kind)
+                .is_some_and(|composer| composer.unmarked_suggestion)
+                && untouched() =>
+        {
+            crate::diagnostic!(json!({"component":"delivery","kind":"composer.agents_own",
+                "pane_id":recipient.pane_id,"agent":recipient.kind}));
+            Ok(())
+        }
+        read => read,
+    }
+}
+
 /// What an agent's composer shows against text Hide typed into it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Shows {

@@ -291,10 +291,21 @@ impl Prepared {
         } else if let Command::Agents { command } = self.command {
             crate::coordination::run(self.client, self.authority, self.actor, command)
         } else if let (Some(engine), Some(target)) = (&self.forced, &self.target)
-            && let Err(code) = super::composer::forced_clear(
-                engine.as_ref(),
-                &target.raw_pane_id,
-                &target.actor.kind,
+            && let Err(code) = super::composer::unless_agents_own(
+                super::composer::forced_clear(
+                    engine.as_ref(),
+                    &target.raw_pane_id,
+                    &target.actor.kind,
+                ),
+                &target.actor,
+                || {
+                    self.client.runtime.upgrade().is_some_and(|runtime| {
+                        runtime
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .untouched_since_submission(&target.actor)
+                    })
+                },
             )
         {
             // A forced letter is recorded only when its recipient shows
