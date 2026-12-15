@@ -20,7 +20,7 @@ import { deskOn, ENDED_JOB_STATES, laneCards, livePane, recordCard, type DeskRec
 import { agentShowDesk, closeLastTab, DEFAULT_BOT, deskShown, endTerminal, followMoved, leftSession, openSession, glanceFolded, openBox, outputNamed, rightSide, sideTalks, takeAnswer, threadFilesPress, threadPick, type DeskLeftSession, type TalkSide } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botOf, botThreads, handingCard, HIDE_FACE, roomProjects, rowBot, rowBotFace } from "./deskBots";
-import { nowParts, nowSections } from "./deskNow";
+import { botNowParts, nowSections } from "./deskNow";
 import { threadRow } from "./deskThreads";
 import { callDeskThreads } from "./deskThreadCall";
 import { standingSessions, StartHead, ThreadFilesButton, ThreadFolderPick, ThreadHead, ThreadPanelToggle, useThreadFilesRequest, type ThreadFolder, type ThreadSession, type ThreadSessionLine } from "./components/desk/desk-thread-panel";
@@ -145,7 +145,8 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const narrow = useUiStore((s) => s.deskNarrow);
   const bot = botOf(desk, place.bot);
   const botId = bot?.id ?? DEFAULT_BOT;
-  const counts = useShellStore((s) => (bot ? botThreads(s.deskThreads, botId) : s.deskThreads)?.counts);
+  const threadsNow = useShellStore((s) => s.deskThreads);
+  const now = useMemo(() => botNowParts(threadsNow, bot ? botId : null), [threadsNow, bot === null, botId]);
   useFollowMoved();
   useAnswerEndsWithItsPane();
   useDeskAgentOpens();
@@ -184,7 +185,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const head = (
     <DeskChatHead
       bot={bot}
-      now={nowParts(counts)}
+      now={now}
       // `⚙` stands in the head whatever the right shows, and pressed while the settings stand there closes them (operator 2026-12-13).
       settings={bot ? { open: place.settings !== null, onToggle: () => (place.settings ? actions.closeBotSettings(place.settings) : actions.openBotSettings({ id: botId })) } : null}
       onNow={() => actions.deskGlanceTop()}
@@ -911,7 +912,7 @@ function DeskGlance({ actions, bot }: { actions: Actions; bot: string }) {
   // 읽을 것 past the rows the window was sent, read as far as `› n개 더` asked.
   const [asked, setAsked] = useState(0);
   const unread = useThreadPages({ bot, unread: true, on: named && asked > 0 });
-  const sections = useMemo(() => nowSections(threads, named ? botThreads(threads, bot)?.counts : threads?.counts, named ? bot : null, asked > 0 ? unread.rows : NO_ROWS), [threads, named, bot, asked, unread.rows]);
+  const sections = useMemo(() => nowSections(threads, named ? bot : null, asked > 0 ? unread.rows : NO_ROWS, asked > 0 && unread.state === "ready" && !unread.more), [threads, named, bot, asked, unread]);
   const reads = sections.find((one) => one.group === "done")?.lines.length ?? 0;
   useEffect(() => { if (reads < asked && unread.more && unread.state === "ready") unread.onMore(); }, [reads, asked, unread]);
   const { onCancel, onRetry, onMenu, failure, dialog } = useThreadPresses(actions, (thread) => threadRow(thread, threads));

@@ -388,7 +388,7 @@ describe("Hide Bot's room", () => {
         row(8, { state: "waiting", wait: 2, mark: "waiting", ...minutes(9) }),
         row(9, { state: "stopped", mark: "unread", unread: true }),
       ],
-      bots: [{ bot: "hide", unread: true, turn: true, more: false, counts: { asking: 1, reads: 3, active: 2 } }],
+      bots: [{ bot: "hide", unread: true, turn: true, more: false, listed: 6, outside: [], counts: { asking: 1, reads: 3, active: 2 } }],
       counts: { asking: 1, reads: 3, active: 2 }, asking: [3], reads: [4, 5, 9], active: [7, 8], asks: [ask],
     } }));
     expect(document.body.querySelector("[data-desk-head-now]")?.getAttribute("data-desk-head-now")).toBe("needs_you:1 done:3 working:2");
@@ -425,10 +425,37 @@ describe("Hide Bot's room", () => {
     const listed = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-now-group='done'] [data-desk-thread-row]")].map((line) => line.dataset.deskThreadRow);
     const more = () => document.body.querySelector("[data-desk-glance-more='reads']")?.textContent ?? null;
     expect([listed(), more(), document.body.querySelector("[data-desk-glance-line='outside']")?.textContent]).toEqual([["7"], "2 more", "Outside talks1 · New answer"]);
-    threadCalls.answer = () => ({ ok: true, value: { rows: [row(7), row(2), row(1)], hits: [], next: null, newest: { at_unix_ms: 7, thread: 7 }, unreadable: [] } });
+    threadCalls.answer = () => ({ ok: true, value: { rows: [row(7), row(2), row(1)], hits: [], next: null, rev: 1, unreadable: [] } });
     await press("[data-desk-glance-more='reads']");
     expect([listed(), more()]).toEqual([["7", "2", "1"], null]);
     expect(threadCalls.made.at(-1)).toMatchObject({ threads: { bot: "hide", place: "room", unread: true, from: null } });
+  });
+
+  // A core before that list counts outside threads among them too and pages its threads by number: the group says no more
+  // than the window knows until it has read them all, and lists no outside one.
+  it("lists every thread an older core counts to read, paging it by number", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(withBots());
+    const row = (number: number, over: Partial<DeskThreadRow> = {}) => ({ ...threadRowOf(thread(), 1), number, bot: "hide", title: `post ${number}`, text: `post ${number}`, state: "done" as const, mark: "done" as const, unread: true, last_at_unix_ms: number, ...over });
+    const all = Array.from({ length: 120 }, (_, at) => row(at + 1, at === 3 ? { source: "program", opener: { kind: "operator", from: "Muse" } } : {}));
+    const reads = all.filter((one) => one.number % 2 === 0).map((one) => one.number);
+    threadCalls.answer = (call) => {
+      const rest = all.filter((one) => one.number < (call as { list: { before: number } }).list.before);
+      return { ok: true, value: { rows: rest.slice(-50), more: rest.length > 50 } };
+    };
+    await act(async () => useShellStore.setState({ deskThreads: {
+      ...threadsOf(null, 1), rows: all.slice(-10), reads, counts: { asking: 0, reads: 60, active: 0 },
+      bots: [{ bot: "hide", unread: true, turn: false, more: true, counts: { asking: 0, reads: 60, active: 0 } }],
+    } }));
+    const listed = () => document.body.querySelectorAll("[data-desk-now-group='done'] [data-desk-thread-row]").length;
+    const said = () => document.body.querySelector("[data-desk-now-group='done'] [data-desk-glance-group-count]")?.textContent;
+    const head = () => document.body.querySelector("[data-desk-head-now] [data-badge-part='done']")?.textContent;
+    expect([listed(), said(), head(), document.body.querySelector("[data-desk-glance-more='reads']")?.textContent]).toEqual([5, "5+", "5+", "Show more"]);
+    for (let presses = 0; presses < 3 && document.body.querySelector("[data-desk-glance-more='reads']"); presses += 1) {
+      await press("[data-desk-glance-more='reads']");
+      await act(async () => undefined);
+    }
+    expect([listed(), said(), document.body.querySelector("[data-desk-glance-more='reads']"), document.body.querySelector("[data-desk-now-group='done'] [data-desk-thread-row='4']")]).toEqual([59, "59", null, null]);
   });
 
   // Contract B19, inventory Q-4: the lasting conversation stands among them only while it calls the operator, by its bot's

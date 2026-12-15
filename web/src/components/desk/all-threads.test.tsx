@@ -59,7 +59,7 @@ const type = async (words: string) => {
 };
 const reads = () => calls.made.flatMap((call) => ("threads" in (call as object) ? [(call as Extract<DeskThreadCall, { threads: unknown }>).threads] : []));
 const spotOf = (one: DeskThreadRow) => ({ at_unix_ms: one.last_at_unix_ms, thread: one.number });
-const page = (rows: DeskThreadRow[], extra: Partial<DeskThreadsPage> = {}) => ({ ok: true, value: { rows, hits: [], next: null, newest: rows[0] ? spotOf(rows[0]) : null, unreadable: [], ...extra } });
+const page = (rows: DeskThreadRow[], extra: Partial<DeskThreadsPage> = {}) => ({ ok: true, value: { rows, hits: [], next: null, rev: 1, unreadable: [], ...extra } });
 /** The calls that end a search under way, apart from the reads. */
 const stops = () => calls.made.filter((call) => "threads_stop" in (call as object)).length;
 const unreadable = () => document.body.querySelector("[data-desk-threads-unreadable]")?.textContent ?? null;
@@ -79,7 +79,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   document.body.innerHTML = "";
-  useShellStore.setState({ desk: null, deskThreads: null });
+  useShellStore.setState({ desk: null, deskThreads: null, daemon: null, connection: "connecting" });
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -213,13 +213,12 @@ it("catches up with a thread that moves while a search goes on, by what moved si
   await section([row(1, 1)]);
   await render();
   const moved = row(30, 0.1, { rev: 4 });
-  const until = { at_unix_ms: NOW - HOUR, thread: 1 };
   const left = { at_unix_ms: 9, thread: 9 };
   let answer!: (value: unknown) => void;
   calls.answer = (call) => {
     const read = (call as { threads: DeskThreadsRead }).threads;
-    if (read.until) return page([moved], { newest: spotOf(moved), hits: [{ thread: 30, item: 8, text: "썸네일을 다시 봤어요" }] });
-    return read.from ? new Promise((resolve) => { answer = resolve; }) : page([], { next: left, newest: until });
+    if (read.since !== undefined) return page([moved], { rev: 9, hits: [{ thread: 30, item: 8, text: "썸네일을 다시 봤어요" }] });
+    return read.from ? new Promise((resolve) => { answer = resolve; }) : page([], { next: left, rev: 4 });
   };
   await type("썸네일");
   // Thread 30 stood below where the search goes on from, and an answer brought it to the top with the words in it.
@@ -227,17 +226,17 @@ it("catches up with a thread that moves while a search goes on, by what moved si
   expect(reads()).toHaveLength(2);
   await act(async () => answer(page([])));
   await settle();
-  expect([listed(), reads().map((read) => [read.from ?? null, read.until ?? null])]).toEqual([[30], [[null, null], [left, null], [null, until]]]);
-  // It is read once: the next turn asks from what had moved last by then.
+  expect([listed(), reads().map((read) => [read.from ?? null, read.since ?? null])]).toEqual([[30], [[null, null], [left, null], [null, 4]]]);
+  // It is read once: the next turn asks from what had changed by that answer.
   await section([row(1, 1)], { rev: 3 });
   await settle();
-  expect(reads().at(-1)!.until).toEqual(spotOf(moved));
+  expect(reads().at(-1)!.since).toBe(9);
 });
 
 it("says how many threads a search could not read whole in place of no match, and tries them again", async () => {
   await section([row(1, 1)]);
   await render();
-  calls.answer = () => page([], { unreadable: [7, 8], newest: { at_unix_ms: 5, thread: 8 } });
+  calls.answer = () => page([], { unreadable: [7, 8] });
   await type("썸네일");
   expect([unreadable(), document.body.querySelector("[data-desk-threads-empty]")]).toEqual(["Couldn't read 2 threads whole", null]);
   calls.answer = () => page([row(7, 5), row(8, 6)]);
@@ -247,38 +246,36 @@ it("says how many threads a search could not read whole in place of no match, an
 });
 
 // A thread stands by when it last moved, so one that moves is ahead of every page still to come. The core here answers as
-// hide-core does: a bounded share of the records at a time, held to the place each answer named.
+// hide-core does: a bounded share of the records at a time, held to the place each answer named and to the count of
+// changes, since a thread can move within the millisecond of the newest, or to a time before it once a clock is set back.
 it("reaches every thread with the words once, whatever moves while a thousand are searched", async () => {
-  const held = Array.from({ length: 1_000 }, (_, at) => ({ number: at + 1, at: at + 1, says: (at + 1) % 7 === 0, rev: 1 }));
+  const held = Array.from({ length: 1_000 }, (_, at) => ({ number: at + 1, at: at + 1, says: (at + 1) % 7 === 0, rev: 0 }));
   type Held = (typeof held)[number];
   const rowOf = (one: Held) => row(one.number, 0, { last_at_unix_ms: one.at, rev: one.rev });
   const after = (one: Held, spot: { at_unix_ms: number; thread: number }) => one.at - spot.at_unix_ms || one.number - spot.thread;
-  let clock = 1_000;
-  let rev = 1;
-  const move = (from: number, count: number) => {
-    for (const one of held.filter((thread) => thread.number >= from && thread.number < from + count)) Object.assign(one, { at: (clock += 1), rev: one.rev + 1, says: one.says || one.number % 5 === 0 });
-    rev += 1;
+  let rev = 0;
+  const move = (from: number, count: number, at: number) => {
+    for (const one of held.filter((thread) => thread.number >= from && thread.number < from + count)) Object.assign(one, { at, rev: (rev += 1), says: one.says || one.number % 5 === 0 });
   };
   let asked = 0;
   let long = 0;
   calls.answer = (call) => {
     if (!("threads" in (call as object))) return { ok: true, value: {} };
-    const { from, until } = (call as { threads: DeskThreadsRead }).threads;
+    const { from, since } = (call as { threads: DeskThreadsRead }).threads;
     asked += 1;
-    const order = [...held].sort((a, b) => b.at - a.at);
-    const newest = { at_unix_ms: order[0]!.at, thread: order[0]!.number };
-    const rest = order.filter((one) => (!until || after(one, until) > 0) && (!from || after(one, from) < 0 || (from.part !== undefined && after(one, from) === 0)));
+    const order = [...held].sort((a, b) => b.at - a.at || b.number - a.number);
+    const rest = order.filter((one) => (since == null || one.rev > since) && (!from || after(one, from) < 0 || (from.part !== undefined && after(one, from) === 0)));
     const share = rest.slice(0, 48);
     // Every fifth answer ends inside a thread's record, which the next goes on in.
     const inside = asked % 5 === 0 && share.length > 1 ? share.pop()! : null;
     if (inside) long += 1;
     const last = share.at(-1);
     const next = inside ? { at_unix_ms: inside.at, thread: inside.number, part: 2 } : rest.length > share.length && last ? { at_unix_ms: last.at, thread: last.number } : null;
-    const answer = page(share.filter((one) => one.says).map(rowOf), { next, newest });
+    const answer = page(share.filter((one) => one.says).map(rowOf), { next, rev });
     // Several pages' worth of threads not read yet move, some of them again while what moved is being read.
-    if (asked === 3) move(100, 300);
-    if (asked === 8 || asked === 27) move(250, 160);
-    if (asked === 25) move(1, 60);
+    if (asked === 3) move(100, 300, 1_000);
+    if (asked === 8 || asked === 27) move(250, 160, 999);
+    if (asked === 25) move(1, 60, 1_000);
     useShellStore.setState(({ deskThreads }) => ({ deskThreads: deskThreads && { ...deskThreads, bots: deskThreads.bots!.map((bot) => ({ ...bot, rows_rev: rev })) } }));
     return answer;
   };
@@ -293,6 +290,45 @@ it("reaches every thread with the words once, whatever moves while a thousand ar
   expect(new Set(found).size, "each once").toBe(found.length);
   expect([...found].sort((a, b) => a - b)).toEqual(held.filter((one) => one.says).map((one) => one.number));
   expect([long > 2, document.body.querySelector("[data-desk-threads-state]")]).toEqual([true, null]);
+});
+
+it("reads a search again from its top under another name once its socket is back, and so does 다시 시도", async () => {
+  const all = Array.from({ length: 120 }, (_, at) => row(120 - at, at));
+  // The core ends a closed socket's lists and takes none of their names again.
+  const over = new Set<string>();
+  calls.answer = (call) => {
+    if (!("threads" in (call as object))) return { ok: true, value: {} };
+    const { from, search } = (call as { threads: DeskThreadsRead }).threads;
+    if (over.has(search!.list)) return { ok: false, code: "desk_threads_stopped" };
+    const rest = from ? all.slice(all.findIndex((one) => one.number === from.thread) + 1) : all;
+    return page(rest.slice(0, 48), { next: rest.length > 48 ? spotOf(rest[47]!) : null });
+  };
+  const connected = (connection: "live" | "reconnecting") => act(async () => useShellStore.setState({ connection }));
+  await connected("live");
+  await section([]);
+  await render();
+  await type("본문에만 있는 말");
+  for (let turns = 0; turns < 3; turns += 1) await settle();
+  const name = () => reads().at(-1)!.search!.list;
+  const first = name();
+  over.add(first);
+  await connected("reconnecting");
+  await connected("live");
+  for (let turns = 0; turns < 3; turns += 1) await settle();
+  expect([name() === first, listed().length, document.body.querySelector("[data-desk-threads-state]")]).toEqual([false, 120, null]);
+  // Another core behind the same socket counts its changes from its own start: the list is read from its top again.
+  const held = name();
+  const before = reads().length;
+  await act(async () => useShellStore.setState({ daemon: { core_instance: "bbbb" } as never }));
+  for (let turns = 0; turns < 3; turns += 1) await settle();
+  expect([name() === held, reads()[before]!.from, reads()[before]!.since, listed().length]).toEqual([false, null, undefined, 120]);
+  // A list whose name the core let go for another reason is asked for anew by the operator.
+  over.add(name());
+  await type("다른 말");
+  expect(document.body.querySelector("[data-desk-threads-state='failed']")).not.toBeNull();
+  await act(async () => document.body.querySelector<HTMLElement>("[data-desk-threads-retry]")!.click());
+  for (let turns = 0; turns < 3; turns += 1) await settle();
+  expect([listed().length, document.body.querySelector("[data-desk-threads-state]")]).toEqual([120, null]);
 });
 
 it("pages a core's threads by number where it has no list by when they moved, and finds among all of them", async () => {

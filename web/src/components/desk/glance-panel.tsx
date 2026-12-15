@@ -131,7 +131,7 @@ export function GlanceLine({ label, count, note = null, onOpen, ...data }: { lab
 }
 
 /** A group of threads under its name, quiet over its rows, with how many it holds or what stands in that place (`end`). */
-export function GlanceGroup({ name, count = null, end = null, label, children, ...data }: { name: ReactNode; count?: number | null; end?: ReactNode; label: string; children?: ReactNode } & Record<`data-${string}`, string | number | undefined>) {
+export function GlanceGroup({ name, count = null, end = null, label, children, ...data }: { name: ReactNode; count?: number | string | null; end?: ReactNode; label: string; children?: ReactNode } & Record<`data-${string}`, string | number | undefined>) {
   return (
     <section className="flex min-w-0 flex-col" aria-label={label} {...data}>
       <h3 className="flex min-w-0 items-center gap-sm pb-xs text-caption text-muted-foreground">

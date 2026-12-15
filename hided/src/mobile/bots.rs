@@ -69,9 +69,9 @@ struct Threads {
     /// The `next` of the page before.
     #[serde(default)]
     from: Option<Value>,
-    /// The `newest` of a page read earlier: only what moved after it.
+    /// The `rev` of a page read earlier: only what changed after it.
     #[serde(default)]
-    until: Option<Value>,
+    since: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -126,7 +126,7 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
         }
         Call::Threads(read) if listed(&read.bot) => json!({"threads": {
             "bot": read.bot, "place": if read.outside { "outside" } else { "room" },
-            "find": read.find, "from": read.from, "until": read.until,
+            "find": read.find, "from": read.from, "since": read.since,
         }}),
         Call::List { .. } | Call::Threads(_) => return Err("gone"),
         Call::Send(send) => {
@@ -509,14 +509,14 @@ mod tests {
         };
         let found = asked(json!({
             "bot": "hide", "find": "sign", "from": {"at_unix_ms": 9, "thread": 4, "part": 2},
-            "until": {"at_unix_ms": 3, "thread": 1},
+            "since": 7,
         }))
         .unwrap();
         assert_eq!(found.find.as_deref(), Some("sign"));
         assert_eq!(format!("{:?}", found.place), "Room");
         let from = found.from.unwrap();
         assert_eq!((from.at_unix_ms, from.thread, from.part), (9, 4, Some(2)));
-        assert_eq!(found.until.unwrap().thread, 1);
+        assert_eq!(found.since, Some(7));
         let outside = asked(json!({"bot": "hide", "outside": true})).unwrap();
         assert_eq!(format!("{:?}", outside.place), "Outside");
         assert_eq!(asked(json!({"bot": "b9"})).err(), Some("gone"));

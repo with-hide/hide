@@ -1427,45 +1427,71 @@ impl ThreadStore {
 /// Reads thread `number`'s file from `dir`, off the lock.
 /// Thread `number`'s body, none when its file is not there.
 pub(crate) fn read_body(dir: &Path, number: u64) -> Result<Option<ThreadBody>, String> {
-    match read_body_within(dir, number, BODY_READ_CAP)? {
-        None => Ok(None),
-        Some(Within::Read { value, .. }) => Ok(Some(value)),
-        Some(Within::Over) => Err(format!("is past the {BODY_READ_CAP} byte cap")),
+    match read_body_within(dir, number, BODY_READ_CAP) {
+        Within::Read { value, .. } => Ok(Some(value)),
+        Within::Missing => Ok(None),
+        Within::Over => Err(past_cap(BODY_READ_CAP)),
+        Within::Failed { reason, .. } => Err(reason),
     }
 }
 
-/// A read held to what its caller can still take.
-pub(crate) enum Within<T> {
-    /// It is sound as far as can be told, and more than the caller can take.
-    Over,
-    /// `bytes` is what was read for it, or looked through in memory.
-    Read { value: T, bytes: u64 },
+fn past_cap(cap: u64) -> String {
+    format!("is past the {cap} byte cap")
 }
 
-/// [`read_body`] while it takes no more than `allowed` bytes; a file past
-/// the cap every read has is an error whatever is allowed.
-pub(crate) fn read_body_within(
-    dir: &Path,
-    number: u64,
+/// A read held to what its caller can still take; `bytes` is what it cost,
+/// read from disk or looked through in memory, whatever came of it.
+pub(crate) enum Within<T> {
+    /// Nothing is there.
+    Missing,
+    /// It is more than the caller can take, and no more is known of it.
+    Over,
+    Failed {
+        reason: String,
+        bytes: u64,
+    },
+    Read {
+        value: T,
+        bytes: u64,
+    },
+}
+
+/// File `path` while it takes no more than `allowed` bytes, as `decode`
+/// reads it; one past `cap`, which every read of it has, has failed
+/// whatever is allowed.
+fn read_file_within<T>(
+    path: &Path,
+    cap: u64,
     allowed: u64,
-) -> Result<Option<Within<ThreadBody>>, String> {
-    let path = hide_kit::layout::desk_thread_file(dir, number);
-    let cap = allowed.min(BODY_READ_CAP);
-    match read_within(&path, cap)? {
-        Capped::Over(length) if length <= BODY_READ_CAP && allowed < BODY_READ_CAP => {
-            Ok(Some(Within::Over))
+    decode: impl FnOnce(&[u8]) -> Result<T, String>,
+) -> Within<T> {
+    match read_within(path, allowed.min(cap)) {
+        Capped::Missing => Within::Missing,
+        Capped::Over(length) if length <= cap => Within::Over,
+        Capped::Over(_) => Within::Failed {
+            reason: past_cap(cap),
+            bytes: 0,
+        },
+        Capped::Failed { reason, bytes } => Within::Failed { reason, bytes },
+        Capped::Bytes(read) => {
+            let bytes = read.len() as u64;
+            match decode(&read) {
+                Ok(value) => Within::Read { value, bytes },
+                Err(reason) => Within::Failed { reason, bytes },
+            }
         }
-        Capped::Over(length) => Err(format!(
-            "is {length} bytes, past the {BODY_READ_CAP} byte cap"
-        )),
-        Capped::Missing => Ok(archive::recover(dir, number)?.map(|value| Within::Read {
-            bytes: archive::text_bytes(&value.conversation.items),
-            value,
-        })),
-        Capped::Bytes(bytes) => Ok(Some(Within::Read {
-            value: decode_body(&bytes, number)?,
-            bytes: bytes.len() as u64,
-        })),
+    }
+}
+
+/// [`read_body`] while it takes no more than `allowed` bytes, the record a
+/// lost one is recovered from included.
+pub(crate) fn read_body_within(dir: &Path, number: u64, allowed: u64) -> Within<ThreadBody> {
+    let path = hide_kit::layout::desk_thread_file(dir, number);
+    match read_file_within(&path, BODY_READ_CAP, allowed, |bytes| {
+        decode_body(bytes, number)
+    }) {
+        Within::Missing => archive::recover(dir, number, allowed),
+        read => read,
     }
 }
 

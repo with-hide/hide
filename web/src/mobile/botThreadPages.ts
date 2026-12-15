@@ -2,9 +2,9 @@
 // from the bot's frame and the pages the computer answers past it (`activityPages.ts`, the desktop list's own reader). What was read
 // and searched is kept for the bot whose list was open last, so a thread opened from it returns to the list as it was left.
 
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { rowSays, useActivityPages, type KeptPages, type ThreadPages } from "../activityPages";
-import { readThreads } from "./botThreads";
+import { botConnection, readThreads } from "./botThreads";
 import type { PhoneBot, PhoneThreadRow } from "./protocol";
 import { usePhone } from "./store";
 
@@ -39,16 +39,11 @@ export function useBotThreadPages(bot: PhoneBot, outside: boolean, words: string
   const frameRows = usePhone((s) => s.bots?.rows ?? NO_ROWS);
   const connected = usePhone((s) => s.connected);
   const rows = useMemo(() => frameRows.filter((row) => row.bot === bot.id && row.source !== "conversation" && fromOutside(row) === outside), [frameRows, bot.id, outside]);
-  const pages = useActivityPages({
+  return useActivityPages({
     want: JSON.stringify([bot.id, outside, words]), words, held: rows, says: matches, kept: held,
     asks: words !== "" || bot.more,
     rev: bot.rows_rev ?? 0,
-    read: (from, until) => readThreads({ bot: bot.id, outside, find: words, from, ...(until ? { until } : {}) }),
+    core: connected ? String(botConnection()) : null,
+    read: (from, since) => readThreads({ bot: bot.id, outside, find: words, from, ...(since === null ? {} : { since }) }),
   });
-  // A connection that came back asks again for what it lost.
-  const { state, onRetry } = pages;
-  useEffect(() => {
-    if (connected && state === "failed") onRetry();
-  }, [connected]);
-  return pages;
 }

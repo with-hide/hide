@@ -19,8 +19,8 @@ pub struct PhoneThreadsPage {
     /// Where to go on reading, sent back as `from`; null once every thread
     /// was read.
     pub next: Option<DeskThreadSpot>,
-    /// The thread that had moved last, which a later read takes as `until`.
-    pub newest: Option<DeskThreadSpot>,
+    /// How far the threads had changed, which a later read takes as `since`.
+    pub rev: u64,
     /// The threads a find could not read whole and found nothing in.
     pub unreadable: Vec<u64>,
 }
@@ -37,14 +37,14 @@ impl PhoneThreadsPage {
             rows: Vec<DeskThreadRow>,
             hits: Vec<DeskThreadHit>,
             next: Option<DeskThreadSpot>,
-            newest: Option<DeskThreadSpot>,
+            rev: u64,
             unreadable: Vec<u64>,
         }
         let PageIn {
             rows,
             mut hits,
             mut next,
-            newest,
+            rev,
             unreadable,
         } = serde_json::from_value(page)?;
         let mut shown: Vec<PhoneThreadRow> = Vec::with_capacity(rows.len());
@@ -75,7 +75,7 @@ impl PhoneThreadsPage {
             rows: shown,
             hits,
             next,
-            newest,
+            rev,
             unreadable,
         })
     }
@@ -96,7 +96,7 @@ mod tests {
         let page = PhoneThreadsPage::of_wire(json!({
             "rows": [row(2)],
             "hits": [{"thread": 2, "item": 7, "text": "see acme"}],
-            "next": next, "newest": {"at_unix_ms": 9, "thread": 4}, "unreadable": [3],
+            "next": next, "rev": 12, "unreadable": [3],
         }))
         .unwrap();
         let wire = serde_json::to_value(&page).unwrap();
@@ -106,14 +106,14 @@ mod tests {
             json!([{"thread": 2, "item": 7, "text": "see acme"}])
         );
         assert_eq!(wire["next"], next);
-        assert_eq!(wire["newest"], json!({"at_unix_ms": 9, "thread": 4}));
+        assert_eq!(wire["rev"], 12);
         assert_eq!(wire["unreadable"], json!([3]));
         assert!(!wire.to_string().contains("secret"));
     }
 
     fn paged(rows: Value, hits: Value, next: Value) -> PhoneThreadsPage {
         PhoneThreadsPage::of_wire(json!({
-            "rows": rows, "hits": hits, "next": next, "newest": null, "unreadable": [],
+            "rows": rows, "hits": hits, "next": next, "rev": 0, "unreadable": [],
         }))
         .unwrap()
     }

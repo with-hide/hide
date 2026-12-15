@@ -490,8 +490,13 @@ function olderPage(page: BotPage, frame: Extract<ServerFrame, { type: "bot_threa
   return { ...page, older: [...items, ...page.older], olderMore: value.more, olderReading: false, olderFailed: false };
 }
 
+/** Moves on with each connection lost: the one after may reach a computer that started again and counts its threads' changes anew. */
+let connection = 0;
+export const botConnection = (): number => connection;
+
 /** The socket closed: no answer comes for a call still waiting, and a send on its way is said to be unsent. */
 export function refuseWaitingBotCalls(): void {
+  connection += 1;
   for (const pending of waiting.values()) if (pending.kind === "threads") pending.settle(null);
   waiting.clear();
   const state = usePhone.getState();
