@@ -106,8 +106,8 @@ test("a bot thread's question read leaves 내 차례 and stands behind its input
     expect([Math.round(shown.x), Math.round(shown.width)]).toEqual([Math.round(box.x), Math.round(box.width)]);
     expect(shown.y + shown.height).toBeGreaterThan(box.y);
     expect(shown.y + shown.height).toBeLessThan(box.y + box.height);
-    // The row's reply bar wears the turn mark while it asks, and the faint ring at rest.
-    const asking = page.locator('[data-desk-thread-row="1"] [data-desk-thread-bar] [data-desk-thread-state="asking"]');
+    // Its line in the conversation says it asks, and nothing of it at rest.
+    const asking = page.locator('[data-desk-line="1"][data-desk-line-state="asking"]');
     await expect(asking).toBeVisible();
 
     // × folds it: struck through with 되돌리기 while the thread stays open, and the thread asks nothing.

@@ -105,8 +105,8 @@ test("a question from the small window joins the hotkey conversation, answers th
     expect(prompt).toContain("<asked-over>");
     expect(prompt).toContain('"Ship 1.4.4 at seven?"');
 
-    // Hide's window: not in the room's list, one row of 개요's 다른 곳에서 온 대화, which opens it with its picture.
-    await expect(page.locator("[data-desk-thread-row]")).toHaveCount(0);
+    // Hide's window: no line in the bot's conversation, one row of 개요's 다른 곳에서 온 대화, which opens it with its picture.
+    await expect(page.locator("[data-desk-line]")).toHaveCount(0);
     const source = page.locator('[data-desk-glance-source="hotkey"]');
     await expect(source).toContainText("Hotkey");
     await source.click();
@@ -124,15 +124,17 @@ test("a question from the small window joins the hotkey conversation, answers th
     await box.press("Meta+Enter");
     await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toContainText("Put it in the calendar");
     await expect.poll(host.calls).toEqual(["endPicking", "endPicking", "openHide", "close"]);
-    await expect(page.locator("[data-desk-thread-row]")).toHaveCount(0);
+    await expect(page.locator("[data-desk-line]")).toHaveCount(0);
 
     // ⌘Enter on an empty box sends nothing and brings Hide's window to the conversation drawn there, though it shows
-    // another thread now.
+    // a thread the operator just started now.
+    // The hotkey conversation stands at the right, so the bot's own box is folded under it until pressed.
+    await page.locator("[data-desk-chat-column] [data-desk-composer-unfold]").click();
     await page.locator("[data-desk-chat-column] [data-desk-composer-input]").fill("An ordinary post");
-    await page.locator("[data-desk-chat-column] [data-desk-composer-input]").press("Enter");
-    const ordinary = page.locator("[data-desk-thread-row]");
+    await page.locator("[data-desk-chat-column] [data-desk-composer-input]").press(process.platform === "darwin" ? "Meta+Enter" : "Control+Enter");
+    const ordinary = page.locator("[data-desk-line]");
     await expect(ordinary).toHaveCount(1);
-    await ordinary.locator("[data-desk-thread-open]").click();
+    await ordinary.locator("[data-desk-line-open]").click();
     await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toHaveCount(0);
     const sent = (await host.calls()).length;
     await box.press("Meta+Enter");

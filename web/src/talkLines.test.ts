@@ -28,7 +28,7 @@ describe("the threads started from a message", () => {
   it("fold only finished ones, from four on, never the one open at the right", () => {
     const three = [row(1), row(2), row(3)];
     expect(shownLines(three, null, false)).toEqual({ shown: three, folded: 0 });
-    const busy = [row(1), row(2, { unread: true, mark: "done" }), row(3, { state: "stopped" }), row(4, { state: "thinking", mark: "going" }), row(5, { child_work: { missions: ["m"] } }), row(6, { blocked: "signed_out" }), row(7)];
+    const busy = [row(1), row(2, { unread: true, mark: "done" }), row(3, { state: "stopped" }), row(4, { state: "thinking", mark: "going" }), row(5, { child_work: { missions: ["m"] } }), row(6, { blocked: "signed_out", state: "stopped" }), row(7)];
     expect(busy.map(pastThread)).toEqual([true, false, false, false, false, false, true]);
     expect(shownLines(busy, 7, false)).toMatchObject({ folded: 1 });
     expect(shownLines(busy, 7, false).shown.map((one) => one.number)).toEqual([2, 3, 4, 5, 6, 7]);
@@ -45,6 +45,8 @@ describe("what a line says", async () => {
 
   it.each([
     ["its agent signed out, before the question it left", say(row(1, { blocked: "signed_out", state: "stopped" }), { ask }), { tone: "ask", text: "Codex 로그인이 풀려 멈췄어요" }],
+    ["its question, not its agent being off", say(row(1, { blocked: "agent_off", state: "asking", mark: "turn" }), { ask }), { tone: "ask", text: "어느 쪽으로 시작할까요?" }],
+    ["its reply as ever, at rest with its agent off", say(row(1, { blocked: "agent_off" })), { tone: "quiet", text: "세 가지로 좁혔어요" }],
     ["a question", say(row(1, { state: "asking", mark: "turn" }), { ask }), { tone: "ask", text: "어느 쪽으로 시작할까요?" }],
     ["a question read", say(row(1, { state: "asking", mark: "turn", mark_read: true }), { resting: ask }), { tone: "quiet", text: "어느 쪽으로 시작할까요?" }],
     ["an answer not finished", say(row(1, { state: "stopped" })), { tone: "stop", text: "답을 끝내지 못했어요" }],

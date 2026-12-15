@@ -363,6 +363,14 @@ describe("a bot's lasting conversation", () => {
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 7, box: "side" });
   });
 
+  it("opens the thread a message quotes on a press on its quote", async () => {
+    rows = [row(7, "첫 장면 정하기")];
+    talk = [...talk, me(3, "> [마케팅 · 10:01](#thread-7-item-2)\n> 처음 10초를 생각해 봤어요\n\n이걸로 가자")];
+    await open();
+    await press(`${CENTRE} [data-desk-quote='2']`);
+    expect(useUiStore.getState().deskRoom.thread).toBe(7);
+  });
+
   // Contract B14: a failure a retry can fix is retried on its line, with the operator's own last words.
   it("sends a stopped thread's last message again from its line", async () => {
     rows = [row(7, "배경 음악 후보", { state: "stopped" })];

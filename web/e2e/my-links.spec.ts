@@ -92,10 +92,10 @@ test("a web address in the operator's words is an answer's link in the room, a t
     await mine.getByText(WATCH).click();
     await expect(page.locator("[data-workspace-screen] [data-browser-address]").filter({ hasText: bare(WATCH) })).toHaveCount(1);
 
-    // The room: the post's addresses are links, the words around them as typed.
+    // The room: the message's addresses are links, the words around them as typed.
     await page.locator('[data-sidebar-bot="hide"]').click();
     const room = page.locator('[data-desk-find-scope="room"]');
-    const post = room.locator("[data-desk-thread-row='1'] [data-desk-thread-text]");
+    const post = room.locator("[data-scroll-anchor]").filter({ has: page.locator("[data-desk-line='1']") }).locator("[data-desk-user-words]");
     await expect(post.locator("a")).toHaveText(ADDRESSES);
     await expect(post).toHaveText(WORDS, { useInnerText: true });
     await looks(page, "my-links-room");
@@ -107,10 +107,10 @@ test("a web address in the operator's words is an answer's link in the room, a t
     await page.keyboard.press("Escape");
     await expect(desk).toBeHidden();
 
-    // The thread: its first post's addresses are links that open a page of Hide Bot's desk, as the reply's link does.
-    await page.locator("[data-desk-thread-open='1']").click();
+    // The thread: the addresses of the message it started from are links that open a page of Hide Bot's desk, as the reply's link does.
+    await page.locator("[data-desk-line='1'] [data-desk-line-open]").click();
     const side = page.locator('[data-desk-find-scope="side"]');
-    const opening = side.locator("[data-desk-thread-first] a");
+    const opening = side.locator("[data-desk-origin-words] a");
     await expect(opening).toHaveText(ADDRESSES);
     await looks(page, "my-links-thread");
     await opening.filter({ hasText: READ }).click();

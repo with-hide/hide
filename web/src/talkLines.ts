@@ -48,9 +48,17 @@ export function startedByItem(rows: Iterable<DeskThreadRow>): StartedThreads {
 /** From this many lines under one message on, the finished ones fold into one (contract, drawing 00). */
 export const LINES_FOLD = 4;
 
+/**
+ * What its agent being signed out, off or not installed holds up: a turn that stopped or a message that waits. A thread
+ * at rest, or one that asks, holds nothing up, so its line reads as ever, and its box says why it cannot send once open.
+ */
+export function heldUp(row: Pick<DeskThreadRow, "state" | "blocked">): DeskThreadBlocked | null {
+  return row.state === "stopped" || row.state === "waiting" ? row.blocked : null;
+}
+
 /** Whether nothing of the thread runs, waits or is left to read: what `지난 스레드 n개 더 보기` folds. */
-export function pastThread(row: Pick<DeskThreadRow, "state" | "unread" | "blocked" | "mark" | "child_work">): boolean {
-  return row.state === "done" && !row.unread && row.blocked === null && !row.child_work && (row.mark === "quiet" || row.mark === "unknown");
+export function pastThread(row: Pick<DeskThreadRow, "state" | "unread" | "mark" | "child_work">): boolean {
+  return row.state === "done" && !row.unread && !row.child_work && (row.mark === "quiet" || row.mark === "unknown");
 }
 
 /** The lines drawn under one message and how many past ones fold: all of them under four, and the one open at the right always. */
@@ -80,7 +88,8 @@ const BLOCKED = {
  * else Hide AI's line about its last reply. `ask` is its 내 차례 line, `resting` the same one once read.
  */
 export function lineWords(row: DeskThreadRow, at: { ask: DeskThreadAsk | null; resting: DeskThreadAsk | null; live: DeskLiveTurn | null; agent: string; jobs: Readonly<Record<string, DeskJob>> }, t: TFunction<"translation">): LineWords {
-  if (row.blocked !== null) return { tone: "ask", text: t(BLOCKED[row.blocked], { agent: at.agent }), turn: null };
+  const held = heldUp(row);
+  if (held !== null) return { tone: "ask", text: t(BLOCKED[held], { agent: at.agent }), turn: null };
   if (at.ask) return { tone: "ask", text: deskAskLine(at.ask, t), turn: null };
   const turn = threadTurnLine(at.live, row, row.state === "asking", row.waiting_since_unix_ms ?? null);
   if (turn) return { tone: "quiet", text: null, turn };

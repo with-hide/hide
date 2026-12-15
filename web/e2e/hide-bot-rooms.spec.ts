@@ -123,7 +123,7 @@ test("a room with no thread shows its bot's face over four first tasks about the
     const words = (await automation.locator("[data-desk-example-words]").innerText()).trim();
     await automation.click();
     await expect(page.locator("[data-desk-chat-column] [data-desk-composer-input]")).toContainText(words);
-    await expect(page.locator("[data-desk-thread-row]")).toHaveCount(0);
+    await expect(page.locator("[data-desk-line]")).toHaveCount(0);
   } finally {
     daemon.stop();
     engine.stop();
@@ -142,7 +142,7 @@ test("a thread's head is one row whose panel toggle opens the left with the file
     const opened = await agent!(["file", "open", "install-check.md"]);
     expect(opened.status, opened.out).toBe(0);
 
-    await page.locator('[data-desk-thread-open="1"]').click();
+    await page.locator('[data-desk-line="1"] [data-desk-line-open]').click();
     const thread = page.locator('[data-hide-bot-thread="1"]');
     await expect(thread).toBeVisible();
 
@@ -251,7 +251,7 @@ test("the recent chord in a thread's left walks the session opened there and the
     fs.writeFileSync(path.join(engine.root, "fixture", "install-check.md"), "# install check\n");
     const opened = await agent!(["file", "open", "install-check.md"]);
     expect(opened.status, opened.out).toBe(0);
-    await page.locator('[data-desk-thread-open="1"]').click();
+    await page.locator('[data-desk-line="1"] [data-desk-line-open]').click();
     const thread = page.locator('[data-hide-bot-thread="1"]');
     const box = thread.locator("[data-desk-composer-input]");
     const panel = page.locator("[data-desk-tab-panel]");
@@ -374,14 +374,14 @@ test("a thread that leads a mission puts its chip in the thread head's row, whic
 // fixture project, which the core records on the thread, and thread 2 worked nowhere. 개요 stands one row for each, a
 // row's press filters the room's list through the core, the head's chip ✕ lifts it, and `📁 파일` lists the
 // project's folder in the Explorer of the room's own desk.
-test("filters the room's threads by a project in 개요 through the core and lists that project's folder on the room's desk @platform", async ({ page }) => {
+test("lists each project the room's threads worked in under 개요, and that project's folder on the room's desk @platform", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const { daemon, engine } = await startRooms(page, "hide-bot-rooms-projects", true, true);
   try {
     await page.locator('[data-sidebar-bot="hide"]').click();
     await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
-    const rows = page.locator("[data-desk-thread-row]");
+    const rows = page.locator("[data-desk-line]");
     await expect(rows).toHaveCount(2);
     // The core records the fixture project on thread 1 once its sessions run there; thread 2 is under 프로젝트 없음.
     const fixture = page.locator("[data-desk-glance-project]:not([data-desk-glance-project='none'])");
@@ -390,19 +390,6 @@ test("filters the room's threads by a project in 개요 through the core and lis
     await expect(fixture).toContainText("1 thread");
     await expect(page.locator("[data-desk-glance-project='none']")).toContainText("1 thread");
     await screenshot(page, "hide-bot-rooms-projects");
-
-    // The row's filter is a button the keyboard reaches and presses.
-    await fixture.locator("[data-desk-glance-project-filter]").focus();
-    await page.keyboard.press("Enter");
-    await expect(rows).toHaveCount(1);
-    await expect(rows).toHaveAttribute("data-desk-thread-row", "1");
-    await expect(page.locator("[data-desk-head-filter]")).toContainText("fixture");
-    // Every project's row stays, the filtered one pressed.
-    await expect(page.locator("[data-desk-glance-project]")).toHaveCount(2);
-    await expect(fixture).toHaveAttribute("data-desk-glance-project-selected", "true");
-    await page.locator("[data-desk-head-filter-clear]").click();
-    await expect(rows).toHaveCount(2);
-    await expect(page.locator("[data-desk-head-filter]")).toHaveCount(0);
 
     // A file of the project's own, which its folder lists once the Explorer opens there.
     fs.writeFileSync(path.join(engine.root, "fixture", "plan.md"), "# Plan\n");

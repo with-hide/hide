@@ -461,7 +461,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
     useUiStore.getState().setDeskRoom((now) => takeSeek(now, seek));
   }, [seek, pageHeld]);
   // A bot's lasting conversation holds its first message only once no earlier page remains; a thread always heads with its own.
-  const first = page && (!centre || !page.more) && !page.head.is_start && page.head.author?.kind !== "bot"
+  // One whose older posts were moved into it (the core's `rooms.rs`) starts with no words of its own.
+  const first = page && (!centre || !page.more) && !page.head.is_start && page.head.author?.kind !== "bot" && (page.head.text !== "" || page.head.attachments.length > 0)
     ? { item: page.head.item, text: page.head.text, mentions: page.head.mentions, attachments: page.head.attachments, at_ms: page.head.at_unix_ms, replies: replies ? (row?.replies ?? 0) : 0, author: page.head.author ?? row?.opener }
     : null;
   const paired = look === "open" || look === "folded";
