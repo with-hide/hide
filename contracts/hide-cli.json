@@ -4930,7 +4930,7 @@
         "refusals": {
             "bot_ambiguous": "This home keeps several tools' keys; set HIDE_BOT=<name> to choose one",
             "bot_approval_operator_only": "Only the operator answers a card that allows a command or an edit, in Hide; wait for it with hide bot read <n> --wait, which ends once it is answered",
-            "bot_code_invalid": "Copy the code again from the bot overview and run hide bot join <code>.",
+            "bot_code_invalid": "The code is incomplete, unknown, expired or used. On this computer run hide directly. For a bot connection copy the whole code again, or get a new one, from the bot overview and run hide bot join <code>.",
             "bot_core_only": "Run the tool on the machine where Hide's core runs",
             "bot_deleted": "The bot was deleted. Run hide bot leave to remove its key, then run hide directly or join another bot from its overview.",
             "bot_files_unsupported": "Sending files over the relay is not supported yet; omit --file and send text only.",
@@ -14022,7 +14022,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:a53cbfabb33bae82bbb52313ac15e20ee2492297d8df14f93ca61dd4014b0c7b",
+    "digest": "sha256:52e397809cdadf0e9ef9f1ba3ec896b7b994bd132569cf1e5d44852fb2051c9d",
     "envelopes": {
         "access": {
             "answer": "value",
