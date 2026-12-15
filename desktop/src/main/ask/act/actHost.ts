@@ -53,7 +53,6 @@ import {
   boxesHold,
   findComposer,
   findSameNode,
-  focusInSecure,
   inSecure,
   pageAddress,
   inPage,
@@ -62,8 +61,6 @@ import {
   insideFrame,
   isEditable,
   isFocused,
-  isSecure,
-  SECRET_STATES,
   isWritable,
   listAround,
   findMatchingNode,
@@ -199,7 +196,7 @@ class PermissionDenied extends Error {}
  */
 class Guarded extends Error {
   constructor(
-    readonly why: "protected" | "unread" | "readonly" | "moved" | "timed_out" | "refused",
+    readonly why: "unread" | "readonly" | "moved" | "timed_out" | "refused",
     readonly result?: ActResult,
   ) {
     super(why);
@@ -218,6 +215,9 @@ const writesKey = (key: string): boolean => {
   const parts = key.replace(/\s+/g, "").toLowerCase().split("+");
   return !(parts.filter((part) => part !== "shift").length === 1 && MOVING_KEYS.has(parts[parts.length - 1]!));
 };
+
+/** What a write into a password box answers: it ran, and is not read back, since such a box shows nothing of what it holds. */
+const SECRET_WRITTEN = "written into a password box, which shows nothing of what it holds, so it was not read back";
 
 /** A Windows fallback's answer other than success, as a step error. */
 class StepFailure extends Error {
@@ -292,10 +292,6 @@ const outOfFrame = (): ActResult =>
 
 const notABox = (): ActResult =>
   refused("element_not_found", "The element is not a box that takes text: Hide writes only into a box", "Run `hide app read` and pass the ref of an input field");
-
-/** A password box is the operator's alone: no write, no key and no question about one goes there. */
-const protectedField = (): ActResult =>
-  refused("protected_field", "The box is a password box, and Hide never writes into one", "Ask the operator to type it there themselves; never ask them to tell you what it holds");
 
 const unreadBox = (): ActResult =>
   refused("read_failed", "What the box holds could not be read whole, such as a link in it or a part left out, so Hide writes nothing over it", "Run `hide app read` once more; if the box still reads in part, ask the operator to write there themselves");
@@ -458,10 +454,10 @@ export class ActHost {
    * in a turn still under way (the write lock, whichever conversation wrote)
    * nor beside a draft its boxes hold or may hold (`boxesHold`).
    */
-  windowHolds(window: { id: string; pid: number }, snapshot: AdSnapshot): WindowHolds {
+  windowHolds(window: { id: string; pid: number }, snapshot: AdSnapshot, writing?: AdNode): WindowHolds {
     const key = windowKey(window);
     for (const held of this.locks.values()) if (held.windows.has(key)) return "written";
-    return boxesHold(snapshot);
+    return boxesHold(snapshot, writing);
   }
 
   /**
@@ -719,7 +715,6 @@ export class ActHost {
   private boxAt(after: ReadSession, node: AdNode): { node: AdNode } | { refusal: ActResult } {
     const same = findSameNode(after.snapshot.tree, node, after.window.bounds);
     if (!same?.ref_id) return { refusal: this.missed(after, node, notOneBox()) };
-    if (inSecure(after.snapshot.tree, same)) return { refusal: protectedField() };
     return isWritable(same) ? { node: same } : { refusal: notABox() };
   }
 
@@ -739,8 +734,6 @@ export class ActHost {
   /** What a check right before a write that stopped it answers: nothing was written by that step. */
   private guarded(error: Guarded): ActResult {
     switch (error.why) {
-      case "protected":
-        return protectedField();
       case "readonly":
         return notABox();
       case "moved":
@@ -836,7 +829,6 @@ export class ActHost {
   private msaaRun(at: ReadSession, box: AdNode, held: BoxRead, text: string): (ms: number) => Promise<unknown> {
     return this.written(at, box, held, async (_run, ms) => {
       const outcome: MsaaOutcome = await this.deps.winFallback!.setMsaaValue(at.window.id, box.bounds!, text, ms);
-      if (outcome === "protected") throw new Guarded("protected");
       if (outcome === "refused") throw new Guarded("unread");
       if (outcome !== "ok") throw new StepFailure({ outcome: outcome === "no_match" ? "unsupported" : "failed", detail: outcome });
     });
@@ -975,6 +967,12 @@ export class ActHost {
       return heldOnOneLine(held, text) ? "field value verified on one line: the field keeps no line breaks" : null;
     };
     const changed = !fieldValueMatches(readFieldText(node), text);
+    if (first0.secret) {
+      return this.secretWrite(session, node, request, [
+        { step: text === "" ? "clear" : "set_value", fits: () => true, run: (at, box) => this.written(at, box.node, box.held, (run, ms) => run(text === "" ? timed(["clear"], [box.node.ref_id!], ms) : timed(["set-value"], [box.node.ref_id!, text], ms))) },
+        { step: "msaa_value", fits: () => this.deps.platform === "win32" && this.deps.winFallback !== null && this.fallbackFits(), run: (at, box) => this.msaaRun(at, box.node, box.held, text) },
+      ], { kind: "fill", text });
+    }
 
     const step1 = text === "" ? "clear" : "set_value";
     const first = await this.settle(
@@ -1251,7 +1249,6 @@ export class ActHost {
       if (mayHideBox(session.snapshot)) {
         return refused("read_failed", "The window was read only in part, so which box a message goes in is not known", "Run `hide app read` and pass `--ref <@ref>`");
       }
-      if (focusInSecure(session.snapshot.tree)) return protectedField();
       const composer = findComposer(session.snapshot.tree, session.window.bounds);
       if (!composer?.ref_id) {
         return refused("element_not_found", "No focused or writable input field found in the window", "Run `hide app read` and pass `--ref <@ref>`");
@@ -1261,6 +1258,10 @@ export class ActHost {
       ({ node, held } = box);
     }
     const targetRef = node.ref_id!;
+    if (held.secret) {
+      // What a password box holds is never rebuilt, so typed text goes by typing alone.
+      return this.secretWrite(session, node, request, [{ step: "type_text", fits: () => true, run: (at, box) => this.written(at, box.node, box.held, (run, ms) => run(timed(["type"], [box.node.ref_id!, text], ms))) }], { kind: "type", text });
+    }
     const { window } = session;
     const id = request.conversationId;
     const beforeText = normalizeFieldValue(readFieldText(node));
@@ -1341,6 +1342,9 @@ export class ActHost {
    * the read did not have has changed since.
    */
   private async heldIn(at: ReadSession, box: AdNode): Promise<BoxRead> {
+    // A password box shows nothing of what it holds: a write there goes on what is written alone, and is never read back (`secretWrite`).
+    // Once a write ran, a box that is a password box now may hold it, and that is not known.
+    if (inSecure(at.snapshot.tree, box)) return this.acted ? { text: "", read: false, exact: false } : { text: "", read: true, exact: true, secret: true };
     const words = this.wordsOf(at, box);
     if (words.exact || !at.snapshot.complete || !saysNothing(box)) return words;
     // Before any write it is asked with the write itself, in one turn of the reader's line (`checked`); after one it is asked now, and one that does not answer an empty text may hold what was written.
@@ -1411,7 +1415,6 @@ export class ActHost {
           const states = await asked(of, "states");
           if (!Array.isArray(states)) throw new Guarded("unread");
           const said = new Set(states.map(String));
-          if ([...SECRET_STATES].some((state) => said.has(state))) throw new Guarded("protected");
           return said;
         };
         // A key's own receiver, the very element with the focus, first: it must still have it and be no password box.
@@ -1437,8 +1440,35 @@ export class ActHost {
   }
 
   /** How an element is named in an answer: its own name, but a password box or a part of one by what it is alone (`fallback`). */
-  private labelOf(at: ReadSession, node: AdNode, fallback: string): string {
-    return inSecure(at.snapshot.tree, findSameNode(at.snapshot.tree, node) ?? node) || isSecure(node) ? fallback : elementLabel(node, fallback);
+  private labelOf(_at: ReadSession, node: AdNode, fallback: string): string {
+    return elementLabel(node, fallback);
+  }
+
+  /**
+   * A write into a password box, which shows nothing of what it holds: each
+   * way runs only while the one before it did not run at all (the app
+   * refused it); one that ran ends the act, written but not read back, and
+   * one whose run is not known ends it `unconfirmed`, never tried twice. With
+   * no way left, the operator types it.
+   */
+  private async secretWrite(session: ReadSession, node: AdNode, request: ActRequest, ways: { step: string; fits: () => boolean; run: (at: ReadSession, box: { node: AdNode; held: BoxRead }) => (ms: number) => Promise<unknown> }[], physical: { kind: "fill" | "type"; text: string }): Promise<ActResult> {
+    const attempts: ActStepAttempt[] = [];
+    let at = session;
+    for (const way of ways) {
+      if (!way.fits()) continue;
+      // A way before it that the app refused wrote nothing: the same box, found again, goes on as a password box.
+      const found = this.boxAt(at, node);
+      if ("refusal" in found) return found.refusal;
+      const box = { node: found.node, held: { text: "", read: true, exact: true, secret: true } as BoxRead };
+      const tried = await this.attempt(way.run(at, box), at.window, request.conversationId, () => null, () => [0]);
+      attempts.push(tried.error ? { step: way.step, outcome: tried.error.outcome, detail: tried.error.detail } : { step: way.step, outcome: "verified", detail: "a password box shows nothing of what it holds" });
+      if (!tried.error) return this.ok(way.step, true, SECRET_WRITTEN, attempts, tried.after);
+      if (tried.error.outcome === "failed") return refused("unconfirmed", "A write into a password box ran, and whether it took is not known: a password box shows nothing of what it holds", "Ask the operator to check the box; never write into it again by yourself");
+      at = tried.after;
+    }
+    const spot = this.locate(at, node);
+    if ("refusal" in spot) return spot.refusal;
+    return this.needsPhysical("No background way could write into the password box; the operator types it", attempts, { ...physical, ...this.window(at), ...spot.at, label: this.labelOf(at, node, "input field") }, at);
   }
 
   private physicalType(attempts: ActStepAttempt[], after: ReadSession, node: AdNode, text: string): ActResult {
@@ -1466,21 +1496,19 @@ export class ActHost {
     if (named && (!node || findSameNode(session.snapshot.tree, named.node) !== node)) {
       return refused("not_focused", "The key would go to the element that has the focus, not to the one named", "Click the element first, or press the key with no ref");
     }
-    // A key in a password box is a character of it, or takes one out.
-    if (focusInSecure(session.snapshot.tree)) return protectedField();
     if (node && isActivatingKey(key) && this.sends(session, node)) {
       return sendByUser("That key presses the control that sends, which has the focus");
     }
     // A key that types into the box with the focus, or takes from it, is a write: it goes through the same check as `fill` and `type` first, and locks the window.
-    const into = node && writesKey(key) ? (pathTo(session.snapshot.tree, node) ?? [node]).reverse().find((part) => isWritable(part) || (isEditable(part) && isSecure(part))) : undefined;
+    const into = node && writesKey(key) ? (pathTo(session.snapshot.tree, node) ?? [node]).reverse().find((part) => isWritable(part)) : undefined;
     let box: { node: AdNode; held: BoxRead } | null = null;
     if (into) {
       const fresh = await this.boxNow(session, into);
       if ("refusal" in fresh) return fresh.refusal;
       box = fresh;
     }
-    // A window Hide wrote into this turn, or one whose boxes hold a draft, takes no key, wherever the focus is or whether it was read.
-    const pending = this.windowHolds(session.window, session.snapshot);
+    // A window Hide wrote into this turn, or one whose boxes hold a draft, takes no key, wherever the focus is or whether it was read; a password box a key writes into shows nothing of what it holds, so it is judged as the write it is, never as a draft that cannot be read.
+    const pending = this.windowHolds(session.window, session.snapshot, box?.held.secret ? box.node : undefined);
     if (pending !== "empty") return draftPending(pending);
     // With no focus read, the key's receiver is unknown: it is never pressed blind (principle 4).
     if (!node) return refused("not_focused", "No element with the focus could be read, so where the key would go is unknown", "Click the element the key is for first, or leave the key to the operator");
@@ -1508,6 +1536,8 @@ export class ActHost {
     const attempts = [attemptOf("press", pressed, "reported success but nothing the key reaches changed")];
     if (pressed.observed) return this.ok("press", true, pressed.observed, attempts, pressed.after);
     if (this.effectUnseen(pressed)) return this.readInPart();
+    // A key into a password box is never read back: one that went is done, and is not pressed again.
+    if (box?.held.secret && !pressed.error) return this.ok("press", true, SECRET_WRITTEN, attempts, pressed.after);
     // A key that went into a box with nothing known of what it did may have written: never handed to the keyboard to be typed again.
     if (box && (!pressed.error || pressed.error.outcome === "failed")) {
       return refused("unconfirmed", "The key went into the box, and what the box holds now is not known to have changed", "Run `hide app read` and check the box before pressing again");

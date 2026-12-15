@@ -210,6 +210,8 @@ export type BoxRead = {
   exact: boolean;
   /** The read said nothing of the box, so it is exact only once the box itself answers that it is empty, asked with the write (`ActHost.written`). */
   asks?: true;
+  /** A password box, which shows nothing of what it holds: written on what is written alone, and never read back. */
+  secret?: true;
 };
 
 const withoutMarks = (text: string): string => text.replace(/[\u200b\ufeff]/g, "");
@@ -228,13 +230,11 @@ export const isSecure = (node: Pick<AdNode, "role" | "subrole" | "states">): boo
 /** The page's address a window shows (`addressOf`), never read from a password box. */
 export const pageAddress = (tree: AdNode): string | null => addressOf(withoutSecrets(tree));
 
-/** `tree` with every password box's value, name, description and all inside it left out, for what an agent is handed (`buildReadView`). */
+/** `tree` with what every password box holds left out (its value, its mask and all inside it), for what an agent is handed (`buildReadView`): its name and description stay, so the box can be told. */
 export function withoutSecrets(tree: AdNode): AdNode {
   if (isSecure(tree)) {
     const kept: AdNode = { ...tree };
     delete kept.value;
-    delete kept.name;
-    delete kept.description;
     delete kept.children;
     delete kept.children_count;
     return kept;
@@ -647,14 +647,14 @@ export const PRESSED_ROLES: ReadonlySet<string> = new Set(["button", "menubutton
 
 /**
  * Whether Hide may write into `node` now: narrower than `isEditable`, which
- * takes anything that could hold a draft. Never a password box. A text box, or a combobox that
+ * takes anything that could hold a draft. A text box, or a combobox that
  * takes typed text and not only a choice (`TypeText`), is one whatever it is
  * called ("Reply"); any other node that takes a value
  * is one only when nothing says it is pressed (a role, a `Click`) or sends
  * (its name or description), since typing a space there would press it.
  */
 export function isWritable(node: AdNode): boolean {
-  if (!isEditable(node) || isSecure(node)) return false;
+  if (!isEditable(node)) return false;
   if (EDITABLE_ROLES.has(node.role)) return true;
   if (node.role === "combobox") return (node.available_actions ?? []).includes("TypeText");
   return !PRESSED_ROLES.has(node.role) && !(node.available_actions ?? []).includes("Click") && !isSendControl(node.name, node.description);
@@ -858,7 +858,7 @@ function isTabRow(node: AdNode, frame: BrowserFrame): boolean {
  * button, Space, an app's shortcut), and this round sending is the
  * operator's own (review S4): neither runs then, nor when it cannot be told.
  */
-export function boxesHold(snapshot: AdSnapshot): BoxesHold {
+export function boxesHold(snapshot: AdSnapshot, writing?: AdNode): BoxesHold {
   let held: BoxesHold = snapshot.complete ? "empty" : "unknown";
   const frame = browserFrame(snapshot.tree);
   // What `node` sits in: a page, or one of the browser's own parts.
@@ -872,7 +872,7 @@ export function boxesHold(snapshot: AdSnapshot): BoxesHold {
   const walk = (node: AdNode, place: Place, at: Standing) => {
     if (held === "text") return;
     if (isCut(node)) held = "unknown";
-    if (isEditable(node) && node !== frame?.address && !isRowName(node, at) && !(place !== "page" && isEmptySearch(node))) {
+    if (isEditable(node) && node !== writing && node !== frame?.address && !isRowName(node, at) && !(place !== "page" && isEmptySearch(node))) {
       const box = readBox(node, place === "page");
       const wordless = node.value === undefined && !node.children?.length && !isSecure(node);
       const sizeless = node.bounds !== undefined && node.bounds.width <= 0 && node.bounds.height <= 0;
@@ -897,9 +897,6 @@ export const mayHideBox = (read: { complete: boolean; tree: AdNode }): boolean =
 
 /** Whether `node` has the keyboard focus in the read it is from. */
 export const isFocused = (node: AdNode): boolean => (node.states ?? []).includes("focused");
-
-/** Whether the keyboard is in a password box: nothing is written then, and no other box is taken in its place. */
-export const focusInSecure = (tree: AdNode): boolean => nodesWhere(tree, (node) => isSecure(node) && nodesWhere(node, isFocused).length > 0).length > 0;
 
 /** Whether `node` is a password box or stands inside one. */
 export const inSecure = (tree: AdNode, node: AdNode): boolean => (pathTo(tree, node) ?? [node]).some(isSecure);

@@ -303,7 +303,6 @@ export type ActRefusalCode =
   | "element_not_found"
   | "send_by_user"
   | "draft_pending"
-  | "protected_field"
   | "use_fill"
   | "permission_denied"
   | "unsupported_os"
@@ -358,7 +357,6 @@ export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
   "element_not_found",
   "send_by_user",
   "draft_pending",
-  "protected_field",
   "use_fill",
   "permission_denied",
   "unsupported_os",

@@ -66,7 +66,6 @@ const MSAA_SCRIPT = [
   "    const int STATE_READONLY = 0x40;",
   "    const int STATE_INVISIBLE = 0x8000;",
   "    const int STATE_UNAVAILABLE = 0x1;",
-  "    const int STATE_PROTECTED = 0x20000000;",
   "    public static string SetValue(long hwndVal, int x, int y, int w, int h, int tol, string text) {",
   "      SetProcessDPIAware();",
   "      Guid iid = new Guid(\"618736e0-3c3d-11cf-810c-00aa00389b71\");",
@@ -99,7 +98,6 @@ const MSAA_SCRIPT = [
   "      if (matches.Count != 1) return matches.Count == 0 ? \"no_match\" : \"ambiguous\";",
   "      object now; try { now = matches[0].Item1.get_accState(matches[0].Item2); } catch { return \"refused\"; }",
   "      if (!(now is int)) return \"refused\";",
-  "      if (((int)now & STATE_PROTECTED) != 0) return \"protected\";",
   "      if (((int)now & (STATE_READONLY | STATE_INVISIBLE | STATE_UNAVAILABLE)) != 0) return \"refused\";",
   "      try { matches[0].Item1.set_accValue(matches[0].Item2, text); return \"ok\"; } catch { return \"write_failed\"; }",
   "    }",
@@ -110,7 +108,7 @@ const MSAA_SCRIPT = [
   "        object stateObj = acc.get_accState(childId);",
   "        if (!(stateObj is int)) return;",
   "        int state = (int)stateObj;",
-  "        if ((state & (STATE_READONLY | STATE_INVISIBLE | STATE_UNAVAILABLE | STATE_PROTECTED)) != 0) return;",
+  "        if ((state & (STATE_READONLY | STATE_INVISIBLE | STATE_UNAVAILABLE)) != 0) return;",
   "        int lx, ly, lw, lh;",
   "        acc.accLocation(out lx, out ly, out lw, out lh, childId);",
   "        if (Math.Abs(lx - x) <= tol && Math.Abs(ly - y) <= tol && Math.Abs(lw - w) <= tol && Math.Abs(lh - h) <= tol) matches.Add(Tuple.Create(acc, childId));",
@@ -145,11 +143,11 @@ const WM_MOUSEHWHEEL = 0x020e;
 
 /**
  * An MSAA write's answer: written, no editable element at that place, more
- * than one, protected or not writable by its state read again right before
- * the write (`protected`, `refused`, nothing written), or the helper failed
+ * than one, not writable by its state read again right before the write
+ * (`refused`, nothing written), or the helper failed
  * (logged).
  */
-export type MsaaOutcome = "ok" | "no_match" | "ambiguous" | "protected" | "refused" | "failed";
+export type MsaaOutcome = "ok" | "no_match" | "ambiguous" | "refused" | "failed";
 
 /** What a failed helper run leaves in the log: its exit, whether it timed out, and how much it wrote to stderr, never the text. */
 type FallbackLog = (fields: { helper: "msaa" | "wheel"; code: number | null; timed_out: boolean; stderr_bytes: number; answer: string }) => void;
@@ -217,7 +215,7 @@ export class WinMsaaFallback implements WinBackgroundFallback {
       )
       .catch(() => null);
     const out = result && result.code === 0 && !result.timedOut ? result.stdout.trim() : "";
-    if (out === "ok" || out === "no_match" || out === "ambiguous" || out === "protected" || out === "refused") return out;
+    if (out === "ok" || out === "no_match" || out === "ambiguous" || out === "refused") return out;
     this.note("msaa", result);
     return "failed";
   }
