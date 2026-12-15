@@ -136,21 +136,22 @@ impl Runtime {
             .desk
             .threads
             .by_source(&bot.id, DeskThreadSource::Conversation);
-        let body = room.and_then(|n| self.desk.threads.body(n)).cloned();
-        let start = send.start;
+        let (item, valid) = match send.start {
+            Some(DeskThreadStart::Message { conversation, item }) => {
+                (Some(item), room == Some(conversation))
+            }
+            _ => (None, true),
+        };
         let dir = self.desk.threads.dir();
+        let prepared = room
+            .and_then(|n| self.desk.threads.body(n))
+            .map(|body| body.initial(item, send.check));
         Some(move || {
-            let item = match start {
-                Some(DeskThreadStart::Message { conversation, item }) => {
-                    if room != Some(conversation) {
-                        return Err("thread_not_found".into());
-                    }
-                    Some(item)
-                }
-                _ => None,
-            };
-            match body {
-                Some(body) => body.initial(dir.as_deref(), item),
+            if !valid {
+                return Err("thread_not_found".into());
+            }
+            match prepared {
+                Some(load) => load(dir.as_deref()),
                 None if room.is_none() => Ok(Initial::default()),
                 None => Err("desk_thread_unsaved".into()),
             }
@@ -281,7 +282,7 @@ impl Runtime {
             .iter()
             .any(|item| item.id() == origin.item);
         let recent = live.then(|| room.starting_message(None, origin.item, author.clone()));
-        let older = (!live).then(|| room.clone());
+        let older = (!live).then(|| room.parts_only());
         let dir = self.desk.threads.dir();
         Some(move || {
             recent.unwrap_or_else(|| older?.starting_message(dir.as_deref(), origin.item, author))
@@ -427,7 +428,7 @@ mod tests {
         let draft = sent(&rx);
         assert!(runtime.desk_recent_threads(draft.thread).threads.is_empty());
         let carry = draft.carried.unwrap();
-        assert!(carry.contains("start here") && carry.contains("hide thread read"));
+        assert!(carry.contains("start here") && !carry.contains("Earlier messages"));
         assert!(!carry.contains("later"));
         let page = call(&mut runtime, json!({"read":second})).unwrap();
         assert_eq!(page["start"]["text"], "start here");

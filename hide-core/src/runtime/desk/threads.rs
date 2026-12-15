@@ -2183,8 +2183,9 @@ impl Runtime {
             Some((line, body)) => (
                 if line.is_conversation() {
                     let mut carry = crate::desk::Carry::default();
-                    carry.take(&body.conversation.items);
-                    carry.finish(Some(line.number))
+                    let cut =
+                        !carry.take(&body.conversation.items) || !body.conversation.archive.empty();
+                    carry.finish(cut.then_some(line.number))
                 } else {
                     body.conversation.carried()
                 },

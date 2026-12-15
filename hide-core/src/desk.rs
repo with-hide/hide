@@ -1147,15 +1147,19 @@ impl Carry {
         if self.lines.is_empty() {
             return None;
         }
-        self.lines.reverse();
-        let mut text = self.lines.join("\n");
-        if let Some(number) = earlier {
-            let note = format!("Earlier messages: hide thread read {number}\n");
-            let cut = text
-                .ceil_char_boundary((text.len() + note.len()).saturating_sub(MAX_CARRIED_BYTES));
-            text.replace_range(..cut, &note);
+        let note = earlier
+            .map(|number| format!("Earlier messages: hide thread read {number}\n"))
+            .unwrap_or_default();
+        while self.lines.len() > 1 && self.bytes + note.len() > MAX_CARRIED_BYTES {
+            if let Some(line) = self.lines.pop() {
+                self.bytes -= line.len() + 1;
+            }
         }
-        Some(text)
+        self.lines.reverse();
+        let text = self.lines.join("\n");
+        let cut =
+            text.ceil_char_boundary((text.len() + note.len()).saturating_sub(MAX_CARRIED_BYTES));
+        Some(note + &text[cut..])
     }
 }
 
