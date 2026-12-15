@@ -18,6 +18,7 @@ import { RAIL_ITEMS, type RailItem } from "./laneTools";
 import { catalogWorkspaces, frontCheckout, type Checkout } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
+import { DeskOutOfSight } from "./deskFront";
 import { ViewAreas } from "./ViewAreas";
 import { DeskPaneList } from "./DeskPaneList";
 import { usePaneViewRows } from "./ViewComments";
@@ -231,7 +232,7 @@ export function Lane({ view, frame, documents, sizes, checkout, actions }: { vie
       ) : (
         // No viewing column: the documents are still laid out, out of sight, at their own width.
         <div className="absolute inset-y-0 right-0 flex min-h-0 min-w-0 flex-col" style={{ width: documents.view?.width ?? frame.width }} inert data-lane-hidden="true">
-          <ViewAreas actions={actions} />
+          <DeskOutOfSight value={true}><ViewAreas actions={actions} /></DeskOutOfSight>
         </div>
       )}
       {both ? <LaneDivider kind="column" label={t("panes.lane.resizeColumns")} workspace={workspaceKey(view)} acknowledged={view.width_request_id ?? null} frame={frame} origin={body} sizes={sizes} setGuide={setGuide} actions={actions} /> : null}

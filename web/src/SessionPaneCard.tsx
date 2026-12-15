@@ -2,7 +2,7 @@
 // moved here while the tab is in front, so what is typed and scrolled is the session's own and the session beside it
 // stays where it is. Links, records and sessions pressed inside it open on this desk too.
 
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
 import type { Actions } from "./actions";
 import { withActions } from "./actionOverrides";
 import { AreaEmpty } from "./AreaEmpty";
@@ -12,6 +12,7 @@ import { useInterfaceTranslation } from "./i18n/client";
 import { agentProps } from "./PaneGrid";
 import { agentsByPane, allAgents } from "./paneAgents";
 import { PaneView } from "./PaneView";
+import { DeskOutOfSight } from "./deskFront";
 import { deviceConnected } from "./devices";
 import { paneInShownTab, sessionPane, type SessionItem } from "./sessionCard";
 import { conversationSleep } from "./sleep";
@@ -35,6 +36,8 @@ export function SessionCard({ item, actions }: { item: SessionItem; actions: Act
   const { t } = useInterfaceTranslation();
   const pane = useShellStore((s) => sessionPane(s.rest, item));
   const here = useShellStore((s) => pane !== null && paneInShownTab(s.rest, pane.id));
+  // Out of sight its terminal parks, as a tab's behind another does, and the core is told nobody looks at it.
+  if (useContext(DeskOutOfSight)) return null;
   if (!pane) return <SessionAway item={item} actions={actions} />;
   if (here) {
     return (
