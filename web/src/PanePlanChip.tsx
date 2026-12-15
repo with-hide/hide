@@ -77,7 +77,7 @@ export function PanePlanChip({ paneId, actions }: { paneId: string; actions: Act
           }}
           openPane={(child) => {
             close();
-            actions.openAgent(child);
+            actions.openSessionBeside(paneId, child);
           }}
         />
       </PopoverContent>

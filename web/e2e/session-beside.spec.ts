@@ -48,6 +48,15 @@ test("a child session opens beside its parent, takes the typing there, and goes 
     await expect(tab).toHaveCount(1);
     await screenshot(page, "session-beside");
 
+    // Its conversation takes the terminal's place in the same tab, the box taking the keys, and gives it back.
+    const toggle = card.locator(`[data-pane-conversation-toggle="${child}"]`);
+    await toggle.click();
+    await expect(card.locator(`[data-pane-conversation="${child}"] [data-desk-composer-input]`)).toBeFocused();
+    await expect(parentPane).toHaveAttribute("data-focused", "true");
+    await toggle.click();
+    await expect(terminal.locator("textarea")).toBeFocused();
+    expect(last.has("focus_pane")).toBe(false);
+
     // Focus mode keeps the parent at the left with the child's tab beside it.
     await page.locator("[data-desk-pair]").click();
     await expect(page.locator(`[data-pair-pane="${parent}"]`)).toBeVisible();

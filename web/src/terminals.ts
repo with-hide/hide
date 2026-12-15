@@ -499,6 +499,12 @@ export function terminalShown(paneId: string): boolean {
   return instances.get(paneId)?.host?.isConnected ?? false;
 }
 
+/** Whether the pane's terminal is shown in a session's tab on a desk now, outside its own tab (`attachTerminal`'s `beside`). */
+export function terminalShownBeside(paneId: string): boolean {
+  const instance = instances.get(paneId);
+  return instance?.beside === true && instance.host !== null;
+}
+
 /** Pane ids that currently hold an instance, shown or parked (measurement and e2e seam). */
 export function liveTerminalIds(): string[] {
   return [...instances.keys()];

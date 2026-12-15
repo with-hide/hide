@@ -358,13 +358,12 @@ impl Runtime {
         place: &Place,
         item: DetailItem,
     ) -> bool {
-        let existing =
-            self.claim_existing_view(key, place, |display| {
-                display
-                    .card
-                    .as_ref()
-                    .is_some_and(|card| card.same_card(&item))
-            });
+        let existing = self.claim_existing_view(key, place, |display| {
+            display
+                .card
+                .as_ref()
+                .is_some_and(|card| card.same_card(&item))
+        });
         if existing.is_none() && !self.make_view_room(key, place) {
             let error = crate::view_layout::LayoutError::DisplayLimit;
             self.set_error(error.kind(), error.message(), false);

@@ -22,8 +22,8 @@ import { useShellStore } from "./store";
 function besideActions(actions: Actions): Actions {
   return withActions(actions, {
     focusPane: () => undefined,
-    followRelation: (source, target, label) => actions.openSessionBeside(source, target, label, "here"),
-    openSessionBeside: (source, target, label) => actions.openSessionBeside(source, target, label, "here"),
+    followRelation: (source, target) => actions.openSessionBeside(source, target, "here"),
+    openSessionBeside: (source, target) => actions.openSessionBeside(source, target, "here"),
     openMission: (mission) => actions.openMission(mission, "here"),
     openPlan: (session) => actions.openPlan(session, "here"),
     openSessionPullRequest: (pull) => actions.openSessionPullRequest(pull, "here"),

@@ -44,7 +44,7 @@ describe("a session pressed inside another", () => {
   const press = (world: SnapshotRest, target: string) => {
     useShellStore.setState({ rest: world, agents: agents as never, connection: "live" });
     useUiStore.setState({ screen: { kind: "workspace" }, overviewOpen: false });
-    createActions((event) => { sent.push(event); return true; }).openSessionBeside("main", target, target);
+    createActions((event) => { sent.push(event); return true; }).openSessionBeside("main", target);
     return sent.map((event) => [event.kind, event.payload]);
   };
 
@@ -69,6 +69,8 @@ describe("a session pressed inside another", () => {
     expect(keyboardSession(rest({ card: "worker" }), view)).toBe("worker");
     expect(keyboardSession(rest({ card: "worker" }), { kind: "pane", workspace: "c", paneId: "main" })).toBeNull();
     expect(keyboardSession(rest(), view)).toBeNull();
+    // Hide Bot's room numbers its own areas alike, and is no place of this desk's.
+    expect(keyboardSession(rest({ card: "worker" }), { ...view, workspace: "desk" })).toBeNull();
     expect(sessionItemOf(rest(), agents as never, "gone")).toBeNull();
   });
 });

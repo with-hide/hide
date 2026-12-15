@@ -53,10 +53,9 @@ export function DeskPaneList({ actions, children }: { actions: Actions; children
   const checkout = useShellStore((s) => (list ? checkoutOfPane(s.rest, list.pane)?.checkout.path ?? null : null));
   const listActions = useMemo((): ListActions | null => {
     if (!list) return null;
-    const sessions = [...list.model.work, ...list.model.missions.flatMap((one) => one.sessions)];
     return {
       onMission: (mission) => actions.openMission(mission),
-      onSession: (child) => actions.openSessionBeside(list.pane, child, sessions.find((one) => one.pane === child)?.name ?? child),
+      onSession: (child) => actions.openSessionBeside(list.pane, child),
       onPull: (pull) => actions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, { pane: list.pane }),
       onTab: (display) => actions.focusView(display.id),
     };

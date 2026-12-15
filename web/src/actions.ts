@@ -118,7 +118,7 @@ import { isLocalNetworkHost } from "./loopbackHost";
 import type { PairingVerb } from "./pairing";
 import type { DispatchFn } from "./ws";
 import { closeShortcutPolicy, drawnViews, keyboardCommandOwner, keyboardInputRevision, keyboardOwner, newTabPolicy } from "./viewFocus";
-import { focusTerminal } from "./terminals";
+import { focusTerminal, terminalShownBeside } from "./terminals";
 import { zoomViewer } from "./viewers/viewerZoom";
 import { submitDrop, type CapturedDrop } from "./explorerDrop";
 import {
@@ -2193,21 +2193,22 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
     /**
      * A session pressed inside another session or a mission on a desk (the
-     * list beside the desk, a pane head's children chip, a map's `터미널`;
-     * operator decision 2026-12-15): it opens as a tab of the desk `at`
-     * names, by default `source`'s, whose session stays where it is and
-     * which the tab belongs to. One already in a tab on screen is gone to
-     * instead, since a pane shows in one place, and so is one with no desk
-     * in front to open on or no pane the catalog lists.
+     * list beside the desk, a pane head's children and plan chips, a name in
+     * its conversation, a map's `터미널`; operator decision 2026-12-15): it
+     * opens as a tab of the desk `at` names, by default `source`'s, whose
+     * session stays where it is and which the tab belongs to. One already in
+     * a tab on screen is gone to instead, since a pane shows in one place,
+     * and so is one with no desk in front to open on, one no catalog lists,
+     * and one with a screen of its own (an automation's run, Hide AI's).
      */
-    openSessionBeside(source: string | null, target: string, label: string, at: import("./snapshot").DetailPlace = source ? { pane: source } : "here") {
-      const item = sessionItemOf(rest(), useShellStore.getState().agents, target);
-      if (!item || !workspaceInFront() || ui().overviewOpen || paneInShownTab(rest(), target)) {
-        if (source) followRelation(source, target, label);
-        else openAgent(target);
-        return;
-      }
-      openDetail(item, at);
+    openSessionBeside(source: string | null, target: string, at: import("./snapshot").DetailPlace = source ? { pane: source } : "here") {
+      const state = useShellStore.getState();
+      const agent = agentsByPane(allPaneAgents(state.agents, state.rest?.status?.remote)).get(target);
+      if (homeOpening(state.rest, agent) || automationOpening(state.automations, agent)) return this.openListedAgent(target);
+      const item = sessionItemOf(state.rest, state.agents, target);
+      if (item && workspaceInFront() && !ui().overviewOpen && !paneInShownTab(state.rest, target)) return openDetail(item, at);
+      if (source) followRelation(source, target, agent?.identity_label ?? target);
+      else openAgent(target);
     },
 
     dismissOpening() {
@@ -3001,7 +3002,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const selected = ui().paneConversation;
       useUiStore.setState({ paneConversation: selected?.paneId === paneId ? null : { paneId, session: row.thread_identity }, ...(selected?.paneId === paneId ? { sessionDrafts: visitSessionTerminal(ui().sessionDrafts, paneId) } : {}) });
       if (selected?.paneId === paneId) focusTerminal(paneId);
-      else this.focusPane(paneId);
+      // In a session's tab on a desk the conversation's box takes the keys once it stands, and no pane is chosen for it.
+      else if (!terminalShownBeside(paneId)) this.focusPane(paneId);
     },
 
     /**

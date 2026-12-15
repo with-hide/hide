@@ -113,7 +113,7 @@ export function CardBody({ item, ownerPane = null, actions }: { item: DetailItem
   const ownerRow = useShellStore((s) => (ownerPane ? s.agents.find((row) => row.pane_id === ownerPane) ?? null : null));
   const owner: ViewOpener | null = ownerRow ? { name: ownerRow.identity_label, provider: ownerRow.agent_kind, device_id: ownerRow.device_id, pane_id: ownerRow.pane_id, resumable: false } : null;
   // A `터미널` inside a map or a plan opens its session on this desk, the session beside it staying where it is.
-  const mapActions = useMemo(() => withActions(actions, { openAgent: (pane) => actions.openSessionBeside(null, pane, "", "here") }), [actions]);
+  const mapActions = useMemo(() => withActions(actions, { openAgent: (pane) => actions.openSessionBeside(null, pane, "here") }), [actions]);
   if (item.kind === "session") {
     return <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground" data-card={item.kind}><SessionCard item={item} actions={actions} /></div>;
   }

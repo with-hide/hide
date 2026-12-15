@@ -7,7 +7,7 @@ import { areasOf, findArea } from "./areaLayout";
 import { drawnPair } from "./pairView";
 import { agentsByPane, allAgents } from "./paneAgents";
 import { sessionOfAgent } from "./sessionWork";
-import { catalogWorkspaces, frontTabs, type AgentRow, type DetailItem, type PaneRow, type SnapshotRest, type Tab } from "./snapshot";
+import { catalogWorkspaces, frontCheckout, frontTabs, type AgentRow, type DetailItem, type PaneRow, type SnapshotRest, type Tab } from "./snapshot";
 import type { KeyboardOwner } from "./viewFocus";
 import { workspaceViewOf } from "./workspace";
 
@@ -53,7 +53,7 @@ function shownTabs(rest: SnapshotRest | null): Tab[] {
 
 /** The pane of the session's tab in front of the View area the keyboard is in, whose chords (⌘J, ⌘F, the text size) act on it; null anywhere else. */
 export function keyboardSession(rest: SnapshotRest | null, owner: KeyboardOwner): string | null {
-  if (owner.kind !== "view") return null;
+  if (owner.kind !== "view" || owner.workspace !== frontCheckout(rest)?.id) return null;
   const layout = workspaceViewOf(rest)?.layout;
   const area = layout ? findArea(layout.root, owner.areaId) : null;
   const card = area?.displays.find((display) => display.id === area.active)?.card;

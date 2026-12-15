@@ -162,12 +162,10 @@ impl Runtime {
                 None => SessionCard::Same,
             };
         }
-        let asleep = self
-            .snapshot
-            .navigator
-            .sleeping_sessions
-            .iter()
-            .any(|one| one.node_id == session.device_id && one.session_id == session.session_id);
+        let asleep =
+            self.snapshot.navigator.sleeping_sessions.iter().any(|one| {
+                one.node_id == session.device_id && one.session_id == session.session_id
+            });
         if asleep || !self.machine_lists_panes(&terminal.device_id) {
             return SessionCard::Same;
         }

@@ -85,7 +85,7 @@ Regression owners are `runtime/tests/desk_views.rs`, `runtime/tests/unseen_views
 ## A session as a View
 
 A session pressed inside another session or its mission opens as a tab of that session's desk, and the session it was pressed in stays where it is (operator decision 2026-12-15, replacing the 2026-12-11 rule that a child's line goes to the child's pane).
-The places are a child's line, under its mission or 작업, in the list beside the desk; a row of a pane head's children chip; and every `터미널` of a mission's map or a plan's steps open as a card on the desk.
+The places are a child's line, under its mission or 작업, in the list beside the desk; a row of a pane head's children chip and a step's agent in its plan chip; a session named in a pane's conversation; and every `터미널` of a mission's map or a plan's steps open as a card on the desk.
 The sidebar, ⌘K, the mission screen and a pane band's Open still go to the session's own tab.
 The tab wears the session's state and its agent's mark before its name, and its body is the session's pane as its own tab draws it (`PaneView`, through `web/src/SessionPaneCard.tsx`): the same head, turn row, terminal and conversation (⌘J), sleep and reconnect, with ↗ (`원래 화면에서 보기`), which goes to its own tab, in place of ✕, the grip, ◧ and the zoom, which arrange that tab.
 A session has one terminal, so it is moved here while the tab is in front and fits this width, and takes its own tab's size back there.
