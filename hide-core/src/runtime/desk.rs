@@ -309,6 +309,9 @@ struct Ended {
 
 struct Turn {
     tag: u64,
+    /// What this prompt was given. An edit while it runs belongs to
+    /// the next turn, even if this one finishes successfully.
+    guide: String,
     /// The thread it answers in.
     thread: u64,
     agent: AdapterId,
@@ -2332,6 +2335,7 @@ impl Runtime {
             tag,
             thread,
             agent,
+            guide: opening.guide,
             message,
             order,
             to_agent,
@@ -2431,6 +2435,7 @@ impl Runtime {
             tag,
             thread,
             agent,
+            guide: String::new(),
             message: None,
             order: None,
             to_agent: None,
@@ -2725,11 +2730,11 @@ impl Runtime {
         let Some(held) = self.desk.seats.get_mut(seat) else {
             return;
         };
-        let Some((thread, agent)) = held
+        let Some((thread, agent, guide)) = held
             .turn
             .as_ref()
             .filter(|turn| turn.kind == hide_desk::commands::Kind::Message)
-            .map(|turn| (turn.thread, turn.agent))
+            .map(|turn| (turn.thread, turn.agent, turn.guide.clone()))
         else {
             return;
         };
@@ -2757,7 +2762,6 @@ impl Runtime {
         // An ordinary message's turn that ended done handed the session the
         // current instructions, with it or before it, new or replacing older
         // ones; only now does the thread keep that its session has them.
-        let guide = hide_desk::instructions_digest();
         if line.guide.as_deref() != Some(guide.as_str()) {
             line.guide = Some(guide);
             changed = true;
@@ -4709,6 +4713,7 @@ impl Runtime {
         let thread = self.test_thread();
         self.desk.test_seat_mut().turn = Some(Turn {
             tag: 1,
+            guide: hide_desk::instructions_digest(),
             thread,
             agent: AdapterId::CLAUDE,
             message: None,

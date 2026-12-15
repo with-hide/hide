@@ -324,6 +324,43 @@ mod tests {
     }
 
     #[test]
+    fn editing_words_during_an_answer_refreshes_the_same_session_once() {
+        use super::super::seat::{SeatReport, TurnOutcome};
+        use super::super::tests::opened;
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, rx) = started(root.path());
+        let send = |runtime: &mut super::Runtime, text| {
+            call(
+                runtime,
+                json!({"send":{"source":"conversation","text":text}}),
+            )
+            .unwrap();
+            sent(&rx)
+        };
+        let first = send(&mut runtime, "first");
+        opened(&mut runtime, first.adapter);
+        call(
+            &mut runtime,
+            json!({"bot_edit":{"id":"hide","words":"use short answers"}}),
+        )
+        .unwrap();
+        let finish = |runtime: &mut super::Runtime, tag| {
+            runtime.test_seat_report(SeatReport::TurnEnded {
+                tag,
+                outcome: TurnOutcome::Done,
+            });
+        };
+        finish(&mut runtime, first.tag);
+        let next = send(&mut runtime, "next");
+        assert_eq!(next.thread, first.thread);
+        assert_eq!(next.resume.as_deref(), Some("claude-session"));
+        assert!(next.retell);
+        assert_eq!(next.bot.brief.words, "use short answers");
+        finish(&mut runtime, next.tag);
+        assert!(!send(&mut runtime, "third").retell);
+    }
+
+    #[test]
     fn cancelling_a_bot_draft_removes_its_line_without_returning_its_words() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, rx) = started(root.path());

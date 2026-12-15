@@ -30,6 +30,9 @@ A draft omits current previews that could reveal later words.
 If a session opened while the operator was typing, its first prompt takes the handover at send time.
 Only a blocked conversation can continue on another ready agent by explicit choice, keeping its queue and marking the switch like a profile change.
 Agent and profile defaults govern new threads, while a compatible model and effort follow the bot.
+The conversation includes the bot's words, default project and enabled Memory in the existing guide digest.
+The next ordinary turn gives a changed guide even on a running session.
+A completed turn records the version it actually took, so an edit during an answer waits for the following message.
 Only a question card or permission calls the operator from the conversation.
 The bot's unread dot and mark-all-read include it, as does weekly cost, outside thread counts.
 

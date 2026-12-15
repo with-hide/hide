@@ -2179,6 +2179,22 @@ impl Runtime {
             DeskBox::Thread(thread) => self.desk.threads.parts(*thread),
             DeskBox::Post(_) => None,
         };
+        let (recent, bot) = match of {
+            DeskBox::Thread(thread) => (
+                self.desk_recent_threads(*thread),
+                self.desk_bot_seat(*thread),
+            ),
+            DeskBox::Post(bot) => (
+                self.desk_bot_recent_threads(bot, None),
+                self.desk_bot_seat_of(bot),
+            ),
+        };
+        let guide = if line.is_some_and(|(line, _)| line.is_conversation()) {
+            bot.brief
+                .conversation_digest(bot.memory.as_ref().map(|m| m.memory.id.as_str()))
+        } else {
+            hide_desk::instructions_digest()
+        };
         let (carried, resume, retell, known) = match line {
             Some((line, body)) => (
                 if line.is_conversation() {
@@ -2190,23 +2206,13 @@ impl Runtime {
                     body.conversation.carried()
                 },
                 line.session.clone(),
-                line.session.is_some()
-                    && line.guide.as_deref() != Some(hide_desk::instructions_digest().as_str()),
+                line.session.is_some() && line.guide.as_deref() != Some(guide.as_str()),
                 line.profile_name.clone(),
             ),
             None => (None, None, false, None),
         };
-        let (recent, bot) = match of {
-            DeskBox::Thread(thread) => (
-                self.desk_recent_threads(*thread),
-                self.desk_bot_seat(*thread),
-            ),
-            DeskBox::Post(bot) => (
-                self.desk_bot_recent_threads(bot, None),
-                self.desk_bot_seat_of(bot),
-            ),
-        };
         Opening {
+            guide,
             carried,
             recent,
             resume,
@@ -3129,6 +3135,7 @@ impl Runtime {
 
 /// What a new process opens with ([`Runtime::desk_opening`]).
 pub(super) struct Opening {
+    pub(super) guide: String,
     pub(super) carried: Option<String>,
     pub(super) recent: hide_desk::Recent,
     pub(super) resume: Option<String>,
