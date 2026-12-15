@@ -504,7 +504,9 @@ fn agy_duration_ms(text: &str) -> Option<u64> {
         let digits = rest.find(|c: char| !c.is_ascii_digit())?;
         let value: u64 = rest[..digits].parse().ok()?;
         rest = &rest[digits..];
-        let unit = rest.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(rest.len());
+        let unit = rest
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(rest.len());
         let scale = match &rest[..unit] {
             "ms" => 1,
             "s" => 1_000,
@@ -749,19 +751,28 @@ mod tests {
     #[test]
     fn an_agy_command_runs_from_its_running_step_until_its_message() {
         assert_eq!(
-            agy_marks(&agy_started("RUNNING", "bash scripts/verify-web.sh site test")),
+            agy_marks(&agy_started(
+                "RUNNING",
+                "bash scripts/verify-web.sh site test"
+            )),
             [started(AGY_TASK)]
         );
         // A finished step that quotes the words (a command that printed a
         // transcript) starts nothing.
         assert!(agy_marks(&agy_started("DONE", "bash x")).is_empty());
         for content in [
-            format!("Task id \"{AGY_TASK}\" finished with result:\nDuration: 47s\nCommand exited with code 2."),
-            format!("Task id \"{AGY_TASK}\" was canceled with result:\nTool execution was canceled"),
+            format!(
+                "Task id \"{AGY_TASK}\" finished with result:\nDuration: 47s\nCommand exited with code 2."
+            ),
+            format!(
+                "Task id \"{AGY_TASK}\" was canceled with result:\nTool execution was canceled"
+            ),
         ] {
             assert_eq!(
                 agy_marks(&agy_sent(AGY_TASK, &content)),
-                [WakeMark::Ended { id: AGY_TASK.into() }]
+                [WakeMark::Ended {
+                    id: AGY_TASK.into()
+                }]
             );
         }
         // A command past its call's time goes on running.
@@ -782,7 +793,10 @@ mod tests {
     fn an_agy_timer_runs_until_its_prompt_or_its_due_time() {
         let at = crate::parse_rfc3339_unix_ms("2026-12-15T00:51:38Z").unwrap();
         assert_eq!(
-            agy_marks(&agy_started("RUNNING", "Timer: 6m, Prompt: Check if origin/m157 moved")),
+            agy_marks(&agy_started(
+                "RUNNING",
+                "Timer: 6m, Prompt: Check if origin/m157 moved"
+            )),
             [WakeMark::Started {
                 id: AGY_TASK.into(),
                 expires_at_unix_ms: Some(at + 6 * 60_000),
@@ -796,7 +810,9 @@ mod tests {
         // A timer ends with its own prompt, sent as its message.
         assert_eq!(
             agy_marks(&agy_sent(AGY_TASK, "Check if origin/m157 moved")),
-            [WakeMark::Ended { id: AGY_TASK.into() }]
+            [WakeMark::Ended {
+                id: AGY_TASK.into()
+            }]
         );
     }
 

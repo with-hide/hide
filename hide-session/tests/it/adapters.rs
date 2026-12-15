@@ -1029,39 +1029,106 @@ mod wake_devices {
                 "created_at": "2026-12-15T00:51:38Z", "content": content})
         };
         let started = |n: u32, description: &str| {
-            step(n, "GENERIC", "RUNNING", "MODEL", format!(
-                "Created At: 2026-12-15T09:51:38+09:00\nTool is running as a background task with task id: {}\nTask Description: {description}\nTask logs are available at: file:///x/task-{n}.log", task(n)))
+            step(
+                n,
+                "GENERIC",
+                "RUNNING",
+                "MODEL",
+                format!(
+                    "Created At: 2026-12-15T09:51:38+09:00\nTool is running as a background task with task id: {}\nTask Description: {description}\nTask logs are available at: file:///x/task-{n}.log",
+                    task(n)
+                ),
+            )
         };
         let message = |index: u32, sender: &str, content: &str| {
-            step(index, "SYSTEM_MESSAGE", "DONE", "SYSTEM", format!(
-                "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-15T00:57:44Z sender={sender} priority=MESSAGE_PRIORITY_HIGH content={content}\n</SYSTEM_MESSAGE>"))
+            step(
+                index,
+                "SYSTEM_MESSAGE",
+                "DONE",
+                "SYSTEM",
+                format!(
+                    "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-15T00:57:44Z sender={sender} priority=MESSAGE_PRIORITY_HIGH content={content}\n</SYSTEM_MESSAGE>"
+                ),
+            )
         };
-        let first = step(0, "USER_INPUT", "DONE", "USER_EXPLICIT", "<USER_REQUEST>\nwork\n</USER_REQUEST>".into());
-        let prompt = step(73, "USER_INPUT", "DONE", "USER_EXPLICIT", "<USER_REQUEST>\ngo on\n</USER_REQUEST>".into());
-        let restarted = message(75, "system", "[Notice] All your subagents and background tasks have been stopped due to server restart.");
+        let first = step(
+            0,
+            "USER_INPUT",
+            "DONE",
+            "USER_EXPLICIT",
+            "<USER_REQUEST>\nwork\n</USER_REQUEST>".into(),
+        );
+        let prompt = step(
+            73,
+            "USER_INPUT",
+            "DONE",
+            "USER_EXPLICIT",
+            "<USER_REQUEST>\ngo on\n</USER_REQUEST>".into(),
+        );
+        let restarted = message(
+            75,
+            "system",
+            "[Notice] All your subagents and background tasks have been stopped due to server restart.",
+        );
         // 2026-12-15T00:51:38Z, when the timer started, and six minutes on.
         let timer_due = 1_797_295_898_000 + 6 * 60_000;
 
         let read = |records: &[serde_json::Value]| {
             let contents: String = records.iter().map(|record| format!("{record}\n")).collect();
             let mut tracker = hide_session::turns::TurnTracker::default();
-            for (offset, mark) in hide_session::parse_events(Agent::Antigravity, &contents).turn_marks {
+            for (offset, mark) in
+                hide_session::parse_events(Agent::Antigravity, &contents).turn_marks
+            {
                 tracker.fold(offset, &mark);
             }
             tracker
         };
         let mut records = vec![first, started(97, "bash scripts/verify-web.sh site test")];
         assert_eq!(read(&records).wake_expiries(), [None], "a command runs");
-        records.push(message(98, &task(97), "Background command is still running after 600s: bash scripts/verify-web.sh site test"));
-        assert_eq!(read(&records).wake_expiries(), [None], "and goes on past its call's time");
-        records.push(message(102, &task(97), &format!("Task id \"{}\" was canceled with result:\nTool execution was canceled", task(97))));
-        assert_eq!(read(&records).wake_expiries(), [], "until its message ends it");
+        records.push(message(
+            98,
+            &task(97),
+            "Background command is still running after 600s: bash scripts/verify-web.sh site test",
+        ));
+        assert_eq!(
+            read(&records).wake_expiries(),
+            [None],
+            "and goes on past its call's time"
+        );
+        records.push(message(
+            102,
+            &task(97),
+            &format!(
+                "Task id \"{}\" was canceled with result:\nTool execution was canceled",
+                task(97)
+            ),
+        ));
+        assert_eq!(
+            read(&records).wake_expiries(),
+            [],
+            "until its message ends it"
+        );
 
-        records.push(started(308, "Timer: 6m, Prompt: Check if origin/m157/relay-door moved"));
-        assert_eq!(read(&records).wake_expiries(), [Some(timer_due)], "a timer runs until it is due");
+        records.push(started(
+            308,
+            "Timer: 6m, Prompt: Check if origin/m157/relay-door moved",
+        ));
+        assert_eq!(
+            read(&records).wake_expiries(),
+            [Some(timer_due)],
+            "a timer runs until it is due"
+        );
         let mut fired = records.clone();
-        fired.push(message(311, &task(308), "Check if origin/m157/relay-door moved"));
-        assert_eq!(read(&fired).wake_expiries(), [], "a timer ends with its prompt");
+        fired.push(message(
+            311,
+            &task(308),
+            "Check if origin/m157/relay-door moved",
+        ));
+        assert_eq!(
+            read(&fired).wake_expiries(),
+            [],
+            "a timer ends with its prompt"
+        );
 
         records.push(prompt);
         records.push(restarted);
