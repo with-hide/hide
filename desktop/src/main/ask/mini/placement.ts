@@ -29,3 +29,11 @@ export function miniOtherEdge(platform: NodeJS.Platform, workArea: Rectangle, fl
   if (!flipped) return miniBounds(platform, workArea);
   return miniBounds(platform === "darwin" ? "win32" : "darwin", workArea);
 }
+
+/**
+ * Whether a step's point lies under the mini's window, the room for its shadow included: a click there would reach what is
+ * below, but only once the window has let the mouse through, so the mini moves away first all the same.
+ */
+export function miniUnder(window: Rectangle, at: { x: number; y: number }): boolean {
+  return at.x >= window.x && at.x <= window.x + window.width && at.y >= window.y && at.y <= window.y + window.height;
+}

@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { MINI_WINDOW } from "../../../../../web/src/ask/hostMini";
-import { miniBounds, miniUrl } from "./placement";
+import { CardPointer } from "../cardPointer";
+import { miniBounds, miniUnder, miniUrl } from "./placement";
 
 const area = { x: 0, y: 25, width: 1512, height: 920 };
 
@@ -14,6 +15,21 @@ it("stands near the top right on macOS and just above the taskbar on Windows, it
 
 it("keeps its card on a display narrower than the mini and on one left of the main display", () => {
   expect(card(miniBounds("darwin", { x: -1000, y: 0, width: 300, height: 800 }))).toEqual({ x: -1000, y: 12, width: 300, height: MINI_WINDOW.height });
+});
+
+it("counts the room for its shadow as under it, so a step's point there moves it away", () => {
+  const window = miniBounds("darwin", area);
+  expect([miniUnder(window, { x: window.x + 2, y: window.y + 2 }), miniUnder(window, { x: window.x - 1, y: window.y + 2 })]).toEqual([true, false]);
+});
+
+it("takes the first click when it shows under a pointer that already stands there, and lets one beside its card through", () => {
+  const calls: unknown[][] = [];
+  const bounds = miniBounds("darwin", area);
+  const pointer = new CardPointer({ getBounds: () => bounds, isDestroyed: () => false, setIgnoreMouseEvents: (...args: unknown[]) => void calls.push(args) });
+  pointer.placed({ x: bounds.x + 300, y: bounds.y + 40 });
+  expect(calls).toEqual([]);
+  pointer.placed({ x: bounds.x + 5, y: bounds.y + 40 });
+  expect(calls).toEqual([[true, { forward: true }]]);
 });
 
 it("loads the shell's page with mini=1, keeping the token in the hash, for one of the four languages only", () => {

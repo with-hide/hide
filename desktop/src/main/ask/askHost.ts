@@ -26,14 +26,15 @@
 import path from "node:path";
 import { BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, shell, systemPreferences, type IpcMainEvent, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
-import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_POINTER_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import { ASK_WINDOW, type AskImage, type AskTarget, type AskUpdate } from "../../../../web/src/hostAsk";
 import { loadFailureFields, type LogFields } from "../log";
 import { staticFile } from "../statusPage";
 import { AgentDesktopError, type AdRect, type AdSnapshot, type AgentDesktop } from "./agentDesktop";
 import { askWindowBounds, askWindowResized, askWindowUrl } from "./askWindow";
 import { buildBundle } from "./bundle";
-import { captureScreens, captureWindowPictures, cropShot, windowImage, windowNumber, type ScreenShot, type WindowIcons, type WindowPictures } from "./capture";
+import { captureScreens, captureWindowPictures, cropShot, iconUrl, windowImage, windowNumber, type ScreenShot, type WindowPictures } from "./capture";
+import { CardPointer } from "./cardPointer";
 import { coordsFor, type Coords } from "./coords";
 import { dragRegion, extractPickElements, frontWindow, MAX_PICK_ELEMENTS, inFrontOf, pickable, windowAt, type PickElement, type PickTargetState, type PickWindow } from "./pick";
 import { buildOverlayState } from "./pickPage";
@@ -85,7 +86,7 @@ type Session = {
   /** Each window's own picture, taken from the press, for a window or element pick; it comes in after the pick shows. */
   pictures: Promise<WindowPictures | null>;
   /** Each window's app icon, once the pictures are in. */
-  icons: WindowIcons;
+  icons: Map<number, string>;
   /** Windows' visible frames once read; macOS's bounds are the frames. */
   frames: Promise<Map<string, AdRect>> | null;
   displays: AdRect[];
@@ -132,12 +133,15 @@ const STOP_DEADLINE_MS = 3_000;
 
 let sessions = 0;
 
+const sameRect = (a: AdRect, b: AdRect) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+
 export class AskHost {
   private session: Session | null = null;
   /** Bumped by every end of a pick, so work for an earlier one stops (see the top of this file). */
   private generation = 0;
   private pressing = false;
   private ask: BrowserWindow | null = null;
+  private pointer: CardPointer | null = null;
   /** The height the small window's page last asked for its card: kept here, never read back from the window, whose size a scaled display rounds. */
   private askHeight: number = ASK_WINDOW.initialHeight;
   private askUrl: string | null = null;
@@ -175,6 +179,9 @@ export class AskHost {
       // The overlay stands over every window, the settings among them.
       this.endPicking("settings");
       this.openPrivacy("accessibility");
+    });
+    ipcMain.on(ASK_POINTER_CHANNEL, (event, over: unknown) => {
+      if (this.fromAsk(event) && typeof over === "boolean" && this.ask?.isVisible()) this.pointer?.set(over);
     });
     ipcMain.on(ASK_HEIGHT_CHANNEL, (event, height: unknown) => {
       if (!this.fromAsk(event) || !this.ask) return;
@@ -240,10 +247,10 @@ export class AskHost {
       const front = frontWindow(windows, process.platform !== "darwin" || stack !== null);
       // Pictures are kept only for the windows a pick can take.
       const kept = new Set(windows.map((window) => windowNumber(window.id)));
-      const icons: WindowIcons = new Map();
+      const icons = new Map<number, string>();
       const pictures = taking.then((taken) => {
         for (const number of [...(taken?.pictures.keys() ?? [])]) if (!kept.has(number)) taken!.pictures.delete(number);
-        for (const [number, icon] of taken?.icons ?? []) if (kept.has(number)) icons.set(number, icon);
+        for (const [number, icon] of taken?.icons ?? []) if (kept.has(number)) icons.set(number, iconUrl(icon));
         if (generation === this.generation) this.deps.log.event("ask.pictures", { window_pictures: taken?.pictures.size ?? 0, icons: icons.size, after_ms: Date.now() - capturedAt });
         if (this.ask && !this.ask.isDestroyed()) this.ask.setContentProtection(false);
         return taken?.pictures ?? null;
@@ -265,6 +272,11 @@ export class AskHost {
       if (this.session !== session) return;
       this.showAsk(pageUrl, coords.toDip(front.bounds));
       void this.read(session, session.target);
+      // A pick told before the pictures were in (a region's has its own) gets its app's icon with them.
+      void pictures.then(() => {
+        const icon = icons.get(windowNumber(session.target.window.id));
+        if (this.session === session && icon && this.last?.session === session.id && this.last.pick === session.pick && this.last.icon === null) this.send({ ...this.last, icon });
+      });
       // Windows' frames come later than the list; the outline and the hits follow them once they are in.
       void frames?.then((map) => this.applyFrames(session, map));
     } catch (error) {
@@ -411,7 +423,10 @@ export class AskHost {
     // The screen it opens on is the pick's own: a region or element on another display takes the small window there.
     const nativeRect = target.kind === "region" ? target.region : target.kind === "element" ? target.element.hitBounds : target.window.bounds;
     const dip = session.coords.toDip(nativeRect);
-    if (this.ask && !this.ask.isDestroyed()) this.ask.setBounds(askWindowBounds(dip, screen.getDisplayMatching(dip).workArea, this.askHeight));
+    if (this.ask && !this.ask.isDestroyed()) {
+      this.ask.setBounds(askWindowBounds(dip, screen.getDisplayMatching(dip).workArea, this.askHeight));
+      this.pointer?.placed(screen.getCursorScreenPoint());
+    }
     void this.read(session, target);
   }
 
@@ -459,13 +474,17 @@ export class AskHost {
     // What the press took of the pick shows while its text is still read: a region's at once, a window's or an element's
     // once the windows' pictures are in.
     const needsWindowPicture = target.kind === "window" || target.kind === "element";
-    const reading = (preview: AskImage | null) => this.sendPick(session, picked.window, { state: "reading", target: chip, preview });
-    reading(this.pictureOf(session, target, target.window, null));
+    let preview: { image: AskImage; of: AdRect } | null = null;
+    const reading = (image: AskImage | null, of: AdRect) => {
+      preview = image && { image, of };
+      this.sendPick(session, picked.window, { state: "reading", target: chip, preview: image });
+    };
+    reading(this.pictureOf(session, target, target.window, null), target.window.bounds);
     let answered = false;
     if (needsWindowPicture) void session.pictures.then((pictures) => {
       if (answered || !current()) return;
-      const preview = this.pictureOf(session, session.target, session.target.window, pictures);
-      if (preview) reading(preview);
+      const image = this.pictureOf(session, session.target, session.target.window, pictures);
+      if (image) reading(image, session.target.window.bounds);
     });
     const [read, frames, pictures] = await Promise.all([this.readWindow(session, target.window), session.frames ?? Promise.resolve(null), needsWindowPicture ? session.pictures : Promise.resolve(null)]);
     answered = true;
@@ -479,7 +498,9 @@ export class AskHost {
     // On Windows the frame DWM gave, else the list's bounds marked approximate; macOS's bounds are the frame.
     const frame = frames?.get(target.window.id);
     const window = { ...target.window, bounds: frame ?? target.window.bounds };
-    const image = this.pictureOf(session, target, window, pictures);
+    // The picture shown is the one sent, cut again only when Windows' frame moved the window's edge meanwhile.
+    const shown = preview as { image: AskImage; of: AdRect } | null;
+    const image = shown && sameRect(shown.of, window.bounds) ? shown.image : this.pictureOf(session, target, window, pictures);
     // Neither text nor a picture says nothing about the pick: it failed, and another pick or press may do better.
     if (!read.snapshot && !image) {
       this.sendPick(session, window, { state: "failed", target: chip, failure: "read" });
@@ -546,7 +567,8 @@ export class AskHost {
 
   /** A state of the session's pick, with its window's icon once the system gave it. */
   private sendPick(session: Session, window: PickWindow, state: Pick<AskUpdate, "state" | "target"> & Partial<Pick<AskUpdate, "preview" | "bundle" | "failure">>): void {
-    this.send({ session: session.id, pick: session.pick, picking: true, icon: session.icons.get(windowNumber(window.id)) ?? null, preview: null, bundle: null, failure: null, ...state });
+    const room = this.ask && !this.ask.isDestroyed() ? screen.getDisplayMatching(this.ask.getBounds()).workArea.height : ASK_WINDOW.maxHeight;
+    this.send({ session: session.id, pick: session.pick, picking: true, maxHeight: Math.min(ASK_WINDOW.maxHeight, room), icon: session.icons.get(windowNumber(window.id)) ?? null, preview: null, bundle: null, failure: null, ...state });
   }
 
   private send(update: AskUpdate): void {
@@ -561,7 +583,7 @@ export class AskHost {
    * while the hotkey stays on, Escape is released; the small window stays for
    * the answer (`sent`) or goes too (`close`).
    */
-  private endPicking(why: "sent" | "escape" | "page" | "settings" | "closed" | "quit" | "failed" | "load_failed"): void {
+  private endPicking(why: "sent" | "escape" | "page" | "settings" | "closed" | "quit" | "failed" | "load_failed" | "page_gone"): void {
     const session = this.session;
     this.session = null;
     this.generation += 1;
@@ -587,7 +609,7 @@ export class AskHost {
     if (this.ask && !this.ask.isDestroyed()) this.ask.setAlwaysOnTop(false);
   }
 
-  private close(why: "escape" | "page" | "load_failed"): void {
+  private close(why: "escape" | "page" | "load_failed" | "page_gone"): void {
     this.endPicking(why);
     const ask = this.ask;
     if (!ask || ask.isDestroyed() || !ask.isVisible()) return;
@@ -596,6 +618,7 @@ export class AskHost {
     ask.blur();
     // Hidden, not closed: the page keeps what was typed for the next press.
     ask.hide();
+    this.pointer?.hidden();
     this.deps.windowsChanged();
   }
 
@@ -755,16 +778,24 @@ export class AskHost {
         this.endPicking("closed");
         this.deps.windowsChanged();
       });
-      // A page that did not load is not kept: the pick ends and the next press makes the window again.
-      window.loadURL(url).catch((error: unknown) => {
-        this.deps.log.event("ask.load_failed", loadFailureFields(error));
+      // A page that did not load, or went, is not kept: the pick ends and the next press makes the window again.
+      const lost = (why: "load_failed" | "page_gone") => {
         if (this.ask !== window) return;
-        if (this.session) this.endPicking("load_failed");
+        if (this.session) this.endPicking(why);
         this.dropAsk();
         this.deps.windowsChanged();
+      };
+      window.loadURL(url).catch((error: unknown) => {
+        this.deps.log.event("ask.load_failed", loadFailureFields(error));
+        lost("load_failed");
+      });
+      window.webContents.on("render-process-gone", (_event, details) => {
+        this.deps.log.event("ask.page_gone", { reason: details.reason });
+        lost("page_gone");
       });
       this.ask = window;
       this.askUrl = url;
+      this.pointer = new CardPointer(window);
     } else {
       this.ask.setBounds(bounds);
     }
@@ -772,6 +803,7 @@ export class AskHost {
     this.ask.setAlwaysOnTop(true, "screen-saver");
     // Kept out of the windows' pictures still being taken (`press`), and shown to a screen share again once they are in.
     this.ask.setContentProtection(true);
+    this.pointer?.placed(screen.getCursorScreenPoint());
     if (this.deps.showInactive) this.ask.showInactive();
     else {
       this.ask.show();

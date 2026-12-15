@@ -301,6 +301,8 @@ export type AskUpdate = {
   icon: string | null;
   /** While its text is still read, the picture the press took of the pick, once it is in; a ready pick's is its bundle's. */
   preview: AskImage | null;
+  /** The most the card may take on the display it stands on, in CSS pixels. */
+  maxHeight: number;
   bundle: AskBundle | null;
   /** Why the read failed: `permission` (macOS Accessibility missing), `read` (the reader answered with an error or nothing). */
   /** `gone`: the element pointed at left its window's list before it was picked (a frame or a redraw crossed the click). */
@@ -322,6 +324,8 @@ export type HideAskBridge = {
   openHide(): void;
   /** macOS's Accessibility settings, for a pick that could not be read for want of it; the pick ends, since its overlay stands over every window. */
   openSettings(): void;
+  /** The pointer came over the card, or left it: elsewhere in the window the mouse belongs to what lies under it. */
+  pointer(over: boolean): void;
   /** The height the page's card needs, in CSS pixels; the host keeps it within `ASK_WINDOW`'s heights and on the screen. */
   setHeight(height: number): void;
 };
@@ -356,9 +360,10 @@ function isTargetElement(value: unknown): boolean {
  */
 export function readAskUpdate(value: unknown): AskUpdate | null {
   if (!isRecord(value)) return null;
-  const { session, pick, picking, state, target, icon, preview, bundle, failure } = value;
+  const { session, pick, picking, state, target, icon, preview, maxHeight, bundle, failure } = value;
   if (typeof session !== "string" || typeof picking !== "boolean" || !isCount(pick)) return null;
   if (!(icon === null || (typeof icon === "string" && icon.startsWith("data:image/png;base64,"))) || !isImage(preview) || (preview !== null && state !== "reading")) return null;
+  if (typeof maxHeight !== "number" || !(maxHeight > 0)) return null;
   if (!isRecord(target) || (target.kind !== "window" && target.kind !== "region" && target.kind !== "element") || typeof target.app !== "string" || typeof target.title !== "string") return null;
   if (target.kind === "element" ? !isTargetElement(target.element) : target.element !== undefined) return null;
   // Each state carries exactly what it says: reading nothing yet, ready its bundle, failed its reason.

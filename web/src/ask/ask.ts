@@ -6,6 +6,7 @@
 import { askBundleText, askElementLabel, shownAppName, type AskBundle, type AskUpdate } from "../hostAsk";
 import type { AttachmentInput } from "../attachments";
 import type { DeskThreadCall } from "../deskThreadCall";
+import type { DeskItem } from "../snapshot";
 import type { TFunction } from "i18next";
 import { composingKey } from "../keys";
 
@@ -60,6 +61,33 @@ export function targetWords(update: AskUpdate, t: TFunction<"translation">): { n
   const count = update.bundle.pieces.filter((piece) => piece.text.trim() !== "").length;
   // The picture itself says there is one.
   return { name, detail: t("ask.target.read", { count }) };
+}
+
+/**
+ * Where the bot's last answer starts in a conversation, as the item that comes first: the answer itself, or a card it asked
+ * with, which stands before it in the page and is drawn inside it. With no answer yet it is the operator's newest message,
+ * the thread's first (`head`) when it is the only one. An item's id names it and never orders it (`next_id` in
+ * `hide-core/src/desk.rs`), so every place is read from the page.
+ */
+export function lastAnswerStart(items: readonly DeskItem[], head: number | null): number | null {
+  const answer = items.findLastIndex((item) => item.kind === "reply");
+  if (answer < 0) return items.findLast((item) => item.kind === "user")?.id ?? head;
+  const reply = items[answer] as Extract<DeskItem, { kind: "reply" }>;
+  const held = new Set((reply.lines ?? []).flatMap((line) => (line.kind === "item" ? [line.id] : [])));
+  return (items.find((item, index) => index < answer && held.has(item.id)) ?? reply).id;
+}
+
+/**
+ * The conversation from item `start` on, by its place: the page's items, with the thread's first message before them
+ * (`head`) when it starts there. A page without that item was either read before the item was made, and then null, or the
+ * item has left it by its front, and then all of the page: an id made later tells the second, since ids are given in the
+ * order items are made.
+ */
+export function talkFrom(items: readonly DeskItem[], head: number | null, start: number): { head: boolean; items: readonly DeskItem[] } | null {
+  if (start === head) return { head: true, items };
+  const at = items.findIndex((item) => item.id === start);
+  if (at >= 0) return { head: false, items: items.slice(at) };
+  return items.some((item) => item.id > start) ? { head: false, items } : null;
 }
 
 /** The bytes a staged file's name may take, extension included (`safeName` in `../attachments.ts`, the daemon's cap). */

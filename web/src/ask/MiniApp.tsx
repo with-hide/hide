@@ -51,13 +51,14 @@ export type MiniLineProps = {
   onExpand: () => void;
   faded?: boolean;
   platform: string;
+  onPointer?: (over: boolean) => void;
 };
 
 /** The mini's one line as Doop ③ draws it: Hide's face, the dot, the title over one line, the buttons, the expand arrow. */
-export function MiniLine({ tone, title, line, actions, onExpand, faded = false, platform }: MiniLineProps) {
+export function MiniLine({ tone, title, line, actions, onExpand, faded = false, platform, onPointer }: MiniLineProps) {
   const { t } = useInterfaceTranslation();
   return (
-    <WindowCard platform={platform} className={cn("max-w-full min-w-0 transition-opacity", faded && "opacity-(--opacity-dimmed)")} cardClass="min-w-0 py-sm pr-xs pl-md">
+    <WindowCard platform={platform} className={cn("max-w-full min-w-0 transition-opacity", faded && "opacity-(--opacity-dimmed)")} cardClass="min-w-0 py-sm pr-xs pl-md" onPointer={onPointer}>
       <div className="flex min-w-0 flex-1 items-center gap-sm" data-mini={tone}>
         <HideBotFace className="size-(--size-control) rounded-md" />
         <span aria-hidden="true" className={cn("size-(--size-tab-status-dot) shrink-0 rounded-full", DOT[tone])} />
@@ -104,17 +105,17 @@ function useScreenCard(thread: number, id: string): AskCard | null {
 export function MiniApp({ bridge, platform }: { bridge: HideMiniBridge | null; platform: string }) {
   const view = useMiniView(bridge);
   useAskConnection();
-  useAppearance();
+  const known = useAppearance();
   // The host runs a step only once the page drew its `using` view, 멈추기 within reach (review S8).
   const shownId = view && view.kind !== "idle" ? view.id : null;
   const shownKind = view && view.kind !== "idle" ? view.kind : null;
   useEffect(() => {
-    if (shownId && shownKind) bridge?.shown(shownId, shownKind);
-  }, [bridge, shownId, shownKind]);
+    if (known && shownId && shownKind) bridge?.shown(shownId, shownKind);
+  }, [bridge, known, shownId, shownKind]);
   if (!view || view.kind === "idle") return null;
   return (
     // The card keeps to the corner the host put the window in: the top right on macOS, the bottom right on Windows.
-    <div className={cn("flex h-screen justify-end", platform === "win32" ? "items-end" : "items-start")}>
+    <div className={cn("flex h-screen justify-end", !known && "opacity-0", platform === "win32" ? "items-end" : "items-start")}>
       {view.kind === "asking" && view.asked === "thread" && view.threadId !== null ? (
         <ThreadMini key={view.id} view={view} thread={view.threadId} bridge={bridge} platform={platform} />
       ) : (
@@ -147,6 +148,7 @@ function MiniBody({ view, card, thread, bridge, platform }: { view: Exclude<Mini
   // Who takes the answer (review O3): a thread's request only its card, which the core hands back to the host (the mini,
   // Needs You and the phone all press it); a request only the mini asks, the host itself. Until `hided` said which, none.
   const asked = view.kind === "asking" ? view.asked : null;
+  const onPointer = (over: boolean) => bridge?.pointer(over);
   const ready = asked === "mini" || (asked === "thread" && card !== null && !card.answer);
   const answer = async (allow: boolean) => {
     if (sending || !ready) return;
@@ -160,6 +162,7 @@ function MiniBody({ view, card, thread, bridge, platform }: { view: Exclude<Mini
     return (
       <MiniLine
         platform={platform}
+        onPointer={onPointer}
         tone="asking"
         title={t("ask.mini.asking")}
         line={view.line}
@@ -177,6 +180,7 @@ function MiniBody({ view, card, thread, bridge, platform }: { view: Exclude<Mini
     return (
       <MiniLine
         platform={platform}
+        onPointer={onPointer}
         tone="using"
         title={t("ask.mini.using")}
         line={title ?? view.line}
@@ -185,5 +189,5 @@ function MiniBody({ view, card, thread, bridge, platform }: { view: Exclude<Mini
       />
     );
   }
-  return <MiniLine platform={platform} tone={view.outcome === "unconfirmed" ? "done" : view.outcome} title={doneTitle(view, t)} line={title ?? view.line} onExpand={() => void expand()} faded={faded} />;
+  return <MiniLine platform={platform} onPointer={onPointer} tone={view.outcome === "unconfirmed" ? "done" : view.outcome} title={doneTitle(view, t)} line={title ?? view.line} onExpand={() => void expand()} faded={faded} />;
 }

@@ -50,6 +50,8 @@ export type HideMiniBridge = {
   stop(): void;
   /** The expand arrow: Hide's window comes forward on the conversation. */
   expand(): void;
+  /** The pointer came over the card, or left it: elsewhere in the window the mouse belongs to what lies under it. */
+  pointer(over: boolean): void;
 };
 
 declare global {

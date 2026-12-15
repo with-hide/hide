@@ -10,7 +10,11 @@ import { useShellStore } from "./store";
 import { applyTerminalTheme } from "./terminals";
 import { PALETTE_HIDE_CLASS, primaryValue, readColorTheme, readTheme, resolveTheme } from "./theme";
 
-export function useAppearance(): void {
+/**
+ * Draws the page as Hide's appearance says, and answers whether it is known yet: until Hide told it, or could not be
+ * reached, a window that opens over another app draws nothing rather than a theme that is not the operator's.
+ */
+export function useAppearance(): boolean {
   // Appearance is the core's: the stored accent drives the primary token and
   // the stored interface size scales the interface text tokens, so a reload
   // restores both from the snapshot (B4). A value outside what the sheet
@@ -52,4 +56,5 @@ export function useAppearance(): void {
     query.addEventListener("change", apply);
     return () => query.removeEventListener("change", apply);
   }, [storedTheme, storedColorTheme]);
+  return useShellStore((s) => s.rest !== null || (s.connection !== "connecting" && s.connection !== "live"));
 }

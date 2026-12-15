@@ -102,11 +102,16 @@ export function cropShot(shots: readonly ScreenShot[], dip: Rectangle, coords: C
 
 /** Each window's own picture, keyed by its macOS or Windows window number, each at most the bundle's long edge. */
 export type WindowPictures = Map<number, NativeImage>;
-/** Each window's app icon as a PNG `data:` URL, keyed as its picture is; a window the system gave none for has none. */
-export type WindowIcons = Map<number, string>;
+/** Each window's app icon, keyed as its picture is; a window the system gave none for has none. */
+export type WindowIcons = Map<number, NativeImage>;
 
 /** An app icon's pixels: twice the size the small window draws it at. */
 const ICON_PIXELS = 32;
+
+/** An app icon as the PNG `data:` URL the small window draws. */
+export function iconUrl(icon: NativeImage): string {
+  return icon.resize({ width: ICON_PIXELS, height: ICON_PIXELS, quality: "best" }).toDataURL();
+}
 
 /**
  * Every window's own picture, taken at the press in one capture: a window
@@ -123,7 +128,7 @@ export async function captureWindowPictures(): Promise<{ pictures: WindowPicture
     const number = Number(/^window:(\d+):/.exec(source.id)?.[1]);
     if (!Number.isFinite(number)) continue;
     if (!source.thumbnail.isEmpty()) pictures.set(number, source.thumbnail);
-    if (source.appIcon && !source.appIcon.isEmpty()) icons.set(number, source.appIcon.resize({ width: ICON_PIXELS, height: ICON_PIXELS, quality: "best" }).toDataURL());
+    if (source.appIcon && !source.appIcon.isEmpty()) icons.set(number, source.appIcon);
   }
   return { pictures, icons };
 }

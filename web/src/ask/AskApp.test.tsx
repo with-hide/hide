@@ -59,7 +59,7 @@ const bundle: AskBundle = {
   image: { mime: "image/jpeg", data: btoa("jpeg"), width: 10, height: 10, area: [0, 0, 10, 10], scale: 1, source: "window", takenAt: 0, complete: true },
   completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, text: "read", image: "captured" },
 };
-const ready = (session: string, app = "Slack", pick = 0): AskUpdate => ({ session, pick, icon: null, preview: null, picking: true, state: "ready", target: { kind: "window", app, title: "#general" }, bundle: { ...bundle, app: { name: app, pid: 1 } }, failure: null });
+const ready = (session: string, app = "Slack", pick = 0): AskUpdate => ({ session, pick, icon: null, preview: null, maxHeight: 640, picking: true, state: "ready", target: { kind: "window", app, title: "#general" }, bundle: { ...bundle, app: { name: app, pid: 1 } }, failure: null });
 
 let push: (update: AskUpdate) => void = () => undefined;
 let bridge: HideAskBridge & { endPicking: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; openHide: ReturnType<typeof vi.fn> };
@@ -85,6 +85,7 @@ beforeEach(() => {
     close: vi.fn(),
     openHide: vi.fn(),
     openSettings: vi.fn(),
+    pointer: vi.fn(),
     setHeight: () => undefined,
   };
   useShellStore.setState({ connection: "live" });
@@ -145,7 +146,7 @@ it("draws a picked element chip and sends its element header in context", async 
   };
   await act(async () =>
     push({
-      session: "p-el", pick: 0, icon: null, preview: null,
+      session: "p-el", pick: 0, icon: null, preview: null, maxHeight: 640,
       picking: true,
       state: "ready",
       target: { kind: "element", app: "Slack", title: "#general", element: { role: "button", name: "Send", snippet: "Send" } },
@@ -170,7 +171,7 @@ it("sends a text-only pick (no image) without staging an empty file list (d2)", 
   };
   await act(async () =>
     push({
-      session: "p-no-img", pick: 0, icon: null, preview: null,
+      session: "p-no-img", pick: 0, icon: null, preview: null, maxHeight: 640,
       picking: true,
       state: "ready",
       target: { kind: "window", app: "Slack", title: "#general" },
@@ -456,7 +457,7 @@ it("asks the host for a height only when it changes", async () => {
   const heights: number[] = [];
   bridge.setHeight = (height) => heights.push(height);
   await render();
-  const page = document.querySelector<HTMLElement>("[data-ask-page]")!;
+  const page = document.querySelector<HTMLElement>("[data-window-card]")!;
   let tall = 200;
   page.getBoundingClientRect = () => ({ height: tall }) as DOMRect;
   resized();
@@ -472,7 +473,7 @@ it("asks the host for a height only when it changes", async () => {
 it("draws in Hide's own theme, and draws nothing until Hide told it", async () => {
   useShellStore.setState({ connection: "connecting", rest: null });
   await render();
-  const shown = () => document.querySelector("[data-ask-page]")!.parentElement!.classList.contains("opacity-0") === false;
+  const shown = () => document.querySelector("[data-window-card]")!.parentElement!.classList.contains("opacity-0") === false;
   expect(shown()).toBe(false);
   await act(async () => useShellStore.setState({ connection: "live", rest: { ui_state: { theme: "light", color_theme: "neutral" } } as never }));
   expect(shown()).toBe(true);
@@ -532,17 +533,84 @@ it("draws the sent message as a bubble under its pick, its answer under the bot'
   expect(talk.querySelector("[data-thread-row] button, [data-tool-run]")).toBeNull();
 });
 
-it("says it is thinking from the moment the message stands, one that waits for another's turn included", async () => {
+/** The conversation's row as the core says it. */
+const rowSays = (over: object) => act(async () => useShellStore.setState(({ deskThreads }) => ({ deskThreads: { ...deskThreads, sources: deskThreads!.sources!.map((row) => ({ ...row, ...over })) } as never })));
+/** × on the press's chip, which goes on from the bot's last answer. */
+async function goOn() {
+  await render();
+  await act(async () => push(ready("p1")));
+  await act(async () => document.querySelector<HTMLElement>("[data-ask-target-remove]")!.click());
+  await settle();
+  return document.querySelector("[data-ask-conversation]")!;
+}
+
+// Review round 1, O1: the dots stand for a turn the core says is on, and a turn that was stopped has none.
+it("says it is thinking only while the core says a turn is on", async () => {
   conversationOf([], [{ id: 9, text: "다음 질문", at_ms: 9, mentions: [] }]);
   calls.answers.push({ ok: true, value: { thread: 4, item: 9 } });
   await render();
+  await rowSays({ state: "waiting" });
   await act(async () => push(ready("p1")));
   await type("다음 질문");
   await press("Enter");
   await settle();
   const talk = document.querySelector("[data-ask-conversation]")!;
   expect(talk.textContent).toContain("다음 질문");
-  expect(talk.querySelector("[data-working-line]")!.textContent).toBe("Thinking");
+  const line = () => talk.querySelector("[data-working-line]")?.textContent;
+  expect(line()).toBe("Thinking");
+  await rowSays({ state: "thinking" });
+  expect(line()).toBe("Thinking");
+  await rowSays({ state: "stopped" });
+  expect(line()).toBeUndefined();
+});
+
+// Review round 1, S2: an answer draws the cards it asked with, which stand before it in the page, so going on from it
+// starts at them; else its own line pointed at nothing and the question could not be answered here.
+it("goes on from an answer with the question it asked, or the approval, still to be answered", async () => {
+  const asked = { kind: "ask", id: 3, question: "캘린더에 넣을까요?", choices: ["넣어 줘"], session: null, at_ms: 3, answer: null };
+  const approval = { kind: "approval", id: 4, card: "command", command: "send-mail", folder: null, reason: null, state: "refused", options: [], chosen: null, refusal: null };
+  conversationOf([OLD[0], asked, approval, { ...OLD[1], id: 5, text: "일정이 보여요.", lines: [{ kind: "item", at: 0, id: 4 }, { kind: "item", at: 0, id: 3 }] }]);
+  const talk = await goOn();
+  expect(talk.textContent).toContain("일정이 보여요.");
+  expect(talk.textContent).toContain("send-mail");
+  expect(talk.textContent).not.toContain("지난 질문");
+  await act(async () => talk.querySelector<HTMLElement>('[data-desk-ask-choice="0"]')!.click());
+  expect(calls.sends.at(-1)).toMatchObject({ thread: 4, text: "넣어 줘", ask: 3 });
+});
+
+// Review round 1, S3: a message that waited keeps the number it was accepted with and stands after a reply numbered
+// later, so what follows is read by its place.
+it("keeps a message that waited, and the one sent after it, after the answer it goes on from", async () => {
+  const user = (id: number, text: string) => ({ kind: "user", id, text, at_ms: id, mentions: [], attachments: [] });
+  conversationOf([user(2, "지난 질문"), { ...OLD[1], id: 4 }], [{ id: 3, text: "기다리던 말", at_ms: 3, mentions: [] }]);
+  const talk = await goOn();
+  expect(talk.textContent).toContain("지난 답");
+  expect(talk.textContent).toContain("기다리던 말");
+  calls.answers.push({ ok: true, value: { thread: 4, item: 5 } });
+  await type("이어서");
+  await press("Enter");
+  conversationOf([user(2, "지난 질문"), { ...OLD[1], id: 4 }, user(3, "기다리던 말"), user(5, "이어서")]);
+  await rowSays({ rev: 2 });
+  await settle();
+  expect([...talk.querySelectorAll('[data-desk-message="me"]')].map((one) => one.textContent)).toEqual([expect.stringContaining("기다리던 말"), expect.stringContaining("이어서")]);
+});
+
+// The page read before the send has not the message yet; one it outgrew has no such item any more.
+it("draws nothing from a page read before its message, and all of a page its message has left", async () => {
+  conversationOf(OLD);
+  calls.answers.push({ ok: true, value: { thread: 4, item: 7 } });
+  await render();
+  await act(async () => push(ready("p1")));
+  await type("새 질문");
+  await press("Enter");
+  await settle();
+  const talk = () => document.querySelector("[data-ask-conversation]")!;
+  expect(talk().textContent).toBe("");
+  conversationOf([{ kind: "user", id: 40, text: "한참 뒤의 말", at_ms: 40, mentions: [], attachments: [] }, { ...OLD[1], id: 41, text: "한참 뒤의 답" }]);
+  await rowSays({ rev: 2 });
+  await settle();
+  expect(talk().textContent).toContain("한참 뒤의 말");
+  expect(talk().textContent).toContain("한참 뒤의 답");
 });
 
 it("opens macOS's settings from a pick that Accessibility kept from being read", async () => {

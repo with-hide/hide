@@ -34,7 +34,7 @@ import { useShellStore } from "../store";
 import { useConversationFoot } from "../useConversationFoot";
 import { connectShell, type DispatchFn } from "../ws";
 import { WindowCard } from "./WindowCard";
-import { askCall, askKey, bundleFiles, keyHintsFor, modKey, targetWords } from "./ask";
+import { askCall, askKey, bundleFiles, keyHintsFor, lastAnswerStart, modKey, talkFrom, targetWords } from "./ask";
 
 const NOTHING = () => undefined;
 
@@ -118,9 +118,7 @@ const NO_NAMES: ReadonlyMap<number, string> = new Map();
 export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; platform: string }) {
   const { t } = useInterfaceTranslation();
   const dispatch = useAskConnection();
-  useAppearance();
-  // Nothing is drawn in a theme that is not the operator's: the card shows once Hide told its appearance, or could not be reached.
-  const known = useShellStore((s) => s.rest !== null || (s.connection !== "connecting" && s.connection !== "live"));
+  const known = useAppearance();
   const live = useShellStore((s) => s.connection === "live");
   const section = useShellStore((s) => s.deskThreads);
   const row = sourceRow(section, DEFAULT_BOT, "hotkey");
@@ -210,7 +208,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     // place of the one shown (it was deleted); a press that came meanwhile keeps its empty talk.
     if (now.current.press === from.press) {
       if (name !== null && !bundle!.image && item != null) setNamed((all) => new Map(all).set(item, name));
-      setShown((shownNow) => (shownNow?.thread === thread ? shownNow : { thread, since: item ?? 0 }));
+      setShown((shownNow) => (shownNow?.thread === thread ? shownNow : { thread, since: item ?? null }));
     }
     // The window hid or a new press came while it was on its way: the press in front keeps its words, pick and window.
     if (!current) return;
@@ -300,7 +298,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   }, [bridge]);
 
   return (
-    <AskCard cardRef={page} platform={platform} known={known}>
+    <AskCard cardRef={page} platform={platform} known={known} maxHeight={update?.maxHeight} onPointer={(over) => bridge?.pointer(over)}>
       {row && shown?.thread === row.number ? <AskConversation key={row.number} row={row} since={shown.since} named={named} dispatch={dispatch} press={update?.session ?? null} onOpenHide={() => void openHide()} /> : null}
       <AskBox
         update={target}
@@ -328,8 +326,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
 }
 
 /** The small window's card (`WindowCard`), drawn once Hide's appearance is known. Drawn alone by the gallery. */
-export function AskCard({ platform, known = true, cardRef, children }: { platform: string; known?: boolean; cardRef?: RefObject<HTMLDivElement | null>; children: ReactNode }) {
-  return <WindowCard platform={platform} className={cn(!known && "opacity-0")} cardRef={cardRef} cardClass="flex-col gap-sm p-sm" maxHeight={Math.min(ASK_WINDOW.maxHeight, window.screen.availHeight)}>{children}</WindowCard>;
+export function AskCard({ platform, known = true, cardRef, maxHeight = ASK_WINDOW.maxHeight, onPointer, children }: { platform: string; known?: boolean; cardRef?: RefObject<HTMLDivElement | null>; /** The host's, for the display the card stands on. */ maxHeight?: number; onPointer?: (over: boolean) => void; children: ReactNode }) {
+  return <WindowCard platform={platform} className={cn(!known && "opacity-0")} cardRef={cardRef} cardClass="flex-col gap-sm p-sm" maxHeight={maxHeight} onPointer={onPointer}>{children}</WindowCard>;
 }
 
 /**
@@ -458,6 +456,7 @@ function TargetChip({ update, onRemove }: { update: AskUpdate; onRemove: () => v
   );
 }
 
+const NO_ITEMS: readonly DeskItem[] = [];
 /** An answer that has not begun, which the dots stand for. */
 const NOT_BEGUN: DeskLiveAnswer = { text: "", lines: [], cut: 0, mentions: [], missions: [] };
 
@@ -478,29 +477,23 @@ function AskConversation({ row, since: given, named, dispatch, press, onOpenHide
     return all;
   }, [read.page, section]);
   const liveTurn = useShellStore((s) => s.deskLive?.threads?.[String(row.number)] ?? null);
-  const pageItems = read.page?.items;
-  const last = pageItems?.findLast((item) => item.kind === "reply")?.id ?? null;
-  // The last answer is the one that was last when the × was pressed; what comes after it follows it.
-  const [from, setFrom] = useState<number | null>(given);
-  if (from === null && last !== null) setFrom(last);
-  const since = from ?? last ?? Infinity;
-  const queued = read.page?.queued;
-  const items = useMemo<DeskItem[]>(
-    () => [
-      ...(pageItems ?? []).filter((item) => item.id >= since),
-      ...(queued ?? []).filter((one) => one.id >= since).map((one) => ({ kind: "user" as const, id: one.id, text: one.text, at_ms: one.at_ms, mentions: one.mentions, attachments: one.attachments })),
-    ],
-    [pageItems, queued, since],
-  );
   const head = read.page?.head;
-  const first = head && head.item >= since ? { item: head.item, text: head.text, mentions: head.mentions, attachments: head.attachments, at_ms: head.at_unix_ms, replies: row.replies, author: row.opener } : null;
+  const all = useMemo<DeskItem[]>(
+    // A message that waits for the turn before it stands after everything the page holds.
+    () => [...(read.page?.items ?? []), ...(read.page?.queued ?? []).map((one) => ({ kind: "user" as const, id: one.id, text: one.text, at_ms: one.at_ms, mentions: one.mentions, attachments: one.attachments }))],
+    [read.page],
+  );
+  // The bot's last answer is the one that was last when the × was pressed; what comes after it follows it.
+  const [found, setFound] = useState<number | null>(given);
+  if (found === null && head) setFound(lastAnswerStart(all, head.item));
+  const talk = useMemo(() => (found === null ? null : talkFrom(all, head?.item ?? null, found)), [all, head, found]);
+  const items = talk?.items ?? NO_ITEMS;
+  const first = head && talk?.head ? { item: head.item, text: head.text, mentions: head.mentions, attachments: head.attachments, at_ms: head.at_unix_ms, replies: row.replies, author: row.opener } : null;
   // Read only once its page holds what this window sent, so a page that failed or came late is never read for it.
   const drawn = read.state === "ready" && (first !== null || items.length > 0);
   useShownHere(dispatch, drawn ? row.number : null, press);
   const asks = items.some((item) => item.kind === "approval" && item.state === "waiting");
-  // A message just sent is thought about from the moment it stands here, before the core says its turn began.
-  const unanswered = (items.at(-1)?.kind ?? (first ? "user" : null)) === "user" && row.blocked === null;
-  const working = useMemo(() => threadTurnLine(liveTurn, row, asks, read.page?.queued[0]?.at_ms ?? null) ?? (unanswered && !asks ? { phase: "thinking" as const, since: null } : null), [liveTurn, row, asks, read.page, unanswered]);
+  const working = useMemo(() => threadTurnLine(liveTurn, row, asks, read.page?.queued[0]?.at_ms ?? null), [liveTurn, row, asks, read.page]);
   const liveAnswer = useMemo<DeskLiveAnswer | null>(() => (liveTurn ? { text: liveTurn.text, lines: liveTurn.lines, cut: liveTurn.lines_cut, compactions: liveTurn.compactions, mentions: liveTurn.mentions, missions: liveTurn.missions, automations: liveTurn.automations } : working ? NOT_BEGUN : null), [liveTurn, working]);
   const face = rowBotFace(row, desk);
   const writer = useMemo(() => ({ face, name: face.name || t("desk.name"), agent: read.page?.agent ?? row.agent }), [face, read.page?.agent, row.agent, t]);

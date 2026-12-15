@@ -82,10 +82,14 @@ Windows needs no permission.
 
 ## The small window
 
-Desktop owner: `desktop/src/main/ask/askWindow.ts`, `desktop/src/main/ask/askHost.ts` (`showAsk`), `desktop/src/preload/ask.ts`. Web owner: `web/src/hostAsk.ts` (the contract) and the page that reads `?ask=1`.
+Desktop owner: `desktop/src/main/ask/askWindow.ts`, `desktop/src/main/ask/cardPointer.ts`, `desktop/src/main/ask/askHost.ts` (`showAsk`), `desktop/src/preload/ask.ts`. Web owner: `web/src/hostAsk.ts` (the contract) and the page that reads `?ask=1`.
 
 The small window is the shell's own page on the core's address, with `ask=1`, the interface language, the host and the OS in its query and the token in its hash as the main window has it.
 Its system window is see-through and casts no shadow of the system's, whose drawing adds a black line around the window on macOS; the page draws the card, its corners, edge and shadow, and the system window is larger than the card by the room that shadow takes (`CARD_SHADOW`).
+That room belongs to what lies under it: the window takes the mouse only while the pointer is over the card, and hands every other mouse event to the window below (`CardPointer`, `setIgnoreMouseEvents`).
+The page says when the pointer comes over the card and leaves it (`pointer`, `usePointerOver` in `web/src/ask/WindowCard.tsx`), except while a button is held, which is decided again where it is let go; the host decides by where the pointer stands each time it shows or moves the window, so the first click on a card that came under a still pointer is the card's.
+A page that did not load or crashed is not kept: the pick ends and the next press makes the window again.
+The screen mini's window is the same.
 The card is 382 px wide with its edge and opens to the right of the picked target, else to its left, else just inside its right edge, top-aligned and kept on the screen, above the overlay while the pick is up; only the shadow's room may reach past the screen's work area.
 Its page reaches the host only through `window.hideAsk`: `onUpdate` for each state of the pick (`reading`, again with the press's picture once that is in, `ready` with its bundle, `failed` with `permission`, `read` or `gone`), each naming which pick of the press it is of and the app's icon once the system gave it, `endPicking`, `close`, `setHeight`, the card's height, which the host keeps between 60 and 640 px and on the screen, `openSettings`, which ends the pick (its overlay stands over every window) and opens macOS's Accessibility settings, and `openHide`, which brings Hide's window forward, made again when the operator closed it, as the Dock's or the tray's Open Hide makes it, with Hide Bot's room, where the small window's conversation is kept (the shell's `open_hide_bot` command, held until the shell holds a live snapshot, as a notification's click is).
 What the page draws (the input, the chip, the answer) is its own.

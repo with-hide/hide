@@ -29,6 +29,11 @@ export function windowOf(card: Rectangle): Rectangle {
   return { x: card.x - SHADOW.side, y: card.y - SHADOW.top, width: card.width + SHADOW.side * 2, height: card.height + SHADOW.top + SHADOW.bottom };
 }
 
+/** The card inside a system window. */
+export function cardOf(window: Rectangle): Rectangle {
+  return { x: window.x + SHADOW.side, y: window.y + SHADOW.top, width: window.width - SHADOW.side * 2, height: window.height - SHADOW.top - SHADOW.bottom };
+}
+
 /**
  * Where the small window opens for a target (a window or a region, in the
  * screen's DIPs): its card to the right of it when the screen has the room,
@@ -56,6 +61,7 @@ export function askWindowBounds(target: Rectangle, workArea: Rectangle, height: 
 export function askWindowResized(current: Rectangle, height: unknown, workArea: Rectangle): Rectangle | null {
   if (typeof height !== "number" || !Number.isFinite(height)) return null;
   const tall = Math.round(Math.min(Math.max(height, ASK_WINDOW.minHeight), ASK_WINDOW.maxHeight, workArea.height));
-  const y = Math.min(current.y + SHADOW.top, workArea.y + workArea.height - tall);
-  return windowOf({ x: current.x + SHADOW.side, y: Math.max(workArea.y, y), width: Math.min(ASK_WINDOW.width, workArea.width), height: tall });
+  const card = cardOf(current);
+  const y = Math.min(card.y, workArea.y + workArea.height - tall);
+  return windowOf({ x: card.x, y: Math.max(workArea.y, y), width: Math.min(ASK_WINDOW.width, workArea.width), height: tall });
 }
