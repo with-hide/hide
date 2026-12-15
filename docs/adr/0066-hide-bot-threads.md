@@ -94,7 +94,11 @@ The room uses a reserved read address from 2^52 and `room-<n>` filenames so an o
 `rooms.json` keeps the lines and links an older build cannot retain, written after bodies and before the post index by the same writer.
 On restore, `thread_store/rooms.rs` joins these into one index, keeps the original index as `posts.before-rooms.json` and reserves destination item ids before copying unlinked posts.
 Restart resumes at the first missing item, including posts made on a downgrade.
-The next post number in that file distinguishes a removed link from a later post written by an older build.
+Every post has a link, including a hotkey conversation whose source an older host can omit.
+The last published next number distinguishes a removed link from a number an older host could still allocate after an interrupted write.
+A post removed during the move leaves its reserved id empty.
+Even a lost tail cannot give a new message a surviving link's id.
+If the entire link file was lost, a surviving conversation with messages is adopted without replaying the old posts or guessing their origins.
 A shortcut keeps its intent on the placed message so a retry after the body write can complete the link.
 An unreadable or missing old post contributes its saved title and keeps its original file if present.
 An unreadable room retains its file and pending placements until the next start after repair.

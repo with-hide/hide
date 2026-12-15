@@ -251,6 +251,7 @@ impl Threads {
             rebuilt,
             marked,
         } = restored;
+        store.restored(index.next_number);
         self.store = Some(store);
         self.next_number = index.next_number;
         self.migrated = index.migrated;

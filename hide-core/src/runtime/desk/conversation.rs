@@ -302,6 +302,10 @@ mod tests {
         std::fs::write(&path, b"{").unwrap();
         for turn in 1..=2 {
             let (mut runtime, _received) = started(root.path());
+            assert_eq!(
+                call(&mut runtime, json!({"read":{"thread":room}})),
+                Err("desk_conversation_unreadable".into())
+            );
             for send in [
                 json!({"text":"here","source":"conversation"}),
                 json!({"text":"direct","start":"new"}),

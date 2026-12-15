@@ -933,7 +933,15 @@ impl Runtime {
             })
             .ok_or("thread_not_found")?;
         let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
-        let body = self.desk.threads.body(thread).ok_or("thread_not_found")?;
+        let body = self
+            .desk
+            .threads
+            .body(thread)
+            .ok_or(if line.is_conversation() {
+                "desk_conversation_unreadable"
+            } else {
+                "thread_not_found"
+            })?;
         let facts = self.desk_thread_facts_of(thread);
         let Window {
             start,

@@ -21,6 +21,10 @@ pub(crate) mod archive;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -1251,9 +1255,17 @@ struct File<T> {
 /// What the save thread writes: the threads, and the bots their files name
 /// (`super::bots`), so one line orders them all.
 pub(crate) enum ThreadFile {
-    Index(ThreadIndex),
+    Index(ThreadIndex, Arc<AtomicU64>),
     Body(Box<ThreadBody>),
     Bots(Box<super::bots::BotList>),
+}
+
+impl ThreadFile {
+    // The bootstrap migration and fixtures have no concurrent writer.
+    fn index(index: ThreadIndex) -> Self {
+        let next = index.next_number;
+        Self::Index(index, Arc::new(AtomicU64::new(next)))
+    }
 }
 
 /// A file's bytes, never past the cap its read takes (review m9): one the
@@ -1261,7 +1273,7 @@ pub(crate) enum ThreadFile {
 fn encode(file: &ThreadFile) -> Result<Vec<u8>, String> {
     let (bytes, cap) = match file {
         ThreadFile::Bots(list) => return super::bots::encode(list),
-        ThreadFile::Index(index) => (
+        ThreadFile::Index(index, _) => (
             serde_json::to_vec(&File {
                 schema_version: SCHEMA_VERSION,
                 value: rooms::posts(index),
@@ -1311,6 +1323,8 @@ pub(crate) struct ThreadStore {
     dir: PathBuf,
     bots: PathBuf,
     files: LatestFiles<ThreadFile>,
+    // Only the writer advances this after committing the post projection.
+    published: Arc<AtomicU64>,
 }
 
 impl ThreadStore {
@@ -1318,9 +1332,14 @@ impl ThreadStore {
         Self {
             dir,
             bots,
+            published: Arc::new(AtomicU64::new(1)),
             files: LatestFiles::new("hide-desk-threads-save", "desk", "desk_threads", encode)
-                .with_companions(rooms::companions, archive::committed),
+                .with_companions(rooms::companions, rooms::committed),
         }
+    }
+
+    pub(crate) fn restored(&self, next: u64) {
+        self.published.store(next, Ordering::Relaxed);
     }
 
     /// Saves the bots, before every thread file waiting; `after` runs once
@@ -1351,8 +1370,12 @@ impl ThreadStore {
         after: Vec<crate::latest_file::After>,
     ) -> crate::latest_file::Written {
         let path = hide_kit::layout::desk_threads_index(&self.dir);
-        self.files
-            .save_then(path.clone(), ThreadFile::Index(index), Tier::Root, after);
+        self.files.save_then(
+            path.clone(),
+            ThreadFile::Index(index, self.published.clone()),
+            Tier::Root,
+            after,
+        );
         self.files.written(path)
     }
 
@@ -1687,7 +1710,7 @@ fn migrate(
         index.migrated = Some(mark);
         write(
             &hide_kit::layout::desk_threads_index(dir),
-            &ThreadFile::Index(index.clone()),
+            &ThreadFile::index(index.clone()),
         )?;
         crate::diagnostic!(serde_json::json!({
             "component": "desk",
