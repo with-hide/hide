@@ -216,12 +216,17 @@ if (!app.requestSingleInstanceLock()) {
           log,
         });
         screenControl = takeover;
+        // Its own, so a press never waits behind an act's read, and its end never cancels one.
+        const standing = process.platform === "darwin" ? new MacStack() : null;
         ask = new AskHost({
           log,
           reader,
           frames: process.platform === "win32" ? new WindowFrames(() => readerEnvironment(env.inherited)) : null,
-          // Its own, so a press never waits behind an act's read, and its end never cancels one.
-          stack: process.platform === "darwin" ? new MacStack() : null,
+          stack: standing,
+          appIcon: standing && (async (pid) => {
+            const file = await standing.appPath(pid);
+            return file === null ? null : app.getFileIcon(file, { size: "normal" });
+          }),
           daemonUrl: () => host.daemonUrl(),
           openHide: () => host.openHideBot(),
           language: () => ({ code: language.language, t: language.t }),

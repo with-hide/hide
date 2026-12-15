@@ -24,6 +24,8 @@ const STANDING_SCRIPT = `${ON_SCREEN}.map((w) => [w.kCGWindowNumber, w.kCGWindow
  * Screen Recording by then (`askHost.ts` asks for it first), without which macOS gives no other app's titles.
  */
 const WINDOWS_SCRIPT = `${ON_SCREEN}.filter((w) => w.kCGWindowLayer === 0).map((w) => ({ id: "w-" + w.kCGWindowNumber, pid: w.kCGWindowOwnerPID, app_name: w.kCGWindowOwnerName || "", title: w.kCGWindowName || "", is_focused: false, bounds: { x: w.kCGWindowBounds.X, y: w.kCGWindowBounds.Y, width: w.kCGWindowBounds.Width, height: w.kCGWindowBounds.Height } })))`;
+/** Where the app of a process stands on the disk, empty for one that is no app. */
+const appScript = (pid: number) => `ObjC.import("AppKit"); const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(${pid}); app.isNil() || app.bundleURL.isNil() ? "" : app.bundleURL.path.js`;
 /** The layer the pointer's own picture is drawn in (`kCGCursorWindowLevel`), over everything and in nothing's way. */
 const CURSOR_LAYER = 2_147_483_630;
 const STACK_TIMEOUT_MS = 3_000;
@@ -100,6 +102,12 @@ export class MacStack {
     const said = await this.ask(WINDOWS_SCRIPT);
     if (said === null) throw new AgentDesktopError("read", "windows_unread");
     return parseWindows(JSON.parse(said));
+  }
+
+  /** The app bundle of a window's process, whose icon the system draws from it; null for a process that is no app. */
+  async appPath(pid: number): Promise<string | null> {
+    const said = Number.isInteger(pid) ? await this.ask(appScript(pid)) : null;
+    return said?.trim() || null;
   }
 
   /** Every window that draws on the screen now, of any layer, or null when they could not be read. */

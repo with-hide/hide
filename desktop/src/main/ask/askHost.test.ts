@@ -12,13 +12,7 @@ vi.mock("electron", () => {
     visible = false;
     destroyed = false;
     bounds: AdRect;
-    webContents = {
-      send: (channel: string, payload: unknown) => {
-        this.sent.push([channel, payload]);
-        // An overlay shown once unseen, ahead of any press, says it drew nothing at once; the tests answer for a pick's end.
-        if (channel === PICK_STATE_CHANNEL && payload === null && this.opacity === 0) queueMicrotask(() => world.ipc.get(PICK_POINTER_CHANNEL)?.({ sender: this.webContents }, "cleared", 0, 0));
-      },
-      on: (name: string, run: (...args: unknown[]) => void) => void (this.page[name] = run), once: () => undefined, setWindowOpenHandler: () => undefined };
+    webContents = { send: (channel: string, payload: unknown) => this.sent.push([channel, payload]), on: (name: string, run: (...args: unknown[]) => void) => void (this.page[name] = run), once: () => undefined, setWindowOpenHandler: () => undefined };
     constructor(options: Record<string, unknown>) {
       // An overlay the test says fails to make (`world.overlayFailsAt`, counted from 1) throws as Electron would.
       // `world.overlaysFail` makes every overlay from then on fail.
@@ -92,7 +86,7 @@ const tree = (text: string): AdSnapshot => ({ app: "App", snapshot_id: "s", comp
 const CHAT = win("w-1", "Chat", { x: 100, y: 100, width: 600, height: 400 });
 const BROWSER = win("w-2", "Browser", { x: 800, y: 100, width: 600, height: 600 }, true);
 
-function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<void>; list?: Promise<AdWindow[]>; focus?: boolean; noFrames?: true } = {}) {
+function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<void>; list?: Promise<AdWindow[]>; focus?: boolean; noFrames?: true; appIcon?: (pid: number) => Promise<never> } = {}) {
   world.windows.length = 0;
   world.ipc.clear();
   const logged: [string, unknown][] = [];
@@ -116,6 +110,7 @@ function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<voi
     // Windows alone reads its windows' visible frames.
     frames: stops.noFrames ? null : { read: () => frames.promise, cancel: vi.fn(), stop: stops.frames ?? (() => Promise.resolve()) },
     stack: { windows: () => stops.list ?? Promise.resolve([CHAT, BROWSER]), cancel: vi.fn(), stop: () => Promise.resolve() },
+    appIcon: stops.appIcon ?? null,
     daemonUrl: () => "http://127.0.0.1:4100/#token=t",
     language: () => ({ code: "en", t: ((key: string) => key) as never }),
     openHide: () => undefined,
@@ -220,17 +215,22 @@ describe("a press", () => {
     }
   });
 
-  it("shows macOS's overlay once ahead of the first press, unseen and letting the mouse through, and puts it away", async () => {
-    const { host } = setup();
-    host.warm();
-    const overlay = world.windows.find((window) => window.options.focusable === false)!;
-    const seen: unknown[] = [];
-    const show = overlay as unknown as { showInactive: () => void };
-    const real = show.showInactive.bind(overlay);
-    show.showInactive = () => (seen.push([overlay.opacity, overlay.ignoring]), real());
+  it("asks macOS for the icon of the app picked alone, once a press, and gives it to the pick it belongs to", async () => {
+    const asked: number[] = [];
+    const given = deferred<never>();
+    const listed = [{ ...CHAT, pid: 41 }, { ...BROWSER, pid: 42 }];
+    const { host, click, updates } = setup({ list: Promise.resolve(listed), noFrames: true, appIcon: (pid) => (asked.push(pid), pid === 41 ? given.promise : Promise.reject(new Error("gone"))) });
+    await host.press();
     await flush();
-    expect(seen).toEqual([[0, [true]]]);
-    expect([overlay.visible, overlay.opacity, overlay.ignoring]).toEqual([false, 1, [false]]);
+    expect(asked).toEqual([]);
+    const icon = () => (updates().at(-1) as unknown as { icon: string | null }).icon;
+    click(300, 300, "w-1");
+    click(1000, 300, "w-2");
+    click(300, 300, "w-1");
+    expect([asked, icon()]).toEqual([[41, 42], null]);
+    given.resolve(picture("icon") as never);
+    await flush();
+    expect(icon()).toBe("data:image/png;base64,icon");
     host.cool();
   });
 

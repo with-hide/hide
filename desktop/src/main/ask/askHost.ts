@@ -56,6 +56,8 @@ export type AskHostDeps = {
   frames: Pick<WindowFrames, "read" | "cancel" | "stop"> | null;
   /** macOS's window list in the order it stands (`stack.ts`); null on Windows, whose reader lists it so. */
   stack: Pick<MacStack, "windows" | "cancel" | "stop"> | null;
+  /** macOS: one app's icon by its process, for the window picked; null on Windows, whose icons come with the pictures (`capture.ts`). */
+  appIcon: ((pid: number) => Promise<NativeImage | null>) | null;
   /** The daemon URL the main window loads (its token in the hash), or null while no core answers. */
   daemonUrl: () => string | null;
   language: () => { code: string; t: TFunction<"translation"> };
@@ -105,8 +107,8 @@ type Session = {
   /** Each window's own picture, taken from the press, for a window or element pick. */
   pictures: Coming<WindowPictures | null>;
   /** Each window's app icon, once the pictures are in. */
-  /** Each window's app icon as the system gave it, or as the small window draws it once that was asked for (`iconOf`). */
-  icons: Map<number, NativeImage | string>;
+  /** Each window's app icon as the system gave it, or as the small window draws it once that was asked for (`iconOf`); null while macOS is asked for it. */
+  icons: Map<number, NativeImage | string | null>;
   /** Windows' visible frames, asked for once the list is in; macOS's bounds are the frames. */
   frames: Promise<Map<string, AdRect>> | null;
   displays: AdRect[];
@@ -730,15 +732,25 @@ export class AskHost {
   }
 
   /**
-   * A window's app icon as the small window draws it, null while the system gave none. Drawn only for a window picked:
-   * all sixteen at once held the app, and with it a press made right after this one, for 0.1 to 0.2 s.
+   * A window's app icon as the small window draws it, null while the system gave none. Drawn only for a window picked.
    */
   private iconOf(session: Session, window: PickWindow): string | null {
     const icon = session.icons.get(windowNumber(window.id));
-    if (icon === undefined || typeof icon === "string") return icon ?? null;
+    if (!icon || typeof icon === "string") return icon ?? null;
     const url = iconUrl(icon);
     session.icons.set(windowNumber(window.id), url);
     return url;
+  }
+
+  /** macOS: the picked window's app is asked for its icon, once a press, and the small window gets it when it comes. */
+  private async askIcon(session: Session, window: PickWindow): Promise<void> {
+    const number = windowNumber(window.id);
+    if (!this.deps.appIcon || window === NO_WINDOW || session.icons.has(number)) return;
+    session.icons.set(number, null);
+    const icon = await this.deps.appIcon(window.pid).catch(() => null);
+    if (!icon || icon.isEmpty() || this.session !== session) return;
+    session.icons.set(number, icon);
+    this.pictured(session, "window");
   }
 
   /** The displays' pictures came in, or the windows': a pick still being read shows its own, and one read already gets its app's icon. */
@@ -760,6 +772,7 @@ export class AskHost {
     this.sendReading(session, target);
     // Whose window it is waits until the windows are known as a person sees them, and is read then (`settle`).
     if (!session.windows || (target.window === NO_WINDOW && !session.seen)) return;
+    void this.askIcon(session, target.window);
     const bare = target.window === NO_WINDOW;
     const [read, frames] = await Promise.all([
       bare ? Promise.resolve<WindowRead>({ snapshot: null, failure: null, readAt: session.capturedAt }) : this.readWindow(session, target.window),
@@ -899,7 +912,6 @@ export class AskHost {
           if (process.platform === "win32") overlay.window.setOpacity(0);
           else {
             overlay.window.hide();
-            overlay.window.setOpacity(1);
             overlay.window.setIgnoreMouseEvents(false);
           }
         }
@@ -1011,17 +1023,15 @@ export class AskHost {
       window.destroy();
       throw error;
     }
-    const overlay: Overlay = { window, display, ready: Promise.resolve(false), parked: Promise.resolve() };
     // Read from beside the archive when packaged, where `loadFile` can reach it (`statusPage.ts`).
-    overlay.ready = window.loadFile(staticFile(this.deps.distDir, "pick.html")).then(
+    const ready = window.loadFile(staticFile(this.deps.distDir, "pick.html")).then(
       () => {
-        if (window.isDestroyed()) return true;
-        // Shown once unseen and letting every mouse event through: Windows leaves it so, and a press only lets it take
-        // the mouse (`overlays`); macOS puts it away again, since the first show of a window took a press 0.05 s more.
-        window.setIgnoreMouseEvents(true);
-        window.setOpacity(0);
-        window.showInactive();
-        if (process.platform !== "win32") this.park(overlay);
+        // Shown from now on, see-through and letting every mouse event through, so a press only lets it take the mouse (`overlays`).
+        if (process.platform === "win32" && !window.isDestroyed()) {
+          window.setIgnoreMouseEvents(true);
+          window.setOpacity(0);
+          window.showInactive();
+        }
         return true;
       },
       (error: unknown) => {
@@ -1029,7 +1039,7 @@ export class AskHost {
         return false;
       },
     );
-    return overlay;
+    return { window, display, ready, parked: Promise.resolve() };
   }
 
   /** Draws the press on every display's overlay and shows it, without taking the keyboard; one that cannot show fails the pick. */
