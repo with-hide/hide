@@ -418,6 +418,9 @@ function PickTrouble({ reason, next, onSettings }: { reason: string; next?: "set
   );
 }
 
+/** The chip's × on the corner of its picture, opaque since a picture is of any colour. */
+const ON_PICTURE = "absolute -top-xs -right-xs rounded-full border border-border bg-raised hover:bg-raised";
+
 /**
  * The picked window, region or element in the box (E1, I4; operator 2026-12-15): the picture the press
  * took of it, with `읽는 중` beside it while its text is read, and under it the app's icon, when the system gave one, its
@@ -455,8 +458,7 @@ function TargetChip({ update, onRemove }: { update: AskUpdate; onRemove: () => v
       <span className="flex min-w-0 items-center gap-md">
         <span className="relative flex min-w-0">
           <PickedPicture src={`data:${image.mime};base64,${image.data}`} />
-          {/* On a picture of any colour, so its own ground is opaque. */}
-          {remove("absolute -top-xs -right-xs rounded-full border border-border bg-raised hover:bg-raised")}
+          {remove(ON_PICTURE)}
         </span>
         {update.state === "reading" ? read : null}
       </span>

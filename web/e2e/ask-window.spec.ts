@@ -101,6 +101,8 @@ test("a question from the small window joins the hotkey conversation, answers th
     const conversation = ask.locator("[data-ask-conversation]");
     await expect(conversation).toContainText("What does this ask?");
     await expect(conversation).toContainText("Done");
+    // The picture that went with it is read back from Hide and stands over the words.
+    await expect(conversation.locator("[data-ask-picked] [data-ask-picture] img")).toHaveAttribute("src", /^blob:/);
     expect(await host.calls()).toEqual(["endPicking"]);
     // The window grows with its answer: at the heights its page asked for, the whole conversation shows.
     await expect.poll(async () => {
