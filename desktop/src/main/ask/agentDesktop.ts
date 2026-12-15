@@ -17,7 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ASK_LIMITS } from "../../../../web/src/hostAsk";
 import type { ChildResult } from "../spawn";
-import { Cancelled, SerialChild } from "./serial";
+import { Cancelled, NotStarted, SerialChild } from "./serial";
 
 /** agent-desktop's rectangle, in points on macOS and physical pixels on Windows. */
 export type AdRect = { x: number; y: number; width: number; height: number };
@@ -63,12 +63,16 @@ export class AgentDesktopError extends Error {
 /** agent-desktop's own deadlines, under the child's. */
 const LIST_DEADLINE_MS = 4_000;
 const SNAPSHOT_DEADLINE_MS = 4_000;
+const ACTION_DEADLINE_MS = 4_000;
+
+/** An act child's own deadline: what the act has left, never past the verb's own cap, never below a quarter second. */
+const within = (ms: number, cap: number): number => Math.max(250, Math.min(Math.floor(ms), cap));
 /** The child's deadline: agent-desktop's plus its start. */
 const CHILD_SLACK_MS = 2_000;
 /** A long web page's tree measured 289 KB; a window's read is refused past this rather than cut into broken JSON. */
 const OUTPUT_CAP_BYTES = 8 * 1024 * 1024;
-/** Reads waiting behind the one in flight: a pick lists the windows and reads each pickable one at most once, the front one at the press and others on first hover (`ask/askHost.ts`, 16 at most). */
-const MAX_WAITING = 17;
+/** Reads waiting behind the one in flight: a pick lists the windows and reads each pickable one at most once, the front one at the press and others on first hover (`ask/askHost.ts`, 16 at most), and an act runs its children one at a time behind them (`act/actHost.ts`). */
+const MAX_WAITING = 24;
 
 /** The packaged file name of each system's reader; Linux has none this round. */
 export function agentDesktopFile(platform: NodeJS.Platform): string | null {
@@ -166,6 +170,8 @@ export class AgentDesktop {
   private readonly removeFolder: (folder: string) => void;
   /** Every folder a child of this run was given and that is not removed yet, with its retry timer while one waits. */
   private readonly owned = new Map<string, ReturnType<typeof setTimeout> | null>();
+  /** Owned folders whose removal failed for good this run: left for the quit or the next start. */
+  private readonly stuck = new Set<string>();
 
   /**
    * `home` names the reader's state folders (`readerHome`); what a run that
@@ -191,6 +197,90 @@ export class AgentDesktop {
     return parseSnapshot(await this.run(["snapshot", "--window-id", windowId, "--include-bounds", "--max-depth", String(ASK_LIMITS.depth), "--timeout-ms", String(SNAPSHOT_DEADLINE_MS)], SNAPSHOT_DEADLINE_MS));
   }
 
+  /** State folder path for one act read session (`<home>-act-<seq>`), owned and cleaned on release or quit. */
+  actFolder(seq: number): string {
+    return `${this.home}-act-${seq}`;
+  }
+
+  /** Act state folders whose removal failed and that still stand (each logged once through `cleanupFailed`). */
+  actFoldersHeld(): number {
+    let held = 0;
+    for (const folder of this.stuck) if (/-act-\d+$/.test(folder)) held += 1;
+    return held;
+  }
+
+  /** Releases an earlier act read's state folder once the runner is idle. */
+  releaseActFolder(folder: string): void {
+    void this.child.idle().then(() => this.remove(folder, 0));
+  }
+
+  /** Window list for an act call (not cancelled by a hotkey pick ending), within `ms` (at most `LIST_DEADLINE_MS`). */
+  async actListWindows(homeDir: string, ms = LIST_DEADLINE_MS): Promise<AdWindow[]> {
+    const t = within(ms, LIST_DEADLINE_MS);
+    return parseWindows(await this.runAct(["list-windows", "--timeout-ms", String(t)], t, homeDir));
+  }
+
+  /** Window snapshot for an act call, storing its refs in `homeDir` for follow-up actions. */
+  async actSnapshot(windowId: string, homeDir: string, ms = SNAPSHOT_DEADLINE_MS): Promise<AdSnapshot> {
+    const t = within(ms, SNAPSHOT_DEADLINE_MS);
+    return parseSnapshot(
+      await this.runAct(["snapshot", "--window-id", windowId, "--include-bounds", "--max-depth", String(ASK_LIMITS.depth), "--timeout-ms", String(t)], t, homeDir),
+    );
+  }
+
+  /** Headless accessibility set-value on a ref from `homeDir`'s latest snapshot. */
+  async actSetValue(ref: string, value: string, homeDir: string, ms = ACTION_DEADLINE_MS): Promise<unknown> {
+    return this.runAction(["set-value"], [ref, value], homeDir, ms);
+  }
+
+  /** Headless accessibility clear on a ref from `homeDir`'s latest snapshot. */
+  async actClear(ref: string, homeDir: string, ms = ACTION_DEADLINE_MS): Promise<unknown> {
+    return this.runAction(["clear"], [ref], homeDir, ms);
+  }
+
+  /** Gives a ref from `homeDir`'s latest snapshot its window's keyboard focus, without raising the window. */
+  async actFocus(ref: string, homeDir: string, ms = ACTION_DEADLINE_MS): Promise<unknown> {
+    return this.runAction(["focus"], [ref], homeDir, ms);
+  }
+
+  /** Headless accessibility click/press on a ref from `homeDir`'s latest snapshot. */
+  async actClick(ref: string, homeDir: string, ms = ACTION_DEADLINE_MS): Promise<unknown> {
+    return this.runAction(["click"], [ref], homeDir, ms);
+  }
+
+  /** Headless scroll-into-view on a ref from `homeDir`'s latest snapshot. */
+  async actScrollTo(ref: string, homeDir: string, ms = ACTION_DEADLINE_MS): Promise<unknown> {
+    return this.runAction(["scroll-to"], [ref], homeDir, ms);
+  }
+
+  /** Headless directional scroll on a container ref from `homeDir`'s latest snapshot. */
+  async actScroll(ref: string, direction: "up" | "down" | "left" | "right", amount: number, homeDir: string, ms = ACTION_DEADLINE_MS): Promise<unknown> {
+    return this.runAction(["scroll", "--direction", direction, "--amount", String(amount)], [ref], homeDir, ms);
+  }
+
+  /** Headless text typing into a ref from `homeDir`'s latest snapshot. */
+  async actType(ref: string, text: string, homeDir: string, ms = ACTION_DEADLINE_MS): Promise<unknown> {
+    return this.runAction(["type"], [ref, text], homeDir, ms);
+  }
+
+  /**
+   * Headless key combo press (`escape`, `cmd+n`, ...) targeting a window or
+   * app without focusing it. agent-desktop 1.4.1's `press` takes no
+   * `--timeout-ms` (its `PressArgs` has none, and it refuses the flag), so
+   * the child's own deadline alone bounds it.
+   */
+  async actPress(key: string, homeDir: string, options?: { windowId?: string; app?: string }, ms = ACTION_DEADLINE_MS): Promise<unknown> {
+    const target = options?.windowId ? ["--window-id", options.windowId] : options?.app ? ["--app", options.app] : [];
+    const t = within(ms, ACTION_DEADLINE_MS);
+    return this.runAct(["press", ...target, "--", key], t, homeDir);
+  }
+
+  /** One act verb with its options, then `--` and its words, bounded by `ms` (at most `ACTION_DEADLINE_MS`). */
+  private runAction(verb: readonly string[], words: readonly string[], homeDir: string, ms: number): Promise<unknown> {
+    const t = within(ms, ACTION_DEADLINE_MS);
+    return this.runAct([...verb, "--timeout-ms", String(t), "--", ...words], t, homeDir);
+  }
+
   /**
    * A pick ended: the read in flight is ended, every queued one refused, and
    * the pick's state folder removed once its last child has exited, so the
@@ -214,6 +304,7 @@ export class AgentDesktop {
     for (const timer of this.owned.values()) if (timer) clearTimeout(timer);
     const folders = new Set(this.owned.keys());
     this.owned.clear();
+    this.stuck.clear();
     // Nothing left (no pick ran, or every pick's folder went with it) is a clean stop, with nothing to try.
     let failure: unknown = null;
     for (let tries = 1; folders.size > 0; tries += 1) {
@@ -248,7 +339,9 @@ export class AgentDesktop {
       return;
     }
     for (const entry of entries) {
-      if (entry !== name && !(entry.startsWith(`${name}-`) && /^\d+$/.test(entry.slice(name.length + 1)))) continue;
+      const suffix = entry.startsWith(`${name}-`) ? entry.slice(name.length + 1) : null;
+      const owned = entry === name || (suffix !== null && (/^\d+$/.test(suffix) || /^act-\d+$/.test(suffix)));
+      if (!owned) continue;
       try {
         this.removeFolder(path.join(parent, entry));
       } catch (error) {
@@ -268,6 +361,7 @@ export class AgentDesktop {
       if (attempt >= REMOVE_RETRY_MS.length) {
         this.cleanupFailed({ code: errorCode(error), tries: attempt + 1, at: "pick" });
         this.owned.set(folder, null);
+        this.stuck.add(folder);
         return;
       }
       const timer = setTimeout(() => this.remove(folder, attempt + 1), REMOVE_RETRY_MS[attempt]);
@@ -287,6 +381,35 @@ export class AgentDesktop {
       });
     } catch (error) {
       if (error instanceof Cancelled) throw new AgentDesktopError("read", this.stopped ? "stopped" : "cancelled");
+      throw new AgentDesktopError("read", error instanceof Error ? error.message : String(error));
+    }
+    return readEnvelope(result);
+  }
+
+  /**
+   * One act child, bounded from when it was asked for: the act's time left
+   * is fixed now, so one that waits behind a pick's reads starts only with
+   * what is left, and not at all once it ran out (`not_started`, nothing
+   * done).
+   */
+  private async runAct(args: readonly string[], deadlineMs: number, homeDir: string): Promise<unknown> {
+    const until = Date.now() + deadlineMs + CHILD_SLACK_MS;
+    let result: ChildResult;
+    try {
+      result = await this.child.run(
+        this.file,
+        args,
+        deadlineMs + CHILD_SLACK_MS,
+        () => {
+          if (!this.owned.has(homeDir)) this.owned.set(homeDir, null);
+          return { ...this.env(), AGENT_DESKTOP_HOME: homeDir };
+        },
+        false,
+        until,
+      );
+    } catch (error) {
+      if (error instanceof Cancelled) throw new AgentDesktopError("read", "stopped");
+      if (error instanceof NotStarted) throw new AgentDesktopError("read", "not_started");
       throw new AgentDesktopError("read", error instanceof Error ? error.message : String(error));
     }
     return readEnvelope(result);

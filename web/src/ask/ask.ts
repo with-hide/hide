@@ -82,7 +82,8 @@ export function bundleFiles(bundle: AskBundle, name: string): AttachmentInput[] 
 
 /**
  * The one send to bot `bot`'s hotkey conversation (E2): the words as written, the bundle's picture among `stages` and
- * its lines as what the agent alone reads, or neither when the chip was taken off or nothing was read; `open` brings
+ * its lines as what the agent alone reads, with the window it was asked over, which `hide app` acts on by default for
+ * that conversation (round 2, A2), or none of them when the chip was taken off or nothing was read; `open` brings
  * Hide's windows forward on the conversation once it is taken (⌘Enter).
  */
 export function askCall({ bot, text, bundle, stages, intent, open }: { bot: string; text: string; bundle: AskBundle | null; stages: string[]; intent: string; open: boolean }): Extract<DeskThreadCall, { send: unknown }> {
@@ -94,7 +95,7 @@ export function askCall({ bot, text, bundle, stages, intent, open }: { bot: stri
       source: "hotkey",
       intent,
       ...(stages.length > 0 ? { stages } : {}),
-      ...(bundle ? { context: askBundleText(bundle) } : {}),
+      ...(bundle ? { context: askBundleText(bundle), picked: { app: bundle.app.name, pid: bundle.app.pid, window_id: bundle.window.id, title: bundle.window.title } } : {}),
       ...(open ? { open: true } : {}),
     },
   };

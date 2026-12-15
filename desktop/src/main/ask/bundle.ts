@@ -12,7 +12,7 @@ import { ASK_BUNDLE_VERSION, ASK_LIMITS, type AskBounds, type AskBundle, type As
 import type { AdNode, AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 import { findNodeByPath, type PickElement } from "./pick";
 import { area, intersect } from "./rect";
-import { CONTROL_ROLES, foldRole, nodeRole, repeatsInnerText, shownAtPress } from "./roles";
+import { CONTROL_ROLES, foldRole, nodeRole, ownText, repeatsInnerText, shownAtPress } from "./roles";
 
 /** agent-desktop's action names as the bundle spells them. */
 const ACTIONS: Readonly<Record<string, string>> = { Click: "click", SetValue: "set-value", TypeText: "type", Scroll: "scroll", Select: "select", Toggle: "toggle", Expand: "expand", Collapse: "collapse" };
@@ -139,7 +139,7 @@ export function buildBundle(input: BundleInput): AskBundle {
       const full = covered >= FULL_COVERAGE;
       coverage = { coverage: full ? "full" : "partial", covered: Math.round(covered * 100) / 100, confidence: full ? 1 : 0.5 };
     }
-    let text = role === "statictext" || role === "text" ? clean(node.value) || clean(node.name) : clean(node.name) || clean(node.description);
+    let text = clean(ownText(node, role));
     const control = CONTROL_ROLES.has(role) && node.ref_id !== undefined;
     // A label inside a control that only repeats the control's name is said once.
     if (text && labelAbove && labelAbove.includes(text) && !control) {

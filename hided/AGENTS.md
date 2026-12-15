@@ -26,6 +26,7 @@ Do not copy those contracts here.
 | A session's own plan and its steps | topic `task`, `node`, option `--plan-node` | a second topic for it; the glossary's `task` is the sidebar's unit of work, and this topic keeps the word it has |
 | A post to Hide Bot and the conversation under it, as an agent in a Hide pane reads it | topic `thread` (`hide thread list\|read\|ask`), its number bare or as `#12`; an outside connection reads the same with `hide bot list <bot>` and `hide bot read`, the one core command under each side's topic, with the same answer (PRD external-connections D-20, B32) | `thread` for an agent's session or its record, which is `session` |
 | A Hide Bot bot, whose room a post goes to | option `--bot <id\|name>` on `automation add`, `edit` and `bot request`, cleared by `--no-bot`, and the subject `<bot>` of `bot list` and `bot send`, its id or name as `hide bot list` lists them | a second option word for the same Hide Bot bot |
+| Another desktop app window read or acted on through Hide's desktop host | topic `app` (`hide app read\|fill\|click\|scroll\|type\|press\|submit`), options `--app <name>` and `--window <id>` | `browser`, which drives Hide's own browser Views; `act` as a topic |
 
 ## Shape
 

@@ -208,6 +208,9 @@ impl Runtime {
         {
             return Err("message_size");
         }
+        if send.picked.as_ref().is_some_and(|picked| !picked.fits()) {
+            return Err("message_size");
+        }
         // A source message joins its bot's one conversation from there,
         // which the first one makes (mission-156, E2); it names no thread.
         let source = send.source;
@@ -315,6 +318,24 @@ impl Runtime {
                 (thread, item)
             }
         };
+        // A source message carries the window it was asked over, or none,
+        // in its thread's line: that becomes its conversation's for
+        // `hide app` when the message's turn starts, never while it waits
+        // behind a turn under way (mission-156 round 2, A2, review N1, N3).
+        // The message just taken is the last in the line (no turn starts
+        // before `desk_dispatch` below); a reply that did not join the line
+        // (a command left out) carries nothing.
+        if source.is_some()
+            && let Some(body) = self.desk.threads.body_mut(thread)
+            && let Some(message) = body
+                .queued
+                .last_mut()
+                .filter(|last| send.thread.is_none() || item == Some(last.id))
+        {
+            message.hotkey = Some(crate::model::DeskHotkeyAsk {
+                picked: send.picked.take(),
+            });
+        }
         // The box it was written in is sent from: the seat it opened ahead
         // is the message's now (mission-132).
         let from = match send.thread {
@@ -872,6 +893,7 @@ impl Runtime {
                 .filter(|message| message.id != body.head.item)
                 .map(|message| DeskQueuedMessage {
                     to_agent: None,
+                    hotkey: None,
                     ..message.clone()
                 })
                 .collect(),
@@ -2034,6 +2056,114 @@ pub(super) mod tests {
         assert_eq!(left["row"]["state"], "stopped");
     }
 
+    /// Mission-156 round 2, A2 and review N1: a hotkey message's window
+    /// becomes its conversation's when that message's turn starts: one that
+    /// waits behind a turn under way changes nothing for that turn, an
+    /// ordinary reply never names one, and a field past its cap is refused.
+    #[test]
+    fn a_hotkey_message_s_window_is_its_conversation_s_from_its_own_turn() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        let picked =
+            |window: &str| json!({"app": "Slack", "pid": 42, "window_id": window, "title": "DM"});
+        let ask = |text: &str, window: &str| json!({"send": {"text": text, "source": "hotkey", "picked": picked(window)}});
+        let kept = |runtime: &Runtime, thread: u64| {
+            runtime
+                .desk
+                .picked
+                .iter()
+                .find(|(kept, _)| *kept == thread)
+                .map(|(_, picked)| picked.window_id.clone())
+        };
+        assert_eq!(call(&mut runtime, ask("써줘", "w-1")).unwrap()["thread"], 1);
+        let first = sent(&received);
+        assert_eq!(kept(&runtime, 1).as_deref(), Some("w-1"));
+        // Asked over another window while the first turn runs: it waits, and the turn under way keeps acting on w-1.
+        call(&mut runtime, ask("이것도 봐줘", "w-2")).unwrap();
+        assert_eq!(
+            kept(&runtime, 1).as_deref(),
+            Some("w-1"),
+            "a waiting message moves no turn's window"
+        );
+        call(
+            &mut runtime,
+            json!({"send": {"thread": 1, "text": "그리고", "picked": picked("w-9")}}),
+        )
+        .unwrap();
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Done,
+        });
+        // The waiting hotkey message's turn starts: its window is the conversation's now.
+        let second = sent(&received);
+        assert_eq!(kept(&runtime, 1).as_deref(), Some("w-2"));
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: second.tag,
+            outcome: TurnOutcome::Done,
+        });
+        assert_eq!(
+            kept(&runtime, 1).as_deref(),
+            Some("w-2"),
+            "only a hotkey message names the window"
+        );
+        let long = "x".repeat(crate::model::DESK_PICKED_BYTES + 1);
+        assert_eq!(
+            call(&mut runtime, ask("길어", &long)).unwrap_err(),
+            "message_size"
+        );
+        assert_eq!(kept(&runtime, 1).as_deref(), Some("w-2"));
+        // A hotkey message sent without a window: from its turn on, the
+        // conversation has none, never an earlier message's (review N3).
+        call(
+            &mut runtime,
+            json!({"send": {"text": "칩 없이", "source": "hotkey"}}),
+        )
+        .unwrap();
+        // It waits behind the plain reply's turn, which keeps w-2.
+        let reply = sent(&received);
+        assert_eq!(kept(&runtime, 1).as_deref(), Some("w-2"));
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: reply.tag,
+            outcome: TurnOutcome::Done,
+        });
+        let third = sent(&received);
+        assert!(third.text.contains("칩 없이"), "{}", third.text);
+        assert_eq!(kept(&runtime, 1), None);
+    }
+
+    /// Review N3: a hotkey message its agent never took (a refused sign-in)
+    /// goes back in line with its window, so its next start acts on the
+    /// window it was asked over, never an earlier one.
+    #[test]
+    fn a_hotkey_message_put_back_in_line_keeps_its_window() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        let picked = json!({"app": "Slack", "pid": 42, "window_id": "w-1", "title": "DM"});
+        call(
+            &mut runtime,
+            json!({"send": {"text": "써줘", "source": "hotkey", "picked": picked}}),
+        )
+        .unwrap();
+        let send = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::OpenFailed {
+            adapter: AdapterId::CLAUDE,
+            error: hide_desk::session::OpenError::Login,
+            turn: send.tag,
+        });
+        let queued = &runtime.desk.threads.body(1).expect("the thread").queued;
+        assert_eq!(queued.len(), 1, "the message went back in line");
+        assert_eq!(
+            queued[0]
+                .hotkey
+                .as_ref()
+                .and_then(|ask| ask.picked.as_ref())
+                .map(|picked| picked.window_id.as_str()),
+            Some("w-1")
+        );
+    }
+
     /// Mission-156, E2 to E4: every hotkey message to a bot joins its one
     /// source conversation, made by the first; its agent reads where it was
     /// asked after the words, which the conversation alone shows; the
@@ -2260,6 +2390,32 @@ pub(super) mod tests {
             Err("thread_not_found".into())
         );
         assert_eq!(side(&runtime), Some(1));
+    }
+
+    /// Mission-156 round 2 A5: a hotkey message's agent prompt includes short,
+    /// agent-neutral `hide app` guidance covering commands, read-after-act,
+    /// write vs send (`써줘`/`보내줘`/`submit`), `needs_physical`, and asking
+    /// when unsure.
+    #[test]
+    fn hotkey_prompt_carries_agent_neutral_app_act_guidance() {
+        let prompt =
+            crate::runtime::desk::with_context("답장 써줘", "Slack · Self DM\nfield @s1:e2");
+        for phrase in [
+            "hide app read",
+            "hide app fill",
+            "hide app click",
+            "hide app scroll",
+            "never call `agent-desktop`",
+            "re-read",
+            "써줘",
+            "보내줘",
+            "needs_physical",
+            "ask the operator",
+            "send_by_user",
+            "not through a browser automation tool",
+        ] {
+            assert!(prompt.contains(phrase), "missing {phrase:?} in:\n{prompt}");
+        }
     }
 
     /// Review O6, B23: past eight new posts waiting for the one seat the

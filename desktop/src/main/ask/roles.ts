@@ -84,8 +84,23 @@ export function shownAtPress(b: AdRect | undefined, states: readonly string[] | 
 
 const clean = (text: string | undefined): string => (text ?? "").replace(/[\u200b\ufeff]/g, "").trim();
 
+/** Whether `node` is a run of text, whose words are its value or else its name. */
+export const isTextRole = (role: string): boolean => role === "statictext" || role === "text";
+
+/**
+ * The words a node shows, as written (not trimmed): a text run's value, or
+ * its name when the value holds none; any other node's name, or else its
+ * description (`role` as the reader names it, a heading's included). The one reading of a node's words, for a bundle's lines and
+ * for what a box holds (`act/ladders.ts`), so the two never disagree.
+ */
+export function ownText(node: AdNode, role = node.role): string {
+  // A run's value is its words whenever it holds any character, a lone space included: a box's text is its runs joined as written.
+  if (isTextRole(role)) return (node.value ?? "").replace(/[\u200b\ufeff]/g, "") ? (node.value ?? "") : (node.name ?? "");
+  return clean(node.name) ? (node.name ?? "") : (node.description ?? "");
+}
+
 function texts(node: AdNode): string[] {
-  return (node.children ?? []).flatMap((child) => [...(child.role === "statictext" || child.role === "text" ? [clean(child.value) || clean(child.name)] : []), ...texts(child)]).filter(Boolean);
+  return (node.children ?? []).flatMap((child) => [...(isTextRole(child.role) ? [clean(ownText(child))] : []), ...texts(child)]).filter(Boolean);
 }
 
 /** Whether a container's own name only repeats the words inside it, so a reader is told them once. */

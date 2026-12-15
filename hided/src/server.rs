@@ -2137,6 +2137,9 @@ enum ScopedRequest {
     /// `hide bot list`: an external tool reads the tools connected and
     /// the requests waiting (PRD hide-external-control B17).
     AccessList,
+    /// `hide app read|fill|click|scroll|type|press`: read or act inside
+    /// another desktop app's window through the desktop host (mission-156 round 2).
+    AppAct(crate::app_cli::AppActCommand),
 }
 
 impl ScopedRequest {
@@ -2166,6 +2169,7 @@ impl ScopedRequest {
                 | Self::ProjectOpen(..)
                 | Self::WorktreeRemove(..)
                 | Self::AccessList
+                | Self::AppAct(..)
         )
     }
 
@@ -2205,7 +2209,8 @@ impl ScopedRequest {
             | Self::Store(..)
             | Self::AgentProfile(..)
             | Self::Automation(..)
-            | Self::ProjectOpen(..) => Need::Work,
+            | Self::ProjectOpen(..)
+            | Self::AppAct(..) => Need::Work,
             Self::Memory(command) => access::memory_need(command),
             Self::Plan(..) | Self::FoldAsk { .. } | Self::MemoryHook(..) => Need::Agent,
         }
@@ -2333,6 +2338,12 @@ async fn scoped_client_loop(
                         )
                         .ok()
                         .map(ScopedRequest::Thread),
+                        Some("app_act") => serde_json::from_value::<crate::app_cli::AppActCommand>(
+                            value["command"].clone(),
+                        )
+                        .ok()
+                        .filter(crate::app_cli::AppActCommand::valid)
+                        .map(ScopedRequest::AppAct),
                         Some("delivery") => {
                             hide_core::delivery::Command::from_wire(value["command"].clone())
                                 .ok()
@@ -2457,9 +2468,10 @@ async fn scoped_client_loop(
                         Some("access_list") => Some(ScopedRequest::AccessList),
                         _ => None,
                     };
-                    // A plan carries its whole node list, and an automation
-                    // its task, so a mission, plan or automation command may
-                    // use the frame's full size like a letter.
+                    // A plan carries its whole node list, an automation its
+                    // task and an app act the text it writes, so a mission,
+                    // plan, automation or app act command may use the
+                    // frame's full size like a letter.
                     if command.is_none()
                         || (value["type"] != "delivery"
                             && value["type"] != "thread"
@@ -2467,6 +2479,7 @@ async fn scoped_client_loop(
                             && value["type"] != "plan"
                             && value["type"] != "automation"
                             && value["type"] != "pane"
+                            && value["type"] != "app_act"
                             && text.len() > 16 * 1024)
                         || request_id.is_empty()
                         || request_id.len() > 64
@@ -2709,6 +2722,17 @@ async fn scoped_client_loop(
                                                 (code, next)
                                             },
                                         )?
+                                    }
+                                    ScopedRequest::AppAct(command) => {
+                                        let conversation =
+                                            core.desk_caller_conversation(&cap.pane_id);
+                                        crate::app_cli::forward(
+                                            &browser_control,
+                                            &command,
+                                            &cap.pane_id,
+                                            conversation.as_ref(),
+                                        )
+                                        .map_err(|(reason, next)| (reason.to_owned(), next))?
                                     }
                                     ScopedRequest::Memory(command) => core
                                         .prepare_memory(

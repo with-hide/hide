@@ -12,6 +12,19 @@ afterEach(() => {
 });
 
 describe("the reader", () => {
+  // agent-desktop 1.4.1's `press` declares no `--timeout-ms` and refuses it; the verbs of a ref (click, set-value, clear, scroll-to, scroll, type) take it.
+  it.skipIf(process.platform === "win32")("gives an act verb the time it has, and press only its child's deadline", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "reader-args-"));
+    dirs.push(dir);
+    const file = path.join(dir, "agent-desktop");
+    fs.writeFileSync(file, '#!/bin/sh\nprintf \'{"ok":true,"data":"%s"}\' "$*"\n', { mode: 0o755 });
+    const reader = new AgentDesktop(file, () => ({ PATH: process.env.PATH }), path.join(dir, "home"), { cleanupFailed: () => undefined });
+    const home = reader.actFolder(1);
+    expect(await reader.actPress("escape", home, { windowId: "w-1" }, 3_000)).toBe("press --window-id w-1 -- escape");
+    expect(await reader.actClick("@s1:e2", home, 3_000)).toBe("click --timeout-ms 3000 -- @s1:e2");
+    await reader.stop();
+  });
+
   it("reads an envelope's data, names a permission refusal, and refuses an answer cut at the cap", () => {
     expect(readEnvelope(answer('{"ok":true,"data":[1]}'))).toEqual([1]);
     expect(() => readEnvelope(answer('{"ok":false,"error":{"code":"PERM_DENIED"}}'))).toThrow(expect.objectContaining({ reason: "permission", code: "PERM_DENIED" }));

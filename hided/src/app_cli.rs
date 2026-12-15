@@ -1,0 +1,826 @@
+//! `hide app`: read and act inside another desktop app's window through Hide's
+//! desktop host (mission-156 round 2). The CLI sends the command to `hided`,
+//! which forwards it over the desktop host's loopback gateway to
+//! `desktop/src/main/ask/act/`, which runs the bundled `agent-desktop` child,
+//! re-reads the window, and returns a structured result.
+
+use std::fmt::Write as _;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::browser_control::{BrowserControl, Failure, HostCallError};
+use crate::env::Env;
+
+pub const USAGE: &str = "hide app read [--app <name>] [--window <id>] [--json]\n\
+     hide app fill <ref> <text> [--app <name>] [--window <id>] [--json]\n\
+     hide app click <ref> [--app <name>] [--window <id>] [--json]\n\
+     hide app scroll (up|down|left|right|<ref>) [--amount <n>] [--app <name>] [--window <id>] [--json]\n\
+     hide app type <text> [--ref <ref>] [--app <name>] [--window <id>] [--json]\n\
+     hide app press <key> [--ref <ref>] [--app <name>] [--window <id>] [--json]";
+
+pub const NOTE: &str = "These commands act on another desktop app's window through Hide's desktop host (macOS and Windows): by default the window picked with the hotkey, or the frontmost window of `--app <name>`. Element refs are valid only for the latest read; every action re-reads the window. Use `fill` to put text in a box and stop there: sending is the operator's own, and Hide refuses a send (`send_by_user`).";
+
+/// The desktop host's call for `hide app` (`ACT_PATH`, `desktop/src/main/ask/act/contract.ts`).
+const HOST_PATH: &str = "/app-act";
+/// How long one act waits for the desktop host: above its own deadline
+/// (`ACT_DEADLINE_MS`, 14 s) and its socket's (`ACT_SOCKET_MS`, 16 s).
+const HOST_TIMEOUT: Duration = Duration::from_secs(18);
+/// The most of one act's answer read: a capped re-read and its attempts.
+const MAX_ANSWER_BYTES: u64 = 512 * 1024;
+
+/// Maximum text accepted for `fill` / `type`, in UTF-8 bytes (matches
+/// `ACT_MAX_TEXT_BYTES`): with JSON's escapes it fits the 64 KiB frame a
+/// command comes in.
+pub const MAX_TEXT_BYTES: usize = 16_000;
+/// Maximum scroll amount forwarded to the desktop host (matches `ACT_MAX_SCROLL_AMOUNT`).
+pub const MAX_SCROLL_AMOUNT: u32 = 50;
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AppTarget {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    #[serde(rename = "windowId", skip_serializing_if = "Option::is_none")]
+    pub window_id: Option<String>,
+}
+
+impl AppTarget {
+    pub fn is_empty(&self) -> bool {
+        self.app.is_none() && self.window_id.is_none()
+    }
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AppActAction {
+    Read,
+    Fill {
+        r#ref: String,
+        text: String,
+    },
+    Click {
+        r#ref: String,
+    },
+    Scroll {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        direction: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        r#ref: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        amount: Option<u32>,
+    },
+    Type {
+        text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        r#ref: Option<String>,
+    },
+    Press {
+        key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        r#ref: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AppActCommand {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<AppTarget>,
+    pub action: AppActAction,
+}
+
+impl AppActCommand {
+    /// Wire validation run by `hided` before forwarding to the desktop host.
+    pub fn valid(&self) -> bool {
+        if let Some(target) = &self.target {
+            if let Some(app) = &target.app
+                && (!valid_text(app) || app.trim().is_empty())
+            {
+                return false;
+            }
+            if let Some(window_id) = &target.window_id
+                && !valid_key(window_id)
+            {
+                return false;
+            }
+        }
+        match &self.action {
+            AppActAction::Read => true,
+            AppActAction::Fill { r#ref, text } => valid_ref(r#ref) && valid_field_text(text),
+            AppActAction::Click { r#ref } => valid_ref(r#ref),
+            AppActAction::Scroll {
+                direction,
+                r#ref,
+                amount,
+            } => {
+                let target_ok = match (direction.as_deref(), r#ref.as_deref()) {
+                    (Some(dir), None) => matches!(dir, "up" | "down" | "left" | "right"),
+                    (None, Some(r)) => valid_ref(r),
+                    _ => false,
+                };
+                let amount_ok = amount.is_none_or(|n| (1..=MAX_SCROLL_AMOUNT).contains(&n));
+                target_ok && amount_ok
+            }
+            AppActAction::Type { text, r#ref } => {
+                !text.is_empty()
+                    && !has_line_break(text)
+                    && !text.chars().any(char::is_control)
+                    && text.len() <= MAX_TEXT_BYTES
+                    && r#ref.as_deref().is_none_or(valid_ref)
+            }
+            AppActAction::Press { key, r#ref } => {
+                valid_text(key) && key.len() <= 64 && r#ref.as_deref().is_none_or(valid_ref)
+            }
+        }
+    }
+
+    /// Whether the command changes the window: anything but a read.
+    pub fn acts(&self) -> bool {
+        !matches!(self.action, AppActAction::Read)
+    }
+
+    /// Builds the `POST /app-act` JSON frame sent to the desktop host: the
+    /// caller's pane, or its Hide Bot thread and the window that
+    /// conversation was last asked over (`picked`, its default target).
+    pub fn host_frame(&self, pane: &str, conversation: Option<&Conversation>) -> Value {
+        let mut frame = json!({
+            "conversationId": conversation_id(pane, conversation),
+            "action": self.action,
+        });
+        if let Some((thread, picked)) = conversation {
+            frame["threadId"] = json!(thread);
+            if let Some(picked) = picked {
+                frame["picked"] = json!({
+                    "app": picked.app,
+                    "pid": picked.pid,
+                    "windowId": picked.window_id,
+                    "title": picked.title,
+                });
+            }
+        }
+        if let Some(target) = &self.target
+            && !target.is_empty()
+        {
+            frame["target"] = json!(target);
+        }
+        frame
+    }
+}
+
+/// Hands one `hide app` command, run in `conversation_id` (and Hide Bot
+/// thread `thread_id`, when the caller is one), to this machine's desktop
+/// host and returns its `ActResult`.
+/// A caller's Hide Bot thread and the window its conversation was last
+/// asked over with the hotkey (`Core::desk_caller_conversation`).
+pub type Conversation = (u64, Option<hide_core::DeskPicked>);
+
+/// The conversation an act is logged and routed under: its Hide Bot thread,
+/// or the caller's pane.
+fn conversation_id(pane: &str, conversation: Option<&Conversation>) -> String {
+    conversation.map_or_else(|| pane.to_owned(), |(thread, _)| format!("thread:{thread}"))
+}
+
+pub fn forward(
+    control: &BrowserControl,
+    command: &AppActCommand,
+    pane: &str,
+    conversation: Option<&Conversation>,
+) -> Result<Value, Failure> {
+    let frame = command.host_frame(pane, conversation);
+    let answer = control.host_call(HOST_PATH, &frame, HOST_TIMEOUT, MAX_ANSWER_BYTES);
+    answer.map_err(|error| refusal(error, command.acts()))
+}
+
+/// What the caller of an act whose answer was lost is told: it may have
+/// run, so it is never retried blind (principle 11); the window is read first.
+const ACT_UNKNOWN: &str = "It may have run: run `hide app read` and check before acting again";
+
+/// What a `hide app` caller is told when the desktop host gave no answer.
+fn refusal(error: HostCallError, acts: bool) -> Failure {
+    match error {
+        HostCallError::TimedOut | HostCallError::Unreachable if acts => {
+            ("unconfirmed", ACT_UNKNOWN)
+        }
+        HostCallError::NoWindow | HostCallError::Unreachable => (
+            "host_unavailable",
+            "Open the Hide desktop app on this computer and retry",
+        ),
+        HostCallError::Window(failure) => failure,
+        HostCallError::Busy => (
+            "busy",
+            "Wait for the current app action to finish and retry",
+        ),
+        HostCallError::TimedOut => (
+            "timed_out",
+            "Run `hide app read` to check the window's current state",
+        ),
+        HostCallError::NotServed => (
+            "host_unavailable",
+            "Update the Hide desktop app on this computer and retry",
+        ),
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct Cli {
+    pub command: AppActCommand,
+    pub json: bool,
+}
+
+fn valid_text(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 256
+        && !value.starts_with("--")
+        && !value.chars().any(char::is_control)
+}
+
+fn valid_key(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 256
+        && !value.starts_with('-')
+        && !value.chars().any(char::is_control)
+}
+
+/// Text a field may hold: within [`MAX_TEXT_BYTES`], line breaks and tabs
+/// kept, no other control character.
+fn valid_field_text(text: &str) -> bool {
+    text.len() <= MAX_TEXT_BYTES
+        && !text
+            .chars()
+            .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+}
+
+/// Why a scroll's `--amount` was refused.
+const AMOUNT_RANGE: &str = "--amount takes a whole number from 1 to 50";
+
+/// Why `fill` or `type` refused its text as too long.
+fn text_too_long() -> String {
+    format!("the text is at most {MAX_TEXT_BYTES} bytes (UTF-8); shorten it\n{USAGE}")
+}
+
+/// A line break `type` would play as Return, which sends in a chat (A4):
+/// text with line breaks is written with `fill`, which keeps them.
+fn has_line_break(text: &str) -> bool {
+    text.chars()
+        .any(|ch| matches!(ch, '\r' | '\n' | '\u{2028}' | '\u{2029}'))
+}
+
+/// Why `type` refused its text, with the command that writes it.
+const TYPE_LINE_BREAK: &str = "hide app type takes one line: a line break is a Return key, which sends; write text with line breaks with `hide app fill <ref> <text>`";
+
+pub(crate) fn valid_ref(value: &str) -> bool {
+    value.starts_with('@')
+        && value.len() >= 2
+        && value.len() <= 128
+        && !value
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+}
+
+pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, String> {
+    let verb = args.next().map(String::as_str).ok_or(USAGE)?;
+    let mut json_flag = false;
+    let mut app: Option<String> = None;
+    let mut window_id: Option<String> = None;
+    let mut amount: Option<u32> = None;
+    let mut ref_opt: Option<String> = None;
+    let mut words: Vec<&str> = Vec::new();
+    let mut after_dash = false;
+
+    while let Some(arg) = args.next() {
+        if after_dash {
+            words.push(arg.as_str());
+            continue;
+        }
+        match arg.as_str() {
+            "--" => after_dash = true,
+            "--json" if !json_flag => json_flag = true,
+            "--app" if app.is_none() => {
+                let value = args
+                    .next()
+                    .filter(|v| valid_text(v) && !v.trim().is_empty())
+                    .ok_or(USAGE)?;
+                app = Some(value.trim().to_owned());
+            }
+            "--window" if window_id.is_none() => {
+                let value = args.next().filter(|v| valid_key(v)).ok_or(USAGE)?;
+                window_id = Some(value.clone());
+            }
+            "--amount" if amount.is_none() => {
+                let raw = args.next().ok_or(USAGE)?;
+                let parsed = raw.parse::<u32>().map_err(|_| USAGE.to_owned())?;
+                amount = Some(parsed);
+            }
+            "--ref" if ref_opt.is_none() => {
+                let value = args.next().filter(|v| valid_ref(v)).ok_or(USAGE)?;
+                ref_opt = Some(value.clone());
+            }
+            other if other.starts_with("--") => return Err(USAGE.to_owned()),
+            other => words.push(other),
+        }
+    }
+
+    let action = match verb {
+        "fill" | "type" if words.last().is_some_and(|text| text.len() > MAX_TEXT_BYTES) => {
+            return Err(text_too_long());
+        }
+        "read" if words.is_empty() && amount.is_none() && ref_opt.is_none() => AppActAction::Read,
+        "fill"
+            if words.len() == 2 && amount.is_none() && ref_opt.is_none() && valid_ref(words[0]) =>
+        {
+            AppActAction::Fill {
+                r#ref: words[0].to_owned(),
+                text: words[1].to_owned(),
+            }
+        }
+        "click"
+            if words.len() == 1 && amount.is_none() && ref_opt.is_none() && valid_ref(words[0]) =>
+        {
+            AppActAction::Click {
+                r#ref: words[0].to_owned(),
+            }
+        }
+        "scroll" if words.len() == 1 && ref_opt.is_none() => {
+            let target = words[0];
+            if matches!(target, "up" | "down" | "left" | "right") {
+                AppActAction::Scroll {
+                    direction: Some(target.to_owned()),
+                    r#ref: None,
+                    amount,
+                }
+            } else if valid_ref(target) {
+                AppActAction::Scroll {
+                    direction: None,
+                    r#ref: Some(target.to_owned()),
+                    amount,
+                }
+            } else {
+                return Err(USAGE.to_owned());
+            }
+        }
+        "type" if words.len() == 1 && has_line_break(words[0]) => {
+            return Err(TYPE_LINE_BREAK.to_owned());
+        }
+        // A tab or another control character would be played as its key too.
+        "type"
+            if words.len() == 1
+                && !words[0].is_empty()
+                && !words[0].chars().any(char::is_control)
+                && amount.is_none() =>
+        {
+            AppActAction::Type {
+                text: words[0].to_owned(),
+                r#ref: ref_opt,
+            }
+        }
+        "press" if words.len() == 1 && valid_text(words[0]) && amount.is_none() => {
+            AppActAction::Press {
+                key: words[0].to_owned(),
+                r#ref: ref_opt,
+            }
+        }
+        _ => return Err(USAGE.to_owned()),
+    };
+
+    let target = AppTarget { app, window_id };
+    Ok(Cli {
+        command: AppActCommand {
+            target: (!target.is_empty()).then_some(target),
+            action,
+        },
+        json: json_flag,
+    })
+}
+
+pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
+    let refusal = |reason: &str, next_action: &str| {
+        crate::cli_answer::print(
+            &json!({"ok": false, "reason": reason, "next_action": next_action}),
+        );
+        Err(reason.to_owned())
+    };
+    // The contract takes any whole number; a scroll's own bounds are refused here, never clamped.
+    if let AppActAction::Scroll {
+        amount: Some(amount),
+        ..
+    } = cli.command.action
+        && !(1..=MAX_SCROLL_AMOUNT).contains(&amount)
+    {
+        return refusal("invalid_request", AMOUNT_RANGE);
+    }
+    let mut credential = match crate::workspace_cli::Credential::acquire(env) {
+        Ok(credential) => credential,
+        Err(reason) => return refusal(&reason, crate::cli::bootstrap_next_action(&reason)),
+    };
+    let answer = match crate::workspace_cli::request_app_act(&mut credential, &cli.command) {
+        Ok(answer) => answer,
+        // The command may have reached `hided` before the connection ended:
+        // an act is never told to run again blind, only to read first.
+        Err(reason) if cli.command.acts() => return refusal(&reason, ACT_UNKNOWN),
+        Err(reason) => return refusal(&reason, crate::cli::request_next_action(&reason)),
+    };
+    if answer["ok"] != true {
+        let reason = answer["reason"].as_str().unwrap_or("app_act_unavailable");
+        let next = answer["next_action"].as_str().unwrap_or(reason);
+        return refusal(reason, next);
+    }
+    let result = &answer["result"];
+    let status = result["status"].as_str().unwrap_or("refused");
+    if status == "refused" {
+        let code = result["code"].as_str().unwrap_or("app_act_refused");
+        let next = result["nextAction"]
+            .as_str()
+            .or_else(|| result["message"].as_str())
+            .unwrap_or(code);
+        crate::cli_answer::print(
+            &json!({"ok": false, "reason": code, "next_action": next, "value": result}),
+        );
+        return Err(code.to_owned());
+    }
+    if cli.json {
+        crate::cli_answer::print(&json!({"ok": true, "value": result}));
+    } else {
+        print!("{}", format_result(result));
+    }
+    Ok(())
+}
+
+/// Formats an `ok` or `needs_physical` `ActResult` as concise text an agent can read directly.
+pub(crate) fn format_result(result: &Value) -> String {
+    let mut out = String::new();
+    let status = result["status"].as_str().unwrap_or("unknown");
+    let changed = result["changed"].as_bool().unwrap_or(false);
+    if status == "ok" {
+        let via = result["via"].as_str().unwrap_or("");
+        let observed = result["observed"].as_str().unwrap_or("");
+        let _ = writeln!(out, "status: ok  changed: {changed}  via: {via}");
+        if !observed.is_empty() {
+            let _ = writeln!(out, "observed: {observed}");
+        }
+    } else if status == "needs_physical" {
+        let reason = result["reason"].as_str().unwrap_or("no_background_action");
+        let message = result["message"].as_str().unwrap_or("");
+        let _ = writeln!(
+            out,
+            "status: needs_physical  changed: false  reason: {reason}"
+        );
+        if !message.is_empty() {
+            let _ = writeln!(out, "message: {message}");
+        }
+        if let Some(physical) = result.get("physical") {
+            let kind = physical["kind"].as_str().unwrap_or("");
+            let label = physical["label"].as_str().unwrap_or("");
+            let _ = write!(out, "physical: {kind}");
+            if !label.is_empty() {
+                let _ = write!(out, " {label:?}");
+            }
+            if let Some(point) = physical.get("point")
+                && let (Some(x), Some(y), Some(unit)) = (
+                    point["x"].as_f64(),
+                    point["y"].as_f64(),
+                    point["unit"].as_str(),
+                )
+            {
+                let _ = write!(out, " at ({x}, {y} {unit})");
+            }
+            if let Some(key) = physical["key"].as_str() {
+                let _ = write!(out, " key={key}");
+            }
+            if let Some(direction) = physical["direction"].as_str() {
+                let _ = write!(out, " direction={direction}");
+            }
+            out.push('\n');
+        }
+    }
+    if let Some(read) = result.get("read") {
+        let cut: Vec<String> = read["dropped"]
+            .as_object()
+            .map(|dropped| {
+                dropped
+                    .iter()
+                    .filter_map(|(why, count)| Some(format!("{why} {}", count.as_u64()?)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let lists: Vec<String> = read["lists"]
+            .as_array()
+            .map(|lists| {
+                lists
+                    .iter()
+                    .map(|list| {
+                        let role = list["role"].as_str().unwrap_or("list");
+                        let shown = list["shown"].as_u64().unwrap_or(0);
+                        match list["total"].as_u64() {
+                            Some(total) => format!("{role} {shown} of {total} rows"),
+                            None => format!("{role} {shown} loaded rows"),
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if read["complete"].as_bool() == Some(false) || !cut.is_empty() || !lists.is_empty() {
+            let mut parts = Vec::new();
+            if read["complete"].as_bool() == Some(false) {
+                parts.push("tree not read to its end".to_owned());
+            }
+            if !cut.is_empty() {
+                parts.push(format!("left out: {}", cut.join(", ")));
+            }
+            if !lists.is_empty() {
+                parts.push(format!("partly read: {}", lists.join(", ")));
+            }
+            let _ = writeln!(out, "read cut: {}", parts.join("; "));
+        }
+        let app = read["app"]["name"].as_str().unwrap_or("");
+        let title = read["window"]["title"].as_str().unwrap_or("");
+        let wid = read["window"]["id"].as_str().unwrap_or("");
+        let rid = read["readId"].as_str().unwrap_or("");
+        let _ = writeln!(out, "window: {app} · {title} ({wid}, {rid})");
+        if let Some(url) = read["window"]["url"].as_str()
+            && !url.is_empty()
+        {
+            let _ = writeln!(out, "url: {url}");
+        }
+        if let Some(focus) = read.get("focus")
+            && focus.is_object()
+        {
+            let fref = focus["ref"].as_str().unwrap_or("");
+            let frole = focus["role"].as_str().unwrap_or("");
+            let fname = focus["name"].as_str().unwrap_or("");
+            let fval = focus["value"].as_str().unwrap_or("");
+            let _ = writeln!(out, "focus: {frole} {fref} {fname:?} = {fval:?}");
+        }
+        if let Some(pieces) = read["pieces"].as_array() {
+            for piece in pieces {
+                let depth = piece["depth"].as_u64().unwrap_or(0).min(8) as usize;
+                let role = piece["role"].as_str().unwrap_or("");
+                let _ = write!(out, "{}{role}", "  ".repeat(depth));
+                if let Some(r) = piece["ref"].as_str() {
+                    let _ = write!(out, " {r}");
+                }
+                if let Some(text) = piece["text"].as_str()
+                    && !text.is_empty()
+                {
+                    let _ = write!(out, " {text:?}");
+                }
+                if let Some(value) = piece["value"].as_str()
+                    && !value.is_empty()
+                {
+                    let _ = write!(out, " = {value:?}");
+                }
+                if let Some(states) = piece["states"].as_array()
+                    && !states.is_empty()
+                {
+                    let joined: Vec<&str> = states.iter().filter_map(Value::as_str).collect();
+                    if !joined.is_empty() {
+                        let _ = write!(out, " ({})", joined.join(","));
+                    }
+                }
+                if piece["visible"].as_bool() == Some(false) {
+                    out.push_str(" [off screen]");
+                }
+                out.push('\n');
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn parses_every_app_act_subcommand_and_builds_host_frame() {
+        let read = parse(words(&["read", "--app", "캘린더", "--json"]).iter()).unwrap();
+        assert!(read.json);
+        assert_eq!(
+            read.command.host_frame(
+                "h1:p1",
+                Some(&(
+                    7,
+                    Some(hide_core::DeskPicked {
+                        app: "Slack".to_owned(),
+                        pid: 42,
+                        window_id: "w-9".to_owned(),
+                        title: "DM".to_owned(),
+                    })
+                ))
+            ),
+            json!({
+                "conversationId": "thread:7",
+                "threadId": 7,
+                "picked": {"app": "Slack", "pid": 42, "windowId": "w-9", "title": "DM"},
+                "target": {"app": "캘린더"},
+                "action": {"kind": "read"},
+            })
+        );
+
+        let fill = parse(words(&["fill", "@s1:e2", "--", "--leading-dash"]).iter()).unwrap();
+        assert_eq!(
+            fill.command.action,
+            AppActAction::Fill {
+                r#ref: "@s1:e2".to_owned(),
+                text: "--leading-dash".to_owned(),
+            }
+        );
+
+        let click = parse(words(&["click", "@e3", "--window", "w-10"]).iter()).unwrap();
+        assert_eq!(
+            click.command.target,
+            Some(AppTarget {
+                app: None,
+                window_id: Some("w-10".to_owned()),
+            })
+        );
+
+        let scroll_dir = parse(words(&["scroll", "down", "--amount", "5"]).iter()).unwrap();
+        assert_eq!(
+            scroll_dir.command.action,
+            AppActAction::Scroll {
+                direction: Some("down".to_owned()),
+                r#ref: None,
+                amount: Some(5),
+            }
+        );
+
+        let scroll_ref = parse(words(&["scroll", "@s1:e9"]).iter()).unwrap();
+        assert_eq!(
+            scroll_ref.command.action,
+            AppActAction::Scroll {
+                direction: None,
+                r#ref: Some("@s1:e9".to_owned()),
+                amount: None,
+            }
+        );
+
+        let typed = parse(words(&["type", "hello", "--ref", "@s1:e2"]).iter()).unwrap();
+        assert_eq!(
+            typed.command.action,
+            AppActAction::Type {
+                text: "hello".to_owned(),
+                r#ref: Some("@s1:e2".to_owned()),
+            }
+        );
+
+        let pressed = parse(words(&["press", "escape"]).iter()).unwrap();
+        assert_eq!(
+            pressed.command.action,
+            AppActAction::Press {
+                key: "escape".to_owned(),
+                r#ref: None,
+            }
+        );
+
+        // Sending is the operator's own this round: there is no command for it.
+        assert!(parse(words(&["submit"]).iter()).is_err());
+        assert!(!USAGE.contains("submit"));
+    }
+
+    #[test]
+    fn type_refuses_a_line_break_and_scroll_an_amount_out_of_range() {
+        for text in ["one\ntwo", "one\rtwo", "one\u{2028}two", "one\u{2029}two"] {
+            let refused = parse(words(&["type", text]).iter()).unwrap_err();
+            assert!(refused.contains("hide app fill"), "{refused}");
+            let command = AppActCommand {
+                target: None,
+                action: AppActAction::Type {
+                    text: text.to_owned(),
+                    r#ref: None,
+                },
+            };
+            assert!(!command.valid(), "{text:?}");
+        }
+        assert!(parse(words(&["fill", "@s1:e2", "one\ntwo"]).iter()).is_ok());
+        assert!(parse(words(&["type", "one\ttwo"]).iter()).is_err());
+        // An amount out of range is refused, never clamped: the parser takes the contract's whole number, the command refuses it before sending.
+        for amount in ["0", "51", "999"] {
+            let parsed = parse(words(&["scroll", "down", "--amount", amount]).iter()).unwrap();
+            assert!(!parsed.command.valid(), "{amount}");
+        }
+        assert!(AMOUNT_RANGE.contains(&MAX_SCROLL_AMOUNT.to_string()));
+    }
+
+    #[test]
+    fn caps_text_in_bytes_and_refuses_a_blank_app() {
+        // 6,000 Korean characters are 18,000 bytes: past the cap whatever the character count.
+        let long = "가".repeat(6_000);
+        let refused = parse(words(&["fill", "@s1:e2", &long]).iter()).unwrap_err();
+        assert!(refused.contains("16000 bytes"), "{refused}");
+        assert!(parse(words(&["fill", "@s1:e2", &"가".repeat(5_000)]).iter()).is_ok());
+        let command = AppActCommand {
+            target: None,
+            action: AppActAction::Fill {
+                r#ref: "@s1:e2".to_owned(),
+                text: long,
+            },
+        };
+        assert!(!command.valid());
+        let bell = AppActCommand {
+            target: None,
+            action: AppActAction::Fill {
+                r#ref: "@s1:e2".to_owned(),
+                text: "a\u{7}b".to_owned(),
+            },
+        };
+        assert!(!bell.valid());
+        assert!(parse(words(&["read", "--app", "  "]).iter()).is_err());
+        let trimmed = parse(words(&["read", "--app", " Slack "]).iter()).unwrap();
+        assert_eq!(
+            trimmed
+                .command
+                .target
+                .and_then(|target| target.app)
+                .as_deref(),
+            Some("Slack")
+        );
+    }
+
+    #[test]
+    fn an_act_whose_answer_was_lost_is_unconfirmed_never_retried_blind() {
+        for error in [HostCallError::TimedOut, HostCallError::Unreachable] {
+            let (code, next) = refusal(error, true);
+            assert_eq!(code, "unconfirmed");
+            assert!(next.contains("hide app read"), "{next}");
+        }
+        assert_eq!(refusal(HostCallError::TimedOut, false).0, "timed_out");
+        assert_eq!(refusal(HostCallError::Busy, true).0, "busy");
+        let click = parse(words(&["click", "@s1:e3"]).iter()).unwrap();
+        let read = parse(words(&["read"]).iter()).unwrap();
+        assert!(click.command.acts() && !read.command.acts());
+        assert!(ACT_UNKNOWN.contains("hide app read") && !ACT_UNKNOWN.contains("retry"));
+    }
+
+    #[test]
+    fn rejects_invalid_refs_and_unknown_verbs() {
+        assert!(parse(words(&["click", "e3"]).iter()).is_err());
+        assert!(parse(words(&["fill", "1", "hi"]).iter()).is_err());
+        assert!(parse(words(&["scroll", "sideways"]).iter()).is_err());
+        assert!(parse(words(&["type", ""]).iter()).is_err());
+        assert!(parse(words(&["unknown"]).iter()).is_err());
+    }
+
+    #[test]
+    fn formats_ok_and_needs_physical_results_for_agents() {
+        let ok = json!({
+            "status": "ok",
+            "changed": true,
+            "via": "set_value",
+            "observed": "field value verified",
+            "read": {
+                "readId": "r-2",
+                "app": {"name": "Slack"},
+                "window": {"id": "w-1", "title": "Self DM", "url": null},
+                "focus": {"ref": "@s2:e2", "role": "field", "name": "Message", "value": "안녕"},
+                "pieces": [
+                    {"role": "field", "text": "Message", "value": "안녕", "depth": 1, "ref": "@s2:e2", "visible": true}
+                ]
+            }
+        });
+        let text = format_result(&ok);
+        assert!(text.contains("status: ok  changed: true  via: set_value"));
+        assert!(!text.contains("read cut"), "{text}");
+        let mut cut = ok.clone();
+        cut["read"]["complete"] = json!(true);
+        cut["read"]["dropped"] = json!({"bytes": 12});
+        cut["read"]["lists"] =
+            json!([{"role": "list", "shown": 40, "total": 900, "range": "complete"}]);
+        assert!(
+            format_result(&cut)
+                .contains("read cut: left out: bytes 12; partly read: list 40 of 900 rows"),
+            "{}",
+            format_result(&cut)
+        );
+        assert!(text.contains("window: Slack · Self DM (w-1, r-2)"));
+        assert!(text.contains("field @s2:e2 \"Message\" = \"안녕\""));
+
+        let phys = json!({
+            "status": "needs_physical",
+            "changed": false,
+            "reason": "no_background_action",
+            "message": "physical click needed",
+            "physical": {
+                "kind": "click",
+                "label": "Emoji",
+                "point": {"x": 420, "y": 680, "unit": "point"}
+            },
+            "read": {
+                "readId": "r-3",
+                "app": {"name": "Slack"},
+                "window": {"id": "w-1", "title": "Self DM", "url": null},
+                "focus": null,
+                "pieces": []
+            }
+        });
+        let phys_text = format_result(&phys);
+        assert!(
+            phys_text
+                .contains("status: needs_physical  changed: false  reason: no_background_action")
+        );
+        assert!(phys_text.contains("physical: click \"Emoji\" at (420, 680 point)"));
+    }
+}
