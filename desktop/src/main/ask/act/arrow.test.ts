@@ -35,6 +35,8 @@ describe("where the press arrow is drawn", () => {
     arrow.show(at(200, 100));
     arrow.hide();
     expect(calls).toEqual(["at 98,48", "show", "hide"]);
+    // Waiting hidden, it is no window that keeps the app open.
+    expect([arrow.owns(window), arrow.owns({})]).toEqual([true, false]);
     arrow.set(false);
     arrow.show(at(200, 100));
     expect(calls.filter((call) => call === "show")).toHaveLength(1);

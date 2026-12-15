@@ -203,7 +203,8 @@ export type PhysicalAction =
       ref?: string;
       label: string;
       point: PhysicalPoint;
-      text: string;
+      /** What was to be written; left out for a password box, whose words no answer holds. */
+      text?: string;
     }
   | {
       kind: "type";
@@ -215,7 +216,8 @@ export type PhysicalAction =
       ref?: string;
       label: string;
       point: PhysicalPoint;
-      text: string;
+      /** What was to be written; left out for a password box, whose words no answer holds. */
+      text?: string;
     }
   | {
       kind: "press";
@@ -227,7 +229,8 @@ export type PhysicalAction =
       ref?: string;
       label: string;
       point?: PhysicalPoint;
-      key: string;
+      /** The key; left out when it was for a password box. */
+      key?: string;
     }
   | {
       kind: "scroll";
@@ -317,7 +320,6 @@ export type ActRefusalCode =
   | "use_fill"
   | "permission_denied"
   | "unsupported_os"
-  | "feature_off"
   | "host_unavailable"
   | "busy"
   | "timed_out"
@@ -375,7 +377,6 @@ export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
   "use_fill",
   "permission_denied",
   "unsupported_os",
-  "feature_off",
   "host_unavailable",
   "busy",
   "timed_out",
@@ -553,9 +554,9 @@ function isPhysicalAction(value: unknown): value is PhysicalAction {
       return isPoint(value.point);
     case "fill":
     case "type":
-      return isPoint(value.point) && typeof value.text === "string";
+      return isPoint(value.point) && (value.text === undefined || typeof value.text === "string");
     case "press":
-      return typeof value.key === "string" && (value.point === undefined || isPoint(value.point));
+      return (value.key === undefined || typeof value.key === "string") && (value.point === undefined || isPoint(value.point));
     case "scroll":
       return isPoint(value.point) && typeof value.direction === "string" && DIRECTIONS.has(value.direction) && typeof value.amount === "number" && Number.isInteger(value.amount) && value.amount >= 1;
     default:

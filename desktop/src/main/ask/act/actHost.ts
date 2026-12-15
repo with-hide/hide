@@ -145,8 +145,10 @@ const MAX_HELD_FOLDERS = 16;
  * no room is refused, since dropping a lock would let a press send a draft.
  */
 const MAX_WRITE_LOCKS = 64;
-/** Texts of its own Hide remembers having written, as digests (`ActHost.keepMine`). */
+/** Boxes whose words Hide remembers as its own, each by a digest of them (`ActHost.keepMine`). */
 const MAX_WROTE = 64;
+/** Boxes of one window locked one by one for a conversation; past it the window is locked whole, which holds back more and never less. */
+const MAX_LOCKED_BOXES = 16;
 
 /** A window as a lock and a ref name it: its id and its app's process, so an id another app reuses is another window. */
 const windowKey = (window: { id: string; pid: number }): string => `${window.id}:${window.pid}`;
@@ -169,7 +171,7 @@ class PermissionDenied extends Error {}
 
 /**
  * A write the check right before it stopped, with nothing written: the box
- * is a password box or protected now, or what it holds could not be told.
+ * takes no text now, or what it holds could not be told.
  */
 class Guarded extends Error {
   constructor(
@@ -238,7 +240,7 @@ const sendByUser = (why: string): ActResult =>
   refused("send_by_user", `${why}: Hide does not send for you`, "Tell the operator the text is in the box and ask them to press send themselves");
 
 const featureOff = (): ActResult =>
-  refused("feature_off", "Ask with a hotkey is turned off in Hide, and `hide app` works only while it is on", "Tell the operator to turn on Ask with a hotkey in Hide first; Hide did nothing");
+  refused("host_unavailable", "Ask with a hotkey is off on this computer, and app actions are part of it", "Tell the operator to turn on Ask with a hotkey in Hide first; do not retry until then");
 
 const gone = (): ActResult => refused("element_not_found", "The element is no longer in the window, or another element took its place", "Run `hide app read` and act on a fresh ref");
 
@@ -265,19 +267,26 @@ const writeLocked = (): ActResult =>
     "Tell the operator the text is in the box and ask them to send it themselves; Hide presses nothing that could send it until their next message",
   );
 
-/** At most this many boxes are named back when which one is meant is not told. */
-const NAMED_BOXES = 12;
+/** At most this many windows or boxes are named back when which one is meant is not told; the rest are counted. */
+const NAMED_BACK = 12;
+/** The answers one `hide thread ask` offers at most (`MAX_ASK_OPTIONS` in `hide-core/src/model/desk.rs`); past it the question is answered in words. */
+const ASK_OPTIONS = 6;
+
+/** `all` as `line` names each, with how many were left out past `NAMED_BACK`. */
+const namedBack = <T>(all: readonly T[], line: (one: T) => string): string =>
+  all.slice(0, NAMED_BACK).map(line).join(", ") + (all.length > NAMED_BACK ? `, and ${all.length - NAMED_BACK} more not named here` : "");
 
 /**
  * How the agent settles which of several is meant: from what the operator
  * already said, else by one question, only where a person could tell them
- * apart by `names`; where they share a name or have none, the operator shows
- * it themselves (`instead`).
+ * all apart by `names`, their own (a role is no name); where two share a
+ * name or one has none, the operator shows it themselves (`instead`).
  */
 function askWhich(names: readonly string[], what: string, instead: string): string {
   const told = names.map((name) => name.trim());
   if (told.some((name) => name === "") || new Set(told).size < told.length) return `Their names do not tell them apart, so do not ask which: ask the operator to ${instead}.`;
-  return `Use the ${what} the operator's words already name; if they name none, ask them once which, with these names as the choices (\`hide thread ask\` with one \`--option\` each in a Hide Bot thread), and never ask the same again.`;
+  const how = told.length <= ASK_OPTIONS ? "with these names as the choices (`hide thread ask` with one `--option` each in a Hide Bot thread)" : "in one question with no choices, which they answer in their own words (`hide thread ask` in a Hide Bot thread)";
+  return `Use the ${what} the operator's words already name; if they name none, ask them once which, ${how}, and never ask the same again.`;
 }
 
 /** The box holds words Hide did not write: replacing them is the operator's to say, once. */
@@ -315,6 +324,16 @@ const mayHaveRun = (): ActResult =>
 
 const listGone = (): ActResult => refused("element_not_found", "The list it scrolled is no longer in the window", "Run `hide app read` and scroll by a fresh ref");
 
+/** Where words Hide wrote are: the conversation that wrote them and the window, which no name of a person's is in. */
+const wroteAt = (request: ActRequest, window: PickWindow): string => JSON.stringify([request.conversationId, windowKey(window)]);
+
+/** What stands for words kept as Hide's own: a digest, so no text is kept. */
+const digestOf = (text: string): string => createHash("sha256").update(normalizeFieldValue(text)).digest("hex");
+
+/** A write that ran, or may have, with the box not showing it: it is not made again by this way or another. */
+const writeUnknown = (): ActResult =>
+  refused("unconfirmed", "A write may have run, and the box does not show it; it may still take effect", "Run `hide app read` and check the box before writing more");
+
 export class ActHost {
   /** The running act's default window, deadline and whether it started a step that acts: acts run one at a time (`queue`). */
   private picked: PickedTarget | null = null;
@@ -327,12 +346,12 @@ export class ActHost {
   private latestRead: ReadSession | null = null;
   /** The act under way: what each read it takes is bound to (its conversation's turn and window). */
   private request: ActRequest | null = null;
-  /** The boxes each conversation wrote into in its turn under way, by their window (`windowKey`), with that turn. */
-  private readonly locks = new Map<string, { turn: number | undefined; windows: Map<string, ElementIdentity[]> }>();
+  /** The boxes each conversation wrote into in its turn under way, by their window (`windowKey`), with that turn; null: the window whole, past `MAX_LOCKED_BOXES`. */
+  private readonly locks = new Map<string, { turn: number | undefined; windows: Map<string, ElementIdentity[] | null> }>();
   /** The windows open at this act's latest list of them (`windowKey`), which tells a lock whose window closed. */
   private open: Set<string> | null = null;
-  /** Digests of the words Hide itself put in a box, by conversation and window (`mine`), newest last: they are no one else's to ask about. */
-  private readonly wrote = new Set<string>();
+  /** The boxes whose words Hide itself put there, each with the conversation and window it was in and a digest of the last words read in it, newest last: those words are no one else's to ask about. */
+  private wrote: { at: string; box: ElementIdentity; digest: string }[] = [];
   private readSeq = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private waiting = 0;
@@ -432,13 +451,14 @@ export class ActHost {
     }
     try {
       const result = await this.execute(request);
-      // Turned off as it ended: what is left needs the real mouse, which nobody is asked for now.
-      if (result.status === "needs_physical" && !this.deps.on()) return featureOff();
+      // Turned off meanwhile: nothing ran, or what is left needs the real mouse, which nobody is asked for now.
+      if (!this.deps.on() && (result.status === "needs_physical" || (result.status === "refused" && result.code === "timed_out"))) return featureOff();
       return "attempts" in result ? { ...result, attempts: result.attempts.slice(0, ACT_MAX_ATTEMPTS) } : result;
     } catch (error) {
       if (isPermission(error)) return this.permissionRefusal();
-      if (error instanceof Guarded) return this.guarded(error);
+      if (error instanceof Guarded) return !this.deps.on() && !this.acted ? featureOff() : this.guarded(error);
       const classified = classifyError(error);
+      if (!this.deps.on() && !this.acted) return featureOff();
       // A step that may have acted and could not be read after: what it did is unknown, so it is never retried blind.
       if (this.acted) {
         return refused(
@@ -465,31 +485,36 @@ export class ActHost {
     return count;
   }
 
-  /** What stands for `text` in `window` as this conversation's own words: a digest, so no text is kept. */
-  private mine(request: ActRequest, window: PickWindow, text: string): string {
-    return createHash("sha256").update(JSON.stringify([request.conversationId, windowKey(window), normalizeFieldValue(text)])).digest("hex");
+  /** The entry of `node` in `at` among the boxes whose words this conversation wrote (`wrote`). */
+  private wroteIn(request: ActRequest, at: ReadSession, node: AdNode): (typeof this.wrote)[number] | undefined {
+    const key = wroteAt(request, at.window);
+    return this.wrote.find((one) => one.at === key && findSameNode(at.snapshot.tree, one.box) === node);
   }
 
-  /** Notes `text` as Hide's own words in `window`; past `MAX_WROTE` the oldest go, and replacing those asks. */
-  private keepMine(request: ActRequest, window: PickWindow, text: string): void {
-    const key = this.mine(request, window, text);
-    this.wrote.delete(key);
-    this.wrote.add(key);
-    if (this.wrote.size > MAX_WROTE) this.wrote.delete(this.wrote.values().next().value!);
+  /** Whether `node` of `at` holds exactly the last words Hide put there for this conversation. */
+  private mine(request: ActRequest, at: ReadSession, node: AdNode, text: string): boolean {
+    return this.wroteIn(request, at, node)?.digest === digestOf(text);
   }
 
-  /** As `keepMine` for typed text, which is Hide's alone only where the box was empty or held Hide's own words before. */
-  private keepTyped(request: ActRequest, window: PickWindow, before: string, now: string): void {
-    if (before === "" || this.wrote.has(this.mine(request, window, before))) this.keepMine(request, window, now);
+  /** Notes `text`, which Hide just put in `node`, as its own words there, in place of any before; past `MAX_WROTE` the oldest go, and replacing those asks. */
+  private keepMine(request: ActRequest, after: ReadSession, node: AdNode, text: string): void {
+    const box = findSameNode(after.snapshot.tree, node);
+    if (!box) return;
+    const before = this.wroteIn(request, after, box);
+    const { role, name, description, bounds } = box;
+    this.wrote = [...this.wrote.filter((one) => one !== before), { at: wroteAt(request, after.window), box: { role, name, description, bounds }, digest: digestOf(text) }].slice(-MAX_WROTE);
   }
 
   /** Locks `box` of `window` for the conversation's turn before a write into it runs (`lockWindow`). */
   private lockBox(request: ActRequest, window: PickWindow, box: AdNode): ActResult | null {
     const full = this.lockWindow(request, window);
     if (full) return full;
-    const boxes = this.locks.get(request.conversationId)!.windows.get(windowKey(window))!;
+    const { windows } = this.locks.get(request.conversationId)!;
+    const boxes = windows.get(windowKey(window));
+    if (!boxes) return null;
     const { role, name, description, bounds } = box;
     if (!boxes.some((one) => one.role === role && one.name === name && one.description === description && isDeepStrictEqual(one.bounds, bounds))) boxes.push({ role, name, description, bounds });
+    if (boxes.length > MAX_LOCKED_BOXES) windows.set(windowKey(window), null);
     return null;
   }
 
@@ -506,7 +531,9 @@ export class ActHost {
     const key = windowKey(window);
     const written: AdNode[] = [];
     for (const held of this.locks.values()) {
-      for (const box of held.windows.get(key) ?? []) {
+      const boxes = held.windows.get(key);
+      if (boxes === null) return reachOf(snapshot, target, null);
+      for (const box of boxes ?? []) {
         const found = findSameNode(snapshot.tree, box);
         if (!found) return reachOf(snapshot, target, null);
         written.push(found);
@@ -534,7 +561,7 @@ export class ActHost {
    */
   private lockWindow(request: ActRequest, window: PickWindow): ActResult | null {
     const key = windowKey(window);
-    const held = this.locks.get(request.conversationId) ?? { turn: request.turn, windows: new Map<string, ElementIdentity[]>() };
+    const held = this.locks.get(request.conversationId) ?? { turn: request.turn, windows: new Map<string, ElementIdentity[] | null>() };
     if (held.windows.has(key)) return null;
     if (this.lockCount() >= MAX_WRITE_LOCKS && this.open) {
       for (const [conversation, other] of this.locks) {
@@ -629,15 +656,15 @@ export class ActHost {
     }
   }
 
-  /** The pickable windows, front to back when the order is known (Windows lists that way; macOS needs its stack read). */
-  private async listStackedWindows(homeDir: string): Promise<{ windows: PickWindow[]; ordered: boolean }> {
+  /** Every window, Hide's own among them, front to back when the order is known (Windows lists that way; macOS needs its stack read). */
+  private async listStackedWindows(homeDir: string): Promise<{ windows: AdWindow[]; ordered: boolean }> {
     const [listed, stack] = await Promise.all([
       this.deps.reader!.actListWindows(homeDir, this.stepMs()),
       this.deps.stack ? this.deps.stack.read().catch(() => null) : Promise.resolve(null),
     ]);
     this.noteOpen(listed as readonly AdWindow[]);
     const ordered = this.deps.platform === "win32" || stack !== null;
-    return { windows: stackWindows(pickable(listed as readonly AdWindow[], this.deps.ownPid), stack), ordered };
+    return { windows: stackWindows(listed as readonly AdWindow[], stack), ordered };
   }
 
   private noteOpen(listed: readonly AdWindow[]): void {
@@ -697,13 +724,13 @@ export class ActHost {
   /** Resolves the target window by selector or the conversation's picked window, or refuses. */
   private async resolveWindow(selector: ActTargetSelector | undefined): Promise<{ window: PickWindow } | { refusal: ActResult }> {
     const { homeDir } = this.nextReadFolder();
-    let listed: { windows: PickWindow[]; ordered: boolean };
+    let listed: { windows: AdWindow[]; ordered: boolean };
     try {
       listed = await this.listStackedWindows(homeDir);
     } finally {
       this.deps.reader!.releaseActFolder(homeDir);
     }
-    const resolved = resolveTargetWindow(listed.windows, listed.ordered, selector, this.picked);
+    const resolved = resolveTargetWindow(pickable(listed.windows, this.deps.ownPid), listed.ordered, selector, this.picked);
     if ("window" in resolved) return resolved;
     switch (resolved.code) {
       case "no_target":
@@ -721,7 +748,7 @@ export class ActHost {
           refusal: refused(
             "ambiguous_target",
             "More than one window matches and which is in front is unknown",
-            `${askWhich(resolved.candidates.map((c) => c.title), "window", "bring the one they mean to the front")} Then pass \`--window <id>\` for it: ${resolved.candidates.map((c) => `${c.id} (${c.app}: ${JSON.stringify(c.title)})`).join(", ")}`,
+            `${askWhich(resolved.candidates.map((c) => c.title), "window", "bring the one they mean to the front")} Then pass \`--window <id>\` for it: ${namedBack(resolved.candidates, (c) => `${c.id} (${c.app}: ${JSON.stringify(c.title)})`)}`,
           ),
         };
       case "window_not_found":
@@ -921,7 +948,7 @@ export class ActHost {
     return this.written(at, box, held, async (_run, ms) => {
       const outcome: MsaaOutcome = await this.deps.winFallback!.setMsaaValue(at.window.id, box.bounds!, text, ms);
       if (outcome === "refused") throw new Guarded("unread");
-      if (outcome !== "ok") throw new StepFailure({ outcome: outcome === "no_match" ? "unsupported" : "failed", detail: outcome });
+      if (outcome !== "ok") throw new StepFailure({ outcome: outcome === "failed" ? "failed" : "unsupported", detail: outcome });
     });
   }
 
@@ -1115,22 +1142,23 @@ export class ActHost {
     const id = request.conversationId;
     const attempts: ActStepAttempt[] = [];
     // The field must still be there, no password box, and hold exactly the text as read now: a field gone, protected or read in part is never one that took it.
+    const changed = !fieldValueMatches(readFieldText(node), text);
+    const ours = this.mine(request, session, node, first0.text);
     const judge = async (after: ReadSession): Promise<string | null> => {
       const held = await this.wordsNow(after, node);
       if (held === null) return null;
       const exact = fieldValueMatches(held, text);
       if (!exact && !heldOnOneLine(held, text)) return null;
-      this.keepMine(request, window, held);
+      if (changed || ours) this.keepMine(request, after, node, held);
       return exact ? "field value verified" : "field value verified on one line: the field keeps no line breaks";
     };
-    const changed = !fieldValueMatches(readFieldText(node), text);
     // Words someone else put there go only when the operator means them to: asked once, unless what they asked already says so.
-    if (changed && !replace && normalizeFieldValue(first0.text) !== "" && !this.wrote.has(this.mine(request, window, first0.text))) return replacesText();
+    if (changed && !replace && normalizeFieldValue(first0.text) !== "" && !ours) return replacesText();
     if (first0.secret) {
       return this.secretWrite(session, node, request, [
         { step: text === "" ? "clear" : "set_value", fits: () => true, run: (at, box) => this.written(at, box.node, box.held, (run, ms) => run(text === "" ? timed(["clear"], [box.node.ref_id!], ms) : timed(["set-value"], [box.node.ref_id!, text], ms))) },
         { step: "msaa_value", fits: () => this.deps.platform === "win32" && this.deps.winFallback !== null && this.fallbackFits(), run: (at, box) => this.msaaRun(at, box.node, box.held, text) },
-      ], { kind: "fill", text });
+      ], "fill");
     }
 
     const step1 = text === "" ? "clear" : "set_value";
@@ -1148,20 +1176,23 @@ export class ActHost {
     );
     attempts.push(attemptOf(step1, first, "reported success but the read after showed the old value"));
     if (first.observed) return this.ok(step1, changed, first.observed, attempts, first.after);
+    if (first.error?.outcome === "failed") return writeUnknown();
     let after = first.after;
 
-    // Every later write goes to the same box, told apart for sure and still taking text in the read right before it.
-    let box = await this.boxNow(after, node);
-    if ("refusal" in box) return box.refusal;
+    // Every later write goes to the same box, told apart for sure, still taking text and holding the very words it held before, in the read right before it: what someone wrote meanwhile was never agreed to go.
+    const byHand = (at: ReadSession): ActResult => this.physicalWrite("fill", "Background value write did not update the field; physical keyboard input is needed", attempts, at, node, text);
+    let box = await this.untouched(after, node, first0, () => byHand(after));
+    if ("stop" in box) return box.stop;
     // A `clear` that left text: an explicit empty set-value on the fresh ref.
     if (text === "" && this.timeFor()) {
       const fresh = box;
       const second = await this.settle(await this.attempt(this.written(after, fresh.node, fresh.held, (run, ms) => run(timed(["set-value"], [fresh.node.ref_id!, ""], ms))), window, id, judge), node, window, id, judge);
       attempts.push(attemptOf("set_value_empty", second, "reported success but the field still holds text"));
       if (second.observed) return this.ok("set_value_empty", changed, second.observed, attempts, second.after);
+      if (second.error?.outcome === "failed") return writeUnknown();
       after = second.after;
-      box = await this.boxNow(after, node);
-      if ("refusal" in box) return box.refusal;
+      box = await this.untouched(after, node, first0, () => byHand(after));
+      if ("stop" in box) return box.stop;
     }
 
     // Windows: MSAA IAccessible.accValue for apps that ignore UIA (KakaoTalk), at the field's place in the latest read.
@@ -1169,19 +1200,12 @@ export class ActHost {
       const msaa = await this.attempt(this.msaaRun(after, box.node, box.held, text), window, id, judge, waitsIfRan);
       attempts.push(attemptOf("msaa_value", msaa, "value unchanged after MSAA write"));
       if (msaa.observed) return this.ok("msaa_value", changed, msaa.observed, attempts, msaa.after);
+      if (msaa.error?.outcome === "failed") return writeUnknown();
       after = msaa.after;
-      box = await this.boxNow(after, node);
-      if ("refusal" in box) return box.refusal;
+      box = await this.untouched(after, node, first0, () => byHand(after));
+      if ("stop" in box) return box.stop;
     }
-
-    const at = this.locate(after, node);
-    if ("refusal" in at) return at.refusal;
-    return this.needsPhysical(
-      "Background value write did not update the field; physical keyboard input is needed",
-      attempts,
-      { kind: "fill", ...this.window(after), ...at.at, label: this.labelOf(after, node, "input field"), text },
-      after,
-    );
+    return byHand(after);
   }
 
   // --- click ladder: accessibility press -> needs_physical --------------------
@@ -1224,6 +1248,9 @@ export class ActHost {
     if ("refusal" in at) return at.refusal;
     const asked = this.askAbout(latest, "click", [at.node]);
     if ("refusal" in asked) return asked.refusal;
+    // What the next press would reach is judged by the read it goes by, as the first one was.
+    const reached = await this.reachIn(latest, at.node);
+    if (reached !== "clear") return draftPending(reached);
     if (this.deps.platform === "win32" && this.deps.winFallback && this.fallbackFits()) {
       const point = asked.point;
       const before2 = { tree: latest.snapshot.tree, view: latest.view };
@@ -1231,7 +1258,8 @@ export class ActHost {
         () =>
           this.marked(mark && point, async () => {
             const sent = await this.deps.winFallback!.postClick(latest.window.id, point);
-            if (sent !== "sent") throw new StepFailure({ outcome: "unsupported", detail: sent });
+            // No window of a known kind there: nothing was posted. A helper that failed may have posted it, and that is not known.
+            if (sent !== "sent") throw new StepFailure({ outcome: sent === "failed" ? "failed" : "unsupported", detail: sent });
           }),
         latest.window,
         request.conversationId,
@@ -1441,11 +1469,10 @@ export class ActHost {
       const composer = findComposer(session.snapshot.tree, session.window.bounds);
       if ("boxes" in composer) {
         if (composer.boxes.length === 0) return refused("element_not_found", "No focused or writable input field found in the window", "Run `hide app read` and pass `--ref <@ref>`");
-        const boxes = composer.boxes.slice(0, NAMED_BOXES);
         return refused(
           "ambiguous_target",
           "More than one box takes text here and none has the keyboard, so which one is meant is not told",
-          `${askWhich(boxes.map((box) => elementLabel(box, "")), "box", "click the one they mean")} Then run \`hide app read\` and pass \`--ref\` for that box: ${boxes.map((box) => `${box.ref_id} (${JSON.stringify(elementLabel(box, "input field"))})`).join(", ")}`,
+          `${askWhich(composer.boxes.map((box) => box.name?.trim() || (box.description ?? "")), "box", "click the one they mean")} Then run \`hide app read\` and pass \`--ref\` for that box: ${namedBack(composer.boxes, (box) => `${box.ref_id} (${JSON.stringify(elementLabel(box, "input field"))})`)}`,
         );
       }
       const box = await this.boxNow(session, composer.box);
@@ -1456,29 +1483,34 @@ export class ActHost {
     const targetRef = node.ref_id!;
     if (held.secret) {
       // What a password box holds is never rebuilt, so typed text goes by typing alone.
-      return this.secretWrite(session, node, request, [{ step: "type_text", fits: () => true, run: (at, box) => this.written(at, box.node, box.held, (run, ms) => run(timed(["type"], [box.node.ref_id!, text], ms))) }], { kind: "type", text });
+      return this.secretWrite(session, node, request, [{ step: "type_text", fits: () => true, run: (at, box) => this.written(at, box.node, box.held, (run, ms) => run(timed(["type"], [box.node.ref_id!, text], ms))) }], "type");
     }
     const { window } = session;
     const id = request.conversationId;
     const beforeText = normalizeFieldValue(readFieldText(node));
     const typed = normalizeFieldValue(text);
+    // Typed words are Hide's alone only where the box was empty or held Hide's own words.
+    const owned = beforeText === "" || this.mine(request, session, node, held.text);
     const attempts: ActStepAttempt[] = [];
     const typedJudge = async (after: ReadSession): Promise<string | null> => {
       const now = await this.wordsNow(after, node);
       if (now === null || now === beforeText || !now.includes(typed)) return null;
-      this.keepTyped(request, window, beforeText, now);
+      // Words that came in beside the typed ones are another hand's.
+      if (owned && now.length === beforeText.length + typed.length) this.keepMine(request, after, node, now);
       return "typed text verified";
     };
     const first = await this.settle(await this.attempt(this.written(session, node, held, (run, ms) => run(timed(["type"], [targetRef, text], ms))), window, id, typedJudge), node, window, id, typedJudge);
     attempts.push(attemptOf("type_text", first, "reported success but the field did not change"));
     if (first.observed) return this.ok("type_text", true, first.observed, attempts, first.after);
+    if (first.error?.outcome === "failed") return writeUnknown();
     let after = first.after;
 
+    const byHand = (): ActResult => this.physicalWrite("type", "Background typing did not update the field; physical keyboard input is needed", attempts, after, node, text);
     const combined = `${beforeText === "" ? "" : held.text}${text}`;
     const judge = async (next: ReadSession): Promise<string | null> => {
       const now = await this.wordsNow(next, node);
       if (now === null || !fieldValueMatches(now, combined)) return null;
-      this.keepTyped(request, window, beforeText, now);
+      if (owned) this.keepMine(request, next, node, now);
       return "field value updated";
     };
     const writes: { step: ActStep; fits: () => boolean; run: (box: { node: AdNode; held: BoxRead }) => (ms: number) => Promise<unknown>; waits?: typeof waitsIfRan }[] = [
@@ -1496,21 +1528,22 @@ export class ActHost {
     ];
     for (const write of writes) {
       // Each goes only while the box is the same, takes text, and still holds every word the write is built on, in the read right before it.
-      const box = await this.untouched(after, node, held, attempts, text);
+      const box = await this.untouched(after, node, held, byHand);
       if ("stop" in box) return box.stop;
       if (!write.fits()) continue;
       const ran = await this.attempt(write.run(box), window, id, judge, write.waits);
       const tried = write.step === "set_value" ? await this.settle(ran, node, window, id, judge) : ran;
       attempts.push(attemptOf(write.step, tried, "reported success but the field did not change"));
       if (tried.observed) return this.ok(write.step, true, tried.observed, attempts, tried.after);
+      if (tried.error?.outcome === "failed") return writeUnknown();
       after = tried.after;
     }
-    const left = await this.untouched(after, node, held, attempts, text);
-    return "stop" in left ? left.stop : this.physicalType(attempts, after, node, text);
+    const left = await this.untouched(after, node, held, byHand);
+    return "stop" in left ? left.stop : byHand();
   }
 
   /**
-   * The box typed text goes into, while it can be written over whole: the
+   * The box a later write goes into, while it can be written over whole: the
    * same box (`boxNow`), holding exactly the words it held before, all of
    * them read both times. Words another hand changed stop the act; words
    * that cannot be rebuilt (a link's name, a part cut from the read), or
@@ -1518,15 +1551,15 @@ export class ActHost {
    * edit one of the two does not show yet), are never written over, and the
    * keyboard would add to them instead.
    */
-  private async untouched(after: ReadSession, node: AdNode, held: BoxRead, attempts: ActStepAttempt[], text: string): Promise<{ node: AdNode; held: BoxRead } | { stop: ActResult }> {
+  private async untouched(after: ReadSession, node: AdNode, held: BoxRead, byHand: () => ActResult): Promise<{ node: AdNode; held: BoxRead } | { stop: ActResult }> {
     const box = await this.boxNow(after, node);
     if ("refusal" in box) return { stop: box.refusal };
     const now = box.held;
     const blank = normalizeFieldValue(now.text) === "" && normalizeFieldValue(held.text) === "";
     if (now.text !== held.text && !blank) {
-      return { stop: refused("unconfirmed", "The field changed while typing and does not hold the text", "Run `hide app read` and check the field before writing more") };
+      return { stop: refused("unconfirmed", "The box changed while Hide wrote and does not hold the text", "Run `hide app read` and check the field before writing more") };
     }
-    return sameBox(box.node, node) ? { node: box.node, held: now } : { stop: this.physicalType(attempts, after, node, text) };
+    return sameBox(box.node, node) ? { node: box.node, held: now } : { stop: byHand() };
   }
 
   /** What a box holds in one read; a read that stopped short may have left words of it out, whatever the box itself says, so none of its words are exact. */
@@ -1575,8 +1608,8 @@ export class ActHost {
 
   /**
    * One write as one turn of the reader's line (`ActReader.actUnit`): the
-   * box's own states read live, refused as a password box or protected; its
-   * words asked when the read said nothing of them (`BoxRead.asks`), refused
+   * box's own states read live, refused when they say read-only or disabled
+   * or cannot be read; its words asked when the read said nothing of them (`BoxRead.asks`), refused
    * unless it answers that it is empty; then `write`, with no other read of
    * this app between them (`Guarded` when the check stops it).
    */
@@ -1587,20 +1620,20 @@ export class ActHost {
   /**
    * A step that writes as one turn of the reader's line, within the act's
    * time left as a whole (`ActReader.actUnit`): `node`'s own states read
-   * live and refused as a password box or protected, read-only or disabled,
-   * and, for a key, its very receiver (`receiver`) refused once it no longer
-   * holds the focus or is a password box; its words asked
+   * live and refused as read-only or disabled, and, for a key, its very
+   * receiver (`receiver`) refused once it no longer holds the focus; its
+   * words asked
    * when the read said nothing of them (`asks`), refused unless it answers an
    * empty text; the write lock taken (`lock`) only now that the write is
    * tried; then `write`, with no other read of this app between them
    * (`Guarded` when anything stops it, nothing written). The reader gives no
-   * check and write in one call, so an app that turns the box into a
-   * password box in the instant between the two is not caught.
+   * check and write in one call, so a box that changes in the instant
+   * between the two is not caught.
    */
   private checked(at: ReadSession, node: AdNode, how: { asks: boolean; lock: boolean; receiver?: AdNode }, write: Write): (ms: number) => Promise<unknown> {
     return (ms) => {
       const end = this.now() + ms;
-      const left = (): number => end - this.now();
+      const left = (): number => Math.min(end - this.now(), this.left());
       return this.deps.reader!.actUnit(at.homeDir, ms, async (run) => {
         const asked = async (of: AdNode, property: string): Promise<unknown> => {
           if (left() < MIN_STEP_MS) throw new Guarded("timed_out");
@@ -1617,7 +1650,7 @@ export class ActHost {
           const said = new Set(states.map(String));
           return said;
         };
-        // A key's own receiver, the very element with the focus, first: it must still have it and be no password box.
+        // A key's own receiver, the very element with the focus, first: it must still have it.
         let receiver: Set<string> | null = null;
         if (how.receiver) {
           if (!how.receiver.ref_id) throw new Guarded("moved");
@@ -1651,7 +1684,7 @@ export class ActHost {
    * one whose run is not known ends it `unconfirmed`, never tried twice. With
    * no way left, the operator types it.
    */
-  private async secretWrite(session: ReadSession, node: AdNode, request: ActRequest, ways: { step: ActStep; fits: () => boolean; run: (at: ReadSession, box: { node: AdNode; held: BoxRead }) => (ms: number) => Promise<unknown> }[], physical: { kind: "fill" | "type"; text: string }): Promise<ActResult> {
+  private async secretWrite(session: ReadSession, node: AdNode, request: ActRequest, ways: { step: ActStep; fits: () => boolean; run: (at: ReadSession, box: { node: AdNode; held: BoxRead }) => (ms: number) => Promise<unknown> }[], kind: "fill" | "type"): Promise<ActResult> {
     const attempts: ActStepAttempt[] = [];
     let at = session;
     for (const way of ways) {
@@ -1668,18 +1701,15 @@ export class ActHost {
     }
     const spot = this.locate(at, node);
     if ("refusal" in spot) return spot.refusal;
-    return this.needsPhysical("No background way could write into the password box; the operator types it", attempts, { ...physical, ...this.window(at), ...spot.at, label: this.labelOf(at, node, "input field") }, at);
+    // The words meant for a password box stay out of the answer, as what it holds does.
+    return this.needsPhysical("No background way could write into the password box; the operator types it", attempts, { kind, ...this.window(at), ...spot.at, label: this.labelOf(at, node, "input field") }, at);
   }
 
-  private physicalType(attempts: ActStepAttempt[], after: ReadSession, node: AdNode, text: string): ActResult {
+  /** What no background way could write, handed to the keyboard: the operator's own this round. */
+  private physicalWrite(kind: "fill" | "type", message: string, attempts: ActStepAttempt[], after: ReadSession, node: AdNode, text: string): ActResult {
     const at = this.locate(after, node);
     if ("refusal" in at) return at.refusal;
-    return this.needsPhysical(
-      "Background typing did not update the field; physical keyboard input is needed",
-      attempts,
-      { kind: "type", ...this.window(after), ...at.at, label: this.labelOf(after, node, "input field"), text },
-      after,
-    );
+    return this.needsPhysical(message, attempts, { kind, ...this.window(after), ...at.at, label: this.labelOf(after, node, "input field"), text }, after);
   }
 
   // --- press (keys that do not send) ------------------------------------------
@@ -1747,7 +1777,7 @@ export class ActHost {
     return this.needsPhysical(
       "Background key press did not take effect; physical keyboard input is needed",
       attempts,
-      { kind: "press", ...this.window(pressed.after), ...("refusal" in at ? {} : at.at), label: this.labelOf(pressed.after, node, key), key },
+      { kind: "press", ...this.window(pressed.after), ...("refusal" in at ? {} : at.at), label: this.labelOf(pressed.after, node, box?.held.secret ? "input field" : key), ...(box?.held.secret ? {} : { key }) },
       pressed.after,
     );
   }

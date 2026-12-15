@@ -98,6 +98,11 @@ export class PressArrow implements PressMarker {
     if (this.window && !this.window.isDestroyed()) this.window.hide();
   }
 
+  /** Whether `window` is the arrow's, which waits hidden between presses and never keeps the app open (`resident.ts`). */
+  owns(window: unknown): boolean {
+    return window === this.window;
+  }
+
   stop(): void {
     if (this.window && !this.window.isDestroyed()) this.window.destroy();
     this.window = null;

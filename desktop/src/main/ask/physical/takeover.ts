@@ -196,11 +196,17 @@ export class Takeover {
     this.deps.cancel();
   }
 
-  /** Ask with a hotkey turned off: what waits is let go unasked and unrun, a running step stops, and the mini goes. */
-  off(): void {
+  /**
+   * Ask with a hotkey turned off: what waits is let go unasked and unrun, a
+   * running step stops, and the mini goes. Answers the requests whose
+   * question may still stand on a thread, for `hided` to take down.
+   */
+  off(): string[] {
+    const asked = this.asking.map((request) => request.id);
     this.letGo();
     this.stop();
     this.refresh();
+    return asked;
   }
 
   private letGo(): void {

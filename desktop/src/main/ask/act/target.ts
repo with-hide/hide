@@ -14,7 +14,7 @@ export type PickedTarget = {
 /** A window a target could not be told from: what `ambiguous_target` lists so the agent can pass `--window <id>`. */
 export type TargetCandidate = { id: string; app: string; title: string };
 
-/** At most this many windows or apps are named back when a target is unclear or not found. */
+/** At most this many apps are named back when the one named is not open. */
 const NAMED_BACK = 12;
 
 export type TargetResolution =
@@ -51,7 +51,7 @@ export function resolveTargetWindow(
     }
     const apps = new Set(matches.map((win) => win.pid));
     if (apps.size > 1 || (matches.length > 1 && !ordered)) {
-      return { code: "ambiguous_target", candidates: matches.slice(0, NAMED_BACK).map(candidate) };
+      return { code: "ambiguous_target", candidates: matches.map(candidate) };
     }
     return { window: matches[0]! };
   }
