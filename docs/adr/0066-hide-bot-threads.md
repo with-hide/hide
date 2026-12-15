@@ -22,7 +22,9 @@ A window or phone post without either field also opens a thread.
 A draft sends `start: {conversation, item}` and an intent with its first words.
 Only a message or reply in that bot's conversation qualifies.
 Retries return the same thread.
-Its `origin` records the item, opener and request location (conversation for a shortcut, thread for a draft).
+Its `origin` records the item, opener and request location.
+Shortcuts and [work the bot opens or requests](../delivery/identities-and-views.md#delegating-from-the-conversation) return a result to the conversation.
+Drafts and automation runs finish in the thread.
 Pages link items to threads, which can quote a start even after it moves to a part.
 Every adapter gets the latest 64 KiB of text through that message in placement order, with a read command if cut.
 A draft omits previews that could reveal later words.
@@ -34,7 +36,7 @@ New words go behind it.
 Agent and profile defaults govern new threads, while a compatible model and effort follow the bot.
 The conversation's guide digest includes the bot's words, default project and enabled Memory.
 A turn records the guide it used, so even mid-turn edits reach the next ordinary prompt on a running session.
-Only a question card or permission calls the operator from the conversation.
+A question card, permission or [blocked work](../status-model/ownership.md#work-a-hide-bot-thread-keeps) calls the operator from the conversation.
 The bot's unread dot and mark-all-read include it, as does weekly cost, outside thread counts.
 
 ### Threads on disk
@@ -331,11 +333,6 @@ A session on a connected device stays in its own tab ([What each system supports
 The one shared group of an older Hide is read as the default bot's, and each session in it of another bot moves, by membership, into its own bot's group, the first of each thread becoming the thread's tab, while each later session of a thread, whichever bot's, joins that tab as a new session would; nothing an older Hide placed counts as placed by this one.
 A thread tab carries its thread's title from the thread index (`AgentGroupThreadSnapshot::title`), so a tab names its thread however many newer threads pushed it out of the rows.
 The sessions in a bot group's tabs, a thread tab's or one the operator moved there, are drawn in its checkout's sidebar tree under the tab and nowhere else among the operator's lists (`docs/status-model/ownership.md`).
-
-### The old room on `main` until the screen lands
-
-`transition.rs` kept the room before threads working on `main` until the screen landed: the old room was the newest thread's conversation, its box's message a reply to it or a new thread, and the old `desk`, `desk_live` fields that thread's.
-The screen's change deleted it with the old one-conversation fields and `desk_send`; every window now reads threads.
 
 ## Consequences
 

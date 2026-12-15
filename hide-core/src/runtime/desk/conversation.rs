@@ -116,7 +116,11 @@ impl Runtime {
         {
             return Err("desk_thread_taken");
         }
-        let waiting = body.queued.first().map(|message| message.id);
+        let waiting = body
+            .queued
+            .first()
+            .map(|message| message.id)
+            .or_else(|| self.desk_pending_result(line));
         let resume = send.text.trim().is_empty()
             && send.files.is_empty()
             && send.kept.is_empty()
@@ -227,7 +231,14 @@ impl Runtime {
         let room = number(line.bot.as_deref())?;
         let automation = line.opener.automation().is_some();
         let (item, asked_in) = if let Some(item) = initial.start {
-            (item, DeskThreadAskedIn::Thread)
+            if matches!(line.opener, DeskThreadOpener::Bot { .. }) {
+                (
+                    self.desk_work_anchor(room)?,
+                    DeskThreadAskedIn::Conversation,
+                )
+            } else {
+                (item, DeskThreadAskedIn::Thread)
+            }
         } else {
             if self.desk.threads.line(room).is_none() {
                 let name = self.desk_bot_name(&bot).ok_or("desk_bot_unknown")?;
@@ -260,11 +271,14 @@ impl Runtime {
                 },
             )
         };
+        line.reporting = asked_in == DeskThreadAskedIn::Conversation;
         line.origin = Some(DeskThreadOrigin {
             conversation: room,
             item,
             asked_in,
-            opened_by: if automation {
+            opened_by: if matches!(line.opener, DeskThreadOpener::Bot { .. }) {
+                DeskThreadOpenedBy::Bot
+            } else if automation {
                 DeskThreadOpenedBy::Automation
             } else {
                 DeskThreadOpenedBy::Operator

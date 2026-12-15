@@ -2594,6 +2594,10 @@ fn owner_loop(
                 reply,
             } => {
                 let _ = reply.send(match command {
+                    hide_core::DeskThreadCommand::Open { .. }
+                    | hide_core::DeskThreadCommand::Stop { .. } => {
+                        core.desk_delegate(&device, &caller, &command)
+                    }
                     hide_core::DeskThreadCommand::Ask { .. } => {
                         core.desk_thread_ask(&device, &caller, &command)
                     }

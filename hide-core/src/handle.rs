@@ -1252,6 +1252,30 @@ impl Core {
         })
     }
 
+    /// A bot opens or stops its own work. Read archived context and wait
+    /// for the durable result outside the runtime lock.
+    pub fn desk_delegate(
+        &self,
+        device: &str,
+        caller: &str,
+        command: &crate::model::DeskThreadCommand,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "desk.delegate") {
+            return Err("desk_thread_unavailable".into());
+        }
+        let prepare = lock_recover(&self.runtime).desk_prepare_work(device, caller, command)?;
+        let prepared = prepare()?;
+        let (answer, written) =
+            lock_recover(&self.runtime).desk_apply_work(device, caller, command, prepared)?;
+        notify_change(self);
+        if let Some(written) = written {
+            written
+                .wait(DESK_ASK_SAVED_WITHIN)
+                .map_err(|_| "desk_thread_unsaved".to_owned())?;
+        }
+        Ok(answer)
+    }
+
     /// `hide thread ask` (PRD Hide Bot 2 B18): the caller's thread asks the
     /// operator; the runtime refuses any caller but a Hide Bot thread's
     /// agent in its seat.
