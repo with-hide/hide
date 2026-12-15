@@ -236,6 +236,9 @@ pub(crate) struct ThreadLine {
     pub continued: Option<(String, u64)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<crate::model::DeskThreadOrigin>,
+    /// Kept beside the origin, even when an older host rewrites the post.
+    #[serde(skip)]
+    pub head_is_start: bool,
     /// The first post's item id, which its body's head holds too: the index
     /// keeps its copy so a post sent again with its `intent` answers the
     /// same item with no body read in (PRD external-connections B10). None
@@ -635,6 +638,7 @@ impl ThreadLine {
             source: None,
             continued: None,
             origin: None,
+            head_is_start: false,
             head_item: None,
             at_ms,
             last_at_ms: at_ms,

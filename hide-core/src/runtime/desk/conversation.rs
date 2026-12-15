@@ -137,10 +137,6 @@ impl Runtime {
             .threads
             .by_source(&bot.id, DeskThreadSource::Conversation);
         let body = room.and_then(|n| self.desk.threads.body(n)).cloned();
-        let author = DeskThreadOpener::Bot {
-            id: bot.id.clone(),
-            name: bot.name.clone(),
-        };
         let start = send.start;
         let dir = self.desk.threads.dir();
         Some(move || {
@@ -154,7 +150,7 @@ impl Runtime {
                 _ => None,
             };
             match body {
-                Some(body) => body.initial(dir.as_deref(), item, author),
+                Some(body) => body.initial(dir.as_deref(), item),
                 None if room.is_none() => Ok(Initial::default()),
                 None => Err("desk_thread_unsaved".into()),
             }
@@ -172,8 +168,8 @@ impl Runtime {
         let bot = self.desk.bots.owner(line.bot.as_deref()).to_owned();
         let room = number(line.bot.as_deref());
         let automation = line.opener.automation().is_some();
-        let (item, asked_in) = if let Some(message) = &initial.start {
-            (message.item, DeskThreadAskedIn::Thread)
+        let (item, asked_in) = if let Some(item) = initial.start {
+            (item, DeskThreadAskedIn::Thread)
         } else {
             if self.desk.threads.line(room).is_none() {
                 let name = self.desk_bot_name(&bot).ok_or("desk_bot_unknown")?;
@@ -215,7 +211,8 @@ impl Runtime {
                 DeskThreadOpenedBy::Operator
             },
         });
-        body.conversation.initial = Some(Box::new(initial));
+        line.head_is_start = initial.start.is_none();
+        body.conversation.initial = initial.carried;
         Ok(())
     }
 
@@ -254,36 +251,41 @@ impl Runtime {
     }
 }
 
-pub(super) fn starting_message(
-    line: &ThreadLine,
-    body: &ThreadBody,
-) -> (Option<DeskStartingMessage>, bool) {
-    let Some(origin) = line.origin else {
-        return (None, false);
-    };
-    if let Some(start) = body
-        .conversation
-        .initial
-        .as_ref()
-        .and_then(|initial| initial.start.as_ref())
-    {
-        return (Some(start.clone()), false);
+impl Runtime {
+    /// The origin is the only address. Keep it independent of any copy
+    /// of the first request an older host may have rewritten.
+    pub(super) fn desk_starting_message(
+        &self,
+        line: &ThreadLine,
+    ) -> Option<impl FnOnce() -> Option<DeskStartingMessage> + use<>> {
+        let origin = line.origin?;
+        let room = self.desk.threads.body(origin.conversation)?;
+        let id = self.desk.bots.owner(line.bot.as_deref());
+        if room.bot != line.bot
+            || !self
+                .desk
+                .threads
+                .line(origin.conversation)?
+                .is_conversation()
+        {
+            return None;
+        }
+        let author = DeskThreadOpener::Bot {
+            id: id.to_owned(),
+            name: self.desk_bot_name(id)?,
+        };
+        let live = room
+            .conversation
+            .items
+            .iter()
+            .any(|item| item.id() == origin.item);
+        let recent = live.then(|| room.starting_message(None, origin.item, author.clone()));
+        let older = (!live).then(|| room.clone());
+        let dir = self.desk.threads.dir();
+        Some(move || {
+            recent.unwrap_or_else(|| older?.starting_message(dir.as_deref(), origin.item, author))
+        })
     }
-    if body.head.item == 0 && body.head.text.is_empty() {
-        return (None, false);
-    }
-    (
-        Some(DeskStartingMessage {
-            item: origin.item,
-            author: line.opener.clone(),
-            agent: None,
-            at_unix_ms: body.head.at_ms,
-            text: body.head.text.clone(),
-            mentions: body.head.mentions.clone(),
-            attachments: body.head.attachments.clone(),
-        }),
-        true,
-    )
 }
 
 #[cfg(test)]

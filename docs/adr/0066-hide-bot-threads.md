@@ -90,6 +90,8 @@ The room uses a reserved read address from 2^52 and `room-<n>` filenames so an o
 `rooms.json` keeps the lines and links an older build cannot retain, written after bodies and before the post index by the same writer.
 On restore, `thread_store/rooms.rs` joins these into one index, keeps the original index as `posts.before-rooms.json` and reserves destination item ids before copying unlinked posts.
 Restart resumes at the first missing item, including posts made on a downgrade.
+The link also says whether the post was itself the starting message.
+A thread quotes the item at that address in the conversation, so a reply saved by an older host cannot replace the quotation with the thread's first request.
 The existing thread keeps its work and session.
 Connections, named programs and hotkey talk stay outside.
 The first new turn starts the room session.

@@ -442,9 +442,11 @@ impl Threads {
         true
     }
 
-    /// Lets go of thread `number`'s body once it is on disk.
+    /// A conversation's tail stays available for its threads' quotations
+    /// and automation posts. A thread's own body can leave once saved.
     pub(super) fn drop_body(&mut self, number: u64) {
-        if self.reading != Some(number)
+        if !self.line(number).is_some_and(ThreadLine::is_conversation)
+            && self.reading != Some(number)
             && self
                 .store
                 .as_ref()
@@ -3314,6 +3316,7 @@ mod tests {
             source: None,
             continued: None,
             origin: None,
+            head_is_start: false,
             head_item: None,
             at_ms: 0,
             last_at_ms: 0,

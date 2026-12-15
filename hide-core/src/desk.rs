@@ -888,7 +888,7 @@ impl TurnLines {
 /// waits for a seat or its process must be opened again.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Initial {
-    pub start: Option<crate::model::DeskStartingMessage>,
+    pub start: Option<u64>,
     pub carried: Option<String>,
 }
 
@@ -896,7 +896,7 @@ pub(crate) struct Initial {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Conversation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub initial: Option<Box<Initial>>,
+    pub initial: Option<String>,
     pub generation: u64,
     pub items: Vec<DeskItem>,
     /// Loss already reported by older builds, never incremented for paging.
@@ -919,7 +919,7 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
     #[derive(Deserialize)]
     struct Loose {
         #[serde(default)]
-        initial: Option<Box<Initial>>,
+        initial: Option<String>,
         generation: u64,
         items: Vec<serde_json::Value>,
         dropped: u64,
@@ -1107,9 +1107,7 @@ impl Conversation {
     pub(crate) fn carried(&self) -> Option<String> {
         let mut carry = Carry::default();
         carry.take(&self.items);
-        carry
-            .finish(None)
-            .or_else(|| self.initial.as_ref()?.carried.clone())
+        carry.finish(None).or_else(|| self.initial.clone())
     }
 }
 

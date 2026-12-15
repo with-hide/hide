@@ -176,12 +176,11 @@ impl Runtime {
         };
         if let DeskBox::Post(bot) = &of
             && (preload.pick != pick
-                || self.desk.threads.body(thread).is_some_and(|body| {
-                    body.conversation
-                        .initial
-                        .as_ref()
-                        .is_some_and(|initial| initial.carried.is_some())
-                }))
+                || self
+                    .desk
+                    .threads
+                    .body(thread)
+                    .is_some_and(|body| body.conversation.initial.is_some()))
         {
             // The post took another pick than its box opened with: the
             // process is not its thread's, and closes.

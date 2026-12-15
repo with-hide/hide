@@ -21,6 +21,8 @@ struct Link {
     number: u64,
     at_ms: u64,
     origin: Option<Origin>,
+    #[serde(default)]
+    head_is_start: bool,
     source: Option<Source>,
     bot_opener: Option<ThreadOpener>,
     // The destination id is reserved before the first body write. A
@@ -65,6 +67,7 @@ fn save(dir: &Path, index: &ThreadIndex, moving: &BTreeSet<u64>) -> Result<(), S
                 number: line.number,
                 at_ms: line.at_ms,
                 origin: line.origin,
+                head_is_start: line.head_is_start,
                 source: line.source,
                 bot_opener: matches!(line.opener, ThreadOpener::Bot { .. })
                     .then(|| line.opener.clone()),
@@ -148,6 +151,7 @@ pub(in crate::desk) fn restore(
     for line in &mut index.lines {
         if let Some(link) = links.get(&(line.number, line.at_ms)) {
             line.origin = link.origin;
+            line.head_is_start = link.head_is_start;
             line.source = link.source;
             if let Some(opener) = &link.bot_opener {
                 line.opener = opener.clone();
@@ -192,6 +196,7 @@ pub(in crate::desk) fn restore(
         });
         let item = last.entry(n).or_default();
         *item += 1;
+        line.head_is_start = true;
         line.origin = Some(Origin {
             conversation: n,
             item: *item,
@@ -324,6 +329,7 @@ mod tests {
         assert_eq!(start().bodies[&n].conversation.next_id, 1);
         append(&mut posts, "on the older computer", Default::default());
         assert_eq!(start().index.lines[2].origin.unwrap().item, 2);
+        assert!(start().index.lines[0].head_is_start);
         assert_eq!(start().bodies[&n].conversation.next_id, 2);
         assert_eq!(fs::read(layout::desk_posts_backup(&dir)).unwrap(), old);
     }
