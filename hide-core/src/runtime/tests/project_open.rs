@@ -590,3 +590,26 @@ fn adding_a_temporary_project_s_folder_takes_it_and_brings_it_forward_as_an_add_
         Some(alpha_checkout.as_str())
     );
 }
+
+#[test]
+fn a_paired_spawn_uses_the_guest_pane_until_it_closes() {
+    let mut runtime = live_runtime();
+    let path = "/home/me/notes";
+    with_agents(&mut runtime, vec![]);
+    let temporary = temporary_registration(&mut runtime, path, None);
+    let report = |guests| {
+        serde_json::to_vec(&serde_json::json!({
+            "schema_version": SCHEMA_VERSION,
+            "kind":"guest_panes", "payload":{"guests":guests}
+        }))
+        .unwrap()
+    };
+    runtime.dispatch_json(&report(serde_json::json!([{
+        "device_id":"laptop", "key":"a1".repeat(32),
+        "panes":[{"id":"guest:laptop:pane:w2:p1","pane":"w2:p1","since_unix_ms":1,"folder":path}]
+    }])));
+    runtime.ingest_session(Ok(context_payload()));
+    assert!(registration_of(&runtime, &temporary.id).is_some());
+    runtime.dispatch_json(&report(serde_json::json!([])));
+    assert!(registration_of(&runtime, &temporary.id).is_none());
+}

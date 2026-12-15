@@ -2920,6 +2920,7 @@ impl Runtime {
                 let changed = self.snapshot.navigator.guest_panes != payload.guests;
                 if changed {
                     self.snapshot.navigator.guest_panes = payload.guests;
+                    self.settle_temporary_projects();
                 }
                 changed
             }

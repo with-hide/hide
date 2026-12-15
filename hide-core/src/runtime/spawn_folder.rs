@@ -1,6 +1,7 @@
 //! A spawn checks an unlisted folder before reserving its start. Keep the
 //! result with the start, never in the project list until a child works there.
 use super::{CheckoutKind, Runtime};
+use crate::core_calls::{ProjectAsk, ProjectReply, ProjectThere};
 use crate::node_access::{LinkError, NodeLink, call_as};
 use hide_node_link::{ErrorCode, panes::OpenSlot, protocol::Call, register::Registrable};
 use std::sync::{Arc, Mutex};
@@ -8,9 +9,16 @@ use std::time::{Duration, Instant};
 
 pub(crate) struct Opening {
     pub(crate) path: String,
-    runtime: Arc<Mutex<Runtime>>,
-    device: String,
-    _slot: OpenSlot,
+    owner: Owner,
+}
+
+enum Owner {
+    Here {
+        runtime: Arc<Mutex<Runtime>>,
+        device: String,
+        _slot: OpenSlot,
+    },
+    There(ProjectAsk),
 }
 
 pub(crate) fn prepare(
@@ -22,10 +30,15 @@ pub(crate) fn prepare(
 ) -> Result<Option<Opening>, String> {
     let (node, slot) = {
         let mut core = runtime.lock().map_err(|_| "delivery_unavailable")?;
-        if let Some(ask) = core.project_ask(device, folder)? {
+        if let Some(mut ask) = core.project_ask(device, folder)? {
             drop(core);
-            ask.run(within)?;
-            return Ok(None);
+            return Ok(ask.run(open, None, within)?.map(|path| {
+                ask.folder = path.clone();
+                Opening {
+                    path,
+                    owner: Owner::There(ask),
+                }
+            }));
         }
         if core.checkout_kind(device, folder).is_some() || !open {
             return Ok(None);
@@ -37,18 +50,25 @@ pub(crate) fn prepare(
     core.check_spawn_root(device, &path)?;
     Ok(Some(Opening {
         path,
-        runtime: runtime.clone(),
-        device: device.into(),
-        _slot: slot,
+        owner: Owner::Here {
+            runtime: runtime.clone(),
+            device: device.into(),
+            _slot: slot,
+        },
     }))
 }
 
 impl Opening {
-    pub(crate) fn finish(&self, _pane: &str, _within: Duration) -> Result<(), String> {
-        self.runtime
-            .lock()
-            .map_err(|_| "delivery_unavailable")?
-            .keep_spawn_folder(&self.device, &self.path)
+    pub(crate) fn finish(&self, pane: &str, within: Duration) -> Result<(), String> {
+        match &self.owner {
+            Owner::Here {
+                runtime, device, ..
+            } => runtime
+                .lock()
+                .map_err(|_| "delivery_unavailable")?
+                .keep_spawn_folder(device, &self.path),
+            Owner::There(ask) => ask.run(true, Some(pane), within).map(drop),
+        }
     }
 }
 
@@ -129,5 +149,75 @@ impl Runtime {
             );
         }
         Ok(())
+    }
+}
+
+impl Runtime {
+    /// A plain query from an older guest stays read-only. A new guest
+    /// asks for a canonical folder, then reports the pane it started.
+    pub(crate) fn core_project(
+        runtime: &Arc<Mutex<Self>>,
+        key: &str,
+        command: &serde_json::Value,
+    ) -> Result<ProjectReply, String> {
+        let mut core = runtime.lock().map_err(|_| "delivery_unavailable")?;
+        crate::access::project_admit(core.peer_keyed(key)?)?;
+        let path = command["path"]
+            .as_str()
+            .ok_or("invalid_request")?
+            .to_owned();
+        let device = core.node.to_string();
+        let kind = core.checkout_kind(&device, &path).or_else(|| {
+            core.projects_loading(&device)
+                .then_some(CheckoutKind::Unread)
+        });
+        let answer = move |root| {
+            serde_json::to_value(ProjectThere { kind, root })
+                .map_err(|_| "invalid_response".to_owned())
+        };
+        if kind.is_some() || command["open"] != true {
+            return Ok(ProjectReply(Box::new(move || answer(None))));
+        }
+        let started = command["started"].as_str().map(str::to_owned);
+        let (node, slot) = if let Some(pane) = &started {
+            core.check_spawn_root(&device, &path)?;
+            core.guest_started(key, pane, &path)?;
+            (
+                core.own_node(),
+                core.project_opens.recheck.claim(Instant::now())?,
+            )
+        } else {
+            core.folder_probe(&device, &path)?
+        };
+        let runtime = runtime.clone();
+        let key = key.to_owned();
+        Ok(ProjectReply(Box::new(move || {
+            let _slot = slot;
+            let root = judge(
+                node.as_ref(),
+                &path,
+                super::device_catalog::REGISTRABLE_TIMEOUT,
+            )?;
+            let mut core = runtime.lock().map_err(|_| "delivery_unavailable")?;
+            crate::access::project_admit(core.peer_keyed(&key)?)?;
+            core.check_spawn_root(&device, &root)?;
+            if let Some(pane) = started {
+                core.guest_started(&key, &pane, &root)?;
+                core.keep_spawn_folder(&device, &root)?;
+            }
+            answer(Some(root))
+        })))
+    }
+
+    fn guest_started(&self, key: &str, pane: &str, path: &str) -> Result<(), String> {
+        self.snapshot
+            .navigator
+            .guest_panes
+            .iter()
+            .filter(|guest| guest.key == key)
+            .flat_map(|guest| &guest.panes)
+            .any(|row| row.pane == pane && row.folder.as_deref() == Some(path))
+            .then_some(())
+            .ok_or_else(|| "spawn_project_loading".into())
     }
 }

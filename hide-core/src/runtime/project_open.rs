@@ -30,6 +30,9 @@ const MAX_OPENS: usize = 32;
 pub(super) struct ProjectOpens {
     entries: VecDeque<ProjectOpen>,
     pub(super) spawn: hide_node_link::panes::ProjectOpenLimit,
+    // A guest's proof can arrive after other opens. Bound rechecks too,
+    // without charging a successful start twice against its six opens.
+    pub(super) recheck: hide_node_link::panes::ProjectOpenLimit,
 }
 
 /// The longest request id an add may carry.

@@ -135,7 +135,7 @@ pub trait CoreLink: Send + Sync {
     /// projects, and waits for its answer at most `within`: `{"kind": …}`,
     /// or the refusal's code. Asked only of a machine this one opens whose
     /// hello named `project_kind`. Called off the core's lock.
-    fn project(&self, key: &str, path: &str, within: Duration) -> Result<Value, String>;
+    fn project(&self, key: &str, command: Value, within: Duration) -> Result<Value, String>;
 
     /// The letters that wait to go to another core changed. Called under
     /// the core's lock: it only signals.
@@ -369,6 +369,9 @@ impl CatalogAsk {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct ProjectThere {
     pub(crate) kind: Option<crate::runtime::CheckoutKind>,
+    /// Only an updated host can admit an unlisted folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) root: Option<String>,
 }
 
 /// A folder of a paired machine a start with no branch names, which this
@@ -381,28 +384,53 @@ pub(crate) struct ProjectAsk {
     pub(crate) folder: String,
 }
 
+/// The owner checks standing, then the daemon runs this off the owner
+/// thread, like a forwarded delivery.
+pub struct ProjectReply(pub(crate) Box<dyn FnOnce() -> Result<Value, String> + Send>);
+
+impl ProjectReply {
+    pub fn run(self) -> Result<Value, String> {
+        (self.0)()
+    }
+}
+
 impl ProjectAsk {
-    /// Refuses the start unless the folder is a plain-folder project there,
-    /// as a folder of this machine is judged; off the core's lock. No
-    /// answer in time, or none taken for the calls already waiting, is the
-    /// machine unavailable, as a device's other checks answer.
-    pub(crate) fn run(self, within: Duration) -> Result<(), String> {
-        let answer =
-            self.link
-                .project(&self.key, &self.folder, within)
-                .map_err(|code| match code.as_str() {
-                    "delivery_timeout" | "capacity" => {
-                        crate::diagnostic!(serde_json::json!({
-                            "component": "spawn", "kind": "project_ask_unanswered",
-                            "peer": self.key.get(..16).unwrap_or(&self.key), "cause": code,
-                        }));
-                        "machine_unavailable".to_owned()
-                    }
-                    _ => code,
-                })?;
+    pub(crate) fn run(
+        &self,
+        open: bool,
+        started: Option<&str>,
+        within: Duration,
+    ) -> Result<Option<String>, String> {
+        let mut command = serde_json::json!({"path": self.folder});
+        if open {
+            command["open"] = Value::Bool(true);
+        }
+        if let Some(pane) = started {
+            command["started"] = Value::String(pane.to_owned());
+        }
+        let answer = self
+            .link
+            .project(&self.key, command, within)
+            .map_err(|code| match code.as_str() {
+                "delivery_timeout" | "capacity" => {
+                    crate::diagnostic!(serde_json::json!({
+                        "component": "spawn", "kind": "project_ask_unanswered",
+                        "peer": self.key.get(..16).unwrap_or(&self.key), "cause": code,
+                    }));
+                    "machine_unavailable".to_owned()
+                }
+                _ => code,
+            })?;
         let there: ProjectThere =
             serde_json::from_value(answer).map_err(|_| "invalid_response".to_owned())?;
-        crate::runtime::CheckoutKind::admit_spawn(there.kind, &self.folder)
+        if there.kind.is_none() && open {
+            return there
+                .root
+                .map(Some)
+                .ok_or_else(|| "update_needed".to_owned());
+        }
+        crate::runtime::CheckoutKind::admit_spawn(there.kind, &self.folder)?;
+        Ok(None)
     }
 }
 
@@ -424,6 +452,26 @@ impl Forward {
     }
 
     pub(crate) fn run(&self, within: Duration) -> Result<Value, String> {
-        self.link.call(&self.key, &self.from, &self.asked, within)
+        let result = self.link.call(&self.key, &self.from, &self.asked, within);
+        // An independent start is forwarded whole. Older hosts report an
+        // unlisted folder in the old refusal's detail, unlike a Git project.
+        if let Asked::Delivery(asked) = &self.asked
+            && let crate::delivery::Command::Agents {
+                command:
+                    crate::coordination::Command::Spawn {
+                        repo: Some(folder),
+                        branch: None,
+                        ..
+                    },
+            } = asked.as_ref()
+            && result.is_err()
+            && result.as_ref().err()
+                == crate::runtime::CheckoutKind::admit_spawn(None, folder)
+                    .err()
+                    .as_ref()
+        {
+            return Err("update_needed".into());
+        }
+        result
     }
 }
