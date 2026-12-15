@@ -312,7 +312,7 @@ mod tests {
 
     /// Join a real bot code.
     fn connect(runtime: &mut Runtime, id: &str, name: &str, mode: Mode) -> String {
-        let code = "K7Q4MZ2PX3RD".to_owned();
+        let code = "EREREREREREREREREREREQ".to_owned();
         runtime
             .access_call(Call::Invite {
                 id: id.into(),
@@ -1103,7 +1103,7 @@ mod tests {
         let (mut runtime, _received) = started(root.path());
         let (requested, _) = runtime.access_call(Call::Invite {
             name: "Nightly".into(),
-            code: "K7Q4MZ2PX3RD".into(),
+            code: "EREREREREREREREREREREQ".into(),
             id: "00000000000000b3".into(),
             mode: Mode::Bot { bot: "nope".into() },
         });

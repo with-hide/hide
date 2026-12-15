@@ -249,7 +249,7 @@ fn invite_validation_checks_prefix_version_lengths_room_nonzero_key_code_and_cap
         Err(Error::InvalidInvite)
     );
     assert_eq!(
-        BotInvite::decode("K7Q4-MZ2P-X3RD"),
+        BotInvite::decode("EREREREREREREREREREREQ"),
         Err(Error::InvalidInvite)
     );
     let mut extra = serde_json::to_value(&valid).unwrap();

@@ -10,7 +10,7 @@ import { type CallAnswer, windowCalls } from "./windowCall";
 /** The calls a bot overview makes (`access_call`). */
 export type AccessCall = { call: "invite"; name: string; mode: Extract<AccessMode, { kind: "bot" }> } | { call: "renew"; id: string } | { call: "code"; id: string };
 
-/** A made bot with its code, shown in groups of four (`K7Q4-MZ2P-X3RD`). */
+/** A made bot with its code, wrapped in a copyable `hb1-…` invite. */
 export type MadeBot = { id: string; name: string; mode: Extract<AccessMode, { kind: "bot" }>; code: string; expires_ms: number };
 
 const calls = windowCalls("access_call", "access_unavailable");

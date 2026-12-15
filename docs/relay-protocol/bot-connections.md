@@ -1,6 +1,6 @@
 # Bot connections from another computer
 
-- Code: `hide-relay-protocol/src/bot.rs`, `hided/src/mobile/bot_relay.rs`, `hided/src/bot_relay_cli.rs`, `hided/src/access_cli.rs`, `hided/src/desk_talk.rs`, `hide-core/src/agent_state/tally/phone/bot_thread.rs`
+- Code: `hide-core/src/access.rs`, `hide-core/src/runtime/access.rs`, `hided/src/mobile/mod.rs`, `hide-relay-protocol/src/bot.rs`, `hided/src/mobile/bot_relay.rs`, `hided/src/bot_relay_cli.rs`, `hided/src/access_cli.rs`, `hided/src/desk_talk.rs`, `hide-core/src/agent_state/tally/phone/bot_thread.rs`
 - Index: [RELAY_PROTOCOL.md](../RELAY_PROTOCOL.md)
 
 ## Bot connections
@@ -9,6 +9,10 @@ An outside `hide` command talks to one Hide Bot bot over the same memory-only re
 The outside command joins the room as a phone-shaped peer (`phone {version: 1, room}`), completes the empty-payload Noise NK handshake against the Mac's static X25519 key, and sends one encrypted application message whose `client_kind` is `"bot"`.
 `hide-relay-protocol::bot` owns the invite code, message types, field bounds and validation.
 Nothing in a bot session reaches the phone command set (`client_kind: "phone"`), and nothing in a phone session reaches these calls; hided accepts `"client_kind": "bot"` only on the relay road, never on the Tailscale direct door.
+
+The core publishes `BotRelayDemand` through `bot_relay_demand`; `is_live` covers standing bot connections and unexpired invites.
+In `hided/src/mobile/mod.rs`, `phone_roads_needed` decides the phones' demand and `phone_roads_wanted` adds networking.
+`relay_socket_needed` combines phone and bot demand for key preparation, and `relay_socket_wanted` adds networking for the socket, including its release.
 
 ### Bot invite code
 
@@ -20,6 +24,10 @@ The JSON is `{v: 1, device_key, noise_key, room, code}` with unknown fields reje
 - `noise_key`: raw 32-byte X25519 static public key in base64url, nonzero.
 - `room`: base64url of SHA-256 of the raw `device_key`; the decoder checks `room == room_id(device_key)` as QR v2 does.
 - `code`: 16 random bytes encoded in unpadded base64url (22 characters, matching QR v2), valid for ten minutes in the Mac's memory only and spent on first join.
+
+`hide bot join` accepts only this whole `hb1-…` invite, on loopback as well as over the relay.
+A bare 12-character code, its spaced or hyphenated form, and the inner 22-character code alone return `access_code_invalid` and ask the caller to copy the code again from the bot overview.
+The core and the relay message read only the canonical base64url inner code.
 
 The invite carries no secret other than the single-use `code`; neither the code nor the invite reaches the relay's control messages, logs or error strings.
 

@@ -632,14 +632,14 @@ fn a_connection_is_counted_once_with_how_it_came_in_and_its_kind() {
     guard
         .access_call(Call::Invite {
             id: "00000000000000b2".into(),
-            code: "K7Q4MZ2PX3RD".into(),
+            code: "EREREREREREREREREREREQ".into(),
             name: "hermes".into(),
             mode: Mode::Bot { bot: "hide".into() },
         })
         .0
         .unwrap();
     let join = || Call::Join {
-        code: "K7Q4MZ2PX3RD".into(),
+        code: "EREREREREREREREREREREQ".into(),
         key_sha256: key_hash("6e2c0ffee6e2c0ffee6e2c0ffee6e2c0ffee6e2c0ffee6e2c0ffee6e2c0ffee6"),
         program: None,
     };

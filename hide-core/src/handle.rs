@@ -1127,8 +1127,8 @@ impl Core {
 
     /// Standing bot connections and pending invite deadline, watched by the
     /// relay supervisor and bot door without waiting on the owner thread.
-    pub fn access_relay(&self) -> tokio::sync::watch::Receiver<crate::access::RelayDemand> {
-        lock_recover(&self.runtime).access_relay()
+    pub fn bot_relay_demand(&self) -> tokio::sync::watch::Receiver<crate::access::BotRelayDemand> {
+        lock_recover(&self.runtime).bot_relay_demand()
     }
 
     /// Runs a Conductor's `hide mission` command (PRD

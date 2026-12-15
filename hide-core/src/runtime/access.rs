@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::Runtime;
 use super::desk::DeskPosts;
-use crate::access::{Access, Call, Ended, Invite, Mode, RelayDemand, Standing, Stored};
+use crate::access::{Access, BotRelayDemand, Call, Ended, Invite, Mode, Standing, Stored};
 use crate::latest_file::{LatestFile, read_capped};
 use crate::model::{AccessConnectionSnapshot, AccessInviteSnapshot, AccessSnapshot};
 
@@ -25,7 +25,7 @@ pub(crate) struct AccessRuntime {
     /// The bot list revision and the last one published to screens.
     edit: u64,
     composed: Option<u64>,
-    relay: tokio::sync::watch::Sender<RelayDemand>,
+    bot_relay_demand: tokio::sync::watch::Sender<BotRelayDemand>,
 }
 
 impl Default for AccessRuntime {
@@ -35,7 +35,7 @@ impl Default for AccessRuntime {
             store: None,
             edit: 0,
             composed: None,
-            relay: tokio::sync::watch::channel(RelayDemand::default()).0,
+            bot_relay_demand: tokio::sync::watch::channel(BotRelayDemand::default()).0,
         }
     }
 }
@@ -124,16 +124,11 @@ fn standing_answer(standing: &Standing) -> Result<Value, String> {
 /// A made bot as its window reads it, code included: the answer to that
 /// window's call alone, never a snapshot.
 fn invite_answer(invite: &Invite) -> Value {
-    let code = if crate::access::valid_relay_code(invite.code()) {
-        invite.code().to_owned()
-    } else {
-        crate::access::spaced_code(invite.code())
-    };
     json!({
         "id": invite.id,
         "name": invite.name,
         "mode": invite.mode,
-        "code": code,
+        "code": invite.code(),
         "expires_ms": invite.expires_ms,
     })
 }
@@ -150,7 +145,7 @@ impl Runtime {
         self.access.state = Access::restored(stored);
         self.access.edit += 1;
         self.refresh_access();
-        self.publish_access_relay();
+        self.publish_bot_relay_demand();
         // A bot deleted with no save of this list after it, Hide stopped
         // between the two, ends its connections now, as its delete would
         // have (PRD external-connections B29, review round 1 m9).
@@ -196,13 +191,13 @@ impl Runtime {
     }
 
     /// The relay supervisor's live view of standing bot connections and invites.
-    pub(crate) fn access_relay(&self) -> tokio::sync::watch::Receiver<RelayDemand> {
-        self.access.relay.subscribe()
+    pub(crate) fn bot_relay_demand(&self) -> tokio::sync::watch::Receiver<BotRelayDemand> {
+        self.access.bot_relay_demand.subscribe()
     }
 
-    fn publish_access_relay(&self) {
-        let next = self.access.state.relay_demand();
-        self.access.relay.send_if_modified(|current| {
+    fn publish_bot_relay_demand(&self) {
+        let next = self.access.state.bot_relay_demand();
+        self.access.bot_relay_demand.send_if_modified(|current| {
             if *current == next {
                 return false;
             }
@@ -218,7 +213,7 @@ impl Runtime {
         }
         self.access.edit += 1;
         self.refresh_access();
-        self.publish_access_relay();
+        self.publish_bot_relay_demand();
     }
 
     /// One call hided makes for a tool. Whether the section moved goes

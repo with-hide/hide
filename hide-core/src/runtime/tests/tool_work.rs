@@ -515,14 +515,14 @@ fn a_connections_work_is_the_operators_and_names_the_connection() {
     access
         .invite(
             "00000000000000a8".into(),
-            "K7Q4MZ2PX3RD".into(),
+            "EREREREREREREREREREREQ".into(),
             "nightly",
             crate::access::Mode::Bot { bot: "hide".into() },
             0,
         )
         .unwrap();
     access
-        .join("K7Q4MZ2PX3RD", &"8".repeat(64), None, 1)
+        .join("EREREREREREREREREREREQ", &"8".repeat(64), None, 1)
         .unwrap();
     let temp = tempfile::tempdir().unwrap();
     let (store, _) = crate::runtime::access::restore(temp.path().join("access.json"));
