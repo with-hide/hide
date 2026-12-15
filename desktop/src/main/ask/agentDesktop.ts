@@ -238,6 +238,11 @@ export class AgentDesktop {
     return this.runAction(["clear"], [ref], homeDir, ms);
   }
 
+  /** Gives a ref from `homeDir`'s latest snapshot its window's keyboard focus, without raising the window. */
+  async actFocus(ref: string, homeDir: string, ms = ACTION_DEADLINE_MS): Promise<unknown> {
+    return this.runAction(["focus"], [ref], homeDir, ms);
+  }
+
   /** Headless accessibility click/press on a ref from `homeDir`'s latest snapshot. */
   async actClick(ref: string, homeDir: string, ms = ACTION_DEADLINE_MS): Promise<unknown> {
     return this.runAction(["click"], [ref], homeDir, ms);

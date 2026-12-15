@@ -422,6 +422,11 @@ export function isEditable(node: AdNode): boolean {
 /** Roles of the page a browser or a web app shows (a web area on macOS, a document on Windows). */
 const PAGE_ROLES: ReadonlySet<string> = new Set(["webarea", "document"]);
 
+/** Whether `node` sits in a page a browser or a web app shows. */
+export function inPage(tree: AdNode, node: AdNode): boolean {
+  return (pathTo(tree, node) ?? []).some((step) => step !== node && PAGE_ROLES.has(step.role));
+}
+
 /**
  * What the writable boxes of a window hold now, whoever wrote it: `text`
  * when one holds any; `unknown` when that cannot be told: the read stopped
