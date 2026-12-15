@@ -104,7 +104,7 @@ fn stopped((reason, detail): Refusal) -> Manage {
 fn told(phase: &Phase) -> Manage {
     match phase {
         Phase::Starting => preparing(),
-        Phase::Ready(running) => Manage::NodeReady {
+        Phase::Ready(running, _) => Manage::NodeReady {
             build: running.build.clone(),
         },
         Phase::Stopped {
@@ -581,8 +581,16 @@ impl Guests {
             loop {
                 let now = phase.borrow_and_update().clone();
                 match now {
-                    Phase::Ready(running) => {
-                        following.attach(&running.tap);
+                    Phase::Ready(running, mut scan) => {
+                        // Older guest builds accept a tap before they have
+                        // listed their panes. Their empty Welcome would
+                        // replace the saved list. Both idle values prove
+                        // the scan finished. An exit drops this run's sender.
+                        if following.panes().is_empty()
+                            || scan.wait_for(|listed| *listed).await.is_ok()
+                        {
+                            following.attach(&running.tap);
+                        }
                         // What the next start of this daemon runs the
                         // guest's node from.
                         let remembered = NodeRecord {
@@ -875,7 +883,7 @@ impl Guests {
                         phase.wait_for(|phase| !matches!(phase, Phase::Starting)),
                     )
                     .await
-                    .is_ok_and(|phase| phase.is_ok_and(|phase| matches!(*phase, Phase::Ready(_))))
+                    .is_ok_and(|phase| phase.is_ok_and(|phase| matches!(*phase, Phase::Ready(..))))
                 });
                 if !ready {
                     record("guests.end_not_started", guest, json!({}));
