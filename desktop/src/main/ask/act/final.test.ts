@@ -156,8 +156,12 @@ describe("what the card holds", () => {
     expect(JSON.stringify(secret)).not.toContain("••••");
     expect((await cardFor(form(box("링크", "", { value: undefined, children: [node("group", "")] })), "제출")).whole).toBe(false);
     expect((await cardFor(form(box("긴 글", "가".repeat(17_000))), "제출")).whole).toBe(false);
-    // Nothing to read beside a send: said, not left out.
-    expect(await cardFor(page(button("전송")), "전송")).toMatchObject({ texts: [], whole: false });
+    // Nothing to read beside a send: said, not left out, and nothing of what others said is shown in its place.
+    expect(await cardFor(page(node("list", "대화", [node("listitem", "", [text("어제 한 말")])]), button("전송")), "전송")).toMatchObject({ texts: [], about: "", whole: false, missing: "text" });
+    // A form's button goes with that form's boxes alone.
+    const two = page(box("내 글", "따로 쓴 글"), { role: "form", bounds: WINDOW.bounds, children: [box("초안", "양식의 글"), button("➤")] });
+    expect((await cardFor(two, "➤")).texts).toEqual([{ name: "초안", text: "양식의 글" }]);
+    expect(await kindOf(page(box("내 글", "따로 쓴 글"), { role: "dialog", bounds: WINDOW.bounds, children: [text("새 버전이 있어요"), button("확인")] }), "확인")).toBeNull();
   });
 
   it("names the row a delete is for, and holds the same button of another row for another screen", async () => {

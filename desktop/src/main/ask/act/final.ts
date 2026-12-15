@@ -305,7 +305,8 @@ export function cardOf(window: PickWindow, snapshot: AdSnapshot, final: Final): 
   // With no row and no dialog around it, what it is about is the nearest part that says anything beside the control.
   const around = [...line].slice(0, -1).reverse();
   const part = held ?? (item ? undefined : ((final.kind === "pay" ? around.find((node) => saysAmount(wordsOf(node, final.control).join(" "))) : undefined) ?? around.find((node) => worded(wordsOf(node, final.control)).length > 0)));
-  const about = byWords ? "" : worded(part ? wordsOf(part, final.control) : item ? wordsOf(item) : []).join(" ").replace(/\s+/g, " ").trim();
+  // A send or a submit with no words to show is told as such, never by what is said around it.
+  const about = final.kind === "send" || final.kind === "submit" ? "" : worded(part ? wordsOf(part, final.control) : item ? wordsOf(item) : []).join(" ").replace(/\s+/g, " ").trim();
   // What a person must see before they say yes, and this read does not give.
   const missing = final.kind === "send" || final.kind === "submit" ? (texts.length > 0 ? null : "text") : final.kind === "pay" ? (saysAmount(`${about.slice(0, ABOUT_MAX)} ${final.label}`) ? null : "amount") : final.kind === "delete" && about === "" ? "item" : null;
   const title = window.title.replace(/\s+/g, " ");

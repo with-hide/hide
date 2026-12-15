@@ -11,7 +11,8 @@
 // shows the two apart:
 //
 // - the box sits in such a part, and so the press is outside it;
-// - the press is in a page the box is not in;
+// - the press is in a page the box is not in, or in a form, a search or a
+//   dialog the box is not in (a dialog's button that says it sends is not);
 // - the box is the one-line box of a row of an app's own list, as its name
 //   is, and the press is outside that row;
 // - or the two share nothing but the window, or a page, as a whole, and the
@@ -48,6 +49,9 @@ function whole(line: readonly AdNode[]): boolean {
   return line.slice(from + 1).every((node, index) => shown(line[from + index]!).length === 1 && shown(line[from + index]!)[0] === node);
 }
 
+/** Parts that stand over a page and ask or tell something of their own. */
+const OVER_PAGE: ReadonlySet<string> = new Set(["dialog", "alertdialog", "alert", "sheet"]);
+
 /** How many parts `a` and `b`, lines from the window down, share. */
 export function sharedParts(a: readonly AdNode[], b: readonly AdNode[]): number {
   let shared = 0;
@@ -72,6 +76,8 @@ export function apart(box: readonly AdNode[], target: readonly AdNode[], sends =
   if (shared === target.length) return rowsName && target.some((node) => ENTRY_ROLES.has(node.role));
   if (box.slice(shared).some((node) => SENT_ALONE.has(node.role))) return true;
   if (target.slice(shared).some((node) => PAGE_ROLES.has(node.role))) return true;
+  // A form's button sends that form's boxes alone, and a dialog's own answer none behind it, unless it says that it sends.
+  if (target.slice(shared).some((node) => node.role === "form" || node.role === "search" || (!sends && OVER_PAGE.has(node.role)))) return true;
   if (rowsName && box.slice(shared).some((node) => ENTRY_ROLES.has(node.role))) return true;
   return !sends && whole(box.slice(0, shared)) && [pressed.name, pressed.description].some((words) => tellsItself(words ?? ""));
 }
