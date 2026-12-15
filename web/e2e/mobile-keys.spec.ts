@@ -5,12 +5,13 @@ import fs from "node:fs";
 import { startFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { sendKeys, withControl } from "./daemon-actions";
+import { setAgentState } from "./fixture-agents";
 import { startLoopbackRelay, type LoopbackRelay } from "./loopback-relay";
 import { pairPhone, phoneRow } from "./phone-pair";
 import { screenshot } from "./wire";
 
 /** `typed` is what an agent's program read since the terminal opened, Enter as a new line whichever way its terminal gives it. */
-type Phone = { phone: Page; relay: LoopbackRelay; pane: string; other: string; type: (text: string) => Promise<void>; typed: (pane?: 0 | 1) => string };
+type Phone = { daemon: Daemon; phone: Page; relay: LoopbackRelay; pane: string; other: string; type: (text: string) => Promise<void>; typed: (pane?: 0 | 1) => string };
 
 async function onTerminal(browser: Parameters<typeof pairPhone>[0], check: (fixture: Phone) => Promise<void>): Promise<void> {
   const fixture = await startFixture();
@@ -26,7 +27,7 @@ async function onTerminal(browser: Parameters<typeof pairPhone>[0], check: (fixt
     await openTerminal(paired.phone, pane);
     const read = (at: 0 | 1) => fs.existsSync(fixture.inputLogs[at]) ? fs.readFileSync(fixture.inputLogs[at], "utf8") : "";
     const before = [read(0), read(1)].map((log) => log.length) as [number, number];
-    await check({ phone: paired.phone, relay, pane, other, type: (text) => withControl(live, async (control) => sendKeys(control, pane, text)), typed: (at = 0) => read(at).slice(before[at]).replaceAll("\r", "\n") });
+    await check({ daemon: live, phone: paired.phone, relay, pane, other, type: (text) => withControl(live, async (control) => sendKeys(control, pane, text)), typed: (at = 0) => read(at).slice(before[at]).replaceAll("\r", "\n") });
   } finally {
     await context?.close(); daemon?.stop(); fixture.stop(); await relay?.stop();
   }
@@ -75,6 +76,32 @@ test("the terminal's keys reach the program as those keys, and keys tapped ahead
     await key(phone, "Tab").tap();
     await expect.poll(() => typed(1)).toBe("\t");
     expect(typed()).toBe(`${before}\x1b[D`);
+  });
+});
+
+test("■ goes ahead of the keys that wait, once and to the program it was pressed for", async ({ browser }) => {
+  await onTerminal(browser, async ({ daemon, phone, relay, pane, typed }) => {
+    await setAgentState(daemon, pane, "working");
+    const stop = phone.locator("[data-phone-stop]");
+    await expect(stop).toBeVisible();
+    const before = typed();
+
+    // Nine keys while the computer's answers do not come back: one reached the program, eight wait, and ■ still takes a press.
+    const release = relay.holdAnswers();
+    for (let tap = 0; tap < 9; tap += 1) await key(phone, tap === 0 ? "Left arrow" : "Right arrow").tap();
+    await expect(key(phone, "Right arrow")).toBeDisabled();
+    await expect.poll(() => typed()).toBe(`${before}\x1b[D`);
+    await stop.tap();
+    await expect(stop).toHaveAttribute("aria-pressed", "true");
+    await screenshot(phone, "mobile-keys-stop-taken");
+    await stop.tap();
+    release();
+
+    // The stand-in's own interrupt key, Escape, is next, and then only what is tapped after it.
+    await expect.poll(() => typed()).toBe(`${before}\x1b[D\x1b`);
+    await expect(key(phone, "Up arrow")).toBeEnabled();
+    await key(phone, "Up arrow").tap();
+    await expect.poll(() => typed()).toBe(`${before}\x1b[D\x1b\x1b[A`);
   });
 });
 

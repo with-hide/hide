@@ -122,12 +122,14 @@ it("waits a reply sent while the agent works over the bar, takes ✕ on a line, 
   await act(async () => container.querySelector<HTMLElement>("[data-phone-stop]")!.click());
   const stop = inputs().at(-1)!;
   expect(stop).toMatchObject({ device_id: "local", pane_id: "w1:p1", interrupt: true });
-  // Until it is answered ■ is drawn off, so no press on it is lost unseen.
-  expect(container.querySelector<HTMLButtonElement>("[data-phone-stop]")!.disabled).toBe(true);
+  // Until it is answered ■ is drawn taken, and another press is the same stop.
+  expect(container.querySelector("[data-phone-stop]")!.getAttribute("aria-pressed")).toBe("true");
+  await act(async () => container.querySelector<HTMLElement>("[data-phone-stop]")!.click());
+  expect(inputs().filter((one) => one.interrupt)).toHaveLength(1);
   // Between the press and the keys the agent asked something: nothing was typed, and the bar says why.
   await serve({ type: "input_result", request_id: stop.request_id as string, ok: false, reason: "agent_asking" });
   expect(container.querySelector("[data-phone-input-error]")?.textContent).toBe("The agent is asking something: answer it first");
-  expect(container.querySelector<HTMLButtonElement>("[data-phone-stop]")!.disabled).toBe(false);
+  expect(container.querySelector("[data-phone-stop]")!.getAttribute("aria-pressed")).toBeNull();
   await unmount();
 });
 

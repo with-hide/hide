@@ -38,8 +38,8 @@ function Key({ name, disabled, className }: { name: QuickKey; disabled: boolean;
 export function QuickKeys({ disabled }: { disabled: boolean }) {
   const { t } = useInterfaceTranslation();
   const takesMore = usePhone((s) => s.terminalKeys);
-  // A key on its way holds no other back: the next ones wait behind it, until as many wait as may. Anything else on its way does.
-  const held = usePhone((s) => (s.pendingInput !== null && s.pendingInput.kind !== "key") || s.waitingKeys.length >= MAX_WAITING_KEYS);
+  // A key on its way holds no other back: the next ones wait behind it, until as many wait as may. Anything else on its way, and a ■ that waits, does.
+  const held = usePhone((s) => (s.pendingInput !== null && s.pendingInput.kind !== "key") || s.stopWaits || s.waitingKeys.length >= MAX_WAITING_KEYS);
   const open = useArrowRow((s) => s.open);
   const arrows = useId();
   const off = disabled || held;

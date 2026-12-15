@@ -79,8 +79,8 @@ async function onTerminal(terminalKeys: boolean, hello: { answer?: boolean; queu
   end = () => act(async () => { root.unmount(); connection.stop(); container.remove(); });
   const key = (name: string) => container.querySelector<HTMLButtonElement>(`[data-phone-key="${name}"]`)!;
   const tap = (...names: string[]) => act(async () => { for (const name of names) key(name).click(); });
-  // Every key sent to any pane on any of the page's connections, in order.
-  const pressed = () => FakeSocket.instances.flatMap((one) => one.sent).filter((message) => message.type === "input").map((message) => `${String(message.pane_id)} ${String(message.key)}`);
+  // Every key and stop sent to any pane on any of the page's connections, in order.
+  const pressed = () => FakeSocket.instances.flatMap((one) => one.sent).filter((message) => message.type === "input").map((message) => `${String(message.pane_id)} ${message.interrupt ? "stop" : String(message.key)}`);
   /** The computer's answer to the last key it was sent. */
   const answer = (ok = true, reason: string | null = null) => serve({ type: "input_result", request_id: String(socket().sent.findLast((message) => message.type === "input")!.request_id), ok, reason });
   const names = () => [...container.querySelectorAll<HTMLButtonElement>("[data-phone-key], [data-phone-arrows]")].filter((one) => !one.closest("[hidden]")).map((one) => one.getAttribute("aria-label"));
@@ -201,29 +201,81 @@ it("forgets the keys that wait when one is refused, the detail closes, another p
   expect(pressed().slice(4)).toEqual(["w1:p2 tab"]);
 });
 
-it("draws ■ and an ask's Answer off until the last key that waits was taken, so neither press is lost", async () => {
-  const { container, connection, tap, answer, pressed, serve } = await onTerminal(true, { answer: true, queue: true });
-  const button = (name: string) => container.querySelector<HTMLButtonElement>(`[data-phone-${name}]`)!;
-  await serve(listing(true));
-  await tap("left", "right");
-  expect(button("stop").disabled).toBe(true);
-  await answer();
-  expect(button("stop").disabled).toBe(true);
-  await answer();
-  expect(button("stop").disabled).toBe(false);
-
-  // The keys were tapped over the terminal, and the ask is answered in the conversation while they are on their way.
+it("draws an ask's Answer off until the last key that waits was taken, so its press is never lost", async () => {
+  const { container, connection, tap, answer, pressed, serve } = await onTerminal(true, { answer: true });
   await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "빌드할까요?", truncated: false, at_ms: 1 }], before: null });
   await serve({ type: "ask", device_id: "local", pane_id: "w1:p1", ask: { kind: "permission", turn: "100", since_ms: 100, command: "pnpm build", command_truncated: false, answerable: true, choices: [{ id: "allow" }, { id: "deny" }] } });
   await tap("left", "right");
   await act(async () => connection.setTab("conversation"));
+  const send = () => container.querySelector<HTMLButtonElement>("[data-phone-ask-send]")!;
   // A choice can be marked meanwhile.
-  await act(async () => button("ask-choice='allow'").click());
+  await act(async () => container.querySelector<HTMLElement>("[data-phone-ask-choice='allow']")!.click());
   expect(container.querySelector("[data-phone-ask-hint]")).not.toBeNull();
-  expect(button("ask-send").disabled).toBe(true);
+  expect(send().disabled).toBe(true);
   await answer();
-  expect(button("ask-send").disabled).toBe(true);
+  expect(send().disabled).toBe(true);
   await answer();
-  expect(button("ask-send").disabled).toBe(false);
-  expect(pressed()).toHaveLength(4);
+  expect(send().disabled).toBe(false);
+  expect(pressed()).toHaveLength(2);
+});
+
+/** A working agent's terminal with a key on its way and `waiting` more behind it, then ■ pressed. */
+async function stopped(waiting: number) {
+  const phone = await onTerminal(true, { answer: true, queue: true });
+  await phone.serve(listing(true));
+  const stop = () => phone.container.querySelector<HTMLButtonElement>("[data-phone-stop]")!;
+  await phone.tap("left", ...Array.from({ length: waiting }, () => "right"));
+  expect(stop().disabled).toBe(false);
+  await act(async () => stop().click());
+  return { ...phone, stop };
+}
+
+it.each([1, 8])("takes ■ ahead of %i keys that wait: it goes once, right after the one key on its way, and they go nowhere", async (waiting) => {
+  const { stop, key, tap, answer, pressed } = await stopped(waiting);
+  // Taken, though nothing more has left the phone; the keys are drawn off behind it, and a second press is the same stop.
+  expect(stop().getAttribute("aria-pressed")).toBe("true");
+  expect(key("down").disabled).toBe(true);
+  await act(async () => stop().click());
+  await tap("down");
+  expect(pressed()).toEqual(["w1:p1 left"]);
+  await answer();
+  expect(pressed()).toEqual(["w1:p1 left", "w1:p1 stop"]);
+  await act(async () => stop().click());
+  await answer();
+  expect(pressed()).toEqual(["w1:p1 left", "w1:p1 stop"]);
+  expect(stop().getAttribute("aria-pressed")).toBeNull();
+  expect(key("down").disabled).toBe(false);
+});
+
+it("sends ■ though the key before it was refused, and keeps that refusal's line", async () => {
+  const { container, answer, pressed } = await stopped(1);
+  await answer(false, "uncertain");
+  expect(pressed()).toEqual(["w1:p1 left", "w1:p1 stop"]);
+  await answer();
+  expect(container.querySelector("[data-phone-input-error]")!.textContent).toContain("We couldn't confirm whether it was sent");
+});
+
+it("never sends a ■ that waited to another pane or after its detail closed, and says one the connection dropped was not sent", async () => {
+  const { container, connection, stop, tap, open, reconnect, answer, pressed, serve } = await stopped(1);
+  const press = () => act(async () => stop().click());
+  await open("w1:p2");
+  await answer();
+  expect(pressed()).toEqual(["w1:p1 left"]);
+
+  await open("w1:p1");
+  await tap("up");
+  await press();
+  await act(async () => connection.closeDetail());
+  await answer();
+  await open("w1:p1");
+  await answer();
+  expect(pressed().slice(1)).toEqual(["w1:p1 up"]);
+
+  await tap("down");
+  await press();
+  await reconnect(true);
+  expect(container.querySelector("[data-phone-input-error]")!.textContent).toBe("The stop wasn't sent. Press it again once hide on your computer is connected.");
+  expect(pressed().slice(2)).toEqual(["w1:p1 down"]);
+  await serve(listing(true));
+  expect(stop().getAttribute("aria-pressed")).toBeNull();
 });

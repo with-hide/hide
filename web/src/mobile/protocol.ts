@@ -1142,6 +1142,9 @@ export function inputFailure(reason: string | null, lines = false): Notice {
       return { key: "mobile.input.attachmentFailed" };
     case "offline":
       return { key: "mobile.input.offline" };
+    // ■ that never left this phone.
+    case "stop_unsent":
+      return { key: "mobile.input.stopUnsent" };
     // The pane's waiting line and ■, in the desktop's words (PRD desk-queue B8, B9, B12).
     case "queue_full":
       return { key: "desk.queued.full" };

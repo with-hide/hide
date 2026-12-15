@@ -560,6 +560,7 @@ function ReplyBar({ text, setText, disabled, about, keys, ask, working, onCompos
     onComposing(next);
   };
   const pending = usePhone((s) => s.pendingInput);
+  const stopWaits = usePhone((s) => s.stopWaits);
   const error = usePhone((s) => s.inputError);
   // A computer that takes files offers the `+`; its files go up as soon as they are picked (Doop 08).
   const takesFiles = usePhone((s) => s.takesFiles);
@@ -624,7 +625,7 @@ function ReplyBar({ text, setText, disabled, about, keys, ask, working, onCompos
           }}
           send={{ "data-phone-send": "true" }}
           onStop={queues && working && !ask ? () => sendInterrupt() : undefined}
-          stopDisabled={pending !== null}
+          stopping={stopWaits || pending?.kind === "interrupt"}
         />
         </div>
       </div>

@@ -198,6 +198,9 @@ export type PendingInput = { requestId: string; kind: "text" | "key" | "choice" 
 /** The most keys that wait behind one on its way: past it the keys are drawn off until one is taken. */
 export const MAX_WAITING_KEYS = 8;
 
+/** What waits behind the input on its way, emptied: pressed for one pane on one connection, it goes to no other. */
+export const NOTHING_WAITS: { waitingKeys: readonly QuickKey[]; stopWaits: boolean } = { waitingKeys: [], stopWaits: false };
+
 /**
  * A choice picked on an agent's ask (`askIdentity`): sending, sent, or refused with why. `inTerminal` says nothing more is sent
  * from the phone for that ask: the computer could not say whether the keys landed, or the terminal's highlight moved.
@@ -415,6 +418,8 @@ type PhoneState = {
   pendingInput: PendingInput | null;
   /** The keys tapped in the open detail's terminal behind the one on its way, in order: each is sent once the one before it was taken (`sendKey`). */
   waitingKeys: readonly QuickKey[];
+  /** ■ was pressed while something was on its way: it goes as soon as that is answered, and no key waits beside it (`sendInterrupt`). */
+  stopWaits: boolean;
   inputError: Notice | null;
   /** The choices picked on agents' asks, by the ask each was picked on (`askIdentity`), kept across the detail closing and the link dropping. */
   answers: Record<string, ChoiceState>;
@@ -509,7 +514,7 @@ const initial: PhoneState = {
   prDelegated: null,
   pendingOpen: null,
   pendingInput: null,
-  waitingKeys: [],
+  ...NOTHING_WAITS,
   inputError: null,
   answers: {},
   answering: {},

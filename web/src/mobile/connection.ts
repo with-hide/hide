@@ -37,13 +37,14 @@ import {
   type PhoneDecisionView,
   type PhoneMessage,
   type PhoneMission,
+  type Notice,
   type QuickKey,
   type ServerFrame,
 } from "./protocol";
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
 import type { DeskOutputKind, QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { CLOSED_SHEET, MAX_WAITING_KEYS, agentOf, answerSentFor, applyFrame, automationOf, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
+import { CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, automationOf, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
@@ -471,7 +472,7 @@ function settleLoss(ws: PhoneSocket, refused: boolean): void {
   if (state.prPending) patch({ prPending: null, prNotice: { key: state.prPending.key, notice: prFailure("offline") } });
   if (state.automationPending) patch({ automationPending: null, automationNotice: { id: state.automationPending.id, notice: automationFailure("offline") } });
   if (state.prDelegate?.pending) patch({ prDelegate: { ...state.prDelegate, pending: null, error: startFailure("offline") } });
-  patch({ connected: false, unreachable: !refused || state.refusal === "mobile_off", waitingKeys: [] });
+  patch({ connected: false, unreachable: !refused || state.refusal === "mobile_off", ...NOTHING_WAITS, ...(state.stopWaits ? { inputError: inputFailure("stop_unsent") } : {}) });
   if (!refused || state.refusal === "mobile_off") scheduleRetry();
 }
 
@@ -555,7 +556,7 @@ export function openDetail(key: AgentKey, tab: DetailTab = "conversation", offLi
   if (!sameKey(state.detail?.key ?? null, key)) dropFilesOf(REPLY_BAR);
   // The detail is drawn over every page, a thread's 볼 것 among them, and owns the 볼 것 on screen (`lookOn`): a thread's list left up
   // under it, its read just dropped, is closed, so a View pressed in the detail is the agent's.
-  patch({ detail: { key, view, tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null, leftover: null, ...(offList === undefined ? {} : { offList }) }, threadLooks: null, inputError: null, pendingInput: null, waitingKeys: [] });
+  patch({ detail: { key, view, tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null, leftover: null, ...(offList === undefined ? {} : { offList }) }, threadLooks: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
   // `thread`: this bundle draws the thread with the desktop's rows; a computer before it ignores the word and sends messages.
   send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view, thread: true, background_end: true, turn_end: true });
 }
@@ -590,7 +591,7 @@ export function goBack(fallback: () => void): void {
 export function closeDetail(): void {
   dropTransfer();
   dropFilesOf(REPLY_BAR);
-  patch({ detail: null, inputError: null, pendingInput: null, waitingKeys: [] });
+  patch({ detail: null, inputError: null, pendingInput: null, ...NOTHING_WAITS });
   send({ type: "close" });
 }
 
@@ -960,8 +961,8 @@ export function sendReply(text: string): boolean {
  * is pressed for the screen it was tapped over.
  */
 export function sendKey(key: QuickKey): void {
-  const { detail, pendingInput, waitingKeys } = usePhone.getState();
-  if (!detail) return;
+  const { detail, pendingInput, waitingKeys, stopWaits } = usePhone.getState();
+  if (!detail || stopWaits) return;
   if (pendingInput) {
     if (pendingInput.kind === "key" && waitingKeys.length < MAX_WAITING_KEYS) patch({ waitingKeys: [...waitingKeys, key] });
     return;
@@ -976,14 +977,30 @@ function pressKey(pane: AgentKey, key: QuickKey, waiting: readonly QuickKey[]): 
   patch(sent ? { pendingInput: { requestId, kind: "key" }, waitingKeys: waiting, inputError: null } : { pendingInput: null, waitingKeys: [], inputError: inputFailure("offline") });
 }
 
-/** ■ (PRD desk-queue B33): the agent's own interrupt keys, typed while it works, and its waiting line paused; a refusal says why. */
+/**
+ * ■ (PRD desk-queue B33): the agent's own interrupt keys, typed while it works, and its waiting line paused; a refusal says why.
+ * It is never held back by what was pressed before it: the keys that wait are forgotten, and it goes as soon as the one input on
+ * its way is answered, taken or refused, or at once when there is none. A second press while one waits or is on its way is the same
+ * stop.
+ */
 export function sendInterrupt(): void {
-  const state = usePhone.getState();
-  const detail = state.detail;
-  if (!detail || state.pendingInput || !state.queues) return;
+  const { detail, pendingInput, queues } = usePhone.getState();
+  if (!detail || !queues || pendingInput?.kind === "interrupt") return;
+  if (pendingInput) patch({ waitingKeys: [], stopWaits: true });
+  else pressStop(detail.key, null);
+}
+
+/** Sends ■ to the open detail's pane; `said` is the line an input before it left under the bar. */
+function pressStop(pane: AgentKey, said: Notice | null): void {
   const requestId = newRequestId();
-  const sent = send({ type: "input", request_id: requestId, device_id: detail.key.device_id, pane_id: detail.key.pane_id, interrupt: true });
-  patch(sent ? { pendingInput: { requestId, kind: "interrupt" }, inputError: null } : { inputError: inputFailure("offline") });
+  const sent = send({ type: "input", request_id: requestId, device_id: pane.device_id, pane_id: pane.pane_id, interrupt: true });
+  patch({ ...NOTHING_WAITS, ...(sent ? { pendingInput: { requestId, kind: "interrupt" }, inputError: said } : { inputError: inputFailure("stop_unsent") }) });
+}
+
+/** The ■ that waited, once nothing is on its way. */
+function sendWaitingStop(): void {
+  const { detail, pendingInput, stopWaits, inputError } = usePhone.getState();
+  if (detail && stopWaits && !pendingInput) pressStop(detail.key, inputError);
 }
 
 /** `그대로 보내기` on the strip over the reply: one Enter where the terminal's input still holds the words it shows; the reply's own words stay. */
@@ -1090,6 +1107,7 @@ export function onReplyResult(listener: ReplyListener): () => void {
 function onInputResult(requestId: string | undefined, ok: boolean, reason: string | null): void {
   if (requestId !== undefined && requestId in usePhone.getState().answering) {
     settleChoice(requestId, ok, reason);
+    sendWaitingStop();
     return;
   }
   const { pendingInput: pending } = usePhone.getState();
@@ -1104,7 +1122,9 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
   // Words left in the terminal's input, which the strip over the reply says itself: no line repeats it once the
   // strip stands, and until it does (the detail's next read, a moment later) the line says why the reply stayed.
   const strip = reason === "terminal_empty" || (reason === "terminal_holds" && usePhone.getState().detail?.leftover != null);
-  patch({ pendingInput: null, waitingKeys: [], inputError: ok || strip ? null : inputFailure(reason, usePhone.getState().answer) });
+  // A stop that was taken leaves the line the input before it was refused with.
+  const said = pending.kind === "interrupt" ? usePhone.getState().inputError : null;
+  patch({ pendingInput: null, waitingKeys: [], inputError: ok || strip ? said : inputFailure(reason, usePhone.getState().answer) });
   if (pending?.kind === "text") {
     const detail = usePhone.getState().detail;
     if (ok && detail && lastReply) filesTaken(lastReply.files);
@@ -1113,6 +1133,7 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
     if (ok) lastReply = null;
     for (const listener of replyListeners) listener(ok);
   }
+  sendWaitingStop();
 }
 
 /** How long a started agent may take to appear in the list before its detail opens anyway. */
