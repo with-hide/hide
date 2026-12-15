@@ -661,6 +661,41 @@ mod tests {
         );
     }
 
+    /// The host connects before the replacement node has finished reading
+    /// its holders. Its first list replaces the one saved on the host.
+    #[test]
+    fn a_restarting_node_welcomes_the_host_with_the_surviving_pane() {
+        let root = short_root();
+        let endpoint = root.path().join("tap.sock");
+        let listener = LocalListener::bind(&endpoint).unwrap();
+        let hub = Arc::new(TapHub::default());
+        {
+            let hub = Arc::clone(&hub);
+            std::thread::spawn(move || hub.accept(&listener));
+        }
+        let mut host = host(&endpoint);
+        // Keep the holder scan outstanding through the first read.
+        host.set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+        let error = host.read(&mut [0]).expect_err("premature welcome");
+        assert!(
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ),
+            "{error}"
+        );
+        hub.live(&["w1:p1".to_owned()]);
+        host.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        assert_eq!(
+            told(&mut host),
+            ToHost::Welcome {
+                version: tap::NEWEST_TAP,
+                panes: vec![pane("w1:p1")],
+            }
+        );
+    }
+
     /// D-55: the host is told the folder each pane was started in, once
     /// when the pane joins the list and again to a host that attaches
     /// later; a pane whose record names none is told without one.
