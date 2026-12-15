@@ -13401,6 +13401,20 @@
             "command": "thread read",
             "options": [
                 {
+                    "conflicts": [
+                        "--before"
+                    ],
+                    "name": "--after",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--after"
+                    ],
                     "name": "--before",
                     "required": false,
                     "requires": [],
@@ -14022,7 +14036,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:52e397809cdadf0e9ef9f1ba3ec896b7b994bd132569cf1e5d44852fb2051c9d",
+    "digest": "sha256:c5524323d6cac71349464facffdb031ded098716cd3a48b8b91ffa0b4c8e729a",
     "envelopes": {
         "access": {
             "answer": "value",
