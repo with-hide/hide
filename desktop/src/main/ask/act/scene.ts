@@ -12,9 +12,9 @@ import { isDeepStrictEqual } from "node:util";
 import type { AdNode, AdRect, AdSnapshot } from "../agentDesktop";
 import { hiddenByState } from "../roles";
 import { holds, intersect } from "../rect";
-import { isSendControl, type PhysicalPoint, type PhysicalTarget } from "./contract";
+import type { PhysicalPoint, PhysicalTarget } from "./contract";
 import { alike, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, shownWhole } from "./find";
-import { isOwnControl, pressSends, takesPress } from "./press";
+import { actOf, isOwnControl, namedFinal, takesPress } from "./press";
 import { scrolls, scrollsOnly } from "./scroll";
 import { isEditable, isSecure } from "./box";
 
@@ -26,7 +26,8 @@ export type Scene = { target: PhysicalTarget; point: PhysicalPoint };
 /**
  * Why a read gives no screen step: what it is for does not show (`moved`),
  * another of its name shows too (`ambiguous`), something stands over the
- * point (`covered`), or a click there sends (`sends`).
+ * point (`covered`), or a click there does something hard to undo, which
+ * the real mouse never does (`sends`).
  */
 export type SceneRefusal = "moved" | "ambiguous" | "covered" | "sends";
 
@@ -37,7 +38,8 @@ export type ScenePart = (typeof SCENE_PARTS)[number];
 /** Parts of a window drawn over the rest of it. */
 const OVER_ROLES: ReadonlySet<string> = new Set(["dialog", "alertdialog", "alert", "sheet", "popover", "menu"]);
 
-const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+/** A value by its digest alone, so nothing a window held is kept. */
+export const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 const lasting = (states: readonly string[] | undefined): string[] => (states ?? []).filter((state) => state !== "focused").sort();
 
@@ -62,7 +64,7 @@ const own = (node: AdNode): unknown[] => [
  * A hidden part that goes moves the places of those beside it, so what the
  * step is for is held by itself too (`PhysicalTarget.parts`).
  */
-function shownIn(frame: AdRect, node: AdNode): unknown[] {
+export function shownIn(frame: AdRect, node: AdNode): unknown[] {
   const inside = (node.children ?? []).flatMap((child) => shownIn(frame, child));
   if (hiddenByState(node.states) || (node.bounds && !intersect(node.bounds, frame))) return inside;
   return [[own(node), node.children_count, node.subtree_truncated, inside]];
@@ -141,7 +143,7 @@ export function pointFor(frame: AdRect, tree: AdNode, nodes: readonly AdNode[], 
 const standsAt = (node: AdNode, point: PhysicalPoint): boolean => !hiddenByState(node.states) && (node.bounds ? holds(node.bounds, point) : OVER_ROLES.has(node.role));
 
 /** What is drawn inside `node` at `point` and takes a press or words of its own, the outermost first; one whose place is not known may be there. */
-const drawnAt = (node: AdNode, point: PhysicalPoint): AdNode[] =>
+export const drawnAt = (node: AdNode, point: PhysicalPoint): AdNode[] =>
   nodesWhere(node, (part) => part !== node && (takesPress(part) || isOwnControl(part) || isEditable(part)) && !hiddenByState(part.states) && (!part.bounds || holds(part.bounds, point)));
 
 /** Places tried along the middle of what shows where its very middle holds something else. */
@@ -151,8 +153,8 @@ const SPOTS = [0.125, 0.875, 0.25, 0.75] as const;
  * Where a click on `node` goes in `shown`: its middle, unless something that
  * takes a press of its own is drawn there (a delete button in a row) and
  * another place has none, or has only a part that may be the element's own
- * (`isOwnControl`). What it may reach is told by all in it, wherever it goes
- * (`reachOf`, `byPlace`). `refused` says whether a place cannot be clicked at all.
+ * (`isOwnControl`). What it lands on there is judged too
+ * (`ActHost.byPlace`). `refused` says whether a place cannot be clicked at all.
  */
 function clickPoint(node: AdNode, shown: AdRect, middle: PhysicalPoint, refused: (point: PhysicalPoint) => boolean): PhysicalPoint {
   const cost = (point: PhysicalPoint): number => {
@@ -177,16 +179,18 @@ function clickPoint(node: AdNode, shown: AdRect, middle: PhysicalPoint, refused:
  * on none: the same button at the same place deletes another item once the
  * row beside it, or the one selected in another list, is another. A
  * browser's own bars are no part of its page (a tab's figures change all the
- * time). A wheel presses nothing: around it is what it scrolls.
+ * time). A wheel presses nothing: around it is what it scrolls. `confirmed`
+ * is a click on a control that is hard to undo, which the operator said yes
+ * to (`ActHost.confirmed`): the control itself is no reason to refuse it.
  */
-export function sceneOf(read: SceneRead, kind: "click" | "scroll", places: readonly (readonly number[])[], unit: "point" | "pixel"): Scene | SceneRefusal {
+export function sceneOf(read: SceneRead, kind: "click" | "confirmed" | "scroll", places: readonly (readonly number[])[], unit: "point" | "pixel"): Scene | SceneRefusal {
   const { tree } = read.snapshot;
   const frame = read.window.bounds;
   const lines = places.map((place) => lineTo(tree, place));
   if (!frame || lines.includes(null)) return "moved";
   const parts = lines.map((line) => line![line!.length - 1]!);
   if (parts.some((part) => alike(tree, part).filter((node) => shownWhole(node, frame)).length > 1)) return "ambiguous";
-  if (parts.some((part) => !(kind === "click" ? shownWhole(part, frame) : isNodeVisible(part, frame)))) return "moved";
+  if (parts.some((part) => !(kind !== "scroll" ? shownWhole(part, frame) : isNodeVisible(part, frame)))) return "moved";
   const [first, list] = parts;
   if (first && list && !scrollsOnly(first, list)) return "moved";
   // Every part on the way down, the window first: what holds the target, never what stands over it.
@@ -195,22 +199,23 @@ export function sceneOf(read: SceneRead, kind: "click" | "scroll", places: reado
   const middle = pointIn(shown, unit);
   if (!shown || !middle) return "moved";
 
-  const around = kind === "click" ? (line.find((node) => PAGE_ROLES.has(node.role)) ?? tree) : (first ?? tree);
+  const around = kind !== "scroll" ? (line.find((node) => PAGE_ROLES.has(node.role)) ?? tree) : (first ?? tree);
   const inAround = new Set(nodesWhere(around, () => true));
   const inside = new Set(first ? nodesWhere(first, () => true) : []);
   const standingAt = (point: PhysicalPoint): AdNode[] => nodesWhere(tree, (node) => standsAt(node, point));
   const refusedAt = (standing: readonly AdNode[]): SceneRefusal | null => {
     if (standing.some((node) => OVER_ROLES.has(node.role) && !line.includes(node))) return "covered";
     if (kind === "scroll") return null;
-    // The press reaches what it is drawn in (`pressSends`), and what is drawn at the point, in it or over it; one in it whose place is not known may be there.
-    const reached = (node: AdNode): boolean => !line.includes(node) && takesPress(node) && isSendControl(node.name, node.description) && !hiddenByState(node.states) && (standing.includes(node) || (inside.has(node) && !node.bounds));
-    if (pressSends(line) || nodesWhere(tree, reached).length > 0) return "sends";
+    // The press reaches what it is drawn in (`namedFinal`), and what is drawn at the point, in it or over it; one in it whose place is not known may be there.
+    const reached = (node: AdNode): boolean => !line.includes(node) && takesPress(node) && actOf(node) !== null && !hiddenByState(node.states) && (standing.includes(node) || (inside.has(node) && !node.bounds));
+    if ((kind === "click" && namedFinal(line)) || nodesWhere(tree, reached).length > 0) return "sends";
     // Another control at the same point, not inside the one asked about: which of the two a click reaches is not known.
     return standing.some((node) => takesPress(node) && !line.includes(node) && !inside.has(node)) ? "covered" : null;
   };
-  const refused = refusedAt(standingAt(middle));
+  if (refusedAt(standingAt(middle)) === "covered") return "covered";
+  const point = kind !== "scroll" ? clickPoint(first!, shown, middle, (place) => refusedAt(standingAt(place)) !== null) : middle;
+  const refused = refusedAt(standingAt(point));
   if (refused) return refused;
-  const point = kind === "click" ? clickPoint(first!, shown, middle, (place) => refusedAt(standingAt(place)) !== null) : middle;
   const beside = standingAt(point).filter((node) => !line.includes(node) && !inAround.has(node));
   return {
     point,

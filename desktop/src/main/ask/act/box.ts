@@ -4,8 +4,8 @@
 import type { AdNode, AdRect } from "../agentDesktop";
 import { addressOf } from "../bundle";
 import { isTextRole, nodeRole, ownText } from "../roles";
-import { isSendControl } from "./contract";
 import { ENTRY_ROLES, inPage, insideFrame, isCut, isFocused, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, readWhole, SENT_ALONE } from "./find";
+import { namedIn, plain } from "./finalWords";
 import { PRESSED_ROLES } from "./press";
 import { LIST_ROLES } from "./scroll";
 
@@ -60,6 +60,9 @@ export function isEditable(node: AdNode): boolean {
 }
 
 /** A password box: the reader says it is one and withholds its value, or gives a mask for it. */
+/** Whether a press on `node` changes a setting of its own (a check box, a slider, a choice) and sends nothing; a table's cell may do anything. */
+export const isSetting = (node: AdNode): boolean => (SETTING_ROLES.has(node.role) && node.role !== "cell") || node.role === "combobox";
+
 /** States a reader gives a box whose words are withheld: a password box (`secure`), or one the system protects (`protected`). */
 export const SECRET_STATES: ReadonlySet<string> = new Set(["secure", "protected"]);
 
@@ -94,7 +97,23 @@ export function isWritable(node: AdNode): boolean {
   if (!isEditable(node)) return false;
   if (EDITABLE_ROLES.has(node.role)) return true;
   if (node.role === "combobox") return (node.available_actions ?? []).includes("TypeText");
-  return !PRESSED_ROLES.has(node.role) && !(node.available_actions ?? []).includes("Click") && !isSendControl(node.name, node.description);
+  return !PRESSED_ROLES.has(node.role) && !(node.available_actions ?? []).includes("Click") && !namedIn(node.name) && !namedIn(node.description);
+}
+
+const SEARCH_WORDS = /(^|[^a-z])(search|find|filter)([^a-z]|$)|검색|찾기|検索|搜索|搜尋|查找/;
+
+/**
+ * Whether the box at the end of `line`, from the window down, holds words to
+ * look something up with: it is in a search, it is called one (macOS gives a
+ * search field the role of any other), or it is a browser's own address bar.
+ * Nothing in it is sent to anyone, so nothing is asked about it.
+ */
+export function searches(line: readonly AdNode[]): boolean {
+  const box = line.at(-1)!;
+  if (line.some((part) => part.role === "search") || box.role === "searchfield") return true;
+  if (box.role === "textarea") return false;
+  if ([box.name, box.description].some((said) => SEARCH_WORDS.test(plain(said)))) return true;
+  return line.some((part) => part.role === "toolbar") && !line.some((part) => PAGE_ROLES.has(part.role)) && pageAddress(line[0]!) !== null;
 }
 
 /** What a box holds as a read gave it. */

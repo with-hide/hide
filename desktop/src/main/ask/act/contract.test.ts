@@ -7,7 +7,6 @@ import {
   ACT_REFUSAL_CODES,
   isActRef,
   isActResult,
-  isSendControl,
   isSendKey,
   parseActRequest,
   type ActReadView,
@@ -62,7 +61,7 @@ describe("act contract", () => {
       action: { kind: "press", key: "escape" },
     });
     expect(parseActRequest({ conversationId: "thread:7", action: { kind: "note", text: "가".repeat(ACT_MAX_NOTE_CHARS) } })?.action.kind).toBe("note");
-    // Sending is the operator's own this round: no request sends.
+    // A send is a press like any other: there is no second command for it.
     expect(parseActRequest({ conversationId: "thread:7", action: { kind: "submit" } })).toBeNull();
   });
 
@@ -103,12 +102,10 @@ describe("act contract", () => {
     }
   });
 
-  it("names the controls that send", () => {
-    // A label that only might send counts too: an unclear send is the operator's.
-    for (const label of ["Send", "send now", "보내기", "전송", " Submit ", "Send (Enter)", "메시지 전송", "보내기 예약 목록"]) expect(isSendControl(label), label).toBe(true);
-    for (const label of ["Emoji", "Sender", "Postpone", "Posts", ""]) expect(isSendControl(label), label).toBe(false);
-    // The description counts when the name says nothing of it.
-    expect(isSendControl("↑", "Send message")).toBe(true);
+  it("takes the agent's own word that a press is final, and only as a word", () => {
+    expect(parseActRequest({ conversationId: "thread:1", action: { kind: "click", ref: "@e1", final: true } })?.action).toEqual({ kind: "click", ref: "@e1", final: true });
+    expect(parseActRequest({ conversationId: "thread:1", action: { kind: "press", key: "tab", final: false } })?.action).toEqual({ kind: "press", key: "tab" });
+    expect(parseActRequest({ conversationId: "thread:1", action: { kind: "click", ref: "@e1", final: "yes" } })).toBeNull();
   });
 
   it("pins ok, needs_physical, and refused result envelopes", () => {

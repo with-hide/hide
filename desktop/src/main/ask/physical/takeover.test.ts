@@ -1,16 +1,21 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import type { PhysicalAction } from "../act/contract";
+import type { FinalOutcome } from "../act/actHost";
+import type { ActConfirm, PhysicalAction } from "../act/contract";
+import { FinalJournal } from "./journal";
 import type { MiniView } from "../../../../../web/src/ask/hostMini";
 import type { StepOutcome, StopSignal } from "./step";
 import { MINI_DONE_MS } from "../../../../../web/src/ask/hostMini";
-import { ASKED_WAIT_MS, MAX_ASKING, MAX_OUTCOMES, Takeover } from "./takeover";
+import { ASKED_WAIT_MS, CONFIRM_WAIT_MS, MAX_ASKING, MAX_OUTCOMES, Takeover } from "./takeover";
 
 const PHYSICAL: PhysicalAction = { kind: "click", app: "KakaoTalk", windowId: "w-1", windowTitle: "Friends", target: { pid: 11, frame: { x: 0, y: 0, width: 9, height: 9 }, parts: [{ role: "button", name: "Search" }], at: [[0]], around: "a", line: "l", beside: "b", complete: true }, label: "Search", point: { x: 1, y: 2, unit: "point" } };
 const needsPhysical = (physical: PhysicalAction = PHYSICAL) => ({ status: "needs_physical", changed: false, reason: "no_background_action", message: "m", attempts: [], physical, read: {} });
 const ok = { status: "ok", changed: false, via: "read", observed: "", attempts: [], read: {} };
 
 /** A takeover over an act host that answers `answers` in turn, with one queue as the act host has. */
-function harness(answers: unknown[]) {
+function harness(answers: unknown[], file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ask-final-")), "ask-final.json")) {
   const shown: MiniView[] = [];
   const runs: { action: PhysicalAction; stop: StopSignal; finish: (outcome: StepOutcome) => void }[] = [];
   const timers: { run: () => void; ms: number }[] = [];
@@ -20,6 +25,8 @@ function harness(answers: unknown[]) {
   let queue: Promise<unknown> = Promise.resolve();
   let cancels = 0;
   const events: string[] = [];
+  const finals: { asked: ActConfirm; conversationId: string; began: boolean; finish: (outcome: FinalOutcome) => void }[] = [];
+  const ended: string[] = [];
   const takeover = new Takeover({
     ownPid: 41,
     miniShowing: async (id) => {
@@ -33,7 +40,12 @@ function harness(answers: unknown[]) {
         queue = turn.catch(() => undefined);
         return turn;
       },
+      // As the act host does: the press is written down, then made, and its end comes later.
+      confirmed: (asked, conversationId, begin) => new Promise((finish) => finals.push({ asked, conversationId, began: begin(), finish })),
     },
+    confirmWords: (confirm) => ({ line: `${confirm.app} ‘${confirm.windowTitle}’에 이 글을 보낼까요?`, text: confirm.texts.map((one) => one.text).join("\n"), note: "", yes: "보내기" }),
+    journal: new FinalJournal(file, (code) => events.push(`journal ${code}`)),
+    ended: (ids) => ended.push(...ids),
     run: (action, stop) => new Promise((finish) => runs.push({ action, stop, finish })),
     cancel: () => {
       cancels += 1;
@@ -48,7 +60,7 @@ function harness(answers: unknown[]) {
     },
   });
   const fire = (ms: number) => timers.find((timer) => timer.ms === ms)!.run();
-  return { takeover, shown, runs, timers, fire, ready, showing, events, cancels: () => cancels, idle: () => queue };
+  return { takeover, shown, finals, ended, file, runs, timers, fire, ready, showing, events, cancels: () => cancels, idle: () => queue };
 }
 
 const request = (conversationId = "thread:4", threadId: number | null = 4) => ({ conversationId, ...(threadId ? { threadId } : {}), action: { kind: "click", ref: "@r1:5" } });
@@ -302,5 +314,122 @@ describe("screen control asks before anything moves", () => {
     expect(h.events.filter((name) => name === "ask.screen_outcome_dropped")).toHaveLength(1);
     expect(((await h.takeover.handle(request("thread:1", 1))) as Record<string, unknown>).screen).toBeUndefined();
     expect(((await h.takeover.handle(request("thread:2", 2))) as Record<string, unknown>).screen).toMatchObject({ id: "s-old-2", outcome: "expired" });
+  });
+});
+
+const CONFIRM: ActConfirm = {
+  kind: "send", press: { kind: "click" }, control: { role: "button", name: "전송" }, label: "전송", texts: [{ name: "메시지", text: "내일 봐요" }], whole: true, missing: false, names: [], near: "", about: "", item: null,
+  facts: { window: "w", room: "r", text: "t", control: "c", around: "" }, app: "KakaoTalk", windowId: "w-1", windowTitle: "나와의 채팅", pid: 11, said: false,
+};
+const needsConfirm = (over: Partial<ActConfirm> = {}) => ({ status: "needs_confirm", changed: false, message: "m", confirm: { ...CONFIRM, ...over }, read: {} });
+const sent: FinalOutcome = { outcome: "done", did: "done once, and the words show as a new line" };
+type Told = { status: string; confirm: Record<string, unknown>; takeover?: { id: string; line: string; confirm: unknown }; screen?: { id: string; outcome: string; did: string } };
+
+describe("a step that is hard to undo is confirmed once", () => {
+  const asks = async (h: ReturnType<typeof harness>, conversationId?: string, threadId?: number | null) => (await h.takeover.handle(request(conversationId, threadId))) as Told;
+
+  it("shows the whole text, presses nothing until the yes, then once, and says it is done only when the screen showed it", async () => {
+    const h = harness([needsConfirm()]);
+    const told = await asks(h);
+    const { id } = told.takeover!;
+    expect(told.takeover).toEqual({ id, line: "KakaoTalk ‘나와의 채팅’에 이 글을 보낼까요?", confirm: { text: "내일 봐요", note: "", yes: "보내기" } });
+    // The agent is told what is asked; the text and the facts it is held to stay with the card and the request.
+    expect(JSON.stringify(told.confirm)).not.toMatch(/내일 봐요|facts/);
+    h.takeover.note({ id, asked: "thread" });
+    expect(h.shown.at(-1)).toEqual({ kind: "asking", id, threadId: 4, line: "KakaoTalk ‘나와의 채팅’에 이 글을 보낼까요?", asked: "thread", confirm: { text: "내일 봐요", note: "", yes: "보내기" } });
+    await tick();
+    expect(h.finals).toEqual([]);
+    // Two answers at once, from the phone and the desktop, and one of them delivered twice.
+    for (const allow of [true, true, false]) expect(h.takeover.note(answer(id, allow))).toEqual({ known: true });
+    await tick();
+    expect(h.finals).toHaveLength(1);
+    expect(h.finals[0]).toMatchObject({ asked: CONFIRM, conversationId: "thread:4", began: true });
+    expect(h.shown.at(-1)).toMatchObject({ kind: "using", id, final: "send" });
+    h.finals[0]!.finish(sent);
+    await h.idle();
+    expect(h.shown.at(-1)).toMatchObject({ kind: "done", outcome: "done", action: "send" });
+    expect((await asks(h)).screen).toEqual({ id, ...sent });
+    expect((await asks(h)).screen).toBeUndefined();
+    expect(h.runs).toEqual([]);
+    expect(h.showing).toEqual([]);
+  });
+
+  it("presses nothing on a no, the operator's own words, another question, a deleted thread, the feature turned off or a quit", async () => {
+    for (const how of ["choice", "words", "replaced", "gone"] as const) {
+      const h = harness([needsConfirm()]);
+      const { id } = (await asks(h)).takeover!;
+      h.takeover.note(answer(id, false, how));
+      await tick();
+      expect([h.finals.length, (await asks(h)).screen?.outcome], how).toEqual([0, "declined"]);
+    }
+    for (const leave of ["off", "quit"] as const) {
+      const h = harness([needsConfirm()]);
+      const { id } = (await asks(h)).takeover!;
+      if (leave === "off") expect(h.takeover.off()).toEqual([id]);
+      else await h.takeover.quit();
+      h.takeover.note(answer(id, true));
+      await tick();
+      expect(h.finals, leave).toEqual([]);
+    }
+  });
+
+  it("lets the question go everywhere after its wait, and an answer after that presses nothing", async () => {
+    const h = harness([needsConfirm()]);
+    const { id } = (await asks(h)).takeover!;
+    h.takeover.note({ id, asked: "thread" });
+    h.fire(CONFIRM_WAIT_MS);
+    expect(h.ended).toEqual([id]);
+    expect(h.shown.at(-1)).toEqual({ kind: "idle" });
+    h.takeover.note(answer(id, true));
+    await tick();
+    expect(h.finals).toEqual([]);
+    expect((await asks(h)).screen).toMatchObject({ id, outcome: "expired" });
+  });
+
+  it("asks the same step once however often it is run while it waits, and a changed one as another", async () => {
+    const h = harness([needsConfirm(), needsConfirm(), needsConfirm({ facts: { ...CONFIRM.facts, text: "t2" } })]);
+    const { id } = (await asks(h)).takeover!;
+    const again = await asks(h);
+    expect([again.takeover, again.screen]).toEqual([undefined, { id, outcome: "asking", did: "the operator has not answered yet" }]);
+    expect((await asks(h)).takeover!.id).not.toBe(id);
+  });
+
+  it("asks anew for a step after the app's own question was left to the person", async () => {
+    const h = harness([needsConfirm({ kind: "delete" }), needsConfirm({ kind: "delete" })]);
+    const { id } = (await asks(h)).takeover!;
+    h.takeover.note(answer(id, true));
+    await tick();
+    h.finals[0]!.finish({ outcome: "unconfirmed", code: "opened", did: "the app asks" });
+    await h.idle();
+    expect(h.shown.at(-1)).toMatchObject({ kind: "done", outcome: "unconfirmed", why: "opened" });
+    expect((await asks(h)).takeover!.id).not.toBe(id);
+    await tick();
+    expect(h.finals).toHaveLength(1);
+  });
+
+  it("after a restart in the middle says it is not known, whatever answer still comes, and makes it no more", async () => {
+    const first = harness([needsConfirm()]);
+    const { id } = (await asks(first)).takeover!;
+    first.takeover.note(answer(id, true));
+    await tick();
+    expect(first.finals[0]!.began).toBe(true);
+    expect(fs.readFileSync(first.file, "utf8")).not.toContain("내일 봐요");
+    const second = harness([], first.file);
+    expect(second.takeover.note(answer(id, true))).toEqual({ known: true });
+    await tick();
+    expect(second.finals).toEqual([]);
+    expect((await asks(second)).screen).toMatchObject({ id, outcome: "unconfirmed", did: expect.stringContaining("never press it again") });
+    // Told once: a third run has nothing left to say.
+    expect((await asks(harness([], first.file))).screen).toBeUndefined();
+  });
+
+  it("does not let a step start whose start the disk did not take", async () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ask-final-")), "ask-final.json");
+    fs.mkdirSync(`${file}.next`);
+    const h = harness([needsConfirm()], file);
+    h.takeover.note(answer((await asks(h)).takeover!.id, true));
+    await tick();
+    expect(h.finals[0]!.began).toBe(false);
+    expect(h.events).toContain("journal EISDIR");
   });
 });

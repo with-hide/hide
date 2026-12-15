@@ -13870,6 +13870,12 @@
             "command": "app click",
             "options": [
                 {
+                    "name": "--final",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
                     "name": "--app",
                     "required": false,
                     "requires": [],
@@ -14022,6 +14028,12 @@
                     }
                 },
                 {
+                    "name": "--final",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
                     "name": "--app",
                     "required": false,
                     "requires": [],
@@ -14086,7 +14098,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:9929eabdb0a6d6c26964106dc2ed6ad2b255908d458cce74b841f2c91fe141da",
+    "digest": "sha256:687fb4f2608545368ec98f9f7dc215e44e600d6e4a04412fc9322a59e975ca65",
     "envelopes": {
         "access": {
             "answer": "value",

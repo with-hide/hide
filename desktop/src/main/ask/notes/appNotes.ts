@@ -32,7 +32,8 @@ export type EndedAct = {
   action: ActAction["kind"];
   /** The role of the element it was for, as the reader says it; null when it was for no one element. */
   role: string | null;
-  result: ActResult;
+  /** How it ended: an act's result, or the same two words of a step the operator confirmed (`ActHost.confirmed`). */
+  result: ActResult | { status: "needs_physical" } | { status: "refused"; code: "unconfirmed" };
 };
 
 type Tried = "fill" | "click" | "scroll" | "type" | "press";
