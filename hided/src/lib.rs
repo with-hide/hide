@@ -650,6 +650,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
     let page_stills = Arc::new(page_stills::PageStills::new(&env.state_dir));
     // A phone's Hide Bot send with files runs under the windows' keys.
     let desk_calls = Arc::new(desk_thread_call::KeyedCalls::default());
+    let desk_talk = Arc::new(desk_talk::Talk::default());
     let mobile = mobile::Mobile::start(mobile::Config {
         state_dir: env.state_dir.clone(),
         home: env.home.clone(),
@@ -673,6 +674,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         browser_control: Arc::clone(&browser_control),
         attachments: Arc::clone(&attachments),
         desk_calls: Arc::clone(&desk_calls),
+        desk_talk: Arc::clone(&desk_talk),
         page_stills: Arc::clone(&page_stills),
     });
     seat.starting("core.peers");
@@ -797,7 +799,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         index: Arc::clone(&index),
         attachments: Arc::clone(&attachments),
         desk_calls,
-        desk_talk: Arc::default(),
+        desk_talk,
         opener,
         token: Arc::new(token.clone()),
         pane_capabilities: Arc::clone(&pane_capabilities),

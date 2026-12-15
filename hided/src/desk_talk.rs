@@ -325,6 +325,138 @@ pub fn send(
     crate::desk_thread_call::talk(core, attachments, keyed, caller, send, from)
 }
 
+/// A relay bot connection's read (mission-157 D6, D7): bounded to `max_wait`
+/// when waiting, never copies files on this machine, and scrubs this machine's
+/// filesystem paths from the returned page.
+pub fn read_remote(
+    core: &CoreHandle,
+    waits: &Waits,
+    (device, caller): (&str, &str),
+    command: DeskThreadCommand,
+    left: watch::Receiver<bool>,
+    max_wait: Duration,
+) -> Result<Value, String> {
+    let mut page = match command {
+        DeskThreadCommand::Read { wait: true, .. } => {
+            let _held = waits.take(caller)?;
+            let changes = core.notify.subscribe();
+            let mut last = command.clone();
+            if let DeskThreadCommand::Read { wait, .. } = &mut last {
+                *wait = false;
+            }
+            wait_for_end(
+                || core.desk_thread_command(device, caller, command.clone()),
+                || core.desk_thread_command(device, caller, last),
+                (changes, left),
+                Instant::now() + max_wait,
+            )?
+        }
+        command => core.desk_thread_command(device, caller, command)?,
+    };
+    scrub_read_paths(&mut page);
+    Ok(page)
+}
+
+/// Removes this machine's filesystem paths from a thread page before sending it
+/// to a remote bot connection over the relay (mission-157 D7).
+pub(crate) fn scrub_read_paths(page: &mut Value) {
+    fn scrub_message(container: &mut Value) {
+        if let Some(attachments) = container
+            .get_mut("attachments")
+            .and_then(Value::as_array_mut)
+        {
+            for attachment in attachments {
+                if let Some(object) = attachment.as_object_mut() {
+                    object.remove("path");
+                }
+            }
+        }
+        let mut project_mentions = Vec::new();
+        if let Some(mentions) = container.get_mut("mentions").and_then(Value::as_array_mut) {
+            for mention in mentions {
+                if mention.get("kind").and_then(Value::as_str) == Some("project")
+                    && let (Some(id), Some(name)) = (
+                        mention.get("id").and_then(Value::as_str).map(str::to_owned),
+                        mention
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                    )
+                {
+                    project_mentions.push((id, name.clone()));
+                    if let Some(object) = mention.as_object_mut() {
+                        object.insert("id".to_owned(), json!(name));
+                    }
+                }
+            }
+        }
+        if !project_mentions.is_empty()
+            && let Some(text) = container.get_mut("text")
+            && let Some(mut body) = text.as_str().map(str::to_owned)
+        {
+            for (id, name) in project_mentions {
+                body = body.replace(&format!("@project({id} {name})"), &format!("@{name}"));
+            }
+            *text = json!(body);
+        }
+    }
+    fn scrub_card_outputs(card: &mut Value) {
+        if let Some(outputs) = card.get_mut("outputs").and_then(Value::as_array_mut) {
+            for output in outputs {
+                if let Some(object) = output.as_object_mut() {
+                    object.remove("checkout");
+                    object.remove("path");
+                    object.remove("thumb");
+                }
+            }
+        }
+    }
+    if let Some(head) = page.get_mut("head") {
+        scrub_message(head);
+    }
+    if let Some(queued) = page.get_mut("queued").and_then(Value::as_array_mut) {
+        for message in queued {
+            scrub_message(message);
+        }
+    }
+    if let Some(items) = page.get_mut("items").and_then(Value::as_array_mut) {
+        for item in items {
+            scrub_message(item);
+            if let Some(files) = item.get_mut("files").and_then(Value::as_array_mut) {
+                for file in files {
+                    let name = file
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .or_else(|| file.get("name").and_then(Value::as_str))
+                        .map(|path| path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned())
+                        .unwrap_or_default();
+                    *file = json!({ "name": name, "error": "bot_files_unsupported" });
+                }
+            }
+        }
+    }
+    if let Some(records) = page.get_mut("records").and_then(Value::as_array_mut) {
+        for record in records {
+            if let Some(object) = record.as_object_mut() {
+                object.remove("cwd");
+                object.remove("path");
+            }
+        }
+    }
+    if let Some(cards) = page.get_mut("cards").and_then(Value::as_array_mut) {
+        for card in cards {
+            scrub_card_outputs(card);
+        }
+    }
+    if let Some(spawned) = page.get_mut("spawned").and_then(Value::as_array_mut) {
+        for tab in spawned {
+            if let Some(card) = tab.get_mut("card") {
+                scrub_card_outputs(card);
+            }
+        }
+    }
+}
+
 /// A connection's read (B8, B15): the files its replies carry, each as a
 /// path of this machine, a file on another machine copied into Hide Bot's
 /// files first, under a message's caps. A file that could not come says why
@@ -906,5 +1038,63 @@ mod tests {
             json!({"name": "plan.md", "device": "gone", "error": "device_unavailable"})
         );
         assert!(page["items"][0].get("files").is_none());
+    }
+
+    #[test]
+    fn remote_read_scrubs_host_filesystem_paths_and_marks_reply_files_unsupported() {
+        let mut page = json!({
+            "head": {
+                "item": 1,
+                "text": "check @project(/Users/alice/secret-app secret-app)",
+                "mentions": [{"kind": "project", "id": "/Users/alice/secret-app", "name": "secret-app"}],
+                "attachments": [{"name": "spec.md", "bytes": 42, "path": "/Users/alice/.hide/desk/spec.md"}],
+            },
+            "items": [
+                {
+                    "kind": "user",
+                    "id": 2,
+                    "text": "also look",
+                    "mentions": [],
+                    "attachments": [{"name": "pic.png", "bytes": 100, "path": "/Users/alice/.hide/desk/pic.png"}],
+                },
+                {
+                    "kind": "reply",
+                    "id": 3,
+                    "text": "here you go",
+                    "files": [
+                        {"device": "here", "root": "/Users/alice/secret-app", "path": "/Users/alice/secret-app/out.md"},
+                        {"device": "win", "root": "C:\\work", "path": "C:\\work\\report.txt"},
+                    ],
+                },
+            ],
+            "queued": [{
+                "id": 4,
+                "text": "later",
+                "mentions": [],
+                "attachments": [{"name": "q.txt", "bytes": 5, "path": "/Users/alice/.hide/desk/q.txt"}],
+            }],
+            "records": [{"pane_id": "p1", "cwd": "/Users/alice/secret-app", "path": "/Users/alice/.claude/s.jsonl"}],
+            "cards": [{"id": "j1", "outputs": [{"id": "o1", "checkout": "/Users/alice/secret-app", "path": "a.png", "thumb": "/tmp/t.png", "label": "a.png"}]}],
+            "spawned": [{"job_id": "j2", "card": {"id": "j2", "outputs": [{"id": "o2", "checkout": "/Users/alice/secret-app", "path": "b.png", "label": "b.png"}]}}],
+        });
+        scrub_read_paths(&mut page);
+        let serialized = page.to_string();
+        assert!(!serialized.contains("/Users/alice"), "{serialized}");
+        assert!(!serialized.contains("C:\\\\work"), "{serialized}");
+        assert_eq!(page["head"]["text"], "check @secret-app");
+        assert_eq!(page["head"]["attachments"][0]["name"], "spec.md");
+        assert!(page["head"]["attachments"][0].get("path").is_none());
+        assert_eq!(
+            page["items"][1]["files"],
+            json!([
+                {"name": "out.md", "error": "bot_files_unsupported"},
+                {"name": "report.txt", "error": "bot_files_unsupported"},
+            ])
+        );
+        assert!(page["records"][0].get("cwd").is_none());
+        assert!(page["records"][0].get("path").is_none());
+        assert!(page["cards"][0]["outputs"][0].get("checkout").is_none());
+        assert!(page["cards"][0]["outputs"][0].get("path").is_none());
+        assert!(page["spawned"][0]["card"]["outputs"][0].get("checkout").is_none());
     }
 }

@@ -443,6 +443,7 @@ fn join(env: &Env, code: &str) -> Result<Value, Refusal> {
         AccessAsk::Join {
             code,
             key: key.clone(),
+            room: None,
         },
     );
     let value = match answer {

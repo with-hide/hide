@@ -1505,8 +1505,19 @@ fn answer_bootstrap(
         && request.phone.is_none()
         && line.len() <= 4096
     {
-        let (answer, issued) =
-            crate::access::answer_bootstrap(peer, request, ask, registry, core, engine, port);
+        let relay_room = operators
+            .as_ref()
+            .and_then(|operators| operators.mobile.relay_room());
+        let (answer, issued) = crate::access::answer_bootstrap(
+            peer,
+            request,
+            ask,
+            registry,
+            core,
+            engine,
+            port,
+            relay_room.as_deref(),
+        );
         let mut answer = answer;
         if answer["ok"] == true {
             install::stamp(
