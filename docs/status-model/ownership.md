@@ -67,6 +67,7 @@ The conversation saves the letter and a receipt keyed by thread and finished rep
 The thread counts as read and the next conversation turn takes pending results together, including those received during an earlier answer.
 Only a completed conversation turn clears those results.
 After failure, interruption or restart the same letters ride the next ordinary turn without waking the bot again on their own.
+A refused sign-in leaves the turn waiting for login or a change of agent, even when only a summary waits.
 Deleting the thread withdraws its pending result.
 Other changes to state or last reply ride an ordinary prompt as context, newest 20 first with a count of any omitted.
 An automation run, a draft and subsequent work requested inside a thread leave their answers there.

@@ -116,7 +116,11 @@ impl Runtime {
         {
             return Err("desk_thread_taken");
         }
-        let waiting = body.queued.first().map(|message| message.id);
+        let waiting = body
+            .queued
+            .first()
+            .map(|message| message.id)
+            .or_else(|| self.desk_pending_result(line));
         let resume = send.text.trim().is_empty()
             && send.files.is_empty()
             && send.kept.is_empty()

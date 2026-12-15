@@ -61,7 +61,8 @@ For edits or longer work it runs `hide thread open --brief <text> --intent <key>
 The thread belongs to that bot and points to the bot reply of that turn, even before the first word.
 The handover ends at the operator message and the brief carries the bot's authorship.
 A retry with the same brief and intent during that turn recovers the original number.
-A different brief or turn needs a new key (`intent_conflict`).
+A different brief or turn needs a new key.
+The refusal (`intent_conflict`) names the earlier thread so a bot can read it first.
 Bot openings share four of the eight waiting places across all bots.
 At either limit (`desk_bot_posts_full` or `desk_posts_full`), tell the operator and wait for a seat.
 Starting a session or creating a mission from the conversation returns `desk_open_thread` with the command to run first.

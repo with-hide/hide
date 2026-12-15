@@ -2540,10 +2540,13 @@ impl Runtime {
             self.set_approval(thread, approval.item, DeskApprovalState::Closed, None, None);
         }
         self.order(Order::Seat(seat, SeatOrder::Cancel));
-        if let Some((line, body)) = self.desk.threads.parts_mut(thread)
-            && !body.queued.is_empty()
-        {
-            line.paused = true;
+        if let Some((line, body)) = self.desk.threads.parts_mut(thread) {
+            // Only an explicit stop withdraws a request. A refused login
+            // also ends a turn as Cancelled, but the work still waits.
+            line.reporting = false;
+            if !body.queued.is_empty() {
+                line.paused = true;
+            }
         }
         self.desk.threads.changed(thread);
         let back = message.and_then(|message| self.desk_operator_message(thread, message));
@@ -3292,11 +3295,6 @@ impl Runtime {
         held.quiet_since_ms = crate::links::now_ms();
         let thread = turn.thread;
         let conducting = self.desk_mission_running(thread);
-        if cut == Some(SessionEnd::Interrupted)
-            && let Some(line) = self.desk.threads.line_mut(thread)
-        {
-            line.reporting = false;
-        }
         // The agent took the letters and end lines it was handed once its
         // turn ended done (`parent.rs`); a turn that failed leaves them for
         // the next.
@@ -3398,6 +3396,9 @@ impl Runtime {
             }
             // The sessions it names get their cards (D-86).
             self.compose_desk_jobs();
+        } else if !turn.read.results.is_empty() {
+            // Even a silent Done must commit its receipts.
+            self.desk.threads.changed(thread);
         }
         // The turn's end is read by Hide AI as a session's (D-01, D-03).
         self.desk_label_turn(thread, false);
@@ -3739,6 +3740,24 @@ impl Runtime {
                     && !held.host.open
                 {
                     held.grant = None;
+                }
+                if error == OpenError::Login
+                    && let Some(running) = self
+                        .desk
+                        .seats
+                        .get(seat)
+                        .and_then(|held| held.turn.as_ref())
+                    && running.tag == turn
+                    && !running.read.results.is_empty()
+                    && let Some(body) = self.desk.threads.body_mut(running.thread)
+                {
+                    // A refused sign-in never took the prompt. Its hold
+                    // bars dispatch until sign-in or a change of agent.
+                    for result in &mut body.conversation.results {
+                        if running.read.results.contains(&result.item) {
+                            result.attempted = false;
+                        }
+                    }
                 }
                 self.desk_requeue_untaken(seat);
                 self.desk_close_turn(seat, TurnOutcome::Cancelled);

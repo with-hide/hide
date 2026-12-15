@@ -4311,6 +4311,11 @@ pub(super) mod tests {
         let job = sent(&bot.received);
         assert_eq!(job.thread, 1);
         bot.runtime.desk.threads.line_mut(1).unwrap().reporting = true;
+        bot.runtime.test_seat_report(SeatReport::Text {
+            tag: job.tag,
+            text: "started a session".into(),
+        });
+        ended(&mut bot.runtime, 0, job.tag);
         bot.runtime.desk.threads.read_spawned(
             [(
                 1,
@@ -4322,11 +4327,8 @@ pub(super) mod tests {
             )]
             .into(),
         );
-        bot.runtime.test_seat_report(SeatReport::Text {
-            tag: job.tag,
-            text: "started a session".into(),
-        });
-        ended(&mut bot.runtime, 0, job.tag);
+        bot.runtime.compose_desk_threads();
+        assert_eq!(bot.state(), DeskThreadState::Working);
         assert!(!bot.runtime.tick_desk_results(u64::MAX));
         bot.runtime.desk.threads.read_spawned(Default::default());
         bot.runtime.compose_desk_threads();

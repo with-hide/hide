@@ -207,7 +207,10 @@ impl Runtime {
                             .body(thread)
                             .is_none_or(|body| body.head.text != *brief)
                     {
-                        return Err("intent_conflict".into());
+                        return Err(crate::coordination::refusal(
+                            "intent_conflict",
+                            &thread.to_string(),
+                        ));
                     }
                     return Ok((
                         json!({"thread":thread}),
@@ -459,7 +462,10 @@ mod tests {
                     intent: "1".into()
                 }
             ),
-            Err("intent_conflict".into())
+            Err(crate::coordination::refusal(
+                "intent_conflict",
+                &n.to_string()
+            ))
         );
         // One runs, four bot starts wait and four operator places remain.
         for i in 2..=5 {
@@ -501,6 +507,17 @@ mod tests {
                 .filter(|item| matches!(item, DeskItem::Reply { id, .. } if *id == origin.item))
                 .count(),
             1
+        );
+        call(
+            &mut runtime,
+            json!({"send":{"text":"next","source":"conversation"}}),
+        )
+        .unwrap();
+        assert_eq!(sent(&rx).thread, send.thread);
+        let conflict = run(&mut runtime, open(1)).unwrap_err();
+        assert_eq!(
+            crate::coordination::split_refusal(&conflict),
+            ("intent_conflict", Some("1"))
         );
     }
 }

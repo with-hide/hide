@@ -580,6 +580,152 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_login_returns_the_job_after_sign_in_or_an_agent_change() {
+        for switch in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, rx) = started(root.path());
+            call(&mut runtime, json!({"send":{"text":"first","start":"new"}})).unwrap();
+            let job = sent(&rx);
+            opened(&mut runtime, job.adapter);
+            runtime.test_seat_report(SeatReport::OpenFailed {
+                turn: job.tag,
+                adapter: job.adapter,
+                error: hide_desk::session::OpenError::Login,
+            });
+            assert!(!runtime.tick_desk_results(u64::MAX));
+            if switch {
+                call(
+                    &mut runtime,
+                    json!({"send":{"thread":1,"continue_with":"pi","text":"","intent":"resume"}}),
+                )
+                .unwrap();
+            } else {
+                runtime.desk_restart(Some(job.thread));
+                runtime.desk_changed();
+            }
+            let resumed = sent(&rx);
+            assert_eq!(resumed.thread, job.thread);
+            opened(&mut runtime, resumed.adapter);
+            finish(&mut runtime, resumed.tag, "login recovered");
+            assert!(runtime.tick_desk_results(u64::MAX));
+            // With a replacement, the conversation itself still needs its original login.
+            if switch {
+                runtime.desk_restart(Some(ROOM));
+                runtime.desk_changed();
+            }
+            let summary = sent(&rx);
+            assert_eq!(summary.thread, ROOM);
+            assert_eq!(
+                summary.text.matches("[Result #1] login recovered").count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn a_held_summary_resumes_once_when_the_operator_changes_agent() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, rx) = started(root.path());
+        call(&mut runtime, json!({"send":{"text":"first","start":"new"}})).unwrap();
+        let job = sent(&rx);
+        opened(&mut runtime, job.adapter);
+        finish(&mut runtime, job.tag, "work returned");
+        assert!(runtime.tick_desk_results(u64::MAX));
+        let summary = sent(&rx);
+        let seat = runtime.desk.seats.of(ROOM).unwrap();
+        runtime.desk_report(super::super::Report::Seat(
+            seat,
+            SeatReport::OpenFailed {
+                turn: summary.tag,
+                adapter: summary.adapter,
+                error: hide_desk::session::OpenError::Login,
+            },
+        ));
+        assert_eq!(
+            runtime.snapshot.desk_threads.as_ref().unwrap().asks.len(),
+            1
+        );
+        let choose = json!({"send":{"source":"conversation","continue_with":"pi","text":"","intent":"resume"}});
+        call(&mut runtime, choose.clone()).unwrap();
+        call(&mut runtime, choose).unwrap();
+        let resumed = sent(&rx);
+        assert_eq!(resumed.thread, ROOM);
+        assert_eq!(resumed.text.matches("[Result #1] work returned").count(), 1);
+        assert!(
+            runtime
+                .snapshot
+                .desk_threads
+                .as_ref()
+                .unwrap()
+                .asks
+                .is_empty()
+        );
+        assert_eq!(
+            runtime
+                .desk
+                .threads
+                .body(ROOM)
+                .unwrap()
+                .conversation
+                .results
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn an_interrupted_summary_rides_the_next_turn_without_another_letter() {
+        for stop in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, rx) = started(root.path());
+            call(&mut runtime, json!({"send":{"text":"first","start":"new"}})).unwrap();
+            let job = sent(&rx);
+            opened(&mut runtime, job.adapter);
+            finish(&mut runtime, job.tag, "answer one");
+            assert!(runtime.tick_desk_results(u64::MAX));
+            let summary = sent(&rx);
+            summary
+                .receipt
+                .as_ref()
+                .unwrap()
+                .wait(crate::latest_file::DISK_WAIT)
+                .unwrap();
+            if stop {
+                assert!(runtime.desk_stop(ROOM).is_some());
+                let seat = runtime.desk.seats.of(ROOM).unwrap();
+                runtime.desk_report(super::super::Report::Seat(
+                    seat,
+                    SeatReport::TurnEnded {
+                        tag: summary.tag,
+                        outcome: TurnOutcome::Cancelled,
+                    },
+                ));
+            }
+            drop(runtime);
+            let (mut runtime, rx) = started(root.path());
+            assert!(!runtime.tick_desk_results(u64::MAX));
+            call(
+                &mut runtime,
+                json!({"send":{"source":"conversation","text":"continue"}}),
+            )
+            .unwrap();
+            let next = sent(&rx);
+            assert_eq!(next.text.matches("[Result #1] answer one").count(), 1);
+            assert_eq!(
+                runtime
+                    .desk
+                    .threads
+                    .body(ROOM)
+                    .unwrap()
+                    .conversation
+                    .results
+                    .len(),
+                1
+            );
+        }
+    }
+
+    #[test]
     fn a_deleted_result_is_not_offered_after_the_room_turn() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, rx) = started(root.path());
