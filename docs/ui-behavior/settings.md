@@ -24,7 +24,7 @@ Settings opens on General unless the way in names a page: Explorer's and a devic
 Settings › 실험실 (`Labs`, the App group's last page) holds features a person turns on themselves before they are everyone's (operator decision, 2026-12-15).
 It has one row now: `단축키로 묻기` with its chord as a keycap (⌘⇧Space, Ctrl+Shift+Space on Windows), one line of what it does, and its switch, off at first ([Ask with a hotkey](ask-hotkey.md#the-switch-and-the-resident-app)).
 The switch is the desktop app's own (`ask-hotkey.json`), read and turned over the bridge (`hideHost.askHotkey`), so it moves when the app says so, also when the app menu or the tray turned it off.
-When another app holds the chord the switch stays off and the row says so in the warning colour (`다른 앱이 ⌘⇧Space 단축키를 쓰고 있어서 켤 수 없어요.`), until it can be turned on.
+When another app holds the chord the switch stays off and the row says so in the warning colour (`다른 앱이 ⌘⇧Space 단축키를 쓰고 있어서 켤 수 없어요.`), until it can be turned on; macOS refuses no chord, so the line is seen on Windows.
 The page is there only in the macOS and Windows desktop app's own window; a browser tab, the phone, Linux and another computer's screen have no Labs page at all, rather than an empty one (`settingsGroups`).
 
 Check: `web/src/settings/LabsTab.test.tsx`, `desktop/src/main/ask/hotkey.test.ts` (the switch), `desktop/e2e/ask-labs.spec.ts` (nothing of it in the app before it is turned on or after it is turned off).
