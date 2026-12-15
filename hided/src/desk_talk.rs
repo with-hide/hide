@@ -1194,9 +1194,6 @@ mod tests {
         assert_eq!(list["threads"][0]["attachments"][0]["name"], "spec.md");
         assert!(list["threads"][0]["attachments"][0].get("path").is_none());
         assert_eq!(list["threads"][0]["projects"][0]["id"], "secret-app");
-        assert_eq!(
-            list["threads"][0]["preview"]["text"],
-            "Done in @secret-app"
-        );
+        assert_eq!(list["threads"][0]["preview"]["text"], "Done in @secret-app");
     }
 }
