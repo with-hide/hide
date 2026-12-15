@@ -532,6 +532,11 @@ async fn a_key_works_only_by_the_road_it_joined_by() {
         relay_is(&running, "connected").await;
         let joined = tool.run_with(&["bot", "join", &invite, "--json"], &relay_env);
         assert!(joined.ok, "{}", joined.out);
+        if name == "here" {
+            // Only this computer's own connections stand: the link the
+            // invite opened ends.
+            relay_is(&running, "off").await;
+        }
         invites.push(BotInvite::decode(&invite).unwrap());
     }
     let key_of = |tool: &Tool, name: &str| -> Value {

@@ -7,8 +7,8 @@
 //! one of two roads: Hide's relay (`relay.rs`), or the direct door on the
 //! operator's tailnet (`direct.rs`) when the two share one. The direct door
 //! runs only while a phone is paired or the QR window wants a code; the relay
-//! socket also stays up while any bot connection or live bot invite exists
-//! (`bot_relay.rs`, mission-157 D9). In a phone session
+//! socket also stays up while a bot connection that joined by the relay or a
+//! live bot invite exists (`bot_relay.rs`, mission-157 D9). In a phone session
 //! (`phone.rs`) a phone sees the agent list (`projection.rs`), reads and answers one pane
 //! (`pane.rs`), reads its agent's conversation (`conversation.rs`), and
 //! receives Web Push (`push.rs`). The core knows nothing of
@@ -645,7 +645,7 @@ pub struct Mobile {
     /// Live bot sessions on the relay road (`bot_relay.rs`), closed at once on
     /// revoke, leave or bot delete.
     live_bots: Mutex<HashMap<u64, LiveBot>>,
-    /// Standing bot connections and pending invite deadline from the core.
+    /// What the bots want of the relay and of the idle exit, from the core.
     bot_relay_demand: watch::Receiver<hide_core::access::BotRelayDemand>,
     /// The keys and codes the relay door refused lately, counted so a flood
     /// of them never fills the log (`bot_relay::RefusalWindow`).
@@ -1119,10 +1119,10 @@ impl Mobile {
     }
 
     /// A phone that can connect keeps the daemon from its idle exit (D-10),
-    /// and so does a bot connection or a live bot invite, which an outside
-    /// tool reaches only while this daemon runs (ADR 0023).
+    /// and so does a bot connection, by either road, or a live bot invite:
+    /// its program reaches Hide only while this daemon runs (ADR 0023).
     pub fn keep_alive(&self) -> bool {
-        self.phone_paired() || self.bot_relay_demand.borrow().is_live(now_ms())
+        self.phone_paired() || self.bot_relay_demand.borrow().keeps_running(now_ms())
     }
 
     /// Whether a phone that can connect is paired.

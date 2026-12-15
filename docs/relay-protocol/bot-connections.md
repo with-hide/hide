@@ -10,7 +10,7 @@ The outside command joins the room as a phone-shaped peer (`phone {version: 1, r
 `hide-relay-protocol::bot` owns the invite code, message types, field bounds and validation.
 Nothing in a bot session reaches the phone command set (`client_kind: "phone"`), and nothing in a phone session reaches these calls; hided accepts `"client_kind": "bot"` only on the relay road, never on the Tailscale direct door.
 
-The core publishes `BotRelayDemand` through `bot_relay_demand`; `is_live` covers standing bot connections and unexpired invites.
+The core publishes `BotRelayDemand` through `bot_relay_demand`; `is_live` covers the standing connections that joined by the relay and unexpired invites, and `keeps_running` adds the ones that joined on this computer.
 In `hided/src/mobile/mod.rs`, `phone_roads_needed` decides the phones' demand and `phone_roads_wanted` adds networking.
 `relay_socket_needed` combines phone and bot demand for key preparation, and `relay_socket_wanted` adds networking for the socket, including its release.
 
@@ -70,7 +70,8 @@ A code is judged by the core whatever was refused before it: a 128-bit code that
 The door writes at most 30 diagnostic lines a minute for refused codes and keys and only counts the rest; the core still notes each wrong code in its own rotating log.
 Revoking a connection (`끊기`), deleting its bot or running `leave` immediately closes its open relay sessions.
 
-A bot connection keeps the relay link up and Hide running, as a paired phone does ([ADR 0023](../adr/0023-bots.md)).
+A connection that joined by the relay, or an invite while its code lives, keeps the relay link up and Hide running, as a paired phone does ([ADR 0023](../adr/0023-bots.md)).
+One that joined on this computer keeps Hide running and opens no relay link, since its key works only here.
 The outside command says what to do about a failure with its code:
 
 | Code | When |

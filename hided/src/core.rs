@@ -497,8 +497,8 @@ pub struct CoreHandle {
     /// Whether any automation is on: the daemon skips its idle exit while
     /// one is (PRD automations D-19), read without the owner thread.
     automations_on: Arc<std::sync::atomic::AtomicBool>,
-    /// Standing bot connections and invite deadline, watched by Mobile's relay
-    /// supervisor without waiting on the owner thread.
+    /// What the bots want of the relay and of the idle exit, watched by
+    /// Mobile without waiting on the owner thread.
     bot_relay_demand: tokio::sync::watch::Receiver<hide_core::access::BotRelayDemand>,
 }
 
@@ -1309,7 +1309,7 @@ impl CoreHandle {
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// Standing bot connections and pending invite deadline for the relay door.
+    /// What the bots want of the relay and of the idle exit.
     pub fn bot_relay_demand(
         &self,
     ) -> tokio::sync::watch::Receiver<hide_core::access::BotRelayDemand> {

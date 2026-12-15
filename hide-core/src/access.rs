@@ -510,16 +510,27 @@ pub(crate) fn decode_store(bytes: &[u8]) -> Result<(Stored, bool), String> {
 }
 
 /// What the relay supervisor and bot door need from the core's bot
-/// connections: standing connection ids (so a disconnect or bot delete
-/// closes open relay sessions at once) and when the last pending invite
-/// expires (so the relay comes up for an invite and stops once it lapses).
+/// connections: the ids of the standing ones that joined by the relay (so a
+/// disconnect or bot delete closes open relay sessions at once) and when the
+/// last pending invite expires (so the relay comes up for an invite, which
+/// may join by it, and stops once it lapses). A connection of this computer
+/// wants no relay, but Hide still runs for it ([`Self::keeps_running`]).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct BotRelayDemand {
     pub connections: Vec<String>,
     pub invite_until_ms: Option<u64>,
+    /// Whether a connection that joined on this computer stands.
+    pub local: bool,
 }
 
 impl BotRelayDemand {
+    /// Whether Hide stays up for its bots with no window open: the relay is
+    /// wanted, or a program on this computer holds a connection.
+    pub fn keeps_running(&self, now_ms: u64) -> bool {
+        self.local || self.is_live(now_ms)
+    }
+
+    /// Whether the relay is wanted.
     pub fn is_live(&self, now_ms: u64) -> bool {
         !self.connections.is_empty() || self.invite_until_ms.is_some_and(|until| now_ms < until)
     }
@@ -599,17 +610,21 @@ impl Access {
         &self.invites
     }
 
-    /// The standing bot connections and latest invite deadline for the relay
-    /// supervisor and bot door. Legacy converted keys are local-only and never
-    /// keep the relay up.
+    /// What the bots want of the relay and of Hide's idle exit. A former
+    /// broad key wants neither: it runs as the operator does.
     pub fn bot_relay_demand(&self) -> BotRelayDemand {
         BotRelayDemand {
             connections: self
                 .connections
                 .iter()
+                .filter(|connection| connection.road == KeyRoad::Relay)
                 .map(|connection| connection.id.clone())
                 .collect(),
             invite_until_ms: self.invites.iter().map(|invite| invite.expires_ms).max(),
+            local: self
+                .connections
+                .iter()
+                .any(|connection| connection.road == KeyRoad::Local),
         }
     }
 
@@ -2067,7 +2082,7 @@ mod tests {
         );
 
         let joined = access
-            .join(&code_b, &key_sha, KeyRoad::Local, None, 600)
+            .join(&code_b, &key_sha, KeyRoad::Relay, None, 600)
             .unwrap();
         assert!(joined.created);
         let demand = access.bot_relay_demand();
@@ -2079,6 +2094,16 @@ mod tests {
         access.revoke("00000000000000a1").unwrap();
         let demand = access.bot_relay_demand();
         assert!(!demand.is_live(700));
+        assert!(!demand.keeps_running(700));
         assert!(!demand.stands("00000000000000a1"));
+
+        // One that joined on this computer keeps Hide running, not the relay.
+        connect(&mut access, 1);
+        let demand = access.bot_relay_demand();
+        assert!(!demand.is_live(700));
+        assert!(demand.keeps_running(700));
+        assert!(!demand.stands(&id(1)));
+        access.revoke(&id(1)).unwrap();
+        assert!(!access.bot_relay_demand().keeps_running(700));
     }
 }

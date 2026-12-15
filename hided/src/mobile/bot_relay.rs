@@ -6,7 +6,7 @@
 //! command set (`phone.rs`) or any core command outside `hide bot` talk.
 //!
 //! Each session takes one `BotClientMessage`, has its key judged once by the
-//! core (`Call::Status`, the same answer a local `hide bot status` gets) and
+//! core on the relay road (`Call::Status` with `KeyRoad::Relay`) and
 //! runs one command through the one talk entry both roads use
 //! (`desk_talk::talk`), answers with one `BotServerMessage`, and closes.
 //! Diagnostics record no credentials, codes, post text, bot names or rooms.
@@ -563,6 +563,49 @@ mod tests {
         }
         assert!(!mobile.relay_socket_needed());
         assert!(!mobile.keep_alive(), "with none left Hide may go idle");
+        mobile.shutdown().await;
+    }
+
+    /// A connection that joined on this computer cannot use the relay, so it
+    /// opens no link; its program still needs Hide running.
+    #[tokio::test]
+    async fn a_connection_of_this_computer_keeps_hide_running_without_the_relay() {
+        let dir = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = super::super::test_mobile_from(dir.path(), &gate, false, Arc::default());
+        let core = &mobile.config.core;
+        let code = crate::access::fresh_code().unwrap();
+        let id = crate::access::fresh_id().unwrap();
+        core.access(Call::Invite {
+            id: id.clone(),
+            code: code.clone(),
+            name: "here".into(),
+            mode: Mode::Bot { bot: "hide".into() },
+        })
+        .unwrap();
+        assert!(mobile.relay_socket_needed(), "the invite may join by it");
+
+        let key_sha256 = key_hash(&"a".repeat(64));
+        core.access(Call::Join {
+            code,
+            key_sha256: key_sha256.clone(),
+            road: KeyRoad::Local,
+            program: None,
+        })
+        .unwrap();
+        assert!(!mobile.relay_socket_needed());
+        assert!(mobile.keep_alive());
+        assert!(matches!(
+            mobile.register_bot(1, id),
+            Err(BotSlotError::Unauthorized)
+        ));
+
+        core.access(Call::Leave {
+            key_sha256,
+            road: KeyRoad::Local,
+        })
+        .unwrap();
+        assert!(!mobile.keep_alive());
         mobile.shutdown().await;
     }
 
