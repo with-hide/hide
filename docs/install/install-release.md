@@ -1,6 +1,6 @@
 # Install, build from source and verify
 
-- Code: `desktop/scripts/package.mjs`, `desktop/scripts/smoke-package.mjs`, `desktop/resources/`, `.github/workflows/package.yml`, `.github/workflows/release-candidate.yml`
+- Code: `desktop/scripts/package.mjs`, `desktop/scripts/smoke-package.mjs`, `desktop/resources/`, `.github/workflows/package.yml`, `.github/workflows/release-candidate.yml`, `site/public/cli`, `site/public/cli.ps1`, `site/public/vercel.json`, `site/tests/cli-install.test.mjs`
 - Index: [INSTALL.md](../INSTALL.md)
 
 ## Requirements
@@ -137,6 +137,37 @@ On Windows a pane's PATH is the one Hide's core was started with, then the usual
 Run `hide status --json` to check that the installed command resolves.
 You can also call the command by its full path without changing PATH.
 Then `hide .` in any folder opens it as a project in Hide, adding it first when it is not one yet ([UI_BEHAVIOR.md](../UI_BEHAVIOR.md#opening-a-folder-from-a-terminal)).
+
+## Install only the hide command
+
+A computer that only needs to reach a bot in Hide on another Mac, Windows or Linux computer can install just the `hide` CLI without the app, daemon or `sudo`:
+
+- macOS (Apple Silicon) and Linux (`x86_64`, `aarch64`):
+
+```sh
+curl -fsSL https://withhide.dev/cli | sh
+```
+
+- Windows (`x64`, PowerShell 5.1 and 7):
+
+```powershell
+irm https://withhide.dev/cli.ps1 | iex
+```
+
+The script fetches `device-bundles.json` from the newest stable release of `with-hide/hide`, downloads this system's `hide-device-<platform>-<version>.tar.gz` (Intel Macs and Windows ARM are refused with a clear message), checks the archive's SHA-256 before extracting, extracts only `hide` (`hide.exe` on Windows), checks the binary's SHA-256, and moves it into place.
+It installs into `~/.local/bin/hide` on macOS and Linux and `%LOCALAPPDATA%\hide\bin\hide.exe` on Windows, starts no app, daemon or service, and never modifies `PATH` (printing how to add the folder to `PATH` when it is missing).
+Any failed download or checksum stops with an error and leaves nothing half-installed.
+
+To use `hide` from that computer, make a bot connection in the bot's overview inside Hide on your Mac, Windows or Linux computer, then run `hide bot join <code>` and follow `hide guide bots`.
+
+Environment overrides (for tests and release candidates before a release is published):
+
+| Variable | Effect |
+| --- | --- |
+| `HIDE_CLI_DIR` | Destination folder instead of `~/.local/bin` or `%LOCALAPPDATA%\hide\bin` |
+| `HIDE_CLI_VERSION` | Specific release version (e.g. `1.4.3` or `v1.4.3`) instead of the newest stable release |
+| `HIDE_CLI_BUNDLE_DIR` | Local folder containing `device-bundles.json` and the platform's `.tar.gz` bundle (no network requests) |
+| `HIDE_CLI_BASE_URL` | Release host base URL instead of `https://github.com/with-hide/hide` |
 
 ## Build and install from source
 

@@ -25,14 +25,12 @@ import { CountedName, GLANCE_ROW, GlanceEmpty, GlanceSlot, PartHead } from "./gl
 // `＋ 연결하기` always at the head, one quiet line while there is nothing.
 // Only this machine's own window makes, copies or disconnects (B38).
 
-export function GlanceConnections({ bot, sources = [], connections, invites, machine, own, connectable = true, actions }: {
+export function GlanceConnections({ bot, sources = [], connections, invites, own, connectable = true, actions }: {
   bot: ConnectBot;
   /** The bot's source conversations (`desk_threads.sources`, mission-156), one row each before the connections. */
   sources?: readonly DeskThreadRow[];
   connections: readonly AccessConnection[];
   invites: readonly AccessInvite[];
-  /** The core's machine by its own name, which the sentence names. */
-  machine: string;
   /** This machine's own window, which alone makes, copies and disconnects. */
   own: boolean;
   /** Connections can be made here: a core that keeps none (no `access` section) shows its sources alone. */
@@ -60,9 +58,9 @@ export function GlanceConnections({ bot, sources = [], connections, invites, mac
       {count + waiting.length === 0 ? <GlanceEmpty data-desk-glance-connections-empty="true">{t("externalTools.overview.empty")}</GlanceEmpty> : null}
       {sources.map((row) => <SourceRow key={row.number} row={row} onOpen={() => actions.openDeskThread(row.number, bot.id)} />)}
       {connections.map((connection) => <ConnectionRow key={connection.id} connection={connection} own={own} actions={actions} />)}
-      {waiting.map((invite) => <InviteRow key={invite.id} invite={invite} botName={bot.face.name} machine={machine} actions={actions} onShow={setShown} />)}
-      {making ? <ConnectDialog bot={bot} machine={machine} actions={actions} onClose={() => setMaking(false)} /> : null}
-      {shown ? <SentenceDialog made={shown} botName={bot.face.name} machine={machine} actions={actions} onClose={() => setShown(null)} /> : null}
+      {waiting.map((invite) => <InviteRow key={invite.id} invite={invite} botName={bot.face.name} actions={actions} onShow={setShown} />)}
+      {making ? <ConnectDialog bot={bot} actions={actions} onClose={() => setMaking(false)} /> : null}
+      {shown ? <SentenceDialog made={shown} botName={bot.face.name} actions={actions} onClose={() => setShown(null)} /> : null}
     </section>
   );
 }
@@ -139,14 +137,14 @@ function ConnectionRow({ connection, own, actions }: { connection: AccessConnect
   ) : row;
 }
 
-function InviteRow({ invite, botName, machine, actions, onShow }: { invite: AccessInvite; botName: string; machine: string; actions: Actions; onShow: (made: MadeBot) => void }) {
+function InviteRow({ invite, botName, actions, onShow }: { invite: AccessInvite; botName: string; actions: Actions; onShow: (made: MadeBot) => void }) {
   const { t } = useInterfaceTranslation();
   const remaining = useRemaining(invite.expires_ms, invite.created_ms);
   const expired = remaining === "past";
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     const answer = await callAccess({ call: "code", id: invite.id });
-    if (answer.ok) setCopied(await actions.copyText(sentenceText(botName, machine, answer.value.code, t), "bot sentence"));
+    if (answer.ok) setCopied(await actions.copyText(sentenceText(botName, answer.value.code, t), "bot sentence"));
   };
   const renew = async () => {
     const answer = await callAccess({ call: "renew", id: invite.id });

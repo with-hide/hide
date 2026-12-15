@@ -35,7 +35,7 @@ The make button stays off until the name matches this format.
 If the core refuses a name, the field shows the reason in the destructive colour and a screen reader announces it.
 The name may already be in use or reserved by an operating system, or the computer may already have 16 connections or four waiting codes.
 On success, the dialog shows a sentence with `복사` and `닫기`.
-The sentence names the bot and computer and asks the program to run `hide bot join <code>` and then follow `hide guide bots`.
+The sentence names the bot, says the program may run it on any computer, includes the one-line install commands for macOS/Linux (`curl -fsSL https://withhide.dev/cli | sh`) and Windows PowerShell (`irm https://withhide.dev/cli.ps1 | iex`), and asks it to run `hide bot join <code>` and then follow `hide guide bots`.
 
 A waiting code shows `연결 기다리는 중 · N분 남음`, `문장 복사` and `취소` in the overview.
 Copy reads the live code again from the core.

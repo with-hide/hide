@@ -17,9 +17,9 @@ import "./deviceWays.css";
 /** The bot a bot connection is made for: its id, and its face and name as drawn. */
 export type ConnectBot = { id: string; face: DeskBotFaceOf };
 
-export function ConnectDialog({ bot, machine, actions, onClose }: { bot: ConnectBot; machine: string; actions: Actions; onClose: () => void }) {
+export function ConnectDialog({ bot, actions, onClose }: { bot: ConnectBot; actions: Actions; onClose: () => void }) {
   const [made, setMade] = useState<MadeBot | null>(null);
-  if (made) return <SentenceDialog made={made} botName={bot.face.name} machine={machine} actions={actions} onClose={onClose} />;
+  if (made) return <SentenceDialog made={made} botName={bot.face.name} actions={actions} onClose={onClose} />;
   return <MakeDialog bot={bot} onClose={onClose} onMade={setMade} />;
 }
 
@@ -108,16 +108,16 @@ export function ConnectPicture({ bot }: { bot: ConnectBot }) {
 }
 
 /** The made connection's sentence, ready to copy; shown once it is made or given a new code. */
-export function SentenceDialog({ made, botName, machine, actions, onClose }: { made: MadeBot; botName: string; machine: string; actions: Actions; onClose: () => void }) {
+export function SentenceDialog({ made, botName, actions, onClose }: { made: MadeBot; botName: string; actions: Actions; onClose: () => void }) {
   const { t } = useInterfaceTranslation();
   const [copied, setCopied] = useState(false);
-  const sentence = sentenceText(botName, machine, made.code, t);
+  const sentence = sentenceText(botName, made.code, t);
   return (
     <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
       <DialogContent data-access-sentence={made.id}>
         <DialogHeader>
           <DialogTitle>{t("externalTools.sentence.title.bot")}</DialogTitle>
-          <DialogDescription>{t("externalTools.sentence.lead.bot", { machine, bot: botName })}</DialogDescription>
+          <DialogDescription>{t("externalTools.sentence.lead.bot", { bot: botName })}</DialogDescription>
         </DialogHeader>
         <DialogBody className="flex flex-col gap-sm">
           <p className="select-text break-words rounded-md border border-border bg-card px-md py-sm text-body text-foreground" data-access-sentence-text="true">{sentence}</p>

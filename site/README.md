@@ -15,7 +15,7 @@ Building or serving the site locally does not publish it or configure the domain
 
 | Path | What it is |
 | --- | --- |
-| `public/` | The introduction page exactly as before: `index.html`, `download.html`, `styles.css`, `scenes.js`, `site.js`, `one-terminal.js`, `downloads.js`, `platform-marks.js`, `llms.txt`, `vercel.json` and `assets/`. Every other path in this README that names `index.html` or `assets/` means this folder. |
+| `public/` | The introduction page exactly as before: `index.html`, `download.html`, `styles.css`, `scenes.js`, `site.js`, `one-terminal.js`, `downloads.js`, `platform-marks.js`, `llms.txt`, `cli`, `cli.ps1`, `vercel.json` and `assets/`. Every other path in this README that names `index.html` or `assets/` means this folder. |
 | `src/content/docs/docs/{start,guides,features,reference}/` | The docs, in the four sidebar groups. The folder carries the `docs/` prefix, so a page's address is its path under it. |
 | `src/data/cli-notes.json` | One human line and an example per `hide` command, which the generated CLI page needs. |
 | `src/components/`, `src/styles/owl-field.css` | The header, the "Used in guides" list and the theme: the landing's Owl Field variables (`public/styles.css`) mapped onto Starlight's, in dark and light, with the landing's two fonts from `public/assets/fonts/`. |
