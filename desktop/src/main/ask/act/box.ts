@@ -5,7 +5,7 @@ import type { AdNode, AdRect } from "../agentDesktop";
 import { addressOf } from "../bundle";
 import { isTextRole, nodeRole, ownText } from "../roles";
 import { isSendControl } from "./contract";
-import { insideFrame, isCut, isFocused, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, readWhole } from "./find";
+import { ENTRY_ROLES, insideFrame, isCut, isFocused, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, readWhole } from "./find";
 import { PRESSED_ROLES } from "./press";
 import { LIST_ROLES } from "./scroll";
 
@@ -255,14 +255,16 @@ function boxRoots(tree: AdNode): AdNode[] {
  * The box a message is written in, looked for in the whole read tree (a
  * read's element list stops at its cap), inside the window's frame and, in
  * a window that shows a page, inside the page (`boxRoots`): the focused box
- * Hide may write into (`isWritable`), else the one such box shown; with
- * several shown and none focused, which is meant is not told, and every one
- * is named back.
+ * Hide may write into (`isWritable`), else the one such box shown that is
+ * no row's own (a calendar's name in its list is no place for a message,
+ * unless it is being edited); with several shown and none focused, which is
+ * meant is not told, and every one is named back.
  */
 export function findComposer(tree: AdNode, windowBounds: AdRect): { box: AdNode } | { boxes: AdNode[] } {
   const boxes = boxRoots(tree).flatMap((root) => nodesWhere(root, (node) => Boolean(node.ref_id) && isWritable(node) && insideFrame(node, windowBounds)));
   const focused = boxes.find(isFocused);
-  const shown = boxes.filter((node) => isNodeVisible(node, windowBounds));
+  const rowsOwn = (node: AdNode) => (pathTo(tree, node) ?? []).some((part) => ENTRY_ROLES.has(part.role));
+  const shown = boxes.filter((node) => isNodeVisible(node, windowBounds) && !rowsOwn(node));
   if (focused) return { box: focused };
   return shown.length === 1 ? { box: shown[0]! } : { boxes: shown };
 }

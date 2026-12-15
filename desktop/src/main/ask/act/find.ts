@@ -80,6 +80,9 @@ export function samePlace(a: AdRect | undefined, b: AdRect | undefined): boolean
   return w * h >= 0.5 * Math.min(a.width * a.height, b.width * b.height);
 }
 
+/** One entry of a list, a table or an outline: a box in it is its own, as a row's name is. */
+export const ENTRY_ROLES: ReadonlySet<string> = new Set(["listitem", "treeitem", "option", "row"]);
+
 /**
  * The element acted on, found again in a fresh read: the one node of its
  * role, name and description that covers the same place, and, with `frame`,

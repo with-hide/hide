@@ -6,7 +6,7 @@
 // a part that is sent alone (a form, a search, a dialog, a sheet, a popover,
 // a menu) or in a row of a list, and the press is outside it; the press is in
 // a page the box is not in; or the two share nothing but the window, or a
-// page, as a whole, and the press is on a control that says what it is. A
+// page, as a whole, in no such part together, and the press is on a control that says what it is. A
 // press on a row, or a part of one, that holds the box selects the row. A
 // press inside the box, on anything else that holds it, or on a control with
 // no name is never apart. A key goes to what has the focus, and one with a modifier is
@@ -16,7 +16,7 @@ import type { AdNode, AdSnapshot } from "../agentDesktop";
 import { hiddenByState } from "../roles";
 import { hasWords, isEditable, normalizeFieldValue, readBox, saysNothing } from "./box";
 import { REGION_ROLES } from "./change";
-import { isCut, PAGE_ROLES, pathTo } from "./find";
+import { ENTRY_ROLES, isCut, PAGE_ROLES, pathTo } from "./find";
 
 /** What a press reaches, worst first: a box Hide wrote into this turn, words, something not read, or nothing. */
 export type Reach = "written" | "text" | "unknown" | "clear";
@@ -25,9 +25,6 @@ const worse = (a: Reach, b: Reach): Reach => (RANK[a] >= RANK[b] ? a : b);
 
 /** Parts a box is sent from alone: a form, a search, and what is drawn over the window. */
 const SENT_ALONE: ReadonlySet<string> = new Set([...REGION_ROLES, "search"]);
-/** One entry of a list, a table or an outline: a box in it is its own, as a row's name is. */
-const ENTRY_ROLES: ReadonlySet<string> = new Set(["listitem", "treeitem", "option", "row"]);
-
 /** Boxes a read says nothing of are asked themselves, at most this many for one press; past it they stay unread. */
 export const MAX_ASKED = 4;
 
@@ -36,8 +33,14 @@ export type AskBox = (box: AdNode) => Promise<string | null>;
 
 const shown = (node: AdNode): AdNode[] => (node.children ?? []).filter((child) => !hiddenByState(child.states));
 
-/** Whether `line`, from the window down, is the window or a page as a whole: each part after the last page the one part shown in what holds it. */
+/**
+ * Whether `line`, from the window down, is the window or a page as a whole:
+ * each part after the last page the one part shown in what holds it, and
+ * none of them a part that is sent alone (a form that fills its page is
+ * still one form).
+ */
 function whole(line: readonly AdNode[]): boolean {
+  if (line.some((node) => SENT_ALONE.has(node.role))) return false;
   let from = 0;
   line.forEach((node, index) => void (PAGE_ROLES.has(node.role) && (from = index)));
   return line.slice(from + 1).every((node, index) => shown(line[from + index]!).length === 1 && shown(line[from + index]!)[0] === node);
@@ -107,4 +110,3 @@ export async function reachOf(snapshot: AdSnapshot, target: AdNode | null, writt
 
 /** Whether a key is plain, and so goes to what has the focus alone: Shift is the only modifier it may have. */
 export const plainKey = (key: string): boolean => key.replace(/\s+/g, "").toLowerCase().split("+").filter((part) => part !== "shift").length === 1;
-
