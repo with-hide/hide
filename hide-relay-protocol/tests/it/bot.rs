@@ -248,7 +248,12 @@ fn invite_validation_checks_prefix_version_lengths_room_nonzero_key_code_and_cap
         BotInvite::decode(&encoded.replacen("hb1-", "hb2-", 1)),
         Err(Error::InvalidInvite)
     );
-    for old in ["K7Q4MZ2PX3RD", "K7Q4-MZ2P-X3RD", "K7Q4 MZ2P X3RD", "EREREREREREREREREREREQ"] {
+    for old in [
+        "K7Q4MZ2PX3RD",
+        "K7Q4-MZ2P-X3RD",
+        "K7Q4 MZ2P X3RD",
+        "EREREREREREREREREREREQ",
+    ] {
         assert_eq!(BotInvite::decode(old), Err(Error::InvalidInvite), "{old}");
     }
     let mut extra = serde_json::to_value(&valid).unwrap();

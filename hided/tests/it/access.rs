@@ -403,7 +403,9 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
     // again sends that key.
     let kept = "7".repeat(64);
     put_join(&tool, &code, &kept);
-    let other = window.call(json!({"call": "invite", "name": "other", "mode": {"kind":"bot","bot":"hide"}})).await;
+    let other = window
+        .call(json!({"call": "invite", "name": "other", "mode": {"kind":"bot","bot":"hide"}}))
+        .await;
     let other_code = other["payload"]["value"]["code"].as_str().unwrap();
     let blocked = tool.run(&["bot", "join", other_code, "--json"]);
     assert!(!blocked.ok, "{}", blocked.out);
@@ -518,7 +520,11 @@ async fn local_commands_run_as_the_operator_without_requesting_a_connection() {
     assert!(!hide_kit::layout::access_keys(&tool.home).exists());
     let old_code = tool.run(&["bot", "join", "K7Q4-MZ2P-X3RD", "--json"]);
     old_code.refused("access_code_invalid");
-    assert!(old_code.out.contains("Copy the code again from the bot overview"));
+    assert!(
+        old_code
+            .out
+            .contains("Copy the code again from the bot overview")
+    );
     for args in [
         &["access", "status", "--json"][..],
         &["access", "list", "--json"],
@@ -683,10 +689,18 @@ async fn bot_keys_are_private_stay_scoped_and_end_on_disconnect_or_leave() {
     let running = hided::start_daemon(env.clone()).await.unwrap();
     let mut window = Window::open(&running).await;
     let old = Tool::new(root.path(), "morning-home");
-    let expired = window.call(json!({"call":"invite", "name":"expired", "mode":{"kind":"bot","bot":"hide"}})).await;
+    let expired = window
+        .call(json!({"call":"invite", "name":"expired", "mode":{"kind":"bot","bot":"hide"}}))
+        .await;
     let expired_value = &expired["payload"]["value"];
-    put_join(&old, expired_value["code"].as_str().unwrap(), &"3".repeat(64));
-    window.send("access_invite_cancel", json!({"id": expired_value["id"]})).await;
+    put_join(
+        &old,
+        expired_value["code"].as_str().unwrap(),
+        &"3".repeat(64),
+    );
+    window
+        .send("access_invite_cancel", json!({"id": expired_value["id"]}))
+        .await;
     let (tool, id) = joined(
         root.path(),
         &mut window,

@@ -17,8 +17,8 @@ use hide_core::access::{
     BOT_TALK_ONLY, normalize_invite_code, reservable_name, valid_key, valid_name,
 };
 use hide_relay_protocol::bot::{
-    BotCall, BotClientMessage, BotInvite, MAX_BODY_BYTES, MAX_LIST_LIMIT,
-    decode_noise_key, valid_room,
+    BotCall, BotClientMessage, BotInvite, MAX_BODY_BYTES, MAX_LIST_LIMIT, decode_noise_key,
+    valid_room,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -584,10 +584,12 @@ struct ParsedJoin {
 }
 
 fn parse_join_input(raw: &str) -> Result<ParsedJoin, Refusal> {
-    let invalid = || Refusal::with(
-        "access_code_invalid",
-        "Copy the code again from the bot overview and run hide bot join <code>.".to_owned(),
-    );
+    let invalid = || {
+        Refusal::with(
+            "access_code_invalid",
+            "Copy the code again from the bot overview and run hide bot join <code>.".to_owned(),
+        )
+    };
     let trimmed = raw.trim();
     let parsed = BotInvite::decode(trimmed).map_err(|_| invalid())?;
     let noise_key = decode_noise_key(&parsed.noise_key).map_err(|_| invalid())?;
@@ -1507,7 +1509,10 @@ mod tests {
         ] {
             let refusal = parse_join_input(old).err().expect("old shape refused");
             assert_eq!(refusal.code, "access_code_invalid", "{old}");
-            assert_eq!(refusal.message, "Copy the code again from the bot overview and run hide bot join <code>.");
+            assert_eq!(
+                refusal.message,
+                "Copy the code again from the bot overview and run hide bot join <code>."
+            );
         }
     }
 
@@ -1515,17 +1520,23 @@ mod tests {
     fn a_join_keeps_its_key_first_and_a_home_finishes_one_join_at_a_time() {
         let home = tempfile::tempdir().unwrap();
         let folder = hide_kit::layout::access_keys(home.path());
-        let first = pending_join(&folder, "EREREREREREREREREREREQ", None).ok().unwrap();
+        let first = pending_join(&folder, "EREREREREREREREREREREQ", None)
+            .ok()
+            .unwrap();
         assert!(hide_platform::fs::private::is_private(&folder.join(JOIN_FILE)).unwrap());
         // Run again, the same code sends the same key.
         assert_eq!(
             pending_join(&folder, "EREREREREREREREREREREQ", None).ok(),
             Some(first.clone())
         );
-        let other = pending_join(&folder, "IiIiIiIiIiIiIiIiIiIiIg", None).err().unwrap();
+        let other = pending_join(&folder, "IiIiIiIiIiIiIiIiIiIiIg", None)
+            .err()
+            .unwrap();
         assert_eq!(other.code, "access_join_pending");
         assert!(
-            other.message.contains("run hide bot join with that invite again"),
+            other
+                .message
+                .contains("run hide bot join with that invite again"),
             "{}",
             other.message
         );
@@ -1586,9 +1597,13 @@ mod tests {
             .unwrap()
             .encode()
             .unwrap();
-        let ParsedJoin { raw, code, relay, .. } = parse_join_input(&invite).ok().unwrap();
+        let ParsedJoin {
+            raw, code, relay, ..
+        } = parse_join_input(&invite).ok().unwrap();
         let pending = pending_join(&folder, &code, Some(&raw)).ok().unwrap();
-        let blocked = pending_join(&folder, "EREREREREREREREREREREQ", None).err().unwrap();
+        let blocked = pending_join(&folder, "EREREREREREREREREREREQ", None)
+            .err()
+            .unwrap();
         assert_eq!(blocked.code, "access_join_pending");
         assert!(!blocked.message.contains(&invite));
         assert!(!blocked.message.contains(&code));

@@ -529,7 +529,10 @@ mod tests {
         // Only the ended connection's session closes.
         assert!(!*r2.borrow_and_update());
         drop((g1, g2));
-        assert!(mobile.relay_socket_needed(), "the other connections still stand");
+        assert!(
+            mobile.relay_socket_needed(),
+            "the other connections still stand"
+        );
         assert!(
             mobile.keep_alive(),
             "a standing connection keeps Hide running"

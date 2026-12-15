@@ -921,7 +921,8 @@ impl Mobile {
     /// Whether phone roads or live bot demand need relay keys, independent
     /// of whether networking is enabled.
     fn relay_socket_needed(&self) -> bool {
-        self.lock().relay_socket_needed(&self.bot_relay_demand.borrow(), now_ms())
+        self.lock()
+            .relay_socket_needed(&self.bot_relay_demand.borrow(), now_ms())
     }
 
     /// Whether the relay socket runs for that demand on this host.
@@ -1494,7 +1495,8 @@ impl Mobile {
                 let (background, owed, interval) = {
                     let inner = self.lock();
                     (
-                        inner.phone_roads_wanted(self.config.network) || inner.settings.serve.is_some(),
+                        inner.phone_roads_wanted(self.config.network)
+                            || inner.settings.serve.is_some(),
                         inner.reconcile_owed.owed(),
                         direct::door_interval(inner.door_failures),
                     )

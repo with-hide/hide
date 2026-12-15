@@ -1310,7 +1310,9 @@ impl CoreHandle {
     }
 
     /// Standing bot connections and pending invite deadline for the relay door.
-    pub fn bot_relay_demand(&self) -> tokio::sync::watch::Receiver<hide_core::access::BotRelayDemand> {
+    pub fn bot_relay_demand(
+        &self,
+    ) -> tokio::sync::watch::Receiver<hide_core::access::BotRelayDemand> {
         self.bot_relay_demand.clone()
     }
 
