@@ -13,7 +13,7 @@ import type { AdNode, AdRect, AdSnapshot } from "../agentDesktop";
 import { hiddenByState } from "../roles";
 import { holds, intersect } from "../rect";
 import { isSendControl, type PhysicalPoint, type PhysicalTarget } from "./contract";
-import { alike, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, pressSends, scrolls, scrollsOnly, shownWhole, takesPress } from "./ladders";
+import { alike, barAddress, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, pressSends, scrolls, scrollsOnly, shownWhole, takesPress } from "./ladders";
 
 export type SceneRead = { window: { pid: number; bounds?: AdRect }; snapshot: AdSnapshot };
 
@@ -28,7 +28,7 @@ export type Scene = { target: PhysicalTarget; point: PhysicalPoint };
 export type SceneRefusal = "moved" | "ambiguous" | "covered" | "sends";
 
 /** The parts a fingerprint is compared by beside the window's own process and frame, for the log: which one changed, never what it held. */
-export const SCENE_PARTS = ["parts", "around", "line", "beside", "complete"] as const;
+export const SCENE_PARTS = ["parts", "around", "line", "bar", "beside", "complete"] as const;
 export type ScenePart = (typeof SCENE_PARTS)[number];
 
 /** Parts of a window drawn over the rest of it. */
@@ -178,6 +178,7 @@ export function sceneOf(read: SceneRead, kind: "click" | "scroll", places: reado
       at: places.map((place) => [...place]),
       around: digest(shownIn(frame, around)),
       line: digest(line.filter((node) => !inAround.has(node)).map(own)),
+      bar: digest(kind === "click" ? barAddress(tree) : null),
       beside: digest(beside.map(own)),
       complete: read.snapshot.complete,
     },

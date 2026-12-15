@@ -165,6 +165,8 @@ export type PhysicalTarget = {
   around: string;
   /** What that sits in, up to the window, each by itself. */
   line: string;
+  /** For a click, what reads as the browser's address bar, which is no draft (`browserFrame`): one that comes up or changes while the operator is asked may be a link they wrote. */
+  bar: string;
   /** What else in the window stands at the point. */
   beside: string;
   /** Whether the read was whole. */

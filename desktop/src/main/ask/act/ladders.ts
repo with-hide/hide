@@ -647,23 +647,44 @@ export type BoxesHold = "empty" | "text" | "unknown";
  */
 export type WindowHolds = BoxesHold | "written";
 
+/** An address as it is compared: without what a browser's bar leaves out of it (its scheme, `www.`, a closing slash) and with its letters as they read. */
+function plainAddress(value: string | undefined): string {
+  const bare = (value ?? "").replace(/[\u200b\ufeff]/g, "").trim().replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/$/, "");
+  try {
+    return decodeURI(bare);
+  } catch {
+    return bare;
+  }
+}
+
+/** Whether a bar holding `shown` shows the address `own` a page tells of itself: the same, or its host alone (Safari). */
+const showsAddress = (shown: string | undefined, own: string | undefined): boolean => [plainAddress(own), plainAddress(own).split(/[/?#]/)[0]].includes(plainAddress(shown));
+
 /**
  * What a browser draws around its page, as far as it is known to be no
  * draft: the field its toolbar shows the page's address in (in a toolbar
- * outside the page and above it, holding an address and nothing else), that
- * one toolbar, and whether a part stands above the page. Null in a window
- * that shows no page, and in an app that only draws part of itself as one
- * (Slack, a chat with a composer of its own).
+ * outside the page and above it, in no form or dialog of its own, holding an
+ * address and nothing else, the page's when that tells it), that one
+ * toolbar, and whether a part stands above the page. Null in a window that
+ * shows no page, and in an app that only draws part of itself as one (Slack,
+ * a chat with a composer of its own). A link written before the step was
+ * asked about, alone in a box of a plain toolbar above a page that tells no
+ * address (Chrome's does not on macOS), cannot be told from an address bar.
  */
 type BrowserFrame = { address: AdNode; toolbar: AdNode; above: (node: AdNode) => boolean };
+
+/** The address a browser's own bar shows in this read (`browserFrame`), or null. */
+export const barAddress = (tree: AdNode): string | null => browserFrame(tree)?.address.value ?? null;
 
 function browserFrame(tree: AdNode): BrowserFrame | null {
   const pages = nodesWhere(tree, (node) => PAGE_ROLES.has(node.role));
   const above = ({ bounds }: AdNode): boolean => bounds !== undefined && pages.some((page) => page.bounds && bounds.y + bounds.height <= page.bounds.y);
+  const told = pages.map((page) => page.value).filter(isAddress);
   const walk = (node: AdNode, toolbar: AdNode | null): BrowserFrame | null => {
-    if (PAGE_ROLES.has(node.role)) return null;
+    if (PAGE_ROLES.has(node.role) || REGION_ROLES.has(node.role)) return null;
     // An address bar Aside gives no size says nothing of where it stands.
-    if (toolbar && EDITABLE_ROLES.has(node.role) && isAddress(node.value) && (!node.bounds || node.bounds.height <= 0 || above(node))) return { address: node, toolbar, above };
+    const placed = !node.bounds || node.bounds.height <= 0 || above(node);
+    if (toolbar && EDITABLE_ROLES.has(node.role) && placed && isAddress(node.value) && (told.length === 0 || told.some((own) => showsAddress(node.value, own)))) return { address: node, toolbar, above };
     for (const child of node.children ?? []) {
       const found = walk(child, node.role === "toolbar" ? node : toolbar);
       if (found) return found;

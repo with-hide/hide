@@ -126,7 +126,7 @@ describe("act contract", () => {
         app: "Slack",
         windowId: "w-1",
         windowTitle: "Self DM",
-        target: { pid: 1, frame: { x: 0, y: 0, width: 800, height: 600 }, parts: [{ role: "button", name: "Emoji", bounds: { x: 0, y: 0, width: 20, height: 20 } }], at: [[0]], around: "a", line: "l", beside: "b", complete: true },
+        target: { pid: 1, frame: { x: 0, y: 0, width: 800, height: 600 }, parts: [{ role: "button", name: "Emoji", bounds: { x: 0, y: 0, width: 20, height: 20 } }], at: [[0]], around: "a", line: "l", bar: "r", beside: "b", complete: true },
         ref: "@s1:e5",
         label: "Emoji",
         point: { x: 420, y: 680, unit: "point" },

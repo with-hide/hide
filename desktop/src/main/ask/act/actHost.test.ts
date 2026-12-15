@@ -1794,6 +1794,74 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
     });
   }
 
+  // Review S3 of round 3: a link is what a person writes too, and alone in a box above a page it reads as a page's address.
+  describe("beside a link written in a box above the page", () => {
+    const strip = { x: 0, y: 0, width: 300, height: 25 };
+    /** An app that shows a page under parts of its own, as `around` draws them about its link box; the page tells its address or does not. */
+    const preview = (around: (box: AdNode) => AdNode, own?: string, before = "") => {
+      const shown = { value: before, focused: false };
+      const harness = makeHarness({
+        noisyStrip: true,
+        clickMode: "unsupported",
+        change: (snapshot) => {
+          const [page] = snapshot.tree.children!;
+          if (own) page!.value = own;
+          const box: AdNode = { role: "textfield", name: "Link", states: shown.focused ? ["focused"] : [], value: shown.value, available_actions: ["TypeText", "SetValue"], bounds: strip };
+          snapshot.tree.children!.push(around(box));
+        },
+      });
+      const ask = (after: string, focused = false) => allowed(harness, click, undefined, {}, async () => Object.assign(shown, { value: after, focused }));
+      return { harness, ask };
+    };
+    const part = (role: string, child: AdNode): AdNode => ({ role, bounds: strip, children: [child] });
+    const own = "https://page.test/a";
+    const link = "https://draft.test/item";
+
+    for (const region of ["form", "dialog"]) {
+      const orders: Record<string, (box: AdNode) => AdNode> = {
+        [`a toolbar in a ${region}`]: (box) => part(region, part("toolbar", box)),
+        [`a ${region} in a toolbar`]: (box) => part("toolbar", part(region, box)),
+      };
+      for (const [where, around] of Object.entries(orders)) {
+        // With the page's own address the same as the link, only where the box stands tells it from an address bar.
+        for (const address of [own, undefined, link]) {
+          it(`clicks nothing once one is written in ${where}, its page ${address === link ? "at that link" : address ? "elsewhere" : "telling no address"}`, async () => {
+            for (const focused of [false, true]) {
+              const { mouse, outcome } = await preview(around, address).ask(link, focused);
+              expect([mouse, outcome.outcome]).toEqual([[], "failed"]);
+            }
+            // One that stood there already is a draft when the click is asked for.
+            const { harness } = preview(around, address, link);
+            ok(await harness.act({ ...conversation, action: { kind: "read" } }));
+            expect(await harness.act({ ...conversation, action: click })).toMatchObject({ status: "refused", code: "draft_pending" });
+          });
+        }
+      }
+    }
+
+    const toolbar = (box: AdNode) => part("toolbar", box);
+    it("takes no box for the address bar that holds another address than its page tells", async () => {
+      expect(await preview(toolbar, own).ask(link)).toMatchObject({ mouse: [], outcome: { code: "draft_pending" } });
+      const { harness } = preview(toolbar, own, link);
+      ok(await harness.act({ ...conversation, action: { kind: "read" } }));
+      expect(await harness.act({ ...conversation, action: click })).toMatchObject({ status: "refused", code: "draft_pending" });
+    });
+
+    it("does nothing once what reads as the address bar came up or says another address than when it asked", async () => {
+      expect((await preview(toolbar).ask(link)).mouse).toEqual([]);
+      expect((await preview(toolbar, undefined, "https://page.test/b").ask(link)).mouse).toEqual([]);
+      // The page tells its address, so that of the window is the same: the bar alone came up.
+      expect(await preview(toolbar, own).ask(own)).toMatchObject({ mouse: [], outcome: { code: "target_moved", check: "bar" } });
+    });
+
+    it("clicks on under a browser's own address bar, as each browser shortens it, and beside an empty box", async () => {
+      for (const [address, bar] of [[undefined, "127.0.0.1:8765/index.html"], ["https://www.page.test/%ED%95%9C/", "page.test/한"], ["https://page.test/", "page.test"], ["https://page.test/a?b=1#c", "https://page.test/a?b=1#c"], ["https://page.test/a/b", "page.test"]] as const) {
+        expect((await preview(toolbar, address, bar).ask(bar)).mouse, `${address} ${bar}`).toEqual([[660, 520]]);
+      }
+      for (const around of [toolbar, (box: AdNode) => part("form", part("toolbar", box))]) expect((await preview(around, own).ask("")).mouse).toEqual([[660, 520]]);
+    });
+  });
+
   it("clicks on beside a tab's name box of no size, as Windows' Aside lists one for each tab", async () => {
     const tab: AdNode = { role: "textfield", name: "Tab name", available_actions: ["SetValue", "TypeText"], bounds: { x: 0, y: 0, width: 0, height: 0 } };
     const harness = makeHarness({ clickMode: "unsupported", browser: true, change: (snapshot) => void snapshot.tree.children!.push({ role: "tablist", children: [{ role: "tab", name: "Page", children: [{ ...tab }] }] }) });
