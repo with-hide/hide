@@ -112,9 +112,7 @@ pub fn exchange(
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|_| {
-            RelayRefusal::lost(false)
-        })?;
+        .map_err(|_| RelayRefusal::lost(false))?;
     let is_join = matches!(request, BotClientMessage::Join { .. });
     let answer_budget = match request {
         BotClientMessage::Call {
@@ -147,12 +145,8 @@ async fn exchange_async(
         connect_async_with_config(relay_url, Some(config), true),
     )
     .await
-    .map_err(|_| {
-        RelayRefusal::lost(false)
-    })?
-    .map_err(|_| {
-        RelayRefusal::lost(false)
-    })?;
+    .map_err(|_| RelayRefusal::lost(false))?
+    .map_err(|_| RelayRefusal::lost(false))?;
 
     // 1. Join the Mac's room as a phone-shaped peer (D6).
     let join_text = ClientMessage::Phone {
@@ -169,20 +163,14 @@ async fn exchange_async(
     })?;
     tokio::time::timeout(IO_DEADLINE, socket.send(Message::Text(join_text.into())))
         .await
-        .map_err(|_| {
-            RelayRefusal::lost(false)
-        })?
-        .map_err(|_| {
-            RelayRefusal::lost(false)
-        })?;
+        .map_err(|_| RelayRefusal::lost(false))?
+        .map_err(|_| RelayRefusal::lost(false))?;
 
     let join_deadline = Instant::now() + IO_DEADLINE;
     let connection = loop {
         let next = tokio::time::timeout_at(join_deadline, socket.next())
             .await
-            .map_err(|_| {
-                RelayRefusal::lost(false)
-            })?;
+            .map_err(|_| RelayRefusal::lost(false))?;
         match next {
             Some(Ok(Message::Text(text))) => match ServerMessage::decode(&text) {
                 Ok(ServerMessage::Joined { connection, .. }) => break connection,
@@ -212,28 +200,22 @@ async fn exchange_async(
             false,
         )
     })?;
-    let handshake_out = session.write_handshake().map_err(|_| {
-        RelayRefusal::lost(false)
-    })?;
+    let handshake_out = session
+        .write_handshake()
+        .map_err(|_| RelayRefusal::lost(false))?;
     let handshake_deadline = Instant::now() + HANDSHAKE_DEADLINE;
     tokio::time::timeout_at(
         handshake_deadline,
         socket.send(Message::Binary(handshake_out.into())),
     )
     .await
-    .map_err(|_| {
-        RelayRefusal::lost(false)
-    })?
-    .map_err(|_| {
-        RelayRefusal::lost(false)
-    })?;
+    .map_err(|_| RelayRefusal::lost(false))?
+    .map_err(|_| RelayRefusal::lost(false))?;
 
     loop {
         let next = tokio::time::timeout_at(handshake_deadline, socket.next())
             .await
-            .map_err(|_| {
-                RelayRefusal::lost(false)
-            })?;
+            .map_err(|_| RelayRefusal::lost(false))?;
         match next {
             Some(Ok(Message::Binary(bytes))) => {
                 if session.read_handshake(&bytes).is_err() {
@@ -268,19 +250,13 @@ async fn exchange_async(
     // 3. Encrypt and send the single BotClientMessage.
     let frames = session
         .send_message(encoded_request.as_bytes())
-        .map_err(|_| {
-            RelayRefusal::lost(false)
-        })?;
+        .map_err(|_| RelayRefusal::lost(false))?;
     let send_deadline = Instant::now() + IO_DEADLINE;
     for frame in frames {
         tokio::time::timeout_at(send_deadline, socket.send(Message::Binary(frame.into())))
             .await
-            .map_err(|_| {
-                RelayRefusal::lost(true)
-            })?
-            .map_err(|_| {
-                RelayRefusal::lost(true)
-            })?;
+            .map_err(|_| RelayRefusal::lost(true))?
+            .map_err(|_| RelayRefusal::lost(true))?;
     }
 
     // 4. Wait for one complete encrypted BotServerMessage, keeping the socket alive.
@@ -358,12 +334,10 @@ async fn exchange_async(
     };
 
     let _ = tokio::time::timeout(Duration::from_secs(1), socket.close(None)).await;
-    let text = String::from_utf8(reply_bytes).map_err(|_| {
-        RelayRefusal::known("relay_version_mismatch", true)
-    })?;
-    let server = BotServerMessage::decode(&text).map_err(|_| {
-        RelayRefusal::known("relay_version_mismatch", true)
-    })?;
+    let text = String::from_utf8(reply_bytes)
+        .map_err(|_| RelayRefusal::known("relay_version_mismatch", true))?;
+    let server = BotServerMessage::decode(&text)
+        .map_err(|_| RelayRefusal::known("relay_version_mismatch", true))?;
     match server {
         BotServerMessage::Answer { value } => Ok(value),
         BotServerMessage::Error { code, message } => Err(RelayRefusal {

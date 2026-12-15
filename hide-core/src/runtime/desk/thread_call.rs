@@ -1941,7 +1941,10 @@ pub(super) mod tests {
             )
             .unwrap();
         let row = page["row"].to_string();
-        assert!(row.contains("/srv/owner"), "the core's row names them: {row}");
+        assert!(
+            row.contains("/srv/owner"),
+            "the core's row names them: {row}"
+        );
         let sent_page = serde_json::to_string(&PhoneThreadPage::of_wire(page).unwrap()).unwrap();
         for kept in ["check @secret-app", "notes.md", "모두 초록입니다"] {
             assert!(sent_page.contains(kept), "{kept}: {sent_page}");

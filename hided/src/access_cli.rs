@@ -674,8 +674,7 @@ fn join(env: &Env, raw_code: &str) -> Result<Value, Refusal> {
                 key: old.key.clone(),
                 call: BotCall::Status {},
             };
-            if let Err(refusal) =
-                crate::bot_relay_cli::exchange(&env.relay_url, &target, &probe)
+            if let Err(refusal) = crate::bot_relay_cli::exchange(&env.relay_url, &target, &probe)
                 && refusal.reached_mac
                 && ended(&refusal.code)
             {

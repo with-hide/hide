@@ -364,11 +364,7 @@ fn draw_read(page: &Value, thread: u64, now: u64, spelling: Spelling) -> String 
         item_text(&mut text, item, &cards, now);
     }
     for message in page["queued"].as_array().into_iter().flatten() {
-        let _ = writeln!(
-            text,
-            "\n{} · waiting to be sent",
-            author(message, "author")
-        );
+        let _ = writeln!(text, "\n{} · waiting to be sent", author(message, "author"));
         words(
             &mut text,
             message["text"].as_str().unwrap_or_default(),
@@ -390,10 +386,7 @@ fn author(value: &Value, field: &str) -> String {
     if author.is_null()
         && let Some((kind, name)) = sent_author(value)
     {
-        return format!(
-            "{kind} {}",
-            one_line(&json!(name)).as_str().unwrap_or("-")
-        );
+        return format!("{kind} {}", one_line(&json!(name)).as_str().unwrap_or("-"));
     }
     match author["kind"].as_str() {
         Some("automation" | "connection") => format!(

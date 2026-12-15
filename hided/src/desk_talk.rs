@@ -429,9 +429,8 @@ fn outside_page(page: Value) -> Result<Value, String> {
             .map(|ended| json!({ "ended": ended }))
             .ok_or_else(|| UNAVAILABLE.to_owned());
     }
-    let mut out =
-        serde_json::to_value(PhoneThreadPage::of_wire(page).map_err(|_| UNAVAILABLE)?)
-            .map_err(|_| UNAVAILABLE.to_owned())?;
+    let mut out = serde_json::to_value(PhoneThreadPage::of_wire(page).map_err(|_| UNAVAILABLE)?)
+        .map_err(|_| UNAVAILABLE.to_owned())?;
     if let Some(ended) = ended {
         out["ended"] = ended;
     }

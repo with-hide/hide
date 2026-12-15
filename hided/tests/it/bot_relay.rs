@@ -41,10 +41,7 @@ impl Relay {
         let relay =
             hide_relay::Relay::new(hide_relay::limits::Limits::default(), None, |_| {}).unwrap();
         let task = tokio::spawn(async move {
-            relay
-                .serve(listener, std::future::pending())
-                .await
-                .unwrap();
+            relay.serve(listener, std::future::pending()).await.unwrap();
         });
         Self {
             url: format!("ws://127.0.0.1:{port}/ws"),
@@ -269,7 +266,11 @@ async fn outside_hide_cli_joins_talks_and_stays_inside_its_one_bot_through_the_r
     // control characters.
     let drawn = outside.run_with(&["bot", "read", "1"], &relay_env);
     assert!(drawn.ok, "{}", drawn.out);
-    assert!(drawn.out.contains("check @secret-repo please"), "{}", drawn.out);
+    assert!(
+        drawn.out.contains("check @secret-repo please"),
+        "{}",
+        drawn.out
+    );
     assert!(drawn.out.contains("files: notes.md"), "{}", drawn.out);
 
     // Refusals: another bot's name, --file (D7), --from, and every non-bot command.

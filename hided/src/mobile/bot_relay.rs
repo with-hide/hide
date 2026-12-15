@@ -226,12 +226,7 @@ pub(super) async fn serve_socket(
 
 /// `hide bot join` through the relay: the core judges the code, whatever
 /// this door refused before it.
-async fn join(
-    mobile: &Arc<Mobile>,
-    connection: u64,
-    code: String,
-    key: &str,
-) -> BotServerMessage {
+async fn join(mobile: &Arc<Mobile>, connection: u64, code: String, key: &str) -> BotServerMessage {
     let key_sha256 = key_hash(key);
     let core = Arc::clone(&mobile.config.core);
     let joined = tokio::task::spawn_blocking(move || {
@@ -259,10 +254,8 @@ async fn run(
     let key_sha256 = key_hash(key);
     let core = Arc::clone(&mobile.config.core);
     let asked = key_sha256.clone();
-    let status = tokio::task::spawn_blocking(move || {
-        core.access(Call::Status { key_sha256: asked })
-    })
-    .await;
+    let status =
+        tokio::task::spawn_blocking(move || core.access(Call::Status { key_sha256: asked })).await;
     let status = match status {
         Ok(Ok(status)) => status,
         _ => return Some(refuse(mobile, connection, "bot_relay.auth_refused")),
@@ -509,7 +502,10 @@ mod tests {
         assert!(!*r2.borrow_and_update());
         drop((g1, g2));
         assert!(mobile.relay_needed(), "the other connections still stand");
-        assert!(mobile.keep_alive(), "a standing connection keeps Hide running");
+        assert!(
+            mobile.keep_alive(),
+            "a standing connection keeps Hide running"
+        );
         for (n, _) in others.iter().enumerate() {
             mobile
                 .config
