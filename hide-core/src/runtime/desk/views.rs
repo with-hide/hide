@@ -520,9 +520,12 @@ impl Runtime {
             DeskSlot::Thread(shown)
         };
         let renamed = self.desk.front == DeskSlot::Room && old && self.desk_number(slot) != room;
-        self.desk.legacy_room = old.then_some(room);
+        // A numberless open follows the last room named by either window.
+        self.desk.legacy_room = Some(room);
         let moved = self.set_front_desk(slot);
-        let migrated = self.take_shared_tabs(room);
+        // Older windows also report the hidden default room at startup.
+        // Only a numbered report tells us the room was actually shown.
+        let migrated = payload.desk.is_some() && self.take_shared_tabs(room);
         if migrated || renamed {
             self.desk_views_changed(migrated);
             if shown == room {
@@ -1606,7 +1609,7 @@ mod tests {
             })
             .unwrap();
         for _ in 0..2 {
-            front(&mut runtime, json!({"bot": "hide", "thread": null}));
+            front(&mut runtime, json!({"bot": "hide", "desk": room}));
         }
         let joined = runtime.desk_layout(slot).unwrap();
         assert_eq!(joined.display_count(), 2);
@@ -1704,7 +1707,7 @@ mod tests {
     }
 
     #[test]
-    fn an_older_window_names_an_empty_room_and_only_the_first_room_gets_legacy_tabs() {
+    fn only_the_first_visible_numbered_room_gets_legacy_tabs() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _received) = started(root.path());
         with_views(root.path(), &mut runtime);
@@ -1718,6 +1721,13 @@ mod tests {
         let file = shared.new_display("/p/other.md", super::DisplayKind::File, None, false);
         shared.append(&area, file).unwrap();
 
+        // The old window's automatic report while still in a workspace
+        // must not preempt the first room a new window actually displays.
+        front(&mut runtime, json!({"bot": "hide", "thread": null}));
+        assert_eq!(runtime.desk.stored.views.display_count(), 1);
+        assert!(runtime.desk_views().is_none());
+        let other = hide_kit::layout::DESK_CONVERSATION_BASE + 1;
+        front(&mut runtime, json!({"bot": "b1", "desk": other}));
         front(&mut runtime, json!({"bot": "b1", "thread": null}));
         runtime.publish_desk_view();
         let view = runtime.snapshot.desk_view.as_ref().unwrap();
@@ -1754,6 +1764,32 @@ mod tests {
     }
 
     #[test]
+    fn a_numberless_open_uses_the_last_room_even_when_a_newer_window_named_it() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        with_views(root.path(), &mut runtime);
+        call(
+            &mut runtime,
+            json!({"bot_create": {"name": "Other", "agent": "claude"}}),
+        )
+        .unwrap();
+        let other = hide_kit::layout::DESK_CONVERSATION_BASE + 1;
+        front(&mut runtime, json!({"bot": "hide", "thread": null}));
+        front(&mut runtime, json!({"bot": "b1", "desk": other}));
+        let open = serde_json::from_value(json!({
+            "kind": "card", "thread": null,
+            "card": {"kind": "mission", "mission": "m-39"}
+        }))
+        .unwrap();
+        runtime.desk_view_open(open);
+        let saved = &runtime.desk.stored.thread_views;
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].thread, other);
+        let alias = runtime.desk_key(DeskSlot::Room);
+        assert_eq!(runtime.desk_views_at(&alias), Some(&saved[0].views));
+    }
+
+    #[test]
     fn a_full_conversation_desk_takes_the_next_shared_tab_when_one_closes() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
@@ -1784,7 +1820,7 @@ mod tests {
             let file = shared.new_display(path, super::DisplayKind::File, None, false);
             shared.append(&area, file).unwrap();
         }
-        front(&mut runtime, json!({"bot": "hide", "thread": null}));
+        front(&mut runtime, json!({"bot": "hide", "desk": room}));
         let views = runtime.desk_layout(slot).unwrap();
         assert_eq!(views.display_count(), cap);
         assert_eq!(views.displays().last().unwrap().path, "/p/a.md");
