@@ -98,6 +98,8 @@ export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn, siz
     return <BotAskFold answered={answer !== null} question={item.screen === undefined ? item.question : askedParts(item.question).line} size={size} by={attributedAnswer(answer)} data-desk-item="ask" data-desk-ask-card={answer ? "answered" : "replaced"} data-desk-ask-answer={answer ? (answer.choice === null ? "own" : String(answer.choice)) : undefined} />;
   }
   const session: DeskSessionRef | null = item.session ? { name: item.session.name, mark: null, agent_kind: null, pane_id: item.session.pane_id } : null;
+  // Hide's own question takes one of its two answers; anything else is said in the thread's box, and answers no.
+  const offersOwn = item.screen === undefined;
   const go = onSession && item.session?.pane_id ? () => onSession(item.session!.pane_id) : undefined;
   const touch = size === "touch" ? "min-h-(--size-touch-target)" : undefined;
   const title = who ? t("desk.botAsk.titleBy", { name: who }) : t("desk.botAsk.title");
@@ -151,10 +153,10 @@ export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn, siz
           </Button>
         </div>
       ) : null}
-      {go || own === null ? (
+      {go || (own === null && offersOwn) ? (
         <div className="flex flex-wrap items-center justify-end gap-sm">
           {go ? <Button variant="text" size="inline" className={cn("text-caption", touch)} data-desk-ask-go="true" onClick={go}>{t("desk.botAsk.session")}</Button> : null}
-          {own === null ? <Button variant="text" size="inline" className={cn("text-caption", touch)} disabled={sending} data-desk-ask-own-open="true" onClick={() => { setPressed(true); setOwn(""); }}>{t("desk.botAsk.own")}</Button> : null}
+          {own === null && offersOwn ? <Button variant="text" size="inline" className={cn("text-caption", touch)} disabled={sending} data-desk-ask-own-open="true" onClick={() => { setPressed(true); setOwn(""); }}>{t("desk.botAsk.own")}</Button> : null}
         </div>
       ) : null}
     </section>

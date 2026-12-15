@@ -166,7 +166,7 @@ export type FinalCard = {
   facts: FinalFacts;
 };
 
-export const squash = (text: string): string => text.replace(/[​﻿\s]/g, "");
+export const squash = (text: string): string => text.replace(/[\u200b\ufeff\s]/g, "");
 /** An entry of a list as its words say it. */
 export const entryWords = (node: AdNode): string => {
   const inside = innerText(node);

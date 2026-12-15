@@ -28,7 +28,7 @@ const YES = /^(ok|okay|yes|confirm|continue|proceed|확인|예|네|계속|계속
 const TAKEN = words("received|submitted|sent|posted|published|paid|deleted|removed|success|successful|successfully|thank you|thanks|complete|completed", "완료|접수|제출(되|했|됐)|등록(되|했|됐)|전송(되|했|됐)|게시(되|했|됐)|삭제(되|했|됐)|결제(되|했|됐)|보냈|감사합니다|받았|完了|受け付け|送信しました|ありがとう|成功|已发送|已提交|已收到|感谢");
 const FAILED = words("error|fail|failed|failure|invalid|required|try again|not (sent|submitted|received|saved|posted|complete)|could not|unable|denied|pending", "오류|실패|못했|못 했|않았|않습|없습니다|다시 시도|입력해|필수|대기|エラー|失敗|できません|もう一度|错误|失败|重试|无法");
 
-export const plain = (label: string | undefined): string => (label ?? "").replace(/[​﻿]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+export const plain = (label: string | undefined): string => (label ?? "").replace(/[\u200b\ufeff]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 
 /** A label alone, without the shortcut a button adds to it and the ending Korean puts after the act. */
 const bare = (label: string | undefined): string => plain(label).replace(/\s*\([^)]*\)$/, "").replace(/(하기|합니다)$/, "").trim();

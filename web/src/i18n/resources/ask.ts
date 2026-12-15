@@ -268,7 +268,7 @@ const zhCN = {
   "ask.mini.final.changed.text": "内容变了，没有执行",
   "ask.mini.final.changed.control": "按钮变了，没有执行",
   "ask.mini.final.changed.around": "画面变了，没有执行",
-  "ask.mini.final.byHand": "最后一步请您亲自点击",
+  "ask.mini.final.byHand": "最后一步请你亲自点击",
   "ask.mini.final.notDone": "没能点击，没有执行",
 } satisfies Catalog<typeof askEnglish>;
 
