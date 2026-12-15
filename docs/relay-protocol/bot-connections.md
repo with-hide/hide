@@ -21,6 +21,10 @@ The JSON is `{v: 1, device_key, noise_key, room, code}` with unknown fields reje
 - `room`: base64url of SHA-256 of the raw `device_key`; the decoder checks `room == room_id(device_key)` as QR v2 does.
 - `code`: 16 random bytes encoded in unpadded base64url (22 characters, matching QR v2), valid for ten minutes in the Mac's memory only and spent on first join.
 
+`hide bot join` accepts only this whole `hb1-…` invite, on loopback as well as over the relay.
+A bare 12-character code, its spaced or hyphenated form, and the inner 22-character code alone return `access_code_invalid` and ask the caller to copy the code again from the bot overview.
+The core and the relay message read only the canonical base64url inner code.
+
 The invite carries no secret other than the single-use `code`; neither the code nor the invite reaches the relay's control messages, logs or error strings.
 
 ### Application messages inside Noise

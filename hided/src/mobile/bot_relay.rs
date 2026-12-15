@@ -436,12 +436,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn relay_needed_follows_bot_demand_without_opening_the_direct_door() {
+    async fn relay_socket_needed_follows_bot_demand_without_opening_the_direct_door() {
         let dir = tempfile::tempdir().unwrap();
         let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
         let mobile = super::super::test_mobile_from(dir.path(), &gate, false, Arc::default());
-        assert!(!mobile.wanted());
-        assert!(!mobile.relay_needed());
+        assert!(!mobile.phone_roads_wanted());
+        assert!(!mobile.relay_socket_needed());
 
         // Creating a bot invite turns on relay demand without enabling the direct door.
         let code = crate::access::fresh_code().unwrap();
@@ -456,8 +456,8 @@ mod tests {
                 mode: Mode::Bot { bot: "hide".into() },
             })
             .unwrap();
-        assert!(mobile.relay_needed());
-        assert!(!mobile.wanted());
+        assert!(mobile.relay_socket_needed());
+        assert!(!mobile.phone_roads_wanted());
         assert!(mobile.keep_alive(), "a live invite keeps Hide running");
 
         // Joining turns it into a standing bot connection; session caps and revoke work.
@@ -471,8 +471,8 @@ mod tests {
                 program: None,
             })
             .unwrap();
-        assert!(mobile.relay_needed());
-        assert!(!mobile.wanted());
+        assert!(mobile.relay_socket_needed());
+        assert!(!mobile.phone_roads_wanted());
 
         let (g1, mut r1) = mobile.register_bot(1, id.clone()).expect("first slot");
         assert!(matches!(
@@ -529,7 +529,7 @@ mod tests {
         // Only the ended connection's session closes.
         assert!(!*r2.borrow_and_update());
         drop((g1, g2));
-        assert!(mobile.relay_needed(), "the other connections still stand");
+        assert!(mobile.relay_socket_needed(), "the other connections still stand");
         assert!(
             mobile.keep_alive(),
             "a standing connection keeps Hide running"
@@ -543,7 +543,7 @@ mod tests {
                 })
                 .unwrap();
         }
-        assert!(!mobile.relay_needed());
+        assert!(!mobile.relay_socket_needed());
         assert!(!mobile.keep_alive(), "with none left Hide may go idle");
         mobile.shutdown().await;
     }

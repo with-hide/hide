@@ -15,13 +15,6 @@ pub const MAX_CONNECTIONS: usize = 16;
 pub const MAX_INVITES: usize = 4;
 /// How long a made bot's code joins it, from its making or its new code.
 pub const INVITE_TTL_MS: u64 = 10 * 60_000;
-/// A code's length in [`CODE_ALPHABET`] characters: sixty random bits, which
-/// no program of the account guesses over the private socket in ten
-/// minutes, so a wrong code needs no count of its own.
-pub const CODE_LEN: usize = 12;
-/// Crockford's base 32: digits and capitals without I, L, O and U, so a code
-/// reads the same aloud and in any font.
-pub const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// How many ended requests and connections are remembered, through every
 /// save and restart, so each command of a tool says why it ended until it
 /// requests again; past it the oldest goes first and reads as never known.
@@ -101,18 +94,6 @@ pub fn valid_key(key: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// A code as a program wrote it, in its one form: capitals, without the
-/// dashes and spaces it is shown with; `None` when it is not a code.
-pub fn normalize_code(text: &str) -> Option<String> {
-    let code: String = text
-        .chars()
-        .filter(|character| !matches!(character, '-' | ' '))
-        .map(|character| character.to_ascii_uppercase())
-        .collect();
-    (code.len() == CODE_LEN && code.bytes().all(|byte| CODE_ALPHABET.contains(&byte)))
-        .then_some(code)
-}
-
 /// A relay invite's one-time code: 16 random bytes in unpadded base64url
 /// (22 characters, matching QR v2 and `hide_relay_protocol::bot::valid_code`).
 pub const RELAY_CODE_BYTES: usize = 16;
@@ -129,24 +110,10 @@ pub fn valid_relay_code(code: &str) -> bool {
     bytes.len() == RELAY_CODE_BYTES && URL_SAFE_NO_PAD.encode(&bytes) == code
 }
 
-/// Normalizes an invite code: a 16-byte unpadded base64url code verbatim,
-/// or a legacy 12-character Crockford base32 code (`normalize_code`).
+/// Trims the surrounding whitespace of a canonical base64url invite code.
 pub fn normalize_invite_code(text: &str) -> Option<String> {
     let trimmed = text.trim();
-    if valid_relay_code(trimmed) {
-        Some(trimmed.to_owned())
-    } else {
-        normalize_code(trimmed)
-    }
-}
-
-/// A code as the screen and the sentence show it: groups of four.
-pub fn spaced_code(code: &str) -> String {
-    code.as_bytes()
-        .chunks(4)
-        .map(|group| String::from_utf8_lossy(group).into_owned())
-        .collect::<Vec<_>>()
-        .join("-")
+    valid_relay_code(trimmed).then(|| trimmed.to_owned())
 }
 
 /// Whether two bot names are the same name: a home keeps `<name>.key`, and
@@ -517,13 +484,13 @@ pub(crate) fn decode_store(bytes: &[u8]) -> Result<(Stored, bool), String> {
 /// closes open relay sessions at once) and when the last pending invite
 /// expires (so the relay comes up for an invite and stops once it lapses).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct RelayDemand {
+pub struct BotRelayDemand {
     pub connections: Vec<String>,
     pub invite_until_ms: Option<u64>,
 }
 
-impl RelayDemand {
-    pub fn needed(&self, now_ms: u64) -> bool {
+impl BotRelayDemand {
+    pub fn is_live(&self, now_ms: u64) -> bool {
         !self.connections.is_empty() || self.invite_until_ms.is_some_and(|until| now_ms < until)
     }
 
@@ -590,8 +557,8 @@ impl Access {
     /// The standing bot connections and latest invite deadline for the relay
     /// supervisor and bot door. Legacy converted keys are local-only and never
     /// keep the relay up.
-    pub fn relay_demand(&self) -> RelayDemand {
-        RelayDemand {
+    pub fn bot_relay_demand(&self) -> BotRelayDemand {
+        BotRelayDemand {
             connections: self
                 .connections
                 .iter()
@@ -1292,8 +1259,8 @@ mod tests {
         assert!(!is_checkoutless_context(&workspace));
     }
 
-    const CODE: &str = "K7Q4MZ2PX3RD";
-    const OTHER_CODE: &str = "0123456789AB";
+    const CODE: &str = "EREREREREREREREREREREQ";
+    const OTHER_CODE: &str = "IiIiIiIiIiIiIiIiIiIiIg";
 
     fn connect(access: &mut Access, n: u8) {
         access
@@ -1468,18 +1435,7 @@ mod tests {
     }
 
     #[test]
-    fn a_code_reads_in_one_form_and_never_reaches_a_debug_line() {
-        assert_eq!(normalize_code("k7q4-mz2p-x3rd").as_deref(), Some(CODE));
-        assert_eq!(normalize_code("K7Q4 MZ2P X3RD").as_deref(), Some(CODE));
-        assert_eq!(spaced_code(CODE), "K7Q4-MZ2P-X3RD");
-        for wrong in [
-            "K7Q4-MZ2P",
-            "K7Q4-MZ2P-X3RDX",
-            "I7Q4-MZ2P-X3RD",
-            "K7Q4-MZ2P-X3R!",
-        ] {
-            assert_eq!(normalize_code(wrong), None, "{wrong}");
-        }
+    fn a_code_never_reaches_a_debug_line() {
         let mut access = Access::default();
         access
             .invite(id(1), CODE.into(), "hermes", bot(), 0)
@@ -1885,19 +1841,18 @@ mod tests {
         bad.pop();
         bad.push('B');
         assert!(!valid_relay_code(&bad));
-        assert_eq!(
-            normalize_invite_code("k7q4-mz2p-x3rd"),
-            Some("K7Q4MZ2PX3RD".into())
-        );
+        for old in ["K7Q4MZ2PX3RD", "K7Q4-MZ2P-X3RD", "K7Q4 MZ2P X3RD"] {
+            assert_eq!(normalize_invite_code(old), None, "{old}");
+        }
     }
 
     #[test]
-    fn relay_codes_and_relay_demand_track_invites_and_connections() {
+    fn relay_codes_and_bot_relay_demand_track_invites_and_connections() {
         let code_a = URL_SAFE_NO_PAD.encode([1u8; RELAY_CODE_BYTES]);
         let code_b = URL_SAFE_NO_PAD.encode([2u8; RELAY_CODE_BYTES]);
         let key_sha = key_hash(&format!("{:064x}", 7));
         let mut access = Access::default();
-        assert!(!access.relay_demand().needed(100));
+        assert!(!access.bot_relay_demand().is_live(100));
 
         access
             .invite(
@@ -1910,32 +1865,32 @@ mod tests {
                 100,
             )
             .unwrap();
-        let demand = access.relay_demand();
+        let demand = access.bot_relay_demand();
         assert!(demand.connections.is_empty());
         assert_eq!(demand.invite_until_ms, Some(100 + INVITE_TTL_MS));
-        assert!(demand.needed(100));
-        assert!(!demand.needed(100 + INVITE_TTL_MS));
+        assert!(demand.is_live(100));
+        assert!(!demand.is_live(100 + INVITE_TTL_MS));
 
         access
             .renew("00000000000000a1", code_b.clone(), 500)
             .unwrap();
         assert_eq!(
-            access.relay_demand().invite_until_ms,
+            access.bot_relay_demand().invite_until_ms,
             Some(500 + INVITE_TTL_MS)
         );
         assert!(access.join(&code_a, &key_sha, None, 600).is_err());
 
         let joined = access.join(&code_b, &key_sha, None, 600).unwrap();
         assert!(joined.created);
-        let demand = access.relay_demand();
+        let demand = access.bot_relay_demand();
         assert_eq!(demand.connections, vec!["00000000000000a1"]);
         assert_eq!(demand.invite_until_ms, None);
-        assert!(demand.needed(999_999_999));
+        assert!(demand.is_live(999_999_999));
         assert!(demand.stands("00000000000000a1"));
 
         access.revoke("00000000000000a1").unwrap();
-        let demand = access.relay_demand();
-        assert!(!demand.needed(700));
+        let demand = access.bot_relay_demand();
+        assert!(!demand.is_live(700));
         assert!(!demand.stands("00000000000000a1"));
     }
 }

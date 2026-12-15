@@ -403,7 +403,9 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
     // again sends that key.
     let kept = "7".repeat(64);
     put_join(&tool, &code, &kept);
-    let blocked = tool.run(&["bot", "join", "0123456789AB", "--json"]);
+    let other = window.call(json!({"call": "invite", "name": "other", "mode": {"kind":"bot","bot":"hide"}})).await;
+    let other_code = other["payload"]["value"]["code"].as_str().unwrap();
+    let blocked = tool.run(&["bot", "join", other_code, "--json"]);
     assert!(!blocked.ok, "{}", blocked.out);
     assert_eq!(blocked.json()["error"]["code"], "bot_join_pending");
     assert!(
@@ -516,7 +518,7 @@ async fn local_commands_run_as_the_operator_without_requesting_a_connection() {
     assert!(!hide_kit::layout::access_keys(&tool.home).exists());
     let old_code = tool.run(&["bot", "join", "K7Q4-MZ2P-X3RD", "--json"]);
     old_code.refused("access_code_invalid");
-    assert!(old_code.out.contains("directly") && old_code.out.contains("bot overview"));
+    assert!(old_code.out.contains("Copy the code again from the bot overview"));
     for args in [
         &["access", "status", "--json"][..],
         &["access", "list", "--json"],
@@ -578,12 +580,8 @@ async fn local_commands_run_as_the_operator_without_requesting_a_connection() {
 fn put_join(tool: &Tool, code: &str, kept: &str) {
     let folder = hide_kit::layout::access_keys(&tool.home);
     hide_platform::fs::private::create_dir_all(&folder).unwrap();
-    let payload = match hide_relay_protocol::bot::BotInvite::decode(code) {
-        Ok(parsed) => {
-            json!({"schema_version": 1, "code": parsed.code, "key": kept, "invite": code})
-        }
-        Err(_) => json!({"schema_version": 1, "code": code.replace('-', ""), "key": kept}),
-    };
+    let parsed = hide_relay_protocol::bot::BotInvite::decode(code).unwrap();
+    let payload = json!({"schema_version": 1, "code": parsed.code, "key": kept, "invite": code});
     hide_platform::fs::atomic::write_file(
         &folder.join("join.pending"),
         payload.to_string().as_bytes(),
@@ -643,15 +641,6 @@ async fn earlier_keys_convert_on_the_first_command_without_claiming_a_bot_seat()
         assert!(first.ok, "schema {schema}: {}", first.out);
         assert!(!tool.key_file("waiting", "request").exists());
         assert!(tool.key_file("nightly", "key").exists());
-        if schema == 3 {
-            // A join accepted before the upgrade may still be waiting for its answer.
-            let retry = Tool::new(root.path(), "retry-home");
-            let code = "K7Q4MZ2PX3RD";
-            put_join(&retry, code, &key);
-            let joined = retry.run(&["bot", "join", code, "--json"]).json();
-            assert_eq!(joined["value"]["from"], "nightly", "{joined}");
-            assert!(retry.key_file("nightly", "key").exists());
-        }
         let status = tool.run(&["bot", "status", "--json"]).json();
         assert_eq!(status["value"]["from"], "nightly", "{status}");
         let all = tool.run(&["bot", "status", "--all", "--json"]).json();
@@ -682,12 +671,6 @@ async fn earlier_keys_convert_on_the_first_command_without_claiming_a_bot_seat()
         }
         assert!(tool.run(&["bot", "leave", "--json"]).ok);
         assert!(!tool.key_file("nightly", "key").exists());
-        if schema == 3 {
-            let retry = Tool::new(root.path(), "retry-home");
-            retry
-                .run(&["bot", "status", "--json"])
-                .refused("access_revoked");
-        }
         assert!(tool.run(&["agent", "list"]).ok);
         drop(running);
     }
@@ -700,7 +683,10 @@ async fn bot_keys_are_private_stay_scoped_and_end_on_disconnect_or_leave() {
     let running = hided::start_daemon(env.clone()).await.unwrap();
     let mut window = Window::open(&running).await;
     let old = Tool::new(root.path(), "morning-home");
-    put_join(&old, "K7Q4MZ2PX3RD", &"3".repeat(64));
+    let expired = window.call(json!({"call":"invite", "name":"expired", "mode":{"kind":"bot","bot":"hide"}})).await;
+    let expired_value = &expired["payload"]["value"];
+    put_join(&old, expired_value["code"].as_str().unwrap(), &"3".repeat(64));
+    window.send("access_invite_cancel", json!({"id": expired_value["id"]})).await;
     let (tool, id) = joined(
         root.path(),
         &mut window,

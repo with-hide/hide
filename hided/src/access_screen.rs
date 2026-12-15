@@ -248,7 +248,7 @@ mod tests {
     fn a_call_this_cannot_read_is_refused_before_the_core_is_asked() {
         for payload in [
             json!({"request_id": "r3", "call": {"call": "approve", "id": "a"}}),
-            json!({"request_id": "r3", "call": {"call": "invite", "name": "x", "mode": {"kind": "own"}, "code": "K7Q4MZ2PX3RD"}}),
+            json!({"request_id": "r3", "call": {"call": "invite", "name": "x", "mode": {"kind": "own"}, "code": "EREREREREREREREREREREQ"}}),
             json!({"request_id": "r3"}),
             json!({"call": {"call": "code", "id": "a"}}),
         ] {
