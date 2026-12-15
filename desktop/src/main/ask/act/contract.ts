@@ -160,7 +160,7 @@ export type PhysicalTarget = {
   parts: ElementIdentity[];
   /** Each part's place in the tree: the index of each child on the way down to it. */
   at: number[][];
-  /** The container a click's element sits in, or what the wheel scrolls, whole. */
+  /** All that shows of the page, or the window, a click's element is on, or of what the wheel scrolls. */
   around: string;
   /** What that sits in, up to the window, each by itself. */
   line: string;

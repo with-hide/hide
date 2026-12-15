@@ -1723,6 +1723,8 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
         snapshot.tree.children!.push({ role: "dialog", bounds: { x: 600, y: 400, width: 200, height: 200 }, children: [{ ref_id: "@s9:e9", role: "button", name: "Send", available_actions: ["Click"], bounds: { ...bounds! } }] });
       },
     ],
+    "the words of the row it is for are another's": [(snapshot) => Object.assign(snapshot.tree.children![0]!.children![0]!, { value: "another message" })],
+    "what is selected in another list is another": [(snapshot) => Object.assign(snapshot.tree.children![0]!.children![0]!, { states: ["selected"] })],
     "it is gone and one of its kind stands elsewhere": [(snapshot) => Object.assign(composerRow(snapshot).children![1]!, { bounds: { x: 600, y: 520, width: 40, height: 40 } })],
   };
   for (const [what, [change, window]] of Object.entries(others)) {
@@ -1730,6 +1732,17 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
       expect(await allowed(clickable(), click, change, window)).toMatchObject({ mouse: [], outcome: { outcome: "failed", code: "target_moved" } });
     });
   }
+
+  it("clicks on when only what does not show changed: a copy beside the window, a hidden part, the browser's own bars", async () => {
+    const beside = await allowed(clickable(), click, (snapshot) => {
+      const button = composerRow(snapshot).children![1]!;
+      snapshot.tree.children!.push({ ...button, ref_id: "@s9:e8", bounds: { ...button.bounds!, x: 840 } }, { role: "dialog", name: "Closed", states: ["hidden"], bounds: { x: 600, y: 400, width: 200, height: 200 } });
+    });
+    expect(beside.mouse).toEqual([[660, 520]]);
+    // The tab strip's figures change with every read.
+    const browser = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click);
+    expect(browser.mouse).toEqual([[660, 520]]);
+  });
 
   it("clicks nothing on another of its name it would reach step by step, half a box at a time", async () => {
     const harness = makeHarness({

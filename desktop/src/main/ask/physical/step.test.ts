@@ -372,6 +372,21 @@ describe("a screen that is not the one the operator was asked about", () => {
     });
   }
 
+  it("turns no wheel when a row of the list, what holds it, or what stands at the point is another", async () => {
+    const list = (root: AdNode) => root.children!.find((node) => node.name === "Chats")!;
+    for (const [change, check] of [
+      [(root: AdNode) => void (list(root).children = [{ role: "listitem", name: "New", bounds: { x: 120, y: 200, width: 360, height: 40 } }]), "around"],
+      [(root: AdNode) => void (root.name = "Archive"), "line"],
+      [(root: AdNode) => void root.children!.push({ role: "group", name: "Banner", bounds: { x: 120, y: 380, width: 360, height: 40 } }), "beside"],
+    ] as const) {
+      const w = world({ change });
+      expect(await run(scroll, w)).toMatchObject({ outcome: "failed", code: "target_moved", check });
+      expect(acts(w)).toEqual([]);
+    }
+    // What changed elsewhere in the window is nothing to a wheel.
+    expect((await run(scroll, world({ twin: true }))).outcome).toBe("unconfirmed");
+  });
+
   it("clicks nothing while another window stands over the point, and goes on when one stands elsewhere or behind", async () => {
     const over: AdWindow = { id: "w-over", title: "Palette", app_name: "Other", pid: 13, bounds: { x: 460, y: 120, width: 50, height: 50 }, is_focused: false };
     for (const bounds of [over.bounds, undefined]) {

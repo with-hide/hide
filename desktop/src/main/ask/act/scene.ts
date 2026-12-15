@@ -13,7 +13,7 @@ import type { AdNode, AdRect, AdSnapshot } from "../agentDesktop";
 import { hiddenByState } from "../roles";
 import { holds, intersect } from "../rect";
 import { isSendControl, type PhysicalPoint, type PhysicalTarget } from "./contract";
-import { alike, effectScope, isNodeVisible, nodesWhere, PRESSED_ROLES, scrolls, scrollsOnly, shownWhole } from "./ladders";
+import { alike, isNodeVisible, nodesWhere, PAGE_ROLES, PRESSED_ROLES, scrolls, scrollsOnly, shownWhole } from "./ladders";
 
 export type SceneRead = { window: { pid: number; bounds?: AdRect }; snapshot: AdSnapshot };
 
@@ -53,7 +53,12 @@ const own = (node: AdNode): unknown[] => [
   [...(node.available_actions ?? [])].sort(),
   node.bounds,
 ];
-const whole = (node: AdNode): unknown[] => [own(node), node.children_count, node.subtree_truncated, (node.children ?? []).map(whole)];
+/** `node` and all inside it that shows in `frame`, how much the read left out included: what is hidden or beside the window is no part of the screen. */
+function shownIn(frame: AdRect, node: AdNode): unknown[] {
+  const inside = (node.children ?? []).flatMap((child) => shownIn(frame, child));
+  if (hiddenByState(node.states) || (node.bounds && !intersect(node.bounds, frame))) return inside;
+  return [[own(node), node.children_count, node.subtree_truncated, inside]];
+}
 
 /** Where `node` stands in `tree`, as the place of each child on the way down to it, or null when it is not in it. */
 export function placeIn(tree: AdNode, node: AdNode): number[] | null {
@@ -100,8 +105,11 @@ const takesPress = (node: AdNode): boolean => PRESSED_ROLES.has(node.role) || (n
 /**
  * The fingerprint of the step at `places`: the element to click, or the pane
  * and the list in it the wheel is for (none: the whole window). Around a
- * click is the container it sits in (`effectScope`), around a wheel what it
- * scrolls, each whole.
+ * click is all that shows of the page it is on, or of its window when it is
+ * on none: the same button at the same place deletes another item once the
+ * row beside it, or the one selected in another list, is another. A
+ * browser's own bars are no part of its page (a tab's figures change all the
+ * time). A wheel presses nothing: around it is what it scrolls.
  */
 export function sceneOf(read: SceneRead, kind: "click" | "scroll", places: readonly (readonly number[])[], unit: "point" | "pixel"): Scene | SceneRefusal {
   const { tree } = read.snapshot;
@@ -118,7 +126,7 @@ export function sceneOf(read: SceneRead, kind: "click" | "scroll", places: reado
   const point = pointIn(shownPart(frame, [...line.filter((node) => node.bounds && scrolls(node)), ...parts]), unit);
   if (!point) return "moved";
 
-  const around = !first ? tree : kind === "click" ? effectScope(tree, first) : first;
+  const around = kind === "click" ? (line.find((node) => PAGE_ROLES.has(node.role)) ?? tree) : (first ?? tree);
   const inAround = new Set(nodesWhere(around, () => true));
   const standing = nodesWhere(tree, (node) => standsAt(node, point));
   const beside = standing.filter((node) => !line.includes(node) && !inAround.has(node));
@@ -137,7 +145,7 @@ export function sceneOf(read: SceneRead, kind: "click" | "scroll", places: reado
       frame,
       parts: parts.map(({ role, name, description, bounds }) => ({ role, name, description, bounds })),
       at: places.map((place) => [...place]),
-      around: digest(whole(around)),
+      around: digest(shownIn(frame, around)),
       line: digest(line.filter((node) => !inAround.has(node)).map(own)),
       beside: digest(beside.map(own)),
       complete: read.snapshot.complete,

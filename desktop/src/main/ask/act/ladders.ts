@@ -592,7 +592,7 @@ export function isWritable(node: AdNode): boolean {
 }
 
 /** Roles of the page a browser or a web app shows (a web area on macOS, a document on Windows). */
-const PAGE_ROLES: ReadonlySet<string> = new Set(["webarea", "document"]);
+export const PAGE_ROLES: ReadonlySet<string> = new Set(["webarea", "document"]);
 
 /**
  * The parts of a window its message boxes are in: its pages when it shows
