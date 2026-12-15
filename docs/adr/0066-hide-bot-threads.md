@@ -23,7 +23,7 @@ A draft sends `start: {conversation, item}` and an intent with its first words.
 Only a message or reply in that bot's conversation qualifies.
 Retries return the same thread.
 Its `origin` records the item, opener and request location.
-Shortcuts and [work the bot opens](../delivery/identities-and-views.md#delegating-from-the-conversation) return a result to the conversation.
+Shortcuts and [work the bot opens or requests](../delivery/identities-and-views.md#delegating-from-the-conversation) return a result to the conversation.
 Drafts and automation runs finish in the thread.
 Pages link items to threads, which can quote a start even after it moves to a part.
 Every adapter gets the latest 64 KiB of text through that message in placement order, with a read command if cut.

@@ -3263,7 +3263,7 @@ impl Runtime {
             detail,
         });
         // The notice is the read mark even if no reply was written.
-        if notice == DeskNotice::TurnFailed
+        if matches!(notice, DeskNotice::TurnFailed | DeskNotice::HostStopped)
             && let Some(line) = self.desk.threads.line_mut(thread)
         {
             line.mark_for_reading(id);

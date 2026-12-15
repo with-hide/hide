@@ -539,11 +539,25 @@ mod tests {
         let (mut runtime, rx) = started(root.path());
         call(&mut runtime, json!({"send":{"text":"job","start":"new"}})).unwrap();
         let job = sent(&rx);
-        opened(&mut runtime, job.adapter);
-        runtime.test_seat_report(SeatReport::TurnEnded {
-            tag: job.tag,
-            outcome,
-        });
+        let grant = opened(&mut runtime, job.adapter);
+        let report = if matches!(outcome, TurnOutcome::Ended) {
+            use super::super::seat::{EndCause, TurnEnd};
+            SeatReport::Ended {
+                grant,
+                cause: EndCause::Crashed,
+                detail: None,
+                turn: Some(TurnEnd {
+                    tag: job.tag,
+                    outcome,
+                }),
+            }
+        } else {
+            SeatReport::TurnEnded {
+                tag: job.tag,
+                outcome,
+            }
+        };
+        runtime.test_seat_report(report);
         let section = runtime.snapshot.desk_threads.as_ref().unwrap();
         assert_eq!(section.reads, [job.thread]);
         assert_eq!(section.rows[0].state, DeskThreadState::Stopped);
