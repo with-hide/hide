@@ -49,6 +49,11 @@ impl PaneViewing {
     pub(super) fn shown(&self) -> impl Iterator<Item = &String> {
         self.since.keys()
     }
+
+    /// Whether a window shows `pane_id` outside its tab now.
+    pub(super) fn shows(&self, pane_id: &str) -> bool {
+        self.since.contains_key(pane_id)
+    }
 }
 
 impl Runtime {
