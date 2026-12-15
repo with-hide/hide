@@ -44,11 +44,15 @@ export type NowSection = NowPart & { lines: NowLine[] };
 
 const movedAt = (row: DeskThreadRow | null): number => row?.moved_at_unix_ms ?? row?.last_at_unix_ms ?? 0;
 
+/** Whether a row is in a group of its bot's only while it asks: something outside Hide wrote it, so its place is `외부 대화` (contract B17). */
+export const fromOutside = (row: Pick<DeskThreadRow, "source">): boolean => row.source !== undefined && row.source !== null;
+
 /**
  * What goes on now with bot `bot` (null on a core before many bots, whose one room takes every thread): each group the core counts a
  * thread of it in, with that group's threads from the section's list of the same name, newest first. A thread is the
- * bot's by its 내 차례 line or its row; one the window holds neither of (a row left out past the section's live rows) is
- * counted by the core but cannot be listed under a bot.
+ * bot's by its 내 차례 line or its row, and one from outside is in no group but 내 차례, as the core counts it. A thread the
+ * window holds neither of (a finished one left out past the section's live rows) is counted and listed once `older`
+ * brings its row.
  */
 export function nowSections(section: DeskThreadsSection | null, counts: DeskThreadCounts | null | undefined, bot: string | null, older: readonly DeskThreadRow[] = []): NowSection[] {
   if (!section) return [];
@@ -58,7 +62,7 @@ export function nowSections(section: DeskThreadsSection | null, counts: DeskThre
       const ask = part.group === "needs_you" ? (asks.get(thread) ?? null) : null;
       const row = threadRow(thread, section, older);
       const of = ask ? rowBot(ask) : row ? rowBot(row) : null;
-      return bot === null || of === bot ? [{ thread, ask, row }] : [];
+      return bot === null || (of === bot && (ask !== null || !row || !fromOutside(row))) ? [{ thread, ask, row }] : [];
     });
     lines.reverse();
     // The core keeps the threads at work in the order they were opened; the one that moved last leads, as its row's time says.

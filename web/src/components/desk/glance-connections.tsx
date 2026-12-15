@@ -1,14 +1,15 @@
 import { EllipsisIcon, KeyboardIcon, PlusIcon } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { callAccess, type MadeBot } from "../../accessCall";
 import type { Actions } from "../../actions";
-import { botThreads } from "../../deskBots";
+import { botThreads, rowBot } from "../../deskBots";
+import { fromOutside } from "../../deskNow";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { requireInterfaceLanguage } from "../../i18n/locale";
 import { agoText, sentenceText } from "../../externalTools";
 import { cn } from "../../lib/utils";
 import { ConnectDialog, SentenceDialog, type ConnectBot } from "../../settings/ConnectDialog";
-import type { AccessConnection, AccessInvite, DeskBotThreads, DeskJob, DeskOutsidePlace, DeskThreadRow, DeskThreadSource } from "../../snapshot";
+import type { AccessConnection, AccessInvite, DeskBotThreads, DeskJob, DeskOutsidePlace, DeskThreadRow, DeskThreadSource, DeskThreadsSection } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { useThreadPages } from "../../useThreadPages";
 import { ConnectionFace } from "../bot-mark";
@@ -26,27 +27,52 @@ import { ThreadRow, type ThreadRowPresses } from "./thread-row";
 // code that waits for its AI, or ran out, is a row over `＋ 연결하기` (PRD external-connections B1, B3, B5). What needs the
 // operator also stands in 개요's 내 차례. Only this machine's own window makes, copies or disconnects (B38).
 
-/** How many places the bot's talk from outside comes from, its line's number: a live connection that has not talked is one. */
-export function outsideCount(own: Pick<DeskBotThreads, "outside" | "outside_more"> | null, sources: readonly DeskThreadRow[], connections: readonly AccessConnection[]): number {
-  return places(own?.outside, sources, connections).length + (own?.outside_more ?? 0);
-}
-
-/** One group: where its talk came from, the connection while it stands, and how many threads came. */
-type Place = DeskOutsidePlace & { connection: AccessConnection | null };
-
-/** The places, as the core lists them, then the connections that have not talked yet. A core before `outside` names the hotkey alone. */
-function places(outside: readonly DeskOutsidePlace[] | undefined, sources: readonly DeskThreadRow[], connections: readonly AccessConnection[]): Place[] {
-  const listed: readonly DeskOutsidePlace[] = outside ?? sources.map((row) => ({ place: "hotkey", threads: 1, last_at_unix_ms: row.last_at_unix_ms }));
-  const of = (place: DeskOutsidePlace) => (place.place === "connection" ? (connections.find((one) => one.id === place.id) ?? null) : null);
-  const talked = new Set(listed.map((place) => place.id));
-  return [...listed.map((place) => ({ ...place, connection: of(place) })), ...connections.filter((one) => !talked.has(one.id)).map((one) => ({ place: "connection" as const, id: one.id, name: one.name, threads: 0, last_at_unix_ms: one.last_used_ms, connection: one }))];
-}
+/** One group: where its talk came from, the connection while it stands, and how many threads came, null until all were read. */
+type Place = Omit<DeskOutsidePlace, "threads"> & { threads: number | null; connection: AccessConnection | null };
 
 /** Whether a thread came from `place`: a connection is its id, a program its name. */
-function cameFrom(row: DeskThreadRow, { place, id, name }: DeskOutsidePlace): boolean {
+function cameFrom(row: DeskThreadRow, { place, id, name }: Pick<DeskOutsidePlace, "place" | "id" | "name">): boolean {
   if (row.source !== place) return false;
   if (place === "connection") return row.opener.kind === "connection" && row.opener.id === id;
   return place !== "program" || (row.opener.kind === "operator" && row.opener.from === name);
+}
+
+/** Where a thread came from, as the core would list it. */
+function placeOf(row: DeskThreadRow): DeskOutsidePlace | null {
+  if (!row.source || row.source === "conversation") return null;
+  const named = row.source === "connection" && row.opener.kind === "connection" ? { id: row.opener.id, name: row.opener.name } : row.source === "program" && row.opener.kind === "operator" && row.opener.from ? { name: row.opener.from } : {};
+  return { place: row.source, ...named, threads: 1, last_at_unix_ms: row.last_at_unix_ms };
+}
+
+/**
+ * The places, as the core lists them; then any other that a thread of `rows` came from, one past the core's cap or every
+ * one on a core before `outside`, its number said once every thread was read (`whole`); then the connections that have
+ * not talked yet.
+ */
+function places(outside: readonly DeskOutsidePlace[], rows: readonly DeskThreadRow[], connections: readonly AccessConnection[], whole: boolean): Place[] {
+  const others: DeskOutsidePlace[] = [];
+  for (const row of rows) {
+    const place = [...outside, ...others].some((one) => cameFrom(row, one)) ? null : placeOf(row);
+    if (place) others.push(place);
+  }
+  const listed = [...outside, ...others];
+  const standing = (place: DeskOutsidePlace) => (place.place === "connection" ? (connections.find((one) => one.id === place.id) ?? null) : null);
+  const talked = new Set(listed.map((place) => place.id));
+  return [
+    ...outside.map((place) => ({ ...place, connection: standing(place) })),
+    ...others.map((place) => ({ ...place, threads: whole ? rows.filter((row) => cameFrom(row, place)).length : null, connection: standing(place) })),
+    ...connections.filter((one) => !talked.has(one.id)).map((one) => ({ place: "connection" as const, id: one.id, name: one.name, threads: 0, last_at_unix_ms: one.last_used_ms, connection: one })),
+  ];
+}
+
+/** The rows the window holds of the bot's talk from outside: its hotkey's conversation first, then the others. */
+export function outsideRows(section: DeskThreadsSection | null, bot: string): DeskThreadRow[] {
+  return [...(section?.sources ?? []), ...(section?.rows ?? []), ...(section?.live_rows ?? [])].filter((row) => fromOutside(row) && rowBot(row) === bot);
+}
+
+/** How many places the bot's talk from outside comes from, its line's number: a live connection that has not talked is one. A core before `outside` names none, so what the window holds (`rows`) does. */
+export function outsideCount(own: Pick<DeskBotThreads, "outside" | "outside_more"> | null, rows: readonly DeskThreadRow[], connections: readonly AccessConnection[]): number {
+  return places(own?.outside ?? [], own?.outside ? [] : rows, connections, true).length + (own?.outside_more ?? 0);
 }
 
 export function OutsideTalks({ bot, sources, connections, invites, own, connectable, jobs, presses, actions, onBack, onFold }: {
@@ -72,7 +98,8 @@ export function OutsideTalks({ bot, sources, connections, invites, own, connecta
   const pages = useThreadPages({ bot: bot.id, outside: true });
   const scroller = useRef<HTMLDivElement>(null);
   const onScroll = useReadOn(scroller, pages);
-  const groups = places(outside, sources, connections);
+  const rows = useMemo(() => [...sources, ...pages.rows], [sources, pages.rows]);
+  const groups = useMemo(() => places(outside ?? [], rows, connections, !pages.more && pages.state === "ready"), [outside, rows, connections, pages.more, pages.state]);
   const waiting = own ? invites : [];
   const nothing = groups.length + waiting.length === 0;
   return (
@@ -80,7 +107,7 @@ export function OutsideTalks({ bot, sources, connections, invites, own, connecta
       {nothing ? <p className="text-body text-muted-foreground" data-desk-outside-empty="true">{t("externalTools.overview.empty")}</p> : null}
       {groups.map((place) => (
         <OutsideGroup key={`${place.place}:${place.id ?? place.name ?? ""}`} place={place} own={own} actions={actions}>
-          {(place.place === "hotkey" ? sources : pages.rows.filter((row) => cameFrom(row, place))).map((row) => <ThreadRow key={row.number} thread={row.number} row={row} jobs={jobs} end="ago" presses={presses} />)}
+          {rows.filter((row) => cameFrom(row, place)).map((row) => <ThreadRow key={row.number} thread={row.number} row={row} jobs={jobs} end="ago" presses={presses} />)}
         </OutsideGroup>
       ))}
       {pages.state !== "ready" ? <ReadState pages={pages} empty={null} /> : null}
@@ -109,7 +136,7 @@ function OutsideGroup({ place, own, actions, children }: { place: Place; own: bo
   const name = place.name ?? t(place.place === "terminal" ? "common.terminal" : "ask.source.hotkey");
   const data = { "data-desk-outside-place": place.place, "data-desk-outside-connection": place.connection?.id };
   // The hotkey's is one conversation, so it says no number; a connection that has not talked says when it last came by.
-  const count = place.place === "hotkey" ? null : place.threads > 0 ? place.threads : null;
+  const count = place.place === "hotkey" ? null : place.threads || null;
   const said = count === null && place.connection ? agoText(place.last_at_unix_ms, now, t, requireInterfaceLanguage(i18n.language)) : count;
   if (!place.connection || !own) return <GlanceGroup name={name} end={<span className="shrink-0 tabular-nums">{said}</span>} label={name} {...data}>{children}</GlanceGroup>;
   const { id } = place.connection;

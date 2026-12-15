@@ -57,9 +57,12 @@ const type = async (words: string) => {
   });
   await settle(250);
 };
-const reads = () => calls.made.map((call) => (call as Extract<DeskThreadCall, { threads: unknown }>).threads);
-const page = (rows: DeskThreadRow[], extra: Partial<DeskThreadsPage> = {}) => ({ ok: true, value: { rows, hits: [], next: null, ...extra } });
+const reads = () => calls.made.flatMap((call) => ("threads" in (call as object) ? [(call as Extract<DeskThreadCall, { threads: unknown }>).threads] : []));
 const spotOf = (one: DeskThreadRow) => ({ at_unix_ms: one.last_at_unix_ms, thread: one.number });
+const page = (rows: DeskThreadRow[], extra: Partial<DeskThreadsPage> = {}) => ({ ok: true, value: { rows, hits: [], next: null, newest: rows[0] ? spotOf(rows[0]) : null, unreadable: [], ...extra } });
+/** The calls that end a search under way, apart from the reads. */
+const stops = () => calls.made.filter((call) => "threads_stop" in (call as object)).length;
+const unreadable = () => document.body.querySelector("[data-desk-threads-unreadable]")?.textContent ?? null;
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
@@ -148,7 +151,7 @@ it("finds a thread by the words written in it, asking on until the core read eve
   };
   await type("썸네일");
   expect([listed(), document.body.querySelector("[data-desk-threads-state]")?.textContent]).toEqual([[2], "Searching…"]);
-  expect(reads()).toEqual([{ bot: "b1", place: "room", filter: null, find: "썸네일", from: null }, { bot: "b1", place: "room", filter: null, find: "썸네일", from: { at_unix_ms: 9, thread: 9, part: 3 } }]);
+  expect(reads()).toEqual([{ bot: "b1", place: "room", filter: null, find: "썸네일", from: null, search: { list: expect.any(String), turn: 1 } }, { bot: "b1", place: "room", filter: null, find: "썸네일", from: { at_unix_ms: 9, thread: 9, part: 3 }, search: reads()[0]!.search }]);
   await act(async () => answer(page([found], { hits: [{ thread: 40, item: 17, text: "지난 썸네일은 글자가 작았어요" }] })));
   await settle();
   expect([listed(), document.body.querySelector("[data-desk-threads-state]")]).toEqual([[2, 40], null]);
@@ -162,9 +165,11 @@ it("drops the answer to words changed since, says when nothing matches, and clea
   await section([row(1, 1), row(2, 2)]);
   await render();
   const waiting: ((value: unknown) => void)[] = [];
-  calls.answer = () => new Promise((resolve) => waiting.push(resolve));
+  calls.answer = (call) => ("threads" in (call as object) ? new Promise((resolve) => waiting.push(resolve)) : { ok: true, value: {} });
   await type("옛 말");
+  expect(stops()).toBe(0);
   await type("새 말");
+  expect(stops(), "the core reads no further for words that went").toBe(1);
   await act(async () => waiting[0]!(page([row(9, 1)], { next: { at_unix_ms: 1, thread: 1 } })));
   await settle();
   expect([listed(), reads()], "the first search ends with the words it was for").toEqual([[], [expect.objectContaining({ find: "옛 말" }), expect.objectContaining({ find: "새 말" })]]);
@@ -204,12 +209,106 @@ it("says a page could not be read where it would stand, and reads on from there 
   expect([listed().length, document.body.querySelector("[data-desk-threads-state]")]).toEqual([50, null]);
 });
 
-it("lists and finds among the rows it holds on a core that does not take the call", async () => {
-  await section([row(1, 1), row(12, 2, { title: "썸네일" })], { more: true, listed: null });
+it("catches up with a thread that moves while a search goes on, by what moved since alone, and reads on where it was", async () => {
+  await section([row(1, 1)]);
   await render();
-  expect(listed()).toEqual([1, 12]);
+  const moved = row(30, 0.1, { rev: 4 });
+  const until = { at_unix_ms: NOW - HOUR, thread: 1 };
+  const left = { at_unix_ms: 9, thread: 9 };
+  let answer!: (value: unknown) => void;
+  calls.answer = (call) => {
+    const read = (call as { threads: DeskThreadsRead }).threads;
+    if (read.until) return page([moved], { newest: spotOf(moved), hits: [{ thread: 30, item: 8, text: "썸네일을 다시 봤어요" }] });
+    return read.from ? new Promise((resolve) => { answer = resolve; }) : page([], { next: left, newest: until });
+  };
   await type("썸네일");
-  expect(listed()).toEqual([12]);
-  await type("#12");
-  expect([listed(), calls.made]).toEqual([[12], []]);
+  // Thread 30 stood below where the search goes on from, and an answer brought it to the top with the words in it.
+  await section([row(1, 1)], { rev: 2 });
+  expect(reads()).toHaveLength(2);
+  await act(async () => answer(page([])));
+  await settle();
+  expect([listed(), reads().map((read) => [read.from ?? null, read.until ?? null])]).toEqual([[30], [[null, null], [left, null], [null, until]]]);
+  // It is read once: the next turn asks from what had moved last by then.
+  await section([row(1, 1)], { rev: 3 });
+  await settle();
+  expect(reads().at(-1)!.until).toEqual(spotOf(moved));
+});
+
+it("says how many threads a search could not read whole in place of no match, and tries them again", async () => {
+  await section([row(1, 1)]);
+  await render();
+  calls.answer = () => page([], { unreadable: [7, 8], newest: { at_unix_ms: 5, thread: 8 } });
+  await type("썸네일");
+  expect([unreadable(), document.body.querySelector("[data-desk-threads-empty]")]).toEqual(["Couldn't read 2 threads whole", null]);
+  calls.answer = () => page([row(7, 5), row(8, 6)]);
+  await act(async () => document.body.querySelector<HTMLElement>("[data-desk-threads-retry]")!.click());
+  await settle();
+  expect([unreadable(), listed()]).toEqual([null, [7, 8]]);
+});
+
+// A thread stands by when it last moved, so one that moves is ahead of every page still to come. The core here answers as
+// hide-core does: a bounded share of the records at a time, held to the place each answer named.
+it("reaches every thread with the words once, whatever moves while a thousand are searched", async () => {
+  const held = Array.from({ length: 1_000 }, (_, at) => ({ number: at + 1, at: at + 1, says: (at + 1) % 7 === 0, rev: 1 }));
+  type Held = (typeof held)[number];
+  const rowOf = (one: Held) => row(one.number, 0, { last_at_unix_ms: one.at, rev: one.rev });
+  const after = (one: Held, spot: { at_unix_ms: number; thread: number }) => one.at - spot.at_unix_ms || one.number - spot.thread;
+  let clock = 1_000;
+  let rev = 1;
+  const move = (from: number, count: number) => {
+    for (const one of held.filter((thread) => thread.number >= from && thread.number < from + count)) Object.assign(one, { at: (clock += 1), rev: one.rev + 1, says: one.says || one.number % 5 === 0 });
+    rev += 1;
+  };
+  let asked = 0;
+  let long = 0;
+  calls.answer = (call) => {
+    if (!("threads" in (call as object))) return { ok: true, value: {} };
+    const { from, until } = (call as { threads: DeskThreadsRead }).threads;
+    asked += 1;
+    const order = [...held].sort((a, b) => b.at - a.at);
+    const newest = { at_unix_ms: order[0]!.at, thread: order[0]!.number };
+    const rest = order.filter((one) => (!until || after(one, until) > 0) && (!from || after(one, from) < 0 || (from.part !== undefined && after(one, from) === 0)));
+    const share = rest.slice(0, 48);
+    // Every fifth answer ends inside a thread's record, which the next goes on in.
+    const inside = asked % 5 === 0 && share.length > 1 ? share.pop()! : null;
+    if (inside) long += 1;
+    const last = share.at(-1);
+    const next = inside ? { at_unix_ms: inside.at, thread: inside.number, part: 2 } : rest.length > share.length && last ? { at_unix_ms: last.at, thread: last.number } : null;
+    const answer = page(share.filter((one) => one.says).map(rowOf), { next, newest });
+    // Several pages' worth of threads not read yet move, some of them again while what moved is being read.
+    if (asked === 3) move(100, 300);
+    if (asked === 8 || asked === 27) move(250, 160);
+    if (asked === 25) move(1, 60);
+    useShellStore.setState(({ deskThreads }) => ({ deskThreads: deskThreads && { ...deskThreads, bots: deskThreads.bots!.map((bot) => ({ ...bot, rows_rev: rev })) } }));
+    return answer;
+  };
+  await section([]);
+  await render();
+  await type("본문에만 있는 말");
+  for (let turns = 0; turns < 200; turns += 1) {
+    await settle();
+    document.body.querySelector("[data-desk-glance-page-scroll]")!.dispatchEvent(new Event("scroll", { bubbles: true }));
+  }
+  const found = listed();
+  expect(new Set(found).size, "each once").toBe(found.length);
+  expect([...found].sort((a, b) => a - b)).toEqual(held.filter((one) => one.says).map((one) => one.number));
+  expect([long > 2, document.body.querySelector("[data-desk-threads-state]")]).toEqual([true, null]);
+});
+
+it("pages a core's threads by number where it has no list by when they moved, and finds among all of them", async () => {
+  const older = Array.from({ length: 70 }, (_, at) => row(at + 1, 200 + at, at === 3 ? { title: "썸네일" } : {}));
+  calls.answer = (call) => {
+    const { before } = (call as { list: { before: number } }).list;
+    const rows = older.filter((one) => one.number < before);
+    return { ok: true, value: { rows: rows.slice(-50), more: rows.length > 50 } };
+  };
+  await section([row(71, 1), row(72, 2)], { more: true, listed: null });
+  await render();
+  await settle();
+  // jsdom gives the list no height, so it reads on until nothing is left.
+  expect(listed()).toEqual([71, 72, ...older.map((one) => one.number)]);
+  await type("썸네일");
+  expect(listed()).toEqual([4]);
+  await type("#72");
+  expect([listed(), calls.made.every((call) => "list" in (call as object))]).toEqual([[72], true]);
 });

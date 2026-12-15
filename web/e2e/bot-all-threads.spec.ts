@@ -27,7 +27,7 @@ const rows = (page: Page) => page.locator("[data-desk-all-threads] [data-desk-th
 const numbers = (page: Page) => rows(page).evaluateAll((all) => all.map((one) => Number((one as HTMLElement).dataset.deskThreadRow)));
 
 test("개요 unfolds what goes on now, and 모든 스레드 reads every thread by when it last moved, finds one by words deep in it and keeps one project's @platform", async ({ page }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(150_000); // wait-ok: an engine and a daemon started twice, the second on 120 written threads, then eight reads of them and a search over every file
   await page.setViewportSize({ width: 1440, height: 900 });
   const { engine, daemon } = await startRooms(page, "bot-all-threads", false, false, files(Date.now()));
   try {

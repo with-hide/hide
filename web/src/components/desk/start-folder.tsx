@@ -25,7 +25,7 @@ export function StartFolder({ projects, error, onPick, onAdd }: { projects: read
     return (
       <OnName data="none">
         <p className="text-body text-muted-foreground">{t("desk.glance.startFolder.bodyNone")}</p>
-        <Button variant="secondary" size="sm" onClick={onAdd} data-desk-glance-start-add="true">{t("desk.glance.startFolder.add")}</Button>
+        <Button variant="outline" size="sm" onClick={onAdd} data-desk-glance-start-add="true">{t("desk.glance.startFolder.add")}</Button>
         {refused}
       </OnName>
     );
@@ -35,7 +35,7 @@ export function StartFolder({ projects, error, onPick, onAdd }: { projects: read
       <p className="text-body text-muted-foreground">{t("desk.glance.startFolder.body")}</p>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="secondary" size="sm" data-desk-glance-start-pick="true">{t("desk.glance.startFolder.pick")}</Button>
+          <Button variant="outline" size="sm" data-desk-glance-start-pick="true">{t("desk.glance.startFolder.pick")}</Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="max-w-(--size-picker-popover)" aria-label={t("desk.glance.startFolder.pick")} data-desk-glance-start-menu="true">
           {projects.map((project) => (

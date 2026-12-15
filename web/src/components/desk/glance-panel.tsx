@@ -120,11 +120,11 @@ function GlanceFold({ onFold }: { onFold: () => void }) {
 }
 
 /** A line of 개요 that opens a page of it: its name, how many it holds (none said for none), and the way on. */
-export function GlanceLine({ label, count, onOpen, ...data }: { label: string; count: number | null; onOpen: () => void } & Record<`data-${string}`, string | number | undefined>) {
+export function GlanceLine({ label, count, note = null, onOpen, ...data }: { label: string; count: number | null; /** What it has to say besides (`새 답`). */ note?: string | null; onOpen: () => void } & Record<`data-${string}`, string | number | undefined>) {
   return (
     <RowButton className={cn(GLANCE_ROW, "h-(--size-control) gap-sm py-none text-caption")} onClick={onOpen} {...data}>
       <span className="truncate text-subtle-foreground">{label}</span>
-      <span className="min-w-0 flex-1 tabular-nums text-muted-foreground" data-desk-glance-line-count={count ?? undefined}>{count}</span>
+      <span className="min-w-0 flex-1 tabular-nums text-muted-foreground" data-desk-glance-line-count={count ?? undefined}>{count}{note ? <span className="text-subtle-foreground" data-desk-glance-line-note="true">{count === null ? null : " · "}{note}</span> : null}</span>
       <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
     </RowButton>
   );
@@ -256,7 +256,7 @@ export function Folded<Row>({ rows, ended, more, data, children }: { rows: reado
 }
 
 /** `› 끝남 n` or `› n개 더`: what a part folds, opened and closed in place. */
-function MoreLine({ label, open, onToggle, data }: { label: string; open: boolean; onToggle: () => void; data: string }) {
+export function MoreLine({ label, open, onToggle, data }: { label: string; open: boolean; onToggle: () => void; data: string }) {
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
     <RowButton className={cn(GLANCE_ROW, "py-xxs text-caption text-muted-foreground")} aria-expanded={open} data-desk-glance-more={data} onClick={onToggle}>
