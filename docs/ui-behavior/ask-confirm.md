@@ -17,10 +17,10 @@ Rule: one place decides it for every click and key, from what the press would do
 | Anything else that takes a press (a link, a row, whatever kind the reader gives it) whose whole name is the act (`삭제`, `메시지 보내기`) | Yes; one that only mentions it (`결제 내역`, `삭제된 항목`) goes somewhere and is pressed |
 | A control with no name (an arrow sign is none), or one whose name could mean anything (`확인`, `완료`, `OK`, `답장`), that reaches words still to be sent | Yes; with nothing written beside it, no |
 | The yes of a dialog whose own words speak of such an act | Yes |
-| Return in a box, whatever the modifiers; Space or Return on a control | As the button that sends that box, or as a press on that control |
+| Return in a box, whatever the modifiers; Space or Return on a control | As the button that sends that box, which is pressed in its place, since a key sent to a window behind others may go nowhere; or as a press on that control |
 | Delete or Backspace on an item, with no box in the focus | Yes |
 | A shortcut with Ctrl, Alt or the Command key that is no editing, saving or finding one | Only while the window holds words still to be sent |
-| A control whose name says something else (굵게, 파일 첨부, 이모지, 취소, 임시저장), a menu button, a control that opens or folds a part, a name that ends in an ellipsis, a box, a setting, a tab | No |
+| A control whose name says something else (굵게, 파일 첨부, 이모지, 취소, 임시저장), a menu button, a control that has a menu or whose part is open, a name that ends in an ellipsis, a box, a setting, a tab | No |
 | A search: its button, Return in its box or in a browser's address bar | No |
 | Anything the agent marks with `--final` | Yes; the mark only adds the question |
 
