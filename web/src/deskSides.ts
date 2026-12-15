@@ -51,10 +51,10 @@ export function installDeskRoom(send: (room: DeskRoomSide) => void): () => void 
       // The change names the room through the subscription below.
       useUiStore.getState().setDeskRoom((room) => (room === DESK_ROOM_CLOSED && kept ? { ...room, thread: kept.thread ?? null } : room));
     }
-    const { deskRoom: { bot, thread }, screen } = useUiStore.getState();
+    const { deskRoom: { bot, thread }, screen, remoteScreen } = useUiStore.getState();
     const row = botThreads(deskThreads, bot);
     // A hidden default room at startup must not claim the old tabs before the operator opens a room.
-    if (row?.desk !== undefined && screen?.kind !== "desk") {
+    if (row?.desk !== undefined && (screen?.kind !== "desk" || remoteScreen !== null)) {
       sent = undefined;
       return;
     }
@@ -70,7 +70,7 @@ export function installDeskRoom(send: (room: DeskRoomSide) => void): () => void 
     if (state.connection !== previous.connection || (!found && state.desk !== previous.desk) || state.deskThreads !== previous.deskThreads) report();
   });
   const unsubscribeUi = useUiStore.subscribe((state, previous) => {
-    if (state.deskRoom !== previous.deskRoom || state.screen?.kind !== previous.screen?.kind) report();
+    if (state.deskRoom !== previous.deskRoom || state.screen?.kind !== previous.screen?.kind || state.remoteScreen !== previous.remoteScreen) report();
   });
   report();
   return () => {

@@ -64,7 +64,7 @@ beforeEach(() => {
 afterEach(() => stop());
 
 describe("each bot room's right side", () => {
-  it("names only the first visible room and keeps its desk when the first message arrives", () => {
+  it.each(["tile", "settings"])("names only the first visible room via %s and keeps its desk on the first message", (via) => {
     named = [];
     start();
     const desk = 2 ** 52 + 1;
@@ -73,9 +73,15 @@ describe("each bot room's right side", () => {
     }) as unknown as DeskThreadsSection;
     useShellStore.setState({ desk: section(), deskThreads: threads(null) });
     expect(named).toEqual([]);
-    actions.openDeskBot("b1");
+    if (via === "tile") actions.openDeskBot("b1");
+    else actions.openBotSettings({ id: "b1" });
     useShellStore.setState({ deskThreads: threads({ number: desk }) });
     expect(named).toEqual([{ bot: "b1", desk, thread: null, session: null, from: null }]);
+    useUiStore.setState({ remoteScreen: "other" });
+    useUiStore.getState().setDeskRoom(() => DESK_ROOM_CLOSED);
+    expect(named).toHaveLength(1);
+    useUiStore.setState({ remoteScreen: null });
+    expect(named.at(-1)).toMatchObject({ bot: "hide", desk: desk - 1 });
   });
 
   it("comes back as it was left after another bot's room and another screen", () => {
