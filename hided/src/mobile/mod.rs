@@ -829,7 +829,11 @@ impl Mobile {
             let sweeping = Arc::clone(&mobile);
             let bot_watch = Arc::clone(&mobile);
             async move {
-                tokio::join!(sweeping.sweep_loop(), bot_watch.watch_bot_relay(), opened,);
+                tokio::join!(
+                    sweeping.sweep_loop(),
+                    bot_watch.watch_bot_relay_demand(),
+                    opened,
+                );
             }
         });
         *mobile
@@ -998,7 +1002,7 @@ impl Mobile {
         }
     }
 
-    async fn watch_bot_relay(self: Arc<Self>) {
+    async fn watch_bot_relay_demand(self: Arc<Self>) {
         let mut demand = self.bot_relay_demand.clone();
         let mut stopping = self.stopping.subscribe();
         loop {

@@ -1553,7 +1553,7 @@ impl CoreHandle {
                 .send(Command::BotRelayDemand { reply })
                 .map_err(|_| "core owner thread is gone".to_owned())?;
             rx.recv()
-                .map_err(|_| "core owner thread dropped the access relay channel".to_owned())?
+                .map_err(|_| "core owner thread dropped the bot relay demand channel".to_owned())?
         };
         let handle = Self {
             node,
