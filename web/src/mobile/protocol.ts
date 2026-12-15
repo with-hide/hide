@@ -815,7 +815,7 @@ export type PhoneItem =
   | { kind: "session_end"; id: number; name: string; end: SessionEndKind; at_ms: number }
   /** The operator's answer to a mission the thread records, where it was given (mission-149): its press opens the mission's page. */
   | { kind: "mission_answer"; id: number; mission: string; question: string; answer: string; option?: number; key: number; at_ms: number }
-  | { kind: "ask"; id: number; question: string; choices: string[]; session: string | null; at_ms: number; answer: DeskAskAnswer | null; replaced: boolean }
+  | { kind: "ask"; id: number; question: string; choices: string[]; session: string | null; at_ms: number; answer: DeskAskAnswer | null; replaced: boolean; /** Hide asks it for a step in another app; absent otherwise and from an older computer. */ screen?: true }
   | { kind: "approval"; id: number; card: DeskCardKind; command: string; state: DeskApprovalState }
   | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null }
   | { kind: "job"; id: number; title: string | null; agent_kind: string | null; mark: RowMark | null };

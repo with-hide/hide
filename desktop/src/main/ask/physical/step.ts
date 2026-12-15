@@ -23,7 +23,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { AdNode, AdSnapshot, AdWindow } from "../agentDesktop";
 import { pageAddress } from "../act/box";
 import type { PhysicalAction, PhysicalPoint } from "../act/contract";
-import type { AskBox, Reach } from "../act/reach";
+import type { AskBox } from "../act/reach";
 import { changedPart, lineTo, SCENE_PARTS, sceneOf } from "../act/scene";
 import { holds } from "../rect";
 
@@ -63,7 +63,7 @@ export const STEP_CHECKS = ["title", "address", "process", "frame", "shown", "co
 export type StepCheck = (typeof STEP_CHECKS)[number];
 
 /** The step's own failure codes; anything else in `code` is agent-desktop's error code (`AgentDesktopError.code`) or `unknown`. */
-export const STEP_CODES = ["window_gone", "target_changed", "target_moved", "target_ambiguous", "not_front", "mini_unavailable", "draft_pending", "send_by_user", "stopped"] as const;
+export const STEP_CODES = ["window_gone", "target_changed", "target_moved", "target_ambiguous", "not_front", "mini_unavailable", "send_by_user", "stopped"] as const;
 
 /** Times the target is brought to the front again within one step before it fails. */
 export const REFOCUS_LIMIT = 4;
@@ -77,15 +77,15 @@ export type StopSignal = { readonly stopped: boolean; restoring: boolean };
 export type StepOptions = {
   cursor: () => PhysicalPoint;
   stop: StopSignal;
-  /** What a click on `target` of `window` could send, by the act host's own judge (`ActHost.reach`): Hide's write this turn, or a draft. */
-  holds: (window: AdWindow, snapshot: AdSnapshot, target: AdNode, ask: AskBox) => Promise<Reach>;
+  /** Whether a click on `target` of `window` is hard to undo, by the act host's own judge (`ActHost.hardToUndo`): the real mouse never makes such a step. */
+  hardToUndo: (window: AdWindow, snapshot: AdSnapshot, target: AdNode, ask: AskBox) => Promise<boolean>;
   /** Moves the mini off `point` before anything else. */
   avoid?: (point: PhysicalPoint) => Promise<void>;
 };
 
 /**
  * The step a `needs_physical` result asks for when the real mouse may run it, or null when the operator does it
- * themselves: typing and a key are not done with the real keyboard in this round (operator decision). Hide never sends at all.
+ * themselves: typing and a key are not done with the real keyboard in this round (operator decision), and a step that is hard to undo never with the real mouse.
  */
 export function screenStep(action: PhysicalAction): ScreenAction | null {
   return action.kind === "click" || action.kind === "scroll" ? action : null;
@@ -144,11 +144,11 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
     check();
     const snapshot = await tool.snapshot(action.windowId);
     if (pageAddress(snapshot.tree) !== (action.address ?? null)) throw new Halt("target_changed", "address");
-    // A click goes by the act's own rule too: never where it reaches a box Hide wrote into in a turn still under way, a
-    // draft, or a box that cannot be told (`holds`); with nothing where it was asked about, the screen is another.
+    // A click goes by the act's own rule too: never one that is hard to undo, as the window is now (`hardToUndo`); with
+    // nothing where it was asked about, the screen is another.
     const target = lineTo(snapshot.tree, asked.at[0] ?? [])?.at(-1);
     const ask: AskBox = (box) => (box.ref_id ? tool.value(box.ref_id).catch(() => null) : Promise.resolve(null));
-    if (action.kind === "click" && target && (await options.holds(window, snapshot, target, ask)) !== "clear") throw new Halt("draft_pending");
+    if (action.kind === "click" && target && (await options.hardToUndo(window, snapshot, target, ask))) throw new Halt("send_by_user");
     const now = sceneOf({ window, snapshot }, action.kind, asked.at, point.unit);
     if (now === "sends") throw new Halt("send_by_user");
     if (now === "ambiguous") throw new Halt("target_ambiguous");

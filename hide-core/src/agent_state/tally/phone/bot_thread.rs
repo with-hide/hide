@@ -313,6 +313,10 @@ pub enum PhoneItem {
         at_ms: u64,
         answer: Option<DeskAskAnswer>,
         replaced: bool,
+        /// Hide asks it for a step in another app (`DeskItem::Ask::screen`):
+        /// its card draws what goes with the step apart from its line.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        screen: bool,
     },
     /// A request of the bot's own agent that waits for the Mac's card.
     Approval {
@@ -514,6 +518,8 @@ enum ItemIn {
         answer: Option<DeskAskAnswer>,
         #[serde(default)]
         replaced: bool,
+        #[serde(default)]
+        screen: Option<String>,
     },
     Approval {
         id: u64,
@@ -967,6 +973,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             at_ms,
             answer,
             replaced,
+            screen,
         } => PhoneItem::Ask {
             id,
             question: pathless(&question),
@@ -975,6 +982,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             at_ms,
             answer,
             replaced,
+            screen: screen.is_some(),
         },
         ItemIn::Approval {
             id,

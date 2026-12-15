@@ -12,7 +12,7 @@ import type { CardBox } from "../hostAsk";
 export const MINI_PARAM = "mini";
 
 /** The most the mini's card takes, in DIPs (Doop ③: one line, about 370 wide, with room for a long Korean line on two), and how far it stands from the work area's edge. */
-export const MINI_WINDOW = { width: 440, height: 76, margin: 12 } as const;
+export const MINI_WINDOW = { width: 440, height: 76, margin: 12, /** Its room while it asks about a step that is hard to undo, whose words stand whole in it; the card takes what it needs of it. */ confirmHeight: 340 } as const;
 
 /** The longest screen request id and step line; `hide-core/src/runtime/desk/ask.rs` holds the same two for its question. */
 export const SCREEN_ID_MAX = 64;
@@ -30,15 +30,30 @@ export const MINI_DONE_MS = 3_000;
 /** What a step does with the real mouse: a click or a wheel scroll; typing is the operator's own in this round (`screenStep`). */
 export type MiniActionKind = "click" | "scroll";
 
+/** A step that is hard to undo, by what it does (`desktop/src/main/ask/act/final.ts`). */
+export type MiniFinalKind = "send" | "submit" | "delete" | "pay" | "step";
+
+/** What a hard-to-undo step's card says beside its line: everything that goes with it, what could not be read, and the word of the button that does it. */
+export type MiniConfirm = { text: string; note: string; yes: string };
+
+/** Why a confirmed step pressed nothing, where the person can act on it: the part of the screen that changed, or that only they can press it. */
+const WHYS = ["window", "room", "text", "control", "around", "unread", "off", "unrecorded", "by_hand", "opened", "denied"] as const;
+export type MiniWhy = (typeof WHYS)[number];
+
+/** The most characters of a card's text, as the core holds for its question (`SCREEN_TEXT_MAX` in `hide-core/src/runtime/desk/ask.rs`). */
+export const MINI_TEXT_MAX = 20_000;
+
 /** What the mini shows now. */
 export type MiniView =
   | { kind: "idle" }
   /** A screen request waits for the operator's answer; `threadId` names its thread, `asked` where the answer is taken. */
-  | { kind: "asking"; id: string; threadId: number | null; line: string; asked: MiniAsked }
+  | { kind: "asking"; id: string; threadId: number | null; line: string; asked: MiniAsked; /** Set for a step that is hard to undo: the card shows it whole. */ confirm?: MiniConfirm }
   /** The step runs; 멈추기 stops it. */
-  | { kind: "using"; id: string; threadId: number | null; line: string }
+  | { kind: "using"; id: string; threadId: number | null; line: string; /** Set for a hard-to-undo step, pressed once in the background: no mouse moves and nothing stops it halfway. */ final?: MiniFinalKind }
   /** The step ended; it goes after `MINI_DONE_MS`. */
-  | { kind: "done"; id: string; threadId: number | null; line: string; outcome: "unconfirmed" | "stopped" | "failed"; action: MiniActionKind; label: string };
+  | { kind: "done"; id: string; threadId: number | null; line: string; outcome: MiniOutcome; action: MiniActionKind | MiniFinalKind; label: string; why?: MiniWhy };
+
+export type MiniOutcome = "done" | "unconfirmed" | "stopped" | "failed";
 
 /** The host's side, as the page sees it. */
 export type HideMiniBridge = {
@@ -62,8 +77,15 @@ declare global {
   }
 }
 
-const KINDS: ReadonlySet<string> = new Set(["click", "scroll"]);
-const OUTCOMES: ReadonlySet<string> = new Set(["unconfirmed", "stopped", "failed"]);
+const FINALS: ReadonlySet<string> = new Set(["send", "submit", "delete", "pay", "step"]);
+const KINDS: ReadonlySet<string> = new Set(["click", "scroll", ...FINALS]);
+const OUTCOMES: ReadonlySet<string> = new Set(["done", "unconfirmed", "stopped", "failed"]);
+const isWhy = (value: unknown): value is MiniWhy => (WHYS as readonly unknown[]).includes(value);
+
+function readConfirm(value: unknown): MiniConfirm | null {
+  if (!isRecord(value) || !isLine(value.text, MINI_TEXT_MAX) || !isLine(value.note, SCREEN_LINE_MAX) || !isLine(value.yes, 40) || value.yes === "") return null;
+  return { text: value.text, note: value.note, yes: value.yes };
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isLine = (value: unknown, max: number): value is string => typeof value === "string" && value.length <= max;
@@ -75,10 +97,17 @@ export function readMiniView(value: unknown): MiniView | null {
   if (value.kind === "idle") return { kind: "idle" };
   if (!isLine(value.id, SCREEN_ID_MAX) || value.id === "" || !isThread(value.threadId) || !isLine(value.line, SCREEN_LINE_MAX)) return null;
   const base = { id: value.id, threadId: value.threadId, line: value.line };
-  if (value.kind === "asking") return value.asked === "pending" || value.asked === "thread" || value.asked === "mini" ? { kind: "asking", ...base, asked: value.asked } : null;
-  if (value.kind === "using") return { kind: "using", ...base };
+  if (value.kind === "asking") {
+    const confirm = value.confirm === undefined ? undefined : readConfirm(value.confirm);
+    if (confirm === null || (value.asked !== "pending" && value.asked !== "thread" && value.asked !== "mini")) return null;
+    return { kind: "asking", ...base, asked: value.asked, ...(confirm ? { confirm } : {}) };
+  }
+  if (value.kind === "using") {
+    if (value.final !== undefined && !(typeof value.final === "string" && FINALS.has(value.final))) return null;
+    return { kind: "using", ...base, ...(value.final ? { final: value.final as MiniFinalKind } : {}) };
+  }
   if (value.kind !== "done") return null;
   if (typeof value.outcome !== "string" || !OUTCOMES.has(value.outcome) || typeof value.action !== "string" || !KINDS.has(value.action)) return null;
-  if (!isLine(value.label, SCREEN_LINE_MAX)) return null;
-  return { kind: "done", ...base, outcome: value.outcome as "unconfirmed" | "stopped" | "failed", action: value.action as MiniActionKind, label: value.label };
+  if (!isLine(value.label, SCREEN_LINE_MAX) || (value.why !== undefined && !isWhy(value.why))) return null;
+  return { kind: "done", ...base, outcome: value.outcome as MiniOutcome, action: value.action as MiniActionKind | MiniFinalKind, label: value.label, ...(value.why ? { why: value.why } : {}) };
 }

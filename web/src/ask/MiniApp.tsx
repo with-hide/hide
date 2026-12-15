@@ -4,6 +4,10 @@
 // will do, then says "화면 쓰는 중" with 멈추기 while Hide uses the screen,
 // then what Hide did, fading after 3 s. It never takes the keyboard.
 //
+// Before a step that is hard to undo it asks the same way, as a taller card
+// that holds everything that goes with it (`MiniConfirmCard`), then says what
+// became of it: done only when the screen showed it.
+//
 // The page is the shell's own (`?mini=1`) on a connection of its own to
 // Hide. A request from a thread is that thread's question too (`screen` on
 // its card): the mini answers it as the card and the phone do, and the core
@@ -16,6 +20,7 @@ import { useEffect, useState } from "react";
 import { useAppearance } from "../appearance";
 import { HideBotFace } from "../components/bot-mark";
 import { useDeskThreadPage } from "../components/desk/desk-thread-panel";
+import { askedParts, AskedWords } from "../components/desk/bot-ask-card";
 import { Button } from "../components/ui/button";
 import { Hint } from "../components/ui/tooltip";
 import { callDeskThreads } from "../deskThreadCall";
@@ -27,7 +32,7 @@ import { useShellStore } from "../store";
 import { useAskConnection } from "./AskApp";
 import { WindowCard } from "./WindowCard";
 import type { CardBox } from "../hostAsk";
-import { MINI_DONE_MS, type HideMiniBridge, type MiniView } from "./hostMini";
+import { MINI_DONE_MS, type HideMiniBridge, type MiniFinalKind, type MiniOutcome, type MiniView, type MiniWhy } from "./hostMini";
 
 type AskCard = Extract<DeskItem, { kind: "ask" }>;
 
@@ -79,8 +84,57 @@ export function MiniLine({ tone, title, line, actions, onExpand, faded = false, 
   );
 }
 
-/** The title of a finished step: what Hide did with the screen (Conductor's answer: the act, not the work's result). */
-export function doneTitle(view: Extract<MiniView, { kind: "done" }>, t: ReturnType<typeof useInterfaceTranslation>["t"]): string {
+type Translate = ReturnType<typeof useInterfaceTranslation>["t"];
+
+export type MiniConfirmCardProps = {
+  /** What will happen and where, then what goes with it (`askedParts`). */
+  question: string;
+  yes: string;
+  myself: string;
+  disabled?: boolean;
+  onAnswer: (allow: boolean) => void;
+  onExpand: () => void;
+  platform: string;
+  onCard?: (box: CardBox) => void;
+};
+
+/** A step that is hard to undo, asked once: what and where, everything that goes with it, and the word of what is done. Neither answer is the default. */
+export function MiniConfirmCard({ question, yes, myself, disabled = false, onAnswer, onExpand, platform, onCard }: MiniConfirmCardProps) {
+  const { t } = useInterfaceTranslation();
+  const { line, words } = askedParts(question);
+  return (
+    <WindowCard platform={platform} className="w-full min-w-0" cardClass="min-w-0 flex-col gap-sm p-md" onCard={onCard}>
+      <div className="flex min-w-0 items-start gap-sm" data-mini="confirm">
+        <HideBotFace className="size-(--size-control) shrink-0 rounded-md" />
+        <p className="min-w-0 flex-1 text-body font-semibold break-keep whitespace-pre-wrap text-foreground" data-mini-title>{line}</p>
+        <Hint label={t("ask.mini.expand")}>
+          <Button variant="ghost" size="icon-sm" className="shrink-0 text-subtle-foreground" aria-label={t("ask.mini.expand")} onClick={onExpand} data-mini-expand>
+            <Maximize2Icon aria-hidden="true" />
+          </Button>
+        </Hint>
+      </div>
+      {words ? <AskedWords words={words} /> : null}
+      <div className="flex items-center justify-end gap-xs">
+        <Button variant="ghost" size="sm" disabled={disabled} onClick={() => onAnswer(false)} data-mini-myself>{myself}</Button>
+        <Button variant="secondary" size="sm" disabled={disabled} onClick={() => onAnswer(true)} data-mini-allow>{yes}</Button>
+      </div>
+    </WindowCard>
+  );
+}
+
+/** Where a confirmed step ended, by what it was: done only when the screen showed it. */
+function finalTitle(outcome: MiniOutcome, kind: MiniFinalKind, why: MiniWhy | undefined, t: Translate): string {
+  if (outcome === "done") return t(`ask.mini.final.done.${kind}`);
+  if (outcome === "unconfirmed") return t(`ask.mini.final.check.${kind}`);
+  if (why === "by_hand") return t("ask.mini.final.byHand");
+  return t(why === "window" || why === "room" || why === "text" || why === "control" || why === "around" ? `ask.mini.final.changed.${why}` : "ask.mini.final.notDone");
+}
+
+const isFinal = (action: string): action is MiniFinalKind => action !== "click" && action !== "scroll";
+
+/** The title of a finished step: what Hide did with the screen (Conductor's answer: the act, not the work's result), or, for one that is hard to undo, whether the screen showed it done. */
+export function doneTitle(view: Extract<MiniView, { kind: "done" }>, t: Translate): string {
+  if (isFinal(view.action)) return finalTitle(view.outcome, view.action, view.why, t);
   if (view.outcome === "stopped") return t("ask.mini.stopped");
   if (view.outcome === "failed") return t("ask.mini.failed");
   // What Hide did with the mouse; its effect is the conversation's to read (review S3).
@@ -138,10 +192,11 @@ function MiniBody({ view, card, thread, bridge, platform }: { view: Exclude<Mini
   const [sending, setSending] = useState(false);
   const [faded, setFaded] = useState(false);
   useEffect(() => {
-    if (view.kind !== "done") return;
+    // One the person has to look into stays until the host takes it away.
+    if (view.kind !== "done" || (isFinal(view.action) && view.outcome !== "done")) return;
     const timer = setTimeout(() => setFaded(true), FADE_AT_MS);
     return () => clearTimeout(timer);
-  }, [view.kind]);
+  }, [view]);
   const expand = async () => {
     if (thread !== null) await callDeskThreads({ open: { thread } });
     bridge?.expand();
@@ -159,6 +214,21 @@ function MiniBody({ view, card, thread, bridge, platform }: { view: Exclude<Mini
     // A refused answer leaves the question standing: the buttons come back for another press (principle 4).
     if (!sent.ok) setSending(false);
   };
+  if (view.kind === "asking" && view.confirm) {
+    const { text, note, yes } = view.confirm;
+    return (
+      <MiniConfirmCard
+        platform={platform}
+        onCard={onCard}
+        question={`${[view.line, note].filter(Boolean).join("\n")}${text ? `\n\n${text}` : ""}`}
+        yes={card?.choices[0] ?? yes}
+        myself={card?.choices[1] ?? t("ask.mini.myself")}
+        disabled={sending || !ready}
+        onAnswer={(allow) => void answer(allow)}
+        onExpand={() => void expand()}
+      />
+    );
+  }
   if (view.kind === "asking") {
     return (
       <MiniLine
@@ -183,12 +253,12 @@ function MiniBody({ view, card, thread, bridge, platform }: { view: Exclude<Mini
         platform={platform}
         onCard={onCard}
         tone="using"
-        title={t("ask.mini.using")}
+        title={view.final ? t(`ask.mini.final.doing.${view.final}`) : t("ask.mini.using")}
         line={title ?? view.line}
         onExpand={() => void expand()}
-        actions={<Button variant="outline" size="sm" onClick={() => bridge?.stop()} data-mini-stop>{t("ask.mini.stop")}</Button>}
+        actions={view.final ? null : <Button variant="outline" size="sm" onClick={() => bridge?.stop()} data-mini-stop>{t("ask.mini.stop")}</Button>}
       />
     );
   }
-  return <MiniLine platform={platform} onCard={onCard} tone={view.outcome === "unconfirmed" ? "done" : view.outcome} title={doneTitle(view, t)} line={title ?? view.line} onExpand={() => void expand()} faded={faded} />;
+  return <MiniLine platform={platform} onCard={onCard} tone={view.outcome !== "unconfirmed" ? view.outcome : isFinal(view.action) ? "asking" : "done"} title={doneTitle(view, t)} line={title ?? view.line} onExpand={() => void expand()} faded={faded} />;
 }

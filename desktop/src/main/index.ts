@@ -17,7 +17,7 @@ import { AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from 
 import { ACT_PATH, ActHost, actHostCall, WinMsaaFallback } from "./ask/act";
 import { AskHost } from "./ask/askHost";
 import { MiniWindow } from "./ask/mini/miniWindow";
-import { HeadedAgentDesktop, runScreenStep, screenLine, SCREEN_PATH, Takeover } from "./ask/physical";
+import { confirmWords, FinalJournal, HeadedAgentDesktop, runScreenStep, screenLine, SCREEN_PATH, Takeover } from "./ask/physical";
 import { coordsFor } from "./ask/coords";
 import { AskHotkey, askAccelerator, askChord, askHotkeyFile, askSupported } from "./ask/hotkey";
 import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
@@ -205,7 +205,7 @@ if (!app.requestSingleInstanceLock()) {
           run: (action, stop) =>
             runScreenStep(action, tool, {
               stop,
-              holds: (window, snapshot, target, ask) => actHost.reach(window, snapshot, target, ask),
+              hardToUndo: (window, snapshot, target, ask) => actHost.hardToUndo(window, snapshot, target, ask),
               avoid: (point) => shownMini.avoid(point),
               cursor: () => {
                 const at = screen.getCursorScreenPoint();
@@ -215,6 +215,9 @@ if (!app.requestSingleInstanceLock()) {
             }),
           cancel: () => tool.cancel(),
           line: (action) => screenLine(action, language.t),
+          confirmWords: (confirm) => confirmWords(confirm, language.t),
+          journal: new FinalJournal(path.join(app.getPath("userData"), "ask-final.json"), (code) => log.event("ask.final_journal_failed", { code })),
+          ended: (ids) => host.endScreenAsks(ids),
           show: (view) => shownMini.show(view),
           log,
         });

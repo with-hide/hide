@@ -58,6 +58,22 @@ function attributedAnswer(answer: DeskAskAnswer | null): DeskAskAnswer | null {
   return author?.kind === "connection" || (author?.kind === "operator" && author.from) ? answer : null;
 }
 
+/**
+ * Hide's own question before a step in another app, in its two parts: what it asks, and, after the first empty line, the
+ * words that go with a step hard to undo, exactly as they stand in the app (`hide-core/src/runtime/desk/ask.rs`).
+ */
+export function askedParts(question: string): { line: string; words: string } {
+  const at = question.indexOf("\n\n");
+  return at < 0 ? { line: question, words: "" } : { line: question.slice(0, at), words: question.slice(at + 2) };
+}
+
+/** The words that go with a step, whole: a long text scrolls in its own box, and no part of it is left out. */
+export function AskedWords({ words }: { words: string }) {
+  return (
+    <p tabIndex={0} className="max-h-(--size-desk-composer-text-max) min-w-0 shrink overflow-y-auto overscroll-contain rounded-md border border-border bg-background px-sm py-xs text-body whitespace-pre-wrap wrap-anywhere text-foreground" data-ask-words="true">{words}</p>
+  );
+}
+
 export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn, size = "compact" }: {
   item: DeskBotAsk;
   /** The asking bot's name, which heads the card; absent, it is Hide Bot's (PRD Hide Bot 2). */
@@ -79,12 +95,13 @@ export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn, siz
   const [sending, setSending] = useState(false);
   if (item.answer || item.replaced) {
     const answer = item.answer;
-    return <BotAskFold answered={answer !== null} question={item.question} size={size} by={attributedAnswer(answer)} data-desk-item="ask" data-desk-ask-card={answer ? "answered" : "replaced"} data-desk-ask-answer={answer ? (answer.choice === null ? "own" : String(answer.choice)) : undefined} />;
+    return <BotAskFold answered={answer !== null} question={item.screen === undefined ? item.question : askedParts(item.question).line} size={size} by={attributedAnswer(answer)} data-desk-item="ask" data-desk-ask-card={answer ? "answered" : "replaced"} data-desk-ask-answer={answer ? (answer.choice === null ? "own" : String(answer.choice)) : undefined} />;
   }
   const session: DeskSessionRef | null = item.session ? { name: item.session.name, mark: null, agent_kind: null, pane_id: item.session.pane_id } : null;
   const go = onSession && item.session?.pane_id ? () => onSession(item.session!.pane_id) : undefined;
   const touch = size === "touch" ? "min-h-(--size-touch-target)" : undefined;
   const title = who ? t("desk.botAsk.titleBy", { name: who }) : t("desk.botAsk.title");
+  const asked = item.screen === undefined ? { line: item.question, words: "" } : askedParts(item.question);
   const answer = (text: string, way: AskWay) => {
     const words = text.trim();
     if (sending || !words) return;
@@ -100,7 +117,8 @@ export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn, siz
         <span className="min-w-0 shrink-0 font-medium text-foreground">{title}</span>
         {session ? <span className="min-w-0 truncate text-caption" data-desk-ask-session="true"><SessionChip session={session} status onPress={go} /></span> : null}
       </p>
-      <p className="min-w-0 whitespace-pre-wrap break-keep text-body text-foreground" data-desk-ask-question="true">{item.question}</p>
+      <p className="min-w-0 whitespace-pre-wrap break-keep text-body text-foreground" data-desk-ask-question="true">{asked.line}</p>
+      {asked.words ? <AskedWords words={asked.words} /> : null}
       {item.choices.length > 0 ? (
         <div className="flex flex-wrap items-center justify-end gap-xs pt-xxs">
           {item.choices.map((choice, at) => (
