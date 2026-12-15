@@ -396,6 +396,8 @@ test("A delegated canvas's normal tab keeps the Agent commands in its menu", asy
     const chip = page.locator(`[data-agent-child="${child}"]`);
     await expect(chip).toBeVisible();
     await chip.click();
+    // It opens beside its parent first; ↗ goes to its own tab.
+    await page.locator(`[data-session-card-own-tab="${child}"]`).click();
     // The child pane view is focused before the core has switched the drawn
     // canvas to the delegated tab; until then the normal tab is the selected one
     // and a click on it is a no-op. Wait for the delegated canvas to be drawn.

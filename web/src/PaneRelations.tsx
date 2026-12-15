@@ -196,6 +196,8 @@ export function paneMenuItems(pane: PaneRow, title: string, archive: ArchiveOffe
 export type TerminalMenuContext = {
   /** The pane has a drag selection, so Copy has something to copy. */
   selection: boolean;
+  /** The pane is drawn as a session's tab on a desk: what arranges its own tab (the splits, the zoom) is not offered there. */
+  beside?: boolean;
   zoomed: boolean;
   /** Panes in the tab, the zoomed one's hidden siblings included. */
   paneCount: number;
@@ -248,7 +250,7 @@ export function terminalMenuItems(pane: PaneRow, title: string, context: Termina
   }
   items.push({ id: "find", icon: "find", label: translate("panes.menu.find"), unavailable: null, shortcut: chords.find });
   if (conversation) items.push({ id: "desk_terminal", icon: "terminal", label: translate("panes.conversation.showTerminal"), unavailable: null, shortcut: conversation.terminalChord || undefined });
-  items.push(
+  if (!context.beside) items.push(
     { id: "split_right", icon: "split_right", label: splitLabel("right"), unavailable: null, separated: true, shortcut: chords.splitRight },
     { id: "split_down", icon: "split_down", label: splitLabel("down"), unavailable: null, shortcut: chords.splitDown },
     {

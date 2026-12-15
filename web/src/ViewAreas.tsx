@@ -13,7 +13,8 @@ import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
 import { revealHost } from "./host";
 import { CommentCount, FeedbackRow, ViewCommentsOff } from "./ViewComments";
-import { CardBody, DetailIcon, useCardTitle } from "./CardBody";
+import { focusTerminal } from "./terminals";
+import { CardBody, DetailIcon, SessionTabMark, useCardTitle } from "./CardBody";
 import { cardTitle } from "./cardTitle";
 import { StatusMark } from "./components/status-mark";
 import { DisplayEditor, DocumentKeeper, PendingDocumentHeader } from "./Editor";
@@ -143,6 +144,12 @@ function ViewTree({ layout, deviceId, path, actions, desk = null }: { layout: Vi
       const browserId = area.querySelector<HTMLElement>("[data-browser-slot]")?.dataset.browserSlot;
       if (browserId) {
         focusBrowserDisplay(key, browserId);
+        return;
+      }
+      // A session's tab hands the keys to its terminal, or to the box of the conversation over it.
+      const session = "tab" in request && request.tab ? undefined : area.querySelector<HTMLElement>("[data-session-card]")?.dataset.sessionCard;
+      if (session) {
+        focusTerminal(session);
         return;
       }
       const tab = area.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
@@ -332,6 +339,7 @@ export function DisplayTab({ display: sent, workspace, interaction, actions, pro
       }}
     >
       {look && interaction.fit !== "marks" ? <span className="flex size-(--size-icon) shrink-0 items-center justify-center">{look}</span> : null}
+      {sent.card?.kind === "session" && interaction.fit !== "marks" ? <SessionTabMark item={sent.card} /> : null}
       <span className={`relative flex size-(--size-icon) shrink-0 items-center justify-center ${unavailable || elsewhere ? "text-muted-foreground opacity-[var(--opacity-dimmed)]" : ""}`}>
         {interaction.fit === "marks" ? look ?? collapsedDisplayMark(display) : displayMark(display)}
         {interaction.fit === "marks" && (saving || dirty || tabOnly) ? (

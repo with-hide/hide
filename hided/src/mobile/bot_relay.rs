@@ -6,7 +6,7 @@
 //! command set (`phone.rs`) or any core command outside `hide bot` talk.
 //!
 //! Each session takes one `BotClientMessage`, has its key judged once by the
-//! core (`Call::Status`, the same answer a local `hide bot status` gets) and
+//! core on the relay road (`Call::Status` with `KeyRoad::Relay`) and
 //! runs one command through the one talk entry both roads use
 //! (`desk_talk::talk`), answers with one `BotServerMessage`, and closes.
 //! Diagnostics record no credentials, codes, post text, bot names or rooms.
@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hide_core::DeskThreadCommand;
-use hide_core::access::{Call, Mode, Need, admit, key_hash};
+use hide_core::access::{Call, KeyRoad, Mode, Need, admit, key_hash};
 use hide_core::workspace_control::access_caller_id;
 use hide_relay_protocol::Error;
 use hide_relay_protocol::bot::{
@@ -177,8 +177,8 @@ fn error_message(raw_code: &str) -> BotServerMessage {
 }
 
 /// The connection of a `Status` or `Join` answer that stands with a bot it
-/// may talk with: its id. A converted key (`operator`), an unknown or an
-/// ended one is no bot connection here.
+/// may talk with: its id. The core knows here only a key that joined by the
+/// relay; every other one, and an ended one, is no bot connection.
 fn standing(answer: &Value) -> Option<String> {
     let mode: Mode = serde_json::from_value(answer["mode"].clone()).ok()?;
     (answer["state"] == "connected" && admit(&mode, Need::Talk).is_ok())
@@ -233,6 +233,7 @@ async fn join(mobile: &Arc<Mobile>, connection: u64, code: String, key: &str) ->
         core.access(Call::Join {
             code,
             key_sha256,
+            road: KeyRoad::Relay,
             program: None,
         })
     })
@@ -254,8 +255,13 @@ async fn run(
     let key_sha256 = key_hash(key);
     let core = Arc::clone(&mobile.config.core);
     let asked = key_sha256.clone();
-    let status =
-        tokio::task::spawn_blocking(move || core.access(Call::Status { key_sha256: asked })).await;
+    let status = tokio::task::spawn_blocking(move || {
+        core.access(Call::Status {
+            key_sha256: asked,
+            road: KeyRoad::Relay,
+        })
+    })
+    .await;
     let status = match status {
         Ok(Ok(status)) => status,
         _ => return Some(refuse(mobile, connection, "bot_relay.auth_refused")),
@@ -277,8 +283,13 @@ async fn run(
         BotCall::Status {} => return Some(BotServerMessage::Answer { value: status }),
         BotCall::Leave {} => {
             let core = Arc::clone(&mobile.config.core);
-            let left =
-                tokio::task::spawn_blocking(move || core.access(Call::Leave { key_sha256 })).await;
+            let left = tokio::task::spawn_blocking(move || {
+                core.access(Call::Leave {
+                    key_sha256,
+                    road: KeyRoad::Relay,
+                })
+            })
+            .await;
             return Some(match left {
                 Ok(Ok(value)) if value.is_object() => BotServerMessage::Answer { value },
                 Ok(Err(code)) => error_message(&code),
@@ -436,12 +447,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn relay_needed_follows_bot_demand_without_opening_the_direct_door() {
+    async fn relay_socket_needed_follows_bot_demand_without_opening_the_direct_door() {
         let dir = tempfile::tempdir().unwrap();
         let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
         let mobile = super::super::test_mobile_from(dir.path(), &gate, false, Arc::default());
-        assert!(!mobile.wanted());
-        assert!(!mobile.relay_needed());
+        assert!(!mobile.phone_roads_wanted());
+        assert!(!mobile.relay_socket_needed());
 
         // Creating a bot invite turns on relay demand without enabling the direct door.
         let code = crate::access::fresh_code().unwrap();
@@ -456,8 +467,8 @@ mod tests {
                 mode: Mode::Bot { bot: "hide".into() },
             })
             .unwrap();
-        assert!(mobile.relay_needed());
-        assert!(!mobile.wanted());
+        assert!(mobile.relay_socket_needed());
+        assert!(!mobile.phone_roads_wanted());
         assert!(mobile.keep_alive(), "a live invite keeps Hide running");
 
         // Joining turns it into a standing bot connection; session caps and revoke work.
@@ -468,11 +479,12 @@ mod tests {
             .access(Call::Join {
                 code,
                 key_sha256: key_hash(&key),
+                road: KeyRoad::Relay,
                 program: None,
             })
             .unwrap();
-        assert!(mobile.relay_needed());
-        assert!(!mobile.wanted());
+        assert!(mobile.relay_socket_needed());
+        assert!(!mobile.phone_roads_wanted());
 
         let (g1, mut r1) = mobile.register_bot(1, id.clone()).expect("first slot");
         assert!(matches!(
@@ -500,6 +512,7 @@ mod tests {
                 core.access(Call::Join {
                     code,
                     key_sha256: key_hash(&format!("{n}").repeat(64)),
+                    road: KeyRoad::Relay,
                     program: None,
                 })
                 .unwrap();
@@ -520,6 +533,7 @@ mod tests {
             .core
             .access(Call::Leave {
                 key_sha256: key_hash(&key),
+                road: KeyRoad::Relay,
             })
             .unwrap();
         tokio::time::timeout(Duration::from_secs(5), r1.wait_for(|v| *v))
@@ -529,7 +543,10 @@ mod tests {
         // Only the ended connection's session closes.
         assert!(!*r2.borrow_and_update());
         drop((g1, g2));
-        assert!(mobile.relay_needed(), "the other connections still stand");
+        assert!(
+            mobile.relay_socket_needed(),
+            "the other connections still stand"
+        );
         assert!(
             mobile.keep_alive(),
             "a standing connection keeps Hide running"
@@ -540,11 +557,55 @@ mod tests {
                 .core
                 .access(Call::Leave {
                     key_sha256: key_hash(&format!("{n}").repeat(64)),
+                    road: KeyRoad::Relay,
                 })
                 .unwrap();
         }
-        assert!(!mobile.relay_needed());
+        assert!(!mobile.relay_socket_needed());
         assert!(!mobile.keep_alive(), "with none left Hide may go idle");
+        mobile.shutdown().await;
+    }
+
+    /// A connection that joined on this computer cannot use the relay, so it
+    /// opens no link; its program still needs Hide running.
+    #[tokio::test]
+    async fn a_connection_of_this_computer_keeps_hide_running_without_the_relay() {
+        let dir = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = super::super::test_mobile_from(dir.path(), &gate, false, Arc::default());
+        let core = &mobile.config.core;
+        let code = crate::access::fresh_code().unwrap();
+        let id = crate::access::fresh_id().unwrap();
+        core.access(Call::Invite {
+            id: id.clone(),
+            code: code.clone(),
+            name: "here".into(),
+            mode: Mode::Bot { bot: "hide".into() },
+        })
+        .unwrap();
+        assert!(mobile.relay_socket_needed(), "the invite may join by it");
+
+        let key_sha256 = key_hash(&"a".repeat(64));
+        core.access(Call::Join {
+            code,
+            key_sha256: key_sha256.clone(),
+            road: KeyRoad::Local,
+            program: None,
+        })
+        .unwrap();
+        assert!(!mobile.relay_socket_needed());
+        assert!(mobile.keep_alive());
+        assert!(matches!(
+            mobile.register_bot(1, id),
+            Err(BotSlotError::Unauthorized)
+        ));
+
+        core.access(Call::Leave {
+            key_sha256,
+            road: KeyRoad::Local,
+        })
+        .unwrap();
+        assert!(!mobile.keep_alive());
         mobile.shutdown().await;
     }
 

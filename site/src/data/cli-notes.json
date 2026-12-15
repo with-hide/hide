@@ -224,7 +224,7 @@
   },
   "bot join": {
     "line": "Connects this home to one bot with a code from the bot overview. The code works once, within ten minutes and before a restart. Repeat the same command if the answer was lost.",
-    "example": "hide bot join K7Q4-MZ2P-X3RD"
+    "example": "hide bot join hb1-eyJ2IjoxLCJkZXZpY2Vfa2V5IjoiNmtwc1ktS2NVZ3EtOVZCN0V5N0YtWlZIZHE2LXZudVNRaDdxYVJSRzBpdyIsIm5vaXNlX2tleSI6IkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWsiLCJyb29tIjoiX29Fc0V2T3JUT2FzWGJhYXcxTDVCc3NiRWU5RC16UGlVdTlfOVZJbU9JayIsImNvZGUiOiJFUkVSRVJFUkVSRVJFUkVSRVJFUkVRIn0"
   },
   "bot request": {
     "line": "Prints guidance for older callers. Run hide directly on this computer, or make a connection in the bot overview and use hide bot join with its code.",

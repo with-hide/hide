@@ -112,6 +112,7 @@ import { useShellStore } from "./store";
 import { focusTerminal } from "./terminals";
 import { useUiStore } from "./ui";
 import { AgentMark } from "./AgentMark";
+import { withActions } from "./actionOverrides";
 import { DeskWideButton } from "./DeskPairControls";
 import { Hint } from "./components/ui/tooltip";
 import { ESCAPE_PLACE } from "./escapeStops";
@@ -731,20 +732,18 @@ function useDeskPartActions(actions: Actions, room: RoomActions, scope: Explorer
 
 /** `useDeskPartActions`'s actions, whose opens of a mission, a PR or a session go where `room` opens them. */
 function deskPartActions(actions: Actions, room: RoomActions, scope: ExplorerScope | null): Actions {
-  // Every other action keeps the app's own object as `this`, so a method that calls another reaches the app's, never Desk's.
-  const bound = Object.fromEntries(Object.entries(actions).map(([key, value]) => [key, typeof value === "function" ? value.bind(actions) : value])) as Actions;
-  return {
-    ...bound,
+  return withActions(actions, {
     ...(scope ? actions.explorerIn(scope.device, scope.checkout.path) : {}),
     openMission: (missionId: string) => room.mission(missionId),
     openSessionPullRequest: (pull: Parameters<Actions["openSessionPullRequest"]>[0]) => room.pull(pull),
     openPrCard: (projectId: string, number: number) => room.card({ kind: "pull_request", workspace_id: projectId, number }),
     followRelation: (_source: string, target: string) => room.pane(target),
+    openSessionBeside: (_source: string | null, target: string) => room.pane(target),
     openAgent: (pane: string) => room.pane(pane),
     // An HTML file opens as its page unless the Explorer asks for its source, as the Workspace's does.
     openFile: (path: string, preview: boolean, source = false) => openExplorerFile(actions, scope, path, { preview, source }),
     openFileBeside: (path: string) => openExplorerFile(actions, scope, path, { beside: true, source: true }),
-  };
+  });
 }
 
 /** A pull request's card on Desk's desk, in the project that lists it (the same PR is one tab, B14). */

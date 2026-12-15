@@ -1719,7 +1719,13 @@ impl Runtime {
                 if submitted {
                     self.record_operator_submit(&pane);
                 }
-                if focus && self.terminal_keyboard_pane() != Some(pane.as_str()) {
+                // Keys into a pane a window shows outside its tab are its
+                // program's alone: the keyboard pane stays the one beside
+                // it, so no tab comes forward for them.
+                if focus
+                    && self.terminal_keyboard_pane() != Some(pane.as_str())
+                    && !self.pane_viewing.shows(&pane)
+                {
                     self.ensure_terminal_pane(&pane);
                     if crate::address::is_device_pane(&pane) || !self.pane_in_shown_tab(&pane) {
                         // A device's pane is no pane of this engine, and this

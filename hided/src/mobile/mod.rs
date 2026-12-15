@@ -7,8 +7,8 @@
 //! one of two roads: Hide's relay (`relay.rs`), or the direct door on the
 //! operator's tailnet (`direct.rs`) when the two share one. The direct door
 //! runs only while a phone is paired or the QR window wants a code; the relay
-//! socket also stays up while any bot connection or live bot invite exists
-//! (`bot_relay.rs`, mission-157 D9). In a phone session
+//! socket also stays up while a bot connection that joined by the relay or a
+//! live bot invite exists (`bot_relay.rs`, mission-157 D9). In a phone session
 //! (`phone.rs`) a phone sees the agent list (`projection.rs`), reads and answers one pane
 //! (`pane.rs`), reads its agent's conversation (`conversation.rs`), and
 //! receives Web Push (`push.rs`). The core knows nothing of
@@ -386,13 +386,33 @@ impl Inner {
     /// Whether the phones' roads are needed: a phone that can connect is
     /// paired, or the QR window wants a code. With neither, nothing runs
     /// (mission-127).
-    fn needed(&self) -> bool {
+    fn phone_roads_needed(&self) -> bool {
         self.pairing.is_some() || !self.phones.none_current()
     }
 
     /// Whether the roads run: they are needed and this host reaches out.
-    fn wanted(&self, network: bool) -> bool {
-        network && self.needed()
+    fn phone_roads_wanted(&self, network: bool) -> bool {
+        network && self.phone_roads_needed()
+    }
+
+    /// Whether the relay socket is needed: phone roads or live bot demand.
+    /// Keys are prepared for this demand even before networking is enabled.
+    fn relay_socket_needed(
+        &self,
+        bot_relay_demand: &hide_core::access::BotRelayDemand,
+        now_ms: u64,
+    ) -> bool {
+        self.phone_roads_needed() || bot_relay_demand.is_live(now_ms)
+    }
+
+    /// Whether the relay socket runs for that demand on this host.
+    fn relay_socket_wanted(
+        &self,
+        network: bool,
+        bot_relay_demand: &hide_core::access::BotRelayDemand,
+        now_ms: u64,
+    ) -> bool {
+        network && self.relay_socket_needed(bot_relay_demand, now_ms)
     }
 
     /// The relay link is now `state`, which only the link and its
@@ -625,8 +645,8 @@ pub struct Mobile {
     /// Live bot sessions on the relay road (`bot_relay.rs`), closed at once on
     /// revoke, leave or bot delete.
     live_bots: Mutex<HashMap<u64, LiveBot>>,
-    /// Standing bot connections and pending invite deadline from the core.
-    bot_relay: watch::Receiver<hide_core::access::RelayDemand>,
+    /// What the bots want of the relay and of the idle exit, from the core.
+    bot_relay_demand: watch::Receiver<hide_core::access::BotRelayDemand>,
     /// The keys and codes the relay door refused lately, counted so a flood
     /// of them never fills the log (`bot_relay::RefusalWindow`).
     bot_refusals: Mutex<bot_relay::RefusalWindow>,
@@ -717,7 +737,7 @@ impl Mobile {
             }
         }
         let push_mode = settings.push_mode;
-        let bot_relay = config.core.access_relay();
+        let bot_relay_demand = config.core.bot_relay_demand();
         let starts = start::Desk::new({
             let desktop = Arc::clone(&config.desktop);
             move || desktop.phone_input(std::time::Instant::now())
@@ -768,7 +788,7 @@ impl Mobile {
             notice_moves: watch::channel(()).0,
             live: Mutex::new(HashMap::new()),
             live_bots: Mutex::new(HashMap::new()),
-            bot_relay,
+            bot_relay_demand,
             bot_refusals: Mutex::default(),
             viewing_announced: Mutex::default(),
             vapid,
@@ -810,7 +830,11 @@ impl Mobile {
             let sweeping = Arc::clone(&mobile);
             let bot_watch = Arc::clone(&mobile);
             async move {
-                tokio::join!(sweeping.sweep_loop(), bot_watch.watch_bot_relay(), opened,);
+                tokio::join!(
+                    sweeping.sweep_loop(),
+                    bot_watch.watch_bot_relay_demand(),
+                    opened,
+                );
             }
         });
         *mobile
@@ -842,7 +866,7 @@ impl Mobile {
     /// Makes the relay keys before anything needs them, while a road is wanted: a notice's room, a
     /// pairing QR, a bot invite, the relay link and the direct door all read the one pair.
     fn prepare_relay_keys(&self) {
-        if !self.relay_needed() {
+        if !self.relay_socket_needed() {
             return;
         }
         // A pair that cannot be made leaves no room for a notice, so the relay line says so
@@ -893,25 +917,25 @@ impl Mobile {
         Some(room)
     }
 
-    /// Whether the phones' direct road runs (`Inner::wanted`): the Tailscale
+    /// Whether the phones' direct road runs (`Inner::phone_roads_wanted`): the Tailscale
     /// direct door serves phones only, never bot connections.
-    fn wanted(&self) -> bool {
-        self.lock().wanted(self.config.network)
+    fn phone_roads_wanted(&self) -> bool {
+        self.lock().phone_roads_wanted(self.config.network)
     }
 
-    fn bot_relay_needed(&self) -> bool {
-        self.bot_relay.borrow().needed(now_ms())
+    /// Whether the relay socket is needed, independent of networking.
+    fn relay_socket_needed(&self) -> bool {
+        self.lock()
+            .relay_socket_needed(&self.bot_relay_demand.borrow(), now_ms())
     }
 
-    /// Whether the relay socket is needed: a phone is paired, the QR window
-    /// wants a code, or any bot connection or live bot invite exists (D9).
-    fn relay_needed(&self) -> bool {
-        self.lock().needed() || self.bot_relay_needed()
-    }
-
-    /// Whether the relay socket runs (`relay_needed` and network enabled).
-    fn relay_wanted(&self) -> bool {
-        self.config.network && self.relay_needed()
+    /// Whether the relay socket runs for that demand on this host.
+    fn relay_socket_wanted(&self) -> bool {
+        self.lock().relay_socket_wanted(
+            self.config.network,
+            &self.bot_relay_demand.borrow(),
+            now_ms(),
+        )
     }
 
     /// Registers one authenticated bot session on the relay road, enforcing
@@ -926,7 +950,7 @@ impl Mobile {
             .live_bots
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !self.bot_relay.borrow().stands(&connection_id) {
+        if !self.bot_relay_demand.borrow().stands(&connection_id) {
             return Err(BotSlotError::Unauthorized);
         }
         if bots.len() >= bot_relay::MAX_SESSIONS {
@@ -956,7 +980,7 @@ impl Mobile {
         ))
     }
 
-    fn close_revoked_bots(&self, demand: &hide_core::access::RelayDemand) {
+    fn close_revoked_bots(&self, demand: &hide_core::access::BotRelayDemand) {
         let bots = self
             .live_bots
             .lock()
@@ -978,8 +1002,8 @@ impl Mobile {
         }
     }
 
-    async fn watch_bot_relay(self: Arc<Self>) {
-        let mut demand = self.bot_relay.clone();
+    async fn watch_bot_relay_demand(self: Arc<Self>) {
+        let mut demand = self.bot_relay_demand.clone();
         let mut stopping = self.stopping.subscribe();
         loop {
             if *stopping.borrow_and_update() {
@@ -987,7 +1011,7 @@ impl Mobile {
             }
             let current = demand.borrow_and_update().clone();
             self.close_revoked_bots(&current);
-            if self.relay_wanted() {
+            if self.relay_socket_wanted() {
                 self.prepare_relay_keys();
             }
             self.relay_changed();
@@ -1039,7 +1063,11 @@ impl Mobile {
     fn release_relay(&self) -> bool {
         let moved = {
             let mut inner = self.lock();
-            if self.config.network && (inner.needed() || self.bot_relay_needed()) {
+            if inner.relay_socket_wanted(
+                self.config.network,
+                &self.bot_relay_demand.borrow(),
+                now_ms(),
+            ) {
                 return false;
             }
             inner.relay_moved(relay::State::Off)
@@ -1063,7 +1091,7 @@ impl Mobile {
     /// (`release_relay`), so a QR window opened again before then reads it
     /// connected.
     fn roads_changed(&self) {
-        if self.relay_wanted() {
+        if self.relay_socket_wanted() {
             self.prepare_relay_keys();
         }
         self.relay_changed();
@@ -1091,10 +1119,10 @@ impl Mobile {
     }
 
     /// A phone that can connect keeps the daemon from its idle exit (D-10),
-    /// and so does a bot connection or a live bot invite, which an outside
-    /// tool reaches only while this daemon runs (ADR 0023).
+    /// and so does a bot connection, by either road, or a live bot invite:
+    /// its program reaches Hide only while this daemon runs (ADR 0023).
     pub fn keep_alive(&self) -> bool {
-        self.phone_paired() || self.bot_relay_needed()
+        self.phone_paired() || self.bot_relay_demand.borrow().keeps_running(now_ms())
     }
 
     /// Whether a phone that can connect is paired.
@@ -1471,7 +1499,8 @@ impl Mobile {
                 let (background, owed, interval) = {
                     let inner = self.lock();
                     (
-                        inner.wanted(self.config.network) || inner.settings.serve.is_some(),
+                        inner.phone_roads_wanted(self.config.network)
+                            || inner.settings.serve.is_some(),
                         inner.reconcile_owed.owed(),
                         direct::door_interval(inner.door_failures),
                     )

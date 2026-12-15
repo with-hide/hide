@@ -403,7 +403,11 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
     // again sends that key.
     let kept = "7".repeat(64);
     put_join(&tool, &code, &kept);
-    let blocked = tool.run(&["bot", "join", "0123456789AB", "--json"]);
+    let other = window
+        .call(json!({"call": "invite", "name": "other", "mode": {"kind":"bot","bot":"hide"}}))
+        .await;
+    let other_code = other["payload"]["value"]["code"].as_str().unwrap();
+    let blocked = tool.run(&["bot", "join", other_code, "--json"]);
     assert!(!blocked.ok, "{}", blocked.out);
     assert_eq!(blocked.json()["error"]["code"], "bot_join_pending");
     assert!(
@@ -436,11 +440,17 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
     let status = tool.run(&["access", "status", "--json"]);
     assert_eq!(status.json()["value"]["name"], "hermes", "{}", status.out);
 
-    // The code is spent, and a code of the wrong shape says the same.
+    // A spent code needs a new invite; malformed input also asks for a fresh copy.
     let other = Tool::new(root.path(), "other-home");
-    other
-        .run(&["access", "join", &code])
-        .refused("access_code_invalid");
+    let spent = other.run(&["access", "join", &code]);
+    spent.refused("access_code_invalid");
+    assert!(
+        spent.out.contains("directly")
+            && spent.out.contains("new one")
+            && spent.out.contains("bot overview"),
+        "{}",
+        spent.out
+    );
     other
         .run(&["access", "join", "not-a-code"])
         .refused("access_code_invalid");
@@ -578,12 +588,8 @@ async fn local_commands_run_as_the_operator_without_requesting_a_connection() {
 fn put_join(tool: &Tool, code: &str, kept: &str) {
     let folder = hide_kit::layout::access_keys(&tool.home);
     hide_platform::fs::private::create_dir_all(&folder).unwrap();
-    let payload = match hide_relay_protocol::bot::BotInvite::decode(code) {
-        Ok(parsed) => {
-            json!({"schema_version": 1, "code": parsed.code, "key": kept, "invite": code})
-        }
-        Err(_) => json!({"schema_version": 1, "code": code.replace('-', ""), "key": kept}),
-    };
+    let parsed = hide_relay_protocol::bot::BotInvite::decode(code).unwrap();
+    let payload = json!({"schema_version": 1, "code": parsed.code, "key": kept, "invite": code});
     hide_platform::fs::atomic::write_file(
         &folder.join("join.pending"),
         payload.to_string().as_bytes(),
@@ -592,7 +598,7 @@ fn put_join(tool: &Tool, code: &str, kept: &str) {
     .unwrap();
 }
 
-fn put_key(tool: &Tool, name: &str, key: &str, extension: &str) {
+pub(crate) fn put_key(tool: &Tool, name: &str, key: &str, extension: &str) {
     let path = tool.key_file(name, extension);
     hide_platform::fs::private::create_dir_all(path.parent().unwrap()).unwrap();
     hide_platform::fs::atomic::write_file(
@@ -643,15 +649,6 @@ async fn earlier_keys_convert_on_the_first_command_without_claiming_a_bot_seat()
         assert!(first.ok, "schema {schema}: {}", first.out);
         assert!(!tool.key_file("waiting", "request").exists());
         assert!(tool.key_file("nightly", "key").exists());
-        if schema == 3 {
-            // A join accepted before the upgrade may still be waiting for its answer.
-            let retry = Tool::new(root.path(), "retry-home");
-            let code = "K7Q4MZ2PX3RD";
-            put_join(&retry, code, &key);
-            let joined = retry.run(&["bot", "join", code, "--json"]).json();
-            assert_eq!(joined["value"]["from"], "nightly", "{joined}");
-            assert!(retry.key_file("nightly", "key").exists());
-        }
         let status = tool.run(&["bot", "status", "--json"]).json();
         assert_eq!(status["value"]["from"], "nightly", "{status}");
         let all = tool.run(&["bot", "status", "--all", "--json"]).json();
@@ -682,12 +679,6 @@ async fn earlier_keys_convert_on_the_first_command_without_claiming_a_bot_seat()
         }
         assert!(tool.run(&["bot", "leave", "--json"]).ok);
         assert!(!tool.key_file("nightly", "key").exists());
-        if schema == 3 {
-            let retry = Tool::new(root.path(), "retry-home");
-            retry
-                .run(&["bot", "status", "--json"])
-                .refused("access_revoked");
-        }
         assert!(tool.run(&["agent", "list"]).ok);
         drop(running);
     }
@@ -700,7 +691,18 @@ async fn bot_keys_are_private_stay_scoped_and_end_on_disconnect_or_leave() {
     let running = hided::start_daemon(env.clone()).await.unwrap();
     let mut window = Window::open(&running).await;
     let old = Tool::new(root.path(), "morning-home");
-    put_join(&old, "K7Q4MZ2PX3RD", &"3".repeat(64));
+    let expired = window
+        .call(json!({"call":"invite", "name":"expired", "mode":{"kind":"bot","bot":"hide"}}))
+        .await;
+    let expired_value = &expired["payload"]["value"];
+    put_join(
+        &old,
+        expired_value["code"].as_str().unwrap(),
+        &"3".repeat(64),
+    );
+    window
+        .send("access_invite_cancel", json!({"id": expired_value["id"]}))
+        .await;
     let (tool, id) = joined(
         root.path(),
         &mut window,

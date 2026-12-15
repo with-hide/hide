@@ -14,11 +14,11 @@ use std::path::{Path, PathBuf};
 
 use hide_agent_hooks::hook_request::install::AccessAsk;
 use hide_core::access::{
-    BOT_TALK_ONLY, normalize_invite_code, reservable_name, spaced_code, valid_key, valid_name,
+    BOT_TALK_ONLY, KeyRoad, reservable_name, valid_invite_code, valid_key, valid_name,
 };
 use hide_relay_protocol::bot::{
-    BotCall, BotClientMessage, BotInvite, INVITE_PREFIX, MAX_BODY_BYTES, MAX_LIST_LIMIT,
-    decode_noise_key, valid_room,
+    BotCall, BotClientMessage, BotInvite, MAX_BODY_BYTES, MAX_LIST_LIMIT, decode_noise_key,
+    valid_room,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -359,8 +359,7 @@ struct JoinFile {
     schema_version: u32,
     code: String,
     key: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    invite: Option<String>,
+    invite: String,
 }
 
 /// A refusal: its code and what the tool does about it.
@@ -576,65 +575,50 @@ fn talk_relay(
     Ok(())
 }
 
-enum ParsedJoin {
-    Invite {
-        raw: String,
-        code: String,
-        relay: RelayKey,
-        target: crate::bot_relay_cli::RelayTarget,
-    },
-    Legacy {
-        code: String,
-    },
+struct ParsedJoin {
+    raw: String,
+    code: String,
+    relay: RelayKey,
+    target: crate::bot_relay_cli::RelayTarget,
 }
 
 fn parse_join_input(raw: &str) -> Result<ParsedJoin, Refusal> {
+    let invalid = || Refusal::new("access_code_invalid");
     let trimmed = raw.trim();
-    if trimmed.starts_with(INVITE_PREFIX) {
-        let parsed = BotInvite::decode(trimmed).map_err(|_| Refusal::new("access_code_invalid"))?;
-        let noise_key =
-            decode_noise_key(&parsed.noise_key).map_err(|_| Refusal::new("access_code_invalid"))?;
-        let relay = RelayKey {
-            room: parsed.room.clone(),
-            noise_key: parsed.noise_key,
-        };
-        let target = crate::bot_relay_cli::RelayTarget {
-            room: parsed.room,
-            noise_key,
-        };
-        return Ok(ParsedJoin::Invite {
-            raw: trimmed.to_owned(),
-            code: parsed.code,
-            relay,
-            target,
-        });
-    }
-    let code = normalize_invite_code(trimmed).ok_or_else(|| Refusal::new("access_code_invalid"))?;
-    Ok(ParsedJoin::Legacy { code })
+    let parsed = BotInvite::decode(trimmed).map_err(|_| invalid())?;
+    let noise_key = decode_noise_key(&parsed.noise_key).map_err(|_| invalid())?;
+    let relay = RelayKey {
+        room: parsed.room.clone(),
+        noise_key: parsed.noise_key,
+    };
+    let target = crate::bot_relay_cli::RelayTarget {
+        room: parsed.room,
+        noise_key,
+    };
+    Ok(ParsedJoin {
+        raw: trimmed.to_owned(),
+        code: parsed.code,
+        relay,
+        target,
+    })
 }
 
 /// The road a bot invite's code goes by, decided once from its relay room:
 /// this computer's own Hide when that Hide says the room is its own (a
-/// program on the same Mac), else Hide's relay to the Mac that made it.
-enum JoinRoad {
-    Local,
-    Relay,
-}
-
-/// Asks this computer's Hide whether `room` is its relay room. No Hide here,
-/// one of an earlier build or one of another room sends the code over the
+/// program on the same Mac), else Hide's relay to the Mac that made it. No
+/// Hide here, one of an earlier build or one of another room means the
 /// relay; only a pane's own refusal ends the command, since an agent in a
 /// pane is never a tool (D-08).
-fn join_road(env: &Env, room: &str) -> Result<JoinRoad, Refusal> {
+fn join_road(env: &Env, room: &str) -> Result<KeyRoad, Refusal> {
     match ask(
         env,
         AccessAsk::RelayRoom {
             room: room.to_owned(),
         },
     ) {
-        Ok(answer) if answer["ours"] == true => Ok(JoinRoad::Local),
+        Ok(answer) if answer["ours"] == true => Ok(KeyRoad::Local),
         Err(refusal) if refusal.code == "access_from_pane" => Err(refusal),
-        _ => Ok(JoinRoad::Relay),
+        _ => Ok(KeyRoad::Relay),
     }
 }
 
@@ -646,10 +630,7 @@ fn join_road(env: &Env, room: &str) -> Result<JoinRoad, Refusal> {
 fn join(env: &Env, raw_code: &str) -> Result<Value, Refusal> {
     refuse_in_pane(env)?;
     let parsed = parse_join_input(raw_code)?;
-    let (code, invite_raw) = match &parsed {
-        ParsedJoin::Invite { raw, code, .. } => (code.clone(), Some(raw.as_str())),
-        ParsedJoin::Legacy { code } => (code.clone(), None),
-    };
+    let code = parsed.code.clone();
     let folder = hide_kit::layout::access_keys(&env.home);
     recover_requests(env, &folder)?;
     // A restart invalidates unused codes. Do not let one block a new
@@ -659,13 +640,11 @@ fn join(env: &Env, raw_code: &str) -> Result<Value, Refusal> {
     if let Ok(Some(old)) = read_join(&folder.join(JOIN_FILE))
         && old.code != code
     {
-        let over_relay = match old.invite.as_deref().map(parse_join_input) {
-            Some(Ok(ParsedJoin::Invite { relay, target, .. }))
-                if matches!(join_road(env, &relay.room)?, JoinRoad::Relay) =>
-            {
-                Some(target)
-            }
-            _ => None,
+        let old_parsed =
+            parse_join_input(&old.invite).map_err(|_| Refusal::new("access_key_unreadable"))?;
+        let over_relay = match join_road(env, &old_parsed.relay.room)? {
+            KeyRoad::Relay => Some(old_parsed.target),
+            KeyRoad::Local => None,
         };
         if let Some(target) = over_relay {
             // A Mac that refuses this key never took its code, so the old
@@ -696,13 +675,11 @@ fn join(env: &Env, raw_code: &str) -> Result<Value, Refusal> {
             }
         }
     }
-    let road = match &parsed {
-        ParsedJoin::Invite { relay, .. } => join_road(env, &relay.room)?,
-        ParsedJoin::Legacy { .. } => JoinRoad::Local,
-    };
-    let key = pending_join(&folder, &code, invite_raw)?;
-    let (value, saved_relay) = match (road, parsed) {
-        (JoinRoad::Relay, ParsedJoin::Invite { relay, target, .. }) => {
+    let road = join_road(env, &parsed.relay.room)?;
+    let key = pending_join(&folder, &code, &parsed.raw)?;
+    let (value, saved_relay) = match road {
+        KeyRoad::Relay => {
+            let ParsedJoin { relay, target, .. } = parsed;
             let request = BotClientMessage::Join {
                 code,
                 key: key.clone(),
@@ -720,7 +697,7 @@ fn join(env: &Env, raw_code: &str) -> Result<Value, Refusal> {
                 }
             }
         }
-        _ => match ask(
+        KeyRoad::Local => match ask(
             env,
             AccessAsk::Join {
                 code,
@@ -742,7 +719,7 @@ fn join(env: &Env, raw_code: &str) -> Result<Value, Refusal> {
         },
     };
     let name = value["name"].as_str().filter(|name| valid_name(name));
-    let (Some("connected" | "operator"), Some(name)) = (value["state"].as_str(), name) else {
+    let (Some("connected"), Some(name)) = (value["state"].as_str(), name) else {
         // A key this command made is no request; the core cannot have
         // put it up, so the answer is not one to keep.
         remove_join(&folder, &key);
@@ -750,9 +727,6 @@ fn join(env: &Env, raw_code: &str) -> Result<Value, Refusal> {
     };
     keep_joined_key(&folder, name, &key, saved_relay)?;
     remove_join(&folder, &key);
-    if value["state"] == "operator" {
-        return Ok(operator_status(name));
-    }
     Ok(value)
 }
 
@@ -766,22 +740,14 @@ fn operator_status(name: &str) -> Value {
 /// The key the join with `code` sends: the one `join.pending` keeps for it,
 /// or a new one kept there first. Two joins of one code at once in one home
 /// send the same key, since the file is put in place only where none is.
-fn pending_join(folder: &Path, code: &str, invite: Option<&str>) -> Result<String, Refusal> {
+fn pending_join(folder: &Path, code: &str, invite: &str) -> Result<String, Refusal> {
     let path = folder.join(JOIN_FILE);
     for _ in 0..2 {
         match read_join(&path) {
             Ok(Some(kept)) if kept.code == code => return Ok(kept.key),
-            Ok(Some(kept)) => {
-                let message = if kept.invite.is_some() {
-                    // Never echo a relay invite code into error output.
-                    "This home has a join that did not finish; run hide bot join with that invite again to finish it, then run this one".to_owned()
-                } else {
-                    format!(
-                        "This home has a join that did not finish; run hide bot join {} again to finish it, then run this one",
-                        spaced_code(&kept.code),
-                    )
-                };
-                return Err(Refusal::with("access_join_pending", message));
+            Ok(Some(_)) => {
+                // Never echo a code or invite into error output.
+                return Err(Refusal::new("access_join_pending"));
             }
             // A damaged file proves nothing: it goes, as a damaged key does.
             Err(()) => {
@@ -794,7 +760,7 @@ fn pending_join(folder: &Path, code: &str, invite: Option<&str>) -> Result<Strin
             schema_version: KEY_SCHEMA_VERSION,
             code: code.to_owned(),
             key: key.clone(),
-            invite: invite.map(str::to_owned),
+            invite: invite.to_owned(),
         })
         .map_err(|_| Refusal::new("access_key_unreadable"))?;
         if put_new(folder, &path, &bytes)? {
@@ -872,11 +838,9 @@ fn read_join(path: &Path) -> Result<Option<JoinFile>, ()> {
         return Ok(None);
     };
     let kept: JoinFile = serde_json::from_slice(&bytes).map_err(|_| ())?;
-    let invite_ok = kept.invite.as_deref().is_none_or(|invite| {
-        BotInvite::decode(invite).is_ok_and(|parsed| parsed.code == kept.code)
-    });
+    let invite_ok = BotInvite::decode(&kept.invite).is_ok_and(|parsed| parsed.code == kept.code);
     (kept.schema_version == KEY_SCHEMA_VERSION
-        && normalize_invite_code(&kept.code).as_deref() == Some(kept.code.as_str())
+        && valid_invite_code(&kept.code)
         && valid_key(&kept.key)
         && invite_ok)
         .then_some(Some(kept))
@@ -1328,10 +1292,10 @@ mod tests {
             })
         );
         assert_eq!(
-            parse(args(&["join", "K7Q4-MZ2P-X3RD", "--json"]).iter()),
+            parse(args(&["join", "hb1-example", "--json"]).iter()),
             Ok(AccessCli {
                 verb: Verb::Join {
-                    code: "K7Q4-MZ2P-X3RD".to_owned()
+                    code: "hb1-example".to_owned()
                 },
                 json: true
             })
@@ -1513,21 +1477,55 @@ mod tests {
         assert!(kept(&folder, "other").ok().unwrap().is_none());
     }
 
+    fn test_invite(code: [u8; 16]) -> String {
+        let device = hide_relay_protocol::admission::DeviceKey::from_seed(&[0x11; 32]);
+        let noise = hide_relay_protocol::noise::NoiseKeypair::from_secret(&[0x22; 32]).unwrap();
+        BotInvite::new(&device.public_key(), &noise.public_key(), &code)
+            .unwrap()
+            .encode()
+            .unwrap()
+    }
+
+    #[test]
+    fn old_code_shapes_are_refused_and_ask_for_a_fresh_copy() {
+        for old in [
+            "K7Q4MZ2PX3RD",
+            "K7Q4-MZ2P-X3RD",
+            "K7Q4 MZ2P X3RD",
+            "EREREREREREREREREREREQ",
+        ] {
+            let refusal = parse_join_input(old).err().expect("old shape refused");
+            assert_eq!(refusal.code, "access_code_invalid", "{old}");
+            assert_eq!(
+                refusal.message,
+                "The code is incomplete, unknown, expired or used. On this computer run hide directly. For a bot connection copy the whole code again, or get a new one, from the bot overview and run hide bot join <code>."
+            );
+        }
+    }
+
     #[test]
     fn a_join_keeps_its_key_first_and_a_home_finishes_one_join_at_a_time() {
         let home = tempfile::tempdir().unwrap();
         let folder = hide_kit::layout::access_keys(home.path());
-        let first = pending_join(&folder, "K7Q4MZ2PX3RD", None).ok().unwrap();
+        let invite = test_invite([0x11; 16]);
+        let other_invite = test_invite([0x22; 16]);
+        let first = pending_join(&folder, "EREREREREREREREREREREQ", &invite)
+            .ok()
+            .unwrap();
         assert!(hide_platform::fs::private::is_private(&folder.join(JOIN_FILE)).unwrap());
         // Run again, the same code sends the same key.
         assert_eq!(
-            pending_join(&folder, "K7Q4MZ2PX3RD", None).ok(),
+            pending_join(&folder, "EREREREREREREREREREREQ", &invite).ok(),
             Some(first.clone())
         );
-        let other = pending_join(&folder, "0123456789AB", None).err().unwrap();
+        let other = pending_join(&folder, "IiIiIiIiIiIiIiIiIiIiIg", &other_invite)
+            .err()
+            .unwrap();
         assert_eq!(other.code, "access_join_pending");
         assert!(
-            other.message.contains("hide bot join K7Q4-MZ2P-X3RD"),
+            other
+                .message
+                .contains("run hide bot join with that invite again"),
             "{}",
             other.message
         );
@@ -1540,6 +1538,32 @@ mod tests {
         assert!(folder.join(JOIN_FILE).exists(), "another key's join stays");
         remove_join(&folder, &first);
         assert!(!folder.join(JOIN_FILE).exists());
+    }
+
+    #[test]
+    fn a_pending_join_without_its_whole_invite_is_damaged_and_replaced() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = hide_kit::layout::access_keys(home.path());
+        let path = folder.join(JOIN_FILE);
+        let old_key = "a".repeat(64);
+        let old = json!({"schema_version": KEY_SCHEMA_VERSION, "code": "EREREREREREREREREREREQ", "key": old_key});
+        assert!(
+            put_new(&folder, &path, &serde_json::to_vec(&old).unwrap())
+                .ok()
+                .unwrap()
+        );
+        assert!(
+            read_join(&path).is_err(),
+            "an inner code alone proves no invite"
+        );
+        let invite = test_invite([0x11; 16]);
+        let new_key = pending_join(&folder, "EREREREREREREREREREREQ", &invite)
+            .ok()
+            .unwrap();
+        assert_ne!(new_key, old_key);
+        let kept = read_join(&path).ok().flatten().unwrap();
+        assert_eq!(kept.invite, invite);
+        assert_eq!(kept.key, new_key);
     }
 
     #[test]
@@ -1588,14 +1612,13 @@ mod tests {
             .unwrap()
             .encode()
             .unwrap();
-        let ParsedJoin::Invite {
+        let ParsedJoin {
             raw, code, relay, ..
-        } = parse_join_input(&invite).ok().unwrap()
-        else {
-            panic!("expected relay invite");
-        };
-        let pending = pending_join(&folder, &code, Some(&raw)).ok().unwrap();
-        let blocked = pending_join(&folder, "K7Q4MZ2PX3RD", None).err().unwrap();
+        } = parse_join_input(&invite).ok().unwrap();
+        let pending = pending_join(&folder, &code, &raw).ok().unwrap();
+        let blocked = pending_join(&folder, "EREREREREREREREREREREQ", &test_invite([0x11; 16]))
+            .err()
+            .unwrap();
         assert_eq!(blocked.code, "access_join_pending");
         assert!(!blocked.message.contains(&invite));
         assert!(!blocked.message.contains(&code));

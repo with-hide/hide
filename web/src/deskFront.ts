@@ -50,3 +50,6 @@ export class KeptDrawings<T> {
     return this.rows.get(key) ?? null;
   }
 }
+
+/** A desk laid out with its column not drawn (a tool alone, or stacked in front of it): nobody looks at what it holds, so a session's tab shows no terminal there. */
+export const DeskOutOfSight = createContext(false);

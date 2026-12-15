@@ -173,7 +173,7 @@ pub async fn supervise(mobile: Arc<Mobile>) {
         if *stopping.borrow() {
             break;
         }
-        if !mobile.relay_wanted() {
+        if !mobile.relay_socket_wanted() {
             // No link runs now. The change that wants one again comes after
             // the `borrow_and_update` above, so it wakes this wait even when
             // it lands before the wait begins.
@@ -223,7 +223,7 @@ pub async fn supervise(mobile: Arc<Mobile>) {
         );
         // A link nothing wants any more shows no failure and waits for no
         // retry: it is simply off, which the wait above says.
-        if !mobile.relay_wanted() {
+        if !mobile.relay_socket_wanted() {
             attempt = 0;
             continue;
         }
@@ -257,7 +257,7 @@ pub async fn supervise(mobile: Arc<Mobile>) {
 /// closing beside a paired phone) keeps the link being made.
 async fn unwanted(mobile: &Mobile, changes: &mut tokio::sync::watch::Receiver<u64>) {
     loop {
-        if changes.changed().await.is_err() || !mobile.relay_wanted() {
+        if changes.changed().await.is_err() || !mobile.relay_socket_wanted() {
             return;
         }
     }
