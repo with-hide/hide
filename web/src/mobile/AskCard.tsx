@@ -60,9 +60,11 @@ function headOf(ask: PhoneAsk): { word: MessageKey; about: MessageKey | null; ti
  * The card as drawn, from what is marked and where its answer stands: the phone's own card, a What's new scene and a practice
  * chapter draw this one, each holding the mark and the answer its own way.
  */
-export function AskCardView({ ask, disabled, waited, picked, answer, error, inTerminal = false, onPick, onAnswer, onTerminal }: {
+export function AskCardView({ ask, disabled, held = false, waited, picked, answer, error, inTerminal = false, onPick, onAnswer, onTerminal }: {
   ask: PhoneAsk;
   disabled: boolean;
+  /** Something sent before has no answer yet, so a choice can be marked but not sent. */
+  held?: boolean;
   /** How long the agent has waited, in the phone's words (`3분`), or null before it is known. */
   waited: string | null;
   picked: string | null;
@@ -169,7 +171,7 @@ export function AskCardView({ ask, disabled, waited, picked, answer, error, inTe
           <Button
             variant={picked !== null ? "default" : "secondary"}
             className="min-h-(--size-touch-target)"
-            disabled={disabled || picked === null || sending}
+            disabled={disabled || held || picked === null || sending}
             data-phone-ask-send="true"
             onClick={() => picked !== null && onAnswer(picked)}
           >
