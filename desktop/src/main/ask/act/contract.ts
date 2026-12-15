@@ -123,6 +123,12 @@ export type ActRequest = {
   threadId?: number;
   /** The window that conversation was last asked over with the hotkey, kept by the core with the message: the default target. */
   picked?: ActPicked;
+  /**
+   * The operator's message the caller's turn answers (a Hide Bot thread's;
+   * a pane caller has none): a read's refs and the write lock a write takes
+   * hold for that turn, until a later message's.
+   */
+  turn?: number;
   target?: ActTargetSelector;
   action: ActAction;
 };
@@ -427,6 +433,11 @@ export function parseActRequest(value: unknown): ActRequest | null {
     if (typeof value.threadId !== "number" || !Number.isInteger(value.threadId) || value.threadId <= 0) return null;
     threadId = value.threadId;
   }
+  let turn: number | undefined;
+  if (value.turn !== undefined && value.turn !== null) {
+    if (typeof value.turn !== "number" || !Number.isSafeInteger(value.turn) || value.turn < 0) return null;
+    turn = value.turn;
+  }
   let picked: ActPicked | undefined;
   if (value.picked !== undefined && value.picked !== null) {
     const p = value.picked;
@@ -440,6 +451,7 @@ export function parseActRequest(value: unknown): ActRequest | null {
   return {
     conversationId: value.conversationId,
     ...(threadId === undefined ? {} : { threadId }),
+    ...(turn === undefined ? {} : { turn }),
     ...(picked === undefined ? {} : { picked }),
     ...(target === undefined ? {} : { target }),
     action,
