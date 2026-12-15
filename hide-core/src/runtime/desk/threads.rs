@@ -2863,6 +2863,7 @@ impl Runtime {
                 author: crate::model::DeskThreadOpener::default(),
                 intent: None,
                 hotkey: None,
+                turn: None,
             });
             self.desk_start_turn(seat, thread, agent, message, Some(sent), Read::default());
             told = true;
@@ -2946,11 +2947,12 @@ impl Runtime {
             .map(|(_, picked)| picked)
     }
 
-    /// The operator's message the turn under way in `caller`'s seat
-    /// answers (mission-156 round 2): `hide app` binds its reads, and the
-    /// write lock a write takes, to that turn until the next message's. A
-    /// message put back in line keeps its number, so its next start is the
-    /// same turn; a turn no message began (a notice) has none.
+    /// The place of the turn under way in `caller`'s seat in the order its
+    /// conversation's turns started (mission-156 round 2): `hide app` binds
+    /// its reads, and the write lock a write takes, to that turn until a
+    /// later one. A message put back in line keeps its place, so its next
+    /// start is the same turn; a turn no message of the operator's began (a
+    /// notice) has none.
     pub(crate) fn desk_caller_turn(&self, caller: &str) -> Option<u64> {
         let crate::workspace_control::Caller::Desk { grant } =
             crate::workspace_control::Caller::parse(caller)
@@ -2962,7 +2964,7 @@ impl Runtime {
             .get(self.desk.seats.granted(grant)?)?
             .turn
             .as_ref()?
-            .message
+            .order
     }
 
     /// A hotkey message of `thread` starts its turn: the window it was

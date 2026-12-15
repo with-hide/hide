@@ -141,8 +141,8 @@ impl AppActCommand {
 
     /// Builds the `POST /app-act` JSON frame sent to the desktop host: the
     /// caller's pane, or its Hide Bot thread, the window that conversation
-    /// was last asked over (`picked`, its default target) and the
-    /// operator's message its turn answers (`turn`: reads and the write
+    /// was last asked over (`picked`, its default target) and its turn's
+    /// place in the order its turns started (`turn`: reads and the write
     /// lock are bound to it).
     pub fn host_frame(&self, pane: &str, conversation: Option<&Conversation>) -> Value {
         let mut frame = json!({
@@ -173,7 +173,7 @@ impl AppActCommand {
 }
 
 /// A caller's Hide Bot thread, the window its conversation was last asked
-/// over with the hotkey and its turn's message
+/// over with the hotkey and its turn
 /// (`Core::desk_caller_conversation`).
 pub type Conversation = hide_core::DeskCallerConversation;
 

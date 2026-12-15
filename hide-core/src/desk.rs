@@ -893,6 +893,10 @@ pub(crate) struct Conversation {
     pub items: Vec<DeskItem>,
     pub dropped: u64,
     pub next_id: u64,
+    /// How many of the operator's messages started a turn
+    /// ([`Self::next_turn`]).
+    #[serde(default)]
+    pub turns: u64,
 }
 
 /// Reads a conversation item by item: one this build does not know (a
@@ -907,6 +911,8 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
         items: Vec<serde_json::Value>,
         dropped: u64,
         next_id: u64,
+        #[serde(default)]
+        turns: u64,
     }
     let loose = Loose::deserialize(deserializer)?;
     let total = loose.items.len();
@@ -926,6 +932,7 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
         items,
         dropped: loose.dropped,
         next_id: loose.next_id,
+        turns: loose.turns,
     })
 }
 
@@ -953,6 +960,16 @@ impl Conversation {
     pub(crate) fn next_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
+    }
+
+    /// The place in the order turns start that a message takes when it
+    /// first starts one, and keeps when it is put back in line
+    /// (`DeskQueuedMessage::turn`): a message's number is given when it is
+    /// accepted and orders no turn, since one that waited may start after
+    /// a later one.
+    pub(crate) fn next_turn(&mut self) -> u64 {
+        self.turns += 1;
+        self.turns
     }
 
     /// Adds an item and drops the oldest past either cap.
@@ -4354,6 +4371,7 @@ mod restart_tests {
             author: Default::default(),
             intent: None,
             hotkey: None,
+            turn: None,
         };
         let mut stored = Stored::default();
         stored
@@ -4390,6 +4408,7 @@ mod restart_tests {
             author: Default::default(),
             intent: None,
             hotkey: None,
+            turn: None,
         });
         stored.queued.push(crate::model::DeskQueuedMessage {
             id: 2,
@@ -4402,6 +4421,7 @@ mod restart_tests {
             author: Default::default(),
             intent: None,
             hotkey: None,
+            turn: None,
         });
         let read = decode(&encode(&stored).unwrap()).unwrap();
         assert_eq!(read.queued, stored.queued);

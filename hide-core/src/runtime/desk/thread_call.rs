@@ -894,6 +894,7 @@ impl Runtime {
                 .map(|message| DeskQueuedMessage {
                     to_agent: None,
                     hotkey: None,
+                    turn: None,
                     ..message.clone()
                 })
                 .collect(),
@@ -2165,12 +2166,12 @@ pub(super) mod tests {
     }
 
     /// Mission-156 round 2: `hide app` binds its reads and its write lock
-    /// to the operator's message its caller's turn answers: a message that
-    /// waits starts no turn, the next one's turn names that message, and a
-    /// message its agent never took goes back in line with its number, so
-    /// its next start is the same turn.
+    /// to the turn its caller's seat runs, by the order turns started: a
+    /// message that waits starts none, and one picked from a stopped line
+    /// ahead of an earlier one starts before it, so the earlier message's
+    /// turn, when it goes, is the later turn.
     #[test]
-    fn a_seat_caller_s_turn_is_the_message_it_answers_until_the_next() {
+    fn a_seat_caller_s_turn_counts_turns_in_the_order_they_started() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
         call(
@@ -2181,32 +2182,57 @@ pub(super) mod tests {
         let first = sent(&received);
         let grant = opened(&mut runtime, AdapterId::CLAUDE);
         let caller = crate::workspace_control::desk_caller_id(grant);
-        let one = runtime
-            .desk_caller_turn(&caller)
-            .expect("the first message's turn");
+        let one = runtime.desk_caller_turn(&caller).expect("the first turn");
         assert_eq!(
             runtime.desk_caller_turn("h1:p1"),
             None,
             "a pane has no turn"
         );
-        call(&mut runtime, json!({"send": {"thread": 1, "text": "다음"}})).unwrap();
+        for text in ["다음", "그다음"] {
+            call(&mut runtime, json!({"send": {"thread": 1, "text": text}})).unwrap();
+        }
         assert_eq!(
             runtime.desk_caller_turn(&caller),
             Some(one),
             "a waiting message starts no turn"
         );
+        let waiting: Vec<u64> = runtime
+            .desk
+            .threads
+            .body(1)
+            .expect("the thread")
+            .queued
+            .iter()
+            .map(|message| message.id)
+            .collect();
+        stop(&mut runtime, Some(1));
         runtime.test_seat_report(SeatReport::TurnEnded {
             tag: first.tag,
-            outcome: TurnOutcome::Done,
+            outcome: TurnOutcome::Cancelled,
         });
-        sent(&received);
-        let two = runtime
-            .desk_caller_turn(&caller)
-            .expect("the second message's turn");
-        assert!(two > one, "the next message is a new turn");
+        // The later message first, then the earlier one.
+        let mut turns = vec![one];
+        for id in [waiting[1], waiting[0]] {
+            assert!(event(
+                &mut runtime,
+                "desk_queued_send",
+                json!({"thread": 1, "id": id})
+            ));
+            let turn = sent(&received);
+            turns.push(runtime.desk_caller_turn(&caller).expect("its turn"));
+            runtime.test_seat_report(SeatReport::TurnEnded {
+                tag: turn.tag,
+                outcome: TurnOutcome::Done,
+            });
+        }
+        assert!(turns.is_sorted_by(|a, b| a < b), "{turns:?}");
+    }
 
-        // A start its agent never took (a refused sign-in): the message
-        // goes back in line with its number, its turn's.
+    /// A message its agent never took (a refused sign-in) goes back in line
+    /// with its turn, so its next start is the same turn and the lock and
+    /// reads bound to it stand.
+    #[test]
+    fn a_message_put_back_in_line_starts_the_same_turn_again() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
         call(
@@ -2224,11 +2250,14 @@ pub(super) mod tests {
             error: hide_desk::session::OpenError::Login,
             turn: send.tag,
         });
-        let queued = &runtime.desk.threads.body(1).expect("the thread").queued;
+        // The next message starts the line again, from the one put back.
+        call(&mut runtime, json!({"send": {"thread": 1, "text": "다시"}})).unwrap();
+        assert!(sent(&received).text.contains("써줘"));
+        let grant = opened(&mut runtime, AdapterId::CLAUDE);
         assert_eq!(
-            queued.first().map(|message| message.id),
+            runtime.desk_caller_turn(&crate::workspace_control::desk_caller_id(grant)),
             Some(turn),
-            "a message put back in line keeps its turn"
+            "its next start is the same turn"
         );
     }
 

@@ -1168,7 +1168,7 @@ impl CoreHandle {
 
     /// The Hide Bot thread a Desk seat caller runs in, the window its
     /// conversation was last asked over with the hotkey (`hide app`'s
-    /// default window) and the operator's message its turn answers.
+    /// default window) and the turn it runs.
     pub fn desk_caller_conversation(
         &self,
         caller: &str,

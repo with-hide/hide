@@ -83,6 +83,7 @@ fn queued(id: u64, text: &str) -> DeskQueuedMessage {
         author: Default::default(),
         intent: None,
         hotkey: None,
+        turn: None,
     }
 }
 

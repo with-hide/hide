@@ -1205,7 +1205,7 @@ impl Core {
 
     /// The thread a Desk seat caller runs in, the window its conversation
     /// was last asked over with the hotkey (`hide app`'s default window)
-    /// and the operator's message its turn answers.
+    /// and the turn it runs, in the order its turns started.
     pub fn desk_caller_conversation(
         &self,
         caller: &str,
