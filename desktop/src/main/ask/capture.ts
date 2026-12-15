@@ -122,23 +122,31 @@ export async function captureWindowPictures(): Promise<WindowPictures | null> {
 
 /**
  * The picture of `window` (agent-desktop's id and listed bounds), cut to
- * `frame`, what a person sees of it, and never larger than the window's own
- * `pixelsPerUnit` pixels; null when the press took none of it. On Windows the
- * system's picture is of the listed bounds, invisible resize border included,
- * so the cut keeps the picture and the bundle's positions on the same pixels.
+ * `frame`, what a person sees of it, and, for an element pick, further to
+ * `element`'s bounds; never larger than the window's own `pixelsPerUnit`
+ * pixels; null when the press took none of it or the element shows none of
+ * it. On Windows the system's picture is of the listed bounds, invisible
+ * resize border included, so the cut keeps the picture and the bundle's
+ * positions on the same pixels. The picture is the window alone as drawn at
+ * the press, so nothing that stood in front of it is in an element's cut.
  */
-export function windowImage(pictures: WindowPictures | null, window: { id: string; bounds?: AdRect }, frame: AdRect, pixelsPerUnit: number, takenAt: number): AskImage | null {
+export function windowImage(pictures: WindowPictures | null, window: { id: string; bounds?: AdRect }, frame: AdRect, pixelsPerUnit: number, takenAt: number, element?: AdRect): AskImage | null {
   const number = Number(/^w-(\d+)$/.exec(window.id)?.[1]);
   const picture = Number.isFinite(number) ? pictures?.get(number) : undefined;
   if (!picture) return null;
   const listed = window.bounds ?? frame;
-  const shown = intersect(listed, frame) ?? listed;
+  const visible = intersect(listed, frame) ?? listed;
+  const shown = element ? intersect(visible, element) : visible;
+  if (!shown) return null;
   const size = picture.getSize();
   const scale = size.width / listed.width;
-  const pixels = { x: Math.round((shown.x - listed.x) * scale), y: Math.round((shown.y - listed.y) * scale), width: Math.round(shown.width * scale), height: Math.round(shown.height * scale) };
+  const x = Math.max(0, Math.round((shown.x - listed.x) * scale));
+  const y = Math.max(0, Math.round((shown.y - listed.y) * scale));
+  const pixels = { x, y, width: Math.min(size.width - x, Math.round(shown.width * scale)), height: Math.min(size.height - y, Math.round(shown.height * scale)) };
+  if (pixels.width < 1 || pixels.height < 1) return null;
   const cut = pixels.x > 0 || pixels.y > 0 || pixels.width < size.width || pixels.height < size.height ? picture.crop(pixels) : picture;
   // A small window comes enlarged to the capture's box; it goes back to its own pixels, which hold all its detail.
-  const own = { width: Math.round(shown.width * pixelsPerUnit), height: Math.round(shown.height * pixelsPerUnit) };
+  const own = { width: Math.max(1, Math.round(shown.width * pixelsPerUnit)), height: Math.max(1, Math.round(shown.height * pixelsPerUnit)) };
   const image = pixels.width > own.width + 1 ? cut.resize({ ...own, quality: "best" }) : cut;
-  return toImage(image, shown, "window", takenAt, true);
+  return toImage(image, shown, "window", takenAt, element ? area(shown) >= area(element) - 1 : true);
 }

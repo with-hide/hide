@@ -2801,6 +2801,11 @@ impl Runtime {
             message.once = false;
             message
         });
+        // The window stays on the message too, so a start its agent never
+        // takes puts it back in line with its window (review N3).
+        if let Some(ask) = message.as_ref().and_then(|message| message.hotkey.clone()) {
+            self.desk_hotkey_started(number, ask);
+        }
         let Some(fold) = fold else {
             let Some(message) = message else {
                 return false;
@@ -2857,6 +2862,7 @@ impl Runtime {
                 to_agent: None,
                 author: crate::model::DeskThreadOpener::default(),
                 intent: None,
+                hotkey: None,
             });
             self.desk_start_turn(seat, thread, agent, message, Some(sent), Read::default());
             told = true;
@@ -2920,13 +2926,45 @@ impl Runtime {
     /// The thread a command of Hide Bot's acts for: the one sitting in the
     /// seat whose open process is `caller` (`hide:desk:<grant>`); none for
     /// another caller, or for a grant no seat holds now (D-06, B29).
-    pub(in crate::runtime) fn desk_caller_thread(&self, caller: &str) -> Option<u64> {
+    pub(crate) fn desk_caller_thread(&self, caller: &str) -> Option<u64> {
         let crate::workspace_control::Caller::Desk { grant } =
             crate::workspace_control::Caller::parse(caller)
         else {
             return None;
         };
         self.desk_grant_thread(grant)
+    }
+
+    /// The window `caller`'s thread was last asked over with the hotkey
+    /// (mission-156 round 2, A2): `hide app` acts on it by default.
+    pub(crate) fn desk_caller_picked(&self, caller: &str) -> Option<&crate::model::DeskPicked> {
+        let thread = self.desk_caller_thread(caller)?;
+        self.desk
+            .picked
+            .iter()
+            .find(|(kept, _)| *kept == thread)
+            .map(|(_, picked)| picked)
+    }
+
+    /// A hotkey message of `thread` starts its turn: the window it was
+    /// asked over is its conversation's now, and one sent without a window
+    /// leaves the conversation with none, so no act goes to an earlier
+    /// message's window (review N3).
+    fn desk_hotkey_started(&mut self, thread: u64, ask: crate::model::DeskHotkeyAsk) {
+        self.desk.picked.retain(|(kept, _)| *kept != thread);
+        if let Some(picked) = ask.picked {
+            self.desk_keep_picked(thread, picked);
+        }
+    }
+
+    /// Keeps `picked` as `thread`'s window, the oldest conversation's let
+    /// go past `PICKED_KEPT`.
+    pub(super) fn desk_keep_picked(&mut self, thread: u64, picked: crate::model::DeskPicked) {
+        self.desk.picked.retain(|(kept, _)| *kept != thread);
+        self.desk.picked.push_back((thread, picked));
+        while self.desk.picked.len() > super::PICKED_KEPT {
+            self.desk.picked.pop_front();
+        }
     }
 
     /// Whether thread `thread` is one this machine keeps.

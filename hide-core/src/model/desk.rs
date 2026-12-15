@@ -1173,6 +1173,22 @@ pub struct DeskQueuedMessage {
     /// reply sent again with it answers this message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<String>,
+    /// A message asked with the hotkey, and the window it was asked over
+    /// if it carried one (mission-156 round 2, A2): when its turn starts,
+    /// that window, or none, is its conversation's for `hide app`
+    /// (`Runtime::desk_caller_picked`). It goes with the message, so a
+    /// message that waits, is taken back or is cancelled takes its window
+    /// along (review N1, N3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hotkey: Option<DeskHotkeyAsk>,
+}
+
+/// What a hotkey message carries for `hide app` (`DeskQueuedMessage::hotkey`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskHotkeyAsk {
+    /// The window it was asked over; none when it was sent without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked: Option<DeskPicked>,
 }
 
 /// Messages that wait at once, and messages marked to go ahead of a
@@ -3009,6 +3025,11 @@ pub struct DeskThreadSend {
     /// drawn in the conversation; at most [`DESK_CONTEXT_BYTES`].
     #[serde(default)]
     pub context: Option<String>,
+    /// The window a source message was asked over (mission-156 round 2,
+    /// A2): `hide app` acts on it by default for its conversation
+    /// (`Runtime::desk_caller_picked`); only a source message carries it.
+    #[serde(default)]
+    pub picked: Option<DeskPicked>,
     /// hided's alone: once the message is taken, the windows of this
     /// machine come forward on its thread (`window_call`, the small
     /// window's ⌘Enter). The core reads nothing of it.
@@ -3025,6 +3046,29 @@ pub struct DeskThreadSend {
     /// external-connections D-29).
     #[serde(skip)]
     pub author: DeskThreadOpener,
+}
+
+/// The window a hotkey message was asked over, as the desktop host's
+/// reader named it (`DeskThreadSend::picked`), each field at most
+/// [`DESK_PICKED_BYTES`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskPicked {
+    pub app: String,
+    pub pid: i64,
+    pub window_id: String,
+    pub title: String,
+}
+
+/// The most of one [`DeskPicked`] field, in bytes.
+pub const DESK_PICKED_BYTES: usize = 1024;
+
+impl DeskPicked {
+    pub(crate) fn fits(&self) -> bool {
+        [&self.app, &self.window_id, &self.title]
+            .iter()
+            .all(|field| field.len() <= DESK_PICKED_BYTES)
+    }
 }
 
 /// How a question card was answered (`DeskThreadSend::way`).

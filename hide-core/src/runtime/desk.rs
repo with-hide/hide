@@ -124,6 +124,9 @@ const ENDED_TURNS: usize = record::TURNS * 8;
 /// The line `거절…` sends Desk; a longer one is refused with the answer.
 const MAX_REFUSAL_BYTES: usize = 2048;
 
+/// The hotkey conversations whose picked window is kept (`Desk::picked`).
+const PICKED_KEPT: usize = 32;
+
 #[derive(Default)]
 pub(super) struct Desk {
     store: Option<DeskStore>,
@@ -200,6 +203,11 @@ pub(super) struct Desk {
     /// The files of posts cancelled while they waited, held for the box
     /// that took them back (B24); never stored.
     kept: std::collections::VecDeque<thread_call::Kept>,
+    /// Each hotkey conversation's latest picked window, by thread, the
+    /// oldest let go past [`PICKED_KEPT`] (mission-156 round 2: `hide app`
+    /// acts on it by default); never stored, since a window's id does not
+    /// outlive its app.
+    picked: std::collections::VecDeque<(u64, crate::model::DeskPicked)>,
     /// What the label pipeline reads of the threads and says back
     /// (`labels.rs`, PRD bot-thread-analysis).
     labels: labels::DeskLabels,
@@ -309,6 +317,10 @@ struct Turn {
     /// to its question, which goes again with it if the agent never took
     /// it (`DeskQueuedMessage::to_agent`).
     to_agent: Option<String>,
+    /// The window its hotkey message was asked over, which goes back with
+    /// the message if the agent never took it (`DeskQueuedMessage::hotkey`,
+    /// review N3).
+    hotkey: Option<crate::model::DeskHotkeyAsk>,
     /// The words so far, with the sessions and missions they name read as
     /// each token closes.
     answer: hide_desk::Answer,
@@ -699,9 +711,10 @@ pub(super) struct PostFrom<'a> {
     pub context: Option<&'a str>,
 }
 
-/// What reaches a source message's agent (mission-156, E2): its words, then
-/// where it was asked, which the conversation never draws; its picture is
-/// among the message's files.
+/// What reaches a source message's agent (mission-156, E2; round 2 A5): its
+/// words, where it was asked (which the conversation never draws), and short
+/// agent-neutral guidance for reading and acting inside the app through
+/// `hide app`. Its picture is among the message's files.
 pub(super) fn with_context(text: &str, context: &str) -> String {
     let words = if text.is_empty() {
         "(no words: read what was on screen)"
@@ -709,7 +722,7 @@ pub(super) fn with_context(text: &str, context: &str) -> String {
         text
     };
     format!(
-        "{words}\n\n<asked-over>\nThe operator asked this with the hotkey over another app. What was on the screen when they asked, as accessibility read it (a picture of it is among the attached files when one was taken):\n{context}\n</asked-over>"
+        "{words}\n\n<asked-over>\nThe operator asked this with the hotkey over another app. What was on the screen when they asked, as accessibility read it (a picture of it is among the attached files when one was taken):\n{context}\n\nTo read again or act inside this app (or another app the operator names, with `--app <name>`), run `hide app` in your shell—never call `agent-desktop` or OS automation tools directly:\n- `hide app read [--app <name>]` — read the window now and get fresh `@ref`s (refs are valid only for the latest read).\n- `hide app fill <ref> <text>` — put text in an input field and stop there.\n- `hide app click <ref>` — press a button or element (never a send button: sending is the operator's own).\n- `hide app scroll (up|down|left|right|<ref>) [--amount <n>]` — scroll a list or bring an element into view; to reach a row, pass the ref of something in it.\n- `hide app type <text> [--ref <ref>]` / `hide app press <key> [--ref <ref>]` — type one line of text or press a key that does not send; text with line breaks goes with `fill`.\nRules:\n- Run `hide app read` before acting by ref, and check the re-read result (`changed`, new text, fresh refs) after every step instead of assuming an action worked.\n- Write, never send: when the operator asks to write or draft (e.g. \"써줘\"), use `hide app fill` and stop at the input box. Hide does not send for you (a send button, Return or Space on it is refused `send_by_user`): when the operator asks to send (e.g. \"보내줘\"), tell them the text is in the box and ask them to press send themselves.\n- If an action returns `needs_physical`, tell the operator plainly what needs screen control and do not retry on your own.\n- If an action is refused `unconfirmed`, it may have taken effect: run `hide app read` and check before anything else.\n- `--app` takes an app's exact name; a refusal lists the open apps' names to pick from.\n- If you are unsure which window, chat, or element is meant, ask the operator first instead of guessing.\n- Act in apps only through `hide app`, not through a browser automation tool or another app's command line.\n</asked-over>"
     )
 }
 
@@ -1649,6 +1662,7 @@ impl Runtime {
             author: opener,
             // A post's key is its thread's line's (`ThreadLine::intent`).
             intent: None,
+            hotkey: None,
         });
         let thread = self.desk.threads.create(line, body);
         self.desk_fetch_adapter(thread, agent);
@@ -1811,6 +1825,7 @@ impl Runtime {
             to_agent,
             author,
             intent,
+            hotkey: None,
         });
         self.desk.threads.changed(thread);
         self.desk_fetch_adapter(thread, agent);
@@ -1895,12 +1910,19 @@ impl Runtime {
     /// may make the line one past its cap, since the cap only refuses what
     /// the operator sends.
     fn desk_requeue_untaken(&mut self, seat: usize) {
-        let Some((thread, message, to_agent)) = self
+        let Some((thread, message, to_agent, hotkey)) = self
             .desk
             .seats
             .get(seat)
             .and_then(|seat| seat.turn.as_ref())
-            .and_then(|turn| Some((turn.thread, turn.message?, turn.to_agent.clone())))
+            .and_then(|turn| {
+                Some((
+                    turn.thread,
+                    turn.message?,
+                    turn.to_agent.clone(),
+                    turn.hotkey.clone(),
+                ))
+            })
         else {
             return;
         };
@@ -1940,6 +1962,7 @@ impl Runtime {
                 to_agent,
                 author,
                 intent,
+                hotkey,
             },
         );
     }
@@ -2190,6 +2213,7 @@ impl Runtime {
         let to_agent = message
             .as_ref()
             .and_then(|message| message.to_agent.clone());
+        let hotkey = message.as_ref().and_then(|message| message.hotkey.clone());
         let now = crate::links::now_ms();
         let sent_at_ms = message
             .as_ref()
@@ -2240,6 +2264,7 @@ impl Runtime {
             agent,
             message,
             to_agent,
+            hotkey,
             answer: hide_desk::Answer::default(),
             cut: false,
             started_at_ms: now,
@@ -2337,6 +2362,7 @@ impl Runtime {
             agent,
             message: None,
             to_agent: None,
+            hotkey: None,
             answer: hide_desk::Answer::default(),
             cut: false,
             started_at_ms: now,
@@ -4603,6 +4629,7 @@ impl Runtime {
             agent: AdapterId::CLAUDE,
             message: None,
             to_agent: None,
+            hotkey: None,
             answer: hide_desk::Answer::default(),
             cut: false,
             started_at_ms: 0,
@@ -7812,6 +7839,7 @@ mod tests {
                 to_agent: None,
                 author: Default::default(),
                 intent: None,
+                hotkey: None,
             });
         runtime.desk.threads.changed(thread);
         let ready = |runtime: &mut Runtime, state: DeskAgentState| {

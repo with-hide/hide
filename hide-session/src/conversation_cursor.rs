@@ -1019,6 +1019,9 @@ impl LargeRecord {
         let Some(scan) = scan.filter(|scan| scan.certified() && scan.wake_aware) else {
             return lost();
         };
+        if agent == Agent::Antigravity {
+            return scan.agy_wake_mark();
+        }
         let marks: Vec<_> = match Record::of(&scan.root_kind) {
             // A record with no kind is one whose kind is not known.
             None if scan.root_kind.is_empty() => return lost(),
@@ -1043,6 +1046,23 @@ impl LargeRecord {
                 .collect(),
         };
         (!marks.is_empty()).then_some(TurnMark::Wake(marks))
+    }
+
+    /// What a discarded agy step leaves of the background work its agent
+    /// waits on, by its kind and its index alone (`wake::antigravity`): the
+    /// conversation's first step still begins the process that wrote it; a
+    /// system message may have ended a task or said a restart ended them all,
+    /// so no device is proven until the next process; a result step that may
+    /// have started a task proves none, and any other step says nothing.
+    fn agy_wake_mark(&self) -> Option<TurnMark> {
+        if !self.step_aware {
+            return Some(TurnMark::Wake(vec![WakeMark::Lost]));
+        }
+        match self.root_kind.as_str() {
+            _ if self.step_index == "0" => Some(TurnMark::Wake(vec![WakeMark::Boot])),
+            "SYSTEM_MESSAGE" | "" => Some(TurnMark::Wake(vec![WakeMark::Lost])),
+            _ => None,
+        }
     }
 
     /// A record whose structure no bounded scan certifies: what its turn

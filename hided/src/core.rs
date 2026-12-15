@@ -202,6 +202,10 @@ enum Command {
         send: hide_core::DeskThreadSend,
         reply: Sender<Result<serde_json::Value, String>>,
     },
+    DeskCallerConversation {
+        caller: String,
+        reply: Sender<Option<(u64, Option<hide_core::DeskPicked>)>>,
+    },
     Automation {
         call: hide_core::automations::Call,
         /// The screen a window's or a view's call was sent from; none for a
@@ -1166,6 +1170,23 @@ impl CoreHandle {
             .recv()
             .map_err(|_| "desk_thread_unavailable".to_owned())??
             .settle()
+    }
+
+    /// The Hide Bot thread a Desk seat caller runs in, and the window its
+    /// conversation was last asked over with the hotkey (`hide app`'s
+    /// default window).
+    pub fn desk_caller_conversation(
+        &self,
+        caller: &str,
+    ) -> Option<(u64, Option<hide_core::DeskPicked>)> {
+        let (reply, result) = mpsc::channel();
+        self.commands
+            .send(Command::DeskCallerConversation {
+                caller: caller.to_owned(),
+                reply,
+            })
+            .ok()?;
+        result.recv().ok().flatten()
     }
 
     /// `hide thread list|read|ask`, answered on the core's owner thread; an
@@ -2529,6 +2550,9 @@ fn owner_loop(
                 reply,
             } => {
                 let _ = reply.send(core.desk_thread_talk(&caller, send));
+            }
+            Command::DeskCallerConversation { caller, reply } => {
+                let _ = reply.send(core.desk_caller_conversation(&caller));
             }
             Command::Automation {
                 call,

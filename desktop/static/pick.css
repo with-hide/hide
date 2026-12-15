@@ -1,10 +1,15 @@
-/* The pick overlay (Ask with a hotkey, Doop ⑧): the screen dimmed as a
-   screenshot tool dims it, the picked window or region left clear with a thin
-   accent edge, a hovered window outlined with its name, a drag drawn dashed.
-   Every color is a generated token (tokens.css beside this file); the font
-   stack is the web shell's. The page is transparent, and the dim is four
-   panels around the picked target (a shadow spread over the whole display
-   did not draw in a transparent window on macOS). */
+/* The pick overlay (Ask with a hotkey, Doop redesign ①):
+   - OS theme matching via `.dark` on `<html>` (Light scrim 0.32, Dark scrim 0.6)
+   - Picked window: outside 2px --primary border (--radius-lg on macOS, --radius-md on Windows) + primary PickTag
+   - Hovered element: --primary --pick-hover-edge border + --primary at --opacity-selected-fill + quiet PickTag beside it
+   - Dragging: live clear cutout with 2px dashed --primary border + quiet size PickTag
+   Every color, radius, shadow and text size comes from generated tokens.css beside this file. */
+:root {
+  /* The overlay's own two measures (Doop ①), named once: the hover's edge, thinner than a pick's, and a tag's height. */
+  --pick-hover-edge: 1.5px;
+  --pick-tag-height: 20px;
+}
+
 html,
 body {
   height: 100%;
@@ -18,64 +23,103 @@ body {
   user-select: none;
 }
 
-/* Fully clear pixels let a press through to the app under them on macOS, so
-   the clear target keeps the faintest fill and the overlay takes every press. */
-#target {
-  position: fixed;
-  box-sizing: border-box;
-  background: rgb(0 0 0 / 0.01);
-  border: 2px solid var(--primary);
-  border-radius: var(--radius-sm);
-  pointer-events: none;
-}
-
 .dim {
   position: fixed;
   background: var(--scrim);
   pointer-events: none;
 }
 
+/* Fully clear pixels let a press through to the app under them on macOS, so
+   the clear target keeps the faintest fill and the overlay takes every press. */
+#target {
+  position: fixed;
+  box-sizing: border-box;
+  background: rgb(0 0 0 / 0.01);
+  outline: var(--size-selected-edge) solid var(--primary);
+  outline-offset: 0;
+  border-radius: var(--radius-lg);
+  pointer-events: none;
+}
+
+html[data-platform="win32"] #target[data-kind="window"] {
+  border-radius: var(--radius-md);
+}
+
 #target[data-kind="region"] {
-  border-style: dashed;
+  outline: none;
+  border: var(--size-selected-edge) dashed var(--primary);
   border-radius: 0;
+}
+
+#target[data-kind="element"] {
+  outline: var(--size-selected-edge) solid var(--primary);
+  outline-offset: 0;
+  border-radius: var(--radius-sm);
 }
 
 #hover,
 #drag {
   position: fixed;
   box-sizing: border-box;
-  border-radius: var(--radius-sm);
   pointer-events: none;
 }
 
-#hover {
-  border: 1px solid var(--primary);
+#hover[data-kind="element"] {
+  border: var(--pick-hover-edge) solid var(--primary);
+  border-radius: var(--radius-sm);
+  /* The shell's selected fill (`--color-selected` in web/src/index.css), which tokens.css alone does not carry. */
+  background: color-mix(in oklab, var(--primary) calc(var(--opacity-selected-fill) * 100%), transparent);
+}
+
+#hover[data-kind="window"] {
+  border: var(--pick-hover-edge) solid var(--primary);
+  border-radius: var(--radius-lg);
   background: rgb(0 0 0 / 0.01);
 }
 
+html[data-platform="win32"] #hover[data-kind="window"] {
+  border-radius: var(--radius-md);
+}
+
 #drag {
-  border: 2px dashed var(--primary);
+  border: var(--size-selected-edge) dashed var(--primary);
   border-radius: 0;
+  background: rgb(0 0 0 / 0.01);
+}
+
+.pick-tag {
+  position: fixed;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  height: var(--pick-tag-height);
+  padding: 0 var(--spacing-sm);
+  border-radius: var(--radius-xs);
+  font-size: var(--text-micro);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.pick-tag[hidden] {
+  display: none;
+}
+
+#target-tag {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: var(--shadow-raised);
 }
 
 #hover-label,
 #drag-label {
-  position: absolute;
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
   background: var(--popover);
   color: var(--foreground);
-  white-space: nowrap;
-}
-
-#hover-label {
-  right: var(--spacing-sm);
-  bottom: var(--spacing-sm);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-raised);
 }
 
 #drag-label {
-  left: 0;
-  top: calc(100% + var(--spacing-xs));
   font-variant-numeric: tabular-nums;
 }
