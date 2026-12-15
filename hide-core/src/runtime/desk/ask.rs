@@ -9,9 +9,7 @@ use serde_json::{Value, json};
 
 use crate::desk::thread_store::ThreadAsk;
 use crate::links::agent_asks::ThreadQuestion;
-use crate::model::{
-    DeskAskAnswer, DeskAskSession, DeskItem, DeskThreadAskKind, ScreenConfirm,
-};
+use crate::model::{DeskAskAnswer, DeskAskSession, DeskItem, DeskThreadAskKind, ScreenConfirm};
 use crate::runtime::Runtime;
 use crate::workspace_control::Caller;
 
@@ -605,7 +603,9 @@ mod tests {
                 &node,
                 &caller,
                 ("p-1", "41.1"),
-                "카카오톡 '검색'을 직접 눌러야 해요", None)
+                "카카오톡 '검색'을 직접 눌러야 해요",
+                None,
+            )
             .map(|(asked, _)| asked["thread"].clone());
         assert_eq!(asked, Ok(json!(1)));
         ended(&mut bot.runtime, 0, tag);

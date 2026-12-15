@@ -56,7 +56,7 @@ import { alike, findSameNode, followList, indexNodes, inPage, insideFrame, isFoc
 import { cardOf, changedFact, finalOf, sameRoom, type Final, type FinalFact, type FinalPress } from "./final";
 import type { FinalKind } from "./finalWords";
 import { openedOver, receiptOf } from "./receipt";
-import { reachOf, type AskBox, type Reached, type Sending } from "./reach";
+import { reachOf, type AskBox, type Reached } from "./reach";
 import { directionToward, findScrollbar, findScrollContainer, listAround, nextScrollbarValue, scrollsOnly } from "./scroll";
 import { resolveTargetWindow, type PickedTarget } from "./target";
 import { buildReadView, elementLabel, fitReadView } from "./view";
@@ -535,24 +535,24 @@ export class ActHost {
    * conversation wrote) and a draft a box holds or may hold. A box a read
    * says nothing of is asked itself, by `ask`.
    */
-  private reach(window: { id: string; pid: number }, snapshot: AdSnapshot, target: AdNode | null, ask: AskBox | undefined, sending: Sending): Promise<Reached> {
+  private reach(window: { id: string; pid: number }, snapshot: AdSnapshot, target: AdNode | null, ask: AskBox | undefined, sends: boolean): Promise<Reached> {
     const key = windowKey(window);
     const written: AdNode[] = [];
     for (const held of this.locks.values()) {
       const boxes = held.windows.get(key);
-      if (boxes === null) return reachOf(snapshot, target, null, ask, sending);
+      if (boxes === null) return reachOf(snapshot, target, null, ask, sends);
       for (const box of boxes ?? []) {
         const found = findSameNode(snapshot.tree, box);
-        if (!found) return reachOf(snapshot, target, null, ask, sending);
+        if (!found) return reachOf(snapshot, target, null, ask, sends);
         written.push(found);
       }
     }
-    return reachOf(snapshot, target, written, ask, sending);
+    return reachOf(snapshot, target, written, ask, sends);
   }
 
   /** Whether a click on `target` is hard to undo in the read right before it, by the one judge (`finalOf`): what a screen step may never make (`../physical/step.ts`). */
   async hardToUndo(window: { id: string; pid: number }, snapshot: AdSnapshot, target: AdNode, ask?: AskBox): Promise<boolean> {
-    return (await finalOf(snapshot.tree, { kind: "click" }, target, false, (node, sending) => this.reach(window, snapshot, node, ask, sending))) !== null;
+    return (await finalOf(snapshot.tree, { kind: "click" }, target, false, (node, sends) => this.reach(window, snapshot, node, ask, sends))) !== null;
   }
 
   /** What `press` on `node` of the read `at` does when that is hard to undo (`finalOf`), its boxes asked through the act's own reader. */
@@ -565,7 +565,7 @@ export class ActHost {
         return null;
       }
     };
-    return finalOf(at.snapshot.tree, press, node, said, (target, sending) => this.reach(at.window, at.snapshot, target, ask, sending));
+    return finalOf(at.snapshot.tree, press, node, said, (target, sends) => this.reach(at.window, at.snapshot, target, ask, sends));
   }
 
   /**

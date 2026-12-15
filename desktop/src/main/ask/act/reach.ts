@@ -2,23 +2,20 @@
 // that is hard to undo, and so asked first, is `final.ts`'s.
 //
 // A draft is a box that holds words, one whose words were not read, a box
-// Hide wrote into in a turn still under way, or a part a read left out. A
-// press reaches one when it may send it, which a button may, and anything
-// whose kind does not say; a link, an entry of a list, a tab and a menu's
-// item go somewhere or pick something and send no box's words, wherever they
-// stand (`CHOOSING_ROLES`; one called by the act itself is judged by that,
-// `namedFinal`). Words in a search box or in a browser's address bar are
-// looked up, not sent, so they are no draft. What may send reaches every draft in the part that is
-// sent alone with it (a form, a search, a dialog, a sheet, a popover, a
-// menu), whatever else the box is in. Where no such part holds both, it
-// reaches a draft unless the read shows the two apart:
+// Hide wrote into in a turn still under way, or a part a read left out.
+// Words in a search box or in a browser's address bar are looked up, not
+// sent, so they are no draft. A press that may send one, whatever its kind,
+// reaches every draft in the part that is sent alone with it (a form, a
+// search, a dialog, a sheet, a popover, a menu), whatever else the box is
+// in. Where no such part holds both, it reaches a draft unless the read
+// shows the two apart:
 //
 // - the box sits in such a part, and so the press is outside it;
 // - the press is in a page the box is not in;
 // - the box is the one-line box of a row of an app's own list, as its name
 //   is, and the press is outside that row;
 // - or the two share nothing but the window, or a page, as a whole, and the
-//   press is on a control that says what it is.
+//   press is on a control that says what it is, but not that it sends.
 //
 // A press inside the box, on anything else that holds it, or on a control
 // with no name is never apart. A key goes to what has the focus, and one with
@@ -28,7 +25,6 @@ import type { AdNode, AdSnapshot } from "../agentDesktop";
 import { hiddenByState } from "../roles";
 import { hasWords, isEditable, isRowsOwn, normalizeFieldValue, readBox, saysNothing, searches } from "./box";
 import { ENTRY_ROLES, isCut, PAGE_ROLES, pathTo, SENT_ALONE } from "./find";
-import { CHOOSING_ROLES } from "./press";
 
 /** What a press reaches, worst first: a box Hide wrote into this turn, words, something not read, or nothing. */
 export type Reach = "written" | "text" | "unknown" | "clear";
@@ -50,14 +46,6 @@ function whole(line: readonly AdNode[]): boolean {
   return line.slice(from + 1).every((node, index) => shown(line[from + index]!).length === 1 && shown(line[from + index]!)[0] === node);
 }
 
-/**
- * What is known of a press: it `may` send what it stands beside, as its kind
- * says; it sends what it is `beside`, whatever its kind ("확인", a Return);
- * or it `sends` by its own name, and so goes with whatever is written that
- * no part of its own holds, such as a chat window's one box.
- */
-export type Sending = "may" | "beside" | "sends";
-
 /** How many parts `a` and `b`, lines from the window down, share. */
 export function sharedParts(a: readonly AdNode[], b: readonly AdNode[]): number {
   let shared = 0;
@@ -65,14 +53,13 @@ export function sharedParts(a: readonly AdNode[], b: readonly AdNode[]): number 
   return shared;
 }
 
-/** Whether the read shows a press at the end of `target` apart from the draft at the end of `box`, both lines from the window down. */
-export function apart(box: readonly AdNode[], target: readonly AdNode[], sending: Sending = "may"): boolean {
+/** Whether the read shows a press at the end of `target` apart from the draft at the end of `box`, both lines from the window down. `sends`: the press sends by its own name, and so goes with whatever is written that no part of its own holds, such as a chat window's one box. */
+export function apart(box: readonly AdNode[], target: readonly AdNode[], sends = false): boolean {
   const shared = sharedParts(box, target);
   const pressed = target[target.length - 1]!;
   const inside = shared === box.length;
   // They are not of one window, or the press is in the box.
   if (shared === 0 || (inside && isEditable(box.at(-1)!))) return false;
-  if (sending === "may" && CHOOSING_ROLES.has(pressed.role)) return true;
   // In a part the read left something out of.
   if (inside) return false;
   // Both in one part that is sent alone come first: its button sends every box of it, whatever else the box is in.
@@ -84,7 +71,7 @@ export function apart(box: readonly AdNode[], target: readonly AdNode[], sending
   if (box.slice(shared).some((node) => SENT_ALONE.has(node.role))) return true;
   if (target.slice(shared).some((node) => PAGE_ROLES.has(node.role))) return true;
   if (rowsName && box.slice(shared).some((node) => ENTRY_ROLES.has(node.role))) return true;
-  return sending !== "sends" && whole(box.slice(0, shared)) && [pressed.name, pressed.description].some((words) => hasWords(words ?? ""));
+  return !sends && whole(box.slice(0, shared)) && [pressed.name, pressed.description].some((words) => hasWords(words ?? ""));
 }
 
 type Draft = { line: AdNode[]; reach: Exclude<Reach, "clear">; ask?: AdNode };
@@ -119,13 +106,13 @@ function draftsIn(tree: AdNode): Draft[] {
  * found for sure, so every press in the window that may send reaches it. A
  * read that stopped short may hide a draft anywhere.
  */
-export async function reachOf(snapshot: AdSnapshot, target: AdNode | null, written: readonly AdNode[] | null, ask?: AskBox, sending: Sending = "may"): Promise<Reached> {
+export async function reachOf(snapshot: AdSnapshot, target: AdNode | null, written: readonly AdNode[] | null, ask?: AskBox, sends = false): Promise<Reached> {
   const { tree } = snapshot;
   const at = target ? pathTo(tree, target) : null;
-  const reaches = (line: readonly AdNode[] | null): boolean => !at || !line || !apart(line, at, sending);
+  const reaches = (line: readonly AdNode[] | null): boolean => !at || !line || !apart(line, at, sends);
   const wrote = (written ?? []).map((box) => pathTo(tree, box)).filter((line): line is AdNode[] => line !== null && reaches(line));
   // Where Hide wrote is not told for sure: whatever may send might send it.
-  const lost = written === null && (!target || sending !== "may" || !CHOOSING_ROLES.has(target.role));
+  const lost = written === null;
   let reach: Reach = lost || wrote.length > 0 ? "written" : snapshot.complete ? "clear" : "unknown";
   const boxes: ReachedBox[] = wrote.map((line) => ({ line }));
   const asked: AdNode[][] = [];

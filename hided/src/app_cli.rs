@@ -842,7 +842,8 @@ mod tests {
             pressed.command.action,
             AppActAction::Press {
                 key: "escape".to_owned(),
-                r#ref: None, is_final: false,
+                r#ref: None,
+                is_final: false,
             }
         );
 
@@ -1052,11 +1053,9 @@ mod tests {
         // Review S5: a thread that could not be asked for any other reason
         // leaves no screen to decide in its place.
         let mut lost = held();
-        let noted = ask_for_screen(
-            &mut lost,
-            true,
-            |_, _, _| Err("desk_thread_unavailable".into()),
-        );
+        let noted = ask_for_screen(&mut lost, true, |_, _, _| {
+            Err("desk_thread_unavailable".into())
+        });
         assert_eq!(noted, Some(("p-1".to_owned(), "failed")));
         let text = format_result(&lost);
         assert!(text.contains("could not ask the operator"), "{text}");
@@ -1135,7 +1134,9 @@ mod tests {
             let mut unread = held();
             unread["takeover"]["confirm"] = confirm;
             assert_eq!(
-                ask_for_screen(&mut unread, true, |_, _, _| panic!("asked without its words")),
+                ask_for_screen(&mut unread, true, |_, _, _| panic!(
+                    "asked without its words"
+                )),
                 Some(("s-4-a".to_owned(), "failed"))
             );
             assert!(format_result(&unread).contains("nothing will be done"));
@@ -1162,7 +1163,12 @@ mod tests {
             json!({"kind": "press", "key": "cmd+d", "final": true})
         );
         assert_eq!(
-            json!(parse(words(&["press", "tab"]).iter()).unwrap().command.action),
+            json!(
+                parse(words(&["press", "tab"]).iter())
+                    .unwrap()
+                    .command
+                    .action
+            ),
             json!({"kind": "press", "key": "tab"})
         );
         assert!(parse(words(&["scroll", "down", "--final"]).iter()).is_err());

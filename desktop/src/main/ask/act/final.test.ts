@@ -66,6 +66,13 @@ describe("which steps are hard to undo", () => {
       expect(await kindOf(page(node(role, "삭제")), "삭제"), role).toBe("delete");
     }
     expect(await kindOf(page(node("tab", "결제")), "결제")).toBeNull();
+    // An entry macOS reads as a group is told by its own words or by those in it, as any other.
+    for (const name of ["대화를 삭제하는 방법", "알림 설정"]) expect(await kindOf(form("안녕", node("group", name, [], { available_actions: ["Click"] })), name), name).toBeNull();
+    for (const [inside, kind] of [[[text("알림 설정")], null], [[], "submit"]] as const) {
+      const entry = node("group", "", [...inside], { available_actions: ["Click"] });
+      const tree = form("안녕", entry);
+      expect((await finalOf(tree, { kind: "click" }, entry, false, (target, sends) => reachOf(snapshot(tree), target, [], undefined, sends)))?.kind ?? null).toBe(kind);
+    }
     // `<a href="#" onclick="form.submit()">`: told by its name beside something written, else only by the agent's word.
     expect(await kindOf(form("안녕", node("link", "확인")), "확인")).toBe("submit");
     expect(await kindOf(form("", node("link", "확인")), "확인")).toBeNull();

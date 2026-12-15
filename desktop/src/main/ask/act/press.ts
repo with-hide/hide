@@ -9,11 +9,12 @@ import { namedAlone, namedIn, plain, type FinalKind } from "./finalWords";
 export const PRESSED_ROLES: ReadonlySet<string> = new Set(["button", "menubutton", "disclosure", "link", "tab", "menuitem", "option", "listitem", "treeitem"]);
 
 /**
- * Controls a press on which goes somewhere or picks something, and so sends
- * no box's words: a link, an entry of a list, a tab, a menu's item. A button,
- * and anything else whose kind says nothing of it, may.
+ * Controls made to do something: what their label speaks of, they do. Any
+ * other part that takes a press (a link, an entry of a list, whatever kind a
+ * reader gives one) may be named by what it leads to, such as a page about
+ * deleting, so only a label that is the act alone names one there.
  */
-export const CHOOSING_ROLES: ReadonlySet<string> = new Set(["link", "row", "listitem", "treeitem", "option", "tab", "menuitem"]);
+const DOING_ROLES: ReadonlySet<string> = new Set(["button", "menuitem"]);
 
 /** Whether a read says `node` can be clicked. */
 export const clickable = (node: AdNode): boolean => (node.available_actions ?? []).includes("Click");
@@ -35,10 +36,10 @@ const OPENING_STATES: ReadonlySet<string> = new Set(["haspopup", "expanded", "co
 export const opens = (node: AdNode): boolean =>
   node.role === "menubutton" || node.role === "disclosure" || (node.states ?? []).some((state) => OPENING_STATES.has(state)) || /(…|\.\.\.)$/.test(plain(node.name));
 
-/** The hard-to-undo act `node` itself is called by. What goes somewhere or picks something is one only when its label is that act alone; a tab never is. */
+/** The hard-to-undo act `node` itself is called by (`DOING_ROLES`); a tab only shows what is behind it. */
 export function namedAct(node: AdNode): FinalKind | null {
   if (node.role === "tab" || opens(node)) return null;
-  const named = CHOOSING_ROLES.has(node.role) && node.role !== "menuitem" ? namedAlone : namedIn;
+  const named = DOING_ROLES.has(node.role) ? namedIn : namedAlone;
   return named(node.name) ?? named(node.description);
 }
 

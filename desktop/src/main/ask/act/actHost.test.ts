@@ -1206,14 +1206,11 @@ describe("ActHost", () => {
       for (const n of [0, 1]) Object.assign(editing[1]!.children![0]!.children![n]!.children![0]!.children![0]!, { role: "button", name: "" });
       expect(await pressing({ ownValue: "words", fieldValue: "" }, editing, "@x:check1")).toMatchObject({ code: "pressed" });
       expect(await pressing({ ownValue: "words", fieldValue: "" }, editing, "@x:check0")).toMatchObject({ code: "asks", presses: 0 });
-      // A row is selected by a press on it, or on its cell, whatever its name box holds; the list around it is no row.
+      // A row is selected by a press on it, or on its cell, whatever its name box holds.
       const named = calendar({ search: { value: "" } });
       const cellOf = (children: AdNode[]) => children[1]!.children![0]!.children![0]!.children![0]!;
       Object.assign(cellOf(named), { ref_id: "@x:cell0", name: "달력 0", available_actions: ["Click"] });
-      named[1]!.children![0]!.ref_id = "@x:list";
-      Object.assign(named[1]!.children![0]!, { available_actions: ["Click"], name: "" });
       expect(await pressing({}, named, "@x:cell0")).toMatchObject({ code: "pressed" });
-      expect(await pressing({}, named, "@x:list")).toMatchObject({ code: "asks", presses: 0 });
     });
 
     it("keeps a box in a form or a dialog to it: what is pressed outside is apart, its own buttons are not", async () => {
@@ -1245,7 +1242,8 @@ describe("ActHost", () => {
         const result = await harness.act({ conversationId: "thread:12", turn: 1, action: { kind: "click", ref } });
         return [result.status === "refused" ? result.code : result.status, harness.world.clickCalls.length];
       };
-      for (const choice of ["option", "row", "listitem", "treeitem", "link", "tab", "menuitem"]) expect(await finding("@x:hit0", "dialog", choice), choice).toEqual(["ok", 1]);
+      // macOS reads a page's focusable list entry as a group, and some drawn ones as a kind of no name.
+      for (const choice of ["option", "row", "listitem", "treeitem", "link", "tab", "menuitem", "group", "unknown"]) expect(await finding("@x:hit0", "dialog", choice), choice).toEqual(["ok", 1]);
       for (const part of ["form", "search", "popover", "group"]) expect(await finding("@x:hit0", part), part).toEqual(["ok", 1]);
       // Words to find something are sent to no one, so a button beside them is pressed too.
       for (const part of ["dialog", "form", "search"]) for (const ref of ["@x:apply", "@x:drawn"]) expect(await finding(ref, part), `${part} ${ref}`).toEqual(["ok", 1]);
