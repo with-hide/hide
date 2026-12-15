@@ -30,6 +30,14 @@ pub(crate) fn refusal(code: &str, detail: &str) -> String {
     format!("{code}{DETAIL}{detail}")
 }
 
+/// Which window can add a path the operator has to confirm.
+pub(crate) fn folder_refusal(code: String, target: &str) -> String {
+    match code.as_str() {
+        "spawn_outside_home" | "spawn_home_confirmation" => refusal(&code, target),
+        _ => code,
+    }
+}
+
 /// A spawn's `shell_starting` refusal: how long its new shell was waited
 /// for, in whole seconds, and the screen's last line when there was one.
 pub(crate) fn shell_starting_refusal(waited: std::time::Duration, screen: Option<&str>) -> String {
@@ -58,6 +66,8 @@ pub fn split_refusal(refusal: &str) -> (&str, Option<&str>) {
         Some((
             code @ ("machine_unknown"
             | "spawn_repo_required"
+            | "spawn_outside_home"
+            | "spawn_home_confirmation"
             | "keys_not_sent"
             | "send_unconfirmed"
             | "operator_typing"

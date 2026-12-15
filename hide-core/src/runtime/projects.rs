@@ -5938,6 +5938,14 @@ pub(crate) enum CheckoutKind {
 }
 
 impl CheckoutKind {
+    /// Also the refusal a paired core from before temporary starts sends.
+    pub(crate) fn unheld(folder: &str) -> String {
+        crate::coordination::refusal(
+            "spawn_repo_required",
+            &format!("no project of that machine holds {folder}"),
+        )
+    }
+
     /// Whether a spawn with no branch may work in `folder`, which its
     /// machine's projects read as `kind` (none where no project holds it):
     /// only in a plain folder (with-hide/hide#2479).
@@ -5948,7 +5956,7 @@ impl CheckoutKind {
             Some(Self::Unread) => Err("spawn_project_loading".into()),
             Some(Self::Unreadable) => Err(crate::coordination::FOLDER_GONE.into()),
             Some(Self::Git) => required(format!("{folder} is a Git project")),
-            None => required(format!("no project of that machine holds {folder}")),
+            None => Err(Self::unheld(folder)),
         }
     }
 }

@@ -131,9 +131,9 @@ pub trait CoreLink: Send + Sync {
     /// the core's lock.
     fn catalog(&self, key: &str, within: Duration) -> Result<Value, String>;
 
-    /// Asks the core of machine `key` what `path` is among its own
-    /// projects, and waits for its answer at most `within`: `{"kind": …}`,
-    /// or the refusal's code. Asked only of a machine this one opens whose
+    /// Asks the core of machine `key` about a folder or reports the child
+    /// that started there. Waits at most `within` for its kind, canonical
+    /// root or refusal. Asked only of a machine this one opens whose
     /// hello named `project_kind`. Called off the core's lock.
     fn project(&self, key: &str, command: Value, within: Duration) -> Result<Value, String>;
 
@@ -419,15 +419,17 @@ impl ProjectAsk {
                     }));
                     "machine_unavailable".to_owned()
                 }
-                _ => code,
+                _ => crate::coordination::folder_refusal(code, "paired"),
             })?;
         let there: ProjectThere =
             serde_json::from_value(answer).map_err(|_| "invalid_response".to_owned())?;
         if there.kind.is_none() && open {
-            return there
-                .root
-                .map(Some)
-                .ok_or_else(|| "update_needed".to_owned());
+            let root = there.root.ok_or("update_needed")?;
+            if !crate::project_open::valid_path(&root) || (started.is_some() && self.folder != root)
+            {
+                return Err("invalid_response".into());
+            }
+            return Ok(Some(root));
         }
         crate::runtime::CheckoutKind::admit_spawn(there.kind, &self.folder)?;
         Ok(None)
@@ -464,13 +466,12 @@ impl Forward {
                         ..
                     },
             } = asked.as_ref()
-            && result.is_err()
-            && result.as_ref().err()
-                == crate::runtime::CheckoutKind::admit_spawn(None, folder)
-                    .err()
-                    .as_ref()
+            && let Err(code) = result
         {
-            return Err("update_needed".into());
+            if code == crate::runtime::CheckoutKind::unheld(folder) {
+                return Err("update_needed".into());
+            }
+            return Err(crate::coordination::folder_refusal(code, "paired"));
         }
         result
     }

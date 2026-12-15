@@ -1540,7 +1540,7 @@ fn a_refused_folder_or_failed_start_adds_no_project() {
         .ui_state
         .workspace_registrations
         .clone();
-    let start = |path| spawner.spawn_in_folder("notes", false, None, Some(path));
+    let start = |path: &str| spawner.spawn_in_folder("notes", false, None, Some(path));
     assert_eq!(start("/somewhere/else"), Err("spawn_folder_missing".into()));
     let desk = hide_kit::layout::desk_dir(&spawner._root.path().join("state"));
     assert_eq!(
@@ -1736,6 +1736,10 @@ fn a_caller_here_starts_a_child_in_a_paired_machines_own_plain_folder() {
     host.lock().unwrap().snapshot.navigator.workspaces[0].is_git = true;
     assert_eq!(ask("there", LOCAL_CHECKOUT), Err(is_git(LOCAL_CHECKOUT)));
     assert_eq!(
+        ask("there", r"C:\ci-runner"),
+        Err(crate::coordination::refusal("spawn_outside_home", "paired"))
+    );
+    assert_eq!(
         ask("there", "/somewhere/else"),
         Err("spawn_folder_missing".to_owned())
     );
@@ -1817,7 +1821,10 @@ fn a_paired_folder_is_kept_only_by_the_host_and_only_after_a_start() {
 fn adding_an_outside_folder_allows_the_same_windows_start() {
     let spawner = caller_here_with_device();
     let start = || spawner.spawn_in_folder("runner", false, Some(DEVICE), Some(r"C:\ci-runner"));
-    assert_eq!(start(), Err("spawn_outside_home".into()));
+    assert_eq!(
+        start(),
+        Err(crate::coordination::refusal("spawn_outside_home", "ssh"))
+    );
     assert!(spawner.ledger().spawns.is_empty());
     let path = "C:/ci-runner";
     {

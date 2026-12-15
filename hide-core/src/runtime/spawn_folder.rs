@@ -28,7 +28,7 @@ pub(crate) fn prepare(
     open: bool,
     within: Duration,
 ) -> Result<Option<Opening>, String> {
-    let (node, slot) = {
+    let (node, slot, local) = {
         let mut core = runtime.lock().map_err(|_| "delivery_unavailable")?;
         if let Some(mut ask) = core.project_ask(device, folder)? {
             drop(core);
@@ -40,12 +40,23 @@ pub(crate) fn prepare(
                 }
             }));
         }
-        if core.checkout_kind(device, folder).is_some() || !open {
+        if let Some(kind) = core.checkout_kind(device, folder) {
+            CheckoutKind::admit_spawn(Some(kind), folder)?;
             return Ok(None);
         }
-        core.folder_probe(device, folder)?
+        if !open {
+            return Ok(None);
+        }
+        let (node, slot) = core.folder_probe(device, folder)?;
+        (node, slot, device == core.node.as_str())
     };
-    let path = judge(node.as_ref(), folder, within)?;
+    let path = judge(node.as_ref(), folder, within).map_err(|code| {
+        if local {
+            code
+        } else {
+            crate::coordination::folder_refusal(code, "ssh")
+        }
+    })?;
     let core = runtime.lock().map_err(|_| "delivery_unavailable")?;
     core.check_spawn_root(device, &path)?;
     Ok(Some(Opening {
@@ -155,7 +166,9 @@ impl Runtime {
             let mut row = crate::workspace::registration(path, "", device)?;
             row.temporary = temporary;
             let line = format!("Registered temporary project {}", row.id);
-            self.register_without_workspace(row, "workspace.registered", line);
+            if self.register_without_workspace(row, "workspace.registered", line) {
+                self.request_republish();
+            }
         } else {
             if !self.device_hosts.contains_key(device) {
                 return Err("machine_unavailable".into());
@@ -190,6 +203,9 @@ impl Runtime {
             .ok_or("invalid_request")?
             .to_owned();
         let device = core.node.to_string();
+        if command["open"] == true {
+            core.check_spawn_root(&device, &path)?;
+        }
         let kind = core.checkout_kind(&device, &path).or_else(|| {
             core.projects_loading(&device)
                 .then_some(CheckoutKind::Unread)

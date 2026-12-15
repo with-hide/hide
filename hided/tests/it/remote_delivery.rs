@@ -751,6 +751,7 @@ fn a_plain_folder_start_is_temporary_here_and_over_ssh() -> Result<()> {
             );
             let (output, pane) = spawn_in_account(fixture, &command, name, remote)?;
             let child = output.value()?;
+            let id = child["id"].as_str().context("child registration")?;
             pane.context("the stand-in's pane")?;
             ensure!(
                 child["project"] == folder.as_ref(),
@@ -773,7 +774,7 @@ fn a_plain_folder_start_is_temporary_here_and_over_ssh() -> Result<()> {
             );
             fixture
                 .local
-                .run_in_pane(&format!("{} agent end {name}", quote(&fixture.hide)))?
+                .run_in_pane(&format!("{} agent end {id}", quote(&fixture.hide)))?
                 .value()?;
             wait_for("the project to leave with its child", || {
                 Ok((!listed()?).then_some(()))

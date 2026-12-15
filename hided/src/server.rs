@@ -1704,7 +1704,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "There is no folder at that path on the target computer. Check --repo or choose an existing folder, then retry"
         }
         "spawn_outside_home" => {
-            "This path is outside that computer's home folder. Ask a person to add it once with Add a project. For SSH select that device in this window. For a paired computer open its Hide screen and add it there. Then repeat the same spawn with the same intent"
+            "This path is outside the home folder. Ask a person to add it once with Add a project, then retry with the same intent"
         }
         "spawn_home_confirmation" => {
             "Adding the home folder requires a person's confirmation. Ask them to add it with Add a project or choose a folder inside it"
@@ -1991,6 +1991,22 @@ fn refusal_answer(reason: String, next_action: &'static str) -> (String, String)
         return (reason, next_action.to_owned());
     }
     match hide_core::coordination::split_refusal(&reason) {
+        (code @ ("spawn_outside_home" | "spawn_home_confirmation"), Some(target)) => {
+            let why = if code == "spawn_outside_home" {
+                "This path is outside that computer's home folder"
+            } else {
+                "Adding that computer's home folder needs confirmation"
+            };
+            let how = if target == "paired" {
+                "open the paired computer's Hide screen and use Add a project there"
+            } else {
+                "use Add a project in this window and select that SSH device"
+            };
+            (
+                code.to_owned(),
+                format!("{why}. Ask a person to {how} once, then retry with the same intent"),
+            )
+        }
         (code @ "shell_starting", detail) => {
             let (seconds, screen) =
                 hide_core::coordination::shell_starting_detail(detail.unwrap_or_default());
@@ -7820,6 +7836,15 @@ mod tests {
     /// with that list; one without a list keeps the static advice.
     #[test]
     fn a_device_refusal_names_what_the_caller_can_do() {
+        for (host, action) in [("paired", "Hide screen"), ("ssh", "select that SSH device")] {
+            let reason = format!("spawn_outside_home\u{1f}{host}");
+            let (code, next) = refusal_answer(reason, delivery_next_action("spawn_outside_home"));
+            assert_eq!(code, "spawn_outside_home");
+            assert!(
+                next.contains(action) && next.contains("same intent"),
+                "{next}"
+            );
+        }
         for (reason, action) in [
             ("spawn_folder_missing", "no folder"),
             ("spawn_outside_home", "same intent"),
