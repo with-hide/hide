@@ -1130,7 +1130,16 @@ impl Guests {
             Arc::clone(&guests).file(incoming)
         });
         let guests = Arc::clone(self);
-        tokio::task::spawn_blocking(move || guests.resume());
+        tokio::spawn(async move {
+            if let Err(error) = tokio::task::spawn_blocking(move || guests.resume()).await {
+                // No complete list reached the core. Keep the saved projects
+                // until a restart can account for their panes.
+                hide_core::diagnostic!(json!({
+                    "component": "guests", "kind": "guests.resume_failed",
+                    "cancelled": error.is_cancelled(),
+                }));
+            }
+        });
         let guests = Arc::clone(self);
         tokio::spawn(async move {
             shutdown.ended().await;
