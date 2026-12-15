@@ -6,7 +6,9 @@ use crate::model::{
 };
 use crate::runtime::Runtime;
 
-pub(super) use crate::desk::bots::conversation_number as number;
+pub(super) fn number(bot: Option<&str>) -> u64 {
+    crate::desk::bots::checked_conversation_number(bot).expect("a live bot has a number")
+}
 
 impl Runtime {
     /// Switching a blocked room reuses the queue, including the message the
@@ -291,6 +293,70 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn a_rooms_dot_and_settings_follow_its_bot() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, rx) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send":{"source":"conversation","text":"hello"}}),
+        )
+        .unwrap();
+        let room = sent(&rx).thread;
+        let line = runtime.desk.threads.line_mut(room).unwrap();
+        line.last_reply = Some(9);
+        line.last_reply_to_read = Some(9);
+        line.seen = 0;
+        let agent = line.agent;
+        runtime.compose_desk_threads();
+        let bot = &runtime.snapshot.desk_threads.as_ref().unwrap().bots[0];
+        assert!(bot.unread);
+        assert_eq!(bot.counts.active, 0);
+        assert!(runtime.desk_bot_seen("hide"));
+        assert!(!runtime.snapshot.desk_threads.as_ref().unwrap().bots[0].unread);
+        runtime
+            .desk_bot_edit(
+                serde_json::from_value(
+                    json!({"id":"hide","name":"Inbox","agent":agent,"model":"new"}),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let line = runtime.desk.threads.line(room).unwrap();
+        assert_eq!(line.agent, agent);
+        assert_eq!(line.text, "Inbox");
+        assert_eq!(line.model.as_deref(), Some("new"));
+    }
+
+    #[test]
+    fn cancelling_a_bot_draft_removes_its_line_without_returning_its_words() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, rx) = started(root.path());
+        call(&mut runtime, json!({"send":{"text":"busy"}})).unwrap();
+        sent(&rx);
+        let room = super::number(None);
+        let send = |text: &str| json!({"send":{"text":text,"start":{"conversation":room,"item":1},"intent":text}});
+        call(&mut runtime, send("bot words")).unwrap();
+        runtime
+            .desk
+            .threads
+            .line_mut(2)
+            .unwrap()
+            .origin
+            .as_mut()
+            .unwrap()
+            .opened_by = crate::model::DeskThreadOpenedBy::Bot;
+        call(&mut runtime, send("other")).unwrap();
+        let before = runtime.desk.threads.rev(room);
+        let got = call(&mut runtime, json!({"cancel":{"thread":2}})).unwrap();
+        assert_eq!(got, json!({"text":"","mentions":[],"kept":[]}));
+        assert!(runtime.desk.threads.rev(room) > before);
+        let page = call(&mut runtime, json!({"read":{"thread":room}})).unwrap();
+        assert_eq!(page["items"].as_array().unwrap().len(), 1);
+        assert_eq!(page["threads"].as_array().unwrap().len(), 2);
+        assert_eq!(page["items"][0]["text"], "busy");
+    }
+
+    #[test]
     fn the_shortcut_posts_once_and_an_older_draft_takes_only_its_prefix() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, rx) = started(root.path());
@@ -316,7 +382,9 @@ mod tests {
         let draft = json!({"send":{"text":"details","start":{"conversation":room,"item":item},"intent":"draft"}});
         let second = call(&mut runtime, draft.clone()).unwrap();
         assert_eq!(second, call(&mut runtime, draft).unwrap());
-        let carry = sent(&rx).carried.unwrap();
+        let draft = sent(&rx);
+        assert!(runtime.desk_recent_threads(draft.thread).threads.is_empty());
+        let carry = draft.carried.unwrap();
         assert!(carry.contains("start here") && carry.contains("hide thread read"));
         assert!(!carry.contains("later"));
         let page = call(&mut runtime, json!({"read":second})).unwrap();

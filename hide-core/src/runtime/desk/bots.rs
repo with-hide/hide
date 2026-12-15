@@ -864,7 +864,12 @@ impl Runtime {
         };
         self.desk_bot_apply(&mut bot, &edit)?;
         let list = &mut self.desk.bots.list;
-        let next_id = list.next_id.checked_add(1).ok_or("desk_bots_full")?;
+        // Both the bot id and its reserved conversation id must round-trip
+        // through the window's number type.
+        if list.next_id >= hide_kit::layout::DESK_CONVERSATION_BASE {
+            return Err("desk_bots_full");
+        }
+        let next_id = list.next_id + 1;
         bot.id = crate::desk::bots::made_id(list.next_id);
         bot.selection = bot.own_selection();
         if list.encoded_bound() + bot.encoded_bound() > crate::desk::bots::READ_CAP as usize {

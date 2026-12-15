@@ -754,6 +754,15 @@ mod tests {
     }
 
     #[test]
+    fn a_conversation_uses_its_read_address_without_a_post_number() {
+        let row =
+            json!({"number": 123, "title": "Inbox", "source":"conversation", "opener":operator()});
+        let list = draw_list(&json!({"threads":[row]}), 0, "hide bot list");
+        assert!(list.starts_with("conversation 123 "));
+        assert!(!list.contains("#123"));
+    }
+
+    #[test]
     fn a_list_is_one_line_a_thread_and_says_when_older_ones_were_left_out() {
         let value = one_line(&json!({
             "threads": [{"number": 3, "state": "asking", "opener": operator(), "agent": "codex",

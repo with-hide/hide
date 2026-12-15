@@ -2,7 +2,7 @@
 //! Split off only what it cannot keep. The runtime has one set of lines.
 //! The existing root writer orders the two projections after every body.
 use super::*;
-use crate::desk::bots::{BotList, DEFAULT_BOT, conversation_number};
+use crate::desk::bots::{BotList, DEFAULT_BOT, checked_conversation_number};
 use crate::model::{
     DeskSelection, DeskThreadAskedIn, DeskThreadOpenedBy, DeskThreadOrigin as Origin,
     DeskThreadSource as Source,
@@ -116,7 +116,7 @@ pub(in crate::desk) fn restore(
     for mut line in rooms.lines {
         let n = line.number;
         if !line.is_conversation()
-            || n != conversation_number(line.bot.as_deref())
+            || Some(n) != checked_conversation_number(line.bot.as_deref())
             || centres.contains_key(&n)
         {
             return Err("invalid conversation line".into());
@@ -179,7 +179,7 @@ pub(in crate::desk) fn restore(
         if bot.deleting {
             continue;
         }
-        let n = conversation_number(line.bot.as_deref());
+        let n = checked_conversation_number(line.bot.as_deref()).ok_or("invalid bot number")?;
         centres.entry(n).or_insert_with(|| {
             let mut own = bot.own_selection();
             if own.agent.is_none() {

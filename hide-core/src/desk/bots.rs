@@ -41,15 +41,18 @@ pub(crate) fn made_number(id: &str) -> Option<u64> {
     if !matches!(decimal.as_bytes().first(), Some(b'1'..=b'9')) {
         return None;
     }
-    decimal.parse().ok()
+    decimal
+        .parse()
+        .ok()
+        .filter(|&id| id < hide_kit::layout::DESK_CONVERSATION_BASE)
 }
 
-pub(crate) fn conversation_number(bot: Option<&str>) -> u64 {
+pub(crate) fn checked_conversation_number(bot: Option<&str>) -> Option<u64> {
     let id = match bot {
         None | Some(DEFAULT_BOT) => 0,
-        Some(id) => made_number(id).expect("a live made bot has a number"),
+        Some(id) => made_number(id)?,
     };
-    hide_kit::layout::DESK_CONVERSATION_BASE + id
+    Some(hide_kit::layout::DESK_CONVERSATION_BASE + id)
 }
 
 const SCHEMA_VERSION: u32 = 1;

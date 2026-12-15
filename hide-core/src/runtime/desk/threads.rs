@@ -757,12 +757,17 @@ impl Threads {
             .map(|line| line.number)
     }
 
-    /// What only memory held of thread `number`, which left.
-    fn forget(&mut self, number: u64) {
+    /// Removing a line also changes the page under its starting message,
+    /// even if a more recent row already has the highest revision.
+    fn forget(&mut self, number: u64) -> Option<()> {
+        if let Some(origin) = self.lines.remove(&number)?.origin {
+            self.moved(origin.conversation);
+        }
         self.revs.remove(&number);
         self.spawned.remove(&number);
         self.context.remove(&number);
         self.choice.remove(&number);
+        Some(())
     }
 
     /// How full thread `number`'s session context is, as its agent last
@@ -836,8 +841,7 @@ impl Threads {
 
     /// Thread `number` leaves: its index line first, then its file.
     pub(super) fn remove(&mut self, number: u64) -> Option<ThreadBody> {
-        self.lines.remove(&number)?;
-        self.forget(number);
+        self.forget(number)?;
         let body = self.bodies.remove(&number);
         self.save_index();
         if let Some(store) = &self.store {
@@ -860,9 +864,8 @@ impl Threads {
         }
         let mut gone = false;
         for number in numbers {
-            if self.lines.remove(number).is_some() {
+            if self.forget(*number).is_some() {
                 self.bodies.remove(number);
-                self.forget(*number);
                 gone = true;
             }
         }
@@ -943,9 +946,8 @@ impl Threads {
             return false;
         }
         for number in &gone {
-            self.lines.remove(number);
-            self.bodies.remove(number);
             self.forget(*number);
+            self.bodies.remove(number);
         }
         self.save_index();
         if let Some(store) = &self.store {
@@ -2209,6 +2211,16 @@ impl Runtime {
         // A bot's own threads alone: another bot's are not its to recall
         // (PRD Hide Bot 2 D-06).
         match self.desk.threads.line(thread) {
+            // The latest titles and previews could repeat words placed after
+            // a draft's starting message, outside the prefix it was given.
+            Some(line)
+                if line.origin.is_some_and(|origin| {
+                    origin.asked_in == crate::model::DeskThreadAskedIn::Thread
+                        && origin.opened_by == crate::model::DeskThreadOpenedBy::Operator
+                }) =>
+            {
+                hide_desk::Recent::default()
+            }
             Some(line) => {
                 let bot = self.desk.bots.owner(line.bot.as_deref()).to_owned();
                 self.desk_bot_recent_threads(&bot, Some(thread))

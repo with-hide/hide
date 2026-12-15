@@ -51,7 +51,7 @@ enum Call {
         #[serde(default)]
         since: Option<u64>,
     },
-    Send(Send),
+    Send(Box<Send>),
 }
 
 #[derive(Deserialize)]
