@@ -263,7 +263,7 @@ async fn run(
     let Some(id) = standing(&status) else {
         return Some(refuse(mobile, connection, "bot_relay.auth_refused"));
     };
-    let (seat, mut revoked) = match mobile.register_bot(connection, id.clone()) {
+    let (seat, revoked) = match mobile.register_bot(connection, id.clone()) {
         Ok(registered) => registered,
         Err(BotSlotError::Unauthorized) => {
             return Some(refuse(mobile, connection, "bot_relay.auth_refused"));
@@ -325,7 +325,7 @@ async fn run(
     let attachments = Arc::clone(&mobile.config.attachments);
     let keyed = Arc::clone(&mobile.config.desk_calls);
     let desk_talk = Arc::clone(&mobile.config.desk_talk);
-    let mut work = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+    let work = tokio::task::spawn_blocking(move || -> Result<Value, String> {
         // The seat counts the work, not the peer: a send whose peer left is
         // still running, and keeps its place until it is done.
         let _seat = seat;
@@ -340,22 +340,50 @@ async fn run(
             Road::Relay { left },
         )
     });
-    let outcome = tokio::select! {
-        biased;
-        outcome = &mut work => Some(outcome),
-        _ = revoked.wait_for(|revoked| *revoked) => None,
-        _ = socket.recv() => return None,
-    };
-    drop(here);
-    // A connection ended while its command ran gets nothing of its answer
-    // (끊기 closes its open sessions), whatever the command already did.
-    Some(match outcome {
-        Some(_) if *revoked.borrow() => refused(BotRefusal::Unauthorized),
-        None => refused(BotRefusal::Unauthorized),
-        Some(Ok(Ok(value))) if value.is_object() => BotServerMessage::Answer { value },
-        Some(Ok(Err(code))) => error_message(&code),
-        Some(_) => error_message("access_unavailable"),
+    let ended = ended(work, revoked, async {
+        let _ = socket.recv().await;
     })
+    .await;
+    drop(here);
+    Some(match ended {
+        Ended::PeerLeft => return None,
+        // A connection ended while its command ran gets nothing of its
+        // answer (끊기 closes its open sessions), whatever it already did.
+        Ended::Revoked => refused(BotRefusal::Unauthorized),
+        Ended::Work(Ok(Ok(value))) if value.is_object() => BotServerMessage::Answer { value },
+        Ended::Work(Ok(Err(code))) => error_message(&code),
+        Ended::Work(_) => error_message("access_unavailable"),
+    })
+}
+
+/// How a command's session ended.
+#[derive(Debug, PartialEq)]
+enum Ended<T> {
+    Work(T),
+    Revoked,
+    PeerLeft,
+}
+
+/// The first of the command's work done, its connection ended and its peer
+/// gone. The work holds the session's seat, and the seat holds the sender of
+/// `revoked`: a closed channel is the work ending, not a disconnect, so only
+/// a `true` in it is one, and the work's own answer is waited for.
+async fn ended<T>(
+    work: impl Future<Output = T>,
+    mut revoked: watch::Receiver<bool>,
+    peer_left: impl Future<Output = ()>,
+) -> Ended<T> {
+    tokio::pin!(work, peer_left);
+    let first = tokio::select! {
+        biased;
+        done = &mut work => Ended::Work(done),
+        Ok(_) = revoked.wait_for(|revoked| *revoked) => Ended::Revoked,
+        () = &mut peer_left => Ended::PeerLeft,
+    };
+    match first {
+        Ended::Work(_) if *revoked.borrow() => Ended::Revoked,
+        first => first,
+    }
 }
 
 #[cfg(test)]
@@ -518,6 +546,42 @@ mod tests {
         assert!(!mobile.relay_needed());
         assert!(!mobile.keep_alive(), "with none left Hide may go idle");
         mobile.shutdown().await;
+    }
+
+    /// The seat leaves with the work, a moment before the work's answer is
+    /// there to read (review round 2, S2): that is no disconnect.
+    #[tokio::test]
+    async fn a_finished_command_is_answered_though_its_seat_left_first() {
+        let (seat, revoked) = watch::channel(false);
+        let work = async move {
+            drop(seat);
+            for _ in 0..8 {
+                tokio::task::yield_now().await;
+            }
+            "posted"
+        };
+        assert_eq!(
+            ended(work, revoked, std::future::pending()).await,
+            Ended::Work("posted")
+        );
+
+        // A real disconnect ends it at once, and wins over an answer that
+        // came with it.
+        let (seat, revoked) = watch::channel(false);
+        seat.send(true).unwrap();
+        assert_eq!(
+            ended(
+                std::future::pending::<()>(),
+                revoked.clone(),
+                std::future::pending()
+            )
+            .await,
+            Ended::Revoked
+        );
+        assert_eq!(
+            ended(std::future::ready(()), revoked, std::future::pending()).await,
+            Ended::Revoked
+        );
     }
 
     /// A page cut to the phone's budget, with a wait's end beside it, always

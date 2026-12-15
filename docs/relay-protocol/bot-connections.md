@@ -59,7 +59,7 @@ One connection runs one relay command at a time and all connections together two
 The first is below the second so no one key takes every bot seat, and the second leaves two of the room's four seats to phones.
 A command counts until its work on the Mac ends, whether or not its peer is still there.
 A code is judged by the core whatever was refused before it: a 128-bit code that lives ten minutes needs no guess limit, and one would let anyone holding an old invite lock out a live code.
-Refused codes and keys get a diagnostic line each up to 30 a minute and are only counted after that.
+The door writes at most 30 diagnostic lines a minute for refused codes and keys and only counts the rest; the core still notes each wrong code in its own rotating log.
 Revoking a connection (`끊기`), deleting its bot or running `leave` immediately closes its open relay sessions.
 
 A bot connection keeps the relay link up and Hide running, as a paired phone does ([ADR 0023](../adr/0023-bots.md)).
@@ -77,5 +77,6 @@ The outside command says what to do about a failure with its code:
 Two limits are the relay's, which this connection does not change.
 Anyone who ever saw an invite knows the room, and can keep its four seats taken in ten-second turns before any key is checked, which keeps phones and tools out while it lasts; the room has no rotation.
 And a key is not bound to the road it joined by: one joined on the Mac itself also works through the relay for whoever holds both it and an invite.
+An agent in a pane is never a tool, but the command line is what refuses it: one that hides its pane and this computer's Hide from `hide bot join`, and holds a live code, joins over the relay and gains that one bot's talk.
 
 `hide-relay-protocol/tests/fixtures/bot-relay.json` pins the copyable invite and every client and server message byte for byte, checked by `hide-relay-protocol/tests/it/bot.rs` on native Rust and WASM.
