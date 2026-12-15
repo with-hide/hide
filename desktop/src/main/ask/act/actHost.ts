@@ -56,11 +56,12 @@ import { detectScrollChange, detectUiChange } from "./change";
 import { alike, findSameNode, followList, indexNodes, inPage, insideFrame, isFocused, isNodeVisible, isWhole, pathTo, pinList, shownWhole, type PinnedList } from "./find";
 import { askedWords, cardOf, changedFact, dialogFact, finalOf, sameRoom, yesOf, type Final, type FinalFact, type FinalPress, type Reaching } from "./final";
 import { openedOver, receiptOf } from "./receipt";
+import { pressedByMouse } from "./press";
 import { reachOf, type AskBox, type Reached } from "./reach";
 import { directionToward, findScrollbar, findScrollContainer, listAround, nextScrollbarValue, scrollsOnly } from "./scroll";
 import { resolveTargetWindow, type PickedTarget } from "./target";
 import { buildReadView, elementLabel, fitReadView } from "./view";
-import { placeIn, pointFor, pointIn, sceneOf, type Scene } from "./scene";
+import { placeIn, pointFor, pointIn, sceneOf, type Scene, drawnAt } from "./scene";
 import { inSight, type PressMarker } from "./arrow";
 import { WIN_ACT_DEADLINE_MS, type MsaaOutcome, type WinBackgroundFallback } from "./winMsaa";
 
@@ -559,8 +560,14 @@ export class ActHost {
   }
 
   /** Whether a click on `target` is hard to undo in the read right before it, by the one judge (`finalOf`): what a screen step may never make (`../physical/step.ts`). */
-  async hardToUndo(window: { id: string; pid: number }, snapshot: AdSnapshot, target: AdNode, ask?: AskBox): Promise<boolean> {
-    return (await finalOf(snapshot.tree, { kind: "click" }, target, false, (node, sends) => this.reach(window, snapshot, node, ask, sends))) !== null;
+  async hardToUndo(window: { id: string; pid: number }, snapshot: AdSnapshot, target: AdNode, point: PhysicalPoint, ask?: AskBox): Promise<boolean> {
+    return this.landsOnFinal(target, point, (node) => finalOf(snapshot.tree, { kind: "click" }, node, false, (one, sends) => this.reach(window, snapshot, one, ask, sends)), true);
+  }
+
+  /** Whether a click at `point` lands on something in `target` that is hard to undo, such as a button drawn in a row; with `itself`, or on `target`. */
+  private async landsOnFinal(target: AdNode, point: PhysicalPoint, judge: (node: AdNode) => Promise<Final | null>, itself = false): Promise<boolean> {
+    for (const node of [...(itself ? [target] : []), ...drawnAt(target, point)]) if (await judge(node)) return true;
+    return false;
   }
 
   /** What `press` on `node` of the read `at` does when that is hard to undo (`finalOf`), its boxes asked through the act's own reader. */
@@ -1025,6 +1032,11 @@ export class ActHost {
     return outcome;
   }
 
+  /** Whether the reader's press on `node` would be the real mouse's own on this system (`pressedByMouse`). */
+  private byRealMouse(node: AdNode): boolean {
+    return this.deps.platform === "win32" && pressedByMouse(node);
+  }
+
   /** Turned off or quitting: an approval given before it presses nothing more. */
   private isOff(): boolean {
     return this.stopped || !this.deps.on() || this.halted();
@@ -1046,6 +1058,8 @@ export class ActHost {
       if ("changed" in held) return dropped(held.changed);
       if (way === "window_event" && (!before.snapshot.complete || !this.fallbackFits())) break;
       const { node, final } = held;
+      // A press Windows would make with the real mouse is not made: the next way goes.
+      if (way === "ax" && asked.press.kind === "click" && this.byRealMouse(node)) continue;
       const boxes = final.boxes.map((box) => box.line.at(-1)!);
       const run = this.finalPress(before, asked, way, start);
       const mark = asked.press.kind === "click" ? await this.markAt(before, node) : null;
@@ -1117,7 +1131,7 @@ export class ActHost {
       this.finalTurn(opened, ms, async (now, press) => {
         const standing = findSameNode(now.snapshot.tree, dialog);
         const answer = standing && findSameNode(standing, yes);
-        if (!standing || !answer?.ref_id || !now.snapshot.complete || dialogFact(now.window, standing) !== fact || !sameRoom({ title: asked.windowTitle, tree: before.snapshot.tree }, { title: now.window.title, tree: now.snapshot.tree }, asked.item) || this.isOff()) throw new Guarded("changed");
+        if (!standing || !answer?.ref_id || this.byRealMouse(answer) || !now.snapshot.complete || dialogFact(now.window, standing) !== fact || !sameRoom({ title: asked.windowTitle, tree: before.snapshot.tree }, { title: now.window.title, tree: now.snapshot.tree }, asked.item) || this.isOff()) throw new Guarded("changed");
         return press(["click"], [answer.ref_id]);
       });
     let pressed: Attempted;
@@ -1448,24 +1462,29 @@ export class ActHost {
     if (final) return this.needsConfirm(session, final, said);
     const before = { tree: session.snapshot.tree, view: session.view };
     const mark = await this.markAt(session, node);
-    const pressed = await this.attempt(
-      (ms) => this.marked(mark, () => this.deps.reader!.actClick(node.ref_id!, session.homeDir, ms)),
-      session.window,
-      request.conversationId,
-      (after) => detectUiChange(before, { tree: after.snapshot.tree, view: after.view }, node),
-    );
+    // A press Windows would make with the real mouse is not made: the next way goes, as after one the app refused.
+    const made = !this.byRealMouse(node);
+    const pressed: Attempted =
+      !made
+        ? { observed: null, after: session, error: { outcome: "unsupported", detail: "real_mouse" } }
+        : await this.attempt(
+            (ms) => this.marked(mark, () => this.deps.reader!.actClick(node.ref_id!, session.homeDir, ms)),
+            session.window,
+            request.conversationId,
+            (after) => detectUiChange(before, { tree: after.snapshot.tree, view: after.view }, node),
+          );
     const attempts = [attemptOf("ax_press", pressed, "reported success but nothing around the element changed")];
     if (pressed.observed) return this.ok("ax_press", true, pressed.observed, attempts, pressed.after);
     // A box that has the focus now was the click's whole effect when it already had it before.
     const now = findSameNode(pressed.after.snapshot.tree, node);
-    if (now && isEditable(now) && isFocused(now)) {
+    if (made && now && isEditable(now) && isFocused(now)) {
       attempts[0] = { step: "ax_press", outcome: "verified", detail: "the field has the focus" };
       return this.ok("ax_press", false, "the field has the focus", attempts, pressed.after);
     }
     if (this.effectUnseen(pressed)) return this.readInPart();
     // Unless the app refused it, the press went, and an effect may come late: it is never made again by itself (principle 11); the operator, who sees the screen, is asked.
     if (!pressed.error || pressed.error.outcome === "failed") return this.askIfNotPressed(pressed.after, node, attempts);
-    // The app refused it, so nothing ran: the next way may go, the window's own event first where its kind is known to take one.
+    // The app refused it, or it was not made, so nothing ran: the next way may go, the window's own event first where its kind is known to take one.
     let latest = pressed.after;
     const at = this.locate(latest, node);
     if ("refusal" in at) return at.refusal;
@@ -1474,6 +1493,8 @@ export class ActHost {
     // What the next press would reach is judged by the read it goes by, as the first one was.
     const turned = await this.final(latest, press, at.node, said);
     if (turned) return this.needsConfirm(latest, turned, said);
+    // From here a click goes to a place, and so to whatever of the element's own stands there.
+    if (await this.landsOnFinal(at.node, asked.point, (part) => this.final(latest, press, part, false))) return sendByUser();
     // A read that stopped short may leave out what stands over the place: no click is posted on it.
     if (this.deps.platform === "win32" && this.deps.winFallback && latest.snapshot.complete && this.fallbackFits()) {
       const point = asked.point;
@@ -2001,10 +2022,13 @@ export class ActHost {
       return refused("unconfirmed", "The key went into the box, and what the box holds now is not known to have changed", "Run `hide app read` and check the box before pressing again");
     }
     const at = this.locate(pressed.after, node);
+    const went = !pressed.error || pressed.error.outcome === "failed";
     return this.needsPhysical(
-      "Background key press did not take effect; physical keyboard input is needed",
+      went
+        ? "The key went and nothing it reaches changed, so it may have run: ask the operator to look, and to press it only if it did not; never press it again yourself"
+        : "Background key press did not take effect; physical keyboard input is needed",
       attempts,
-      { kind: "press", ...this.window(pressed.after), ...("refusal" in at ? {} : at.at), label: this.labelOf(pressed.after, node, box?.held.secret ? "input field" : key), ...(box?.held.secret ? {} : { key }) },
+      { ...(went ? { mayHaveRun: true as const } : {}), kind: "press", ...this.window(pressed.after), ...("refusal" in at ? {} : at.at), label: this.labelOf(pressed.after, node, box?.held.secret ? "input field" : key), ...(box?.held.secret ? {} : { key }) },
       pressed.after,
     );
   }

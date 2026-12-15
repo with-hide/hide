@@ -144,7 +144,7 @@ async function run(action: ScreenAction, w: World, stop = { stopped: false, rest
   return runScreenStep(action, tool(w, stop), {
     cursor: () => w.cursor,
     stop,
-    hardToUndo: async (window, snapshot, target, ask) =>
+    hardToUndo: async (window, snapshot, target, _point, ask) =>
       (await finalOf(snapshot.tree, { kind: "click" }, target, false, (node, sending) => reachOf(snapshot, node, w.written && window.id === TARGET.id && window.pid === TARGET.pid ? null : [], ask, sending))) !== null,
     avoid: async () => {
       if (w.miniGivesFrontTo) w.front = w.miniGivesFrontTo;

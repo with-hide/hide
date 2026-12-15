@@ -38,6 +38,13 @@ const SETTING_ROLES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Lists Chromium on Windows says take a value and typed text, whatever the
+ * page made them: one that gives no words of its own is a list, and one
+ * that does may hold what someone wrote.
+ */
+const WRITTEN_LISTS: ReadonlySet<string> = new Set(["listbox", "grid"]);
+
+/**
  * Whether `node` is a box a person can write into now, by what it takes:
  * text typed in (`TypeText`) or a value written (`SetValue`), so an editable
  * combobox or an editor of any role counts, or a box's own role; never a
@@ -47,13 +54,14 @@ const SETTING_ROLES: ReadonlySet<string> = new Set([
 export function isEditable(node: AdNode): boolean {
   const states = node.states ?? [];
   if (states.includes("readonly") || states.includes("disabled") || PAGE_ROLES.has(node.role) || SETTING_ROLES.has(node.role)) return false;
+  if (WRITTEN_LISTS.has(node.role) && !isFilled(node.value ?? "")) return false;
   const actions = node.available_actions ?? [];
   return EDITABLE_ROLES.has(node.role) || actions.includes("TypeText") || actions.includes("SetValue");
 }
 
 /** A password box: the reader says it is one and withholds its value, or gives a mask for it. */
-/** Whether a press on `node` changes a setting of its own (a check box, a slider, a choice) and sends nothing. */
-export const isSetting = (node: AdNode): boolean => SETTING_ROLES.has(node.role) || node.role === "combobox";
+/** Whether a press on `node` changes a setting of its own (a check box, a slider, a choice) and sends nothing; a table's cell may do anything. */
+export const isSetting = (node: AdNode): boolean => (SETTING_ROLES.has(node.role) && node.role !== "cell") || node.role === "combobox";
 
 /** States a reader gives a box whose words are withheld: a password box (`secure`), or one the system protects (`protected`). */
 export const SECRET_STATES: ReadonlySet<string> = new Set(["secure", "protected"]);

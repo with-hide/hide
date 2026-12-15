@@ -77,8 +77,8 @@ export type StopSignal = { readonly stopped: boolean; restoring: boolean };
 export type StepOptions = {
   cursor: () => PhysicalPoint;
   stop: StopSignal;
-  /** Whether a click on `target` of `window` is hard to undo, by the act host's own judge (`ActHost.hardToUndo`): the real mouse never makes such a step. */
-  hardToUndo: (window: AdWindow, snapshot: AdSnapshot, target: AdNode, ask: AskBox) => Promise<boolean>;
+  /** Whether a click on `target` of `window` at `point` is hard to undo, by the act host's own judge (`ActHost.hardToUndo`): the real mouse never makes such a step. */
+  hardToUndo: (window: AdWindow, snapshot: AdSnapshot, target: AdNode, point: PhysicalPoint, ask: AskBox) => Promise<boolean>;
   /** Moves the mini off `point` before anything else. */
   avoid?: (point: PhysicalPoint) => Promise<void>;
 };
@@ -148,7 +148,7 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
     // nothing where it was asked about, the screen is another.
     const target = lineTo(snapshot.tree, asked.at[0] ?? [])?.at(-1);
     const ask: AskBox = (box) => (box.ref_id ? tool.value(box.ref_id).catch(() => null) : Promise.resolve(null));
-    if (action.kind === "click" && target && (await options.hardToUndo(window, snapshot, target, ask))) throw new Halt("send_by_user");
+    if (action.kind === "click" && target && (await options.hardToUndo(window, snapshot, target, point, ask))) throw new Halt("send_by_user");
     const now = sceneOf({ window, snapshot }, action.kind, asked.at, point.unit);
     if (now === "sends") throw new Halt("send_by_user");
     if (now === "ambiguous") throw new Halt("target_ambiguous");
