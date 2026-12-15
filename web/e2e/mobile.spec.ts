@@ -1347,11 +1347,12 @@ test("a session pinned on the phone stands first in 고정, in pin order, and le
     const phone = await context.newPage();
     await phone.goto(await shownPairingUrl(page, relay));
     await connectButton(phone).tap();
-    await expect(phone.locator(`[data-phone-agent$="|${one}"]`)).toBeVisible({ timeout: 20_000 });
+    // Both rest in 쉬는 중, which comes folded (`phoneRow` opens it).
+    await phoneRow(phone, one);
     await expect(phone.locator('[data-phone-group="pinned"]')).toHaveCount(0);
 
     const pin = async (pane: string) => {
-      await phone.locator(`[data-phone-agent$="|${pane}"]`).first().tap();
+      await (await phoneRow(phone, pane)).tap();
       await phone.locator('[data-phone-pin="unpinned"]').tap();
       await expect(phone.locator('[data-phone-pin="pinned"]')).toBeVisible({ timeout: 20_000 });
       await phone.locator('[data-phone-back="true"]').tap();
