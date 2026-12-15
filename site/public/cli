@@ -1,0 +1,356 @@
+#!/bin/sh
+# Install only the `hide` CLI binary for this user from the latest stable
+# with-hide/hide release's device bundle. Starts no app, daemon or service.
+#
+# Environment overrides (for tests and release candidates):
+#   HIDE_GET_DIR         destination folder (default: ~/.local/bin)
+#   HIDE_GET_VERSION     release version to install (e.g. 1.4.3 or v1.4.3)
+#   HIDE_GET_BUNDLE_DIR  local folder with device-bundles.json and the bundle archive
+
+set -eu
+
+BASE_URL="https://github.com/with-hide/hide"
+MANIFEST_NAME="device-bundles.json"
+MANIFEST_FORMAT="4"
+
+WORK_DIR=""
+STAGED_BIN=""
+
+fail() {
+  printf 'hide install: %s\n' "$*" >&2
+  exit 1
+}
+
+cleanup() {
+  if [ -n "${STAGED_BIN:-}" ] && [ -e "$STAGED_BIN" ]; then
+    rm -f "$STAGED_BIN" 2>/dev/null || true
+  fi
+  if [ -n "${WORK_DIR:-}" ] && [ -d "$WORK_DIR" ]; then
+    rm -rf "$WORK_DIR" 2>/dev/null || true
+  fi
+}
+
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+check_linux_glibc() {
+  if command -v ldd >/dev/null 2>&1; then
+    case "$(ldd --version 2>&1 || true)" in
+      *[Mm][Uu][Ss][Ll]*)
+        fail "hide's Linux bundles require glibc; musl-based Linux distributions are not supported"
+        ;;
+    esac
+    return 0
+  fi
+  for musl_loader in /lib/ld-musl-*.so*; do
+    if [ -e "$musl_loader" ]; then
+      fail "hide's Linux bundles require glibc; musl-based Linux distributions are not supported"
+    fi
+  done
+}
+
+detect_platform() {
+  raw_os="$(uname -s 2>/dev/null || true)"
+  raw_arch="$(uname -m 2>/dev/null || true)"
+
+  case "$raw_os" in
+    Darwin) os="macos" ;;
+    Linux)
+      os="linux"
+      check_linux_glibc
+      ;;
+    *) fail "unsupported operating system: ${raw_os:-unknown} (supported: macOS Apple Silicon, Linux x86_64/aarch64; on Windows use https://withhide.dev/cli.ps1)" ;;
+  esac
+
+  case "$raw_arch" in
+    arm64|aarch64)
+      arch="aarch64"
+      ;;
+    x86_64|amd64)
+      if [ "$os" = "macos" ]; then
+        translated="0"
+        if command -v sysctl >/dev/null 2>&1; then
+          translated="$(sysctl -n sysctl.proc_translated 2>/dev/null || printf '0')"
+        elif [ -x /usr/sbin/sysctl ]; then
+          translated="$(/usr/sbin/sysctl -n sysctl.proc_translated 2>/dev/null || printf '0')"
+        fi
+        if [ "$translated" = "1" ]; then
+          arch="aarch64"
+        else
+          fail "Intel Macs are not supported; hide ships for Apple Silicon Macs only"
+        fi
+      else
+        arch="x86_64"
+      fi
+      ;;
+    *)
+      fail "unsupported architecture: ${raw_arch:-unknown} on ${os}"
+      ;;
+  esac
+
+  printf '%s-%s\n' "$os" "$arch"
+}
+
+validate_version() {
+  v_ver="$1"
+  v_strict="$2"
+
+  [ -n "$v_ver" ] || fail "empty release version"
+  case "$v_ver" in
+    *..*|*/*|*\\*|*[[:space:]]*)
+      fail "invalid release version: ${v_ver}"
+      ;;
+  esac
+
+  if [ "$v_strict" = "1" ]; then
+    case "$v_ver" in
+      *[!0-9.]*|*.*.*.*)
+        fail "latest release version is not a stable version: ${v_ver}"
+        ;;
+      [0-9]*.[0-9]*.[0-9]*)
+        v_major="${v_ver%%.*}"
+        v_rest="${v_ver#*.}"
+        v_minor="${v_rest%%.*}"
+        v_patch="${v_rest#*.}"
+        case "$v_major" in ""|*[!0-9]*) fail "latest release version is not a stable version: ${v_ver}" ;; esac
+        case "$v_minor" in ""|*[!0-9]*) fail "latest release version is not a stable version: ${v_ver}" ;; esac
+        case "$v_patch" in ""|*[!0-9]*) fail "latest release version is not a stable version: ${v_ver}" ;; esac
+        ;;
+      *)
+        fail "latest release version is not a stable version: ${v_ver}"
+        ;;
+    esac
+  else
+    case "$v_ver" in
+      [0-9]*) ;;
+      *) fail "invalid release version: ${v_ver}" ;;
+    esac
+    case "$v_ver" in
+      *[!0-9A-Za-z._-]*) fail "invalid release version: ${v_ver}" ;;
+    esac
+  fi
+}
+
+is_sha256_hex() {
+  [ "${#1}" -eq 64 ] || return 1
+  case "$1" in
+    *[!0-9a-f]*) return 1 ;;
+  esac
+  return 0
+}
+
+sha256_file() {
+  sha_target="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$sha_target" | { read -r sha_sum _ && printf '%s\n' "$sha_sum" | tr '[:upper:]' '[:lower:]'; }
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$sha_target" | { read -r sha_sum _ && printf '%s\n' "$sha_sum" | tr '[:upper:]' '[:lower:]'; }
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 "$sha_target" | { IFS='=' read -r _ sha_sum && printf '%s\n' "${sha_sum##* }" | tr '[:upper:]' '[:lower:]'; }
+  else
+    fail "need sha256sum, shasum, or openssl to verify download checksums"
+  fi
+}
+
+download_file() {
+  dl_url="$1"
+  dl_dest="$2"
+
+  case "$dl_url" in
+    https://*) ;;
+    *) fail "refusing non-HTTPS download URL: ${dl_url}" ;;
+  esac
+
+  command -v curl >/dev/null 2>&1 || fail "need curl to download hide"
+  curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 30 --speed-limit 1 --speed-time 30 --max-time 1800 -o "$dl_dest" "$dl_url" || fail "download failed: ${dl_url}"
+}
+
+dir_in_path() {
+  p_needle="${1%/}"
+  case ":${PATH:-}:" in
+    *":${p_needle}:"*|*":${p_needle}/:"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+print_path_hint() {
+  hint_dir="$1"
+  hint_bin="$2"
+  hint_display_dir="$hint_dir"
+  if [ -n "${HOME:-}" ]; then
+    case "$hint_dir" in
+      "${HOME}"/*) hint_display_dir="\$HOME/${hint_dir#"${HOME}"/}" ;;
+      "${HOME}") hint_display_dir="\$HOME" ;;
+    esac
+  fi
+
+  hint_shell="sh"
+  hint_profile="your shell profile"
+  case "${SHELL:-}" in
+    */zsh) hint_profile="\$HOME/.zshrc" ;;
+    */bash) hint_profile="\$HOME/.bashrc" ;;
+    */fish) hint_shell="fish"; hint_profile="\$HOME/.config/fish/config.fish" ;;
+  esac
+
+  printf '\n%s is not on your PATH.\n' "$hint_dir"
+  if [ "$hint_shell" = "fish" ]; then
+    printf 'Run this or add it to %s:\n  fish_add_path "%s"\n' "$hint_profile" "$hint_display_dir"
+  else
+    printf 'Run this or add it to %s:\n  export PATH="%s:%s"\n' "$hint_profile" "$hint_display_dir" "\$PATH"
+  fi
+  printf 'Or run it directly:\n  %s\n' "$hint_bin"
+}
+
+main() {
+  command -v tar >/dev/null 2>&1 || fail "need tar to extract hide"
+
+  platform="$(detect_platform)"
+
+  if [ -n "${HIDE_GET_DIR:-}" ]; then
+    install_dir="$HIDE_GET_DIR"
+  else
+    [ -n "${HOME:-}" ] || fail "HOME is not set; set HOME or HIDE_GET_DIR"
+    install_dir="${HOME}/.local/bin"
+  fi
+
+  dest="${install_dir}/hide"
+  if [ -L "$dest" ]; then
+    link_target=""
+    if command -v readlink >/dev/null 2>&1; then
+      link_target="$(readlink "$dest" 2>/dev/null || true)"
+    fi
+    if [ -e "$dest" ]; then
+      if [ -n "$link_target" ]; then
+        printf 'hide is already installed at %s (link to %s); leaving it unchanged.\n' "$dest" "$link_target"
+      else
+        printf 'hide is already installed at %s (symlink); leaving it unchanged.\n' "$dest"
+      fi
+      if ! dir_in_path "$install_dir"; then
+        print_path_hint "$install_dir" "$dest"
+      fi
+      exit 0
+    fi
+    if [ -n "$link_target" ]; then
+      fail "${dest} is a symlink to a missing file (${link_target}); remove it (rm \"${dest}\") and run this command again"
+    fi
+    fail "${dest} is a symlink to a missing file; remove it (rm \"${dest}\") and run this command again"
+  fi
+  if [ -d "$dest" ]; then
+    fail "${dest} is a directory; choose another folder with HIDE_GET_DIR"
+  fi
+
+  req_version=""
+  if [ -n "${HIDE_GET_VERSION:-}" ]; then
+    req_version="${HIDE_GET_VERSION#v}"
+    validate_version "$req_version" "0"
+  fi
+
+  bundle_dir="${HIDE_GET_BUNDLE_DIR:-}"
+
+  tmp_base="${TMPDIR:-/tmp}"
+  tmp_base="${tmp_base%/}"
+  WORK_DIR="$(mktemp -d "${tmp_base}/hide-install.XXXXXX")"
+  manifest_path="${WORK_DIR}/${MANIFEST_NAME}"
+
+  if [ -n "$bundle_dir" ]; then
+    local_manifest="${bundle_dir}/${MANIFEST_NAME}"
+    [ -f "$local_manifest" ] || fail "manifest not found in bundle folder: ${local_manifest}"
+    cp "$local_manifest" "$manifest_path"
+  else
+    if [ -n "$req_version" ]; then
+      manifest_url="${BASE_URL}/releases/download/v${req_version}/${MANIFEST_NAME}"
+    else
+      manifest_url="${BASE_URL}/releases/latest/download/${MANIFEST_NAME}"
+    fi
+    download_file "$manifest_url" "$manifest_path"
+  fi
+
+  flat="$(tr -d ' \t\r\n' < "$manifest_path")"
+  lbrace='{'
+  rbrace='}'
+  case "$flat" in
+    *'"format":'*)
+      rest="${flat#*\"format\":}"
+      manifest_format="${rest%%,*}"
+      manifest_format="${manifest_format%%"${rbrace}"*}"
+      ;;
+    *) manifest_format="" ;;
+  esac
+  if [ "$manifest_format" != "$MANIFEST_FORMAT" ]; then
+    fail "unsupported ${MANIFEST_NAME} format: ${manifest_format:-missing} (expected ${MANIFEST_FORMAT})"
+  fi
+
+  case "$flat" in
+    *'"version":"'*)
+      rest="${flat#*\"version\":\"}"
+      manifest_version="${rest%%\"*}"
+      ;;
+    *) manifest_version="" ;;
+  esac
+  if [ -n "$bundle_dir" ] || [ -n "$req_version" ]; then
+    validate_version "$manifest_version" "0"
+  else
+    validate_version "$manifest_version" "1"
+  fi
+  if [ -n "$req_version" ] && [ "$manifest_version" != "$req_version" ]; then
+    fail "${MANIFEST_NAME} version (${manifest_version}) does not match requested version (${req_version})"
+  fi
+
+  plat_prefix="\"${platform}\":${lbrace}"
+  case "$flat" in
+    *"${plat_prefix}"*)
+      plat_rest="${flat#*"${plat_prefix}"}"
+      plat_head="${plat_rest%%\"files\":*}"
+      plat_head="${plat_head%%"${rbrace}"*}"
+      case "$plat_head" in
+        *'"sha256":"'*)
+          sha_rest="${plat_head#*\"sha256\":\"}"
+          expected_archive_sha="${sha_rest%%\"*}"
+          ;;
+        *) expected_archive_sha="" ;;
+      esac
+      ;;
+    *) fail "no hide bundle for ${platform} in release ${manifest_version}" ;;
+  esac
+  is_sha256_hex "$expected_archive_sha" || fail "invalid archive sha256 in ${MANIFEST_NAME}"
+
+  asset_name="hide-device-${platform}-${manifest_version}.tar.gz"
+  if [ -n "$bundle_dir" ]; then
+    archive_path="${bundle_dir}/${asset_name}"
+    [ -f "$archive_path" ] || fail "bundle archive not found: ${archive_path}"
+  else
+    archive_path="${WORK_DIR}/${asset_name}"
+    archive_url="${BASE_URL}/releases/download/v${manifest_version}/${asset_name}"
+    download_file "$archive_url" "$archive_path"
+  fi
+
+  actual_archive_sha="$(sha256_file "$archive_path")"
+  if [ "$actual_archive_sha" != "$expected_archive_sha" ]; then
+    fail "checksum mismatch for ${asset_name} (expected ${expected_archive_sha}, got ${actual_archive_sha:-none})"
+  fi
+
+  extract_dir="${WORK_DIR}/extract"
+  mkdir -p "$extract_dir"
+  tar -xzf "$archive_path" -C "$extract_dir" hide || fail "failed to extract hide from ${asset_name}"
+
+  extracted_bin="${extract_dir}/hide"
+  if [ ! -f "$extracted_bin" ] || [ -L "$extracted_bin" ]; then
+    fail "extracted hide is missing or not a regular file"
+  fi
+
+  mkdir -p "$install_dir"
+  STAGED_BIN="${install_dir}/.hide.tmp.$$"
+  cp "$extracted_bin" "$STAGED_BIN"
+  chmod 755 "$STAGED_BIN"
+  mv -f "$STAGED_BIN" "$dest"
+  STAGED_BIN=""
+
+  printf 'Installed hide %s to %s\n' "$manifest_version" "$dest"
+  if ! dir_in_path "$install_dir"; then
+    print_path_hint "$install_dir" "$dest"
+  fi
+}
+
+main

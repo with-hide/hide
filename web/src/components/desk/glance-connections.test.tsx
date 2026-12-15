@@ -32,7 +32,7 @@ async function render(connections: AccessConnection[], actions: Partial<Actions>
   document.body.append(host);
   const root = createRoot(host);
   mounted.push(root);
-  await act(async () => root.render(<TooltipProvider><GlanceConnections bot={BOT} sources={sources} connections={connections} invites={[]} machine="computer" own={own} actions={actions as Actions} /></TooltipProvider>));
+  await act(async () => root.render(<TooltipProvider><GlanceConnections bot={BOT} sources={sources} connections={connections} invites={[]} own={own} actions={actions as Actions} /></TooltipProvider>));
 }
 const head = () => document.querySelector("[data-desk-glance-part='connections'] > h3")!;
 const items = () => [...document.querySelectorAll<HTMLElement>("[role='menuitem']")].map((item) => item.textContent);
@@ -95,7 +95,7 @@ it("shows a core's hotkey conversation without the way to connect where connecti
   document.body.append(host);
   const root = createRoot(host);
   mounted.push(root);
-  await act(async () => root.render(<TooltipProvider><GlanceConnections bot={BOT} sources={[hotkey]} connections={[]} invites={[]} machine="computer" own connectable={false} actions={{} as Actions} /></TooltipProvider>));
+  await act(async () => root.render(<TooltipProvider><GlanceConnections bot={BOT} sources={[hotkey]} connections={[]} invites={[]} own connectable={false} actions={{} as Actions} /></TooltipProvider>));
   expect(head().textContent).toBe("From elsewhere 1");
   expect(document.querySelector("[data-desk-glance-source-new]")).toBeNull();
 });

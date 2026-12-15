@@ -30,6 +30,7 @@ Windows and Linux releases are unsigned, so there the digest in the release's up
 The **Get preview versions (rc)** switch in About, off at first, also takes release candidates (`v<version>-rc.<n>`) from the next check on.
 Turning it off never installs a lower version: an app on a release candidate waits for the next stable release above it.
 A development build (a version that is not a release number, such as `0.4.0-main.<commit>`), an app run from a source checkout, and a Linux app not installed from the deb or rpm never look for updates, and About says updates are off.
+A CLI-only install ([Install only the hide command](install-release.md#install-only-the-hide-command)) never updates itself either: run the install command again to replace the standalone `hide` binary with the newest stable release.
 
 The window is the only thing an update closes.
 The core and the agents keep running; the new app replaces a `hided` still running from the previous build with one of its own build, and a `hided` that will not stop makes the app show its start failure instead of attaching to the old one.
@@ -77,6 +78,7 @@ Then delete `%USERPROFILE%\.hide\runtime`, `%USERPROFILE%\.local\bin\hide.cmd` a
 On Linux, run `hide stop`, then `sudo apt remove hide` or `sudo dnf remove hide`, which also stops each local account's `dev.withhide.core` user unit and, running as that account, removes the unit, its marker and `~/.hide/core`, and remove `~/.local/bin/hide`; an account from a directory service (LDAP, SSSD) runs `hide stop && hide always-on remove` first.
 As on the other systems the panes' holders and the agents in them keep running, so close the panes in Hide first or end the `hide-holder` processes yourself.
 On every system the agents' pieces and `~/.hide` remain until you delete them.
+To remove a CLI-only install ([Install only the hide command](install-release.md#install-only-the-hide-command)), delete `~/.local/bin/hide` on macOS or Linux, or `%LOCALAPPDATA%\hide\bin\hide.exe` (and its folder) on Windows; delete `~/.hide/bot` as well to remove saved bot credentials.
 
 ### Earlier builds and the transition
 

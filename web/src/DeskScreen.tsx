@@ -90,7 +90,6 @@ import { JOINED_ROOM, ThreadMessage, useMessageHover } from "./components/conver
 import { AuthorFace, AuthorName, authorKey } from "./components/desk/post-author";
 import { botConnections, outsideReaches } from "./externalTools";
 import { GlanceConnections } from "./components/desk/glance-connections";
-import { coreMachineOwnName } from "./screenMachine";
 import { ownWindow } from "./pairing";
 import { DeskAgentBar, DeskComposer } from "./components/desk/desk-composer";
 import { QueueGroup } from "./components/desk/queue-group";
@@ -1633,7 +1632,6 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
           sources={sources}
           connections={reach.connections}
           invites={reach.invites}
-          machine={coreMachineOwnName(rest?.navigator?.devices, t)}
           own={ownWindowOnly}
           connectable={access !== null && access !== undefined}
           actions={actions}

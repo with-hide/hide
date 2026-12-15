@@ -516,7 +516,7 @@ function SceneGlance({ jobs, empty = false }: { jobs: Record<string, DeskJob>; e
       projects={sceneProjects(gathered)}
       start={empty ? <StartFolder projects={[{ id: "w-hide", label: "herdr-ide", path: "/Users/me/projects/herdr-ide" }]} error={null} onPick={noop} onAdd={noop} /> : null}
       automations={<GlanceAutomations automations={empty ? [] : sceneAutomations()} desk={null} onOpen={noop} newForm={null} onAction={noop} />}
-      connections={<GlanceConnections bot={{ id: "hide", face: { default: true, name: "Hide", look: null, photo: null } }} sources={empty ? [] : [SCENE_HOTKEY]} connections={empty ? [] : [SCENE_CONNECTION]} invites={[]} machine="Mac" own actions={actions} />}
+      connections={<GlanceConnections bot={{ id: "hide", face: { default: true, name: "Hide", look: null, photo: null } }} sources={empty ? [] : [SCENE_HOTKEY]} connections={empty ? [] : [SCENE_CONNECTION]} invites={[]} own actions={actions} />}
       threadLabel={(thread) => `#${thread} ${titles[thread % titles.length]}`}
       onMission={noop}
       onFile={noop}
