@@ -2034,10 +2034,9 @@ fn each_bot_room_s_right_side_is_kept_per_bot_until_its_thread_or_bot_is_deleted
         json!({"hide": {"thread": 1, "session": "w1:p1"}})
     );
     assert_eq!(places(&runtime), json!([{"kind": "desk", "bot": "hide"}]));
-    // A room of a bot no longer kept brings the room's own desk forward and
-    // keeps no side.
-    assert!(front(&mut runtime, json!({"bot": "b1"})));
-    assert_eq!(runtime.desk.front, DeskSlot::Room);
+    // A deleted bot has no desk to bring forward.
+    assert!(!front(&mut runtime, json!({"bot": "b1"})));
+    assert_eq!(runtime.desk.front, DeskSlot::Thread(2));
     // 개요 unfolded with nothing open keeps no entry.
     assert!(front(&mut runtime, json!({"bot": "hide"})));
     assert!(sides(&runtime).is_null());

@@ -1249,18 +1249,17 @@ pub(crate) struct Stored {
         deserialize_with = "named_leniently"
     )]
     pub named: Vec<NamedSession>,
-    /// Desk's own desk (PRD desk-own-desk D-02, D-10): its View areas, their
-    /// tabs and each area's tab in front, the same tree a Workspace's desk
-    /// keeps, each file naming its checkout (`Display::origin`). Read on its
-    /// own (`views_leniently`): a tree this build cannot read leaves Desk an
-    /// empty desk and the rest of the store as it was, and an older Hide
-    /// reads past the key.
+    /// Migration input only. Older builds left unowned tabs under `views`.
+    /// Never opened on directly, omitted once drained.
     #[serde(
         default,
         skip_serializing_if = "desk_views_empty",
         deserialize_with = "views_leniently"
     )]
     pub views: crate::view_layout::Layout,
+    /// Only while the first room has more old tabs than available places.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub views_owner: Option<u64>,
     /// Each Hide Bot thread's own desk (operator decision 2026-12-04), the
     /// same tree as `views` under the thread's own key ([`DeskSlot`]): what
     /// its bot, its sessions and the operator opened in that thread. Only a
@@ -1340,11 +1339,8 @@ fn desk_views_empty(layout: &crate::view_layout::Layout) -> bool {
     layout.display_count() == 0
 }
 
-/// Which of Hide Bot's desks a View folder names (operator decision
-/// 2026-12-04): the room's own, for what is opened outside any thread (개요,
-/// a session opened from it), or a thread's, for what its bot, its sessions
-/// and the operator opened in that thread. Every place that asks whether a
-/// key is a desk, and which, reads [`DeskSlot::of_path`].
+/// Desk paths on the wire. `Room` is the alias older windows use before
+/// the first message. All storage uses the conversation or thread number.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum DeskSlot {
     #[default]

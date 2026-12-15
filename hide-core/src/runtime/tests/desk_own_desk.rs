@@ -524,7 +524,9 @@ fn desk_switched_off_lets_its_documents_go_keeps_its_tabs_and_reads_them_back_on
     );
     assert!(runtime.snapshot.desk_view.is_none(), "no desk while off");
     assert_eq!(
-        runtime.desk_stored_for_test().views.display_count(),
+        runtime.desk_stored_for_test().thread_views[0]
+            .views
+            .display_count(),
         2,
         "the tabs stay"
     );
@@ -563,8 +565,12 @@ fn desks_desk_survives_a_restart_through_desks_store() {
     let stored = runtime.desk_stored_for_test().clone();
     let bytes = crate::desk::encode_for_test(&stored);
     let read = crate::desk::decode_for_test(&bytes).expect("reads");
-    assert_eq!(read.views.display_count(), 1);
-    let display = read.views.displays().next().unwrap();
+    assert_eq!(read.views.display_count(), 0);
+    assert_eq!(read.thread_views.len(), 1);
+    let room = &read.thread_views[0];
+    assert_eq!(room.thread, hide_kit::layout::DESK_CONVERSATION_BASE);
+    assert_eq!(room.views.display_count(), 1);
+    let display = room.views.displays().next().unwrap();
     assert_eq!(
         display.origin.as_ref().map(|origin| origin.path.clone()),
         Some(directory.to_string_lossy().into_owned())
