@@ -134,8 +134,7 @@ mod tests {
             .map(|thread| json!({"thread": thread, "text": "here"}))
             .collect();
         let end = json!({"at_unix_ms": 10, "thread": 1});
-        let page =
-            paged(json!(rows), json!(hits), json!(end));
+        let page = paged(json!(rows), json!(hits), json!(end));
         let numbers: Vec<u64> = page.rows.iter().map(|row| row.number).collect();
         assert_eq!(numbers, [5, 4]);
         assert_eq!(
@@ -150,8 +149,7 @@ mod tests {
         assert_eq!((last.rows.len(), last.next), (1, None));
         // A find that read its share and found nothing still says where to
         // go on.
-        let quiet =
-            paged(json!([]), json!([]), json!(end));
+        let quiet = paged(json!([]), json!([]), json!(end));
         assert_eq!(serde_json::to_value(quiet.next).unwrap(), end);
 
         // One row too long by what its sessions made goes without it.
@@ -164,8 +162,7 @@ mod tests {
                 }))
                 .collect::<Vec<_>>()
         );
-        let page =
-            paged(json!([full]), json!([]), json!(null));
+        let page = paged(json!([full]), json!([]), json!(null));
         assert_eq!(page.rows[0].number, 6);
         assert!(wire_len(&page) <= super::super::FRAME_LIMIT);
     }
