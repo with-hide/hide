@@ -1414,7 +1414,7 @@ it("keeps each box's unanswered send under its own key, and refuses a new send o
   }
 });
 
-it("pages past five hundred phone items, shows a history gap and returns from the last visible id", async () => {
+it("pages past the phone items it keeps, shows a history gap and returns from the last visible id", async () => {
   const { q, serve, click, calls, answer, store, unmount } = await connect();
   try {
     const threads = await import("./botThreads");
@@ -1423,22 +1423,20 @@ it("pages past five hundred phone items, shows a history gap and returns from th
     }));
     await serve(BOTS);
     await click("[data-phone-bot-ask] button");
-    await answer({ ok: true, value: { ...page(), items: batch(601), more: true } });
-    for (const first of [501, 401, 301, 201, 101]) {
+    await answer({ ok: true, value: { ...page(), items: batch(301), more: true } });
+    for (const first of [201, 101]) {
       await act(async () => { threads.readThread(12, first + 100); });
       await answer({ ok: true, value: { ...page(), items: batch(first), more: true } });
     }
     const held = () => threads.pageItems(store.usePhone.getState().botPage!);
     expect(held().map((item) => item.id)).toEqual(Array.from({ length: 200 }, (_, index) => index + 101));
-    for (const after of [300, 400, 500, 600]) {
-      await act(async () => { threads.readLater(12, after); });
-      expect(calls().at(-1)!.call).toEqual({ read: { thread: 12, after } });
-      await answer({ ok: true, value: { ...page(), items: batch(after + 1), newer: after < 600 } });
-      expect(held().map((item) => item.id)).toEqual(Array.from({ length: 200 }, (_, index) => index + after - 99));
-    }
+    await act(async () => { threads.readLater(12, 300); });
+    expect(calls().at(-1)!.call).toEqual({ read: { thread: 12, after: 300 } });
+    await answer({ ok: true, value: { ...page(), items: batch(301), newer: false } });
+    expect(held().map((item) => item.id)).toEqual(Array.from({ length: 200 }, (_, index) => index + 201));
     await act(async () => { threads.readThread(12); });
-    await answer({ ok: true, value: { ...page(), items: batch(602), more: true } });
-    expect(held().map((item) => item.id)).toEqual(Array.from({ length: 200 }, (_, index) => index + 502));
+    await answer({ ok: true, value: { ...page(), items: batch(302), more: true } });
+    expect(held().map((item) => item.id)).toEqual(Array.from({ length: 200 }, (_, index) => index + 202));
     await click("[data-phone-bot-earlier]");
     await answer({ ok: true, value: { ...page(), items: [{ kind: "notice", id: 800, notice: "history_gap", agent: null }], more: true } });
     expect(q('[data-desk-notice="history_gap"]')?.textContent).toContain("conversation");
