@@ -206,12 +206,12 @@ for (const id of CHAPTER_IDS) {
       await expect(row).toHaveAttribute("data-status", "new");
       await playFromList(practice, id);
       if (id === "bots") {
-        const overview = practice.locator('[data-desk-glance-part="connections"]');
-        await expect(overview.locator("[data-desk-glance-connection-new]")).toBeVisible();
+        await expect(practice.locator('[data-desk-glance-line="outside"]')).toBeVisible();
+        const outside = practice.locator("[data-desk-outside]");
         const steps = await practice.locator("[data-practice-layer]").getAttribute("data-practice-steps");
         await pressTo(practice, id, Number(steps) - 1, hurry);
-        await expect(overview.locator("[data-desk-glance-connection]")).toContainText("nightly");
-        await expect(overview.locator("[data-access-invite]")).toHaveCount(0);
+        await expect(outside.locator("[data-desk-outside-connection]")).toContainText("nightly");
+        await expect(outside.locator("[data-access-invite]")).toHaveCount(0);
       }
       await pressTo(practice, id, null, hurry);
       if ((await practiceState(practice)) !== "hub") await practice.locator("[data-practice-hub-open]").click();
