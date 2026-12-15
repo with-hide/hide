@@ -1062,7 +1062,11 @@ impl Runtime {
         thread: Option<u64>,
     ) -> Option<(u64, std::path::PathBuf)> {
         let thread = thread.or_else(|| self.desk.threads.newest())?;
-        if self.desk.threads.line(thread).is_none() || self.desk.threads.body(thread).is_some() {
+        // A conversation stays resident. Its absence means restore failed.
+        // Only a new start can finish its pending placements after repair.
+        if self.desk.threads.line(thread)?.is_conversation()
+            || self.desk.threads.body(thread).is_some()
+        {
             return None;
         }
         Some((thread, self.desk.threads.dir()?))

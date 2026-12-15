@@ -97,7 +97,9 @@ Restart resumes at the first missing item, including posts made on a downgrade.
 The next post number in that file distinguishes a removed link from a later post written by an older build.
 A shortcut keeps its intent on the placed message so a retry after the body write can complete the link.
 An unreadable or missing old post contributes its saved title and keeps its original file if present.
-An unreadable room stays unavailable until repaired, while other bots continue.
+An unreadable room retains its file and pending placements until the next start after repair.
+Its sends, direct posts and drafts refuse with `desk_conversation_unreadable`.
+Existing threads and other bots continue.
 The link also says whether the post was itself the starting message.
 A thread quotes the item at that address in the conversation, so a reply saved by an older host cannot replace the quotation with the thread's first request.
 The existing thread keeps its work and session.

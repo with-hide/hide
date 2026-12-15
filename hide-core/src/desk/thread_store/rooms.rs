@@ -345,12 +345,17 @@ fn finish(
         if body.conversation.next_id + 1 != origin.item {
             return Err("unexpected message gap".into());
         }
-        let post = read_body(dir, line.number)
-            .unwrap_or_else(|reason| {
-                unreadable(line.number, &reason);
-                None
-            })
-            .unwrap_or_else(|| ThreadBody::lost(&mut line.clone()));
+        let post = match read_body(dir, line.number) {
+            Ok(Some(body)) => body,
+            Ok(None) => ThreadBody::lost(&mut line.clone()),
+            Err(reason) => {
+                // Restore already reported a live thread's bad file.
+                if !line.has_own_work() {
+                    unreadable(line.number, &reason);
+                }
+                ThreadBody::from_title(line)
+            }
+        };
         body.place(&post.head, line);
         if body.conversation.archive.full() {
             write(
@@ -534,13 +539,32 @@ mod tests {
                 matches!(&got.bodies[&room].conversation.items[n-1], DeskItem::User{text,..} if text == &format!("post {n}"))
             );
         }
-        assert_eq!(fs::read(bad).unwrap(), b"{");
-        fs::write(layout::desk_thread_file(&dir, room), b"{").unwrap();
+        assert_eq!(fs::read(&bad).unwrap(), b"{");
+        let path = layout::desk_thread_file(&dir, room);
+        let intact = fs::read(&path).unwrap();
+        fs::write(&path, b"{").unwrap();
         let got = start();
         assert_eq!(got.unreadable, None);
         assert!(!got.bodies.contains_key(&room));
         assert_eq!(got.bodies[&other].conversation.next_id, 600);
         assert!(got.index.lines.iter().any(|line| line.number == room));
+        // Even in the first batch, a bad tail is never an empty room.
+        save(&dir, &got.index, &BTreeSet::from([1, 41])).unwrap();
+        let pending = start();
+        assert_eq!(pending.unreadable, None);
+        assert!(pending.index.lines[0].moving);
+        assert!(!pending.bodies.contains_key(&room));
+        save(&dir, &pending.index, &BTreeSet::new()).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"{");
+        assert!(start().index.lines[40].moving);
+        fs::write(&path, intact).unwrap();
+        for _ in 0..2 {
+            let repaired = start();
+            assert_eq!(repaired.bodies[&room].conversation.next_id, 400);
+            assert!(!repaired.index.lines.iter().any(|line| line.moving));
+            assert_eq!(fs::read(&bad).unwrap(), b"{");
+        }
+        fs::write(&path, b"{").unwrap();
         // A host before rooms removes the other bot, its posts and no
         // room files. Returning must not assign its words to the default.
         bots.bots.pop();

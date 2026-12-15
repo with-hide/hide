@@ -1502,21 +1502,14 @@ impl ThreadBody {
             "thread": line.number,
             "queued": lost,
         }));
-        let mut body = Self {
-            number: line.number,
-            bot: line.bot.clone(),
-            head: ThreadHead {
-                item: 0,
-                text: line.text.clone(),
-                mentions: Vec::new(),
-                attachments: Vec::new(),
-                at_ms: line.at_ms,
-            },
-            conversation: Conversation::default(),
-            queued: Vec::new(),
-            settled_ask: 0,
-        };
+        let mut body = Self::from_title(line);
         line.settle_ask(&mut body);
+        body
+    }
+
+    fn from_title(line: &ThreadLine) -> Self {
+        let mut body = Self::centre(line);
+        body.head.text.clone_from(&line.text);
         body
     }
 }

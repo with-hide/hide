@@ -406,6 +406,16 @@ impl Runtime {
             return Ok(sent);
         }
         if let Some(thread) = send.thread
+            && self
+                .desk
+                .threads
+                .line(thread)
+                .is_some_and(ThreadLine::is_conversation)
+            && self.desk.threads.body(thread).is_none()
+        {
+            return Err("desk_conversation_unreadable");
+        }
+        if let Some(thread) = send.thread
             && self.desk.threads.retry_full_history(thread)
         {
             return Err("desk_thread_unsaved");
@@ -3373,9 +3383,9 @@ pub(super) mod tests {
         let reopened = call(&mut runtime, json!({"read":next})).unwrap();
         assert_eq!(reopened["start"]["text"], "anchor word");
         assert!(reopened["head"]["is_start"].is_null());
-        runtime.desk.threads.evict(|number| number != n);
-        assert!(runtime.desk.threads.body(n).is_none());
+        drop(runtime);
         std::fs::remove_file(hide_kit::layout::desk_thread_file(&dir, n)).unwrap();
+        let (mut runtime, _received) = started(root.path());
         let page = call(&mut runtime, read).unwrap();
         assert_eq!(page["items"][0]["text"], "anchor word");
         assert_eq!(page["threads"].as_array().unwrap().len(), 2);

@@ -147,7 +147,7 @@ impl Runtime {
             match prepared {
                 Some(load) => load(dir.as_deref()),
                 None if room.is_none() => Ok(Initial::default()),
-                None => Err("desk_thread_unsaved".into()),
+                None => Err("desk_conversation_unreadable".into()),
             }
         })
     }
@@ -185,7 +185,7 @@ impl Runtime {
                 .desk
                 .threads
                 .body_mut(room)
-                .ok_or("desk_thread_unsaved")?;
+                .ok_or("desk_conversation_unreadable")?;
             let item = centre.place(&body.head, line);
             self.desk.threads.save_body(room);
             (
@@ -287,6 +287,48 @@ mod tests {
     use super::super::tests::sent;
     use super::super::thread_call::tests::{call, started};
     use serde_json::json;
+
+    #[test]
+    fn a_damaged_conversation_refuses_new_work_but_keeps_its_threads_writable() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        let first = call(&mut runtime, json!({"send":{"text":"earlier"}})).unwrap();
+        sent(&received);
+        let thread = first["thread"].as_u64().unwrap();
+        let room = hide_kit::layout::DESK_CONVERSATION_BASE;
+        let path = hide_kit::layout::desk_thread_file(&runtime.desk.threads.dir().unwrap(), room);
+        drop(runtime);
+        let original = std::fs::read(&path).unwrap();
+        std::fs::write(&path, b"{").unwrap();
+        for turn in 1..=2 {
+            let (mut runtime, _received) = started(root.path());
+            for send in [
+                json!({"text":"here","source":"conversation"}),
+                json!({"text":"direct","start":"new"}),
+                json!({"text":"older","intent":"draft","start":{"conversation":room,"item":1}}),
+                json!({"text":"reply","thread":room}),
+            ] {
+                assert_eq!(
+                    call(&mut runtime, json!({"send":send})),
+                    Err("desk_conversation_unreadable".into())
+                );
+            }
+            let page = call(&mut runtime, json!({"read":{"thread":thread}})).unwrap();
+            assert_eq!(page["head"]["text"], "earlier");
+            call(
+                &mut runtime,
+                json!({"send":{"thread":thread,"text":format!("answer {turn}")}}),
+            )
+            .unwrap();
+            drop(runtime);
+            assert_eq!(std::fs::read(&path).unwrap(), b"{");
+        }
+        std::fs::write(&path, original).unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let page = call(&mut runtime, json!({"read":{"thread":room}})).unwrap();
+        assert_eq!(page["items"][0]["text"], "earlier");
+        assert_eq!(page["threads"].as_array().unwrap().len(), 1);
+    }
 
     #[test]
     fn a_rooms_dot_and_settings_follow_its_bot() {
