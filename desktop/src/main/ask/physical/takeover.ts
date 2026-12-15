@@ -1,0 +1,384 @@
+// Screen control, asked before anything moves (mission-156 takeover, T1-T2).
+//
+// Wraps the act host's `POST /app-act`: when a step comes back
+// `needs_physical`, a screen request opens with an id and one line of what
+// the step will do, the mini shows "화면 잠깐 써도 될까요?", and the result
+// carries `takeover: {id, line}`. `hided` raises it as the caller's thread
+// question, so Needs You and the phone ask too, and tells this host where it
+// was asked (`note`, `asked`). Nothing moves until the operator answers.
+//
+// The request lives here alone; its answer has one authority. A thread's
+// request is answered on its card (the mini, Needs You and the phone all
+// answer the card), and the core hands the answer back through `hided`
+// (`note`, `answer`); a request with no thread (a pane's agent, or a thread
+// with no Hide Bot seat) is answered in the mini (`settleFromMini`). A
+// request `hided` could not place (it said `failed`, or said nothing within
+// `ASKED_WAIT_MS`) ends failed: no screen decides in the thread's place.
+// `hided` takes a thread's question down when this host quits or starts
+// again, so no question outlives the request it asks about; an answer for
+// a request this host no longer holds reaches its conversation as expired.
+//
+// Allowed, the step runs in the act host's one queue (`ActHost.exclusive`),
+// so one screen user at a time for the whole app and no background step
+// beside it; the mini shows "화면 쓰는 중 · 멈추기" while it runs, then the
+// step's line for 3 s. The conversation's act results carry where its step
+// stands (`screen`: asking, running) and, once, how it ended.
+//
+//   asking -> running   allowed
+//   asking -> gone      declined (직접 할게요, the operator's own words, the agent asking something else)
+//   running -> gone     done, stopped (멈추기) or failed; the outcome is kept for the conversation
+
+import type { LogFields } from "../../log";
+import type { ActResult, ActScreenOutcome } from "../act/contract";
+import { MINI_DONE_MS, SCREEN_ID_MAX, SCREEN_LINE_MAX, type MiniAsked, type MiniView } from "../../../../../web/src/ask/hostMini";
+import { screenStep, type ScreenAction, type StepOutcome, type StopSignal } from "./step";
+
+type Log = { event(name: string, fields: LogFields): void };
+
+/** Screen requests waiting for an answer at once; past it a new one is refused, since a waiting one is a question standing on the operator's screens (principle 15). */
+export const MAX_ASKING = 4;
+/** Conversations whose last screen outcome waits for their next act result; past it the oldest is dropped, logged. */
+export const MAX_OUTCOMES = 32;
+/** Requests whose answer this host already took, so an answer delivered again changes nothing (review S6). */
+const MAX_SETTLED = 64;
+/**
+ * How long a request waits for `hided` to say where it was asked, which `hided` tries again until this host answers;
+ * past it `hided` is taken as gone, and the request ends failed, nothing moved. A note that comes after is answered as
+ * unknown, and `hided` takes the request's question down (review S5, S6).
+ */
+export const ASKED_WAIT_MS = 60_000;
+/** How long a step waits for the mini to draw its `화면 쓰는 중 · 멈추기` before it gives up, nothing moved (review S8). */
+export const SHOWING_WAIT_MS = 2_000;
+/** How long quitting waits for a running step to put the window and the pointer back (review O4). */
+export const QUIT_WAIT_MS = 3_000;
+
+/** The host call `hided` makes with a request's news (`hided/src/app_cli.rs`, `SCREEN_PATH`). */
+export const SCREEN_PATH = "/app-screen";
+
+export type TakeoverDeps = {
+  /** This app's process id, which every request id carries, so `hided` takes down only a gone host's questions (review S7). */
+  ownPid: number;
+  act: { handle(raw: unknown): Promise<unknown>; exclusive<T>(job: () => Promise<T>): Promise<T> };
+  /** Whether the mini draws request `id`'s `using` view, 멈추기 in it, waiting up to `ms`; a step runs only then (review S8). */
+  miniShowing(id: string, ms: number): Promise<boolean>;
+  /** Runs one allowed click or scroll with the real mouse (`step.ts` over `headed.ts`). */
+  run(action: ScreenAction, stop: StopSignal): Promise<StepOutcome>;
+  /** Ends the headed command in flight (멈추기). */
+  cancel(): void;
+  /** What the step will do, in the operator's language, for the mini and the thread's question. */
+  line(action: ScreenAction): string;
+  /** Shows the mini's view, or hides it for `idle`. */
+  show(view: MiniView): void;
+  log: Log;
+  setTimer?: (run: () => void, ms: number) => { cancel(): void };
+};
+
+type Request = { id: string; conversationId: string; threadId: number | null; action: ScreenAction; line: string; openedAt: number; asked: MiniAsked };
+
+/** A step's stop: 멈추기 sets `stopped`; the step sets `restoring` while it puts the front window and the pointer back, which a stop no longer cuts. */
+type Stop = { stopped: boolean; restoring: boolean };
+
+const defaultTimer = (run: () => void, ms: number) => {
+  const timer = setTimeout(run, ms);
+  timer.unref?.();
+  return { cancel: () => clearTimeout(timer) };
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The act host's refusal shape, for what this layer refuses before asking anything. */
+const refusal = (code: "invalid_request" | "busy" | "host_unavailable", message: string, nextAction: string): ActResult => ({ status: "refused", changed: false, code, message, nextAction });
+
+export class Takeover {
+  private seq = 0;
+  /** Waiting for an answer, oldest first. */
+  private readonly asking: Request[] = [];
+  private running: { request: Request; stop: Stop } | null = null;
+  /** Allowed, waiting in the act host's queue behind another step. */
+  private readonly allowed: Request[] = [];
+  private done: { view: MiniView; timer: { cancel(): void } } | null = null;
+  private readonly outcomes = new Map<string, ActScreenOutcome>();
+  private readonly settled: string[] = [];
+  private readonly askedTimers = new Map<string, { cancel(): void }>();
+  private quitting = false;
+  /** The step in the act host's queue that runs or waits last, which quitting waits for. */
+  private current: Promise<void> | null = null;
+  private readonly setTimer: NonNullable<TakeoverDeps["setTimer"]>;
+  private shown = "";
+
+  constructor(private readonly deps: TakeoverDeps) {
+    this.setTimer = deps.setTimer ?? defaultTimer;
+  }
+
+  /** `POST /app-act`: the act host's answer, with a screen request opened for `needs_physical` and where the conversation's step stands. */
+  async handle(raw: unknown): Promise<unknown> {
+    if (this.quitting) return refusal("host_unavailable", "Hide desktop app is shutting down", "Reopen the Hide desktop app and retry");
+    const result = (await this.deps.act.handle(raw)) as ActResult;
+    // The app began to quit while the act ran: no request opens now (review O4).
+    if (this.quitting) return refusal("host_unavailable", "Hide desktop app is shutting down", "Reopen the Hide desktop app and retry");
+    const conversationId = isRecord(raw) && typeof raw.conversationId === "string" ? raw.conversationId : null;
+    if (!conversationId || !isRecord(result)) return result;
+    const threadId = isRecord(raw) && typeof raw.threadId === "number" ? raw.threadId : null;
+    let step: ScreenAction | null = null;
+    if (result.status === "needs_physical") {
+      step = screenStep(result.physical);
+      // Typing, a key and a send are the operator's own in this round: the result stays `needs_physical`, with no
+      // request, and the agent asks the operator to do it (operator decision).
+      if (!step) {
+        this.deps.log.event("ask.screen_refused", { reason: "keyboard", kind: result.physical.kind });
+        return result;
+      }
+      if (this.asking.length >= MAX_ASKING) {
+        this.deps.log.event("ask.screen_refused", { reason: "busy", waiting: this.asking.length });
+        return refusal("busy", `Hide already waits for the operator's answer to ${this.asking.length} screen requests`, "Tell the operator what you need and try again once they answered");
+      }
+    }
+    let answer: Record<string, unknown> = result;
+    if (step) {
+      // Who it was asked about stays here for the step; the agent is told what will be done, not how Hide knows it.
+      answer = { ...result, physical: { ...step, target: undefined } };
+    }
+    const stands = this.standing(conversationId);
+    if (stands) answer = { ...answer, screen: stands };
+    if (step) {
+      const request = this.open(conversationId, threadId, step);
+      answer = { ...answer, takeover: { id: request.id, line: request.line } };
+    }
+    return answer;
+  }
+
+  /**
+   * `POST /app-screen` from `hided`: where request `id` was asked (`asked`), or how its thread's question settled
+   * (`answer`). Answers whether this host holds the request; an answer for one it no longer holds reaches its
+   * conversation as expired, and one it already took changes nothing.
+   */
+  note(raw: unknown): { known: boolean } {
+    if (!isRecord(raw) || typeof raw.id !== "string" || raw.id === "" || raw.id.length > SCREEN_ID_MAX) return { known: false };
+    const id = raw.id;
+    const request = this.asking.find((one) => one.id === id);
+    if (raw.asked === "thread" || raw.asked === "mini") {
+      if (!request) return { known: false };
+      this.placed(request);
+      request.asked = raw.asked;
+      this.refresh();
+      return { known: true };
+    }
+    if (raw.asked === "failed") {
+      if (!request) return { known: false };
+      this.unplaced(request, "failed");
+      return { known: true };
+    }
+    const answer = isRecord(raw.answer) ? raw.answer : null;
+    if (!answer || typeof answer.allow !== "boolean") return { known: false };
+    // The same answer delivered again (its first reply was lost on the way) runs nothing and changes no outcome.
+    if (this.settled.includes(id)) return { known: true };
+    if (!request) {
+      const thread = typeof raw.thread === "number" && Number.isInteger(raw.thread) && raw.thread > 0 ? raw.thread : null;
+      this.deps.log.event("ask.screen_answer_unknown", { request: id, thread_id: thread ?? undefined });
+      if (thread !== null) this.keepFor(`thread:${thread}`, { id, outcome: "expired", did: "the answer came after Hide let the request go (the app quit or started again); nothing was done" });
+      return { known: false };
+    }
+    this.settle(request, answer.allow, answer.how === "words" || answer.how === "replaced" || answer.how === "gone" ? answer.how : "choice");
+    return { known: true };
+  }
+
+  /** The mini's own answer, taken only for a request the mini alone asks; a thread's request is answered on its card. */
+  settleFromMini(id: string, allow: boolean): void {
+    const request = this.asking.find((one) => one.id === id);
+    if (!request || request.asked !== "mini") return;
+    this.settle(request, allow, "choice");
+  }
+
+  /** 멈추기: the running step ends at once; once it is putting the window and the pointer back, that finishes. */
+  stop(): void {
+    if (!this.running || this.running.stop.restoring) return;
+    this.running.stop.stopped = true;
+    this.deps.cancel();
+  }
+
+  /**
+   * On quit (review O4): no new request opens and nothing waiting runs; a running step is stopped, and the promise
+   * ends once it put the window and the pointer back, or after `QUIT_WAIT_MS` (logged), so the headed child that
+   * restores them is ended only then.
+   */
+  quit(): Promise<void> {
+    this.quitting = true;
+    this.asking.splice(0);
+    this.allowed.splice(0);
+    this.clearDone();
+    for (const timer of this.askedTimers.values()) timer.cancel();
+    this.askedTimers.clear();
+    const running = this.current;
+    if (!this.running || !running) return Promise.resolve();
+    this.deps.log.event("ask.screen_quit_mid_step", { request: this.running.request.id, restoring: this.running.stop.restoring });
+    this.stop();
+    return new Promise((resolve) => {
+      const timer = this.setTimer(() => {
+        this.deps.log.event("ask.screen_quit_unrestored", {});
+        resolve();
+      }, QUIT_WAIT_MS);
+      void running.finally(() => {
+        timer.cancel();
+        resolve();
+      });
+    });
+  }
+
+  /** What the mini shows now: a running step, else the oldest question it can take an answer for, else a finished step's line. */
+  view(): MiniView {
+    if (this.running) return { kind: "using", id: this.running.request.id, threadId: this.running.request.threadId, line: this.running.request.line };
+    const first = this.asking.find((request) => request.asked !== "pending") ?? this.asking[0];
+    if (first) return { kind: "asking", id: first.id, threadId: first.threadId, line: first.line, asked: first.asked };
+    return this.done?.view ?? { kind: "idle" };
+  }
+
+  /** Where the conversation's step stands for its next result: still asked or running, else how it ended (once). */
+  private standing(conversationId: string): ActScreenOutcome | null {
+    if (this.running?.request.conversationId === conversationId) return { id: this.running.request.id, outcome: "running", did: "Hide is doing the step now" };
+    const next = this.allowed.find((request) => request.conversationId === conversationId);
+    if (next) return { id: next.id, outcome: "running", did: "allowed; Hide does it once the screen step before it ends" };
+    const asked = this.asking.find((request) => request.conversationId === conversationId);
+    if (asked) return { id: asked.id, outcome: "asking", did: "the operator has not answered yet" };
+    const ended = this.outcomes.get(conversationId);
+    if (ended) this.outcomes.delete(conversationId);
+    return ended ?? null;
+  }
+
+  private settle(request: Request, allow: boolean, how: "choice" | "words" | "replaced" | "gone"): void {
+    const at = this.asking.indexOf(request);
+    if (at < 0) return;
+    this.asking.splice(at, 1);
+    this.placed(request);
+    this.settled.push(request.id);
+    if (this.settled.length > MAX_SETTLED) this.settled.shift();
+    this.deps.log.event("ask.screen_answered", { request: request.id, allow, how, thread_id: request.threadId ?? undefined, waited_ms: Date.now() - request.openedAt });
+    if (!allow) {
+      const did =
+        how === "words"
+          ? "the operator answered in their own words; the step did not run"
+          : how === "replaced"
+            ? "you asked the operator something else first; the step did not run"
+            : how === "gone"
+              ? "the conversation was deleted; the step did not run"
+              : "the operator chose to do this step themselves";
+      this.keepFor(request.conversationId, { id: request.id, outcome: "declined", did });
+      this.refresh();
+      return;
+    }
+    this.allowed.push(request);
+    const turn = this.deps.act.exclusive(() => this.runStep(request));
+    this.current = turn;
+    void turn.finally(() => {
+      if (this.current === turn) this.current = null;
+    });
+  }
+
+  /** `hided` placed request `id` (or it settled): its wait for that ends. */
+  private placed(request: Request): void {
+    this.askedTimers.get(request.id)?.cancel();
+    this.askedTimers.delete(request.id);
+  }
+
+  /** `hided` could not ask request `id` anywhere, or never said where it did: it ends failed, nothing moved (review S5). */
+  private unplaced(request: Request, why: "failed" | "unheard"): void {
+    const at = this.asking.indexOf(request);
+    if (at < 0) return;
+    this.asking.splice(at, 1);
+    this.placed(request);
+    this.deps.log.event("ask.screen_unplaced", { request: request.id, why });
+    this.keepFor(request.conversationId, { id: request.id, outcome: "failed", did: "failed (not_asked): Hide could not ask the operator; nothing was done" });
+    this.refresh();
+  }
+
+  private open(conversationId: string, threadId: number | null, action: ScreenAction): Request {
+    this.seq += 1;
+    const request: Request = {
+      id: `s-${this.deps.ownPid}-${Date.now().toString(36)}${this.seq}`.slice(0, SCREEN_ID_MAX),
+      conversationId,
+      threadId,
+      action,
+      line: this.deps.line(action).slice(0, SCREEN_LINE_MAX),
+      openedAt: Date.now(),
+      // Every request waits for `hided` to say where it was asked, a pane's too (only the mini asks it): one `hided`
+      // refused is never answered in the mini (review round 4).
+      asked: "pending",
+    };
+    this.asking.push(request);
+    // `hided` says where it asked once it has; past the wait no screen decides in its place (review S5).
+    this.askedTimers.set(
+      request.id,
+      this.setTimer(() => {
+        this.askedTimers.delete(request.id);
+        if (request.asked === "pending" && this.asking.includes(request)) this.unplaced(request, "unheard");
+      }, ASKED_WAIT_MS),
+    );
+    this.deps.log.event("ask.screen_asked", { request: request.id, kind: action.kind, thread_id: threadId ?? undefined });
+    this.refresh();
+    return request;
+  }
+
+  private async runStep(request: Request): Promise<void> {
+    const at = this.allowed.indexOf(request);
+    if (at < 0 || this.quitting) return;
+    this.allowed.splice(at, 1);
+    const stop: Stop = { stopped: false, restoring: false };
+    this.running = { request, stop };
+    this.clearDone();
+    this.refresh();
+    const started = Date.now();
+    let outcome: StepOutcome;
+    // Its own `화면 쓰는 중 · 멈추기` must stand before anything moves, whichever request ran before it (review S8).
+    if (!(await this.deps.miniShowing(request.id, SHOWING_WAIT_MS))) {
+      outcome = { outcome: "failed", did: "failed (mini_unavailable): the screen mini that stops the step could not show; nothing was done", restored: true, refocused: 0, code: "mini_unavailable" };
+    } else {
+      try {
+        outcome = await this.deps.run(request.action, stop);
+      } catch (error) {
+        // A code from a fixed set, never an error's own words (review M1).
+        const code = isRecord(error) && typeof error.code === "string" ? error.code : "unknown";
+        outcome = { outcome: stop.stopped ? "stopped" : "failed", did: `failed (${code})`, restored: false, refocused: 0, code };
+      }
+    }
+    this.running = null;
+    if (this.quitting) return;
+    this.deps.log.event("ask.screen_ran", { request: request.id, outcome: outcome.outcome, restored: outcome.restored, refocused: outcome.refocused, elapsed_ms: Date.now() - started, ...(outcome.code ? { code: outcome.code } : {}), ...(outcome.check ? { check: outcome.check } : {}) });
+    this.keepFor(request.conversationId, { id: request.id, outcome: outcome.outcome, did: outcome.restored ? outcome.did : `${outcome.did}; the window in front or the pointer could not be put back` });
+    const action = request.action;
+    const view: MiniView = {
+      kind: "done",
+      id: request.id,
+      threadId: request.threadId,
+      line: request.line,
+      outcome: outcome.outcome,
+      action: action.kind,
+      label: action.label,
+    };
+    this.done = { view, timer: this.setTimer(() => this.clearDone(true), MINI_DONE_MS) };
+    this.refresh();
+  }
+
+  private keepFor(conversationId: string, outcome: ActScreenOutcome): void {
+    this.outcomes.delete(conversationId);
+    this.outcomes.set(conversationId, outcome);
+    while (this.outcomes.size > MAX_OUTCOMES) {
+      const oldest = this.outcomes.keys().next().value!;
+      this.deps.log.event("ask.screen_outcome_dropped", { request: this.outcomes.get(oldest)!.id });
+      this.outcomes.delete(oldest);
+    }
+  }
+
+  private clearDone(refresh = false): void {
+    this.done?.timer.cancel();
+    this.done = null;
+    if (refresh) this.refresh();
+  }
+
+  private refresh(): void {
+    if (this.quitting) return;
+    const view = this.view();
+    const key = JSON.stringify(view);
+    if (key === this.shown) return;
+    this.shown = key;
+    this.deps.show(view);
+  }
+}

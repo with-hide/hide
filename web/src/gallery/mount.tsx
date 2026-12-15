@@ -1,3 +1,4 @@
+import { ScreenMiniScene } from "./ScreenMiniScene";
 import { MobileScene } from "./MobileScene";
 import { clientI18n } from "../i18n/translator";
 import { requireInterfaceLanguage } from "../i18n/locale";
@@ -125,6 +126,11 @@ export function mountGallery(root: Root) {
     if (scene === "close-tree") {
       document.title = "hide · Close tree scene";
       root.render(<StrictMode><CloseTreeScene params={params} /></StrictMode>);
+      return;
+    }
+    if (scene === "screen-mini") {
+      document.title = "hide · Screen mini scene";
+      root.render(<StrictMode><ScreenMiniScene params={params} /></StrictMode>);
       return;
     }
     if (scene === "whats-new") {

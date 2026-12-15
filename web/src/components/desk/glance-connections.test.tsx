@@ -84,7 +84,7 @@ it("lists the bot's hotkey conversation first, counted with the connections, say
   const row = document.querySelector<HTMLElement>("[data-desk-glance-source='hotkey']")!;
   expect(row.textContent).toContain("Hotkey");
   expect(row.textContent).toContain("캘린더에 넣기");
-  expect(row.querySelector("[data-desk-glance-source-new]")?.textContent).toBe("· New answer");
+  expect(row.querySelector("[data-desk-glance-source-new]")?.getAttribute("aria-label")).toBe("New answer");
   await act(async () => row.click());
   expect(openDeskThread).toHaveBeenCalledWith(9, "b1");
 });

@@ -203,6 +203,11 @@ const ROLE_KEYS: Readonly<Record<string, AskRoleKey>> = {
 /** An element's name inside a label stays this short, so the hover tag and the chip stay one short line. */
 const LABEL_NAME_CHARS = 24;
 
+/** An app's name as the operator knows it: Windows names a process with its `.exe`, which no screen shows. */
+export function shownAppName(name: string): string {
+  return name.replace(/\.exe$/i, "");
+}
+
 /**
  * An element as the overlay's tag and the small window's chip both name it: the role word, and its short name
  * after it when it has one (`버튼 · 보내기`, `문단`, `글`). `t` is the interface's or the host's translation.

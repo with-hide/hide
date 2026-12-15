@@ -1,0 +1,207 @@
+// The screen mini's window (mission-156 takeover, Doop ③): one line where the
+// system's notices appear, near the top right on macOS and just above the
+// taskbar at the bottom right on Windows, 12 DIPs in from the work area. It
+// never takes the keyboard (whatever the operator types keeps going where it
+// went), sits above other windows, and stays until the takeover says `idle`.
+// The page is the shell's own with `?mini=1` (`web/src/ask/MiniApp.tsx`), on
+// a connection of its own to Hide, so it binds to the thread's question and
+// answers it the way the phone does; it reaches the host only through
+// `window.hideMini` (`desktop/src/preload/mini.ts`), heard here from its own
+// top frame on the daemon origin.
+
+import path from "node:path";
+import { BrowserWindow, ipcMain, screen, type IpcMainEvent, type Rectangle } from "electron";
+import { MINI_EXPAND_CHANNEL, MINI_GET_CHANNEL, MINI_SETTLE_CHANNEL, MINI_SHOWN_CHANNEL, MINI_STOP_CHANNEL, MINI_VIEW_CHANNEL } from "../../../channel";
+import type { MiniView } from "../../../../../web/src/ask/hostMini";
+import { miniOtherEdge, miniUrl } from "./placement";
+import { loadFailureFields, type LogFields } from "../../log";
+
+type Log = { event(name: string, fields: LogFields): void };
+
+export type MiniDeps = {
+  daemonUrl: () => string | null;
+  language: () => string;
+  distDir: string;
+  log: Log;
+  settle: (id: string, allow: boolean) => void;
+  stop: () => void;
+  expand: () => void;
+  /** The window or its page went while a request showed: the running step stops (review S8). */
+  gone: () => void;
+  /** A point in agent-desktop's unit, where Electron draws it. */
+  toDip: (point: { x: number; y: number }) => { x: number; y: number };
+};
+
+export class MiniWindow {
+  private window: BrowserWindow | null = null;
+  private url: string | null = null;
+  private view: MiniView = { kind: "idle" };
+  /** The display a request's mini stands on, picked once when it first shows (review m4): a step that moves the pointer never moves the mini. */
+  private placed: { id: string; workArea: Rectangle; flipped: boolean } | null = null;
+  /** What the page last said it drew: a request's view (`asking`, `using`, `done`) and its id. */
+  private drawn: string | null = null;
+  /** Those waiting for the page to draw a view (`showing`). */
+  private readonly waiting = new Set<() => void>();
+
+  constructor(private readonly deps: MiniDeps) {
+    ipcMain.on(MINI_GET_CHANNEL, (event) => {
+      if (this.fromMini(event)) event.sender.send(MINI_VIEW_CHANNEL, this.view);
+    });
+    ipcMain.on(MINI_SETTLE_CHANNEL, (event, id: unknown, allow: unknown) => {
+      if (this.fromMini(event) && typeof id === "string" && typeof allow === "boolean") this.deps.settle(id, allow);
+    });
+    ipcMain.on(MINI_STOP_CHANNEL, (event) => {
+      if (this.fromMini(event)) this.deps.stop();
+    });
+    ipcMain.on(MINI_EXPAND_CHANNEL, (event) => {
+      if (this.fromMini(event)) this.deps.expand();
+    });
+    ipcMain.on(MINI_SHOWN_CHANNEL, (event, id: unknown, kind: unknown) => {
+      if (!this.fromMini(event) || typeof id !== "string" || this.view.kind === "idle" || this.view.id !== id || this.view.kind !== kind) return;
+      this.drawn = `${kind}:${id}`;
+      for (const wake of this.waiting) wake();
+    });
+  }
+
+  private drew(id: string, kind: MiniView["kind"]): boolean {
+    return this.drawn === `${kind}:${id}` && this.window !== null && !this.window.isDestroyed() && this.window.isVisible();
+  }
+
+  /**
+   * Whether the page draws request `id`'s `kind` view in a window on the screen, waiting up to `ms` for it to say so:
+   * a step runs only once its own `화면 쓰는 중 · 멈추기` stands (review S8).
+   */
+  showing(id: string, kind: MiniView["kind"], ms: number): Promise<boolean> {
+    if (this.drew(id, kind)) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const done = (shown: boolean) => {
+        clearTimeout(timer);
+        this.waiting.delete(wake);
+        resolve(shown);
+      };
+      const wake = () => {
+        if (this.drew(id, kind)) done(true);
+      };
+      const timer = setTimeout(() => done(this.drew(id, kind)), ms);
+      this.waiting.add(wake);
+    });
+  }
+
+  /**
+   * Moves the mini to the work area's other edge when `point` (agent-desktop's unit) falls on it, so a step's real
+   * click never lands on the mini (review S8); answers once it moved.
+   */
+  async avoid(point: { x: number; y: number }): Promise<void> {
+    const window = this.window;
+    if (!window || window.isDestroyed() || !this.placed) return;
+    const at = this.deps.toDip(point);
+    const bounds = window.getBounds();
+    if (at.x < bounds.x || at.x > bounds.x + bounds.width || at.y < bounds.y || at.y > bounds.y + bounds.height) return;
+    this.placed = { ...this.placed, flipped: !this.placed.flipped };
+    window.setBounds(miniOtherEdge(process.platform, this.placed.workArea, this.placed.flipped));
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  }
+
+  /** Whether `window` is the mini (it never keeps the app open, `resident.ts`). */
+  owns(window: BrowserWindow): boolean {
+    return window === this.window;
+  }
+
+  /** Shows `view`, or hides the mini for `idle`. */
+  show(view: MiniView): void {
+    this.view = view;
+    if (view.kind === "idle") {
+      // The page draws nothing too, so the next request never shows the last one's line for a moment.
+      if (this.window && !this.window.isDestroyed()) {
+        this.window.webContents.send(MINI_VIEW_CHANNEL, view);
+        this.window.hide();
+      }
+      return;
+    }
+    const daemon = this.deps.daemonUrl();
+    const url = daemon ? miniUrl(daemon, this.deps.language(), process.platform) : null;
+    if (!url) {
+      this.deps.log.event("ask.mini_unavailable", { daemon: daemon !== null });
+      return;
+    }
+    if (this.window && (this.window.isDestroyed() || this.url !== url)) this.drop();
+    if (this.placed?.id !== view.id) this.placed = { id: view.id, workArea: screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea, flipped: false };
+    const bounds = miniOtherEdge(process.platform, this.placed.workArea, this.placed.flipped);
+    if (!this.window) this.window = this.make(url, bounds);
+    else this.window.setBounds(bounds);
+    this.window.webContents.send(MINI_VIEW_CHANNEL, view);
+    this.window.setAlwaysOnTop(true, "screen-saver");
+    this.window.showInactive();
+  }
+
+  /** On quit. */
+  destroy(): void {
+    this.drop();
+  }
+
+  private make(url: string, bounds: Rectangle): BrowserWindow {
+    const window = new BrowserWindow({
+      ...bounds,
+      show: false,
+      frame: false,
+      transparent: true,
+      hasShadow: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      // Never the key window: the keyboard stays where the operator was typing (Doop ③, 키보드).
+      focusable: false,
+      acceptFirstMouse: true,
+      ...(process.platform === "darwin" ? { type: "panel" as const } : {}),
+      webPreferences: { preload: path.join(this.deps.distDir, "mini-preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: false, backgroundThrottling: false },
+    });
+    // A pick's capture never shows it.
+    window.setContentProtection(true);
+    if (process.platform === "darwin") window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+    const origin = new URL(url).origin;
+    window.webContents.on("will-navigate", (event, next) => {
+      if (new URL(next).origin === origin) return;
+      event.preventDefault();
+      this.deps.log.event("ask.mini_navigation_refused", {});
+    });
+    window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    window.on("closed", () => {
+      if (this.window !== window) return;
+      this.window = null;
+      this.url = null;
+      this.drawn = null;
+      this.deps.gone();
+    });
+    window.webContents.on("render-process-gone", () => {
+      this.deps.log.event("ask.mini_page_gone", {});
+      this.drawn = null;
+      this.deps.gone();
+    });
+    window.loadURL(url).catch((error: unknown) => {
+      this.deps.log.event("ask.mini_load_failed", loadFailureFields(error));
+      if (this.window === window) this.drop();
+    });
+    this.url = url;
+    return window;
+  }
+
+  private drop(): void {
+    const window = this.window;
+    this.window = null;
+    this.url = null;
+    if (window && !window.isDestroyed()) window.destroy();
+  }
+
+  private fromMini(event: IpcMainEvent): boolean {
+    const frame = event.senderFrame;
+    if (!this.window || this.window.isDestroyed() || event.sender !== this.window.webContents || !frame || frame.parent !== null || !this.url) return false;
+    try {
+      return new URL(frame.url).origin === new URL(this.url).origin;
+    } catch {
+      return false;
+    }
+  }
+}

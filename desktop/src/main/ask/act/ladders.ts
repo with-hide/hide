@@ -3,17 +3,21 @@
 // derivation, and before/after re-read change detection. Kept pure so every
 // rule is pinned by fast unit tests on every OS.
 
-import type { AdNode, AdRect, AdSnapshot } from "../agentDesktop";
+import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot } from "../agentDesktop";
 import { buildBundle } from "../bundle";
-import { isTextRole, ownText } from "../roles";
+import { innerText, isTextRole, nodeRole, ownText } from "../roles";
 import type { PickWindow } from "../pick";
+import { contains, intersect } from "../rect";
 import {
   ACT_READ_LIMITS,
+  isSendControl,
   utf8Bytes,
   type ActDirection,
   type ActReadView,
   type ActTargetSelector,
+  type ElementIdentity,
   type PhysicalPoint,
+  type PhysicalTarget,
 } from "./contract";
 
 export type PickedTarget = {
@@ -137,36 +141,60 @@ export function buildReadView(input: {
   };
 }
 
+/** Room kept for the count of what was cut (`,"bytes":N`), which the answer carries too. */
+const DROPPED_COUNT_BYTES = 24;
+
 /**
- * Cuts `view` to `max` bytes of JSON (principle 15): lines that did not
- * show go first, from the top, then elements that did not show, from the
- * end, then the oldest lines from the top and the last elements, the newest
+ * Cuts `view` to `max` bytes of JSON, every byte it returns counted, the
+ * count of what was cut included (principle 15): lines that did not show
+ * go first, from the top, then elements that did not show, from the end,
+ * then the oldest lines from the top and the last elements, the newest
  * lines at the bottom (a composer, the latest messages) kept longest; each
- * line or element cut is counted in `dropped.bytes`.
+ * line or element cut is counted in `dropped.bytes`. A read whose own
+ * description (its window, its lists) is past the cap alone throws: an
+ * answer over the cap is never returned.
  */
 export function fitReadView(view: ActReadView, max: number): ActReadView {
-  const bytes = (value: unknown): number => utf8Bytes(JSON.stringify(value)) + 1;
-  let total = bytes(view);
-  if (total <= max) return view;
-  const pieces = view.pieces.map((piece) => ({ piece, size: bytes(piece), keep: true }));
-  const elements = view.elements.map((element) => ({ element, size: bytes(element), keep: true }));
+  const bytes = (value: unknown): number => utf8Bytes(JSON.stringify(value));
+  if (bytes(view) <= max) return view;
+  // Each line or element takes its JSON and the comma before the next.
+  const pieces = view.pieces.map((item) => ({ item, size: bytes(item) + 1, keep: true }));
+  const elements = view.elements.map((item) => ({ item, size: bytes(item) + 1, keep: true }));
+  const order = [
+    ...pieces.filter((entry) => !entry.item.visible),
+    ...elements.filter((entry) => !entry.item.visible).reverse(),
+    ...pieces,
+    ...[...elements].reverse(),
+  ];
+  let total = bytes(view) + DROPPED_COUNT_BYTES;
   let cut = 0;
-  const drop = (entry: { size: number; keep: boolean }) => {
-    if (total <= max || !entry.keep) return;
-    entry.keep = false;
-    total -= entry.size;
-    cut += 1;
+  let next = 0;
+  const dropNext = (): boolean => {
+    while (next < order.length) {
+      const entry = order[next]!;
+      next += 1;
+      if (!entry.keep) continue;
+      entry.keep = false;
+      total -= entry.size;
+      cut += 1;
+      return true;
+    }
+    return false;
   };
-  for (const entry of pieces) if (!entry.piece.visible) drop(entry);
-  for (const entry of [...elements].reverse()) if (!entry.element.visible) drop(entry);
-  for (const entry of pieces) drop(entry);
-  for (const entry of [...elements].reverse()) drop(entry);
-  return {
+  while (total > max && dropNext());
+  const fitted = (): ActReadView => ({
     ...view,
-    pieces: pieces.filter((entry) => entry.keep).map((entry) => entry.piece),
-    elements: elements.filter((entry) => entry.keep).map((entry) => entry.element),
+    pieces: pieces.filter((entry) => entry.keep).map((entry) => entry.item),
+    elements: elements.filter((entry) => entry.keep).map((entry) => entry.item),
     dropped: { ...view.dropped, bytes: (view.dropped.bytes ?? 0) + cut },
-  };
+  });
+  // The sizes above are counted entry by entry; the answer itself is measured, and cut further while it is still over.
+  let out = fitted();
+  while (bytes(out) > max) {
+    if (!dropNext()) throw new AgentDesktopError("read", "read_too_large");
+    out = fitted();
+  }
+  return out;
 }
 
 /** Center point of a rectangle in screen coordinates. */
@@ -184,30 +212,80 @@ export function elementLabel(node: AdNode | undefined, fallback: string): string
   return raw.slice(0, ACT_READ_LIMITS.nameChars) || fallback;
 }
 
+/** What a box holds as a read gave it. */
+export type BoxRead = {
+  text: string;
+  /** The box said what it holds: its value, or words inside it. */
+  read: boolean;
+  /** `text` is exactly all the box holds, so a write over the whole box can be built on it: its value, or text runs alone, with no part of it cut or withheld. */
+  exact: boolean;
+};
+
+const withoutMarks = (text: string): string => text.replace(/[\u200b\ufeff]/g, "");
+const hasWords = (text: string): boolean => withoutMarks(text).trim() !== "";
+/** Whether `text` holds anything a person typed, spaces that stand alone included; a line break alone is an editor's empty mark. */
+const isFilled = (text: string): boolean => withoutMarks(text).replace(/[\r\n]/g, "") !== "";
+
+/** A password box: the reader says it is one and withholds its value, or gives a mask for it. */
+const isSecure = (node: AdNode): boolean => (node.states ?? []).includes("secure");
+
+/** Whether everything inside `node` is a text run's own, each said once: what a box's runs joined rebuild exactly. */
+function runsOnly(node: AdNode): boolean {
+  return (node.children ?? []).every((child) => {
+    if (!isFilled(ownText(child, nodeRole(child)))) return runsOnly(child);
+    return isTextRole(nodeRole(child)) && !isFilled(innerText(child));
+  });
+}
+
+/**
+ * Whether a box's value and what is inside it say the same, character for
+ * character, but for line breaks only the value has (a text area gives a run
+ * for each line), or only the value speaks: a space that shows inside and
+ * not in the value is an edit the value does not have yet.
+ */
+function agrees(value: string, inside: string): boolean {
+  if (!isFilled(inside)) return true;
+  let at = 0;
+  for (const char of value) {
+    if (inside.startsWith(char, at)) at += char.length;
+    else if (char !== "\r" && char !== "\n") return false;
+  }
+  return at === inside.length;
+}
+
+/** Whether the read left part of `node`'s children out: cut at its depth limit, or rows not loaded. */
+const isCut = (node: AdNode): boolean => node.subtree_truncated === true || (node.children_count ?? 0) > (node.children ?? []).length;
+
+/** Whether the read gave all of what is inside `node`, at every depth. */
+const readWhole = (node: AdNode): boolean => !isCut(node) && (node.children ?? []).every(readWhole);
+
 /**
  * What a box holds and whether that was read: its own `value`, or (for rich
- * editors such as Slack/Chromium contenteditable) its text runs' words, read
- * as a bundle reads them (`ownText`), when the value holds none. `read` is
- * false when neither gave words and the box has no value of its own to say
- * it is empty: such a box is unread, never taken for an empty one.
+ * editors such as Slack/Chromium contenteditable) the words inside it, read
+ * by the one reader a bundle's lines use (`innerText`: nested runs and a
+ * link's name included), when the value holds none. `read` is false when
+ * neither gave words and the box has no value of its own to say it is
+ * empty, and for a password box with no value, which the reader withholds:
+ * such a box is unread, never taken for an empty one. `exact` is false when
+ * the words cannot be rebuilt as the box holds them (a link's name, a run
+ * said twice, a part the read left out): nothing is written over the whole
+ * box then. A page hands each box's words as its value or what is inside,
+ * so a page's box (`inPage`) with neither is an empty one (review S2 of
+ * round 3).
  */
-export function readBox(node: AdNode | undefined): { text: string; read: boolean } {
-  if (!node) return { text: "", read: false };
-  const visible = (text: string) => text.replace(/[\u200b\ufeff]/g, "").trim() !== "";
-  // A value with words is the box's text; one of spaces or a line break alone (an editor's empty mark) says nothing until its runs are read.
-  if (typeof node.value === "string" && visible(node.value)) return { text: node.value, read: true };
-  const parts: string[] = [];
-  const walk = (current: AdNode) => {
-    for (const child of current.children ?? []) {
-      if (isTextRole(child.role)) parts.push(ownText(child));
-      else walk(child);
-    }
-  };
-  walk(node);
-  // The runs joined as written, spaces and all: what a write over the whole box is built on.
-  const runs = parts.join("");
-  if (visible(runs)) return { text: runs, read: true };
-  return { text: node.value ?? "", read: typeof node.value === "string" };
+export function readBox(node: AdNode | undefined, inPage = false): BoxRead {
+  if (!node) return { text: "", read: false, exact: false };
+  const { value } = node;
+  const inside = innerText(node);
+  // Where the words are: the value when it has any, else what is inside, spaces that stand alone included, else nothing.
+  const fromValue = value !== undefined && hasWords(value);
+  const fromInside = !fromValue && isFilled(inside);
+  const text = fromInside ? inside : (value ?? "");
+  const nothingHanded = value === undefined && !node.children?.length && !isCut(node);
+  const read = fromInside || (value !== undefined && (fromValue || !isSecure(node))) || (inPage && nothingHanded && !isSecure(node));
+  // One rule for all three: nothing withheld, nothing cut, and no words beside these.
+  const exact = read && !isSecure(node) && readWhole(node) && (fromInside ? runsOnly(node) : agrees(text, inside));
+  return { text, read, exact };
 }
 
 /** A box's text as `readBox` reads it. */
@@ -302,41 +380,124 @@ function samePlace(a: AdRect | undefined, b: AdRect | undefined): boolean {
   return w * h >= 0.5 * Math.min(a.width * a.height, b.width * b.height);
 }
 
+/** Every node of `tree` that `matches`, in order: the one walk each way of finding an element goes by. */
+function nodesWhere(tree: AdNode, matches: (node: AdNode) => boolean): AdNode[] {
+  return [...(matches(tree) ? [tree] : []), ...(tree.children ?? []).flatMap((child) => nodesWhere(child, matches))];
+}
+
+/**
+ * The nodes of `tree` that could be `like`: its role, name and description.
+ * The one rule of who an element is; a caller adds where it stands.
+ */
+function candidates(tree: AdNode, like: ElementIdentity): AdNode[] {
+  const name = (like.name ?? "").trim();
+  const description = (like.description ?? "").trim();
+  return nodesWhere(tree, (node) => node.role === like.role && (node.name ?? "").trim() === name && (node.description ?? "").trim() === description);
+}
+
 /**
  * The element acted on, found again in a fresh read: the one node of its
- * role, name and description that covers the same place. Anything else (it is gone, it
- * moved away, another of the same name covers the place too, or a box of
- * another name took its place) is undefined, and no write, Return or
- * physical point goes to it (review N2, S9).
+ * role, name and description that covers the same place, and, with `frame`,
+ * stands wholly inside the window as it is now (`insideFrame`). Anything
+ * else (it is gone, it moved away, another of the same name covers the place
+ * too, or a box of another name took its place) is undefined, and no write,
+ * Return or physical point goes to it (review N2, S9).
  */
-export function findSameNode(afterTree: AdNode, before: AdNode): AdNode | undefined {
-  const name = (before.name ?? "").trim();
-  const description = (before.description ?? "").trim();
-  const found: AdNode[] = [];
-  const walk = (node: AdNode) => {
-    if (node.role === before.role && (node.name ?? "").trim() === name && (node.description ?? "").trim() === description && samePlace(node.bounds, before.bounds)) found.push(node);
-    for (const child of node.children ?? []) walk(child);
-  };
-  walk(afterTree);
+export function findSameNode(afterTree: AdNode, before: ElementIdentity, frame?: AdRect): AdNode | undefined {
+  const found = candidates(afterTree, before).filter((node) => samePlace(node.bounds, before.bounds) && (!frame || insideFrame(node, frame)));
   return found.length === 1 ? found[0] : undefined;
 }
 
 /**
- * The list a scroll moved, found again after it: the same role, name and
- * description. Its place is no part of who it is, since a list that is part
- * of a scrolling page moves with each scroll (review O4); place only tells
- * apart two lists that share all three.
+ * Whether `node` stands wholly inside the window's own frame: a page's
+ * document handed a second time beside the real one (Windows' Aside) does
+ * not. What is scrolled out of view may: Chromium gives it as a sliver (1
+ * high) on the frame's edge, which a background step still reaches by its
+ * ref and a screen step never may (`shownWhole`).
  */
-export function findScrolledNode(afterTree: AdNode, before: AdNode): AdNode | undefined {
-  const name = (before.name ?? "").trim();
-  const description = (before.description ?? "").trim();
-  const found: AdNode[] = [];
-  const walk = (node: AdNode) => {
-    if (node.role === before.role && (node.name ?? "").trim() === name && (node.description ?? "").trim() === description) found.push(node);
-    for (const child of node.children ?? []) walk(child);
-  };
-  walk(afterTree);
-  return found.length === 1 ? found[0] : findSameNode(afterTree, before);
+export function insideFrame(node: Pick<AdNode, "bounds">, frame: AdRect): boolean {
+  return node.bounds !== undefined && node.bounds.width > 0 && node.bounds.height > 0 && contains(frame, node.bounds);
+}
+
+/**
+ * Whether the real mouse may go to `node`: wholly inside the window's frame
+ * (`insideFrame`) and shown there, so never at the sliver Chromium leaves of
+ * what is scrolled out of view, where something else stands.
+ */
+export function shownWhole(node: AdNode, frame: AdRect): boolean {
+  return insideFrame(node, frame) && isNodeVisible(node, frame);
+}
+
+/** Who `nodes` of one read of `window` are, for a screen step asked about them (`PhysicalTarget`). */
+export function identify(window: { pid: number; bounds: AdRect }, nodes: readonly AdNode[]): PhysicalTarget {
+  return { pid: window.pid, frame: window.bounds, parts: nodes.map(({ role, name, description, bounds }) => ({ role, name, description, bounds })) };
+}
+
+/** The part of the window that shows every one of `nodes` at once, or null when none does or where one stands is not known. */
+export function shownPart(frame: AdRect, nodes: readonly AdNode[]): AdRect | null {
+  let shown: AdRect | null = frame;
+  for (const node of nodes) shown = shown && node.bounds ? intersect(node.bounds, shown) : null;
+  return shown;
+}
+
+/**
+ * What a screen step was asked about, found again in `window` as it is now
+ * by the rules the act host finds it by (`findSameNode`, `scrollsOnly`): the
+ * same app's window, each part the one of its role, name and description at
+ * its place in the window (which may have moved with it), and a pane still
+ * holding its list alone; with the part of the window that shows them, where
+ * the mouse may go. `ambiguous` when two of one part show whole anywhere in
+ * the frame, since a page handed twice cannot be told apart; `moved` when
+ * anything else is not as it was. What is missing is never replaced by
+ * another of its name.
+ */
+export function findTarget(tree: AdNode, window: { pid: number; bounds?: AdRect }, target: PhysicalTarget): { nodes: AdNode[]; shown: AdRect } | "moved" | "ambiguous" {
+  const frame = window.bounds;
+  if (!frame || window.pid !== target.pid) return "moved";
+  const nodes: AdNode[] = [];
+  for (const part of target.parts) {
+    if (!part.bounds) return "moved";
+    const asked = { ...part, bounds: { ...part.bounds, x: part.bounds.x + frame.x - target.frame.x, y: part.bounds.y + frame.y - target.frame.y } };
+    if (candidates(tree, asked).filter((node) => shownWhole(node, frame)).length > 1) return "ambiguous";
+    // A list larger than the window never stood wholly inside it; anything that did must still, so no copy beside the window is taken.
+    const node = findSameNode(tree, asked, insideFrame(part, target.frame) ? frame : undefined);
+    if (!node || !isNodeVisible(node, frame)) return "moved";
+    nodes.push(node);
+  }
+  const [moved, list] = nodes;
+  if (moved && list && !scrollsOnly(moved, list)) return "moved";
+  const shown = shownPart(frame, nodes);
+  return shown ? { nodes, shown } : "moved";
+}
+
+/**
+ * A list fixed before a scroll: the node as read last, and whether any read
+ * since it was fixed held another of its role, name and description, so only
+ * its place tells it again from then on.
+ */
+export type PinnedList = { node: AdNode; twins: boolean };
+
+/** Fixes `node` of `tree` as the list a scroll moves. */
+export function pinList(tree: AdNode, node: AdNode): PinnedList {
+  return { node, twins: candidates(tree, node).length > 1 };
+}
+
+/**
+ * Looks for the pinned list in the next read: the one node of its role, name
+ * and description. Its place is no part of who it is, since a list that is
+ * part of a scrolling page moves with each scroll (review O4); place only
+ * tells apart lists that share all three, and once a read held a twin the
+ * list is told by its place alone, so a twin left behind is never taken for
+ * it. `here` says whether this read holds it; every read is followed, so a
+ * twin seen once is remembered.
+ */
+export function followList(afterTree: AdNode, pin: PinnedList): { pin: PinnedList; here: boolean } {
+  const found = candidates(afterTree, pin.node);
+  const twins = pin.twins || found.length > 1;
+  const node = twins ? findSameNode(afterTree, pin.node) : found[0];
+  // A list that had a place and has none now is not told for sure either.
+  const here = node !== undefined && (node.bounds !== undefined || pin.node.bounds === undefined);
+  return { pin: { node: node ?? pin.node, twins }, here };
 }
 
 /**
@@ -410,22 +571,98 @@ export function detectUiChange(
   return null;
 }
 
-/** Roles a person writes into (a composer, a form's box); a picker or a menu is not one. */
+/** Roles of a box whatever its read actions say (a composer, a form's box). */
 const EDITABLE_ROLES: ReadonlySet<string> = new Set(["textfield", "textarea", "edit", "searchfield"]);
 
-/** Whether `node` is a box a person can write into now. */
+/**
+ * Controls whose value is a setting (a position, a toggle, a date, a
+ * colour) and never words someone wrote, though they take `SetValue`; a
+ * table's cell is content, and the editor it opens in place is a box of
+ * its own.
+ */
+const SETTING_ROLES: ReadonlySet<string> = new Set([
+  "scrollbar",
+  "slider",
+  "incrementor",
+  "stepper",
+  "spinbutton",
+  "progressindicator",
+  "levelindicator",
+  "valueindicator",
+  "splitter",
+  "checkbox",
+  "radiobutton",
+  "switch",
+  "colorwell",
+  "datefield",
+  "timefield",
+  "cell",
+]);
+
+/**
+ * Whether `node` is a box a person can write into now, by what it takes:
+ * text typed in (`TypeText`) or a value written (`SetValue`), so an editable
+ * combobox or an editor of any role counts, or a box's own role; never a
+ * setting, a page itself (its boxes are inside it) or one read-only or
+ * disabled.
+ */
 export function isEditable(node: AdNode): boolean {
   const states = node.states ?? [];
-  return EDITABLE_ROLES.has(node.role) && !states.includes("readonly") && !states.includes("disabled");
+  if (states.includes("readonly") || states.includes("disabled") || PAGE_ROLES.has(node.role) || SETTING_ROLES.has(node.role)) return false;
+  const actions = node.available_actions ?? [];
+  return EDITABLE_ROLES.has(node.role) || actions.includes("TypeText") || actions.includes("SetValue");
+}
+
+/** Roles a press acts on: one of these is never written into, whatever values it takes. */
+const PRESSED_ROLES: ReadonlySet<string> = new Set(["button", "menubutton", "disclosure", "link", "tab", "menuitem", "option", "listitem", "treeitem"]);
+
+/**
+ * Whether Hide may write into `node` now: narrower than `isEditable`, which
+ * takes anything that could hold a draft. A text box, or a combobox that
+ * takes typed text and not only a choice (`TypeText`), is one whatever it is
+ * called ("Reply"); any other node that takes a value
+ * is one only when nothing says it is pressed (a role, a `Click`) or sends
+ * (its name or description), since typing a space there would press it.
+ */
+export function isWritable(node: AdNode): boolean {
+  if (!isEditable(node)) return false;
+  if (EDITABLE_ROLES.has(node.role)) return true;
+  if (node.role === "combobox") return (node.available_actions ?? []).includes("TypeText");
+  return !PRESSED_ROLES.has(node.role) && !(node.available_actions ?? []).includes("Click") && !isSendControl(node.name, node.description);
 }
 
 /** Roles of the page a browser or a web app shows (a web area on macOS, a document on Windows). */
 const PAGE_ROLES: ReadonlySet<string> = new Set(["webarea", "document"]);
 
+/**
+ * The parts of a window its message boxes are in: its pages when it shows
+ * any (a browser's own boxes, its address bar first, are no message), else
+ * the whole window.
+ */
+function boxRoots(tree: AdNode): AdNode[] {
+  const pages: AdNode[] = [];
+  const walk = (node: AdNode) => {
+    if (PAGE_ROLES.has(node.role)) pages.push(node);
+    else for (const child of node.children ?? []) walk(child);
+  };
+  walk(tree);
+  return pages.length > 0 ? pages : [tree];
+}
+
 /** Whether `node` sits in a page a browser or a web app shows. */
 export function inPage(tree: AdNode, node: AdNode): boolean {
   return (pathTo(tree, node) ?? []).some((step) => step !== node && PAGE_ROLES.has(step.role));
 }
+
+/** What a window's boxes hold in one read (`boxesHold`). */
+export type BoxesHold = "empty" | "text" | "unknown";
+
+/**
+ * What stands in the way of a press or a key in a window
+ * (`ActHost.windowHolds`): Hide wrote there in a turn still under way
+ * (`written`), whatever its boxes read now, else what they hold.
+ */
+export type WindowHolds = BoxesHold | "written";
 
 /**
  * What the writable boxes of a window hold now, whoever wrote it: `text`
@@ -442,28 +679,21 @@ export function inPage(tree: AdNode, node: AdNode): boolean {
  * an app's shortcut), and this round sending is the operator's own
  * (review S4): neither runs then, nor when it cannot be told.
  */
-export function boxesHold(snapshot: AdSnapshot): "empty" | "text" | "unknown" {
-  let held: "empty" | "text" | "unknown" = snapshot.complete ? "empty" : "unknown";
-  const cut = (node: AdNode) => node.subtree_truncated === true || (node.children_count ?? 0) > (node.children ?? []).length;
-  const pages: AdNode[] = [];
-  const findPages = (node: AdNode) => {
-    if (PAGE_ROLES.has(node.role)) pages.push(node);
-    else for (const child of node.children ?? []) findPages(child);
-  };
-  findPages(snapshot.tree);
-  const inPage = pages.length > 0;
+export function boxesHold(snapshot: AdSnapshot): BoxesHold {
+  let held: BoxesHold = snapshot.complete ? "empty" : "unknown";
+  const roots = boxRoots(snapshot.tree);
+  const inPage = PAGE_ROLES.has(roots[0]!.role);
   const walk = (node: AdNode) => {
     if (held === "text") return;
-    if (cut(node)) held = "unknown";
+    if (isCut(node)) held = "unknown";
     if (isEditable(node)) {
-      const box = readBox(node);
-      const handedNothing = inPage && node.value === undefined && !node.children?.length && !node.children_count;
+      const box = readBox(node, inPage);
       if (normalizeFieldValue(box.text).trim() !== "") held = "text";
-      else if ((!box.read && !handedNothing) || cut(node)) held = "unknown";
+      else if (!box.read || isCut(node)) held = "unknown";
     }
     for (const child of node.children ?? []) walk(child);
   };
-  for (const root of inPage ? pages : [snapshot.tree]) walk(root);
+  roots.forEach(walk);
   return held;
 }
 
@@ -472,34 +702,33 @@ export const isFocused = (node: AdNode): boolean => (node.states ?? []).includes
 
 /**
  * The box a message is written in, looked for in the whole read tree (a
- * read's element list stops at its cap): the focused editable box, else the
+ * read's element list stops at its cap): the focused box Hide may write
+ * into (`isWritable`), inside the window's frame and, in a window that shows
+ * a page, inside the page (`boxRoots`), else the
  * bottom-most one shown.
  */
 export function findComposer(tree: AdNode, windowBounds: AdRect): AdNode | null {
   let focused: AdNode | null = null;
   let bottom: AdNode | null = null;
   const walk = (node: AdNode) => {
-    if (node.ref_id && isEditable(node)) {
+    if (node.ref_id && isWritable(node) && insideFrame(node, windowBounds)) {
       if (isFocused(node) && !focused) focused = node;
       if (isNodeVisible(node, windowBounds) && (!bottom || (node.bounds?.y ?? 0) >= (bottom.bounds?.y ?? 0))) bottom = node;
     }
     for (const child of node.children ?? []) walk(child);
   };
-  walk(tree);
+  boxRoots(tree).forEach(walk);
   return focused ?? bottom;
 }
 
 /**
  * Detects whether a scroll moved content inside `scope` (the container being
- * scrolled, matched again in the fresh tree), never elsewhere in the window:
+ * scrolled, as each of the two reads has it), never elsewhere in the window:
  * a browser's tab strip or a chat's typing line changes on its own and is not
  * a scroll. Moved means a labelled item present in both reads shifted by more
  * than 2 units, or went on or off screen.
  */
-export function detectScrollChange(beforeTree: AdNode, afterTree: AdNode, scope?: AdNode): string | null {
-  const beforeScope = scope ?? beforeTree;
-  const afterScope = scope ? findMatchingNode(afterTree, scope) : afterTree;
-  if (!afterScope) return null;
+export function detectScrollChange(beforeScope: AdNode, afterScope: AdNode): string | null {
   const items = (root: AdNode): Map<string, { bounds: AdRect; offscreen: boolean }> => {
     const out = new Map<string, { bounds: AdRect; offscreen: boolean }>();
     const walk = (node: AdNode) => {
@@ -529,22 +758,38 @@ const LIST_ROLES: ReadonlySet<string> = new Set(["list", "table", "grid", "outli
 
 const SCROLL_CONTAINER_ROLES = new Set(["scrollarea", "list", "table", "grid", "outline", "feed", "webarea", "document"]);
 
-const isScrollContainer = (node: AdNode): boolean =>
-  Boolean(node.ref_id) && ((node.available_actions ?? []).includes("Scroll") || SCROLL_CONTAINER_ROLES.has(node.role));
+/** Whether `node` is a part that scrolls on its own, whether or not a ref lets it be scrolled. */
+const scrolls = (node: AdNode): boolean => (node.available_actions ?? []).includes("Scroll") || SCROLL_CONTAINER_ROLES.has(node.role);
 
-/** The nearest container around `target` that scrolls, from the root's side the closest to it. */
-export function scrollAncestor(tree: AdNode, target: AdNode): AdNode | null {
-  const path: AdNode[] = [];
-  const walk = (node: AdNode): boolean => {
-    if (node === target) return true;
-    path.push(node);
-    for (const child of node.children ?? []) if (walk(child)) return true;
-    path.pop();
-    return false;
-  };
-  if (!walk(tree)) return null;
-  for (let at = path.length - 1; at >= 0; at -= 1) if (isScrollContainer(path[at]!)) return path[at]!;
-  return null;
+const isScrollContainer = (node: AdNode): boolean => Boolean(node.ref_id) && scrolls(node);
+
+/**
+ * Whether `pane` scrolls `list` and nothing else: `list` is it or inside it,
+ * and no other part that scrolls is inside `pane` beside `list` (what is inside `list` is its own).
+ */
+export function scrollsOnly(pane: AdNode, list: AdNode): boolean {
+  if (pane !== list && pathTo(pane, list) === null) return false;
+  const another = (node: AdNode): boolean => node !== list && ((scrolls(node) && pathTo(node, list) === null) || (node.children ?? []).some(another));
+  return !(pane.children ?? []).some(another);
+}
+
+/** The list an element sits in, and the part to scroll for it: the list itself, or the pane that scrolls that list alone. */
+export type ListAround = { list: AdNode; moved: AdNode };
+
+/**
+ * The nearest list around `target` that scrolls, the closest to it; none
+ * when the first one met is the page itself (a web area or a document):
+ * the page is no list, and what is beside the element in it is never
+ * scrolled in its place. For a list no ref names, the pane around it is the
+ * one to scroll when it scrolls that list alone; both are told, since the
+ * pane stands for that list and no other that takes its place.
+ */
+export function listAround(tree: AdNode, target: AdNode): ListAround | null {
+  const around = (pathTo(tree, target) ?? []).slice(0, -1).reverse().filter(scrolls);
+  const list = around[0];
+  if (!list || PAGE_ROLES.has(list.role)) return null;
+  const pane = list.ref_id ? list : around.slice(1).find((node) => node.ref_id);
+  return { list, moved: pane && !PAGE_ROLES.has(pane.role) && (pane === list || scrollsOnly(pane, list)) ? pane : list };
 }
 
 /**
@@ -583,18 +828,28 @@ export function findScrollContainer(tree: AdNode): AdNode | null {
 /**
  * Finds the scroll bar on the requested axis (`up`/`down` -> vertical,
  * `left`/`right` -> horizontal) that belongs to `scope`, the container being
- * scrolled, never another list's elsewhere in the window: inside it, or
- * beside it under its parent (a scroll area's bar is its sibling on some
- * systems).
+ * scrolled, never another list's: inside it, but not inside a list nested in
+ * it, or beside it under its parent (a scroll area's bar is its sibling on
+ * some systems) when `scope` is the only part of that parent that scrolls
+ * and the bar runs along it.
  */
 export function findScrollbar(tree: AdNode, scope: AdNode, direction: ActDirection): AdNode | null {
   const own = scrollbarIn(scope, direction);
   if (own) return own;
   const path = pathTo(tree, scope);
   const parent = path && path.length >= 2 ? path[path.length - 2]! : null;
-  if (!parent) return null;
-  const beside = (parent.children ?? []).filter((child) => child !== scope && child.role === "scrollbar");
-  return beside.length > 0 ? scrollbarIn({ ...parent, children: beside }, direction) : null;
+  if (!parent || !scrollsOnly(parent, scope)) return null;
+  const beside = (parent.children ?? []).filter((child) => child.role === "scrollbar" && runsAlong(child.bounds, scope.bounds, direction));
+  return beside.length > 0 ? scrollbarIn({ role: "group", children: beside }, direction) : null;
+}
+
+/** Whether a bar stands along the edge of `list` on its axis: most of its length beside the list, and touching it within its own thickness. */
+function runsAlong(bar: AdRect | undefined, list: AdRect | undefined, direction: ActDirection): boolean {
+  if (!bar || !list) return false;
+  const vertical = direction === "up" || direction === "down";
+  const reach = vertical ? { ...list, x: list.x - bar.width, width: list.width + 2 * bar.width } : { ...list, y: list.y - bar.height, height: list.height + 2 * bar.height };
+  const shared = intersect(bar, reach);
+  return shared !== null && (vertical ? shared.height >= 0.5 * bar.height : shared.width >= 0.5 * bar.width);
 }
 
 function scrollbarIn(tree: AdNode, direction: ActDirection): AdNode | null {
@@ -602,6 +857,8 @@ function scrollbarIn(tree: AdNode, direction: ActDirection): AdNode | null {
   let best: AdNode | null = null;
   let bestLength = -1;
   const walk = (node: AdNode) => {
+    // A list nested inside has bars of its own, which scroll it and not this one.
+    if (node !== tree && node.role !== "scrollbar" && scrolls(node)) return;
     if (node.role === "scrollbar" && node.ref_id) {
       const b = node.bounds;
       const orientationMatches = !b || (vertical ? b.height >= b.width : b.width >= b.height);

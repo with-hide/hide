@@ -27,7 +27,7 @@ export function galleryNotices(state: Seeded): Notice[] {
   const place = (thread: number, bot?: string) => ({ kind: "bot" as const, device, bot: bot ?? botOf(thread), thread });
   return [
     ...missions,
-    ...section.asks.map((ask) => noticeItem("bot_thread_asks", place(ask.thread, ask.bot), "needs_you")),
+    ...section.asks.map((ask) => noticeItem(ask.screen ? "bot_thread_screen_asks" : "bot_thread_asks", place(ask.thread, ask.bot), "needs_you")),
     ...(section.reads ?? []).map((thread) => noticeItem("bot_thread_unread_reply", place(thread), "done")),
     ...(section.resting ?? []).map((ask) => noticeItem("bot_thread_read_question", place(ask.thread, ask.bot), "seen")),
     ...rows.filter((row) => row.state === "thinking" || row.state === "working").map((row) => noticeItem("bot_thread_working", place(row.number, row.bot), "working")),

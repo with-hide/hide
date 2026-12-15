@@ -83,6 +83,7 @@ fn queued(id: u64, text: &str) -> DeskQueuedMessage {
         author: Default::default(),
         intent: None,
         hotkey: None,
+        turn: None,
     }
 }
 
@@ -623,6 +624,7 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
             author: Default::default(),
         }),
         replaced,
+        screen: None,
     };
     let line_asking = |asked: Option<u64>| {
         let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);

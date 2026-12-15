@@ -1209,16 +1209,19 @@ impl Core {
         Ok(value)
     }
 
-    /// The thread a Desk seat caller runs in and the window its
-    /// conversation was last asked over with the hotkey (`hide app`'s
-    /// default window).
+    /// The thread a Desk seat caller runs in, the window its conversation
+    /// was last asked over with the hotkey (`hide app`'s default window)
+    /// and the turn it runs, in the order its turns started.
     pub fn desk_caller_conversation(
         &self,
         caller: &str,
-    ) -> Option<(u64, Option<crate::model::DeskPicked>)> {
+    ) -> Option<crate::model::DeskCallerConversation> {
         let runtime = lock_recover(&self.runtime);
-        let thread = runtime.desk_caller_thread(caller)?;
-        Some((thread, runtime.desk_caller_picked(caller).cloned()))
+        Some(crate::model::DeskCallerConversation {
+            thread: runtime.desk_caller_thread(caller)?,
+            picked: runtime.desk_caller_picked(caller).cloned(),
+            turn: runtime.desk_caller_turn(caller),
+        })
     }
 
     /// `hide thread ask` (PRD Hide Bot 2 B18): the caller's thread asks the
@@ -1260,6 +1263,76 @@ impl Core {
                 .map_err(|_| "desk_ask_unsaved".to_owned())?;
         }
         Ok(answer)
+    }
+
+    /// Hide's question for using the screen (mission-156 takeover): the
+    /// caller's `hide app` step came back `needs_physical` and the desktop
+    /// host holds request `id`; asked as `hide thread ask` asks, so it is
+    /// answered from the thread's card, Needs You, the phone or the mini.
+    pub fn desk_thread_screen_ask(
+        &self,
+        device: &str,
+        caller: &str,
+        (id, host): (&str, &str),
+        line: &str,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "desk.thread_screen_ask") {
+            return Err("desk_thread_unavailable".into());
+        }
+        let (answer, written) = lock_recover(&self.runtime).desk_thread_screen_ask_command(
+            device,
+            caller,
+            (id, host),
+            line,
+        )?;
+        notify_change(self);
+        if let Some(written) = written {
+            written
+                .wait(DESK_ASK_SAVED_WITHIN)
+                .map_err(|_| "desk_ask_unsaved".to_owned())?;
+        }
+        Ok(answer)
+    }
+
+    /// Calls `callback` with each settled screen question once its answer
+    /// is on disk (mission-156 takeover): the operator's answer from the
+    /// thread's card, Needs You or the phone, or the agent asking something
+    /// else first. `hided` hands it to the desktop host holding the request.
+    pub fn on_screen_answer<F>(&self, callback: F)
+    where
+        F: Fn(crate::model::ScreenAnswer) + Send + Sync + 'static,
+    {
+        if !check_owner_thread(self, "on_screen_answer") {
+            return;
+        }
+        lock_recover(&self.runtime).set_screen_answers(Some(Arc::new(callback)));
+    }
+
+    /// Takes down the screen questions still waiting whose requests no
+    /// desktop host instance in `live` (`hided`'s marks) holds, once theirs quit or
+    /// crashed (mission-156 takeover); how many went.
+    pub fn desk_withdraw_screen_asks(&self, live: &[String], before_ms: u64) -> usize {
+        if !check_owner_thread(self, "desk.withdraw_screen_asks") {
+            return 0;
+        }
+        let gone = lock_recover(&self.runtime).desk_withdraw_screen_asks(live, before_ms);
+        if gone > 0 {
+            notify_change(self);
+        }
+        gone
+    }
+
+    /// Takes down screen request `id`'s question while it waits: the
+    /// desktop host no longer holds that request (mission-156 takeover).
+    pub fn desk_withdraw_screen_ask(&self, id: &str) -> usize {
+        if !check_owner_thread(self, "desk.withdraw_screen_ask") {
+            return 0;
+        }
+        let gone = lock_recover(&self.runtime).desk_withdraw_screen_ask(id);
+        if gone > 0 {
+            notify_change(self);
+        }
+        gone
     }
 
     /// Reads thread `thread`'s body off the lock when memory does not hold

@@ -3672,7 +3672,7 @@ export type DeskItem =
    * is about when it named one; `answer` once the operator answered, `choice` the one pressed by its place, null for
    * their own words.
    */
-  | { kind: "ask"; id: number; question: string; choices: string[]; session: DeskAskSession | null; at_ms: number; answer: DeskAskAnswer | null; replaced?: boolean }
+  | { kind: "ask"; id: number; question: string; choices: string[]; session: DeskAskSession | null; at_ms: number; answer: DeskAskAnswer | null; replaced?: boolean; /** Hide's own question for using the screen: the desktop host's request its mini binds to (mission-156 takeover); absent for the agent's own. */ screen?: string }
   /**
    * The operator answered a question of a mission the thread records (mission-149), written by the core where it was
    * given: `question` the decision's own words (cut at 512 bytes), `answer` as the mission took it, `option` the one
@@ -4291,6 +4291,8 @@ export type DeskThreadAsk = {
   ask: { kind: "approval"; card: DeskCardKind } | { kind: "question"; line: string } | { kind: "bot"; line: string } | { kind: "session"; name: string; pane_id: string; line: string; /** What stopped it on a screen only a person ends (`screen`), the session row's own subject, worded in place of `line`, then empty; absent otherwise and from an older core. */ subject?: AskSubject | null; /** What it waits on (an approval, a question, a block), worded after the name while `line` says nothing (mission-147); absent for a letter and from an older core. */ asks?: DeskAskKind | null } | { kind: "mission"; mission: string; title: string; line?: string };
   /** Every mission the thread records that asks now, first asked first; each calls as this line, not its own (with-hide/hide issue 3802). */
   missions?: string[];
+  /** Hide's own question for using the screen: the desktop host's request (mission-156 takeover); absent for any other and from an older core. */
+  screen?: string;
 };
 
 /**

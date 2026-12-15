@@ -894,6 +894,7 @@ impl Runtime {
                 .map(|message| DeskQueuedMessage {
                     to_agent: None,
                     hotkey: None,
+                    turn: None,
                     ..message.clone()
                 })
                 .collect(),
@@ -2251,6 +2252,102 @@ pub(super) mod tests {
                 .and_then(|ask| ask.picked.as_ref())
                 .map(|picked| picked.window_id.as_str()),
             Some("w-1")
+        );
+    }
+
+    /// Mission-156 round 2: `hide app` binds its reads and its write lock
+    /// to the turn its caller's seat runs, by the order turns started: a
+    /// message that waits starts none, and one picked from a stopped line
+    /// ahead of an earlier one starts before it, so the earlier message's
+    /// turn, when it goes, is the later turn.
+    #[test]
+    fn a_seat_caller_s_turn_counts_turns_in_the_order_they_started() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send": {"text": "써줘", "source": "hotkey"}}),
+        )
+        .unwrap();
+        let first = sent(&received);
+        let grant = opened(&mut runtime, AdapterId::CLAUDE);
+        let caller = crate::workspace_control::desk_caller_id(grant);
+        let one = runtime.desk_caller_turn(&caller).expect("the first turn");
+        assert_eq!(
+            runtime.desk_caller_turn("h1:p1"),
+            None,
+            "a pane has no turn"
+        );
+        for text in ["다음", "그다음"] {
+            call(&mut runtime, json!({"send": {"thread": 1, "text": text}})).unwrap();
+        }
+        assert_eq!(
+            runtime.desk_caller_turn(&caller),
+            Some(one),
+            "a waiting message starts no turn"
+        );
+        let waiting: Vec<u64> = runtime
+            .desk
+            .threads
+            .body(1)
+            .expect("the thread")
+            .queued
+            .iter()
+            .map(|message| message.id)
+            .collect();
+        stop(&mut runtime, Some(1));
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Cancelled,
+        });
+        // The later message first, then the earlier one.
+        let mut turns = vec![one];
+        for id in [waiting[1], waiting[0]] {
+            assert!(event(
+                &mut runtime,
+                "desk_queued_send",
+                json!({"thread": 1, "id": id})
+            ));
+            let turn = sent(&received);
+            turns.push(runtime.desk_caller_turn(&caller).expect("its turn"));
+            runtime.test_seat_report(SeatReport::TurnEnded {
+                tag: turn.tag,
+                outcome: TurnOutcome::Done,
+            });
+        }
+        assert!(turns.is_sorted_by(|a, b| a < b), "{turns:?}");
+    }
+
+    /// A message its agent never took (a refused sign-in) goes back in line
+    /// with its turn, so its next start is the same turn and the lock and
+    /// reads bound to it stand.
+    #[test]
+    fn a_message_put_back_in_line_starts_the_same_turn_again() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send": {"text": "써줘", "source": "hotkey"}}),
+        )
+        .unwrap();
+        let send = sent(&received);
+        let grant = opened(&mut runtime, AdapterId::CLAUDE);
+        let turn = runtime
+            .desk_caller_turn(&crate::workspace_control::desk_caller_id(grant))
+            .expect("its turn");
+        runtime.test_seat_report(SeatReport::OpenFailed {
+            adapter: AdapterId::CLAUDE,
+            error: hide_desk::session::OpenError::Login,
+            turn: send.tag,
+        });
+        // The next message starts the line again, from the one put back.
+        call(&mut runtime, json!({"send": {"thread": 1, "text": "다시"}})).unwrap();
+        assert!(sent(&received).text.contains("써줘"));
+        let grant = opened(&mut runtime, AdapterId::CLAUDE);
+        assert_eq!(
+            runtime.desk_caller_turn(&crate::workspace_control::desk_caller_id(grant)),
+            Some(turn),
+            "its next start is the same turn"
         );
     }
 

@@ -2231,12 +2231,21 @@ impl Runtime {
     /// read or not; a question is in Needs You until read and rests in the
     /// 태스크 list's 쉬는 중 once read, as a session's does
     /// (`agent_group_for`). A question the operator folded is none of these.
+    /// Hide's own question for using the screen stays as a call does, read
+    /// or not, until answered (`BotThreadScreenAsks`): its agent waits on it,
+    /// stopped, and it is a permission no screen may miss (Conductor,
+    /// verify O-V5).
     pub(super) fn desk_thread_ask(
         &self,
         line: &ThreadLine,
         facts: &Facts,
     ) -> Option<(DeskThreadAsk, Option<u64>)> {
-        let question = self.desk_thread_held_question(line, facts);
+        let question = self
+            .desk_thread_held_question(line, facts)
+            .map(|(ask, read)| {
+                let read = read.filter(|_| ask.screen.is_none());
+                (ask, read)
+            });
         let own = line.open_ask().is_some();
         if own && question.as_ref().is_some_and(|(_, read)| read.is_none()) {
             return question;
@@ -2470,6 +2479,9 @@ impl Runtime {
         since_unix_ms: u64,
         ask: DeskThreadAskKind,
     ) -> DeskThreadAsk {
+        let screen = matches!(ask, DeskThreadAskKind::Bot { .. })
+            .then(|| line.ask.as_ref().and_then(|own| own.screen.clone()))
+            .flatten();
         DeskThreadAsk {
             id: ask_id(line.number, item),
             thread: line.number,
@@ -2488,6 +2500,7 @@ impl Runtime {
                 .into_iter()
                 .map(|(_, id)| id.to_owned())
                 .collect(),
+            screen,
         }
     }
 
@@ -2863,6 +2876,7 @@ impl Runtime {
                 author: crate::model::DeskThreadOpener::default(),
                 intent: None,
                 hotkey: None,
+                turn: None,
             });
             self.desk_start_turn(seat, thread, agent, message, Some(sent), Read::default());
             told = true;
@@ -2944,6 +2958,26 @@ impl Runtime {
             .iter()
             .find(|(kept, _)| *kept == thread)
             .map(|(_, picked)| picked)
+    }
+
+    /// The place of the turn under way in `caller`'s seat in the order its
+    /// conversation's turns started (mission-156 round 2): `hide app` binds
+    /// its reads, and the write lock a write takes, to that turn until a
+    /// later one. A message put back in line keeps its place, so its next
+    /// start is the same turn; a turn no message of the operator's began (a
+    /// notice) has none.
+    pub(crate) fn desk_caller_turn(&self, caller: &str) -> Option<u64> {
+        let crate::workspace_control::Caller::Desk { grant } =
+            crate::workspace_control::Caller::parse(caller)
+        else {
+            return None;
+        };
+        self.desk
+            .seats
+            .get(self.desk.seats.granted(grant)?)?
+            .turn
+            .as_ref()?
+            .order
     }
 
     /// A hotkey message of `thread` starts its turn: the window it was

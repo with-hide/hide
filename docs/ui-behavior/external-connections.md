@@ -12,7 +12,7 @@ The phone shows who wrote a post and leaves connection management to the compute
 
 ## A bot's 다른 곳에서 온 대화 part
 
-In the bot's overview, `다른 곳에서 온 대화` follows automations: one row per place talk comes from (mission-156, E3, Doop frame ⑤).
+In the bot's overview, `다른 곳에서 온 대화` comes first after the top line, over projects and automations, so a new answer there is seen (Doop page 단축키로 묻기 리디자인 ④): one row per place talk comes from (mission-156, E3, Doop frame ⑤).
 Its heading has a conversation icon, a muted count of its rows, and `＋ 연결하기` on the right, which a core that keeps no connections leaves out.
 An empty section reads `밖의 AI가 이 봇에게 말을 걸어요`.
 The bot's hotkey conversation comes first, as [ask-window.md](ask-window.md#where-it-shows) says; a press opens it at the room's right.

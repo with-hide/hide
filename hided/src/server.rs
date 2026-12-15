@@ -86,6 +86,8 @@ pub struct AppState {
     pub pane_capabilities: Arc<Registry>,
     pub browser_routes: Arc<crate::browser_routes::BrowserRoutes>,
     pub browser_control: Arc<crate::browser_control::BrowserControl>,
+    /// What the desktop host hears of its screen requests (`screen_notes.rs`).
+    pub screen_notes: Arc<crate::screen_notes::ScreenNotes>,
     /// The operator's Comment mode on browser Views (PRD
     /// view-opener-feedback B9).
     pub browser_comments: Arc<crate::browser_page::comment::CommentSessions>,
@@ -481,9 +483,19 @@ async fn register_browser_control(
         return StatusCode::UNAUTHORIZED.into_response();
     }
     match state.browser_control.register(request) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            withdraw_screen_asks(&state);
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(failure) => browser_control_failure(failure),
     }
+}
+
+/// A desktop host's screen requests went with it (mission-156 takeover): a
+/// question whose host instance no longer runs here leaves Needs You and the
+/// phone, and one a running host holds stays (`ScreenNotes::withdraw`).
+fn withdraw_screen_asks(state: &AppState) {
+    state.screen_notes.withdraw();
 }
 
 async fn release_browser_control(
@@ -495,7 +507,10 @@ async fn release_browser_control(
         return StatusCode::UNAUTHORIZED.into_response();
     }
     match state.browser_control.release(&request) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            withdraw_screen_asks(&state);
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(failure) => browser_control_failure(failure),
     }
 }
@@ -2505,6 +2520,7 @@ async fn scoped_client_loop(
                         let registry = Arc::clone(&state.pane_capabilities);
                         let screens = Screens::of(&state);
                         let browser_control = Arc::clone(&state.browser_control);
+                        let screen_notes = Arc::clone(&state.screen_notes);
                         let query_token = token.clone();
                         let command_request_id = request_id.clone();
                         let caller_node = source.as_ref().map(|(node, _)| node.clone());
@@ -2710,13 +2726,46 @@ async fn scoped_client_loop(
                                     ScopedRequest::AppAct(command) => {
                                         let conversation =
                                             core.desk_caller_conversation(&cap.pane_id);
-                                        crate::app_cli::forward(
+                                        let mut result = crate::app_cli::forward(
                                             &browser_control,
                                             &command,
                                             &cap.pane_id,
                                             conversation.as_ref(),
                                         )
-                                        .map_err(|(reason, next)| (reason.to_owned(), next))?
+                                        .map_err(|(reason, next)| (reason.to_owned(), next))?;
+                                        // The host holds a screen request and shows its mini; a
+                                        // thread's request is also its question, so it reaches
+                                        // Needs You and the phone (mission-156 takeover, T1), and
+                                        // the host learns where it was asked.
+                                        if let Some((id, asked)) = crate::app_cli::ask_for_screen(
+                                            &mut result,
+                                            conversation.is_some(),
+                                            |id, line| {
+                                                // The question waits only while the host
+                                                // instance holding the request runs (S7).
+                                                let host = id
+                                                    .strip_prefix("s-")
+                                                    .and_then(|rest| rest.split_once('-'))
+                                                    .and_then(|(pid, _)| pid.parse().ok())
+                                                    .and_then(|pid| browser_control.owner_mark(pid))
+                                                    .ok_or_else(|| "screen_host_gone".to_owned())?;
+                                                core.desk_thread_screen_ask(
+                                                    &cap.context.device_id,
+                                                    &cap.pane_id,
+                                                    (id, &host),
+                                                    line,
+                                                )
+                                            },
+                                        ) {
+                                            // Too many notes wait for the host: the request is
+                                            // refused, its question taken down (review O5).
+                                            if !screen_notes.asked(&id, asked) {
+                                                core.desk_withdraw_screen_ask(id);
+                                                result["takeover"]["asked"] =
+                                                    serde_json::json!("failed");
+                                            }
+                                        }
+                                        result
                                     }
                                     ScopedRequest::Memory(command) => core
                                         .prepare_memory(

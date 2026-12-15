@@ -12,6 +12,7 @@
 //   - `refused`        precondition or system error, with a stable `code`
 
 import { ASK_LIMITS, type AskList } from "../../../../../web/src/hostAsk";
+import type { AdNode, AdRect } from "../agentDesktop";
 
 /**
  * One act call's overall deadline in the desktop host, counted from the
@@ -123,6 +124,12 @@ export type ActRequest = {
   threadId?: number;
   /** The window that conversation was last asked over with the hotkey, kept by the core with the message: the default target. */
   picked?: ActPicked;
+  /**
+   * The caller's turn, by its place in the order its conversation's turns
+   * started (a Hide Bot thread's; a pane caller has none): a read's refs and
+   * the write lock a write takes hold for that turn, until a later one.
+   */
+  turn?: number;
   target?: ActTargetSelector;
   action: ActAction;
 };
@@ -134,6 +141,20 @@ export type PhysicalPoint = {
   unit: "point" | "pixel";
 };
 
+/** Who an element is: its role, name and description, and where it stood in the read it is from. */
+export type ElementIdentity = Pick<AdNode, "role" | "name" | "description" | "bounds">;
+
+/**
+ * Who a screen step was asked about, whole, as the read behind the request
+ * had it: the window's app process and its frame, then the element to
+ * click, or what the wheel scrolls (the pane, then the list in it when that
+ * is another; none for a whole window). Right before the mouse acts, all of
+ * it must be there again (`findTarget`), and no other of the same name
+ * stands in for it. It stays inside the desktop app: an agent's answer does
+ * not carry it (`Takeover.handle`).
+ */
+export type PhysicalTarget = { pid: number; frame: AdRect; parts: ElementIdentity[] };
+
 /** Exact physical action `takeover` asks permission for and runs via `--headed`. */
 export type PhysicalAction =
   | {
@@ -141,6 +162,9 @@ export type PhysicalAction =
       app: string;
       windowId: string;
       windowTitle: string;
+      target: PhysicalTarget;
+      /** The page's address when the window is a browser's, read with the step (`addressOf`): a screen step acts only on the same page. */
+      address?: string;
       ref?: string;
       label: string;
       point: PhysicalPoint;
@@ -150,6 +174,8 @@ export type PhysicalAction =
       app: string;
       windowId: string;
       windowTitle: string;
+      /** The page's address when the window is a browser's, read with the step (`addressOf`): a screen step acts only on the same page. */
+      address?: string;
       ref?: string;
       label: string;
       point: PhysicalPoint;
@@ -160,6 +186,8 @@ export type PhysicalAction =
       app: string;
       windowId: string;
       windowTitle: string;
+      /** The page's address when the window is a browser's, read with the step (`addressOf`): a screen step acts only on the same page. */
+      address?: string;
       ref?: string;
       label: string;
       point: PhysicalPoint;
@@ -170,6 +198,8 @@ export type PhysicalAction =
       app: string;
       windowId: string;
       windowTitle: string;
+      /** The page's address when the window is a browser's, read with the step (`addressOf`): a screen step acts only on the same page. */
+      address?: string;
       ref?: string;
       label: string;
       point?: PhysicalPoint;
@@ -180,11 +210,16 @@ export type PhysicalAction =
       app: string;
       windowId: string;
       windowTitle: string;
+      target: PhysicalTarget;
+      /** The page's address when the window is a browser's, read with the step (`addressOf`): a screen step acts only on the same page. */
+      address?: string;
       ref?: string;
       label: string;
       point: PhysicalPoint;
       direction: ActDirection;
       amount: number;
+      /** No list to scroll was found: the wheel goes to the whole window, at its center where it stands then. */
+      whole?: true;
     };
 
 export type ActReadElement = {
@@ -279,6 +314,8 @@ export type ActResult =
       attempts: ActStepAttempt[];
       physical: PhysicalAction;
       read: ActReadView;
+      /** The screen request `takeover` holds for it and the line its mini and question show (`../physical/`). */
+      takeover?: ActTakeover;
     }
   | {
       status: "refused";
@@ -287,6 +324,12 @@ export type ActResult =
       message: string;
       nextAction: string;
     };
+
+/** A screen request `takeover` opened for a `needs_physical` result: its id and what the step will do, in the operator's language. */
+export type ActTakeover = { id: string; line: string };
+
+/** Where the conversation's screen step stands: still asked or running on each result, then how it ended, carried once (`../physical/`). */
+export type ActScreenOutcome = { id: string; outcome: "asking" | "running" | "done" | "unconfirmed" | "stopped" | "failed" | "declined" | "expired"; did: string };
 
 export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
   "no_target",
@@ -427,6 +470,11 @@ export function parseActRequest(value: unknown): ActRequest | null {
     if (typeof value.threadId !== "number" || !Number.isInteger(value.threadId) || value.threadId <= 0) return null;
     threadId = value.threadId;
   }
+  let turn: number | undefined;
+  if (value.turn !== undefined && value.turn !== null) {
+    if (typeof value.turn !== "number" || !Number.isSafeInteger(value.turn) || value.turn < 0) return null;
+    turn = value.turn;
+  }
   let picked: ActPicked | undefined;
   if (value.picked !== undefined && value.picked !== null) {
     const p = value.picked;
@@ -440,6 +488,7 @@ export function parseActRequest(value: unknown): ActRequest | null {
   return {
     conversationId: value.conversationId,
     ...(threadId === undefined ? {} : { threadId }),
+    ...(turn === undefined ? {} : { turn }),
     ...(picked === undefined ? {} : { picked }),
     ...(target === undefined ? {} : { target }),
     action,
