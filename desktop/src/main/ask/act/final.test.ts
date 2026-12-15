@@ -48,7 +48,7 @@ describe("which steps are hard to undo", () => {
   });
 
   it("takes what only opens something for none: a menu, a part it folds, a dialog an ellipsis promises, a compose box", async () => {
-    for (const more of [{ role: "menubutton" }, { states: ["haspopup"] }, { states: ["collapsed"] }]) expect(await kindOf(page(button("보내기 예약", more)), "보내기 예약")).toBeNull();
+    for (const more of [{ role: "menubutton" }, { states: ["haspopup"] }, { states: ["expanded"] }]) expect(await kindOf(page(button("보내기 예약", more)), "보내기 예약")).toBeNull();
     for (const name of ["삭제…", "Delete..."]) expect(await kindOf(page(node("menuitem", name)), name), name).toBeNull();
     expect(await kindOf(page(node("menuitem", "삭제")), "삭제")).toBe("delete");
     // "답장" opens a box where nothing is written, and sends the one beside it where something is.
@@ -94,7 +94,7 @@ describe("which steps are hard to undo", () => {
 
   it("takes Return in a box for what the button beside it does, a search for none, and Delete on an item for a delete", async () => {
     const chat = page({ role: "group", bounds: WINDOW.bounds, children: [box("메시지", "안녕"), button("전송")] });
-    for (const key of ["return", "shift+enter", "cmd+return"]) expect(await judge(chat, "메시지", { kind: "press", key }), key).toMatchObject({ kind: "send", label: "전송" });
+    for (const key of ["return", "shift+enter", "cmd+return"]) expect(await judge(chat, "메시지", { kind: "press", key }), key).toMatchObject({ kind: "send", label: "전송", press: { kind: "click" }, control: { name: "전송" } });
     const form = page({ role: "form", bounds: WINDOW.bounds, children: [box("이름", "김"), button("등록")] });
     expect(await judge(form, "이름", RETURN)).toMatchObject({ kind: "submit", label: "등록" });
     const search = page({ role: "search", bounds: WINDOW.bounds, children: [box("q", "단축키"), button(" ")] }, box("검색", "단축키"));
@@ -135,10 +135,21 @@ describe("what the card holds", () => {
   it("names the row a delete is for, and holds the same button of another row for another screen", async () => {
     const list = (...names: string[]) => ((place = 0), page(node("list", "파일", names.map((name, n) => node("listitem", "", [text(name), button("삭제", { bounds: { x: 300, y: 40 + n * 40, width: 60, height: 30 } })], { bounds: { x: 0, y: 40 + n * 40, width: 400, height: 30 } })))));
     const asked = await cardFor(list("사진 1", "사진 2"), "삭제");
-    expect(asked).toMatchObject({ kind: "delete", about: "사진 1 삭제", item: "사진1삭제", whole: true });
+    expect(asked).toMatchObject({ kind: "delete", about: "사진 1", item: "사진1삭제", whole: true });
     const same = await cardFor(list("사진 1", "사진 2"), "삭제");
     const other = await cardFor(list("사진 2", "사진 1"), "삭제");
     expect([changedFact(asked.facts, same.facts), changedFact(asked.facts, other.facts)]).toEqual([null, "around"]);
+  });
+
+  // As macOS reads a Chromium page: `collapsed` on every part, and a list's entry as a plain group with its bullet.
+  it("asks and names the row in a page whose reader folds every part and calls an entry a group", async () => {
+    const folded = (tree: AdNode): AdNode => ({ ...tree, states: ["collapsed"], ...(tree.children ? { children: tree.children.map(folded) } : {}) });
+    const list = (...names: string[]) => folded(page(node("list", "", names.map((name) => ({ role: "group", bounds: at(), children: [{ role: "unknown", value: "• ", bounds: at() }, text(name), button("삭제")] })))));
+    const before = list("사진 1", "사진 2", "사진 3");
+    const card = await cardFor(before, "삭제");
+    expect(card).toMatchObject({ kind: "delete", about: "사진 1", whole: true });
+    expect(receiptOf(card, [], before, list("사진 2", "사진 3"), true)).toContain("no longer");
+    expect(await kindOf(folded(page(box("메시지", "안녕"), button("굵게"), button("전송"))), "전송")).toBe("send");
   });
 
   it("holds another room for another screen, and not a new message in the same one", async () => {

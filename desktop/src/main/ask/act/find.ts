@@ -89,6 +89,19 @@ export const SENT_ALONE: ReadonlySet<string> = new Set([...REGION_ROLES, "search
 /** One entry of a list, a table or an outline: a box in it is its own, as a row's name is. */
 export const ENTRY_ROLES: ReadonlySet<string> = new Set(["listitem", "treeitem", "option", "row"]);
 
+/** Parts whose children are entries of one list: what people say, or an app's rows; a pane that only scrolls is none. */
+export const ROWS_ROLES: ReadonlySet<string> = new Set(["list", "listbox", "table", "grid", "outline", "feed", "log"]);
+
+/** The entry of a list the end of `line` sits in, the nearest one: one by its kind, or whatever a list holds, since macOS reads a page's list entry as a plain group. */
+export const entryAround = (line: readonly AdNode[]): AdNode | undefined =>
+  line.filter((node, index) => ENTRY_ROLES.has(node.role) || (index > 0 && ROWS_ROLES.has(line[index - 1]!.role))).at(-1);
+
+/** Every entry of the lists in `tree` (`entryAround`). */
+export function entriesIn(tree: AdNode, inList = false): AdNode[] {
+  const inside = (tree.children ?? []).flatMap((child) => entriesIn(child, ROWS_ROLES.has(tree.role)));
+  return inList || ENTRY_ROLES.has(tree.role) ? [tree, ...inside] : inside;
+}
+
 /**
  * The element acted on, found again in a fresh read: the one node of its
  * role, name and description that covers the same place, and, with `frame`,

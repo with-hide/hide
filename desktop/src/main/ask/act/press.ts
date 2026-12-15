@@ -25,8 +25,8 @@ export const takesPress = (node: AdNode): boolean => PRESSED_ROLES.has(node.role
 /** Roles of one entry of a list, which a reader names by the words in it. */
 const ENTRY_ROLES: ReadonlySet<string> = new Set(["listitem", "treeitem", "option"]);
 
-/** States of a control that opens or folds a part of its own. */
-const OPENING_STATES: ReadonlySet<string> = new Set(["haspopup", "expanded", "collapsed"]);
+/** States of a control that opens or folds a part of its own. `collapsed` tells nothing: macOS reads it on every part of a Chromium page. */
+const OPENING_STATES: ReadonlySet<string> = new Set(["haspopup", "expanded"]);
 
 /**
  * Whether a press on `node` only opens something, whatever it is called: a

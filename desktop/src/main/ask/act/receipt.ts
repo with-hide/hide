@@ -8,12 +8,10 @@ import type { AdNode } from "../agentDesktop";
 import { hiddenByState, nodeRole, ownText } from "../roles";
 import { hasWords, isEditable, readFieldText } from "./box";
 import type { ElementIdentity } from "./contract";
-import { alike, ENTRY_ROLES, findSameNode, nodesWhere, pathTo } from "./find";
+import { alike, ENTRY_ROLES, entriesIn, findSameNode, nodesWhere, pathTo, ROWS_ROLES } from "./find";
 import { entryWords, squash, type FinalCard } from "./final";
 import { saysTaken } from "./finalWords";
 
-/** Lists by their own kind: what people say, or an app's rows; a pane that only scrolls is none. */
-const ROWS_ROLES: ReadonlySet<string> = new Set(["list", "table", "grid", "outline", "feed", "log"]);
 /** Parts drawn over a window that ask something, which an app may open before it does a step. */
 const ASKS_ROLES: ReadonlySet<string> = new Set(["dialog", "alertdialog", "alert", "sheet"]);
 
@@ -98,7 +96,7 @@ function taken(card: FinalCard, boxes: readonly ElementIdentity[], before: AdNod
   return saysTaken(added(ownWords(before), ownWords(after))) ? "the page says it was received" : null;
 }
 
-const entries = (tree: AdNode): string[] => shown(tree).filter((node) => ENTRY_ROLES.has(node.role)).map((node) => squash(entryWords(node))).filter(Boolean);
+const entries = (tree: AdNode): string[] => entriesIn(tree).filter((node) => !hiddenByState(node.states) && !isBar(node)).map((node) => squash(entryWords(node))).filter(Boolean);
 
 /** The item is gone from its list while everything that stood beside it is still there. */
 function itemGone(card: FinalCard, before: AdNode, after: AdNode): string | null {

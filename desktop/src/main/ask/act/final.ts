@@ -17,11 +17,11 @@
 
 import { isDeepStrictEqual } from "node:util";
 import type { AdNode, AdSnapshot } from "../agentDesktop";
-import { hiddenByState, innerText, ownText, nodeRole } from "../roles";
+import { hiddenByState, innerText, ownText, nodeRole, repeatsInnerText } from "../roles";
 import type { PickWindow } from "../pick";
 import { hasWords, isEditable, isSecure, isSetting, normalizeFieldValue, pageAddress, readBox, searches } from "./box";
 import { isActivatingKey, isSendKey, normalizeKeyCombo, type ElementIdentity } from "./contract";
-import { ENTRY_ROLES, nodesWhere, PAGE_ROLES, pathTo } from "./find";
+import { entriesIn, entryAround, nodesWhere, PAGE_ROLES, pathTo } from "./find";
 import { namedBeside, namedIn, saysYes, type FinalKind } from "./finalWords";
 import { namedAct, namedFinal, opens, takesPress } from "./press";
 import { apart, plainKey, sharedParts, type Reached, type ReachedBox } from "./reach";
@@ -57,8 +57,11 @@ function submitOf(tree: AdNode, box: readonly AdNode[]): AdNode | undefined {
   return near.sort((a, b) => b.shared - a.shared)[0]?.node;
 }
 
-/** Every word in `node`, its own name and what its boxes are called and hold left out. */
-const wordsOf = (node: AdNode): string[] => (node.children ?? []).filter((child) => !isEditable(child)).flatMap((child) => [ownText(child, nodeRole(child)), ...wordsOf(child)]);
+/** Every word in `node` once, its own name, what its boxes are called and hold, and `but` left out. */
+const wordsOf = (node: AdNode, but?: AdNode): string[] =>
+  (node.children ?? [])
+    .filter((child) => child !== but && !isEditable(child))
+    .flatMap((child) => (repeatsInnerText(child, child.name ?? "") ? wordsOf(child, but) : [ownText(child, nodeRole(child)), ...wordsOf(child, but)]));
 
 /** What a dialog around the end of `line` asks about, when that is hard to undo. */
 function askedAbout(line: readonly AdNode[]): FinalKind | null {
@@ -88,7 +91,7 @@ async function ofControl(tree: AdNode, control: AdNode, reaching: Reaching): Pro
   return asked ? { kind: asked, control, label, boxes: [], more: false } : null;
 }
 
-async function ofKey(tree: AdNode, key: string, control: AdNode, reaching: Reaching): Promise<Omit<Final, "press"> | null> {
+async function ofKey(tree: AdNode, key: string, control: AdNode, reaching: Reaching): Promise<(Omit<Final, "press"> & { press?: FinalPress }) | null> {
   const line = pathTo(tree, control) ?? [control];
   const inBox = line.findIndex((node) => isEditable(node));
   const last = normalizeKeyCombo(key).split("+").at(-1)!;
@@ -96,10 +99,12 @@ async function ofKey(tree: AdNode, key: string, control: AdNode, reaching: Reach
     if (inBox >= 0) {
       const box = line.slice(0, inBox + 1);
       if (searches(box)) return null;
-      const { boxes, more } = await reaching(box.at(-1)!, false);
+      // The button that does the same is pressed in its place: a key sent to a window behind others may go nowhere.
       const button = submitOf(tree, box);
-      const kind = (button && sendsBeside(button)) ?? (box.some((node) => node.role === "form") ? "submit" : "send");
-      return { kind, control, label: button ? called(button) : "", boxes, more };
+      const pressed = button?.ref_id && !(button.states ?? []).includes("disabled") ? await ofControl(tree, button, reaching) : null;
+      if (pressed) return { ...pressed, press: { kind: "click" } };
+      const { boxes, more } = await reaching(box.at(-1)!, false);
+      return { kind: box.some((node) => node.role === "form") ? "submit" : "send", control, label: "", boxes, more };
     }
     const pressed = await ofControl(tree, control, reaching);
     if (pressed) return pressed;
@@ -119,7 +124,7 @@ async function ofKey(tree: AdNode, key: string, control: AdNode, reaching: Reach
 /** Whether `press` on `control` (for a key, the element with the focus) is hard to undo in this read, and what it is. `said`: the agent says it is. */
 export async function finalOf(tree: AdNode, press: FinalPress, control: AdNode, said: boolean, reaching: Reaching): Promise<Final | null> {
   const found = press.kind === "click" ? await ofControl(tree, control, reaching) : await ofKey(tree, press.key, control, reaching);
-  if (found) return { ...found, press };
+  if (found) return { press, ...found };
   if (!said) return null;
   const { boxes, more } = await reaching(control, true);
   return { kind: boxes.length > 0 ? "submit" : "step", press, control, label: called(control) || (press.kind === "press" ? press.key : ""), boxes, more };
@@ -177,7 +182,7 @@ const entryName = (node: AdNode): string => wordsOf(node).find(hasWords) ?? ownT
 const identityOf = ({ role, name, description, bounds }: AdNode): ElementIdentity => ({ role, name, description, bounds });
 
 /** The entries of the window's lists that are picked. */
-const picked = (tree: AdNode): AdNode[] => nodesWhere(tree, (node) => ENTRY_ROLES.has(node.role) && (node.states ?? []).includes("selected"));
+const picked = (tree: AdNode): AdNode[] => entriesIn(tree).filter((node) => (node.states ?? []).includes("selected"));
 
 /** What tells the room or the document a window shows: its headings outside its lists, whose own come and go with what is said there. */
 function headings(tree: AdNode): string[] {
@@ -216,12 +221,13 @@ export function cardOf(window: PickWindow, snapshot: AdSnapshot, final: Final): 
     if (text !== null) room -= text.length;
     if (shown !== "") texts.push({ name: called(node), text: shown });
   }
-  const held = [...line].reverse().find((node) => ENTRY_ROLES.has(node.role) || ASKING_ROLES.has(node.role));
-  const entry = held && ENTRY_ROLES.has(held.role) ? held : undefined;
+  const entry = entryAround(line);
+  const asking = line.filter((node) => ASKING_ROLES.has(node.role)).at(-1);
+  const held = entry && asking ? (line.indexOf(entry) > line.indexOf(asking) ? entry : asking) : (entry ?? asking);
   const chosen = picked(tree);
   const item = entry ?? (chosen.length === 1 ? chosen[0] : undefined);
   const byWords = (final.kind === "send" || final.kind === "submit") && texts.length > 0;
-  const about = byWords ? "" : (held ? wordsOf(held).filter(hasWords).join(" ") : item ? entryWords(item) : "").replace(/\s+/g, " ").trim();
+  const about = byWords ? "" : (held ? wordsOf(held, final.control) : item ? wordsOf(item) : []).filter((one) => /[\p{L}\p{N}]/u.test(one)).join(" ").replace(/\s+/g, " ").trim();
   const page = line.find((node) => PAGE_ROLES.has(node.role)) ?? tree;
   return {
     kind: final.kind,
@@ -231,7 +237,7 @@ export function cardOf(window: PickWindow, snapshot: AdSnapshot, final: Final): 
     texts,
     whole: final.kind === "delete" || (!cut && !final.more && boxes.every((box) => box.exact) && (texts.length > 0 || final.kind === "pay" || final.kind === "step")),
     about: about.length > ABOUT_MAX ? `${about.slice(0, ABOUT_MAX)}…` : about,
-    item: final.kind === "delete" && item ? squash(entryWords(item)) : null,
+    item: final.kind === "delete" && item && !(asking && held === asking) ? squash(entryWords(item)) : null,
     facts: {
       window: digest([window.id, window.pid]),
       room: digest([window.title, pageAddress(tree), headings(tree), chosen.map(entryName)]),
