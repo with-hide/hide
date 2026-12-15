@@ -96,6 +96,9 @@ const MSAA_SCRIPT = [
   "        }",
   "      }",
   "      if (matches.Count != 1) return matches.Count == 0 ? \"no_match\" : \"ambiguous\";",
+  "      object now; try { now = matches[0].Item1.get_accState(matches[0].Item2); } catch { return \"refused\"; }",
+  "      if (!(now is int)) return \"refused\";",
+  "      if (((int)now & (STATE_READONLY | STATE_INVISIBLE | STATE_UNAVAILABLE)) != 0) return \"refused\";",
   "      try { matches[0].Item1.set_accValue(matches[0].Item2, text); return \"ok\"; } catch { return \"write_failed\"; }",
   "    }",
   "    static void Check(IAccessible acc, object childId, int x, int y, int w, int h, int tol, List<Tuple<IAccessible, object>> matches) {",
@@ -103,7 +106,8 @@ const MSAA_SCRIPT = [
   "        object roleObj = acc.get_accRole(childId);",
   "        if (!(roleObj is int) || (int)roleObj != ROLE_TEXT) return;",
   "        object stateObj = acc.get_accState(childId);",
-  "        int state = stateObj is int ? (int)stateObj : 0;",
+  "        if (!(stateObj is int)) return;",
+  "        int state = (int)stateObj;",
   "        if ((state & (STATE_READONLY | STATE_INVISIBLE | STATE_UNAVAILABLE)) != 0) return;",
   "        int lx, ly, lw, lh;",
   "        acc.accLocation(out lx, out ly, out lw, out lh, childId);",
@@ -137,14 +141,20 @@ const WHEEL_SCRIPT = [
 const WM_MOUSEWHEEL = 0x020a;
 const WM_MOUSEHWHEEL = 0x020e;
 
-/** An MSAA write's answer: written, no editable element at that place, more than one, or the helper failed (logged). */
-export type MsaaOutcome = "ok" | "no_match" | "ambiguous" | "failed";
+/**
+ * An MSAA write's answer: written, no editable element at that place, more
+ * than one, not writable by its state read again right before the write
+ * (`refused`, nothing written), or the helper failed
+ * (logged).
+ */
+export type MsaaOutcome = "ok" | "no_match" | "ambiguous" | "refused" | "failed";
 
 /** What a failed helper run leaves in the log: its exit, whether it timed out, and how much it wrote to stderr, never the text. */
 type FallbackLog = (fields: { helper: "msaa" | "wheel"; code: number | null; timed_out: boolean; stderr_bytes: number; answer: string }) => void;
 
 export type WinBackgroundFallback = {
-  setMsaaValue(windowId: string, bounds: AdRect, value: string): Promise<MsaaOutcome>;
+  /** Within `ms`, the act's time left, never more than `WIN_ACT_DEADLINE_MS`. */
+  setMsaaValue(windowId: string, bounds: AdRect, value: string, ms: number): Promise<MsaaOutcome>;
   postWheel(windowId: string, point: { x: number; y: number }, direction: ActDirection, amount: number): Promise<boolean>;
   stop(): Promise<void>;
 };
@@ -191,7 +201,7 @@ export class WinMsaaFallback implements WinBackgroundFallback {
     });
   }
 
-  async setMsaaValue(windowId: string, bounds: AdRect, value: string): Promise<MsaaOutcome> {
+  async setMsaaValue(windowId: string, bounds: AdRect, value: string, ms: number): Promise<MsaaOutcome> {
     const handle = handleOf(windowId);
     if (!handle) return "failed";
     const encoded = Buffer.from(value, "utf8").toString("base64");
@@ -199,13 +209,13 @@ export class WinMsaaFallback implements WinBackgroundFallback {
       .run(
         "powershell.exe",
         powershellArgs(msaaCommand(handle, bounds)),
-        WIN_ACT_DEADLINE_MS,
+        Math.max(0, Math.min(WIN_ACT_DEADLINE_MS, ms)),
         () => ({ ...this.env(), HIDE_ACT_VALUE_B64: encoded }),
         false,
       )
       .catch(() => null);
     const out = result && result.code === 0 && !result.timedOut ? result.stdout.trim() : "";
-    if (out === "ok" || out === "no_match" || out === "ambiguous") return out;
+    if (out === "ok" || out === "no_match" || out === "ambiguous" || out === "refused") return out;
     this.note("msaa", result);
     return "failed";
   }

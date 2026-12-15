@@ -4,7 +4,7 @@
 // rule is pinned by fast unit tests on every OS.
 
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot } from "../agentDesktop";
-import { buildBundle, isAddress } from "../bundle";
+import { addressOf, buildBundle, isAddress } from "../bundle";
 import { hiddenByState, innerText, isTextRole, nodeRole, ownText, repeatsInnerText } from "../roles";
 import type { PickWindow } from "../pick";
 import { contains, intersect } from "../rect";
@@ -101,7 +101,7 @@ export function buildReadView(input: {
     readAt: input.readAt,
     window: input.window,
     frame: "visible",
-    snapshot: input.snapshot,
+    snapshot: { ...input.snapshot, tree: withoutSecrets(input.snapshot.tree) },
     displays: input.displays.length > 0 ? input.displays : [input.window.bounds],
     inFront: [],
     image: null,
@@ -208,6 +208,10 @@ export type BoxRead = {
   read: boolean;
   /** `text` is exactly all the box holds, so a write over the whole box can be built on it: its value, or text runs alone, with no part of it cut or withheld. */
   exact: boolean;
+  /** The read said nothing of the box, so it is exact only once the box itself answers that it is empty, asked with the write (`ActHost.written`). */
+  asks?: true;
+  /** A password box, which shows nothing of what it holds: written on what is written alone, and never read back. */
+  secret?: true;
 };
 
 const withoutMarks = (text: string): string => text.replace(/[\u200b\ufeff]/g, "");
@@ -216,7 +220,27 @@ const hasWords = (text: string): boolean => withoutMarks(text).trim() !== "";
 const isFilled = (text: string): boolean => withoutMarks(text).replace(/[\r\n]/g, "") !== "";
 
 /** A password box: the reader says it is one and withholds its value, or gives a mask for it. */
-const isSecure = (node: AdNode): boolean => (node.states ?? []).includes("secure");
+/** States a reader gives a box whose words are withheld: a password box (`secure`), or one the system protects (`protected`). */
+export const SECRET_STATES: ReadonlySet<string> = new Set(["secure", "protected"]);
+
+/** A password box, by its states, or by its role or subrole where a reader names it so and gives no state. */
+export const isSecure = (node: Pick<AdNode, "role" | "subrole" | "states">): boolean =>
+  (node.states ?? []).some((state) => SECRET_STATES.has(state)) || /secure|password/i.test(`${node.role} ${node.subrole ?? ""}`);
+
+/** The page's address a window shows (`addressOf`), never read from a password box. */
+export const pageAddress = (tree: AdNode): string | null => addressOf(withoutSecrets(tree));
+
+/** `tree` with what every password box holds left out (its value, its mask and all inside it), for what an agent is handed (`buildReadView`): its name and description stay, so the box can be told. */
+export function withoutSecrets(tree: AdNode): AdNode {
+  if (isSecure(tree)) {
+    const kept: AdNode = { ...tree };
+    delete kept.value;
+    delete kept.children;
+    delete kept.children_count;
+    return kept;
+  }
+  return tree.children ? { ...tree, children: tree.children.map(withoutSecrets) } : tree;
+}
 
 /** Whether everything inside `node` is a text run's own, each said once: what a box's runs joined rebuild exactly. */
 function runsOnly(node: AdNode): boolean {
@@ -267,8 +291,7 @@ export const isWhole = (read: { complete: boolean; tree: AdNode }): boolean => r
  * the words cannot be rebuilt as the box holds them (a link's name, a run
  * said twice, a part the read left out, a value and insides that disagree,
  * spaces included): nothing is written over the whole box then. A page hands each box's words as its value or what is inside,
- * so a page's box (`inPage`) with neither is an empty one (review S2 of
- * round 3).
+ * so a page's box (`inPage`) with neither is an empty one.
  */
 export function readBox(node: AdNode | undefined, inPage = false): BoxRead {
   if (!node) return { text: "", read: false, exact: false };
@@ -286,6 +309,17 @@ export function readBox(node: AdNode | undefined, inPage = false): BoxRead {
   const exact = read && !isSecure(node) && readWhole(node) && agreed;
   return { text, read, exact };
 }
+
+/**
+ * Whether the read of a window says nothing of what `node` holds, and shows
+ * nothing in it but a button's own name (a search box's magnifier): a box
+ * an app's own window draws reads so when it is empty, and when its value
+ * was not given, so the box itself is asked (`ActHost.heldIn`).
+ */
+export const saysNothing = (node: AdNode): boolean => {
+  const shows = (part: AdNode): boolean => part.role !== "button" && (isFilled(ownText(part, nodeRole(part))) || (part.children ?? []).some(shows));
+  return node.value === undefined && !isSecure(node) && readWhole(node) && !(node.children ?? []).some(shows);
+};
 
 /**
  * Whether a box says the same in two reads in both ways a box says its
@@ -824,7 +858,7 @@ function isTabRow(node: AdNode, frame: BrowserFrame): boolean {
  * button, Space, an app's shortcut), and this round sending is the
  * operator's own (review S4): neither runs then, nor when it cannot be told.
  */
-export function boxesHold(snapshot: AdSnapshot): BoxesHold {
+export function boxesHold(snapshot: AdSnapshot, writing?: AdNode): BoxesHold {
   let held: BoxesHold = snapshot.complete ? "empty" : "unknown";
   const frame = browserFrame(snapshot.tree);
   // What `node` sits in: a page, or one of the browser's own parts.
@@ -838,7 +872,7 @@ export function boxesHold(snapshot: AdSnapshot): BoxesHold {
   const walk = (node: AdNode, place: Place, at: Standing) => {
     if (held === "text") return;
     if (isCut(node)) held = "unknown";
-    if (isEditable(node) && node !== frame?.address && !isRowName(node, at) && !(place !== "page" && isEmptySearch(node))) {
+    if (isEditable(node) && node !== writing && node !== frame?.address && !isRowName(node, at) && !(place !== "page" && isEmptySearch(node))) {
       const box = readBox(node, place === "page");
       const wordless = node.value === undefined && !node.children?.length && !isSecure(node);
       const sizeless = node.bounds !== undefined && node.bounds.width <= 0 && node.bounds.height <= 0;
@@ -863,6 +897,9 @@ export const mayHideBox = (read: { complete: boolean; tree: AdNode }): boolean =
 
 /** Whether `node` has the keyboard focus in the read it is from. */
 export const isFocused = (node: AdNode): boolean => (node.states ?? []).includes("focused");
+
+/** Whether `node` is a password box or stands inside one. */
+export const inSecure = (tree: AdNode, node: AdNode): boolean => (pathTo(tree, node) ?? [node]).some(isSecure);
 
 /**
  * The box a message is written in, looked for in the whole read tree (a

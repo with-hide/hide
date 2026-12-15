@@ -13,7 +13,7 @@ import type { AdNode, AdRect, AdSnapshot } from "../agentDesktop";
 import { hiddenByState } from "../roles";
 import { holds, intersect } from "../rect";
 import { isSendControl, type PhysicalPoint, type PhysicalTarget } from "./contract";
-import { alike, barAddress, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, pressSends, scrolls, scrollsOnly, shownWhole, takesPress } from "./ladders";
+import { alike, barAddress, isSecure, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, pressSends, scrolls, scrollsOnly, shownWhole, takesPress } from "./ladders";
 
 export type SceneRead = { window: { pid: number; bounds?: AdRect }; snapshot: AdSnapshot };
 
@@ -47,7 +47,7 @@ const own = (node: AdNode): unknown[] => [
   node.role,
   node.subrole,
   node.name,
-  node.value,
+  ...(isSecure(node) ? [] : [node.value]),
   node.description,
   lasting(node.states),
   [...(node.available_actions ?? [])].sort(),
@@ -174,7 +174,11 @@ export function sceneOf(read: SceneRead, kind: "click" | "scroll", places: reado
     target: {
       pid: read.window.pid,
       frame,
-      parts: parts.map(({ role, name, value, description, states, available_actions, bounds }) => ({ role, name, value, description, states: lasting(states), available_actions, bounds })),
+      // What a password box holds stays out of it, as out of every answer.
+      parts: parts.map((part) => {
+        const { role, name, value, description, states, available_actions, bounds } = part;
+        return { role, name, ...(isSecure(part) ? {} : { value }), description, states: lasting(states), available_actions, bounds };
+      }),
       at: places.map((place) => [...place]),
       around: digest(shownIn(frame, around)),
       line: digest(line.filter((node) => !inAround.has(node)).map(own)),
