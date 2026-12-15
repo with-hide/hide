@@ -699,6 +699,12 @@ const APP_BASE_OPTIONS: &[Opt] = &[
     optional("--window", Key),
     switch("--json"),
 ];
+const APP_FILL_OPTIONS: &[Opt] = &[
+    switch("--replace"),
+    optional("--app", Text),
+    optional("--window", Key),
+    switch("--json"),
+];
 const APP_SCROLL_OPTIONS: &[Opt] = &[
     optional("--amount", Unsigned32),
     optional("--app", Text),
@@ -3797,7 +3803,7 @@ pub const COMMANDS: &[Spec] = &[
         ],
         repeats: None,
         needs_one_of: &[],
-        options: APP_BASE_OPTIONS,
+        options: APP_FILL_OPTIONS,
         rest: Some(Rest::Arguments),
         answers: &[],
         refusals: &[],

@@ -1,4 +1,4 @@
-// Ask with a hotkey, round 2: the contract between `hided` (`hide app`) and
+// Ask with a hotkey: the contract between `hided` (`hide app`) and
 // the desktop host's act module (`desktop/src/main/ask/act/`), and the
 // `needs_physical` payload that `takeover` turns into the permission mini.
 //
@@ -110,7 +110,8 @@ export type ActTargetSelector = {
 
 export type ActAction =
   | { kind: "read" }
-  | { kind: "fill"; ref: string; text: string }
+  /** `replace`: the operator asked for the words in the box to be replaced, or agreed to it. */
+  | { kind: "fill"; ref: string; text: string; replace?: true }
   | { kind: "click"; ref: string }
   | { kind: "scroll"; direction?: ActDirection; ref?: string; amount?: number }
   | { kind: "type"; text: string; ref?: string }
@@ -165,8 +166,6 @@ export type PhysicalTarget = {
   around: string;
   /** What that sits in, up to the window, each by itself. */
   line: string;
-  /** For a click, what reads as the browser's address bar, which is no draft (`browserFrame`): one that comes up or changes while the operator is asked may be a link they wrote. */
-  bar: string;
   /** What else in the window stands at the point. */
   beside: string;
   /** Whether the read was whole. */
@@ -186,6 +185,8 @@ export type PhysicalAction =
       ref?: string;
       label: string;
       point: PhysicalPoint;
+      /** A background press went and nothing it reaches changed: it may have run, so the operator is told to look first and allow only if it did not. */
+      mayHaveRun?: true;
     }
   | {
       kind: "fill";
@@ -197,7 +198,8 @@ export type PhysicalAction =
       ref?: string;
       label: string;
       point: PhysicalPoint;
-      text: string;
+      /** What was to be written; left out for a password box, whose words no answer holds. */
+      text?: string;
     }
   | {
       kind: "type";
@@ -209,7 +211,8 @@ export type PhysicalAction =
       ref?: string;
       label: string;
       point: PhysicalPoint;
-      text: string;
+      /** What was to be written; left out for a password box, whose words no answer holds. */
+      text?: string;
     }
   | {
       kind: "press";
@@ -221,7 +224,8 @@ export type PhysicalAction =
       ref?: string;
       label: string;
       point?: PhysicalPoint;
-      key: string;
+      /** The key; left out when it was for a password box. */
+      key?: string;
     }
   | {
       kind: "scroll";
@@ -303,6 +307,7 @@ export type ActRefusalCode =
   | "element_not_found"
   | "send_by_user"
   | "draft_pending"
+  | "replaces_text"
   | "use_fill"
   | "permission_denied"
   | "unsupported_os"
@@ -357,6 +362,7 @@ export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
   "element_not_found",
   "send_by_user",
   "draft_pending",
+  "replaces_text",
   "use_fill",
   "permission_denied",
   "unsupported_os",
@@ -445,7 +451,8 @@ function parseAction(value: unknown): ActAction | null {
       return { kind: "read" };
     case "fill":
       if (!isActRef(value.ref) || typeof value.text !== "string" || utf8Bytes(value.text) > ACT_MAX_TEXT_BYTES || hasStrayControl(value.text)) return null;
-      return { kind: "fill", ref: value.ref, text: value.text };
+      if (value.replace !== undefined && typeof value.replace !== "boolean") return null;
+      return { kind: "fill", ref: value.ref, text: value.text, ...(value.replace === true ? { replace: true as const } : {}) };
     case "click":
       if (!isActRef(value.ref)) return null;
       return { kind: "click", ref: value.ref };
@@ -533,9 +540,9 @@ function isPhysicalAction(value: unknown): value is PhysicalAction {
       return isPoint(value.point);
     case "fill":
     case "type":
-      return isPoint(value.point) && typeof value.text === "string";
+      return isPoint(value.point) && (value.text === undefined || typeof value.text === "string");
     case "press":
-      return typeof value.key === "string" && (value.point === undefined || isPoint(value.point));
+      return (value.key === undefined || typeof value.key === "string") && (value.point === undefined || isPoint(value.point));
     case "scroll":
       return isPoint(value.point) && typeof value.direction === "string" && DIRECTIONS.has(value.direction) && typeof value.amount === "number" && Number.isInteger(value.amount) && value.amount >= 1;
     default:

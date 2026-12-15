@@ -5,7 +5,7 @@ import type { StepOutcome, StopSignal } from "./step";
 import { MINI_DONE_MS } from "../../../../../web/src/ask/hostMini";
 import { ASKED_WAIT_MS, MAX_ASKING, MAX_OUTCOMES, Takeover } from "./takeover";
 
-const PHYSICAL: PhysicalAction = { kind: "click", app: "KakaoTalk", windowId: "w-1", windowTitle: "Friends", target: { pid: 11, frame: { x: 0, y: 0, width: 9, height: 9 }, parts: [{ role: "button", name: "Search" }], at: [[0]], around: "a", line: "l", bar: "r", beside: "b", complete: true }, label: "Search", point: { x: 1, y: 2, unit: "point" } };
+const PHYSICAL: PhysicalAction = { kind: "click", app: "KakaoTalk", windowId: "w-1", windowTitle: "Friends", target: { pid: 11, frame: { x: 0, y: 0, width: 9, height: 9 }, parts: [{ role: "button", name: "Search" }], at: [[0]], around: "a", line: "l", beside: "b", complete: true }, label: "Search", point: { x: 1, y: 2, unit: "point" } };
 const needsPhysical = (physical: PhysicalAction = PHYSICAL) => ({ status: "needs_physical", changed: false, reason: "no_background_action", message: "m", attempts: [], physical, read: {} });
 const ok = { status: "ok", changed: false, via: "read", observed: "", attempts: [], read: {} };
 
@@ -277,6 +277,23 @@ describe("screen control asks before anything moves", () => {
     await tick();
     await tick();
     expect(ended).toBe(true);
+  });
+
+  it("turned off, lets go what waits, stops the running step and shows nothing more to answer", async () => {
+    const h = harness([needsPhysical(), needsPhysical()]);
+    const first = await opened(h, "thread:4", 4);
+    const second = await opened(h, "thread:7", 7);
+    h.takeover.note(answer(first, true));
+    await tick();
+    // The question still waiting is handed back, to be taken off its thread.
+    expect(h.takeover.off()).toEqual([second]);
+    expect(h.runs[0]!.stop.stopped).toBe(true);
+    expect(h.takeover.note(answer(second, true, "choice", 7))).toEqual({ known: false });
+    h.runs[0]!.finish({ ...done, outcome: "stopped" });
+    await tick();
+    await tick();
+    expect(h.runs).toHaveLength(1);
+    expect(h.takeover.view().kind).not.toBe("asking");
   });
 
   it(`keeps the last outcome of at most ${MAX_OUTCOMES} conversations, dropping the oldest with a log line`, async () => {

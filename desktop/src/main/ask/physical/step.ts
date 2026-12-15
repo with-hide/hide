@@ -1,4 +1,4 @@
-// One screen step the operator allowed (mission-156 takeover, T2): Hide uses
+// One screen step the operator allowed: Hide uses
 // the real mouse for the exact `PhysicalAction` an act call came back with, a
 // click or a wheel scroll, through `agent-desktop --headed` (`headed.ts`).
 // Real keyboard input is not done in this round (operator decision): a step
@@ -20,11 +20,11 @@
 // a wheel goes once.
 
 import { isDeepStrictEqual } from "node:util";
-import type { AdSnapshot, AdWindow } from "../agentDesktop";
-import { addressOf } from "../bundle";
+import type { AdNode, AdSnapshot, AdWindow } from "../agentDesktop";
+import { pageAddress } from "../act/box";
 import type { PhysicalAction, PhysicalPoint } from "../act/contract";
-import type { WindowHolds } from "../act/ladders";
-import { changedPart, SCENE_PARTS, sceneOf } from "../act/scene";
+import type { AskBox, Reach } from "../act/reach";
+import { changedPart, lineTo, SCENE_PARTS, sceneOf } from "../act/scene";
 import { holds } from "../rect";
 
 /** What a screen step drives: agent-desktop's headed commands, in its own unit (points on macOS, pixels on Windows). */
@@ -36,6 +36,8 @@ export type HeadedTool = {
   click(point: PhysicalPoint): Promise<void>;
   wheel(point: PhysicalPoint, dx: number, dy: number): Promise<void>;
   moveCursor(point: PhysicalPoint): Promise<void>;
+  /** What one box of the latest snapshot says it holds when asked itself; null when it says nothing. */
+  value(ref: string): Promise<string | null>;
 };
 
 /** A step the real mouse runs: a click or a wheel scroll. */
@@ -75,16 +77,15 @@ export type StopSignal = { readonly stopped: boolean; restoring: boolean };
 export type StepOptions = {
   cursor: () => PhysicalPoint;
   stop: StopSignal;
-  /** What a click in `window` could send, by the act host's own judge (`ActHost.windowHolds`): Hide's write this turn, or a draft. */
-  holds: (window: AdWindow, snapshot: AdSnapshot) => WindowHolds;
-  /** Moves the mini off `point` before anything else (review S8). */
+  /** What a click on `target` of `window` could send, by the act host's own judge (`ActHost.reach`): Hide's write this turn, or a draft. */
+  holds: (window: AdWindow, snapshot: AdSnapshot, target: AdNode, ask: AskBox) => Promise<Reach>;
+  /** Moves the mini off `point` before anything else. */
   avoid?: (point: PhysicalPoint) => Promise<void>;
 };
 
 /**
  * The step a `needs_physical` result asks for when the real mouse may run it, or null when the operator does it
- * themselves: typing and a key are not done with the real keyboard in this round (operator decision, review S2, S3:
- * keys go out whatever the draft or the conversation became while the operator was asked). Hide never sends at all.
+ * themselves: typing and a key are not done with the real keyboard in this round (operator decision). Hide never sends at all.
  */
 export function screenStep(action: PhysicalAction): ScreenAction | null {
   return action.kind === "click" || action.kind === "scroll" ? action : null;
@@ -117,7 +118,7 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
   const cursor = options.cursor();
   const front = (await tool.windows()).find((window) => window.is_focused) ?? null;
   let refocused = 0;
-  /** The click or the wheel is in flight: a stop then cannot say it did not happen (review S3). */
+  /** The click or the wheel is in flight: a stop then cannot say it did not happen. */
   let acting = false;
   const { point, target: asked } = action;
   const check = () => {
@@ -142,10 +143,12 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
   const unchanged = async (window: AdWindow) => {
     check();
     const snapshot = await tool.snapshot(action.windowId);
-    // A click goes by the act's own rule too (review S1, round 4): never in a window Hide wrote into in a turn still
-    // under way, or while a box of it holds a draft, or that cannot be told (`holds`).
-    if (action.kind === "click" && options.holds(window, snapshot) !== "empty") throw new Halt("draft_pending");
-    if (addressOf(snapshot.tree) !== (action.address ?? null)) throw new Halt("target_changed", "address");
+    if (pageAddress(snapshot.tree) !== (action.address ?? null)) throw new Halt("target_changed", "address");
+    // A click goes by the act's own rule too: never where it reaches a box Hide wrote into in a turn still under way, a
+    // draft, or a box that cannot be told (`holds`); with nothing where it was asked about, the screen is another.
+    const target = lineTo(snapshot.tree, asked.at[0] ?? [])?.at(-1);
+    const ask: AskBox = (box) => (box.ref_id ? tool.value(box.ref_id).catch(() => null) : Promise.resolve(null));
+    if (action.kind === "click" && target && (await options.holds(window, snapshot, target, ask)) !== "clear") throw new Halt("draft_pending");
     const now = sceneOf({ window, snapshot }, action.kind, asked.at, point.unit);
     if (now === "sends") throw new Halt("send_by_user");
     if (now === "ambiguous") throw new Halt("target_ambiguous");
@@ -209,7 +212,7 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
   return { ...result, restored, refocused };
 }
 
-/** A failure's code: agent-desktop's (`AgentDesktopError.code`, a fixed set) or `unknown`, never an error's free text (review M1). */
+/** A failure's code: agent-desktop's (`AgentDesktopError.code`, a fixed set) or `unknown`, never an error's free text. */
 function failureCode(error: unknown): string {
   if (error && typeof error === "object" && "code" in error && typeof (error as { code: unknown }).code === "string") return (error as { code: string }).code;
   return error instanceof Error && error.message === "stopped" ? "stopped" : "unknown";

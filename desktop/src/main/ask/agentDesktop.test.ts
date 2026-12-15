@@ -22,6 +22,11 @@ describe("the reader", () => {
     const home = reader.actFolder(1);
     expect(await reader.actPress("escape", home, { windowId: "w-1" }, 3_000)).toBe("press --window-id w-1 -- escape");
     expect(await reader.actClick("@s1:e2", home, 3_000)).toBe("click --timeout-ms 3000 -- @s1:e2");
+    fs.writeFileSync(file, '#!/bin/sh\nprintf \'{"ok":true,"data":{"value":"%s"}}\' "$*"\n', { mode: 0o755 });
+    expect(await reader.actValue("@s1:e2", home, 3_000)).toBe("get --property value --timeout-ms 3000 -- @s1:e2");
+    // A password box, and one that has no value, answer none, which is not an empty one's answer.
+    fs.writeFileSync(file, '#!/bin/sh\nprintf \'{"ok":true,"data":{"value":null}}\'\n', { mode: 0o755 });
+    expect(await reader.actValue("@s1:e2", home, 3_000)).toBeNull();
     await reader.stop();
   });
 

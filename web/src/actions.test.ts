@@ -523,6 +523,41 @@ describe("input after a confirmed View close", () => {
     } finally { remove(); }
   });
 
+  it("closes the strip's every view in one event, but a document with unsaved text, and then follows the one left", async () => {
+    const { remove, actions, content, sent } = await setup();
+    const { clearDraft, noteDraft } = await import("./editor/draft");
+    const file = (id: string) => ({ id, kind: "file", state: "open", label: id, path: `/repo/${id}`, tab_id: `file:${id}` });
+    const other = { area: { id: "a2", active: "d9", displays: [file("d9")] } };
+    const strip = (displays: object[], active: string) => ({ ...workspace, open: true, tray: { tab_id: "t1", shown: true, count: 0 }, layout: { active_area: "a1", display_count: 5, root: { split: { id: "s1", axis: "row", ratio: 0.5, first: { area: { id: "a1", active, displays } }, second: other } } } });
+    const show = (view: object) => useShellStore.setState({ rest: { ...useShellStore.getState().rest, workspace_view: view } as never });
+    const tab = (id: string, dirty = false) => ({ id: `file:${id}`, kind: "file", label: id, path: `/repo/${id}`, dirty });
+    const page = { id: "d1", kind: "browser", state: "open", label: "d1", url: "", tab_id: null };
+    useShellStore.setState({ editor: { tabs: [tab("clean"), tab("dirty", true), tab("typed"), tab("d9")], active_tab_id: null } as never });
+    show(strip([page, file("clean"), file("dirty"), file("typed")], "d1"));
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frames.push(callback); return 1; });
+    // Typed a moment ago: the core does not call the document dirty yet.
+    noteDraft("file:typed", "new text");
+    try {
+      actions.runViewMenu("close_all_views", "dirty");
+      expect(sent).toEqual([{ schema_version: 2, kind: "view_layout", payload: { workspace, action: "close_many", display_ids: ["d1", "clean"] } }]);
+      content.blur();
+      show(strip([file("dirty"), file("typed")], "dirty"));
+      frames.forEach((callback) => callback(0));
+      expect(document.activeElement).toBe(content);
+    } finally { clearDraft("file:typed"); remove(); }
+  });
+
+  it("leaves the tabs focus mode folds out of the strip", async () => {
+    const { remove, actions, sent } = await setup();
+    const view = frame(["d1", "d2", "d3"], "d1");
+    useShellStore.setState({ rest: { ...useShellStore.getState().rest, workspace_view: { ...view, tray: { ...view.tray, pair: { tab_id: "t1", pane_id: "p1", folded: ["d2"] } } } } as never });
+    try {
+      actions.runViewMenu("close_all_views", "d3");
+      expect(sent.map((event) => event.payload)).toEqual([{ workspace, action: "close_many", display_ids: ["d1", "d3"] }]);
+    } finally { remove(); }
+  });
+
   it("keeps newer input when a delayed close finally removes its View", async () => {
     const { remove, actions, land } = await setup();
     const other = document.querySelector<HTMLInputElement>("[data-other]")!;

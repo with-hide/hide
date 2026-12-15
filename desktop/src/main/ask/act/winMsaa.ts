@@ -1,8 +1,8 @@
 // Windows background fallbacks for apps that ignore or steal focus on UIA:
 //   1. MSAA `IAccessible.set_accValue` for writing an edit box (KakaoTalk,
-//      report-round4-apps.md: 0/934 foreground/focus/pointer changes).
+//      (0/934 foreground/focus/pointer changes).
 //   2. `PostMessage(hwnd, WM_MOUSEWHEEL / WM_MOUSEHWHEEL)` for scrolling a
-//      window that exposes no UIA ScrollPattern or scrollbar (report-round4-apps.md).
+//      window that exposes no UIA ScrollPattern or scrollbar.
 //
 // Both run through the system PowerShell via `SerialChild` -> `spawn.ts` with a
 // tight deadline. The script goes as `-EncodedCommand` (UTF-16LE, base64) and
@@ -18,7 +18,7 @@ import type { ActDirection } from "./contract";
 
 export const WIN_ACT_DEADLINE_MS = 4_000;
 
-/** Bounds tolerance in physical pixels when matching the MSAA edit control (report-round4-apps.md). */
+/** Bounds tolerance in physical pixels when matching the MSAA edit control. */
 const BOUNDS_TOLERANCE_PX = 4;
 
 /**
@@ -96,6 +96,9 @@ const MSAA_SCRIPT = [
   "        }",
   "      }",
   "      if (matches.Count != 1) return matches.Count == 0 ? \"no_match\" : \"ambiguous\";",
+  "      object now; try { now = matches[0].Item1.get_accState(matches[0].Item2); } catch { return \"refused\"; }",
+  "      if (!(now is int)) return \"refused\";",
+  "      if (((int)now & (STATE_READONLY | STATE_INVISIBLE | STATE_UNAVAILABLE)) != 0) return \"refused\";",
   "      try { matches[0].Item1.set_accValue(matches[0].Item2, text); return \"ok\"; } catch { return \"write_failed\"; }",
   "    }",
   "    static void Check(IAccessible acc, object childId, int x, int y, int w, int h, int tol, List<Tuple<IAccessible, object>> matches) {",
@@ -103,7 +106,8 @@ const MSAA_SCRIPT = [
   "        object roleObj = acc.get_accRole(childId);",
   "        if (!(roleObj is int) || (int)roleObj != ROLE_TEXT) return;",
   "        object stateObj = acc.get_accState(childId);",
-  "        int state = stateObj is int ? (int)stateObj : 0;",
+  "        if (!(stateObj is int)) return;",
+  "        int state = (int)stateObj;",
   "        if ((state & (STATE_READONLY | STATE_INVISIBLE | STATE_UNAVAILABLE)) != 0) return;",
   "        int lx, ly, lw, lh;",
   "        acc.accLocation(out lx, out ly, out lw, out lh, childId);",
@@ -134,17 +138,53 @@ const WHEEL_SCRIPT = [
   "if ($ok) { Write-Output 'ok' } else { Write-Output 'failed' }",
 ].join("; ");
 
+/**
+ * A left click posted to the deepest window of `hwnd` at a screen point,
+ * only where its kind took one in the measured table (Chromium's page,
+ * a standard button): mouse move, down and up in that window's own
+ * coordinates, never to its parent too; the pointer and the front window
+ * are not touched. Any other kind (WPF and UWP among them) gets nothing.
+ */
+// PowerShell finds an alias before a function of the same name (`cls` clears the screen), so no function here takes one's name.
+const CLICK_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  "Add-Type -Namespace HideAct -Name Click -MemberDefinition '[StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; } [DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware(); [DllImport(\"user32.dll\")] public static extern bool ScreenToClient(System.IntPtr h, ref POINT p); [DllImport(\"user32.dll\")] public static extern System.IntPtr ChildWindowFromPointEx(System.IntPtr h, POINT p, uint f); [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern int GetClassName(System.IntPtr h, System.Text.StringBuilder s, int n); [DllImport(\"user32.dll\")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l); [DllImport(\"user32.dll\")] public static extern bool IsWindow(System.IntPtr h);'",
+  "[HideAct.Click]::SetProcessDPIAware() | Out-Null",
+  "$top = [System.IntPtr][long]$args[0]",
+  "if (-not [HideAct.Click]::IsWindow($top)) { Write-Output 'nowhere'; exit }",
+  "function kindOf($h) { $s = New-Object System.Text.StringBuilder 128; [HideAct.Click]::GetClassName($h, $s, 128) | Out-Null; $s.ToString() }",
+  "$here = $top",
+  "for ($i = 0; $i -lt 16; $i++) { $p = New-Object HideAct.Click+POINT; $p.X = [int]$args[1]; $p.Y = [int]$args[2]; [HideAct.Click]::ScreenToClient($here, [ref]$p) | Out-Null; $next = [HideAct.Click]::ChildWindowFromPointEx($here, $p, 7); if ($next -eq [System.IntPtr]::Zero -or $next -eq $here) { break }; $here = $next }",
+  "$topKind = kindOf $top; $kind = kindOf $here",
+  "$taken = ($kind -eq 'Button') -or ($kind -eq 'Chrome_RenderWidgetHostHWND') -or (($here -eq $top) -and ($topKind -like 'Chrome_WidgetWin_*'))",
+  "if (-not $taken) { Write-Output 'kind'; exit }",
+  "$p = New-Object HideAct.Click+POINT; $p.X = [int]$args[1]; $p.Y = [int]$args[2]; [HideAct.Click]::ScreenToClient($here, [ref]$p) | Out-Null",
+  "$l = [System.IntPtr][long]((($p.Y -band 0xFFFF) -shl 16) -bor ($p.X -band 0xFFFF))",
+  "$ok = [HideAct.Click]::PostMessage($here, 0x0200, [System.IntPtr]::Zero, $l) -and [HideAct.Click]::PostMessage($here, 0x0201, [System.IntPtr]1, $l) -and [HideAct.Click]::PostMessage($here, 0x0202, [System.IntPtr]::Zero, $l)",
+  "if ($ok) { Write-Output 'sent' } else { Write-Output 'failed' }",
+].join("; ");
+
 const WM_MOUSEWHEEL = 0x020a;
 const WM_MOUSEHWHEEL = 0x020e;
 
-/** An MSAA write's answer: written, no editable element at that place, more than one, or the helper failed (logged). */
-export type MsaaOutcome = "ok" | "no_match" | "ambiguous" | "failed";
+/**
+ * An MSAA write's answer: written, no editable element at that place, more
+ * than one, not writable by its state read again right before the write
+ * (`refused`, nothing written), or the helper failed
+ * (logged).
+ */
+export type MsaaOutcome = "ok" | "no_match" | "ambiguous" | "refused" | "failed";
 
 /** What a failed helper run leaves in the log: its exit, whether it timed out, and how much it wrote to stderr, never the text. */
-type FallbackLog = (fields: { helper: "msaa" | "wheel"; code: number | null; timed_out: boolean; stderr_bytes: number; answer: string }) => void;
+type FallbackLog = (fields: { helper: "msaa" | "wheel" | "click"; code: number | null; timed_out: boolean; stderr_bytes: number; answer: string }) => void;
+
+/** A click posted to a window's own message queue: sent, or why none was (`kind`: not a window kind known to take one; `nowhere`: no window of it at the point). */
+export type PostedClick = "sent" | "kind" | "nowhere" | "failed";
 
 export type WinBackgroundFallback = {
-  setMsaaValue(windowId: string, bounds: AdRect, value: string): Promise<MsaaOutcome>;
+  postClick(windowId: string, point: { x: number; y: number }): Promise<PostedClick>;
+  /** Within `ms`, the act's time left, never more than `WIN_ACT_DEADLINE_MS`. */
+  setMsaaValue(windowId: string, bounds: AdRect, value: string, ms: number): Promise<MsaaOutcome>;
   postWheel(windowId: string, point: { x: number; y: number }, direction: ActDirection, amount: number): Promise<boolean>;
   stop(): Promise<void>;
 };
@@ -170,6 +210,11 @@ export function wheelCommand(handle: string, point: { x: number; y: number }, di
   return `& { ${WHEEL_SCRIPT} } ${handle} ${msg} ${delta} ${Math.round(point.x)} ${Math.round(point.y)}`;
 }
 
+export function clickCommand(handle: string, point: { x: number; y: number }): string {
+  if (!/^\d+$/.test(handle)) throw new Error("a window handle is digits only");
+  return `& { ${CLICK_SCRIPT} } ${handle} ${Math.round(point.x)} ${Math.round(point.y)}`;
+}
+
 export class WinMsaaFallback implements WinBackgroundFallback {
   private readonly child = new SerialChild();
   private readonly env: () => Record<string, string | undefined>;
@@ -181,7 +226,7 @@ export class WinMsaaFallback implements WinBackgroundFallback {
   }
 
   /** Logs a helper run that did not answer as expected (principle 10): the detail stays in the log, the act gets its outcome. */
-  private note(helper: "msaa" | "wheel", result: { code: number | null; timedOut: boolean; stdout: string; stderr: string } | null): void {
+  private note(helper: "msaa" | "wheel" | "click", result: { code: number | null; timedOut: boolean; stdout: string; stderr: string } | null): void {
     this.failed({
       helper,
       code: result?.code ?? null,
@@ -191,7 +236,7 @@ export class WinMsaaFallback implements WinBackgroundFallback {
     });
   }
 
-  async setMsaaValue(windowId: string, bounds: AdRect, value: string): Promise<MsaaOutcome> {
+  async setMsaaValue(windowId: string, bounds: AdRect, value: string, ms: number): Promise<MsaaOutcome> {
     const handle = handleOf(windowId);
     if (!handle) return "failed";
     const encoded = Buffer.from(value, "utf8").toString("base64");
@@ -199,14 +244,24 @@ export class WinMsaaFallback implements WinBackgroundFallback {
       .run(
         "powershell.exe",
         powershellArgs(msaaCommand(handle, bounds)),
-        WIN_ACT_DEADLINE_MS,
+        Math.max(0, Math.min(WIN_ACT_DEADLINE_MS, ms)),
         () => ({ ...this.env(), HIDE_ACT_VALUE_B64: encoded }),
         false,
       )
       .catch(() => null);
     const out = result && result.code === 0 && !result.timedOut ? result.stdout.trim() : "";
-    if (out === "ok" || out === "no_match" || out === "ambiguous") return out;
+    if (out === "ok" || out === "no_match" || out === "ambiguous" || out === "refused") return out;
     this.note("msaa", result);
+    return "failed";
+  }
+
+  async postClick(windowId: string, point: { x: number; y: number }): Promise<PostedClick> {
+    const handle = handleOf(windowId);
+    if (!handle) return "nowhere";
+    const result = await this.child.run("powershell.exe", powershellArgs(clickCommand(handle, point)), WIN_ACT_DEADLINE_MS, this.env, false).catch(() => null);
+    const out = result && result.code === 0 && !result.timedOut ? result.stdout.trim() : "";
+    if (out === "sent" || out === "kind" || out === "nowhere") return out;
+    this.note("click", result);
     return "failed";
   }
 

@@ -72,6 +72,8 @@ describe("act contract", () => {
     // The cap counts UTF-8 bytes, as `hided` does: 6,000 Korean characters are 18,000 bytes, past it.
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "x".repeat(ACT_MAX_TEXT_BYTES + 1) } })).toBeNull();
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "가".repeat(6_000) } })).toBeNull();
+    expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "x", replace: true } })?.action).toEqual({ kind: "fill", ref: "@e1", text: "x", replace: true });
+    expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "x", replace: "yes" } })).toBeNull();
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "가".repeat(5_000) } })).not.toBeNull();
     // A field keeps line breaks and tabs; other control characters are refused.
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "a\n\tb" } })).not.toBeNull();
@@ -126,7 +128,7 @@ describe("act contract", () => {
         app: "Slack",
         windowId: "w-1",
         windowTitle: "Self DM",
-        target: { pid: 1, frame: { x: 0, y: 0, width: 800, height: 600 }, parts: [{ role: "button", name: "Emoji", bounds: { x: 0, y: 0, width: 20, height: 20 } }], at: [[0]], around: "a", line: "l", bar: "r", beside: "b", complete: true },
+        target: { pid: 1, frame: { x: 0, y: 0, width: 800, height: 600 }, parts: [{ role: "button", name: "Emoji", bounds: { x: 0, y: 0, width: 20, height: 20 } }], at: [[0]], around: "a", line: "l", beside: "b", complete: true },
         ref: "@s1:e5",
         label: "Emoji",
         point: { x: 420, y: 680, unit: "point" },
