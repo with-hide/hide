@@ -997,6 +997,14 @@ describe("ActHost", () => {
       const editing = calendar({ rows: [{ states: ["focused"], value: "고치는 중" }, { value: "" }] });
       expect(await pressing({ ownValue: "words", fieldValue: "" }, editing, "@x:check1")).toMatchObject({ code: "pressed" });
       expect(await pressing({ ownValue: "words", fieldValue: "" }, editing, "@x:check0")).toMatchObject({ code: "draft_pending", presses: 0 });
+      // A row is selected by a press on it, or on its cell, whatever its name box holds; the list around it is no row.
+      const named = calendar({ search: { value: "" } });
+      const cellOf = (children: AdNode[]) => children[1]!.children![0]!.children![0]!.children![0]!;
+      Object.assign(cellOf(named), { ref_id: "@x:cell0", name: "달력 0", available_actions: ["Click"] });
+      named[1]!.children![0]!.ref_id = "@x:list";
+      named[1]!.children![0]!.available_actions = ["Click"];
+      expect(await pressing({}, named, "@x:cell0")).toMatchObject({ code: "pressed" });
+      expect(await pressing({}, named, "@x:list")).toMatchObject({ code: "draft_pending", presses: 0 });
     });
 
     it("keeps a box in a form or a dialog to it: what is pressed outside is apart, its own buttons are not", async () => {
@@ -1026,10 +1034,19 @@ describe("ActHost", () => {
       expect(await pressing({}, focused, "", "cmd+n")).toMatchObject({ code: "draft_pending", presses: 0 });
     });
 
+    it("reads once more when the read right before a press stopped short, and presses on what the whole one shows", async () => {
+      const harness = makeHarness({ focus: "none", clickMode: "silent_noop", change: (snapshot) => void Object.assign(snapshot, { tree: { ...snapshot.tree, children: calendar({ search: { value: "" } }) }, complete: harness.world.snapshotSeq !== 2 }) });
+      ok(await harness.act({ conversationId: "thread:12", action: { kind: "read" } }));
+      await harness.act({ conversationId: "thread:12", action: { kind: "click", ref: "@x:day" } });
+      expect(harness.world.clickCalls).toEqual(["@x:day"]);
+    });
+
     it("presses nothing while the read stopped short, wherever the press is", async () => {
       const harness = makeHarness({ focus: "none", clickMode: "silent_noop", change: (snapshot) => void Object.assign(snapshot, { tree: { ...snapshot.tree, children: calendar({ search: { value: "" } }) }, complete: harness.world.snapshotSeq === 1 }) });
       ok(await harness.act({ conversationId: "thread:12", action: { kind: "read" } }));
       expect(await harness.act({ conversationId: "thread:12", action: { kind: "click", ref: "@x:day" } })).toMatchObject({ status: "refused", code: "draft_pending" });
+      // Read twice: once more after the first stopped short.
+      expect(harness.world.snapshotSeq).toBe(3);
       expect(harness.world.clickCalls).toEqual([]);
     });
 
@@ -1319,9 +1336,9 @@ describe("ActHost after a write and around drafts", () => {
     for (const kind of ["press", "click"] as const) {
       it(`refuses a ${kind} beside ${shape}`, async () => {
         const harness = makeHarness({ browser: true, change });
-        await readNow(harness);
+        const view = await readNow(harness);
         // A key that moves nothing: one that types is a write into the box, judged as one.
-        const result = await harness.act({ ...conversation, action: kind === "press" ? { kind, key: "escape" } : { kind, ref: "@s1:e3" } });
+        const result = await harness.act({ ...conversation, action: kind === "press" ? { kind, key: "escape" } : { kind, ref: refOf(view, "Emoji") } });
         expect([result.status, result.status === "refused" && result.code, presses(harness.world)]).toEqual(["refused", "draft_pending", 0]);
       });
     }
@@ -1601,9 +1618,9 @@ describe("ActHost after a write and around drafts", () => {
 
   // Round 1 of #3993's review: each stands for one way a write, a scroll or a lock still missed.
   const typesUnsupported = { fieldValue: "ab", typeMode: "unsupported" as const };
-  const typeInto = async (harness: Harness, ref = "@s1:e2", text = "z") => {
-    await readNow(harness);
-    return harness.act({ ...conversation, action: { kind: "type", ref, text } });
+  const typeInto = async (harness: Harness, ref?: string, text = "z") => {
+    const view = await readNow(harness);
+    return harness.act({ ...conversation, action: { kind: "type", ref: ref ?? refOf(view, "Message"), text } });
   };
 
   it("never writes over a box whose read left a part of it out", async () => {

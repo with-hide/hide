@@ -7,8 +7,9 @@
 // a menu) or in a row of a list, and the press is outside it; the press is in
 // a page the box is not in; or the two share nothing but the window, or a
 // page, as a whole, and the press is on a control that says what it is. A
-// press inside the box, on what holds it, or on a control with no name is
-// never apart. A key goes to what has the focus, and one with a modifier is
+// press on a row, or a part of one, that holds the box selects the row. A
+// press inside the box, on anything else that holds it, or on a control with
+// no name is never apart. A key goes to what has the focus, and one with a modifier is
 // an app's shortcut, which may reach anything in the window.
 
 import type { AdNode, AdSnapshot } from "../agentDesktop";
@@ -46,6 +47,8 @@ function whole(line: readonly AdNode[]): boolean {
 export function apart(box: readonly AdNode[], target: readonly AdNode[]): boolean {
   let shared = 0;
   while (shared < box.length && shared < target.length && box[shared] === target[shared]) shared += 1;
+  // A press on an entry of a list, or on a part of one, that holds the box selects that entry: the box is its name.
+  if (shared === target.length && shared < box.length) return target.some((node) => ENTRY_ROLES.has(node.role));
   // One holds the other, or they are not of one window.
   if (shared === 0 || shared === box.length || shared === target.length) return false;
   if (box.slice(shared).some((node) => SENT_ALONE.has(node.role) || ENTRY_ROLES.has(node.role))) return true;

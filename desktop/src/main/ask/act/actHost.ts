@@ -733,7 +733,18 @@ export class ActHost {
   private async baseline(request: ActRequest): Promise<{ session: ReadSession } | { refusal: ActResult }> {
     const resolved = await this.resolveWindow(request.target);
     if ("refusal" in resolved) return resolved;
-    return { session: await this.readWindow(resolved.window, request.conversationId) };
+    return { session: await this.readNow(resolved.window, request.conversationId) };
+  }
+
+  /**
+   * The window read right before an act: once more when that read stopped
+   * short and a whole one still fits, since a window's first read after a
+   * while takes its reader longest (macOS Calendar: about 5 s cold, under 2 s
+   * after).
+   */
+  private async readNow(window: PickWindow, conversationId: string): Promise<ReadSession> {
+    const first = await this.readWindow(window, conversationId);
+    return first.snapshot.complete || !this.timeFor() ? first : this.readWindow(window, conversationId);
   }
 
   /**
@@ -1001,7 +1012,7 @@ export class ActHost {
     if ("refusal" in found) return found.refusal;
     if (this.sends(found.session, found.node)) return sendByUser("This control sends");
     // The window as it is now, right before the press.
-    const session = await this.readWindow(found.window, request.conversationId);
+    const session = await this.readNow(found.window, request.conversationId);
     // Only what stands in the window's frame is pressed, in the background too: a copy of a page beside the window is never the target, and a row out of view is scrolled to first.
     const node = findSameNode(session.snapshot.tree, found.node, session.window.bounds);
     if (!node?.ref_id) return this.outOfView(session, found.node) ? outOfFrame() : gone();
@@ -1390,7 +1401,7 @@ export class ActHost {
     // A key goes to what has the focus now, whatever ref names: the window is read now, and the focused element is the key's receiver (review S4).
     const named = ref ? await this.requireLatestRef(ref, request) : null;
     if (named && "refusal" in named) return named.refusal;
-    const base = named ? { session: await this.readWindow(named.window, request.conversationId) } : await this.baseline(request);
+    const base = named ? { session: await this.readNow(named.window, request.conversationId) } : await this.baseline(request);
     if ("refusal" in base) return base.refusal;
     const session: ReadSession = base.session;
     const node: AdNode | undefined = session.view.focus ? session.nodesByRef.get(session.view.focus.ref) : undefined;
