@@ -7213,33 +7213,63 @@ mod tests {
 
     #[test]
     fn replies_wait_while_the_agent_is_off_and_leave_once_when_it_returns() {
-        let root = tempfile::tempdir().unwrap();
-        let (mut runtime, received) = runtime(root.path());
-        event(&mut runtime, "desk_select", json!({"agent":"pi"}));
-        assert!(say(&mut runtime, json!({"text":"first"})));
-        let first = sent(&received);
-        opened(&mut runtime, AdapterId::PI);
-        runtime.test_seat_report(SeatReport::TurnEnded {
-            tag: first.tag,
-            outcome: TurnOutcome::Done,
-        });
-        kit_on(&mut runtime, &["claude-code"]);
-        for _ in 0..2 {
-            assert!(say(&mut runtime, json!({"text":"held","intent":"once"})));
+        for missing in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = runtime(root.path());
+            event(&mut runtime, "desk_select", json!({"agent":"pi"}));
+            assert!(say(&mut runtime, json!({"text":"first"})));
+            let first = sent(&received);
+            opened(&mut runtime, AdapterId::PI);
+            runtime.test_seat_report(SeatReport::TurnEnded {
+                tag: first.tag,
+                outcome: TurnOutcome::Done,
+            });
+            if missing {
+                runtime.desk_report(Report::Availability(vec![(
+                    AdapterId::PI,
+                    DeskAgentState::CliMissing,
+                    Some("pi".into()),
+                )]));
+            } else {
+                kit_on(&mut runtime, &["claude-code"]);
+            }
+            for _ in 0..2 {
+                assert!(say(&mut runtime, json!({"text":"held","intent":"once"})));
+            }
+            assert_eq!(page(&runtime).queued.len(), 1);
+            let asks = &runtime.snapshot.desk_threads.as_ref().unwrap().asks;
+            assert_eq!(asks.len(), 1);
+            assert_eq!(asks[0].thread, first.thread);
+            assert!(
+                received
+                    .try_iter()
+                    .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_))))
+            );
+            if missing {
+                runtime.desk_report(Report::Availability(vec![(
+                    AdapterId::PI,
+                    DeskAgentState::Ready,
+                    Some("pi".into()),
+                )]));
+            } else {
+                kit_on(&mut runtime, &["claude-code", "pi"]);
+            }
+            let resumed = sent(&received);
+            assert_eq!(
+                (resumed.adapter, resumed.text.as_str()),
+                (AdapterId::PI, "held")
+            );
+            assert!(page(&runtime).queued.is_empty());
+            assert!(
+                runtime
+                    .snapshot
+                    .desk_threads
+                    .as_ref()
+                    .unwrap()
+                    .asks
+                    .is_empty()
+            );
         }
-        assert_eq!(page(&runtime).queued.len(), 1);
-        assert!(
-            received
-                .try_iter()
-                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_))))
-        );
-        kit_on(&mut runtime, &["claude-code", "pi"]);
-        let resumed = sent(&received);
-        assert_eq!(
-            (resumed.adapter, resumed.text.as_str()),
-            (AdapterId::PI, "held")
-        );
-        assert!(page(&runtime).queued.is_empty());
     }
 
     #[test]
