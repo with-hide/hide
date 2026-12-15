@@ -142,6 +142,20 @@
 }
 
 /*
+ * The small ask window's card opening from where Hide's face stood beside the pointer, its top left corner
+ * (`FACE_OFFSET` in `desktop/static/pick.js`), each time it stops being folded.
+ */
+@theme inline {
+  --animate-ask-unfold: ask-unfold calc(var(--motion-ask-unfold) * 1s) ease-out 1;
+}
+@keyframes ask-unfold {
+  from {
+    transform: scale(0.35);
+    opacity: 0;
+  }
+}
+
+/*
  * A status mark's one circle (`MarkCircle`, StatusMark, MissionNodeMark): a
  * change of state moves its colour and its fill over --motion-status-change
  * seconds, so a ring filling into a dot or a grey dot turning orange is seen

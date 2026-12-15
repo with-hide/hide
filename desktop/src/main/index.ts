@@ -21,9 +21,9 @@ import { AppSystem } from "./ask/notes/appSystem";
 import { MiniWindow } from "./ask/mini/miniWindow";
 import { HeadedAgentDesktop, runScreenStep, screenLine, SCREEN_PATH, Takeover } from "./ask/physical";
 import { coordsFor } from "./ask/coords";
-import { AskHotkey, askAccelerator, askChord, askHotkeyFile, askSupported } from "./ask/hotkey";
+import { AskHotkey, AskSwitch, askAccelerator, askChord, askHotkeyFile, askSupported } from "./ask/hotkey";
 import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
-import { watchLastWindow } from "./resident";
+import { staysWithoutWindow, watchLastWindow } from "./resident";
 import { WindowFrames } from "./ask/winFrames";
 import { MacStack } from "./ask/stack";
 import type { AskArrowItem, AskHotkeyItem } from "./menu";
@@ -61,23 +61,30 @@ if (!app.requestSingleInstanceLock()) {
     // An unpackaged build's live check presses the hotkey from a second launch; a packaged app takes only the chord.
     if (!app.isPackaged && argv.includes(`--${ASK_PRESS_SWITCH}`)) {
       log.event("ask.press_switch", {});
-      void ask?.press();
+      if (askOn()) void ask?.press();
       return;
     }
     host.reopen("second-instance");
   });
   app.on("activate", () => host.reopen("activate"));
-  // B7, D4: closing the last window leaves the app running on every system,
-  // so Ask with a hotkey answers with no window open; Windows and Linux reopen
-  // and quit from the tray. A ready update is installed by quitting then
-  // (macOS and Windows), and the core and its agents keep running.
+  // B7, D4: closing the last window leaves the app running on macOS, and on
+  // Windows and Linux while Ask with a hotkey is on, so its chord answers with
+  // no window open; there the tray reopens and quits, and with the hotkey off
+  // the app quits as it did before. A ready update is installed by quitting
+  // then (macOS and Windows), and the core and its agents keep running.
   // Ask with a hotkey's own windows waiting hidden do not count, so they never keep a ready update from installing (`resident.ts`).
   let ask: AskHost | null = null;
   let act: ActHost | null = null;
   let mini: MiniWindow | null = null;
   let headed: HeadedAgentDesktop | null = null;
   let screenControl: Takeover | null = null;
-  const lastWindowCheck = watchLastWindow(app, () => BrowserWindow.getAllWindows(), (window) => (ask?.owns(window) ?? false) || (mini?.owns(window) ?? false) || (arrow?.owns(window) ?? false), () => host.installOnWindowClose(), () => app.quit());
+  let hotkey: AskHotkey | null = null;
+  let arrow: PressArrow | null = null;
+  let appSystem: AppSystem | null = null;
+  // Settings › Labs' switch, and the app menu's and the tray's while it is on; null on a system without the feature. Every part of the feature asks this one whether it is on.
+  let askSwitch: AskSwitch | null = null;
+  const askOn = () => askSwitch?.on ?? false;
+  const lastWindowCheck = watchLastWindow(app, () => BrowserWindow.getAllWindows(), (window) => (ask?.owns(window) ?? false) || (mini?.owns(window) ?? false) || (arrow?.owns(window) ?? false), () => staysWithoutWindow(process.platform, askOn()), () => host.installOnWindowClose(), () => app.quit());
 
   // Ask with a hotkey (D1, D5): the reader the app ships, the switch, and the session they drive; none on a system without the feature.
   const readerFile = askSupported(process.platform)
@@ -85,24 +92,19 @@ if (!app.requestSingleInstanceLock()) {
     : null;
   if (askSupported(process.platform) && !readerFile) log.event("ask.reader_missing", { packaged: app.isPackaged });
   const chord = askChord(process.platform);
-  let hotkey: AskHotkey | null = null;
   let tray: HostTray | null = null;
-  let arrow: PressArrow | null = null;
-  let appSystem: AppSystem | null = null;
-  const arrowItem = (): AskArrowItem | undefined => (arrow && hotkey?.on ? { on: arrow.on, toggle: (on) => (arrow?.set(on), showMenu(current, true)) } : undefined);
-  const askItem = (): AskHotkeyItem | undefined => (hotkey ? { on: hotkey.on, chord, toggle: (on) => setHotkey(on) } : undefined);
-  const setHotkey = (on: boolean) => {
-    const outcome = hotkey?.set(on);
-    if (outcome === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
-    // The overlay is kept ready only while the chord can open it.
-    if (outcome === "on") ask?.warm();
-    else {
-      ask?.cool();
-      host.endScreenAsks(screenControl?.off() ?? []);
-      arrow?.stop();
+  // The tray is there while the app stays with no window (`staysWithoutWindow`): on Windows and Linux while the hotkey is on.
+  const syncTray = () => {
+    const wanted = hasTray(process.platform) && staysWithoutWindow(process.platform, askOn());
+    if (wanted && !tray) tray = new HostTray(trayIconFile(__dirname), () => host.reopen("tray"));
+    else if (!wanted && tray) {
+      tray.destroy();
+      tray = null;
     }
-    showMenu(current, true);
   };
+  // In the menus only while it is on, to turn it off there too: off, only Settings › Labs names it (operator, 2026-12-15).
+  const arrowItem = (): AskArrowItem | undefined => (arrow && askOn() ? { on: arrow.on, toggle: (on) => (arrow?.set(on), showMenu(current, true)) } : undefined);
+  const askItem = (): AskHotkeyItem | undefined => (askOn() ? { on: true, chord, toggle: (on) => askSwitch?.set(on) } : undefined);
   app.on("before-quit", () => {
     hotkey?.stop();
     arrow?.stop();
@@ -128,7 +130,7 @@ if (!app.requestSingleInstanceLock()) {
   let desk = false;
   const showMenu = (registry: readonly Command[], force = false) => {
     current = registry;
-    const key = JSON.stringify([language.language, desk, registry.map((command) => command.electron), hotkey?.on, arrow?.on]);
+    const key = JSON.stringify([language.language, desk, registry.map((command) => command.electron), askOn(), arrow?.on]);
     if (key === shown && !force) return;
     shown = key;
     Menu.setApplicationMenu(
@@ -155,6 +157,9 @@ if (!app.requestSingleInstanceLock()) {
     showMenu(resolved.registry);
   });
 
+  // Settings asks on every system; one without the feature has no switch, so it answers none and the page is not there.
+  const shell = host.serveAskHotkey(() => askSwitch?.status() ?? null, (on) => askSwitch?.set(on));
+
   app.whenReady().then(
     () => {
       // `hide app` reaches the act module through the host's gateway on every system; with none it refuses `unsupported_os`.
@@ -174,10 +179,10 @@ if (!app.requestSingleInstanceLock()) {
         };
         arrow = new PressArrow(arrowFile(app.getPath("userData")), makeArrowWindow, (point) => (process.platform === "win32" ? screen.screenToDipPoint(point) : point));
         appSystem = new AppSystem(process.platform, () => readerEnvironment(env.inherited));
-        const notes = new AppNotes({ file: appNotesFile(app.getPath("userData")), on: () => hotkey?.on ?? false, system: appSystem, log });
+        const notes = new AppNotes({ file: appNotesFile(app.getPath("userData")), on: askOn, system: appSystem, log });
         host.serveAppNotes(notes);
         act = new ActHost({
-          on: () => hotkey?.on ?? false,
+          on: askOn,
           platform: process.platform,
           ownPid: process.pid,
           reader,
@@ -227,12 +232,18 @@ if (!app.requestSingleInstanceLock()) {
           log,
         });
         screenControl = takeover;
+        // Its own, so a press never waits behind an act's read, and its end never cancels one.
+        const standing = process.platform === "darwin" ? new MacStack() : null;
         ask = new AskHost({
           log,
           reader,
           frames: process.platform === "win32" ? new WindowFrames(() => readerEnvironment(env.inherited)) : null,
-          stack,
+          stack: standing,
           notes,
+          appIcon: standing && (async (pid) => {
+            const file = await standing.appPath(pid);
+            return file === null ? null : app.getFileIcon(file, { size: "normal" });
+          }),
           daemonUrl: () => host.daemonUrl(),
           openHide: () => host.openHideBot(),
           language: () => ({ code: language.language, t: language.t }),
@@ -243,11 +254,31 @@ if (!app.requestSingleInstanceLock()) {
           showInactive,
         });
         hotkey = new AskHotkey(globalShortcut, askAccelerator(process.platform), askHotkeyFile(app.getPath("userData")), log, () => void ask?.press());
-        const started = hotkey.start();
-        if (started === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
-        if (started === "on") ask.warm();
+        // The small window's page is loaded from the core before a press needs it.
+        host.listenAttached(() => ask?.attached());
+        askSwitch = new AskSwitch(hotkey, chord, {
+          // The overlay and the small window are kept ready only while the chord can open them.
+          on: () => {
+            ask?.warm();
+            syncTray();
+          },
+          off: () => {
+            ask?.turnOff();
+            // What waited for the operator's word goes with it, its question taken off its thread, and so does the press's arrow.
+            host.endScreenAsks(screenControl?.off() ?? []);
+            arrow?.stop();
+            syncTray();
+            // With no window open, nothing keeps the app on Windows and Linux.
+            lastWindowCheck();
+          },
+          changed: (status) => {
+            showMenu(current, true);
+            shell.tell(status);
+          },
+        });
+        // Only someone who had turned it on is told at launch that another app holds the chord; Settings says it on the switch's own row.
+        if (askSwitch.start() === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
       }
-      if (hasTray(process.platform)) tray = new HostTray(trayIconFile(__dirname), () => host.reopen("tray"));
       showMenu(current, true);
       host.start();
     },

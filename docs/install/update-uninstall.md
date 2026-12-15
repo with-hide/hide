@@ -19,7 +19,7 @@ Only an app that has this behavior follows the line: 1.2.8 and earlier show an o
 
 - **Restart** in the Help menu, or **Restart now** in Settings > About, closes the window, installs the update and opens the new version.
 - Without that, macOS and Windows install it the next time you quit hide, and the next launch is the new version.
-  On macOS and Windows, closing hide's last window while an update is ready quits hide to install it, since the app otherwise keeps running with no window.
+  On macOS and Windows, closing hide's last window while an update is ready quits hide to install it, since the app otherwise keeps running with no window (on Windows, while Ask with a hotkey is on; with it off the close quits anyway).
 - Linux installs it only when you choose Restart, after the system asks for your password; cancel the prompt and the update stays ready.
 
 Settings > About shows the update row under the hide version: up to date with when it last looked and **Check now**, looking, downloading with its progress, ready with **Restart now**, or that it could not look or download with **Check again**; the reason is in the app's log.

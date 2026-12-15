@@ -1,6 +1,6 @@
 # Settings: general, notifications, skills, missions and Hide AI
 
-- Code: `web/src/settings.ts`, `web/src/settingsCopy.ts`, `web/src/settings/SettingsCopy.tsx`, `web/src/settings/SignInCommand.tsx`, `web/src/settings/MachineKit.tsx`, `web/src/settings/GeneralTab.tsx`, `web/src/settings/OpeningGroup.tsx`, `web/src/settings/NotificationsTab.tsx`, `web/src/settings/AboutTab.tsx`, `web/src/settings/SkillsTab.tsx`, `web/src/settings/HideAiTab.tsx`, `hide-core/src/settings_copy.rs`, `hide-core/src/runtime/settings_copy.rs`
+- Code: `web/src/settings.ts`, `web/src/settingsCopy.ts`, `web/src/settings/SettingsCopy.tsx`, `web/src/settings/SignInCommand.tsx`, `web/src/settings/MachineKit.tsx`, `web/src/settings/GeneralTab.tsx`, `web/src/settings/OpeningGroup.tsx`, `web/src/settings/NotificationsTab.tsx`, `web/src/settings/AboutTab.tsx`, `web/src/settings/LabsTab.tsx`, `web/src/settings/AppNotes.tsx`, `web/src/askHotkey.ts`, `web/src/settings/SkillsTab.tsx`, `web/src/settings/HideAiTab.tsx`, `hide-core/src/settings_copy.rs`, `hide-core/src/runtime/settings_copy.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Settings: each machine's install kit
@@ -8,7 +8,7 @@
 Settings opens as one modal, from ⌘,, the sidebar's gear (the rail's, when the rail holds it; its tooltip says `이 Mac 설정` while a device reached over SSH or WSL alone is in front) and the desktop menu's Settings…; while a paired computer's screen stands in front, ⌘, and the rail's gear alike open that computer's Settings on its screen (B20), and this window's own open once its own tile is in front again, about 880 wide (`--size-settings-sheet-w`) and as wide and tall as the window allows with the window inset (`--size-settings-sheet-window-inset`) clear on every side (PRD settings-left-nav B1, B13).
 Its left is a list of pages and its right the chosen page; the list keeps its width (`--size-settings-nav-w`) and its place while only the page scrolls, down to the smallest window, 720×480 (B12, B13).
 The title above the list names the computer whose settings these are, as the window names it: `이 Mac 설정` (`이 PC 설정` on Windows) on that machine's own window, and on a screen another machine shows of it the name the showing window calls it by (`window 설정`), which the core's machine group says too; that screen runs inside the other machine's window, so its own system is never read from that window (`settings.titleOf`, `ownMachineName` in `web/src/screenMachine.ts`, operator decision 2026-11-19).
-The list reads, top to bottom: the group name `App` with General, Notifications, Usage, Devices and Shortcuts, the group name the core's machine goes by (`This Mac`, as the sidebar calls it, and its name on a window of a machine whose core runs elsewhere, since Hide AI and GitHub are the core's machine's) with Agents, Delegation, Skills & MCP, Hide AI, Mission, Bots, External connections and GitHub, and About followed by Privacy apart at the list's foot (B2).
+The list reads, top to bottom: the group name `App` with General, Notifications, Usage, Devices and Shortcuts (and Labs last, where the desktop app has something in it, [Labs](#labs)), the group name the core's machine goes by (`This Mac`, as the sidebar calls it, and its name on a window of a machine whose core runs elsewhere, since Hide AI and GitHub are the core's machine's) with Agents, Delegation, Skills & MCP, Hide AI, Mission, Bots, External connections and GitHub, and About followed by Privacy apart at the list's foot (B2).
 Its top inset uses `spacing-sm` and group labels use `spacing-xs` above and below, so the additional Usage page fits at 720×480 with the default Interface text without shrinking row targets.
 When Interface text makes the list overflow, its grouped pages scroll independently while About and Privacy stay pinned at the foot; every page remains reachable by pointer or keyboard, and scrolling either the list or the page does not move the other.
 Each page has its mark and its name, the names are the same in every language, and a group name is a label, never a page.
@@ -16,8 +16,21 @@ The chosen page has the selection fill; Up and Down move through the list and sh
 A page has its title and no description line (B4); Skills & MCP is the one exception, with one line under its title that its head's controls share (the visual the operator approved on 2026-11-20).
 While another machine than the window's is selected, a small device chip beside the page title names it and says that selecting it changes where files, Git and panes run, not where Settings are kept; with This Mac selected the chip is absent and no sentence about ownership is shown, and on a window of a machine whose core runs elsewhere This Mac is that machine and the core's machine has the chip.
 Esc and the close button close Settings and leave the screen under it as it was (B14).
-Settings › 봇 holds what every Hide bot shares: `봇 사용`, on unless the operator saved it off (PRD external-connections D-42), where tasks run and the conversation cap ([Hide Bot](hide-bot.md#settings)); Labs is gone, and every way in that opened Labs opens 봇 (B43; [Outside connections](external-connections.md#settings--봇)).
+Settings › 봇 holds what every Hide bot shares: `봇 사용`, on unless the operator saved it off (PRD external-connections D-42), where tasks run and the conversation cap ([Hide Bot](hide-bot.md#settings)); a link to the Labs page that once held that switch opens 봇 (B43; [Outside connections](external-connections.md#settings--봇)).
 Settings opens on General unless the way in names a page: Explorer's and a device row's Add device open Devices with its Add dialog in front, Memory's and Factory's Hide AI links open Hide AI, and the first-run wizard's phone link opens Devices with its phone group in view (B11; operator review 2026-11-23); a link inside a page, such as Mission's `용도별 모델 열기`, moves the open sheet to the page it names the same way, since the page shown is the shell's one `settingsTab` (`web/src/ui.ts`).
+
+### Labs
+
+Settings › 실험실 (`Labs`, the App group's last page) holds features a person turns on themselves before they are everyone's (operator decision, 2026-12-15).
+It has one feature now: `단축키로 묻기` with its chord as a keycap (⌘⇧Space, Ctrl+Shift+Space on Windows), one line of what it does, and its switch, off at first ([Ask with a hotkey](ask-hotkey.md#the-switch-and-the-resident-app)).
+The switch is the desktop app's own (`ask-hotkey.json`), read and turned over the bridge (`hideHost.askHotkey`), so it moves when the app says so, also when the app menu or the tray turned it off.
+When another app holds the chord the switch stays off and the row says so in the warning colour (`다른 앱이 ⌘⇧Space 단축키를 쓰고 있어서 켤 수 없어요.`), until it can be turned on; macOS refuses no chord, so the line is seen on Windows.
+While the switch is on and Hide has learned something about an app, one folded line stands under it, `앱별로 알게 된 것 N개`, N being the apps; it opens the plain list of them, the one used last first: the app's name, the lines agents left, how many tries its counts are of, and `지우기`, with `모두 지우기` at the foot ([What Hide learns about each app](ask-window.md#what-hide-learns-about-each-app)).
+What is deleted does not come back, so each delete is pressed twice in place: the first press turns it into `정말 지우기`, and looking elsewhere turns it back.
+With nothing learned, or the switch off, there is no such line.
+The page is there only in the macOS and Windows desktop app's own window; a browser tab, the phone, Linux and another computer's screen have no Labs page at all, rather than an empty one (`settingsGroups`).
+
+Check: `web/src/settings/LabsTab.test.tsx`, `web/src/settings/AppNotes.test.tsx`, `desktop/src/main/ask/hotkey.test.ts` (the switch), `desktop/e2e/ask-labs.spec.ts` (nothing of it in the app before it is turned on or after it is turned off, and what was learned about an app deleted from the page).
 
 ### Copying settings from the window's computer
 

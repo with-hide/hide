@@ -675,33 +675,5 @@
   "phone remove": {
     "line": "Disconnects a paired phone, by its name or the id hide phone list shows.",
     "example": "hide phone remove 'My iPhone'"
-  },
-  "app read": {
-    "line": "Reads the picked app window (or the frontmost window of --app) through Hide's desktop host and returns fresh element refs valid for this read.",
-    "example": "hide app read --app Calendar"
-  },
-  "app fill": {
-    "line": "Writes text into an input field by its ref using background-first accessibility steps, re-reads to verify, and stops at the box without sending.",
-    "example": "hide app fill @s1:e2 'Hello'"
-  },
-  "app click": {
-    "line": "Presses a button or control by its ref in the background and re-reads to verify the change, returning needs_physical if physical input is required.",
-    "example": "hide app click @s1:e5"
-  },
-  "app scroll": {
-    "line": "Brings an element ref into view or scrolls in a direction (up, down, left, right) using background scroll steps and re-reads to confirm movement.",
-    "example": "hide app scroll down --amount 5"
-  },
-  "app type": {
-    "line": "Types text into a field in the target app window and re-reads to verify the input.",
-    "example": "hide app type 'notes' --ref @s1:e2"
-  },
-  "app press": {
-    "line": "Sends a key combo (such as escape or tab) to the target app window and re-reads to confirm; Return/Enter, and Space on a send control, are refused: sending is the operator's own.",
-    "example": "hide app press escape"
-  },
-  "app note": {
-    "line": "Leaves one short line about how the target app works, kept on this computer, which the next hotkey conversation over that app starts with.",
-    "example": "hide app note 'The + button opens a box; type the title there'"
   }
 }
