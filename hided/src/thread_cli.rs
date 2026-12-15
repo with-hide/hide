@@ -649,6 +649,46 @@ mod tests {
     }
 
     #[test]
+    fn opening_and_stopping_work_name_the_thread_and_refusals_name_the_next_step() {
+        let open =
+            parse(args(&["open", "--intent", "edit-4", "--brief", "change the file"]).iter())
+                .unwrap();
+        assert_eq!(
+            open.command,
+            DeskThreadCommand::Open {
+                brief: "change the file".into(),
+                intent: "edit-4".into()
+            }
+        );
+        let stop = parse(args(&["stop", "#7", "--json"]).iter()).unwrap();
+        assert!(stop.json);
+        assert_eq!(stop.command, DeskThreadCommand::Stop { thread: 7 });
+        for (command, expected) in [
+            (open.command, "opened thread #7"),
+            (stop.command, "stopped thread #7"),
+        ] {
+            assert_eq!(
+                draw(&command, &json!({"thread":7}), Spelling::Thread, 0).trim(),
+                expected
+            );
+        }
+        for invalid in [
+            &["open", "--brief", "a", "--intent", "-x"][..],
+            &["stop", "0"],
+            &["stop", "3", "--device", "other"],
+        ] {
+            assert!(parse(args(invalid).iter()).is_err());
+        }
+        for hint in [
+            crate::server::delivery_next_action("desk_open_thread"),
+            hide_core::missions::next_action("desk_open_thread"),
+        ] {
+            assert!(hint.contains("hide thread open --brief"));
+        }
+        assert!(crate::desk_talk::next_action("desk_posts_full").contains("eight threads"));
+    }
+
+    #[test]
     fn a_thread_is_named_bare_or_with_its_mark_and_a_wrong_form_is_the_usage() {
         for number in ["12", "#12"] {
             let cli = parse(args(&["read", number, "--before", "40", "--json"]).iter()).unwrap();

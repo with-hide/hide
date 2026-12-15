@@ -3072,7 +3072,8 @@ impl Runtime {
         let facts = self.desk_all_thread_facts();
         let none = Facts::default();
         self.desk.threads.sweep(|line| {
-            line.reporting || has_work(line, facts.get(&line.number).unwrap_or(&none))
+            (line.reporting && line.last_reply.is_some())
+                || has_work(line, facts.get(&line.number).unwrap_or(&none))
         });
     }
 

@@ -82,7 +82,7 @@ pub(super) struct Parent {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Owed {
     id: String,
-    kind: String,
+    wakes: bool,
     at_ms: u64,
     from: String,
     /// Its sender waits for an answer (a `request` or a `block`).
@@ -105,14 +105,6 @@ fn first_line(text: &str) -> String {
         .chars()
         .take(LINE_CHARS)
         .collect()
-}
-
-impl Owed {
-    /// A progress letter never wakes a thread; it is read with the next
-    /// turn that starts for another reason (B16).
-    fn wakes(&self) -> bool {
-        self.kind != "progress"
-    }
 }
 
 /// One ask of a root of a thread's work.
@@ -394,7 +386,11 @@ impl Runtime {
             };
             let owed = || Owed {
                 id: letter.id.clone(),
-                kind: letter.kind.clone(),
+                // Replies to a conversation's instructions are background
+                // context. Only the result receipt can call the room back.
+                wakes: letter.kind != "progress"
+                    && !(letter.sender.desk_thread_on(node).is_some()
+                        && self.desk.threads.exempt(thread)),
                 at_ms: letter.created_at_unix_ms,
                 from: letter.sender.pane_id.clone(),
                 waiting: letter.waiting_answer,
@@ -994,9 +990,9 @@ impl Runtime {
         let parent = &self.desk.parent;
         let told = parent.told.get(&line.number);
         let letter = parent.letters.get(&line.number).is_some_and(|letters| {
-            letters.iter().any(|owed| {
-                owed.wakes() && told.is_none_or(|told| !told.letters.contains(&owed.id))
-            })
+            letters
+                .iter()
+                .any(|owed| owed.wakes && told.is_none_or(|told| !told.letters.contains(&owed.id)))
         });
         // While the thread's own question about a session waits for the
         // operator, that session's prompt is what it asked about: it wakes
@@ -1096,7 +1092,7 @@ impl Runtime {
             }
             return letters
                 .iter()
-                .find(|owed| owed.wakes())
+                .find(|owed| owed.wakes)
                 .map(|owed| SessionCall::letter(owed, true));
         }
         if !self.desk_rests_for_sessions(line, facts) {

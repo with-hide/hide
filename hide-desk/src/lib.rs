@@ -534,6 +534,28 @@ mod tests {
         assert!(first.ends_with("The operator's message:\n아까 그거 이어서"));
     }
 
+    #[test]
+    fn a_new_session_sees_which_seat_opens_work_and_which_does_it() {
+        for conversation in [true, false] {
+            let mut guide = Guide::new_session(None, Recent::default()).with_bot(BotBrief {
+                conversation,
+                ..Default::default()
+            });
+            let message = guide.message(Placement::PerTask, Kind::Message, "fix it");
+            assert_eq!(
+                message.contains("You are in the lasting conversation"),
+                conversation
+            );
+            for command in [
+                "hide thread open --brief",
+                "hide letter send hide:thread:",
+                "hide thread stop",
+            ] {
+                assert!(message.contains(command), "{command}");
+            }
+        }
+    }
+
     /// PRD Hide Bot 2 B9, B25, B26: a made bot's new session is told its
     /// name, default project, words and Memory before the threads, and the
     /// default bot with nothing set is told nothing more than before.

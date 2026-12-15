@@ -238,6 +238,106 @@ mod tests {
     use crate::model::{DeskThreadAskedIn, DeskThreadOpenedBy};
 
     #[test]
+    fn a_letter_reopens_the_same_thread_once_and_its_answer_waits_for_a_room_turn() {
+        use crate::delivery::{mailbox, worker::Worker};
+        use crate::handle::ChangeNotifier;
+        use crate::model::DeskItem;
+        use std::sync::{Arc, Mutex};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, rx) = started(root.path());
+        let thread = runtime.test_new_thread();
+        call(
+            &mut runtime,
+            json!({"send":{"source":"conversation","text":"tell it"}}),
+        )
+        .unwrap();
+        let room = sent(&rx);
+        let caller = crate::workspace_control::desk_caller_id(opened(&mut runtime, room.adapter));
+        let device = runtime.node.as_str().to_owned();
+        let context = crate::desk::desk_context(&device);
+        let target = Actor::desk_thread(thread, &device);
+        let sender = Actor::desk_thread(room.thread, &device);
+        let core = Arc::new(Mutex::new(runtime));
+        let (_worker, client) = Worker::store(
+            Arc::downgrade(&core),
+            ChangeNotifier::noop(),
+            root.path().join("state/delivery.sqlite3"),
+        )
+        .unwrap();
+        {
+            let mut runtime = core.lock().unwrap();
+            runtime.install_delivery_client(client);
+            runtime.hand_test_desk(Arc::downgrade(&core), ChangeNotifier::noop());
+        }
+        let send = || {
+            let command = mailbox::Command::Send {
+                target: target.pane_id.clone(),
+                intent: "tell".into(),
+                body: "recheck the file".into(),
+                kind: "request".into(),
+                now: false,
+                force: false,
+            };
+            let prepared = core
+                .lock()
+                .unwrap()
+                .prepare_delivery(&device, &caller, &context, None, command)
+                .unwrap();
+            prepared.run(std::time::Duration::from_secs(5)).unwrap()
+        };
+        let first = send();
+        assert_eq!(first["id"], send()["id"]);
+        let mut runtime = core.lock().unwrap();
+        let work = sent(&rx);
+        assert_eq!(work.thread, thread);
+        assert!(work.text.contains("recheck the file"));
+        let id = first["id"].as_str().unwrap();
+        let items = runtime.test_thread_items(room.thread).unwrap();
+        let count = items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item, DeskItem::Handed { thread: Some(n), letter_id: Some(key), .. }
+                    if *n == thread && key == id
+                )
+            })
+            .count();
+        assert_eq!(count, 1);
+        let items = runtime.test_thread_items(thread).unwrap();
+        let count = items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item, DeskItem::Letter { thread: Some(n), letter_id: key, .. }
+                    if *n == room.thread && key == id
+                )
+            })
+            .count();
+        assert_eq!(count, 1);
+        let mut ledger = runtime.delivery_state().unwrap().as_ref().clone();
+        mailbox::send(
+            &mut ledger,
+            &target,
+            &sender,
+            "checked",
+            "checked twice",
+            "reply",
+            Some(id.into()),
+            crate::links::now_ms(),
+        )
+        .unwrap();
+        runtime.delivery_ledger = Ok(Arc::new(ledger.clone()));
+        runtime.desk_note_letters(&ledger);
+        assert!(!runtime.desk_owes(runtime.desk.threads.line(room.thread).unwrap()));
+        assert!(
+            runtime
+                .test_thread_input(room.thread)
+                .unwrap()
+                .contains("checked twice")
+        );
+    }
+
+    #[test]
     fn only_the_room_can_open_under_its_reply_and_address_or_stop_its_work() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, rx) = started(root.path());
@@ -316,7 +416,7 @@ mod tests {
         assert_eq!(
             items
                 .iter()
-                .filter(|item| matches!(item,DeskItem::Reply{id,..} if *id==origin.item))
+                .filter(|item| matches!(item, DeskItem::Reply { id, .. } if *id == origin.item))
                 .count(),
             1
         );
