@@ -6761,6 +6761,7 @@
                 "actor_identity_conflict",
                 "device_unavailable",
                 "pane_close_failed",
+                "desk_open_thread",
                 "spawn_busy"
             ],
             "repeats_at_most": null,
@@ -9757,6 +9758,7 @@
                 "mission_full",
                 "mission_projects_loading",
                 "mission_project_unknown",
+                "desk_open_thread",
                 "mission_thread_project_unknown",
                 "mission_thread_session",
                 "mission_cap_out_of_range"
@@ -13442,6 +13444,69 @@
         },
         {
             "answers": [],
+            "arguments": [],
+            "command": "thread open",
+            "options": [
+                {
+                    "name": "--brief",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "name": "--intent",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "desk_conversation_only",
+                "desk_posts_full",
+                "desk_thread_unsaved"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "thread",
+                    "value": {
+                        "type": "thread"
+                    }
+                }
+            ],
+            "command": "thread stop",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "desk_conversation_only",
+                "thread_not_found",
+                "desk_thread_taken"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
             "arguments": [
                 {
                     "name": "question",
@@ -14036,7 +14101,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:1d0103cae0f6cf30a19f19bd43e07855f4d641590a783a8f391c8f62ca117498",
+    "digest": "sha256:b95efb130b29702aaf4d1a2e6c036c7373ec685a4723bb7d9ecf4dcf4d9de9be",
     "envelopes": {
         "access": {
             "answer": "value",
