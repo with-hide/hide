@@ -192,6 +192,23 @@ impl Runtime {
                     name: self.desk_bot_name(&bot).ok_or("desk_bot_unknown")?,
                 };
                 if let Some(thread) = self.desk.threads.by_intent(intent, Some(&opener)) {
+                    let same_turn = self
+                        .desk
+                        .threads
+                        .line(thread)
+                        .and_then(|line| line.origin)
+                        .is_some_and(|origin| {
+                            Some(origin.item) == turn.anchor && origin.conversation == room
+                        });
+                    if !same_turn
+                        || !self
+                            .desk
+                            .threads
+                            .body(thread)
+                            .is_some_and(|body| body.head.text == *brief)
+                    {
+                        return Err("intent_conflict".into());
+                    }
                     return Ok((
                         json!({"thread":thread}),
                         self.desk.threads.changed_written(thread),
@@ -390,11 +407,32 @@ mod tests {
             .is_err()
         );
         let mut last = n;
-        // The room is exempt from the seat limit. One runs and eight wait.
-        for i in 2..=9 {
+        assert_eq!(
+            run(
+                &mut runtime,
+                DeskThreadCommand::Open {
+                    brief: "something else".into(),
+                    intent: "1".into()
+                }
+            ),
+            Err("intent_conflict".into())
+        );
+        // One runs, four bot starts wait and four operator places remain.
+        for i in 2..=5 {
             last = run(&mut runtime, open(i)).unwrap();
         }
-        assert_eq!(run(&mut runtime, open(10)), Err("desk_posts_full".into()));
+        assert_eq!(
+            run(&mut runtime, open(6)),
+            Err("desk_bot_posts_full".into())
+        );
+        for i in 0..4 {
+            call(
+                &mut runtime,
+                json!({"send":{"text":format!("mine {i}"),"start":"new"}}),
+            )
+            .unwrap();
+        }
+        assert_eq!(run(&mut runtime, open(7)), Err("desk_posts_full".into()));
         assert_eq!(
             run(&mut runtime, DeskThreadCommand::Stop { thread: last }),
             Ok(last)

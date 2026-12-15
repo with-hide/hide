@@ -706,16 +706,8 @@ impl Runtime {
             if left_out {
                 return Err("desk_command_left_out");
             }
-            let waiting = self
-                .desk
-                .threads
-                .lines()
-                .filter(|line| line.line_since_ms.is_some() && line.last_reply.is_none())
-                .count();
-            if source != Some(crate::model::DeskThreadSource::Conversation)
-                && waiting >= threads::POSTS_WAITING_MAX
-            {
-                return Err("desk_posts_full");
+            if source != Some(crate::model::DeskThreadSource::Conversation) {
+                self.desk.threads.admit_post(false)?;
             }
         }
         Ok(())

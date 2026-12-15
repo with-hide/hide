@@ -36,6 +36,8 @@ use crate::model::{
 /// New posts that may wait for a seat; the next is refused
 /// `desk_posts_full` and stays in the box (B23).
 pub(super) const POSTS_WAITING_MAX: usize = 8;
+/// Across all bots, leave half the line for direct posts and automations.
+const BOT_POSTS_WAITING_MAX: usize = POSTS_WAITING_MAX / 2;
 
 /// What Hide lists of the projects threads record, as the catalog said at
 /// its last move ([`Runtime::desk_projects_moved`]): the one judge of
@@ -331,6 +333,26 @@ impl Threads {
 
     pub(super) fn bodies_mut(&mut self) -> impl Iterator<Item = &mut ThreadBody> {
         self.bodies.values_mut()
+    }
+
+    pub(super) fn admit_post(&self, by_bot: bool) -> Result<(), &'static str> {
+        let mut waiting = 0;
+        let mut bots = 0;
+        for line in self.lines().filter(|line| {
+            !line.is_conversation() && line.line_since_ms.is_some() && line.last_reply.is_none()
+        }) {
+            waiting += 1;
+            if matches!(line.opener, crate::model::DeskThreadOpener::Bot { .. }) {
+                bots += 1;
+            }
+        }
+        if waiting >= POSTS_WAITING_MAX {
+            Err("desk_posts_full")
+        } else if by_bot && bots >= BOT_POSTS_WAITING_MAX {
+            Err("desk_bot_posts_full")
+        } else {
+            Ok(())
+        }
     }
 
     pub(super) fn newest(&self) -> Option<u64> {

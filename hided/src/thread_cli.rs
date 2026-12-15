@@ -254,7 +254,13 @@ pub fn next_action(code: &str) -> &'static str {
         "invalid_request" => {
             "Check hide thread arguments: --limit 1-100, a thread number above 0, a question of at most 2 KiB with at most 6 options of 200 bytes"
         }
-        "desk_conversation_only" => "Open or stop work from this bot's conversation",
+        "desk_conversation_only" => {
+            "Open work when the operator next writes in this bot's conversation, or stop work from there"
+        }
+        "intent_conflict" => "Choose a new --intent for a different task or turn",
+        "desk_bot_posts_full" => {
+            "Tell the operator four bot threads are waiting and try again after one starts"
+        }
         "desk_posts_full" => {
             "Tell the operator eight threads are waiting and try again when a seat opens"
         }
@@ -685,6 +691,9 @@ mod tests {
         ] {
             assert!(hint.contains("hide thread open --brief"));
         }
+        assert!(next_action("desk_bot_posts_full").contains("four bot threads"));
+        assert!(next_action("intent_conflict").contains("new --intent"));
+        assert!(next_action("desk_conversation_only").contains("operator next writes"));
         assert!(crate::desk_talk::next_action("desk_posts_full").contains("eight threads"));
     }
 

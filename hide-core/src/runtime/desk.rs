@@ -1634,14 +1634,10 @@ impl Runtime {
         {
             return Err("desk_command_left_out");
         }
-        let waiting = self
-            .desk
-            .threads
-            .lines()
-            .filter(|line| line.line_since_ms.is_some() && line.last_reply.is_none())
-            .count();
-        if !centre && waiting >= threads::POSTS_WAITING_MAX {
-            return Err("desk_posts_full");
+        if !centre {
+            self.desk
+                .threads
+                .admit_post(matches!(opener, crate::model::DeskThreadOpener::Bot { .. }))?;
         }
         let at_ms = crate::links::now_ms();
         // The default bot's threads name none, so an older Hide reads them
@@ -3296,7 +3292,7 @@ impl Runtime {
         held.quiet_since_ms = crate::links::now_ms();
         let thread = turn.thread;
         let conducting = self.desk_mission_running(thread);
-        if cut.is_some()
+        if cut == Some(SessionEnd::Interrupted)
             && let Some(line) = self.desk.threads.line_mut(thread)
         {
             line.reporting = false;

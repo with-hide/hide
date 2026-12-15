@@ -13472,6 +13472,16 @@
             ],
             "refusals": [
                 "desk_conversation_only",
+                "desk_not_running",
+                "no_agent",
+                "agent_not_ready",
+                "desk_threads_unreadable",
+                "desk_conversation_unreadable",
+                "item_not_found",
+                "intent_conflict",
+                "desk_bot_posts_full",
+                "desk_command_left_out",
+                "message_size",
                 "desk_posts_full",
                 "desk_thread_unsaved"
             ],
@@ -13499,6 +13509,8 @@
             ],
             "refusals": [
                 "desk_conversation_only",
+                "desk_not_running",
+                "desk_thread_unsaved",
                 "thread_not_found",
                 "desk_thread_taken"
             ],
