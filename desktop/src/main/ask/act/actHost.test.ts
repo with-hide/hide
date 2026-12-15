@@ -789,10 +789,10 @@ describe("ActHost", () => {
 
   it("posts a click for a row where nothing in it takes a press of its own, else judges what it would land on", async () => {
     const box = (width: number, x = 20) => ({ x, y: 100, width, height: 30 });
-    const press = async (inside: AdNode[], { draft = "", postMode = "took", entry = {} }: { draft?: string; postMode?: FakeWorld["postMode"]; entry?: Partial<AdNode> } = {}) => {
+    const press = async (inside: AdNode[], { draft = "", into = "메모", postMode = "took", entry = {} }: { draft?: string; into?: string; postMode?: FakeWorld["postMode"]; entry?: Partial<AdNode> } = {}) => {
       const harness: Harness = makeHarness({ focus: "none", clickMode: "silent_noop", postMode, change: (snapshot) => {
         const done = harness.world.posted.length > 0 && postMode === "took";
-        const words: AdNode = { ref_id: "@x:words", role: "textfield", name: "메모", value: draft, available_actions: ["SetValue", "TypeText"], bounds: { x: 20, y: 20, width: 400, height: 30 } };
+        const words: AdNode = { ref_id: "@x:words", role: "textfield", name: into, value: draft, available_actions: ["SetValue", "TypeText"], bounds: { x: 20, y: 20, width: 400, height: 30 } };
         snapshot.tree.children = [{ role: "dialog", name: done ? "열림" : "찾기", bounds: { x: 0, y: 0, width: 800, height: 600 }, children: done ? [] : [words, { ref_id: "@x:entry", role: "option", name: "결과 줄", available_actions: ["Click"], bounds: box(400), children: inside, ...entry }] }];
       } }, "win32");
       ok(await harness.act({ conversationId: "thread:13", action: { kind: "read" } }));
@@ -814,16 +814,15 @@ describe("ActHost", () => {
       // But never one that is hard to undo: no click by place makes such a step.
       expect(await press([inner("button", bounds)])).toEqual({ answer: "send_by_user", at: [], reader: 0 });
     }
-    // Beside words someone wrote, a button or a group with no name may send them: none is where the click goes.
+    // Beside words someone wrote, a button or a group with no name may send them, wherever it is drawn: asked about first. One that says it deletes is only gone around.
     for (const bounds of [box(100, 170), box(400), undefined]) {
       for (const role of ["button", "group", "image"]) {
-        for (const name of ["", "삭제"]) {
-          const pressed = await press([inner(role, bounds, name)], { draft: "알림" });
-          if (bounds?.width === 100) {
-            expect(pressed, `${role} ${name}`).toMatchObject({ answer: "ok", reader: 0 });
-            expect(pressed.at[0]!.x < 170 || pressed.at[0]!.x > 270, `${role} ${name}`).toBe(true);
-          } else expect(pressed, `${role} ${name}`).toEqual({ answer: "send_by_user", at: [], reader: 0 });
-        }
+        expect(await press([inner(role, bounds, "")], { draft: "알림" }), role).toEqual({ answer: "needs_confirm", at: [], reader: 0 });
+        // A search's words are no draft, so its results go on, whatever is drawn in them.
+        expect(await press([inner(role, bounds, "")], { draft: "알림", into: "찾기" }), role).toMatchObject({ answer: "ok", reader: 0 });
+        const beside = await press([inner(role, bounds)], { draft: "알림" });
+        if (bounds?.width !== 100) expect(beside, role).toEqual({ answer: "send_by_user", at: [], reader: 0 });
+        else expect([beside.answer, beside.at[0]!.x < 170 || beside.at[0]!.x > 270], role).toEqual(["ok", true]);
       }
       // A search's result with its link, as most are, goes on.
       expect(await press([inner("link", bounds, "알림 채널")], { draft: "알림" })).toMatchObject({ answer: "ok", reader: 0 });

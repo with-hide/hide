@@ -154,7 +154,7 @@ const SPOTS = [0.125, 0.875, 0.25, 0.75] as const;
  * takes a press of its own is drawn there (a delete button in a row) and
  * another place has none, or has only a part that may be the element's own
  * (`isOwnControl`). What it lands on there is judged too
- * (`ActHost.landsOnFinal`). `refused` says whether a place cannot be clicked at all.
+ * (`ActHost.byPlace`). `refused` says whether a place cannot be clicked at all.
  */
 function clickPoint(node: AdNode, shown: AdRect, middle: PhysicalPoint, refused: (point: PhysicalPoint) => boolean): PhysicalPoint {
   const cost = (point: PhysicalPoint): number => {
@@ -213,7 +213,7 @@ export function sceneOf(read: SceneRead, kind: "click" | "confirmed" | "scroll",
     return standing.some((node) => takesPress(node) && !line.includes(node) && !inside.has(node)) ? "covered" : null;
   };
   if (refusedAt(standingAt(middle)) === "covered") return "covered";
-  const point = kind === "click" ? clickPoint(first!, shown, middle, (place) => refusedAt(standingAt(place)) !== null) : middle;
+  const point = kind !== "scroll" ? clickPoint(first!, shown, middle, (place) => refusedAt(standingAt(place)) !== null) : middle;
   const refused = refusedAt(standingAt(point));
   if (refused) return refused;
   const beside = standingAt(point).filter((node) => !line.includes(node) && !inAround.has(node));

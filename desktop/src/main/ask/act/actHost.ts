@@ -53,10 +53,11 @@ import {
 } from "./contract";
 import { fieldValueMatches, findComposer, heldOnOneLine, inSecure, insertedInto, isEditable, isWritable, mayHideBox, normalizeFieldValue, pageAddress, readBox, readFieldText, sameBox, saysNothing, searches, type BoxRead } from "./box";
 import { detectScrollChange, detectUiChange } from "./change";
-import { alike, findSameNode, followList, indexNodes, inPage, insideFrame, isFocused, isNodeVisible, isWhole, pathTo, pinList, shownWhole, type PinnedList } from "./find";
+import { alike, findSameNode, followList, indexNodes, inPage, insideFrame, isFocused, isNodeVisible, isWhole, nodesWhere, pathTo, pinList, shownWhole, type PinnedList } from "./find";
 import { askedWords, cardOf, changedFact, dialogFact, finalOf, sameRoom, yesOf, type Final, type FinalFact, type FinalPress, type Reaching } from "./final";
 import { openedOver, receiptOf } from "./receipt";
-import { pressedByMouse } from "./press";
+import { hiddenByState } from "../roles";
+import { actOf, pressedByMouse, takesPress, tellsItself } from "./press";
 import { reachOf, type AskBox, type Reached } from "./reach";
 import { directionToward, findScrollbar, findScrollContainer, listAround, nextScrollbarValue, scrollsOnly } from "./scroll";
 import { resolveTargetWindow, type PickedTarget } from "./target";
@@ -561,13 +562,23 @@ export class ActHost {
 
   /** Whether a click on `target` is hard to undo in the read right before it, by the one judge (`finalOf`): what a screen step may never make (`../physical/step.ts`). */
   async hardToUndo(window: { id: string; pid: number }, snapshot: AdSnapshot, target: AdNode, point: PhysicalPoint, ask?: AskBox): Promise<boolean> {
-    return this.landsOnFinal(target, point, (node) => finalOf(snapshot.tree, { kind: "click" }, node, false, (one, sends) => this.reach(window, snapshot, one, ask, sends)), true);
+    const judge = (node: AdNode) => finalOf(snapshot.tree, { kind: "click" }, node, false, (one, sends) => this.reach(window, snapshot, one, ask, sends));
+    return ((await judge(target)) ?? (await this.byPlace(target, point, judge))) !== null;
   }
 
-  /** Whether a click at `point` lands on something in `target` that is hard to undo, such as a button drawn in a row; with `itself`, or on `target`. */
-  private async landsOnFinal(target: AdNode, point: PhysicalPoint, judge: (node: AdNode) => Promise<Final | null>, itself = false): Promise<boolean> {
-    for (const node of [...(itself ? [target] : []), ...drawnAt(target, point)]) if (await judge(node)) return true;
-    return false;
+  /**
+   * What a click by place on `target` may do beside what `target` itself does:
+   * the first step hard to undo among what it lands on at `point`, and what
+   * in it does not say what it does, wherever that is drawn. A control that
+   * says something else, or that the click goes beside, adds nothing.
+   */
+  private async byPlace(target: AdNode, point: PhysicalPoint, judge: (node: AdNode) => Promise<Final | null>): Promise<Final | null> {
+    const there = drawnAt(target, point);
+    for (const node of [...there, ...nodesWhere(target, (part) => part !== target && takesPress(part) && !there.includes(part) && actOf(part) === null && !tellsItself(part) && !hiddenByState(part.states))]) {
+      const final = await judge(node);
+      if (final) return final;
+    }
+    return null;
   }
 
   /** What `press` on `node` of the read `at` does when that is hard to undo (`finalOf`), its boxes asked through the act's own reader. */
@@ -1493,8 +1504,11 @@ export class ActHost {
     // What the next press would reach is judged by the read it goes by, as the first one was.
     const turned = await this.final(latest, press, at.node, said);
     if (turned) return this.needsConfirm(latest, turned, said);
-    // From here a click goes to a place, and so to whatever of the element's own stands there.
-    if (await this.landsOnFinal(at.node, asked.point, (part) => this.final(latest, press, part, false))) return sendByUser();
+    // From here a click goes to a place, and so to whatever of the element's own stands there: one that may be hard to undo is asked about as the agent's own mark is.
+    if (await this.byPlace(at.node, asked.point, (part) => this.final(latest, press, part, false))) {
+      const marked = await this.final(latest, press, at.node, true);
+      if (marked) return this.needsConfirm(latest, marked, true);
+    }
     // A read that stopped short may leave out what stands over the place: no click is posted on it.
     if (this.deps.platform === "win32" && this.deps.winFallback && latest.snapshot.complete && this.fallbackFits()) {
       const point = asked.point;
