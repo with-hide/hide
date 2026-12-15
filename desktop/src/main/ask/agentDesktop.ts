@@ -282,6 +282,28 @@ export class AgentDesktop {
     return typeof value === "string" ? value : null;
   }
 
+  /**
+   * Runs `job` as one turn of the reader's line (`SerialChild.hold`): every
+   * command it gives through `run` (agent-desktop's arguments, refs from
+   * `homeDir`'s latest snapshot) runs before any read queued meanwhile, so
+   * a write is checked and made with nothing between. Bounded by `ms` as a
+   * whole.
+   */
+  async actUnit<T>(homeDir: string, ms: number, job: (run: (args: readonly string[]) => Promise<unknown>) => Promise<T>): Promise<T> {
+    const until = Date.now() + ms + CHILD_SLACK_MS;
+    const env = () => {
+      if (!this.owned.has(homeDir)) this.owned.set(homeDir, null);
+      return { ...this.env(), AGENT_DESKTOP_HOME: homeDir };
+    };
+    try {
+      return await this.child.hold((run) => job(async (args) => readEnvelope(await run(this.file, args, ACTION_DEADLINE_MS + CHILD_SLACK_MS, env))), until);
+    } catch (error) {
+      if (error instanceof Cancelled) throw new AgentDesktopError("read", "stopped");
+      if (error instanceof NotStarted) throw new AgentDesktopError("read", "not_started");
+      throw error;
+    }
+  }
+
   /** One act verb with its options, then `--` and its words, bounded by `ms` (at most `ACTION_DEADLINE_MS`). */
   private runAction(verb: readonly string[], words: readonly string[], homeDir: string, ms: number): Promise<unknown> {
     const t = within(ms, ACTION_DEADLINE_MS);

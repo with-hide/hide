@@ -3,6 +3,7 @@
 
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot } from "../agentDesktop";
 import { buildBundle } from "../bundle";
+import { withoutSecrets } from "./box";
 import type { PickWindow } from "../pick";
 import { ACT_READ_LIMITS, utf8Bytes, type ActReadView } from "./contract";
 
@@ -22,7 +23,7 @@ export function buildReadView(input: {
     readAt: input.readAt,
     window: input.window,
     frame: "visible",
-    snapshot: input.snapshot,
+    snapshot: { ...input.snapshot, tree: withoutSecrets(input.snapshot.tree) },
     displays: input.displays.length > 0 ? input.displays : [input.window.bounds],
     inFront: [],
     image: null,

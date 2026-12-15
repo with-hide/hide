@@ -4,7 +4,7 @@
 import type { AdNode, AdRect } from "../agentDesktop";
 import { isTextRole, nodeRole, ownText } from "../roles";
 import { isSendControl } from "./contract";
-import { insideFrame, isCut, isFocused, isNodeVisible, nodesWhere, PAGE_ROLES, readWhole } from "./find";
+import { insideFrame, isCut, isFocused, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, readWhole } from "./find";
 import { PRESSED_ROLES } from "./press";
 import { LIST_ROLES } from "./scroll";
 
@@ -51,7 +51,24 @@ export function isEditable(node: AdNode): boolean {
 }
 
 /** A password box: the reader says it is one and withholds its value, or gives a mask for it. */
-export const isSecure = (node: AdNode): boolean => (node.states ?? []).includes("secure");
+/** States a reader gives a box whose words are withheld: a password box (`secure`), or one the system protects (`protected`). */
+export const SECRET_STATES: ReadonlySet<string> = new Set(["secure", "protected"]);
+
+/** A password box, by its states, or by its role or subrole where a reader names it so and gives no state. */
+export const isSecure = (node: Pick<AdNode, "role" | "subrole" | "states">): boolean =>
+  (node.states ?? []).some((state) => SECRET_STATES.has(state)) || /secure|password/i.test(`${node.role} ${node.subrole ?? ""}`);
+
+/** `tree` with every password box's value and all inside it left out, for what an agent is handed (`buildReadView`). */
+export function withoutSecrets(tree: AdNode): AdNode {
+  if (isSecure(tree)) {
+    const kept: AdNode = { ...tree };
+    delete kept.value;
+    delete kept.children;
+    delete kept.children_count;
+    return kept;
+  }
+  return tree.children ? { ...tree, children: tree.children.map(withoutSecrets) } : tree;
+}
 
 /**
  * Whether Hide may write into `node` now: narrower than `isEditable`, which
@@ -75,6 +92,8 @@ export type BoxRead = {
   read: boolean;
   /** `text` is exactly all the box holds, so a write over the whole box can be built on it: its value, or text runs alone, with no part of it cut or withheld. */
   exact: boolean;
+  /** The read said nothing of the box, so it is exact only once the box itself answers that it is empty, asked with the write (`ActHost.written`). */
+  asks?: true;
 };
 
 export const withoutMarks = (text: string): string => text.replace(/[\u200b\ufeff]/g, "");
@@ -203,6 +222,9 @@ export function heldOnOneLine(observed: string, expected: string): boolean {
 
 /** Whether the keyboard is in a password box: nothing is written then, and no other box is taken in its place. */
 export const focusInSecure = (tree: AdNode): boolean => nodesWhere(tree, (node) => isSecure(node) && nodesWhere(node, isFocused).length > 0).length > 0;
+
+/** Whether `node` is a password box or stands inside one. */
+export const inSecure = (tree: AdNode, node: AdNode): boolean => (pathTo(tree, node) ?? [node]).some(isSecure);
 
 /**
  * Whether `read` may have left out a page or a box, so the one a message is

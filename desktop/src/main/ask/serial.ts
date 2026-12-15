@@ -81,6 +81,37 @@ export class SerialChild {
     return turn;
   }
 
+  /**
+   * Runs `job` as one turn of the line: every child it starts through the
+   * `run` it is handed runs at once, one after the other, and no run queued
+   * meanwhile starts before `job` ends, so a check and the step it allows
+   * have nothing between them. Not cancellable; a stop ends it. With
+   * `until`, as `run`.
+   */
+  hold<T>(job: (run: (file: string, args: readonly string[], timeoutMs: number, env: () => Record<string, string | undefined>) => Promise<ChildResult>) => Promise<T>, until?: number): Promise<T> {
+    if (this.stopped) return Promise.reject(new Cancelled());
+    if (this.waiting >= this.maxWaiting) return Promise.reject(new Error("busy"));
+    this.waiting += 1;
+    const turn = this.queue.then(async () => {
+      this.waiting -= 1;
+      if (this.stopped) throw new Cancelled();
+      if (until !== undefined && until - Date.now() < MIN_START_MS) throw new NotStarted();
+      this.runningCancellable = false;
+      try {
+        return await job(async (file, args, timeoutMs, env) => {
+          if (this.stopped) throw new Cancelled();
+          const left = until === undefined ? timeoutMs : until - Date.now();
+          if (left < MIN_START_MS) throw new NotStarted();
+          return this.runner.run(file, args, Math.min(timeoutMs, left), env());
+        });
+      } finally {
+        this.runningCancellable = true;
+      }
+    });
+    this.queue = turn.catch(() => undefined);
+    return turn;
+  }
+
   /** Ends a cancellable child in flight and refuses every cancellable run still waiting. */
   cancel(): void {
     this.generation += 1;
