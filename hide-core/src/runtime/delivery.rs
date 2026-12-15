@@ -292,6 +292,18 @@ impl Observation {
     pub(crate) fn person_draft(&self) -> bool {
         self.unsent_draft() && self.pane_send_generation != Some(self.input_generation)
     }
+
+    /// Nothing reached the pane since a prompt hook of its own session took
+    /// what its composer held: no key, no `hide pane send`, no phone reply
+    /// and no typing of Hide's own, so the composer shows only what the
+    /// agent drew there since. The clocks [`Observation::person_draft`]
+    /// reads, with every input counted and the submission proven: false
+    /// until such a hook runs in this core's life, as after a restart, when
+    /// a draft from before could still stand there.
+    pub(crate) fn untouched_since_submission(&self) -> bool {
+        let hook = self.hook_submit_at_unix_ms;
+        hook > 0 && self.last_input_at_unix_ms <= hook && self.hide_typed_at_unix_ms <= hook
+    }
 }
 
 /// Runtime-owned facts read under the runtime lock before `hide agent adopt`
@@ -1455,6 +1467,17 @@ impl Runtime {
             .is_some_and(Observation::person_draft)
     }
 
+    /// Whether nothing reached `actor`'s pane since its last submission, as
+    /// the core observes the pane now ([`Observation::untouched_since_submission`]):
+    /// false for a pane that now runs another agent or none.
+    pub(crate) fn untouched_since_submission(&self, actor: &Actor) -> bool {
+        self.delivery_observations
+            .get(&actor.pane_id)
+            .is_some_and(|observation| {
+                observation.actor.same_identity(actor) && observation.untouched_since_submission()
+            })
+    }
+
     /// A `hide pane send` write landed in `pane`, or may have with its reply
     /// lost, after the sender read `fence`. It is input, as any key is, and
     /// answers nothing until the whole send has landed. The answer is the
@@ -1792,9 +1815,7 @@ impl Runtime {
     ) -> Option<crate::delivery::composer::Read> {
         self.delivery_observations.values().find_map(|observation| {
             let hook = observation.hook_submit_at_unix_ms;
-            let known_empty = hook > 0
-                && observation.last_input_at_unix_ms <= hook
-                && observation.hide_typed_at_unix_ms <= hook
+            let known_empty = observation.untouched_since_submission()
                 && observation.took_input_at() >= hook
                 && observation
                     .projected
@@ -4031,6 +4052,18 @@ pub(crate) mod tests {
         observation.turn_started(hook + 1);
         observation.turn_moved(hook + 2);
         observation.status_changed_at_unix_ms = hook + 2;
+    }
+
+    /// The pane as a core that started since its last prompt first observes
+    /// it (`observe_delivery`): its input clocks start at this observation
+    /// and no prompt hook has run in this core's life.
+    pub(crate) fn observe_after_restart(runtime: &mut Runtime, pane: &str) {
+        let now = unix_milliseconds();
+        let observation = runtime.delivery_observations.get_mut(pane).unwrap();
+        observation.last_input_at_unix_ms = now;
+        observation.last_submit_at_unix_ms = now;
+        observation.hook_submit_at_unix_ms = 0;
+        observation.hide_typed_at_unix_ms = 0;
     }
 
     /// The engine's state of the pane moves to `status` at `at` without a
