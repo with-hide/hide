@@ -120,7 +120,7 @@ export function SentenceDialog({ made, botName, actions, onClose }: { made: Made
           <DialogDescription>{t("externalTools.sentence.lead.bot", { bot: botName })}</DialogDescription>
         </DialogHeader>
         <DialogBody className="flex flex-col gap-sm">
-          <p className="select-text break-words rounded-md border border-border bg-card px-md py-sm text-body text-foreground" data-access-sentence-text="true">{sentence}</p>
+          <p className="select-text break-keep rounded-md border border-border bg-card px-md py-sm text-body text-foreground" data-access-sentence-text="true">{sentence}</p>
           <span className="text-caption text-muted-foreground">{t("externalTools.sentence.note")}</span>
         </DialogBody>
         <DialogFooter>
