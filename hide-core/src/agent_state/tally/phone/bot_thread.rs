@@ -1385,7 +1385,7 @@ mod tests {
             {"kind": "model", "id": 6, "model": "opus", "effort": null},
             {"kind": "ask", "id": 7, "question": "서명 키를 새로 만들까요?", "choices": ["새로 만들기", "멈추기"],
                 "session": {"agent_id": "a1", "pane_id": "secret-pane-1", "name": "release-check"}, "at_ms": 4,
-                "answer": null},
+                "answer": null, "screen": "s-1-a"},
             {"kind": "session_end", "id": 9, "agent_id": "a1", "pane_id": "secret-pane-1", "name": "release-check",
                 "end": "error", "turn": 1, "at_ms": 5},
             {"kind": "mission_answer", "id": 10, "mission": "mission-148", "question": "목록 열을 어떻게 할까요?",
@@ -1458,11 +1458,15 @@ mod tests {
             }
         );
         let PhoneItem::Ask {
-            session, choices, ..
+            session,
+            choices,
+            screen,
+            ..
         } = &page.items[4]
         else {
             panic!("an ask");
         };
+        assert!(*screen, "Hide's own question is told from the agent's");
         assert_eq!(session.as_deref(), Some("release-check"));
         assert_eq!(choices.len(), 2);
         assert_eq!(page.queued[0].text, "끝나면 알려 줘");

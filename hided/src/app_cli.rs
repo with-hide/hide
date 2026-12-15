@@ -15,12 +15,12 @@ use crate::env::Env;
 
 pub const USAGE: &str = "hide app read [--app <name>] [--window <id>] [--json]\n\
      hide app fill <ref> <text> [--replace] [--app <name>] [--window <id>] [--json]\n\
-     hide app click <ref> [--app <name>] [--window <id>] [--json]\n\
+     hide app click <ref> [--final] [--app <name>] [--window <id>] [--json]\n\
      hide app scroll (up|down|left|right|<ref>) [--amount <n>] [--app <name>] [--window <id>] [--json]\n\
      hide app type <text> [--ref <ref>] [--app <name>] [--window <id>] [--json]\n\
-     hide app press <key> [--ref <ref>] [--app <name>] [--window <id>] [--json]";
+     hide app press <key> [--ref <ref>] [--final] [--app <name>] [--window <id>] [--json]";
 
-pub const NOTE: &str = "These commands act on another desktop app's window through Hide's desktop host (macOS and Windows): by default the window picked with the hotkey, or the frontmost window of `--app <name>`. Element refs are valid only for the latest read; every action re-reads the window. Use `fill` to put text in a box and stop there; over words Hide did not write it is refused (`replaces_text`) unless `--replace` says the operator means them replaced. Sending is the operator's own, and Hide refuses a send (`send_by_user`).";
+pub const NOTE: &str = "These commands act on another desktop app's window through Hide's desktop host (macOS and Windows): by default the window picked with the hotkey, or the frontmost window of `--app <name>`. Element refs are valid only for the latest read; every action re-reads the window. Use `fill` to put text in a box and stop there; over words Hide did not write it is refused (`replaces_text`) unless `--replace` says the operator means them replaced. A step that is hard to undo (sending, submitting, deleting, paying) is confirmed by the operator once before Hide makes it: run it as any other, and it answers `needs_confirm`. Add `--final` to a click or a key that reaches other people or is hard to undo when its name does not say so; it only adds that question.";
 
 /// The desktop host's call for `hide app` (`ACT_PATH`, `desktop/src/main/ask/act/contract.ts`).
 const HOST_PATH: &str = "/app-act";
@@ -65,6 +65,10 @@ pub enum AppActAction {
     },
     Click {
         r#ref: String,
+        /// The agent says the step is hard to undo: it is confirmed first,
+        /// whatever the screen tells.
+        #[serde(default, rename = "final", skip_serializing_if = "std::ops::Not::not")]
+        is_final: bool,
     },
     Scroll {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -83,6 +87,9 @@ pub enum AppActAction {
         key: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         r#ref: Option<String>,
+        /// As for a click.
+        #[serde(default, rename = "final", skip_serializing_if = "std::ops::Not::not")]
+        is_final: bool,
     },
 }
 
@@ -111,7 +118,7 @@ impl AppActCommand {
         match &self.action {
             AppActAction::Read => true,
             AppActAction::Fill { r#ref, text, .. } => valid_ref(r#ref) && valid_field_text(text),
-            AppActAction::Click { r#ref } => valid_ref(r#ref),
+            AppActAction::Click { r#ref, .. } => valid_ref(r#ref),
             AppActAction::Scroll {
                 direction,
                 r#ref,
@@ -132,7 +139,7 @@ impl AppActCommand {
                     && text.len() <= MAX_TEXT_BYTES
                     && r#ref.as_deref().is_none_or(valid_ref)
             }
-            AppActAction::Press { key, r#ref } => {
+            AppActAction::Press { key, r#ref, .. } => {
                 valid_text(key) && key.len() <= 64 && r#ref.as_deref().is_none_or(valid_ref)
             }
         }
@@ -293,6 +300,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
     let verb = args.next().map(String::as_str).ok_or(USAGE)?;
     let mut json_flag = false;
     let mut replace = false;
+    let mut is_final = false;
     let mut app: Option<String> = None;
     let mut window_id: Option<String> = None;
     let mut amount: Option<u32> = None;
@@ -309,6 +317,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             "--" => after_dash = true,
             "--json" if !json_flag => json_flag = true,
             "--replace" if !replace && verb == "fill" => replace = true,
+            "--final" if !is_final && matches!(verb, "click" | "press") => is_final = true,
             "--app" if app.is_none() => {
                 let value = args
                     .next()
@@ -353,6 +362,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
         {
             AppActAction::Click {
                 r#ref: words[0].to_owned(),
+                is_final,
             }
         }
         "scroll" if words.len() == 1 && ref_opt.is_none() => {
@@ -392,6 +402,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             AppActAction::Press {
                 key: words[0].to_owned(),
                 r#ref: ref_opt,
+                is_final,
             }
         }
         _ => return Err(USAGE.to_owned()),
@@ -460,8 +471,8 @@ pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
     Ok(())
 }
 
-/// The desktop host holds a screen request for a `needs_physical` result
-/// (`takeover.id`, `desktop/src/main/ask/physical/`) and shows its mini;
+/// The desktop host holds a request for a `needs_physical` result, or for a
+/// `needs_confirm` one, a step that is hard to undo (`takeover.id`, `desktop/src/main/ask/physical/`) and shows its mini;
 /// `ask` raises the same request as the caller's thread question, so the
 /// operator can answer it in Needs You and on the phone as well. The result
 /// says where it was asked: `thread`; `mini` alone for a pane's agent or a
@@ -470,17 +481,35 @@ pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
 pub(crate) fn ask_for_screen(
     result: &mut Value,
     thread: bool,
-    ask: impl FnOnce(&str, &str) -> Result<Value, String>,
+    ask: impl FnOnce(&str, &str, Option<hide_core::ScreenConfirm>) -> Result<Value, String>,
 ) -> Option<(String, &'static str)> {
-    if result["status"] != "needs_physical" {
+    if result["status"] != "needs_physical" && result["status"] != "needs_confirm" {
         return None;
     }
     let id = result["takeover"]["id"].as_str()?.to_owned();
     let line = result["takeover"]["line"].as_str().unwrap_or("").to_owned();
+    // The card's words are the operator's to read; the caller is told what is
+    // asked. A step whose card does not read is asked nowhere rather than
+    // without them.
+    let words = result["takeover"]
+        .as_object_mut()
+        .and_then(|takeover| takeover.remove("confirm"));
+    let confirm = match words.map(serde_json::from_value).transpose() {
+        Ok(confirm) if confirm.is_some() || result["status"] != "needs_confirm" => confirm,
+        _ => {
+            hide_core::diagnostic!(json!({
+                "component": "ask_act",
+                "kind": "app.confirm_unread",
+                "request": id,
+            }));
+            result["takeover"]["asked"] = json!("failed");
+            return Some((id, "failed"));
+        }
+    };
     let asked = if !thread {
         "mini"
     } else {
-        match ask(&id, &line) {
+        match ask(&id, &line, confirm) {
             Ok(_) => "thread",
             // The card stands and shows; only its write to disk was late,
             // so the thread's card stays the one answer (review S5).
@@ -505,7 +534,25 @@ pub(crate) fn ask_for_screen(
     Some((id, asked))
 }
 
-/// Formats an `ok` or `needs_physical` `ActResult` as concise text an agent can read directly.
+/// What the caller of a step that waits for the operator is told: the step
+/// is theirs to allow, and how their answer comes.
+fn confirm_line(result: &Value) -> String {
+    let takeover = &result["takeover"];
+    let Some(id) = takeover["id"].as_str() else {
+        return "confirm: this step already waits for the operator's answer, or Hide is making it now; its `screen step` line says which. Do not run it again.".to_owned();
+    };
+    match takeover["asked"].as_str() {
+        Some("thread") => format!(
+            "confirm: Hide asked the operator whether to do this (request {id}). End your turn and wait for their answer, which comes as your next message. If they said yes, Hide does it once by itself: run `hide app read`, whose `screen step` line says how it ended, and never run the step again. Only `done` means it was done; for `unconfirmed` tell them you could not see it and ask them to check."
+        ),
+        Some("failed") => "confirm: Hide could not ask the operator, so nothing will be done. Tell them plainly what needs doing by hand; never retry the step yourself.".to_owned(),
+        _ => format!(
+            "confirm: Hide asked the operator in its small window whether to do this (request {id}); their answer does not come to you as a message. Tell them plainly what you are waiting for, then run `hide app read` after a minute or so: its `screen step` line says asking, running, done, unconfirmed, failed, declined or expired. Only `done` means it was done. Never run the step again yourself."
+        ),
+    }
+}
+
+/// Formats an `ok`, `needs_physical` or `needs_confirm` `ActResult` as concise text an agent can read directly.
 pub(crate) fn format_result(result: &Value) -> String {
     let mut out = String::new();
     let status = result["status"].as_str().unwrap_or("unknown");
@@ -517,6 +564,18 @@ pub(crate) fn format_result(result: &Value) -> String {
         if !observed.is_empty() {
             let _ = writeln!(out, "observed: {observed}");
         }
+    } else if status == "needs_confirm" {
+        let kind = result["confirm"]["kind"].as_str().unwrap_or("step");
+        let label = result["confirm"]["label"].as_str().unwrap_or("");
+        let _ = write!(out, "status: needs_confirm  changed: false  step: {kind}");
+        if !label.is_empty() {
+            let _ = write!(out, " {label:?}");
+        }
+        out.push('\n');
+        if let Some(message) = result["message"].as_str() {
+            let _ = writeln!(out, "message: {message}");
+        }
+        let _ = writeln!(out, "{}", confirm_line(result));
     } else if status == "needs_physical" {
         let reason = result["reason"].as_str().unwrap_or("no_background_action");
         let message = result["message"].as_str().unwrap_or("");
@@ -783,7 +842,7 @@ mod tests {
             pressed.command.action,
             AppActAction::Press {
                 key: "escape".to_owned(),
-                r#ref: None,
+                r#ref: None, is_final: false,
             }
         );
 
@@ -956,7 +1015,7 @@ mod tests {
         };
         let mut asked = Vec::new();
         let mut result = held();
-        let noted = ask_for_screen(&mut result, true, |id, line| {
+        let noted = ask_for_screen(&mut result, true, |id, line, _| {
             asked.push((id.to_owned(), line.to_owned()));
             Ok(json!({"thread": 4, "item": 9}))
         });
@@ -970,7 +1029,7 @@ mod tests {
         assert!(text.contains("comes as your next message"), "{text}");
 
         let mut late = held();
-        let noted = ask_for_screen(&mut late, true, |_, _| Err("desk_ask_unsaved".into()));
+        let noted = ask_for_screen(&mut late, true, |_, _, _| Err("desk_ask_unsaved".into()));
         assert_eq!(
             noted,
             Some(("p-1".to_owned(), "thread")),
@@ -978,10 +1037,10 @@ mod tests {
         );
 
         let mut refused = held();
-        let noted = ask_for_screen(&mut refused, true, |_, _| Err("desk_not_running".into()));
+        let noted = ask_for_screen(&mut refused, true, |_, _, _| Err("desk_not_running".into()));
         assert_eq!(noted, Some(("p-1".to_owned(), "mini")));
         let mut pane = held();
-        let noted = ask_for_screen(&mut pane, false, |_, _| {
+        let noted = ask_for_screen(&mut pane, false, |_, _, _| {
             panic!("a pane has no thread to ask")
         });
         assert_eq!(noted, Some(("p-1".to_owned(), "mini")));
@@ -996,7 +1055,7 @@ mod tests {
         let noted = ask_for_screen(
             &mut lost,
             true,
-            |_, _| Err("desk_thread_unavailable".into()),
+            |_, _, _| Err("desk_thread_unavailable".into()),
         );
         assert_eq!(noted, Some(("p-1".to_owned(), "failed")));
         let text = format_result(&lost);
@@ -1010,7 +1069,7 @@ mod tests {
 
         let mut ok = json!({"status": "ok", "changed": true, "takeover": {"id": "p-2"}});
         assert_eq!(
-            ask_for_screen(&mut ok, true, |_, _| panic!(
+            ask_for_screen(&mut ok, true, |_, _, _| panic!(
                 "only a needs_physical result asks"
             )),
             None
@@ -1019,5 +1078,94 @@ mod tests {
 
         let after = json!({"status": "ok", "changed": true, "via": "read", "observed": "", "screen": {"outcome": "stopped", "did": "typed 3 of 9 characters"}});
         assert!(format_result(&after).contains("screen step: stopped · typed 3 of 9 characters"));
+    }
+
+    /// A step that is hard to undo is asked on the caller's thread with the
+    /// card's own words, which the caller is never handed back, and its
+    /// caller is told to wait, that Hide makes it, and when it may say so.
+    #[test]
+    fn a_hard_to_undo_step_is_asked_with_its_words_and_the_agent_waits() {
+        let held = || {
+            json!({
+                "status": "needs_confirm",
+                "changed": false,
+                "message": "This step is hard to undo",
+                "confirm": {"kind": "send", "label": "전송"},
+                "takeover": {
+                    "id": "s-4-a",
+                    "line": "카카오톡 ‘나와의 채팅’에 이 글을 보낼까요?",
+                    "confirm": {"text": "첫 줄\n\n둘째 줄", "note": "", "yes": "보내기"},
+                },
+            })
+        };
+        let mut result = held();
+        let mut asked = None;
+        let noted = ask_for_screen(&mut result, true, |_, line, confirm| {
+            asked = Some((line.to_owned(), confirm));
+            Ok(json!({"thread": 4, "item": 9}))
+        });
+        assert_eq!(noted, Some(("s-4-a".to_owned(), "thread")));
+        let (line, confirm) = asked.expect("asked");
+        assert_eq!(line, "카카오톡 ‘나와의 채팅’에 이 글을 보낼까요?");
+        let confirm = confirm.expect("the card's words");
+        assert_eq!(
+            (confirm.text.as_str(), confirm.yes.as_str()),
+            ("첫 줄\n\n둘째 줄", "보내기")
+        );
+        assert!(result["takeover"].get("confirm").is_none());
+        let text = format_result(&result);
+        assert!(
+            text.starts_with("status: needs_confirm  changed: false  step: send \"전송\""),
+            "{text}"
+        );
+        assert!(
+            text.contains("comes as your next message") && text.contains("Only `done` means"),
+            "{text}"
+        );
+
+        let mut pane = held();
+        assert_eq!(
+            ask_for_screen(&mut pane, false, |_, _, _| panic!("a pane has no thread")),
+            Some(("s-4-a".to_owned(), "mini"))
+        );
+        assert!(format_result(&pane).contains("does not come to you as a message"));
+
+        // A card whose words do not read is asked nowhere, never without them.
+        for confirm in [json!(null), json!({"text": "x"})] {
+            let mut unread = held();
+            unread["takeover"]["confirm"] = confirm;
+            assert_eq!(
+                ask_for_screen(&mut unread, true, |_, _, _| panic!("asked without its words")),
+                Some(("s-4-a".to_owned(), "failed"))
+            );
+            assert!(format_result(&unread).contains("nothing will be done"));
+        }
+        // The same step while it waits, or the app's own question about it.
+        let waits = json!({"status": "needs_confirm", "confirm": {"kind": "send"}, "screen": {"outcome": "asking", "did": "the operator has not answered yet"}});
+        let text = format_result(&waits);
+        assert!(
+            text.contains("already waits") && text.contains("screen step: asking"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn only_a_press_takes_the_agents_own_word_that_it_is_final() {
+        let click = parse(words(&["click", "@s1:e3", "--final"]).iter()).unwrap();
+        assert_eq!(
+            json!(click.command.action),
+            json!({"kind": "click", "ref": "@s1:e3", "final": true})
+        );
+        let press = parse(words(&["press", "cmd+d", "--final"]).iter()).unwrap();
+        assert_eq!(
+            json!(press.command.action),
+            json!({"kind": "press", "key": "cmd+d", "final": true})
+        );
+        assert_eq!(
+            json!(parse(words(&["press", "tab"]).iter()).unwrap().command.action),
+            json!({"kind": "press", "key": "tab"})
+        );
+        assert!(parse(words(&["scroll", "down", "--final"]).iter()).is_err());
+        assert!(parse(words(&["fill", "@s1:e3", "x", "--final"]).iter()).is_err());
     }
 }

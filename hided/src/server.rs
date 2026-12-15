@@ -2751,14 +2751,15 @@ async fn scoped_client_loop(
                                             conversation.as_ref(),
                                         )
                                         .map_err(|(reason, next)| (reason.to_owned(), next))?;
-                                        // The host holds a screen request and shows its mini; a
+                                        // The host holds the request, for the real mouse or for a
+                                        // step that is hard to undo, and shows its mini; a
                                         // thread's request is also its question, so it reaches
                                         // Needs You and the phone (mission-156 takeover, T1), and
                                         // the host learns where it was asked.
                                         if let Some((id, asked)) = crate::app_cli::ask_for_screen(
                                             &mut result,
                                             conversation.is_some(),
-                                            |id, line| {
+                                            |id, line, confirm| {
                                                 // The question waits only while the host
                                                 // instance holding the request runs (S7).
                                                 let host = id
@@ -2772,6 +2773,7 @@ async fn scoped_client_loop(
                                                     &cap.pane_id,
                                                     (id, &host),
                                                     line,
+                                                    confirm,
                                                 )
                                             },
                                         ) {

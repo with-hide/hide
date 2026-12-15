@@ -685,7 +685,7 @@
     "example": "hide app fill @s1:e2 'Hello'"
   },
   "app click": {
-    "line": "Presses a button or control by its ref in the background and re-reads to verify the change, returning needs_physical if physical input is required.",
+    "line": "Presses a button or control by its ref in the background and re-reads to verify the change, returning needs_physical if physical input is required; a send, a submit, a delete or a payment waits for the operator's yes first (needs_confirm), which --final asks for on any other press.",
     "example": "hide app click @s1:e5"
   },
   "app scroll": {
@@ -697,7 +697,7 @@
     "example": "hide app type 'notes' --ref @s1:e2"
   },
   "app press": {
-    "line": "Sends a key combo (such as escape or tab) to the target app window and re-reads to confirm; Return/Enter, and Space on a send control, are refused: sending is the operator's own.",
+    "line": "Sends a key combo (such as escape or tab) to the target app window and re-reads to confirm; one that sends, submits, deletes or pays waits for the operator's yes first (needs_confirm).",
     "example": "hide app press escape"
   }
 }

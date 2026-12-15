@@ -13864,6 +13864,12 @@
             "command": "app click",
             "options": [
                 {
+                    "name": "--final",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
                     "name": "--app",
                     "required": false,
                     "requires": [],
@@ -14014,6 +14020,12 @@
                     "value": {
                         "type": "ref"
                     }
+                },
+                {
+                    "name": "--final",
+                    "required": false,
+                    "requires": [],
+                    "value": null
                 },
                 {
                     "name": "--app",

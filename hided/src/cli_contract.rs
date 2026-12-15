@@ -699,6 +699,19 @@ const APP_BASE_OPTIONS: &[Opt] = &[
     optional("--window", Key),
     switch("--json"),
 ];
+const APP_CLICK_OPTIONS: &[Opt] = &[
+    switch("--final"),
+    optional("--app", Text),
+    optional("--window", Key),
+    switch("--json"),
+];
+const APP_PRESS_OPTIONS: &[Opt] = &[
+    optional("--ref", Ref),
+    switch("--final"),
+    optional("--app", Text),
+    optional("--window", Key),
+    switch("--json"),
+];
 const APP_FILL_OPTIONS: &[Opt] = &[
     switch("--replace"),
     optional("--app", Text),
@@ -3802,7 +3815,7 @@ pub const COMMANDS: &[Spec] = &[
         answers: &[],
         refusals: &[],
     },
-    spec(&["app", "click"], &[APP_REF_ARG], APP_BASE_OPTIONS, &[]),
+    spec(&["app", "click"], &[APP_REF_ARG], APP_CLICK_OPTIONS, &[]),
     spec(
         &["app", "scroll"],
         &[Arg {
@@ -3837,7 +3850,7 @@ pub const COMMANDS: &[Spec] = &[
             required: true,
             value_with: None,
         }],
-        APP_REF_OPTIONS,
+        APP_PRESS_OPTIONS,
         &[],
     ),
 ];

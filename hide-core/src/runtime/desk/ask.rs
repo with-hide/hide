@@ -9,7 +9,9 @@ use serde_json::{Value, json};
 
 use crate::desk::thread_store::ThreadAsk;
 use crate::links::agent_asks::ThreadQuestion;
-use crate::model::{DeskAskAnswer, DeskAskSession, DeskItem, DeskThreadAskKind};
+use crate::model::{
+    DeskAskAnswer, DeskAskSession, DeskItem, DeskThreadAskKind, ScreenConfirm,
+};
 use crate::runtime::Runtime;
 use crate::workspace_control::Caller;
 
@@ -80,13 +82,17 @@ impl Runtime {
     /// the caller's thread's question as `hide thread ask` puts one, so it
     /// stands in Needs You and on the phone as any question does, with the
     /// two answers the host's mini offers too: either answer settles both.
-    /// `line` is what the step will do, in the operator's language.
+    /// `line` is what the step will do, in the operator's language. With
+    /// `confirm` the step is one that is hard to undo: its card asks about
+    /// the act itself, holds everything that goes with it and offers the
+    /// act's own word in place of the allow, through the same answer path.
     pub(crate) fn desk_thread_screen_ask_command(
         &mut self,
         device: &str,
         caller: &str,
         (id, host): (&str, &str),
         line: &str,
+        confirm: Option<&ScreenConfirm>,
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
         let id = id.trim();
         let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -95,10 +101,23 @@ impl Runtime {
             || host.is_empty()
             || host.len() > SCREEN_ID_MAX
             || line.chars().count() > SCREEN_LINE_MAX
+            || confirm.is_some_and(|confirm| line.is_empty() || !confirm.valid())
         {
             return Err("invalid_request".into());
         }
         let (title, allow, myself) = screen_ask_words(self.interface_language());
+        if let Some(confirm) = confirm {
+            let choices = [confirm.yes.trim().to_owned(), myself.to_owned()];
+            let question = confirm.question(&line);
+            return self.desk_thread_ask_with(
+                device,
+                caller,
+                &question,
+                &choices,
+                None,
+                Some((id, host)),
+            );
+        }
         let question = if line.is_empty() {
             title.to_owned()
         } else {
@@ -408,6 +427,39 @@ impl Runtime {
     }
 }
 
+impl ScreenConfirm {
+    fn valid(&self) -> bool {
+        let yes = self.yes.trim();
+        !yes.is_empty()
+            && yes.chars().count() <= SCREEN_YES_MAX
+            && self.note.chars().count() <= SCREEN_LINE_MAX
+            && !self.note.contains('\n')
+            && self.text.chars().count() <= SCREEN_TEXT_MAX
+    }
+
+    /// The card's question: the line and the note first, then, after one
+    /// empty line, the words as they are, which every screen draws apart
+    /// (`askedParts`, `web/src/components/desk/bot-ask-card.tsx`).
+    fn question(&self, line: &str) -> String {
+        let mut question = line.to_owned();
+        if !self.note.trim().is_empty() {
+            question.push('\n');
+            question.push_str(self.note.trim());
+        }
+        if !self.text.is_empty() {
+            question.push_str("\n\n");
+            question.push_str(&self.text);
+        }
+        question
+    }
+}
+
+/// The longest word of a confirmation's button, in characters.
+const SCREEN_YES_MAX: usize = 40;
+/// The most characters of the words a confirmation card holds: the desktop
+/// host cuts them at 16,000 and says so (`FINAL_TEXT_MAX`), the boxes' names
+/// beside them.
+const SCREEN_TEXT_MAX: usize = 20_000;
 /// The longest screen request id the desktop host hands in.
 const SCREEN_ID_MAX: usize = 64;
 /// The longest line of what a screen step will do, in characters.
@@ -543,7 +595,7 @@ mod tests {
         for (id, line) in [("", "x"), (&"p".repeat(65)[..], "x")] {
             assert_eq!(
                 bot.runtime
-                    .desk_thread_screen_ask_command(&node, &caller, (id, "41.1"), line)
+                    .desk_thread_screen_ask_command(&node, &caller, (id, "41.1"), line, None)
                     .map(|_| ()),
                 Err("invalid_request".into())
             );
@@ -554,8 +606,7 @@ mod tests {
                 &node,
                 &caller,
                 ("p-1", "41.1"),
-                "카카오톡 '검색'을 직접 눌러야 해요",
-            )
+                "카카오톡 '검색'을 직접 눌러야 해요", None)
             .map(|(asked, _)| asked["thread"].clone());
         assert_eq!(asked, Ok(json!(1)));
         ended(&mut bot.runtime, 0, tag);
@@ -591,6 +642,113 @@ mod tests {
         );
     }
 
+    /// A step that is hard to undo stands as the thread's question with
+    /// everything that goes with it exactly as it is, offers the act's own
+    /// word and the operator doing it themselves, shows Needs You its line
+    /// alone, and only that word pressed on the card allows it.
+    #[test]
+    fn a_hard_to_undo_step_is_asked_with_its_whole_text_and_its_own_word() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.runtime.snapshot.ui_state.interface_language = Some(json!("ko"));
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let into = heard.clone();
+        bot.runtime
+            .set_screen_answers(Some(std::sync::Arc::new(move |answer| {
+                into.lock().unwrap().push(answer);
+            })));
+        let caller = desk_caller_id(bot.grant);
+        let node = bot.runtime.node.as_str().to_owned();
+        let confirm = crate::model::ScreenConfirm {
+            text: "첫 줄\n\n  둘째 줄 ".into(),
+            note: "글을 전부 읽지 못했어요.".into(),
+            yes: "보내기".into(),
+        };
+        let line = "카카오톡 ‘나와의 채팅’에 이 글을 보낼까요?";
+        let ask = |runtime: &mut Runtime, line: &str, confirm: &crate::model::ScreenConfirm| {
+            runtime
+                .desk_thread_screen_ask_command(
+                    &node,
+                    &caller,
+                    ("s-1-a", "41.1"),
+                    line,
+                    Some(confirm),
+                )
+                .map(|_| ())
+        };
+        for bad in [
+            crate::model::ScreenConfirm {
+                yes: " ".into(),
+                ..confirm.clone()
+            },
+            crate::model::ScreenConfirm {
+                text: "가".repeat(super::SCREEN_TEXT_MAX + 1),
+                ..confirm.clone()
+            },
+        ] {
+            assert_eq!(
+                ask(&mut bot.runtime, line, &bad),
+                Err("invalid_request".into())
+            );
+        }
+        assert_eq!(
+            ask(&mut bot.runtime, "", &confirm),
+            Err("invalid_request".into())
+        );
+        ask(&mut bot.runtime, line, &confirm).unwrap();
+        let DeskItem::Ask {
+            id: card,
+            question,
+            choices,
+            ..
+        } = the_ask(&bot.items())
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            question,
+            format!("{line}\n글을 전부 읽지 못했어요.\n\n첫 줄\n\n  둘째 줄 ")
+        );
+        assert_eq!(choices, ["보내기", "직접 할게요"]);
+        assert_eq!(bot.asks(), [DeskThreadAskKind::Bot { line: line.into() }]);
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "보내기", "ask": card, "way": "choice"})
+        ));
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "and then?"})
+        ));
+        assert_eq!(
+            heard
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|answer| answer.allow)
+                .collect::<Vec<_>>(),
+            [true]
+        );
+    }
+
+    /// What every agent is told about a step that is hard to undo: Hide
+    /// confirms its own, `--final` adds one, and through an app's own
+    /// command the agent asks once itself.
+    #[test]
+    fn the_hotkey_prompt_says_how_a_hard_to_undo_step_goes() {
+        let prompt = crate::runtime::desk::with_context("보내줘", "field @s1:e2");
+        for phrase in [
+            "simply press it",
+            "needs_confirm",
+            "`--final`",
+            "only when its `screen step` line says `done`",
+            "through a command or a connection ask the operator once",
+        ] {
+            assert!(prompt.contains(phrase), "missing {phrase:?} in:\n{prompt}");
+        }
+    }
+
     /// Mission-156 takeover review O3: the desktop host learns how its
     /// screen request settled from the core, once: 허락 allows, any other
     /// answer (the other choice or the operator's own words) declines, and
@@ -624,7 +782,7 @@ mod tests {
             let caller = desk_caller_id(bot.grant);
             let node = bot.runtime.node.as_str().to_owned();
             bot.runtime
-                .desk_thread_screen_ask_command(&node, &caller, ("p-1", "41.1"), "line")
+                .desk_thread_screen_ask_command(&node, &caller, ("p-1", "41.1"), "line", None)
                 .unwrap();
             assert!(
                 heard.lock().unwrap().is_empty(),
@@ -658,7 +816,7 @@ mod tests {
         let caller = desk_caller_id(bot.grant);
         let node = bot.runtime.node.as_str().to_owned();
         bot.runtime
-            .desk_thread_screen_ask_command(&node, &caller, ("p-2", "41.1"), "line")
+            .desk_thread_screen_ask_command(&node, &caller, ("p-2", "41.1"), "line", None)
             .unwrap();
         ask_as(&mut bot.runtime, &caller, &["Merge"], None).unwrap();
         assert!(send(&mut bot.runtime, Some(1), json!({"text": "Merge"})));
@@ -676,7 +834,7 @@ mod tests {
         let caller = desk_caller_id(bot.grant);
         let node = bot.runtime.node.as_str().to_owned();
         bot.runtime
-            .desk_thread_screen_ask_command(&node, &caller, ("s-41-a", "41.1"), "line")
+            .desk_thread_screen_ask_command(&node, &caller, ("s-41-a", "41.1"), "line", None)
             .unwrap();
         assert_eq!(bot.state(), DeskThreadState::Asking);
         // Verify O-V5: read, it stays a turn until answered, as a call does.
@@ -725,7 +883,7 @@ mod tests {
         // Review S5, S6: a request its running host no longer holds takes
         // its question down by its id, and no other.
         bot.runtime
-            .desk_thread_screen_ask_command(&node, &caller, ("s-41-b", "41.1"), "line")
+            .desk_thread_screen_ask_command(&node, &caller, ("s-41-b", "41.1"), "line", None)
             .unwrap();
         assert_eq!(bot.runtime.desk_withdraw_screen_ask("s-41-x"), 0);
         assert_eq!(bot.runtime.desk_withdraw_screen_ask("s-41-b"), 1);
