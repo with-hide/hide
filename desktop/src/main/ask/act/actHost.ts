@@ -84,7 +84,7 @@ import {
   type PinnedList,
   type WindowHolds,
 } from "./ladders";
-import { placeIn, pointIn, sceneOf, shownPart, type Scene } from "./scene";
+import { placeIn, pointFor, pointIn, sceneOf, type Scene } from "./scene";
 import { WIN_ACT_DEADLINE_MS, type MsaaOutcome, type WinBackgroundFallback } from "./winMsaa";
 
 type Log = { event(name: string, fields: LogFields): void };
@@ -774,11 +774,6 @@ export class ActHost {
     return scene;
   }
 
-  /** The middle of what shows in the window of every one of `lists` at once (`shownPart`; the window's own middle with none), or null. */
-  private middleOf(at: ReadSession, lists: readonly AdNode[]): PhysicalPoint | null {
-    return pointIn(shownPart(at.window.bounds, lists), this.unit());
-  }
-
   private window(after: ReadSession) {
     // The title whole, as the window has it, for a screen step to tell the same conversation (the read's is cut).
     const address = addressOf(after.snapshot.tree);
@@ -1031,7 +1026,7 @@ export class ActHost {
       rungs.push({
         step: "win_wheel",
         run: (at) => {
-          const point = this.middleOf(at, pins.map((pin) => pin.node));
+          const point = pointFor(at.window.bounds, at.snapshot.tree, pins.map((pin) => pin.node), this.unit());
           return point && this.fallbackFits()
             ? async () => {
                 if (!(await this.deps.winFallback!.postWheel(at.window.id, point, direction, amount))) {

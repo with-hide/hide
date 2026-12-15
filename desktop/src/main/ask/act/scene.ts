@@ -13,7 +13,7 @@ import type { AdNode, AdRect, AdSnapshot } from "../agentDesktop";
 import { hiddenByState } from "../roles";
 import { holds, intersect } from "../rect";
 import { isSendControl, type PhysicalPoint, type PhysicalTarget } from "./contract";
-import { alike, isNodeVisible, nodesWhere, PAGE_ROLES, pressSends, scrolls, scrollsOnly, shownWhole, takesPress } from "./ladders";
+import { alike, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, pressSends, scrolls, scrollsOnly, shownWhole, takesPress } from "./ladders";
 
 export type SceneRead = { window: { pid: number; bounds?: AdRect }; snapshot: AdSnapshot };
 
@@ -97,10 +97,36 @@ export function pointIn(shown: AdRect | null, unit: "point" | "pixel"): Physical
 }
 
 /** The part of `frame` that shows every one of `nodes` at once, or null when none does or where one stands is not known. */
-export function shownPart(frame: AdRect, nodes: readonly AdNode[]): AdRect | null {
+function shownPart(frame: AdRect, nodes: readonly AdNode[]): AdRect | null {
   let shown: AdRect | null = frame;
   for (const node of nodes) shown = shown && node.bounds ? intersect(node.bounds, shown) : null;
   return shown;
+}
+
+/**
+ * Where the mouse goes for `parts`, the last inside the first, whose ways
+ * down from the window are `lines`: the middle of where they show at once in
+ * the window, in every part that scrolls them, in what directly holds each,
+ * and in everything between the two. Null when one of those hides them, or
+ * stands at a place not known and so may (`shownPart`).
+ */
+function pointOf(frame: AdRect, lines: readonly (readonly AdNode[])[], unit: "point" | "pixel"): PhysicalPoint | null {
+  const line = new Set(lines.flat());
+  if ([...line].some((node) => hiddenByState(node.states))) return null;
+  const parts = lines.map((way) => way[way.length - 1]!);
+  const holders = lines.map((way) => way[way.length - 2]);
+  const last = lines[lines.length - 1];
+  const between = last ? last.slice(last.indexOf(parts[0]!)) : [];
+  const limits = [...line].filter((node) => scrolls(node) || holders.includes(node) || between.includes(node));
+  // The window itself is told by its frame, whether or not its tree gives its place.
+  const root = lines[0]?.[0];
+  return pointIn(shownPart(frame, [...limits, ...parts].filter((node) => node !== root || node.bounds)), unit);
+}
+
+/** Where the mouse, or a wheel sent in the background, goes for `nodes` of `tree`, as `pointOf` tells it; the window's own middle with none. */
+export function pointFor(frame: AdRect, tree: AdNode, nodes: readonly AdNode[], unit: "point" | "pixel"): PhysicalPoint | null {
+  const lines = nodes.map((node) => pathTo(tree, node));
+  return lines.includes(null) ? null : pointOf(frame, lines as AdNode[][], unit);
 }
 
 /** Whether `node` may be what stands at `point`: its place holds it, or it is drawn over the window at a place the read does not know. */
@@ -127,12 +153,7 @@ export function sceneOf(read: SceneRead, kind: "click" | "scroll", places: reado
   if (first && list && !scrollsOnly(first, list)) return "moved";
   // Every part on the way down, the window first: what holds the target, never what stands over it.
   const line = [...new Set([tree, ...lines.flatMap((nodes) => nodes!)])];
-  // None of them hidden, and the mouse only where the target shows in what directly holds it and in everything that
-  // scrolls it: one of those whose place is not known may hide it (`shownPart`).
-  if (line.some((node) => hiddenByState(node.states))) return "moved";
-  const holder = first ? lines[0]![lines[0]!.length - 2] : undefined;
-  const limits = line.filter((node) => scrolls(node) || (node === holder && node !== tree) || (node === tree && node.bounds));
-  const point = pointIn(shownPart(frame, [...limits, ...parts]), unit);
+  const point = pointOf(frame, lines as AdNode[][], unit);
   if (!point) return "moved";
 
   const around = kind === "click" ? (line.find((node) => PAGE_ROLES.has(node.role)) ?? tree) : (first ?? tree);

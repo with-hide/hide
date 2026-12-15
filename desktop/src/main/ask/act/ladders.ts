@@ -358,7 +358,7 @@ export function findMatchingNode(afterTree: AdNode, before: AdNode): AdNode | un
 }
 
 /** Containers an element's effect shows inside: a sheet, a dialog or a form it belongs to. */
-const REGION_ROLES = new Set(["dialog", "sheet", "alert", "form", "popover", "menu"]);
+const REGION_ROLES = new Set(["dialog", "alertdialog", "sheet", "alert", "form", "popover", "menu"]);
 
 /** The nodes from `tree` down to `target`, both ends included, or null when it is not in the tree. */
 export function pathTo(tree: AdNode, target: AdNode): AdNode[] | null {
@@ -648,34 +648,38 @@ export type BoxesHold = "empty" | "text" | "unknown";
 export type WindowHolds = BoxesHold | "written";
 
 /**
- * The field a browser's own toolbar shows its page's address in: in a
- * toolbar outside the page and above it, holding an address and nothing
- * else. Undefined in a window that shows no page, and in an app that only
- * draws part of itself as one (Slack, a chat with a composer of its own).
+ * What a browser draws around its page, as far as it is known to be no
+ * draft: the field its toolbar shows the page's address in (in a toolbar
+ * outside the page and above it, holding an address and nothing else), that
+ * one toolbar, and whether a part stands above the page. Null in a window
+ * that shows no page, and in an app that only draws part of itself as one
+ * (Slack, a chat with a composer of its own).
  */
-function addressBar(tree: AdNode): AdNode | undefined {
+type BrowserFrame = { address: AdNode; toolbar: AdNode; above: (node: AdNode) => boolean };
+
+function browserFrame(tree: AdNode): BrowserFrame | null {
   const pages = nodesWhere(tree, (node) => PAGE_ROLES.has(node.role));
-  const above = ({ bounds }: AdNode) => !bounds || bounds.height <= 0 || pages.some((page) => page.bounds && bounds.y + bounds.height <= page.bounds.y);
-  const walk = (node: AdNode, inToolbar: boolean): AdNode | undefined => {
-    if (PAGE_ROLES.has(node.role)) return undefined;
-    if (inToolbar && EDITABLE_ROLES.has(node.role) && isAddress(node.value) && above(node)) return node;
+  const above = ({ bounds }: AdNode): boolean => bounds !== undefined && pages.some((page) => page.bounds && bounds.y + bounds.height <= page.bounds.y);
+  const walk = (node: AdNode, toolbar: AdNode | null): BrowserFrame | null => {
+    if (PAGE_ROLES.has(node.role)) return null;
+    // An address bar Aside gives no size says nothing of where it stands.
+    if (toolbar && EDITABLE_ROLES.has(node.role) && isAddress(node.value) && (!node.bounds || node.bounds.height <= 0 || above(node))) return { address: node, toolbar, above };
     for (const child of node.children ?? []) {
-      const found = walk(child, inToolbar || node.role === "toolbar");
+      const found = walk(child, node.role === "toolbar" ? node : toolbar);
       if (found) return found;
     }
-    return undefined;
+    return null;
   };
-  return pages.length > 0 ? walk(tree, false) : undefined;
+  return pages.length > 0 ? walk(tree, null) : null;
 }
 
-/** A pop-up menu's button, which agent-desktop calls a combobox too: pressed, it opens its choices. */
-const isMenu = (node: AdNode): boolean => node.role === "combobox" && ["Click", "Expand"].every((action) => (node.available_actions ?? []).includes(action));
+/** A pop-up menu's button, which agent-desktop calls a combobox too: pressed, it opens its choices; one with the keyboard in it may be typed into. */
+const isMenu = (node: AdNode): boolean => node.role === "combobox" && !isFocused(node) && ["Click", "Expand"].every((action) => (node.available_actions ?? []).includes(action));
 
-/** A browser's toolbars, its row of tabs and each tab. */
-const BAR_ROLES: ReadonlySet<string> = new Set(["toolbar", "tablist", "tab"]);
-/** Whether `node` is one of a browser's bars: by its role, or as the strip that holds the row of tabs and what stands beside it (Chrome's tab search), with no page in it. */
-function isBar(node: AdNode): boolean {
-  return BAR_ROLES.has(node.role) || (nodesWhere(node, (part) => part.role === "tablist").length > 0 && nodesWhere(node, (part) => PAGE_ROLES.has(part.role)).length === 0);
+/** Whether `node` is the one row of a browser's tabs: it holds the row (a tab list) and is no taller, so only what stands beside the tabs is in it (Chrome's tab search), above the page. */
+function isTabRow(node: AdNode, frame: BrowserFrame): boolean {
+  const height = node.bounds?.height ?? 0;
+  return height > 0 && frame.above(node) && nodesWhere(node, (part) => part.role === "tablist" && (part.bounds?.height ?? 0) >= height).length > 0;
 }
 
 /**
@@ -687,34 +691,44 @@ function isBar(node: AdNode): boolean {
  * every box was read whole and holds nothing but an editor's empty mark.
  * Every box in the window counts, in its page and beside it (an app may draw
  * its messages as a page and its composer itself), but for what is known to
- * be no draft: in a browser's window, told by its address bar (`addressBar`),
- * that bar, and of the boxes in the browser's own toolbars and tab strip
- * (`isBar`) that hand no words at all, a menu (`isMenu`) and one with no
- * size, which nobody can type into (a tab's name, as Windows' Aside lists
- * it); any other that cannot be read counts as any box does. A page hands each box's
- * words as its value or its text runs, so a page's box with neither and
- * nothing inside is an empty one (review S2 of round 3). While a box holds a
+ * be no draft, in a browser's window alone (`browserFrame`): its address
+ * bar, and of the boxes that hand no words at all a menu in that bar's own
+ * toolbar or in the row of tabs (`isMenu`, `isTabRow`), and a tab's name,
+ * which has no size in the tab it is of (as Windows' Aside lists it). A
+ * form or a dialog is a part of its own, wherever it is drawn, and any other
+ * box that cannot be read counts. A page hands each box's words as its value
+ * or its text runs, so a page's box with neither and nothing inside is an
+ * empty one (review S2 of round 3). While a box holds a
  * draft, a click or a key in that window could send it (an unlabelled send
  * button, Space, an app's shortcut), and this round sending is the
  * operator's own (review S4): neither runs then, nor when it cannot be told.
  */
 export function boxesHold(snapshot: AdSnapshot): BoxesHold {
   let held: BoxesHold = snapshot.complete ? "empty" : "unknown";
-  const bar = addressBar(snapshot.tree);
-  const walk = (node: AdNode, page: boolean, bars: boolean) => {
+  const frame = browserFrame(snapshot.tree);
+  // What `node` sits in: a page, or one of the browser's own parts.
+  type Place = "page" | "apart" | "bar" | "tab" | null;
+  const placeOf = (node: AdNode, place: Place): Place => {
+    if (place === "page" || PAGE_ROLES.has(node.role)) return "page";
+    if (!frame || place === "apart" || REGION_ROLES.has(node.role)) return "apart";
+    if (place === "tab" || node.role === "tab") return "tab";
+    return place === "bar" || node === frame.toolbar || isTabRow(node, frame) ? "bar" : null;
+  };
+  const walk = (node: AdNode, place: Place) => {
     if (held === "text") return;
     if (isCut(node)) held = "unknown";
-    if (isEditable(node) && node !== bar) {
-      const box = readBox(node, page);
-      const wordless = node.value === undefined && !node.children?.length && !isSecure(node) && (isMenu(node) || (node.bounds !== undefined && node.bounds.width <= 0 && node.bounds.height <= 0));
+    if (isEditable(node) && node !== frame?.address) {
+      const box = readBox(node, place === "page");
+      const wordless = node.value === undefined && !node.children?.length && !isSecure(node);
+      const sizeless = node.bounds !== undefined && node.bounds.width <= 0 && node.bounds.height <= 0;
+      const known = wordless && ((place === "bar" && isMenu(node)) || (place === "tab" && sizeless && !isFocused(node)));
       if (normalizeFieldValue(box.text) !== "") held = "text";
-      else if (!box.read && !(bars && wordless)) held = "unknown";
+      else if (!box.read && !known) held = "unknown";
     }
-    const inPage = page || PAGE_ROLES.has(node.role);
-    const inBars = bar !== undefined && !inPage && (bars || isBar(node));
-    for (const child of node.children ?? []) walk(child, inPage, inBars);
+    const within = placeOf(node, place);
+    for (const child of node.children ?? []) walk(child, within);
   };
-  walk(snapshot.tree, false, false);
+  walk(snapshot.tree, null);
   return held;
 }
 

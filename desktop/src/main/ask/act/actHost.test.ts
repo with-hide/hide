@@ -1798,17 +1798,43 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
     const tab: AdNode = { role: "textfield", name: "Tab name", available_actions: ["SetValue", "TypeText"], bounds: { x: 0, y: 0, width: 0, height: 0 } };
     const harness = makeHarness({ clickMode: "unsupported", browser: true, change: (snapshot) => void snapshot.tree.children!.push({ role: "tablist", children: [{ role: "tab", name: "Page", children: [{ ...tab }] }] }) });
     expect((await allowed(harness, click)).mouse).toEqual([[660, 520]]);
-    // Chrome's tab search stands beside its row of tabs, in no toolbar.
+    // Chrome's tab search stands beside its row of tabs, in no toolbar: the part that holds both is as tall as the tabs.
+    const tabRow = (beside: AdNode[], height = 30): AdNode => ({ role: "group", bounds: { x: 0, y: 0, width: 800, height }, children: [{ role: "group", bounds: { x: 0, y: 0, width: 300, height: 30 }, children: [{ role: "tablist", bounds: { x: 0, y: 0, width: 300, height: 30 } }] }, ...beside] });
     const search: AdNode = { role: "combobox", name: "Tab search", available_actions: ["Click", "SetValue", "Select", "SetFocus", "TypeText", "Expand", "Collapse"], bounds: { x: 0, y: 0, width: 28, height: 28 } };
-    const strip = makeHarness({ clickMode: "unsupported", browser: true, change: (snapshot) => void snapshot.tree.children!.push({ role: "group", children: [{ role: "group", children: [search] }, { role: "group", children: [{ role: "tablist" }] }] }) });
+    const strip = makeHarness({ clickMode: "unsupported", browser: true, change: (snapshot) => void snapshot.tree.children!.push(tabRow([search])) });
     expect((await allowed(strip, click)).mouse).toEqual([[660, 520]]);
     // A password box is never known to be none, wherever it stands.
-    const secure = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void snapshot.tree.children!.push({ role: "tablist", children: [{ ...tab, states: ["secure"] }] }));
+    const secure = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void snapshot.tree.children!.push({ role: "tablist", children: [{ role: "tab", children: [{ ...tab, states: ["secure"] }] }] }));
     expect([secure.mouse, secure.outcome.code]).toEqual([[], "draft_pending"]);
     // Nor is one in a bar that has a size, or opens no menu.
     for (const box of [{ ...tab, bounds: { x: 0, y: 0, width: 90, height: 20 } }, { ...search, available_actions: ["Click", "SetValue", "TypeText"] }]) {
       const unread = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void snapshot.tree.children![0]!.children!.push(box));
       expect([unread.mouse, unread.outcome.code]).toEqual([[], "draft_pending"]);
+    }
+    // Review S3 of round 2: what is beside the tabs is no bar of the browser's for that, with the keyboard in it or not.
+    const focused = (box: AdNode): AdNode => ({ ...box, states: ["focused"] });
+    const places: ((box: AdNode) => AdNode)[] = [
+      // A side panel with tabs of its own over a form, a part taller than its tabs, a row of tabs under the page, a form in the row.
+      (box) => ({ role: "group", bounds: { x: 0, y: 30, width: 300, height: 570 }, children: [{ role: "tablist", bounds: { x: 0, y: 30, width: 300, height: 40 } }, { role: "form", bounds: { x: 0, y: 120, width: 300, height: 470 }, children: [box] }] }),
+      (box) => tabRow([box], 31),
+      (box) => ({ ...tabRow([box]), bounds: { x: 0, y: 20, width: 800, height: 30 } }),
+      (box) => tabRow([{ role: "form", children: [box] }]),
+      (box) => tabRow([{ role: "dialog", children: [{ role: "toolbar", children: [box] }] }]),
+      (box) => ({ role: "toolbar", bounds: { x: 0, y: 0, width: 300, height: 30 }, children: [box] }),
+      (box) => ({ role: "tab", children: [{ role: "form", children: [box] }] }),
+    ];
+    for (const [index, place] of places.entries()) {
+      for (const box of [search, tab]) {
+        for (const state of [box, focused(box)]) {
+          const beside = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void snapshot.tree.children!.push(place(state)));
+          expect([beside.mouse, beside.outcome.code], `${index} ${state.name} ${state.states}`).toEqual([[], "draft_pending"]);
+        }
+      }
+    }
+    // The keyboard in one that is known otherwise says it may be typed into.
+    for (const known of [tabRow([focused(search)]), { role: "tab", children: [focused(tab)] }]) {
+      const typed = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void snapshot.tree.children!.push(known));
+      expect([typed.mouse, typed.outcome.code]).toEqual([[], "draft_pending"]);
     }
   });
 
@@ -1944,6 +1970,28 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
     const sliver = makeHarness({ clickMode: "unsupported", change: clipped(621) });
     ok(await sliver.act({ ...conversation, action: { kind: "read" } }));
     expect(await sliver.act({ ...conversation, action: click })).toMatchObject({ status: "refused", code: "element_not_found" });
+  });
+
+  // Review S4 of round 2: what holds the list inside its pane may show less of it than both do.
+  it("turns the wheel only where the list shows in everything between it and its pane, posted in the background too", async () => {
+    const held = (holder: Partial<AdNode>, deeper = false) => (snapshot: AdSnapshot) => {
+      inPane(snapshot);
+      const pane = paneOf(snapshot);
+      const inner = deeper ? [{ role: "group", bounds: { x: 20, y: 40, width: 220, height: 420 }, children: pane.children! }] : pane.children!;
+      pane.children = [{ role: "group", name: "Holder", children: inner, ...holder }];
+    };
+    const bounds = (width: number) => ({ bounds: { x: 20, y: 40, width, height: 420 } });
+    for (const deeper of [false, true]) {
+      for (const [holder, point] of [[bounds(220), [130, 250]], [bounds(40), [40, 250]], [bounds(1), null], [{}, null], [{ ...bounds(220), states: ["hidden"] }, null]] as [Partial<AdNode>, number[] | null][]) {
+        const harness = makeHarness({ scrollToMode: "unsupported", scrollContainerMode: "unsupported", scrollbarMode: "unsupported", wheelMode: "silent_noop", change: held(holder, deeper) }, "win32");
+        if (point) expect((await allowed(harness, scroll)).mouse).toEqual([point]);
+        else {
+          ok(await harness.act({ ...conversation, action: { kind: "read" } }));
+          expect(await harness.act({ ...conversation, action: scroll })).toMatchObject({ status: "refused", code: "element_not_found" });
+        }
+        expect(harness.world.wheelPoints.map(({ x, y }) => [x, y])).toEqual(point ? [point] : []);
+      }
+    }
   });
 
   it("scrolls on whatever a box of the window holds, and after a write there: a wheel sends nothing", async () => {
