@@ -218,7 +218,7 @@ export const entryWords = (node: AdNode): string => {
   return hasWords(inside) ? inside : ownText(node, nodeRole(node));
 };
 /** What an entry is called: its first words, since the rest (the latest message, a count) change by themselves. */
-const entryName = (node: AdNode): string => wordsOf(node).find(hasWords) ?? ownText(node, nodeRole(node));
+const entryName = (node: AdNode): string => worded(wordsOf(node))[0] ?? ownText(node, nodeRole(node));
 const identityOf = ({ role, name, description, bounds }: AdNode): ElementIdentity => ({ role, name, description, bounds });
 
 /** The entries of the window's lists that are picked, those of the list `but` left out. */

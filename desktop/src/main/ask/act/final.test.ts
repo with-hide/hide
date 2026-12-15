@@ -171,6 +171,10 @@ describe("what the card holds", () => {
   it("names the row a delete is for, and holds the same button of another row for another screen", async () => {
     const list = (...names: string[]) => ((place = 0), page(node("list", "파일", names.map((name, n) => node("listitem", "", [text(name), button("삭제", { bounds: { x: 300, y: 40 + n * 40, width: 60, height: 30 } })], { bounds: { x: 0, y: 40 + n * 40, width: 400, height: 30 } })))));
     const asked = await cardFor(list("사진 1", "사진 2"), "삭제");
+    expect(asked.names).toEqual(["사진 1"]);
+    // Windows reads a page's bullet as a text of the entry: it is no name.
+    const bulleted = page(node("list", "파일", [node("option", "사진 1삭제", [text("• "), text("사진 1"), button("삭제")])]));
+    expect((await cardFor(bulleted, "삭제")).names).toEqual(["사진 1"]);
     expect(asked).toMatchObject({ kind: "delete", about: "사진 1", missing: false, item: "사진1삭제", whole: true });
     const same = await cardFor(list("사진 1", "사진 2"), "삭제");
     const other = await cardFor(list("사진 2", "사진 1"), "삭제");
