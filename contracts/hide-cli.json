@@ -14040,9 +14040,47 @@
             ],
             "repeats_at_most": null,
             "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "line",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "app note",
+            "options": [
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
         }
     ],
-    "digest": "sha256:4f7f86efd241d2debd53296d94146a44d0d770cf8ee50b140b61c35ba78caa22",
+    "digest": "sha256:b5423edc056f66fcd3eff57591897ac3422780cb2acd332c3d6fc782cdcb81e7",
     "envelopes": {
         "access": {
             "answer": "value",
