@@ -1,7 +1,7 @@
 //! Local commands use the operator identity and keep the pane and parent requirements.
 
 use super::*;
-use crate::access::{Call, Mode, key_hash};
+use crate::access::{Call, KeyRoad, Mode, key_hash};
 use crate::delivery::worker::Worker;
 use crate::delivery::{Actor, Command};
 use crate::handle::ChangeNotifier;
@@ -641,10 +641,110 @@ fn a_connection_is_counted_once_with_how_it_came_in_and_its_kind() {
     let join = || Call::Join {
         code: "EREREREREREREREREREREQ".into(),
         key_sha256: key_hash("6e2c0ffee6e2c0ffee6e2c0ffee6e2c0ffee6e2c0ffee6e2c0ffee6e2c0ffee6"),
+        road: KeyRoad::Local,
         program: None,
     };
     guard.access_call(join()).0.unwrap();
     guard.access_call(join()).0.unwrap();
     drop(guard);
     assert_eq!(bots(), [Event::BotConnected]);
+}
+
+/// Every call a door makes for a key answers, on the road the key did not
+/// join by, what it answers for a key that never joined: while the key
+/// stands and after it ended (mission-159 D3).
+#[test]
+fn a_key_on_the_other_road_is_answered_as_an_unknown_key() {
+    const SPENT: &str = "EREREREREREREREREREREQ";
+    const LIVE: &str = "IiIiIiIiIiIiIiIiIiIiIg";
+    let fixture = Fixture::start();
+    let mut guard = fixture.runtime.lock().unwrap();
+    guard.set_desk_enabled(true);
+    let invite = |guard: &mut Runtime, id: &str, code: &str, name: &str| {
+        guard
+            .access_call(Call::Invite {
+                id: id.into(),
+                code: code.into(),
+                name: name.into(),
+                mode: Mode::Bot { bot: "hide".into() },
+            })
+            .0
+            .unwrap();
+    };
+    invite(&mut guard, "00000000000000ff", LIVE, "waiting");
+    let calls = |key: &str, road| {
+        let (key_sha256, code) = (key_hash(key), SPENT.to_owned());
+        [
+            Call::Status {
+                key_sha256: key_sha256.clone(),
+                road,
+            },
+            Call::Prove {
+                key_sha256: key_sha256.clone(),
+                road,
+            },
+            Call::JoinStatus {
+                code: code.clone(),
+                key_sha256: key_sha256.clone(),
+                road,
+            },
+            Call::JoinStatus {
+                code: LIVE.into(),
+                key_sha256: key_sha256.clone(),
+                road,
+            },
+            Call::Join {
+                code,
+                key_sha256: key_sha256.clone(),
+                road,
+                program: None,
+            },
+            Call::Leave { key_sha256, road },
+        ]
+    };
+    for (own, other, id, name) in [
+        (KeyRoad::Local, KeyRoad::Relay, "00000000000000a1", "here"),
+        (KeyRoad::Relay, KeyRoad::Local, "00000000000000a2", "away"),
+    ] {
+        invite(&mut guard, id, SPENT, name);
+        let key_sha256 = key_hash(name);
+        guard
+            .access_call(Call::Join {
+                code: SPENT.into(),
+                key_sha256: key_sha256.clone(),
+                road: own,
+                program: None,
+            })
+            .0
+            .unwrap();
+        let prove = |guard: &mut Runtime| {
+            guard
+                .access_call(Call::Prove {
+                    key_sha256: key_sha256.clone(),
+                    road: own,
+                })
+                .0
+        };
+        for stands in [true, false] {
+            if !stands {
+                guard
+                    .access_call(Call::Leave {
+                        key_sha256: key_sha256.clone(),
+                        road: own,
+                    })
+                    .0
+                    .unwrap();
+            }
+            for (known, unknown) in calls(name, other).into_iter().zip(calls("never", other)) {
+                let said = format!("{known:?}");
+                assert_eq!(
+                    guard.access_call(known),
+                    guard.access_call(unknown),
+                    "{said}"
+                );
+            }
+            // Nothing the other road asked, its leave among it, moved it.
+            assert_eq!(prove(&mut guard).is_ok(), stands, "{name}");
+        }
+    }
 }

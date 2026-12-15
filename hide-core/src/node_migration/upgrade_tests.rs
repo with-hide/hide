@@ -376,7 +376,7 @@ fn connections_kept(fixture: &Path, state: &Path) -> Vec<String> {
         let whole = matches!(connection["mode"]["kind"].as_str(), Some("all" | "full"))
             || connection["level"] == "act";
         let key = connection["key_sha256"].as_str().unwrap_or_default();
-        let standing = access.standing(key);
+        let standing = access.standing(key, crate::access::KeyRoad::Local);
         let kept = match standing {
             crate::access::Standing::Connected(ref now) => {
                 connection["mode"]["kind"] == "bot"

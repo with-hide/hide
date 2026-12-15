@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::access::{Tool, Window, daemon_env};
+use crate::access::{Tool, Window, daemon_env, put_key};
 
 const GUARD: Duration = Duration::from_secs(20);
 
@@ -488,6 +488,142 @@ async fn offline_mac_fails_immediately_with_hide_offline_and_same_mac_stays_loca
         start.elapsed() < Duration::from_secs(10),
         "hide_offline must fail immediately"
     );
+}
+
+/// A key works only by the road it joined by (mission-159 D3). A key stored
+/// before this build (schema 4) and one joined on this computer both run
+/// here, and through the relay get the bytes an unknown key gets; one joined
+/// through the relay runs there, and here reads as an unknown key does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_key_works_only_by_the_road_it_joined_by() {
+    let relay = Relay::start().await;
+    let root = tempfile::tempdir().unwrap();
+    let mut env = daemon_env(root.path());
+    env.relay_url = relay.url.clone();
+    let earlier_key = "a".repeat(64);
+    let store = hide_kit::layout::access_store(&env.state_dir);
+    hide_platform::fs::private::create_dir_all(store.parent().unwrap()).unwrap();
+    std::fs::write(
+        &store,
+        json!({"schema_version": 4, "connections": [{
+            "id": "0000000000000004", "name": "earlier",
+            "mode": {"kind": "bot", "bot": "hide"}, "created_ms": 1, "last_used_ms": 1,
+            "key_sha256": hide_core::access::key_hash(&earlier_key),
+        }]})
+        .to_string(),
+    )
+    .unwrap();
+    let running = hided::start_daemon(env).await.unwrap();
+    let mut window = Window::open(&running).await;
+    let relay_env = [("HIDE_RELAY_URL", relay.url.as_str())];
+
+    let earlier = Tool::new(root.path(), "earlier");
+    put_key(&earlier, "earlier", &earlier_key, "key");
+    let here = Tool::new(root.path(), "here");
+    let away = outside_tool(root.path(), "away");
+    let mut invites = Vec::new();
+    for (tool, name) in [(&here, "here"), (&away, "away")] {
+        let invite = window
+            .call(json!({"call": "invite", "name": name, "mode": {"kind": "bot", "bot": "hide"}}))
+            .await["payload"]["value"]["code"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        relay_is(&running, "connected").await;
+        let joined = tool.run_with(&["bot", "join", &invite, "--json"], &relay_env);
+        assert!(joined.ok, "{}", joined.out);
+        invites.push(BotInvite::decode(&invite).unwrap());
+    }
+    let key_of = |tool: &Tool, name: &str| -> Value {
+        serde_json::from_slice(&std::fs::read(tool.key_file(name, "key")).unwrap()).unwrap()
+    };
+    let here_key = key_of(&here, "here");
+    let away_key = key_of(&away, "away");
+    assert!(here_key.get("relay").is_none(), "{here_key}");
+    assert!(away_key["relay"].is_object(), "{away_key}");
+
+    // This computer's own keys through the relay, with the room and the
+    // Noise key an old invite holds.
+    let noise_key = decode_noise_key(&invites[0].noise_key).unwrap();
+    let unknown = "f".repeat(64);
+    for call in [BotCall::Status {}, BotCall::Leave {}] {
+        let mut answers = Vec::new();
+        for key in [
+            unknown.as_str(),
+            &earlier_key,
+            here_key["key"].as_str().unwrap(),
+        ] {
+            let ask = BotClientMessage::Call {
+                key: key.to_owned(),
+                call: call.clone(),
+            };
+            answers.push(
+                raw_relay_exchange(
+                    &relay.url,
+                    &invites[0].room,
+                    &noise_key,
+                    &ask.encode().unwrap(),
+                )
+                .await
+                .unwrap(),
+            );
+        }
+        assert_eq!(
+            BotServerMessage::decode(&answers[0]).unwrap(),
+            BotServerMessage::Refused {
+                reason: BotRefusal::Unauthorized
+            }
+        );
+        assert_eq!(answers, vec![answers[0].clone(); 3]);
+    }
+    // Run again through the relay, the join that made it is a stranger's.
+    let again = BotClientMessage::Join {
+        code: invites[0].code.clone(),
+        key: here_key["key"].as_str().unwrap().to_owned(),
+    };
+    let again = raw_relay_exchange(
+        &relay.url,
+        &invites[0].room,
+        &noise_key,
+        &again.encode().unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        BotServerMessage::decode(&again).unwrap(),
+        BotServerMessage::Refused {
+            reason: BotRefusal::Unauthorized
+        }
+    );
+
+    // The relay's key on this computer, as a program here that found it
+    // would keep it.
+    let copied = Tool::new(root.path(), "copied");
+    put_key(&copied, "found", away_key["key"].as_str().unwrap(), "key");
+    let stranger = Tool::new(root.path(), "stranger");
+    put_key(&stranger, "found", &unknown, "key");
+    copied
+        .run(&["bot", "list", "--json"])
+        .refused("access_revoked");
+    for args in [
+        &["bot", "list", "--json"][..],
+        &["bot", "status", "--json"],
+        &["agent", "list"],
+        &["bot", "leave", "--json"],
+    ] {
+        let (found, never) = (copied.run(args), stranger.run(args));
+        assert_eq!((found.ok, found.out), (never.ok, never.out), "{args:?}");
+    }
+
+    // Each still stands on its own road, whatever the other one asked.
+    for (tool, name) in [(&earlier, "earlier"), (&here, "here"), (&away, "away")] {
+        let status = tool.run_with(&["bot", "status", "--json"], &relay_env);
+        assert!(status.ok, "{}", status.out);
+        assert_eq!(status.json()["value"]["name"], name);
+        let list = tool.run_with(&["bot", "list", "--json"], &relay_env);
+        assert!(list.ok, "{}", list.out);
+    }
+    running.stop();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

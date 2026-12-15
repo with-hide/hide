@@ -12,7 +12,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hide_agent_hooks::hook_request::install::{AccessAsk, PaneRequest};
 use hide_core::access::{
     APPROVAL_OPERATOR_ONLY, BOT_OFF, BOT_TALK_ONLY, BOT_UNKNOWN, Call, IN_FLIGHT,
-    INVITE_CODE_BYTES, MODE_REQUIRED, NEEDS_AGENT, OPERATOR_ONLY, SPAWN_PARENT, key_hash,
+    INVITE_CODE_BYTES, KeyRoad, MODE_REQUIRED, NEEDS_AGENT, OPERATOR_ONLY, SPAWN_PARENT, key_hash,
     valid_invite_code, valid_key,
 };
 use hide_core::engine::EngineHandle;
@@ -225,18 +225,22 @@ pub(crate) fn answer_bootstrap(
             Call::Join {
                 code: code.clone(),
                 key_sha256: key_hash(key),
+                road: KeyRoad::Local,
                 program: program_of(peer),
             }
         }
         AccessAsk::JoinStatus { code, key } if valid_key(key) => Call::JoinStatus {
             code: code.clone(),
             key_sha256: key_hash(key),
+            road: KeyRoad::Local,
         },
         AccessAsk::Status { key } if valid_key(key) => Call::Status {
             key_sha256: key_hash(key),
+            road: KeyRoad::Local,
         },
         AccessAsk::Leave { key } if valid_key(key) => Call::Leave {
             key_sha256: key_hash(key),
+            road: KeyRoad::Local,
         },
         AccessAsk::Use { folder, .. } | AccessAsk::Local { folder } => {
             let key_sha256 = match ask {
@@ -313,6 +317,7 @@ pub(crate) fn pairing_caller(
     let proved = core
         .access(Call::Prove {
             key_sha256: key_hash(key),
+            road: KeyRoad::Local,
         })
         .map_err(|reason| refused(&reason))?;
     if proved["state"] == "operator" {

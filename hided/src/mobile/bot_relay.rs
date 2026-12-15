@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hide_core::DeskThreadCommand;
-use hide_core::access::{Call, Mode, Need, admit, key_hash};
+use hide_core::access::{Call, KeyRoad, Mode, Need, admit, key_hash};
 use hide_core::workspace_control::access_caller_id;
 use hide_relay_protocol::Error;
 use hide_relay_protocol::bot::{
@@ -177,8 +177,8 @@ fn error_message(raw_code: &str) -> BotServerMessage {
 }
 
 /// The connection of a `Status` or `Join` answer that stands with a bot it
-/// may talk with: its id. A converted key (`operator`), an unknown or an
-/// ended one is no bot connection here.
+/// may talk with: its id. The core knows here only a key that joined by the
+/// relay; every other one, and an ended one, is no bot connection.
 fn standing(answer: &Value) -> Option<String> {
     let mode: Mode = serde_json::from_value(answer["mode"].clone()).ok()?;
     (answer["state"] == "connected" && admit(&mode, Need::Talk).is_ok())
@@ -233,6 +233,7 @@ async fn join(mobile: &Arc<Mobile>, connection: u64, code: String, key: &str) ->
         core.access(Call::Join {
             code,
             key_sha256,
+            road: KeyRoad::Relay,
             program: None,
         })
     })
@@ -254,8 +255,13 @@ async fn run(
     let key_sha256 = key_hash(key);
     let core = Arc::clone(&mobile.config.core);
     let asked = key_sha256.clone();
-    let status =
-        tokio::task::spawn_blocking(move || core.access(Call::Status { key_sha256: asked })).await;
+    let status = tokio::task::spawn_blocking(move || {
+        core.access(Call::Status {
+            key_sha256: asked,
+            road: KeyRoad::Relay,
+        })
+    })
+    .await;
     let status = match status {
         Ok(Ok(status)) => status,
         _ => return Some(refuse(mobile, connection, "bot_relay.auth_refused")),
@@ -277,8 +283,13 @@ async fn run(
         BotCall::Status {} => return Some(BotServerMessage::Answer { value: status }),
         BotCall::Leave {} => {
             let core = Arc::clone(&mobile.config.core);
-            let left =
-                tokio::task::spawn_blocking(move || core.access(Call::Leave { key_sha256 })).await;
+            let left = tokio::task::spawn_blocking(move || {
+                core.access(Call::Leave {
+                    key_sha256,
+                    road: KeyRoad::Relay,
+                })
+            })
+            .await;
             return Some(match left {
                 Ok(Ok(value)) if value.is_object() => BotServerMessage::Answer { value },
                 Ok(Err(code)) => error_message(&code),
@@ -468,6 +479,7 @@ mod tests {
             .access(Call::Join {
                 code,
                 key_sha256: key_hash(&key),
+                road: KeyRoad::Relay,
                 program: None,
             })
             .unwrap();
@@ -500,6 +512,7 @@ mod tests {
                 core.access(Call::Join {
                     code,
                     key_sha256: key_hash(&format!("{n}").repeat(64)),
+                    road: KeyRoad::Relay,
                     program: None,
                 })
                 .unwrap();
@@ -520,6 +533,7 @@ mod tests {
             .core
             .access(Call::Leave {
                 key_sha256: key_hash(&key),
+                road: KeyRoad::Relay,
             })
             .unwrap();
         tokio::time::timeout(Duration::from_secs(5), r1.wait_for(|v| *v))
@@ -543,6 +557,7 @@ mod tests {
                 .core
                 .access(Call::Leave {
                     key_sha256: key_hash(&format!("{n}").repeat(64)),
+                    road: KeyRoad::Relay,
                 })
                 .unwrap();
         }
