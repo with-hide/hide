@@ -51,7 +51,7 @@ impl NodeLink for Node {
                 }
                 "C:/ci-runner" => {
                     return Err(LinkError::Refused(
-                        hide_node_link::HostError::needs_confirmation(None, "outside home".into()),
+                        hide_node_link::HostError::needs_confirmation(None, "outside home"),
                     ));
                 }
                 "/home/me/repo/src" => json!({"root": "/home/me/repo", "is_git": true}),
