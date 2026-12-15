@@ -25,6 +25,15 @@ use tokio::sync::watch;
 
 use super::{BotSlotError, Mobile, phone};
 
+/// How long a bot session waits for the peer to read its final encrypted
+/// answer and close the relay socket before `relay::serve` sends
+/// `ClientMessage::Close` (which preempts unread outbound frames in
+/// `hide-relay/src/server.rs`). Normal peers close within one round trip.
+const ANSWER_CLOSE_GRACE: Duration = Duration::from_secs(3);
+/// Shorter drain window for refusals so unauthenticated peers cannot hold
+/// relay slots open.
+const REFUSAL_CLOSE_GRACE: Duration = Duration::from_secs(1);
+
 fn diagnostic(connection: u64, kind: &str, reason: &str) {
     hide_core::diagnostic!(json!({
         "component": "mobile_bot_relay",
@@ -34,7 +43,11 @@ fn diagnostic(connection: u64, kind: &str, reason: &str) {
     }));
 }
 
-async fn send_message(socket: &mut phone::Socket, connection: u64, message: &BotServerMessage) {
+async fn send_message(
+    socket: &mut phone::Socket,
+    connection: u64,
+    message: &BotServerMessage,
+) -> bool {
     let text = match message.encode() {
         Ok(text) => text,
         Err(Error::SizeLimit) => {
@@ -46,16 +59,32 @@ async fn send_message(socket: &mut phone::Socket, connection: u64, message: &Bot
             };
             match fallback.encode() {
                 Ok(text) => text,
-                Err(_) => return,
+                Err(_) => return false,
             }
         }
         Err(error) => {
             diagnostic(connection, "bot_relay.encode_failed", &error.to_string());
-            return;
+            return false;
         }
     };
     if !socket.send_encrypted_text(&text).await {
         diagnostic(connection, "bot_relay.send_failed", "send_failed");
+        return false;
+    }
+    true
+}
+
+/// Sends one final `BotServerMessage` and gives the relay up to `grace` for
+/// the peer to receive it and close the socket before `relay::serve` emits
+/// `ClientMessage::Close`.
+async fn send_and_drain(
+    socket: &mut phone::Socket,
+    connection: u64,
+    message: &BotServerMessage,
+    grace: Duration,
+) {
+    if send_message(socket, connection, message).await {
+        let _ = tokio::time::timeout(grace, socket.recv()).await;
     }
 }
 
@@ -115,10 +144,11 @@ pub(super) async fn serve_socket(
         Ok(request) => request,
         Err(error) => {
             diagnostic(connection, "bot_relay.invalid_request", &error.to_string());
-            send_message(
+            send_and_drain(
                 &mut socket,
                 connection,
                 &refused(BotRefusal::InvalidRequest),
+                REFUSAL_CLOSE_GRACE,
             )
             .await;
             return;
@@ -145,7 +175,13 @@ async fn handle_join(
     let now = Instant::now();
     if !mobile.bot_join_allowed(now) {
         diagnostic(connection, "bot_relay.join_rate_limited", "rate_limit");
-        send_message(socket, connection, &refused(BotRefusal::Unauthorized)).await;
+        send_and_drain(
+            socket,
+            connection,
+            &refused(BotRefusal::Unauthorized),
+            REFUSAL_CLOSE_GRACE,
+        )
+        .await;
         return;
     }
     let key_sha256 = key_hash(&key);
@@ -168,12 +204,24 @@ async fn handle_join(
                     Ok(Mode::Bot { .. })
                 ) =>
         {
-            send_message(socket, connection, &BotServerMessage::Answer { value }).await;
+            send_and_drain(
+                socket,
+                connection,
+                &BotServerMessage::Answer { value },
+                ANSWER_CLOSE_GRACE,
+            )
+            .await;
         }
         _ => {
             mobile.record_bot_join_failure(Instant::now());
             diagnostic(connection, "bot_relay.join_refused", "unauthorized");
-            send_message(socket, connection, &refused(BotRefusal::Unauthorized)).await;
+            send_and_drain(
+                socket,
+                connection,
+                &refused(BotRefusal::Unauthorized),
+                REFUSAL_CLOSE_GRACE,
+            )
+            .await;
         }
     }
 }
@@ -197,13 +245,25 @@ async fn handle_call(
     .await;
     let Ok(Ok(proved)) = proved else {
         diagnostic(connection, "bot_relay.auth_refused", "unauthorized");
-        send_message(socket, connection, &refused(BotRefusal::Unauthorized)).await;
+        send_and_drain(
+            socket,
+            connection,
+            &refused(BotRefusal::Unauthorized),
+            REFUSAL_CLOSE_GRACE,
+        )
+        .await;
         return;
     };
     // Reject legacy converted ("operator") keys and anything without a standing Mode::Bot.
     if proved.get("state").is_some() {
         diagnostic(connection, "bot_relay.auth_refused", "non_bot_key");
-        send_message(socket, connection, &refused(BotRefusal::Unauthorized)).await;
+        send_and_drain(
+            socket,
+            connection,
+            &refused(BotRefusal::Unauthorized),
+            REFUSAL_CLOSE_GRACE,
+        )
+        .await;
         return;
     }
     let Some(id) = proved
@@ -212,27 +272,57 @@ async fn handle_call(
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
     else {
-        send_message(socket, connection, &refused(BotRefusal::Unauthorized)).await;
+        send_and_drain(
+            socket,
+            connection,
+            &refused(BotRefusal::Unauthorized),
+            REFUSAL_CLOSE_GRACE,
+        )
+        .await;
         return;
     };
     let Ok(mode) = serde_json::from_value::<Mode>(proved["mode"].clone()) else {
-        send_message(socket, connection, &refused(BotRefusal::Unauthorized)).await;
+        send_and_drain(
+            socket,
+            connection,
+            &refused(BotRefusal::Unauthorized),
+            REFUSAL_CLOSE_GRACE,
+        )
+        .await;
         return;
     };
     if admit(&mode, Need::Talk).is_err() {
-        send_message(socket, connection, &refused(BotRefusal::Unauthorized)).await;
+        send_and_drain(
+            socket,
+            connection,
+            &refused(BotRefusal::Unauthorized),
+            REFUSAL_CLOSE_GRACE,
+        )
+        .await;
         return;
     }
 
-    let (_guard, mut revoked) = match mobile.register_bot(connection, id.clone()) {
+    let (guard, mut revoked) = match mobile.register_bot(connection, id.clone()) {
         Ok(registered) => registered,
         Err(BotSlotError::Unauthorized) => {
-            send_message(socket, connection, &refused(BotRefusal::Unauthorized)).await;
+            send_and_drain(
+                socket,
+                connection,
+                &refused(BotRefusal::Unauthorized),
+                REFUSAL_CLOSE_GRACE,
+            )
+            .await;
             return;
         }
         Err(BotSlotError::Busy) => {
             diagnostic(connection, "bot_relay.busy", "session_limit");
-            send_message(socket, connection, &refused(BotRefusal::Busy)).await;
+            send_and_drain(
+                socket,
+                connection,
+                &refused(BotRefusal::Busy),
+                REFUSAL_CLOSE_GRACE,
+            )
+            .await;
             return;
         }
     };
@@ -240,7 +330,14 @@ async fn handle_call(
     match call {
         BotCall::Status {} => {
             if *revoked.borrow() {
-                send_message(socket, connection, &refused(BotRefusal::Unauthorized)).await;
+                drop(guard);
+                send_and_drain(
+                    socket,
+                    connection,
+                    &refused(BotRefusal::Unauthorized),
+                    REFUSAL_CLOSE_GRACE,
+                )
+                .await;
                 return;
             }
             let value = json!({
@@ -249,7 +346,14 @@ async fn handle_call(
                 "name": proved["name"],
                 "mode": proved["mode"],
             });
-            send_message(socket, connection, &BotServerMessage::Answer { value }).await;
+            drop(guard);
+            send_and_drain(
+                socket,
+                connection,
+                &BotServerMessage::Answer { value },
+                ANSWER_CLOSE_GRACE,
+            )
+            .await;
         }
         BotCall::Leave {} => {
             let core = Arc::clone(&mobile.config.core);
@@ -260,7 +364,8 @@ async fn handle_call(
                 Ok(Err(code)) => error_message(&code),
                 _ => error_message("access_unavailable"),
             };
-            send_message(socket, connection, &reply).await;
+            drop(guard);
+            send_and_drain(socket, connection, &reply, ANSWER_CLOSE_GRACE).await;
         }
         talk_call => {
             let (left_tx, left_rx) = watch::channel(false);
@@ -370,14 +475,19 @@ async fn handle_call(
                 }
             };
 
-            let reply = match outcome {
-                None => refused(BotRefusal::Unauthorized),
-                Some(_) if *revoked.borrow() => refused(BotRefusal::Unauthorized),
-                Some(Ok(Ok(value))) if value.is_object() => BotServerMessage::Answer { value },
-                Some(Ok(Err(code))) => error_message(&code),
-                Some(_) => error_message("access_unavailable"),
+            let (reply, grace) = match outcome {
+                None => (refused(BotRefusal::Unauthorized), REFUSAL_CLOSE_GRACE),
+                Some(_) if *revoked.borrow() => {
+                    (refused(BotRefusal::Unauthorized), REFUSAL_CLOSE_GRACE)
+                }
+                Some(Ok(Ok(value))) if value.is_object() => {
+                    (BotServerMessage::Answer { value }, ANSWER_CLOSE_GRACE)
+                }
+                Some(Ok(Err(code))) => (error_message(&code), ANSWER_CLOSE_GRACE),
+                Some(_) => (error_message("access_unavailable"), ANSWER_CLOSE_GRACE),
             };
-            send_message(socket, connection, &reply).await;
+            drop(guard);
+            send_and_drain(socket, connection, &reply, grace).await;
         }
     }
 }

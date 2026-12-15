@@ -35,10 +35,16 @@ struct TestRelay {
     task: tokio::task::JoinHandle<()>,
 }
 
+#[derive(Clone)]
+struct PeerChannel {
+    tx: mpsc::Sender<Message>,
+    end: watch::Sender<bool>,
+}
+
 struct DeviceSlot {
     phone_protocol: u32,
     tx: mpsc::Sender<Message>,
-    peers: Arc<Mutex<HashMap<u32, mpsc::Sender<Message>>>>,
+    peers: Arc<Mutex<HashMap<u32, PeerChannel>>>,
 }
 
 impl Drop for TestRelay {
@@ -158,7 +164,7 @@ async fn serve_relay_socket(
                 .await;
             let room = admitted.room.clone();
             let (tx, mut rx) = mpsc::channel::<Message>(64);
-            let peers: Arc<Mutex<HashMap<u32, mpsc::Sender<Message>>>> = Arc::default();
+            let peers: Arc<Mutex<HashMap<u32, PeerChannel>>> = Arc::default();
             {
                 let mut map = rooms.lock().unwrap();
                 map.insert(
@@ -172,20 +178,30 @@ async fn serve_relay_socket(
             }
             changed.send_modify(|n| *n += 1);
             loop {
+                if *end_rx.borrow_and_update() {
+                    let _ = ws.close(None).await;
+                    break;
+                }
                 tokio::select! {
+                    biased;
+                    _ = end_rx.wait_for(|ended| *ended) => {
+                        let _ = ws.close(None).await;
+                        break;
+                    }
                     incoming = ws.next() => match incoming {
                         Some(Ok(Message::Binary(bytes))) => {
                             if let Ok(frame) = Frame::decode(&bytes)
-                                && let Some(peer_tx) = peers.lock().unwrap().get(&frame.connection).cloned()
+                                && let Some(peer) = peers.lock().unwrap().get(&frame.connection).cloned()
                             {
-                                let _ = peer_tx.try_send(Message::Binary(bytes));
+                                let _ = peer.tx.try_send(Message::Binary(bytes));
                             }
                         }
                         Some(Ok(Message::Text(text))) => {
                             if let Ok(ClientMessage::Close { connection }) = ClientMessage::decode(&text)
-                                && let Some(peer_tx) = peers.lock().unwrap().remove(&connection)
+                                && let Some(peer) = peers.lock().unwrap().remove(&connection)
                             {
-                                let _ = peer_tx.try_send(Message::Close(None));
+                                // Mirror production hide-relay: Close preempts unread outbound frames.
+                                let _ = peer.end.send(true);
                             }
                         }
                         Some(Ok(Message::Ping(payload))) => {
@@ -213,14 +229,14 @@ async fn serve_relay_socket(
                     map.remove(&room);
                 }
             }
-            for (_, peer_tx) in peers.lock().unwrap().drain() {
-                let _ = peer_tx.try_send(Message::Text(
+            for (_, peer) in peers.lock().unwrap().drain() {
+                let _ = peer.tx.try_send(Message::Text(
                     ServerMessage::PeerLeft { connection: 0 }
                         .encode()
                         .unwrap_or_default()
                         .into(),
                 ));
-                let _ = peer_tx.try_send(Message::Close(None));
+                let _ = peer.tx.try_send(Message::Close(None));
             }
             changed.send_modify(|n| *n += 1);
         }
@@ -246,7 +262,14 @@ async fn serve_relay_socket(
             };
             let connection = next_conn.fetch_add(1, Ordering::Relaxed);
             let (peer_tx, mut peer_rx) = mpsc::channel::<Message>(64);
-            peers.lock().unwrap().insert(connection, peer_tx);
+            let (end_tx, mut end_rx) = watch::channel(false);
+            peers.lock().unwrap().insert(
+                connection,
+                PeerChannel {
+                    tx: peer_tx,
+                    end: end_tx,
+                },
+            );
             if device_tx
                 .send(Message::Text(
                     ServerMessage::PeerJoined { connection }
@@ -283,7 +306,16 @@ async fn serve_relay_socket(
                 return;
             }
             loop {
+                if *end_rx.borrow_and_update() {
+                    let _ = ws.close(None).await;
+                    break;
+                }
                 tokio::select! {
+                    biased;
+                    _ = end_rx.wait_for(|ended| *ended) => {
+                        let _ = ws.close(None).await;
+                        break;
+                    }
                     incoming = ws.next() => match incoming {
                         Some(Ok(Message::Binary(bytes))) => {
                             if device_tx.send(Message::Binary(bytes)).await.is_err() {
