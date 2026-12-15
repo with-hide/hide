@@ -22,8 +22,8 @@ const EDGE_STEP = 32;
 /**
  * The room's head (PRD hide-bot-threads B4; Hide Bot 2 B7, B11; drawing ⑪ ①; operator decision 2026-12-10, thread #85):
  * the bot's face and name, and at the
- * right the bot's threads in 내 차례, 읽을 것 and 작업 중 as one pill (`NowButton`), whose press stands `개요 › 지금` at
- * the right, then `⚙`, the bot's settings, which stands in this head whatever the right shows, 개요 folded or a thread
+ * right the bot's threads in 내 차례, 읽을 것 and 작업 중 as one pill (`NowButton`), whose press brings 개요 to the
+ * right at its top, then `⚙`, the bot's settings, which stands in this head whatever the right shows, 개요 folded or a thread
  * open, pressed while the settings stand at the right, and pressed again closes them (operator 2026-12-13). The agent a
  * new post goes to is the box's agent bar's, and the projects are 개요's. 개요's unfold stands at the end while it is
  * folded and nothing is open at the right. Leaving is the bot's tile in the sidebar and the recent-tab chord (operator

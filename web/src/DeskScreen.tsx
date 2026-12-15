@@ -55,8 +55,9 @@ import { LineButton } from "./LinkSessions";
 import { resumeBlock, resumeCheckout } from "./linkPanel";
 import { resumeFailureText, resumeReason, resumeRequest, useSessionResume } from "./useSessionResume";
 import { outputTrayViews, SessionPrMark, SessionViews } from "./components/desk/output-shelf";
-import { botGlance, GlanceCrumb, GlancePanel } from "./components/desk/glance-panel";
-import { GlanceNow, GlanceNowLine } from "./components/desk/glance-now";
+import { AllThreads } from "./components/desk/all-threads";
+import { botGlance, GlanceCrumb, GlanceLine, GlancePanel } from "./components/desk/glance-panel";
+import { NowGroups } from "./components/desk/glance-now";
 import { AutomationForm } from "./AutomationForm";
 import { AutomationDialog, botAutomations, GlanceAutomations } from "./components/desk/glance-automations";
 import { AutomationDetail } from "./AutomationScreen";
@@ -73,7 +74,7 @@ import { BotSettingsPanel, useRefusalWords } from "./BotWindows";
 import { deskChosenAgent } from "./deskBox";
 import { GoneThreads } from "./components/desk/desk-chat";
 import { botConnections } from "./externalTools";
-import { GlanceConnections } from "./components/desk/glance-connections";
+import { OutsideTalks, outsideCount } from "./components/desk/glance-connections";
 import { ownWindow } from "./pairing";
 import { DeskAgentBar } from "./components/desk/desk-composer";
 import { Button } from "./components/ui/button";
@@ -90,6 +91,7 @@ import { askingSession } from "./sessionWork";
 import { taskListWord } from "./agentRow";
 import { jobStateWords } from "./components/desk/desk-job-card";
 import { useShellStore } from "./store";
+import { useThreadPresses } from "./useThreadPresses";
 import { focusTerminal } from "./terminals";
 import { useUiStore } from "./ui";
 import { AgentMark } from "./AgentMark";
@@ -183,7 +185,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       now={nowParts(counts)}
       // `⚙` stands in the head whatever the right shows, and pressed while the settings stand there closes them (operator 2026-12-13).
       settings={bot ? { open: place.settings !== null, onToggle: () => (place.settings ? actions.closeBotSettings(place.settings) : actions.openBotSettings({ id: botId })) } : null}
-      onNow={() => actions.deskOpenNow()}
+      onNow={() => actions.deskGlanceTop()}
       onGlance={folded ? () => actions.deskGlanceFold(false) : null}
     />
   );
@@ -432,8 +434,8 @@ function DeskRoomView({ actions, room, chat, unfolded }: { actions: Actions; roo
       chat={chat}
       widths={lane}
       expanded={place.left?.expanded ?? false}
-      glance={side === "glance" || side === "now"}
-      side={side === "settings" && place.settings ? <BotSettingsPanel key={place.settings.id} open={place.settings} actions={actions} onClose={() => actions.closeBotSettings(place.settings!)} standing={() => useUiStore.getState().deskRoom.settings === place.settings} /> : side === "automation" && place.automation !== null ? <DeskAutomationSide key={place.automation} id={place.automation} actions={actions} /> : side === "now" ? <DeskNow key={place.bot} actions={actions} bot={place.bot} /> : side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} look={sideLook} actions={actions} room={room} onThread={onThread} /> : side === "start" && place.start !== null ? <DeskStartView key={startBox(place.start)} start={place.start} botId={place.bot} look={sideLook} actions={actions} room={room} /> : side === "glance" ? <DeskGlance key={place.bot} actions={actions} room={room} bot={place.bot} /> : null}
+      glance={side === "glance"}
+      side={side === "settings" && place.settings ? <BotSettingsPanel key={place.settings.id} open={place.settings} actions={actions} onClose={() => actions.closeBotSettings(place.settings!)} standing={() => useUiStore.getState().deskRoom.settings === place.settings} /> : side === "automation" && place.automation !== null ? <DeskAutomationSide key={place.automation} id={place.automation} actions={actions} /> : side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} look={sideLook} actions={actions} room={room} onThread={onThread} /> : side === "start" && place.start !== null ? <DeskStartView key={startBox(place.start)} start={place.start} botId={place.bot} look={sideLook} actions={actions} room={room} /> : side === "glance" ? <DeskGlance key={place.bot} actions={actions} bot={place.bot} /> : null}
       panel={shown ? (
         <DeskDeskView view={view} actions={deskActions} scope={tree ? scope : null} treeHead={treeHead} column={column} rail={rail} lane={lane} onColumn={(change) => actions.deskListColumn(change)} expanded={place.left?.expanded ?? false} session={session}>
           {session ? <DeskSessionPanel key={session.pane} session={session} records={records} expanded={place.left?.expanded ?? false} actions={actions} deskActions={deskActions} room={room} /> : views}
@@ -870,24 +872,23 @@ const NO_PARTS: readonly DeskBotPart[] = [];
 const NO_RECORDS: readonly DeskRecord[] = [];
 
 /**
- * 개요 at a bot room's right while no thread or session is open there (PRD Hide Bot 2 D-28, D-47, B21, B50, B51;
- * mission-134): its `최근 7일` line opens the week's detail in its place until `‹ 개요`, a project row is the room's
- * filter and its 📁 the room's own desk's Explorer, `시작 폴더 정하기` saves the bot's start folder as its settings do,
- * a mission row opens its conducting thread and the map on the room's desk, and a file row opens it in front of the desk and turns it seen; `▯|`, which folds
- * it whole, is the core's.
+ * 개요 at a bot room's right while no thread or session is open there (PRD Hide Bot 2 D-28, D-47; contract B17, B19,
+ * B20), or the page of it a line opened (`deskRoom.page`) until `‹ 개요`: the bot's threads that go on now at its top, each
+ * pressed open at the right; `모든 스레드`, which a project's row opens with that project picked; `외부 대화`; a project's 📁,
+ * the room's own desk's Explorer; `시작 폴더 정하기`, which saves the bot's start folder as its settings do; and a file,
+ * which opens in front of the desk and turns seen. `▯|`, which folds it whole, is the core's.
  */
-function DeskGlance({ actions, room, bot }: { actions: Actions; room: RoomActions; bot: string }) {
+function DeskGlance({ actions, bot }: { actions: Actions; bot: string }) {
   const section = useShellStore((s) => s.deskJobs);
   const threads = useShellStore((s) => s.deskThreads);
   const cards = useMemo(() => laneCards(section), [section]);
-  const records = useShellStore((s) => (s.rest?.missions?.failed ? undefined : s.rest?.missions?.items));
-  const glance = useMemo(() => (section ? botGlance(section.glance, cards, bot, records) : null), [section, cards, bot, records]);
+  const glance = useMemo(() => (section ? botGlance(section.glance, cards, bot) : null), [section, cards, bot]);
+  const jobs = useMemo(() => Object.fromEntries((section?.jobs ?? NO_JOBS).map((job) => [job.id, job])), [section]);
   const automationSection = useShellStore((s) => s.automations);
   const automationItems = automationSection?.items;
   const automations = useMemo(() => botAutomations(automationItems, bot), [automationItems, bot]);
   const desk = useShellStore((s) => s.desk);
   const named = desk?.bots !== undefined;
-  const filter = useShellStore((s) => s.desk?.lane.bot_filters?.[bot] ?? null);
   // The bot's outside connections and the codes made for it (PRD external-connections B1, B5); only this machine's own window makes them (B38).
   const access = useShellStore((s) => s.access);
   const reach = useMemo(() => botConnections(access, bot), [access, bot]);
@@ -895,21 +896,26 @@ function DeskGlance({ actions, room, bot }: { actions: Actions; room: RoomAction
   const rest = useShellStore((s) => s.rest);
   const node = useShellStore((s) => s.usage?.nodes[0]);
   const read = useMemo(() => botWeekRead(node, bot), [node, bot]);
-  const weekOpen = useUiStore((s) => s.deskRoom.week);
-  const parts = botThreads(threads, bot)?.parts ?? NO_PARTS;
-  // The bot's source conversations (mission-156, E3), its hotkey's, which 개요 lists where the center list does not.
+  const page = useUiStore((s) => s.deskRoom.page);
+  const top = useUiStore((s) => s.deskRoom.top);
+  const held = botThreads(threads, bot);
+  const parts = held?.parts ?? NO_PARTS;
+  const conversation = held?.conversation?.number ?? null;
+  // The bot's source conversations (mission-156, E3), its hotkey's, which stand in `외부 대화`.
   const sources = useMemo(() => (threads?.sources ?? NO_ROWS).filter((row) => rowBot(row) === bot), [threads, bot]);
-  // 개요's projects (decision 2): the core's parts of the bot, composed from every thread of it, then where its missions
-  // and files lie.
+  const sections = useMemo(() => nowSections(threads, named ? botThreads(threads, bot)?.counts : threads?.counts, named ? bot : null), [threads, named, bot]);
+  const { onCancel, onRetry, onMenu, failure, dialog } = useThreadPresses(actions, (thread) => threadRow(thread, threads));
+  // A list that only finds a thread offers no `취소` or `다시 시도` of its own (drawing 10); its menu and the thread do.
+  const finds = useMemo(() => ({ onOpen: (thread: number) => actions.openDeskThread(thread, bot), onMenu }), [actions, bot, onMenu]);
+  const presses = useMemo(() => ({ ...finds, onCancel, onRetry, failure }), [finds, onCancel, onRetry, failure]);
+  // 개요's projects (decision 2): the core's parts of the bot, composed from every thread of it, then where its files lie.
   const rows = useMemo(() => {
     if (!glance) return [];
-    const fileProject = (file: DeskGlanceFile) => {
+    return roomProjects(parts, glance.files.map((file) => {
       const place = fileCheckout(rest, file);
       if (!place) return null;
       return { id: place.workspace, label: catalogWorkspaces(rest).find((workspace) => workspace.id === place.workspace)?.label ?? place.workspace };
-    };
-    const lies = [...glance.missions.map((card) => (card.project.workspace_id ? { id: card.project.workspace_id, label: card.project.label } : null)), ...glance.files.map(fileProject)];
-    return roomProjects(parts, lies);
+    }));
   }, [glance, parts, rest]);
   const shown = useUiStore((s) => { const tree = s.deskRoom.left?.tree; return tree != null && "project" in tree ? tree.project : null; });
   const { t } = useInterfaceTranslation();
@@ -917,10 +923,6 @@ function DeskGlance({ actions, room, bot }: { actions: Actions; room: RoomAction
   // A start folder save the core refused, said under the button until the next pick (M5).
   const [startError, setStartError] = useState<string | null>(null);
   if (!glance) return null;
-  const threadLabel = (number: number) => {
-    const row = threadRow(number, threads);
-    return row ? `#${number} ${row.title}` : `#${number}`;
-  };
   const own = named ? botOf(desk, bot) : null;
   const device = localDeviceId(rest);
   // The start folder a pick or an added project becomes, saved as the bot settings save it (decisions 8, 9).
@@ -932,8 +934,9 @@ function DeskGlance({ actions, room, bot }: { actions: Actions; room: RoomAction
       setStartError(t("desk.glance.startFolder.failed", { reason: refusal(answer.code) }));
     });
   };
+  const frame = { onBack: () => actions.deskGlanceBack(), onFold: () => actions.deskGlanceFold(true) };
   const week = workedWeek(read);
-  if (weekOpen && week) {
+  if (page === "week" && week) {
     return (
       <BotWeekDetail
         week={week}
@@ -941,83 +944,65 @@ function DeskGlance({ actions, room, bot }: { actions: Actions; room: RoomAction
         counts={(() => { const runs = automationRuns(automations, Date.now()); return { automationRuns: runs.runs, automationFailed: runs.failed, cut: runs.cut }; })()}
         // A project Hide no longer lists keeps the name the bot's threads recorded it by.
         projectName={(id) => catalogWorkspaces(rest).find((workspace) => workspace.id === id)?.label ?? parts.find((part) => part.project?.id === id)?.project?.label ?? null}
+        conversation={conversation}
         onThread={(thread) => actions.openDeskThread(thread, bot)}
-        onBack={() => actions.deskGlanceBack()}
+        {...frame}
       />
     );
   }
+  if (page === "threads") return <>{dialog}<AllThreads bot={bot} jobs={jobs} presses={finds} actions={actions} {...frame} /></>;
+  const talksOutside = own && (access || sources.length > 0);
+  if (page === "outside" && own) {
+    return <>{dialog}<OutsideTalks bot={{ id: bot, face: own }} sources={sources} connections={reach.connections} invites={reach.invites} own={ownWindowOnly} connectable={access !== null && access !== undefined} jobs={jobs} presses={finds} actions={actions} {...frame} /></>;
+  }
+  // An older core counts no list, and its line says no number while the bot has a thread at all.
+  const listed = held?.listed ?? null;
+  const lists = listed === null ? parts.some((part) => part.threads > 0) : listed > 0;
+  const outside = outsideCount(held, sources, reach.connections);
   return (
-    <GlancePanel
-      glance={glance}
-      now={<GlanceNowLine parts={nowParts(named ? botThreads(threads, bot)?.counts : threads?.counts)} onOpen={() => actions.deskOpenNow()} />}
-      week={<BotWeekLine read={read} onOpen={() => actions.deskOpenWeek()} />}
-      projects={{
-        rows,
-        filter,
-        shown,
-        // A core before many bots keeps no room filter and no room desk.
-        opens: (project) => named && projectPlace(rest, project) !== null,
-        // The conversation lists no threads to filter; a project's threads are 모든 스레드's.
-        onFilter: null,
-        onFiles: (project) => actions.deskToggleProjectFiles(project),
-      }}
-      start={own && own.project === null ? (
-        <StartFolder
-          projects={catalogWorkspaces(rest).filter((workspace) => workspace.device_id === device).map((workspace) => ({ id: workspace.id, label: workspace.label, path: workspace.path }))}
-          error={startError}
-          onPick={saveStart}
-          onAdd={() => actions.openAddProject(device, { purpose: "bot_start_folder", onAdded: (project) => saveStart(project.id) })}
-        />
-      ) : null}
-      connections={own && (access || sources.length > 0) ? (
-        <GlanceConnections
-          bot={{ id: bot, face: own }}
-          sources={sources}
-          connections={reach.connections}
-          invites={reach.invites}
-          own={ownWindowOnly}
-          connectable={access !== null && access !== undefined}
-          actions={actions}
-        />
-      ) : null}
-      automations={(
-        <GlanceAutomations
-          automations={automations}
-          desk={desk}
-          onOpen={(id) => actions.openAutomation(id, null, "bot")}
-          newForm={(close) => (automationSection ? <AutomationForm section={automationSection} automation={null} dialog={{ bot, close }} actions={actions} /> : null)}
-          onAction={(id, action) => (action === "edit" ? actions.editAutomation(id, "bot") : actions.automation(action, id))}
-        />
-      )}
-      threadLabel={threadLabel}
-      onMission={(thread, mission) => {
-        actions.openDeskThread(thread, bot);
-        room.mission(mission);
-      }}
-      onFile={(file) => actions.deskOpen({ kind: "output", output: file })}
-      onFold={() => actions.deskGlanceFold(true)}
-    />
-  );
-}
-
-/**
- * `개요 › 지금` (operator decision 2026-12-10, thread #85): the room's bot's threads in 내 차례, 읽을 것 and 작업 중, as the
- * core put them in groups and counted them; a line opens its thread at the right, a 내 차례 or 읽을 것 line with the
- * keyboard in its reply box as the sidebar's line does, and `‹ 개요` brings 개요 back, unfolded.
- */
-function DeskNow({ actions, bot }: { actions: Actions; bot: string }) {
-  const threads = useShellStore((s) => s.deskThreads);
-  const named = useShellStore((s) => s.desk?.bots !== undefined);
-  const jobs = useShellStore((s) => s.deskJobs?.jobs ?? NO_JOBS);
-  const byId = useMemo(() => Object.fromEntries(jobs.map((job) => [job.id, job])), [jobs]);
-  const sections = useMemo(() => nowSections(threads, named ? botThreads(threads, bot)?.counts : threads?.counts, named ? bot : null), [threads, named, bot]);
-  return (
-    <GlanceNow
-      sections={sections}
-      jobs={byId}
-      onOpen={(line) => actions.openDeskThread(line.thread, bot)}
-      onBack={() => actions.deskGlanceBack()}
-    />
+    <>
+      {dialog}
+      <GlancePanel
+        glance={glance}
+        conversation={conversation}
+        top={top}
+        now={sections.length > 0 ? <NowGroups sections={sections} conversation={conversation} jobs={jobs} presses={presses} /> : null}
+        lines={lists || talksOutside ? (
+          <>
+            {lists ? <GlanceLine label={t("desk.threads.title")} count={listed} onOpen={() => actions.deskOpenPage("threads")} data-desk-glance-line="threads" /> : null}
+            {talksOutside ? <GlanceLine label={t("ask.overview.titleNone")} count={outside || null} onOpen={() => actions.deskOpenPage("outside")} data-desk-glance-line="outside" /> : null}
+          </>
+        ) : null}
+        automations={(
+          <GlanceAutomations
+            automations={automations}
+            desk={desk}
+            onOpen={(id) => actions.openAutomation(id, null, "bot")}
+            newForm={(close) => (automationSection ? <AutomationForm section={automationSection} automation={null} dialog={{ bot, close }} actions={actions} /> : null)}
+            onAction={(id, action) => (action === "edit" ? actions.editAutomation(id, "bot") : actions.automation(action, id))}
+          />
+        )}
+        projects={{
+          rows,
+          shown,
+          // A core before many bots keeps no project filter and no room desk.
+          opens: (project) => named && projectPlace(rest, project) !== null,
+          onOpen: named ? (filter) => { actions.deskBotFilter(bot, filter); actions.deskOpenPage("threads"); } : null,
+          onFiles: (project) => actions.deskToggleProjectFiles(project),
+        }}
+        start={own && own.project === null ? (
+          <StartFolder
+            projects={catalogWorkspaces(rest).filter((workspace) => workspace.device_id === device).map((workspace) => ({ id: workspace.id, label: workspace.label, path: workspace.path }))}
+            error={startError}
+            onPick={saveStart}
+            onAdd={() => actions.openAddProject(device, { purpose: "bot_start_folder", onAdded: (project) => saveStart(project.id) })}
+          />
+        ) : null}
+        week={<BotWeekLine read={read} onOpen={() => actions.deskOpenPage("week")} />}
+        onFile={(file) => actions.deskOpen({ kind: "output", output: file })}
+        onFold={() => actions.deskGlanceFold(true)}
+      />
+    </>
   );
 }
 

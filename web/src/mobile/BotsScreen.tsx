@@ -145,7 +145,7 @@ function SourcesLine({ rows, dim, onOpen }: { rows: readonly SourceLineRow[]; di
   return (
     <section className={cn("flex shrink-0 flex-col border-b border-border py-md", dim && "opacity-(--opacity-dimmed)")} aria-label={t("ask.overview.title", { count: rows.length })} data-phone-bot-sources={rows.length}>
       <div className="px-lg"><SectionHead title={t("ask.overview.titleNone")} count={rows.length} /></div>
-      {rows.map((row) => <SourceRow key={row.number} row={row} size="phone" onOpen={() => onOpen(row.number)} />)}
+      {rows.map((row) => <SourceRow key={row.number} row={row} onOpen={() => onOpen(row.number)} />)}
     </section>
   );
 }

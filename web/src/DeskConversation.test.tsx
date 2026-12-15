@@ -489,7 +489,7 @@ describe("a bot's lasting conversation", () => {
       expect(sends().slice(1)).toEqual(Array(6).fill(receipt()));
     });
 
-    // #4011 review round 5, n4.
+    // PR 4011 review round 5, n4.
     it("keeps the agent picked for the next message when the emptied start is left", async () => {
       rows = [row(7, "첫 장면 정하기")];
       await open();
@@ -836,7 +836,7 @@ describe("a bot's lasting conversation", () => {
     expect(find(SIDE + " [data-desk-composer-notice]")?.textContent).toBe("대기 줄이 찼어요");
   });
 
-  // #4011 review round 5, n1 and n2: a press that never left said an attachment was refused, and a refusal stayed under a
+  // PR 4011 review round 5, n1 and n2: a press that never left said an attachment was refused, and a refusal stayed under a
   // box whose words the operator had cleared.
   it("says the connection is gone when a press never left, and lets the refusal go with the words it kept", async () => {
     await open();

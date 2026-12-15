@@ -111,32 +111,25 @@ export function rowProjectNames(row: Pick<DeskThreadRow, "projects">, working: s
 }
 
 /**
- * One project's row of 개요 (mission-134 decision 2): the project, null for `프로젝트 없음`, whether it is the bot's
- * start folder and how many of the bot's threads worked there, as the core composed it.
+ * One project's row of 개요 (mission-134 decision 2): the project, whether it is the bot's start folder and how many of
+ * the bot's threads worked there, as the core composed it.
  */
-export type RoomProject = { project: DeskThreadProject | null; start: boolean; count: number };
+export type RoomProject = { project: DeskThreadProject; start: boolean; count: number };
 
 /**
  * 개요's projects: the core's parts of the bot (`desk_threads.bots[].parts`, composed from every thread of the bot) in
- * its order, then a project only a mission or a file lies in (`lies`), which no thread of the bot recorded yet, by
- * name, then `프로젝트 없음` when the core has that part or something lies in none. Such a project is one Hide lists,
- * since a card names only a listed project and a file's checkout is found only among listed ones, so it is never gone.
+ * its order, then a project only a file lies in (`lies`), which no thread of the bot recorded yet, by name. Such a
+ * project is one Hide lists, since a file's checkout is found only among listed ones, so it is never gone. The threads
+ * that worked in no project are no row of it (drawings 01, 09): `모든 스레드` keeps them under `프로젝트 없음`.
  */
 export function roomProjects(parts: readonly DeskBotPart[], lies: readonly ({ id: string; label: string } | null)[]): RoomProject[] {
-  const rows = new Map<string, RoomProject>();
-  let none: RoomProject | null = null;
-  for (const part of parts) {
-    const row = { project: part.project, start: part.start, count: part.threads };
-    if (part.project) rows.set(part.project.id, row);
-    else none = row;
-  }
+  const rows = new Map(parts.flatMap(({ project, start, threads }) => (project ? [[project.id, { project, start, count: threads }] as const] : [])));
   const more = new Map<string, DeskThreadProject>();
   for (const project of lies) {
-    if (project === null) none ??= { project: null, start: false, count: 0 };
-    else if (!rows.has(project.id) && !more.has(project.id)) more.set(project.id, { id: project.id, label: project.label, gone: false });
+    if (project !== null && !rows.has(project.id) && !more.has(project.id)) more.set(project.id, { id: project.id, label: project.label, gone: false });
   }
   for (const project of [...more.values()].sort((a, b) => a.label.localeCompare(b.label))) rows.set(project.id, { project, start: false, count: 0 });
-  return none ? [...rows.values(), none] : [...rows.values()];
+  return [...rows.values()];
 }
 
 /** What the bot settings hold while the operator edits them (B4, B6, B8, B9). */

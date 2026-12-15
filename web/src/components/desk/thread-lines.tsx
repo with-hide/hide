@@ -16,6 +16,7 @@ import type { DeskJob, DeskLiveTurn, DeskThreadAsk, DeskThreadRow, SessionPull }
 import { sameData, useSteady } from "../../steady";
 import { useShellStore } from "../../store";
 import { useUiStore } from "../../ui";
+import type { LineFailure } from "../../useThreadPresses";
 import { RAIL_ELBOW } from "../agent-tree";
 import { FoundWash } from "../conversation/found-wash";
 import { EntryContextMenu } from "../entry-menu";
@@ -40,9 +41,6 @@ export type ThreadLineActions = {
   child: (thread: number) => ChildWorkActions;
   pulls: RowPulls;
 };
-
-/** A press on a line the core refused, said where it was pressed until the next press. */
-export type LineFailure = { thread: number; text: string };
 
 const TONE: Record<LineTone, string> = { ask: "text-warning", read: "text-subtle-foreground", stop: "text-destructive", quiet: "text-muted-foreground" };
 
