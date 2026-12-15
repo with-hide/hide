@@ -130,12 +130,12 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
 }
 
 /**
- * The files a message carried, over its bubble at the right (B41); a picture this window still draws is a press that
- * opens the `index`th file. `small` draws them at the tray's size from the left, under a Hide Bot post (PRD
+ * The files a message carried, at the left under its words (B41); a picture this window still draws is a press that
+ * opens the `index`th file. `small` draws them at the tray's size, under a Hide Bot post (PRD
  * hide-bot-threads D-31), as wide as the column so three tiles and `+n` stand on one line, and `more` counts the files
  * past those drawn as `+n`.
  */
-export function SentAttachments({ files, small = false, size, more = 0, onOpen, menu }: { files: readonly SentAttachment[]; small?: boolean; /** The phone's: from the left at the phone's size, under the operator's words. */ size?: "phone"; more?: number; onOpen?: (index: number) => void; menu?: (index: number, face: ReactNode) => ReactNode }) {
+export function SentAttachments({ files, small = false, size, more = 0, onOpen, menu }: { files: readonly SentAttachment[]; small?: boolean; /** The phone's size. */ size?: "phone"; more?: number; onOpen?: (index: number) => void; menu?: (index: number, face: ReactNode) => ReactNode }) {
   const { t } = useInterfaceTranslation();
   // A sent file that is not a picture opens where the page can show it (the phone's full-screen viewer), by the name Hide kept it under.
   const openFile = useContext(SentFileOpenerContext);
@@ -143,7 +143,7 @@ export function SentAttachments({ files, small = false, size, more = 0, onOpen, 
   const phone = size === "phone";
   const opens = (file: SentAttachment, index: number) => (file.preview ? (onOpen ? () => onOpen(index) : undefined) : openFile && file.stored && !sentPicture(file.name) ? () => openFile(file) : undefined);
   return (
-    <ul className={cn("flex flex-wrap", phone ? "max-w-full justify-start gap-sm self-start" : small ? "justify-start gap-xs self-start" : "max-w-(--size-pr-popover) justify-end gap-xs self-end")} data-desk-sent-attachments={files.length}>
+    <ul className={cn("flex flex-wrap", phone ? "max-w-full gap-sm self-start" : "gap-xs self-start", !phone && !small && "max-w-(--size-pr-popover)")} data-desk-sent-attachments={files.length}>
       {files.map((file, index) => <AttachmentTile key={`${index}-${file.name}`} name={file.name} size={file.size} preview={file.preview} sent={!small} phone={phone} onOpen={opens(file, index)} wrap={menu ? (face) => menu(index, face) : undefined} />)}
       {more > 0 ? <li className="flex h-(--size-desk-attach-thumb) items-center px-xs text-caption text-muted-foreground" data-desk-sent-more={more}>{t("desk.panel.more", { count: more })}</li> : null}
     </ul>

@@ -224,7 +224,7 @@ function records(at: Clock, now: number): Drawn {
     talk: [
       me(1, at("10:08"), "댓글 분석은 자동화 처음 쓰는 사람 질문만 따로 봐 달라고 해 줘."),
       handed(2, { thread: 129, name: "지난 영상 댓글 분석", line: body, body }),
-      { ...(bot(3, at("10:08"), "전했어요. 나누던 건 그대로 두고 한 묶음 더 만들 거예요.", [{ kind: "thought", at: 0, text: "" }, ran("t1", "스레드 목록 보기", "execute"), ran("t2", "스레드 #129 읽기", "execute"), item(0, 2)]) as Extract<DeskItem, { kind: "reply" }>), thought_ms: 4_000 },
+      { ...(bot(3, at("10:08"), "전했어요. 나누던 건 그대로 두고 한 묶음 더 만들 거예요.", [{ kind: "thought", at: 0, text: "" }, ran("t1", "스레드 목록 보기", "execute"), ran("t2", `스레드 #${129} 읽기`, "execute"), item(0, 2)]) as Extract<DeskItem, { kind: "reply" }>), thought_ms: 4_000 },
       letter(4, at("10:34"), { thread: 129, name: "지난 영상 댓글 분석", line: done, body: `${done}. “어디서부터 시작해요?”가 제일 많아요.` }),
       bot(5, at("10:34"), "댓글 분석이 끝났어요. 처음 쓰는 사람은 “어디서부터 시작해요?”를 제일 많이 물었어요.", [item(0, 4), ran("t3", "댓글-분류.md", "read")]),
     ],

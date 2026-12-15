@@ -16,7 +16,8 @@ import { TooltipProvider } from "../components/ui/tooltip";
 import type { DeskItem, DeskJob } from "../desk";
 import { configureDeskThreadCalls, receiveDeskThreadResult, type DeskThreadCall } from "../deskThreadCall";
 import { DEFAULT_BOT, openBot, openNow, openSettings, openThread, openWeek, DESK_ROOM_CLOSED } from "../deskRoom";
-import { quotedText, type DeskQuote } from "../deskQuote";
+import { botBox, EMPTY_BOX } from "../deskBoxes";
+import type { DeskQuote } from "../deskQuote";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useFollowInterfaceLanguage } from "../i18n/translator";
 import { BotsTab } from "../settings/BotsTab";
@@ -31,7 +32,7 @@ import { agent } from "./sceneData";
 import { galleryAgentState } from "./agentStates";
 
 export const HIDE_BOT_SCENES = [
-  { state: "list", label: "① Hide Bot: posts oldest first, each with Hide AI's summary after its agent, one state and its counts, an unread dot and a post's files; the head's counts (B5-B10, D-30, D-31)" },
+  { state: "list", label: "① Hide's conversation: each request and the answer its thread started from, the thread's line under it, one state each (D-30); the head's counts" },
   { state: "thread", label: "② A thread at the right: its two-row head, then its first post and replies (B12-B14; final.html ⑦); its reply box shows its session's context, 5%, the amounts on hover" },
   { state: "context-near", label: "A thread whose session context is past 80%: its reply box's ring and percent in the warning colour (operator 2026-12-05, A1)" },
   { state: "compaction", label: "A bot reply split by the compaction divider, with its own message head on each side" },
@@ -42,11 +43,10 @@ export const HIDE_BOT_SCENES = [
   { state: "mission-net", label: "미션 안전망 (mission-144 E1, E2): the thread's mission card holds the safety net after thread #86 got it first, `Conductor에게 다시 맡기기` and each held step's `⋯`, as the map's 내 차례 draws it" },
   { state: "mission-merge", label: "머지 대기 with the remaining pull request on the thread’s end card" },
   { state: "mission-done", label: "미션 완료 (with-hide/hide issue 3802 ②, mission-149): the operator's answer as the conversation's one line `M140 물음: … → 나: …`, where it was given, with the bot's reply after it, then the completion card with what waits to merge, 보고서 보기 and PR 목록" },
-  { state: "child-work", label: "답글줄 둘째 줄 (operator 2026-12-10, child-working-9 B): sessions at work, a mission running, a mission and sessions, a session asking for approval, a mission's turn, a merge wait, the bot thinking over a session, and a thread whose work all ended" },
+  { state: "child-work", label: "줄 아래 일하는 것 (operator 2026-12-10, child-working-9 B): sessions at work, a mission running, a mission and sessions, a session asking for approval, a mission's turn, a merge wait, the bot thinking over a session, and a thread whose work all ended" },
   { state: "running", label: "도는 중 (mission-135 running-tray-bot): a thread whose session still works and whose agent still runs a subagent and a background command, one line in the tray over its box, unfolded a row each" },
   { state: "connection", label: "외부 연결 ③: a local post marked 나 · Muse에서 beside a thread Hermes opened from outside, its posts under Hermes and 외부 연결, its question answered by Hermes and the approval saying only Hide answers it (PRD external-connections B11-B13; final3.html ③)" },
-  { state: "room-quote", label: "인용해 말하기 (mission-135): thread 43's last reply quoted over the room's box with the thread's band and ✕, the box taking the keyboard" },
-  { state: "room-quoted", label: "인용해 말하기: the new post sent with the quote, its row in the room and its thread's first post each under the quote, which opens thread 43" },
+  { state: "room-quote", label: "인용해 말하기 (mission-135): thread 43's last reply quoted over the conversation's box with the thread's band and ✕, the box taking the keyboard" },
   { state: "delete-plain", label: "스레드 지우기 (with-hide/hide issue 3784): a thread that started no session, one 지우기 and nothing running on" },
   { state: "delete-sessions", label: "스레드 지우기: sessions the thread started (issue 3784)" },
   { state: "waiting", label: "⑤ A post waiting for a seat, 취소 on its row, its words over the reply box (B21, B24)" },
@@ -59,7 +59,6 @@ export const HIDE_BOT_SCENES = [
   { state: "projects-4", label: "⑫ 4: creator removed from Hide; it stays recorded, dimmed, its 📁 off, and new threads start with no project" },
   { state: "projects-new", label: "개요 B: a new bot's start folder with nothing yet says where a post starts" },
   { state: "projects-none", label: "개요 C: a bot with no start folder works as well; its threads stand under 프로젝트 없음" },
-  { state: "projects-filter", label: "⑪ ①②: the room filtered to hide-app from 개요, the head's chip with ✕ and the row selected" },
   { state: "bot-settings", label: "⑪ ③: ⚙ bot settings at the room's right under ‹ 개요, 시작 폴더 (선택) with its one line" },
   { state: "bot-settings-gone", label: "⑪ ③ / ⑫ 4: the settings of a bot whose start folder Hide no longer lists" },
   { state: "overview-first", label: "개요 ②: a first bot with no start folder; its projects part says what one does and offers 시작 폴더 정하기, whose menu lists Hide's projects and 프로젝트 추가… (mission-134)" },
@@ -100,10 +99,8 @@ const WORK_MISSION = "mission-145";
 const workMission = (now: number): Mission => ({ ...missionFixture("running", now).mission, id: WORK_MISSION, title: "mission 여러 repo · 작업마다 repo 지정", device_id: "local" });
 const READ_FILE: DeskGlanceFile = { id: "read-view", kind: "page", label: "chapter3.html", thumb: null, seen: false, pr_state: null, device_id: "local", checkout: "/work/lecture", path: "/work/lecture/chapter3.html", url: null, pane_id: null, thread: READ_THREAD, bot: "hide" };
 
-/** Thread 43's last reply as `인용해 말하기` quotes it over the room's box, and the new post sent with it, titled by its words as the core titles it (mission-135). */
+/** Thread 43's last reply as `인용해 말하기` quotes it over the conversation's box (mission-135). */
 const ROOM_QUOTE = (now: number): DeskQuote => ({ item: 9, who: "Hide", at_ms: new Date(now).setHours(20, 41, 0, 0), line: "다크 모드도 찍을까요, 라이트만 볼까요?", thread: 43 });
-const QUOTED_POST = 49;
-const quotedRow = (now: number) => row(QUOTED_POST, now, quotedText(ROOM_QUOTE(now), "Hide · 20:41", "둘 다 찍어서 나란히 보여 줘"), { title: "둘 다 찍어서 나란히 보여 줘", replies: 1, preview: { kind: "text", text: "라이트와 다크를 나란히 찍었어요." }, summary: "라이트·다크 캡처를 나란히 정리함" });
 
 /** The room's posts: one of each state the list draws, a question and a reply no window has read, each on its dot's wash (a question's warning, a finished reply's green), and a reply unread while its session works without it (issue 3819), a post with files (F1), and answers by three agents, each its badge on the bot's face (Doop `가독성 (Slack처럼) 12-03` C). */
 function rows(now: number): DeskThreadRow[] {
@@ -120,17 +117,49 @@ function rows(now: number): DeskThreadRow[] {
   ];
 }
 
+/** The bot's lasting conversation: each thread's request, then the answer it was started from. */
+const TALK = 4_503_599_627_370_497;
+const askItem = (thread: number) => thread * 2 - 1;
+const answerItem = (thread: number) => thread * 2;
+const talkRow = (at: number, bot: string): DeskThreadRow => ({ ...row(TALK, at, ""), bot, at_unix_ms: at, last_at_unix_ms: at, source: "conversation" });
+function talkPage(list: readonly DeskThreadRow[], bot: string): DeskThreadPage | null {
+  const said = list.flatMap((one): DeskItem[] => [
+    { kind: "user", id: askItem(one.number), text: one.text, at_ms: one.at_unix_ms, mentions: [], attachments: one.attachments },
+    { kind: "reply", id: answerItem(one.number), agent: "claude", text: "스레드에서 볼게요.", at_ms: one.at_unix_ms + MINUTE / 2, state: "done", thought_ms: null, mentions: [], missions: [] },
+  ]);
+  const [head, ...items] = said;
+  if (head?.kind !== "user") return null;
+  return {
+    row: talkRow(head.at_ms, bot), agent: "claude", model: null, effort: null, head: { item: head.id, text: head.text, mentions: [], attachments: head.attachments ?? [], at_unix_ms: head.at_ms }, items, more: false,
+    queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null, spawned: [], cards: [], records: [], gone_threads: [],
+  };
+}
+
+/** Answers the window's reads as the core does: the conversation's page, and thread `opened`'s. */
+function answerReads(list: readonly DeskThreadRow[], bot: string, opened: (() => DeskThreadPage) | null, number: number | null): void {
+  configureDeskThreadCalls((event) => {
+    const { request_id, call } = (event as unknown as { payload: { request_id: string; call: DeskThreadCall } }).payload;
+    const asked = "read" in call && "thread" in call.read ? call.read.thread : null;
+    const value = asked === TALK ? talkPage(list, bot) : asked !== null && asked === number && opened ? opened() : null;
+    queueMicrotask(() => receiveDeskThreadResult(value ? { request_id, ok: true, value } : { request_id, ok: false, code: "thread_not_found" }));
+    return true;
+  });
+}
+
 /**
  * The section a core would send for `list`: each thread in the one group the core puts it in (its 내 차례 line, then a
  * reply to read, then work; `compose_desk_threads` in `hide-core/src/runtime/desk/threads.rs`), as the scene's stand-in for it.
  */
-function section(list: DeskThreadRow[], asks: DeskThreadAsk[] = []): DeskThreadsSection {
+function section(posts: DeskThreadRow[], asks: DeskThreadAsk[] = [], bot: string = DEFAULT_BOT, parts: DeskBotPart[] = []): DeskThreadsSection {
+  const list = posts.map((one) => ({ ...one, origin: { conversation: TALK, item: answerItem(one.number), opened_by: "bot" as const, asked_in: "conversation" as const } }));
   const asking = asks.map((ask) => ask.thread);
   const reads = list.filter((one) => !asking.includes(one.number) && (one.mark === "done" || one.mark === "unread")).map((one) => one.number);
   const active = list.filter((one) => ["thinking", "waiting", "working"].includes(one.state) && !reads.includes(one.number)).map((one) => one.number);
+  const counts = { asking: asking.length, reads: reads.length, active: active.length };
   return {
+    bots: [{ bot, conversation: list.length === 0 ? null : talkRow(list[0]!.at_unix_ms, bot), unread: list.some((one) => one.unread), turn: asking.length > 0, counts, more: false, parts }],
     rows: list, more: true, live_rows: [], live_more: 0, sweep_rev: 0,
-    counts: { asking: asking.length, reads: reads.length, active: active.length },
+    counts,
     asking, active, reads,
     unread: list.some((one) => one.unread), asks, unreadable: false,
   };
@@ -168,7 +197,8 @@ function page(now: number, state: SceneState, opened: DeskThreadRow, cards: Desk
   return {
     row: opened, agent: opened.agent, model: null, effort: null,
     head: { item: 1, text: opened.text, mentions: [], attachments: [], at_unix_ms: opened.at_unix_ms },
-    items: state === "waiting" ? [] : state === "room-quoted" ? [{ kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "라이트와 다크를 나란히 찍었어요.", at_ms: at(1), state: "done", thought_ms: null }] : items, more: false,
+    start: { item: answerItem(opened.number), text: "스레드에서 볼게요.", mentions: [], attachments: [], at_unix_ms: opened.at_unix_ms + MINUTE / 2, author: { kind: "bot", id: DEFAULT_BOT, name: "Hide" }, agent: "claude" },
+    items: state === "waiting" ? [] : items, more: false,
     queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null,
     spawned: state === "waiting" ? [] : cards.map((card) => ({ job_id: card.id, pane_id: card.pane_id, card })),
     cards: state === "waiting" ? [] : cards, records: [], gone_threads: [],
@@ -191,7 +221,7 @@ const CASE_PROJECTS = [{ id: "ws-creator", label: "creator", path: "/Users/me/cr
 const CREATOR = { id: "ws-creator", label: "creator" };
 const APP = { id: "ws-hide-app", label: "hide-app" };
 type ProjectCase = {
-  bot: DeskBot; rows: [string, { id: string; label: string }[]][]; listed: typeof CASE_PROJECTS; filter?: string;
+  bot: DeskBot; rows: [string, { id: string; label: string }[]][]; listed: typeof CASE_PROJECTS;
   /** 개요's parts in the order the core sends them for these rows (`overview.rs`), `null` for `프로젝트 없음`. */
   parts: ({ id: string; label: string } | null)[];
   /** Sessions, a mission and files the bot's threads started and opened (개요 A). */ work?: boolean;
@@ -227,10 +257,9 @@ const HIDE: DeskBot = { ...creatorBot(null), id: "hide", name: "Hide", default: 
 function projectCase(state: SceneState): ProjectCase | null {
   switch (state) {
     case "projects-1":
-    case "projects-filter":
     case "bot-settings":
       return {
-        bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, filter: state === "projects-filter" ? APP.id : undefined, work: state === "projects-1",
+        bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, work: state === "projects-1",
         rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["링크드인 글 하나 써보려고…", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["기존 인프런 강의 준비 이어서…", [CREATOR]]], parts: [CREATOR, APP],
       };
     case "projects-2":
@@ -345,7 +374,7 @@ function caseWork(jobs: Record<string, DeskJob>, now: number, bot: string): { ca
   return { cards, files };
 }
 
-const OPEN: Partial<Record<SceneState, number>> = { "room-quoted": QUOTED_POST, thread: 42, "mission-asks": 42, "mission-net": 42, "mission-merge": 42, "mission-done": 42, running: 42, "context-near": 41, compaction: 42, tabs: 42, asking: 43, connection: 43, waiting: 46, blocked: 45 };
+const OPEN: Partial<Record<SceneState, number>> = { thread: 42, "mission-asks": 42, "mission-net": 42, "mission-merge": 42, "mission-done": 42, running: 42, "context-near": 41, compaction: 42, tabs: 42, asking: 43, connection: 43, waiting: 46, blocked: 45 };
 
 /** Hermes, a bot connection to bot `bot` (PRD external-connections; final3.html), and a code made for the bot that waits for its AI. */
 const HERMES = { kind: "connection" as const, id: "conn-hermes", name: "Hermes" };
@@ -541,7 +570,6 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
   const deleting = state.startsWith("delete-") ? deleteScene(state, now) : null;
   const list = useMemo(() => {
     const drawn = rows(now);
-    if (state === "room-quoted") return [...drawn, quotedRow(now)];
     if (state !== "blocked") return drawn;
     return drawn.map((one) => (one.number === 45 ? { ...one, state: "stopped" as const, mark: "quiet" as const, blocked: "signed_out" as const } : one));
   }, [now, state]);
@@ -558,6 +586,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     }
     if (state === "child-work") {
       const shown = childWorkCase(now);
+      answerReads(shown.rows, DEFAULT_BOT, null, null);
       useShellStore.setState({
         connection: "live", agents: [], desk: DESK, deskThreads: section(shown.rows), deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } }, deskLive: null,
         rest: { ui_state: { interface_language: "ko", agent_logo_mode: "shown" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: { raised: [], desk_asks: [] } }], workspaces: [] }, missions: { items: shown.missions } },
@@ -567,19 +596,20 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
       useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: DESK_ROOM_CLOSED } as never);
       document.documentElement.classList.toggle("dark", theme === "dark");
       document.documentElement.classList.toggle("light", theme === "light");
-      return undefined;
+      return () => void configureDeskThreadCalls(null);
     }
     const shown = projectCase(state);
     if (shown) {
       const drawn = shown.rows.map(([text, projects], index) => row(51 + index, now, text, { bot: shown.bot.id, replies: 1 + ((index * 3) % 7), summary: null, projects: projects.map((project) => caseProject(shown, project)), ...(shown.now ? NOW_ROWS[index] : {}) }));
       const asked = shown.now ? nowAsks(drawn, shown.bot.id) : [];
+      answerReads(drawn, shown.bot.id, null, null);
       const bots = shown.bot.id === "hide" ? [HIDE] : [HIDE, shown.bot];
       const work = shown.work ? caseWork(jobs, now, shown.bot.id) : { cards: [], files: [] };
       const weeks = shown.week ? [caseWeek(shown.bot.id, now)] : [];
       useShellStore.setState({
         connection: "live", agents: [],
-        desk: { ...DESK, bots, lane: { ...DESK.lane, bot_filters: shown.filter ? { [shown.bot.id]: { kind: "project", id: shown.filter } } : {} } },
-        deskThreads: { ...section(drawn, asked), bots: [{ bot: shown.bot.id, unread: false, turn: asked.length > 0, counts: section(drawn, asked).counts, more: false, parts: caseParts(shown, drawn) }] }, deskJobs: { jobs: work.cards, workers: [], named: [], records: [], moved: [], glance: { sessions: work.cards.map((card) => card.pane_id!), files: work.files } }, deskLive: null,
+        desk: { ...DESK, bots, lane: DESK.lane },
+        deskThreads: section(drawn, asked, shown.bot.id, caseParts(shown, drawn)), deskJobs: { jobs: work.cards, workers: [], named: [], records: [], moved: [], glance: { sessions: work.cards.map((card) => card.pane_id!), files: work.files } }, deskLive: null,
         rest: { ui_state: { interface_language: "ko" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: { raised: [], desk_asks: [] } }], workspaces: shown.listed.map(projectRow) } },
         access: shown.connections ? caseAccess(shown.bot.id, now) : { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
         pairing: NOTHING_UNDER_WAY,
@@ -590,7 +620,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
       useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: state.startsWith("bot-settings") ? openSettings(front, { id: shown.bot.id }) : shown.weekOpen ? openWeek(front) : shown.nowOpen ? openNow(front) : front } as never);
       document.documentElement.classList.toggle("dark", theme === "dark");
       document.documentElement.classList.toggle("light", theme === "light");
-      return undefined;
+      return () => void configureDeskThreadCalls(null);
     }
     const thread = state === "workspace" ? WORKSPACE_THREAD : (OPEN[state] ?? null);
     const many = state === "tabs";
@@ -606,12 +636,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     })
       : state === "running" ? list.map((one) => (one.number === thread ? { ...one, ...runningWork(now) } : one)) : list;
     const opened = shownList.find((one) => one.number === thread);
-    configureDeskThreadCalls((event) => {
-      const { request_id, call } = (event as unknown as { payload: { request_id: string; call: DeskThreadCall } }).payload;
-      if ("read" in call && opened) queueMicrotask(() => receiveDeskThreadResult({ request_id, ok: true, value: page(now, state, opened, cards) }));
-      else queueMicrotask(() => receiveDeskThreadResult({ request_id, ok: false, code: "thread_not_found" }));
-      return true;
-    });
+    answerReads(list, DEFAULT_BOT, opened ? () => page(now, state, opened, cards) : null, thread);
     // The thread worked in two projects, so its replies tab's 파일 asks which (Doop 12-04 ⑨, 3).
     const files = state === "needs-you" ? [READ_FILE] : [];
     // Each row carries what its own sessions and bot made, as the core puts it there.
@@ -637,12 +662,10 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
       pairing: NOTHING_UNDER_WAY,
     } as never);
     const room = thread === null ? DESK_ROOM_CLOSED : openThread(DESK_ROOM_CLOSED, thread);
-    useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: room, deskPostQuotes: state === "room-quote" ? { [DEFAULT_BOT]: ROOM_QUOTE(now) } : {} } as never);
+    useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: room, deskBoxes: state === "room-quote" ? { [botBox(DEFAULT_BOT)]: { ...EMPTY_BOX, quote: ROOM_QUOTE(now) } } : {} } as never);
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");
-    return () => {
-      configureDeskThreadCalls(null);
-    };
+    return () => void configureDeskThreadCalls(null);
   }, [state, theme, now, list, asks, jobs, deleting]);
 
   if (deleting) {
