@@ -12,7 +12,7 @@ import { sameParts, takenParts, type SentParts } from "../sentParts";
 import { startBox, type ThreadStart } from "../deskBoxes";
 import { keepThreadWindow } from "../threadHistory";
 import type { DeskAgentId } from "../snapshot";
-import type { BotSelect, BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
+import type { BotSelect, BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, PhoneThreadsPage, ServerFrame } from "./protocol";
 import { MAX_FRAME_BYTES, STAGE_CHARS } from "./protocol";
 import { patch, startSent, usePhone, type BotDraft, type BotPage, type BotRoomOlder } from "./store";
 import { filesTaken, replyFiles, reuploadFiles } from "./uploads";
@@ -53,6 +53,7 @@ type Waiting =
   | { kind: "read"; thread: number; before: number | null; refresh: boolean; rowsRev: number | null }
   | { kind: "list"; bot: string; rowsRev: number | null }
   | RoomRefresh
+  | { kind: "threads"; settle: (page: PhoneThreadsPage | null) => void }
   | { kind: "send"; from: BotBox; box: string; sent: Unanswered; unanswered: string };
 
 /** One scan of the changed rows, sharing the ordinary list's page and byte limits. */
@@ -160,6 +161,13 @@ export function readOlderRows(bot: string): boolean {
 function readRoomChanges(refresh: RoomRefresh, before: number): boolean {
   const { bot, since } = refresh;
   return call(requestId(), { list: { bot, before, ...(since === null ? {} : { since }) } }, refresh);
+}
+
+/** One page of a bot's threads by when each last moved, or of those `find` names; null when it could not be read. The list that asked holds it (`botThreadPages.ts`). */
+export function readThreads(threads: Extract<BotThreadCall, { threads: unknown }>["threads"]): Promise<PhoneThreadsPage | null> {
+  return new Promise((settle) => {
+    if (!call(requestId(), { threads }, { kind: "threads", settle })) settle(null);
+  });
 }
 
 /** Only list replies update the room's cached rows, independently of the thread page. */
@@ -313,6 +321,8 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       } });
       return;
     }
+    case "threads":
+      return pending.settle(frame.ok ? (frame.value as PhoneThreadsPage) : null);
     case "list": {
       const older = state.botRoomOlder;
       if (older?.bot !== pending.bot) return;
@@ -400,6 +410,7 @@ function olderPage(page: BotPage, frame: Extract<ServerFrame, { type: "bot_threa
 
 /** The socket closed: no answer comes for a call still waiting, and a send on its way is said to be unsent. */
 export function refuseWaitingBotCalls(): void {
+  for (const pending of waiting.values()) if (pending.kind === "threads") pending.settle(null);
   waiting.clear();
   const state = usePhone.getState();
   const still = (page: BotPage | null) => (page?.olderReading ? { ...page, olderReading: false } : page);

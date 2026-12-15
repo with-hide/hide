@@ -76,7 +76,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
         bot={bot} thread={thread} row={row} page={page} box={box} scrollKey={`phone:${host ?? ""}:thread:${thread}`}
         lead={origin && page?.page ? (
           <>
-            <OriginQuote size="phone" message={startOf(page.page)} opened={origin.opened_by} bot={bot.name} onShow={() => showInTalk(bot.id, origin.item)} />
+            <OriginQuote size="phone" message={startOf(page.page)} opened={origin.opened_by} bot={bot.name} onShow={() => showInTalk(bot.id, origin.conversation, origin.item)} />
             {page.page.head.author?.kind === "bot" && page.page.head.text ? <OpeningWords size="phone" head={{ item: page.page.head.item, text: page.page.head.text, mentions: [] }} bot={bot.name} /> : null}
           </>
         ) : null}
@@ -108,7 +108,7 @@ export function BotStart({ bot, conversation, item }: { bot: PhoneBot; conversat
       <PageHead back={{ label: t("common.back"), onClick: () => goBack(closeOverTalk), tag: "start" }} title={t("desk.talk.new")} />
       <BotTalk
         bot={bot} thread={null} row={null} page={null} box={box} scrollKey={`phone:start:${bot.id}:${item}`}
-        empty={<OriginQuote size="phone" message={message} opened={null} bot={bot.name} onShow={() => showInTalk(bot.id, item)} />}
+        empty={<OriginQuote size="phone" message={message} opened={null} bot={bot.name} onShow={() => showInTalk(bot.id, conversation, item)} />}
         placeholder={t("desk.talk.toNew")} label={t("desk.talk.toNew")}
       />
     </main>

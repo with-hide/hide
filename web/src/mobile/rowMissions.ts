@@ -9,18 +9,17 @@ import { missionOpen } from "../missions";
 import { missionListed, type Notices } from "../notices";
 import { childMissionLine, childProgress } from "../threadChildWork";
 import type { PhoneMission } from "./protocol";
-import { heldRow, usePhone } from "./store";
+import { usePhone } from "./store";
 
 export const OtherRowMissions = createContext<Readonly<Record<string, { missions: readonly PhoneMission[]; notices: Pick<Notices, "items"> | null }>>>({});
 
 /**
- * What a thread's mission does now, the line's second line while it works (drawing 14-1): `미션 2/5 · 자막 넣는 중`, from the missions
+ * What a thread's mission (`ids`, its row's) does now, the line's second line while it works (drawing 14-1): `미션 2/5 · 자막 넣는 중`, from the missions
  * the computer sent the phone; null for a thread whose open mission the phone does not hold.
  */
-export function useMissionWords(thread: number): string | null {
+export function useMissionWords(ids: readonly string[] | undefined): string | null {
   const { t } = useInterfaceTranslation();
   const missions = usePhone((s) => s.missions);
-  const ids = usePhone((s) => heldRow(s, thread)?.missions);
   const mission = ids?.flatMap((id) => missions?.find((one) => one.id === id && missionOpen(one)) ?? [])[0];
   const asks = usePhone((s) => (mission && s.notices ? missionListed(s.notices, mission.id) : false));
   return useMemo(() => {
@@ -28,6 +27,6 @@ export function useMissionWords(thread: number): string | null {
     const line = childMissionLine(mission, asks, t);
     const { done, total } = childProgress(mission, line.state);
     const words = [line.words, line.more > 0 ? t("desk.running.more", { count: line.more }) : null].filter(Boolean).join(" ");
-    return [total > 0 ? t("mobile.bots.mission", { done, total }) : t("mobile.bots.missionPlain"), words].filter(Boolean).join(" · ");
+    return [total > 0 ? t("desk.row.mission", { done, total }) : t("mobile.bots.missionPlain"), words].filter(Boolean).join(" · ");
   }, [mission, asks, t]);
 }

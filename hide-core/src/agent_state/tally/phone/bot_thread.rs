@@ -1181,7 +1181,7 @@ fn kind_word(kind: DeskMentionKind) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use serde_json::json;
 
@@ -1212,7 +1212,7 @@ mod tests {
         }
     }
 
-    fn row(number: u64) -> Value {
+    pub(crate) fn row(number: u64) -> Value {
         json!({
             "number": number, "bot": "b1", "opener": {"kind": "operator"}, "at_unix_ms": 1,
             "last_at_unix_ms": 2, "agent": "claude", "title": "1.3.1 서명 확인해 줘", "text": "1.3.1 서명 확인해 줘\nsecret post",

@@ -231,7 +231,6 @@ export function HideBotsScene({ at }: SceneProps) {
   const glance = useMemo(() => botGlance({ files: at >= GATHERED ? [told.report] : [] }, [told.session], INVEST_ID), [at, told]);
   const threads = at >= AUTOMATED ? 3 : at >= STARTED ? 2 : 1;
   const parts: DeskBotPart[] = [{ project: NOTES, start: false, threads, recent: [] }];
-  const titles: Record<number, string> = { 8: told.oldPost, 9: told.post, 10: told.autoPost };
   const talk = useMemo(() => talkAt(at, told), [at, told]);
   const words = typed(told.post, at);
   const automations = useMemo(() => [automationAt(at, told)], [at, told]);
@@ -262,10 +261,8 @@ export function HideBotsScene({ at }: SceneProps) {
         <GlancePanel
           glance={glance}
           week={<BotWeekLine read={{ state: "ready", week: WEEK, failed: false }} onOpen={noop} />}
-          projects={sceneProjects(glance, parts)}
+          projects={sceneProjects(parts)}
           automations={<GlanceAutomations automations={automations} desk={null} onOpen={noop} newForm={null} onAction={noop} />}
-          threadLabel={(thread) => `#${thread} ${titles[thread] ?? ""}`}
-          onMission={noop}
           onFile={noop}
           onFold={noop}
         />

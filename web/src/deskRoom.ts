@@ -104,16 +104,12 @@ export type DeskRoomWindow = {
    */
   settings: BotSettingsOpen | null;
   /**
-   * 개요's `최근 7일` detail stands in 개요's place (mission-134 decision 11), as the bot settings do: `‹ 개요`, any other
-   * open at the right and leaving the room close it.
+   * The page of 개요 that stands in its place (`GlancePage`), opened by a line of 개요; null for 개요 itself. `‹ 개요`, any
+   * other open at the right and leaving the room close it, as the bot settings.
    */
-  week: boolean;
-  /**
-   * `개요 › 지금` stands in 개요's place (operator decision 2026-12-10, thread #85): the bot's threads in 내 차례, 읽을 것
-   * and 작업 중, opened by the head's counts or 개요's first line; `‹ 개요`, any other open at the right and leaving the
-   * room close it, as the week's detail.
-   */
-  now: boolean;
+  page: GlancePage | null;
+  /** Grows with each press of the head's counts (contract B19), which brings 개요 to its top wherever it was scrolled to. */
+  top: number;
   /**
    * 개요 stands over the conversation in a room too narrow for both (drawing 13): it starts folded there, whatever the core
    * keeps for the room at its full width, and stands only once the operator opens it.
@@ -129,6 +125,9 @@ export type DeskRoomWindow = {
   /** The automation whose form stands in a dialog over the bot's screen (`편집` inside the room); leaving the room closes it. */
   editing: string | null;
 };
+
+/** A page of 개요: `최근 7일` (mission-134 decision 11), `모든 스레드` (contract B20) and `외부 대화` (contract B17). */
+export type GlancePage = "week" | "threads" | "outside";
 
 /** The centre (a bot's lasting conversation) or the room's right side, each with its one box. */
 export type TalkSide = "centre" | "side";
@@ -148,7 +147,7 @@ export type KeptPick = { thread: number | null; project: string };
 /** The default bot's id, Hide (`hide_core::desk::bots::DEFAULT_BOT`). */
 export const DEFAULT_BOT = "hide";
 
-export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, start: null, left: null, answer: null, box: "centre", boxes: {}, keyboard: "centre", seek: null, kept: [], picks: [], settings: null, week: false, now: false, glanceOver: false, automation: null, editing: null };
+export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, start: null, left: null, answer: null, box: "centre", boxes: {}, keyboard: "centre", seek: null, kept: [], picks: [], settings: null, page: null, top: 0, glanceOver: false, automation: null, editing: null };
 
 /**
  * `next`, a move of the right side from `room`, with each desk's left as it was left (operator decisions 2026-12-04,
@@ -165,7 +164,7 @@ function withLeft(room: DeskRoomWindow, next: DeskRoomWindow): DeskRoomWindow {
 }
 
 /** Every move of the right side starts from this: nothing at the right asks for a keyboard any more. */
-const RIGHT_CLEARED = { answer: null, keyboard: null, seek: null, start: null, settings: null, week: false, now: false, glanceOver: false, automation: null } as const;
+const RIGHT_CLEARED = { answer: null, keyboard: null, seek: null, start: null, settings: null, page: null, glanceOver: false, automation: null } as const;
 
 /** `room` with box `side` the one the cursor is in, kept for its bot; `keyboard` gives it the cursor too. */
 function inBox(room: DeskRoomWindow, side: TalkSide, keyboard: boolean): DeskRoomWindow {
@@ -173,8 +172,8 @@ function inBox(room: DeskRoomWindow, side: TalkSide, keyboard: boolean): DeskRoo
 }
 
 /** Whether the right side has a box of its own: a thread's, or a new thread's being written. */
-export function sideTalks(room: Pick<DeskRoomWindow, "thread" | "start" | "settings" | "automation" | "now">): boolean {
-  return room.settings === null && room.automation === null && !room.now && (room.thread !== null || room.start !== null);
+export function sideTalks(room: Pick<DeskRoomWindow, "thread" | "start" | "settings" | "automation">): boolean {
+  return room.settings === null && room.automation === null && (room.thread !== null || room.start !== null);
 }
 
 /**
@@ -308,11 +307,12 @@ export function openSettings(room: DeskRoomWindow, open: BotSettingsOpen): DeskR
  * (contract B21); `reply` false leaves the cursor and the boxes as they are, for a thread brought to the right under
  * something else the press opens.
  */
-export function openThread(room: DeskRoomWindow, thread: number, bot: string = room.bot, options: { reply?: boolean; item?: number } = {}): DeskRoomWindow {
+export function openThread(room: DeskRoomWindow, thread: number, bot: string = room.bot, options: { reply?: boolean; item?: number; exact?: true } = {}): DeskRoomWindow {
   const reply = options.reply ?? true;
-  // A source chip's press goes to its item each time, so it is a new seek even on the thread already open (B10).
-  const seek = options.item === undefined ? null : { thread, item: options.item };
-  const here = room.thread === thread && room.bot === bot && room.settings === null && room.automation === null && !room.now;
+  // A source chip's press goes to its item each time, so it is a new seek even on the thread already open (B10);
+  // `exact` is a found message itself, as `대화에서 보기` goes to one.
+  const seek = options.item === undefined ? null : { thread, item: options.item, ...(options.exact ? { exact: true as const } : {}) };
+  const here = room.thread === thread && room.bot === bot && room.settings === null && room.automation === null;
   const next = here ? (seek ? { ...room, seek } : room) : withLeft(room, { ...room, ...RIGHT_CLEARED, bot, thread, seek, box: room.bot === bot ? room.box : (room.boxes[bot] ?? "centre") });
   return reply ? inBox(next, "side", true) : next;
 }
@@ -348,12 +348,11 @@ export function takeAnswer(room: DeskRoomWindow, pane: string): DeskRoomWindow {
 }
 
 /**
- * What stands at Desk's right: the bot settings, an automation's detail, `개요 › 지금` or the thread open there, else
- * 개요 unless the operator folded this bot room's (`desk.lane.bot_sides`, `▯|`), else nothing and Desk's chat takes the
- * room's width; `지금` stands with 개요 folded too, and its `‹ 개요` unfolds it. A session never stands there: it opens
- * at the left (operator decision 2026-12-09, thread #66).
+ * What stands at Desk's right: the bot settings, an automation's detail or the thread open there, else 개요 or a page of
+ * it unless the operator folded this bot room's (`desk.lane.bot_sides`, `▯|`), else nothing and Desk's chat takes the
+ * room's width. A session never stands there: it opens at the left (operator decision 2026-12-09, thread #66).
  */
-export type RightSide = "settings" | "automation" | "now" | "thread" | "start" | "glance" | null;
+export type RightSide = "settings" | "automation" | "thread" | "start" | "glance" | null;
 
 /** Whether 개요 is folded: as the core keeps it for the room, and in a narrow room until the operator opens it over the conversation. */
 export function glanceFolded(room: Pick<DeskRoomWindow, "glanceOver">, kept: boolean, narrow: boolean): boolean {
@@ -363,7 +362,6 @@ export function glanceFolded(room: Pick<DeskRoomWindow, "glanceOver">, kept: boo
 export function rightSide(room: DeskRoomWindow, folded: boolean): RightSide {
   if (room.settings !== null) return "settings";
   if (room.automation !== null) return "automation";
-  if (room.now) return "now";
   if (room.thread !== null) return "thread";
   if (room.start !== null) return "start";
   return folded ? null : "glance";
@@ -567,19 +565,14 @@ export function followMoved(room: DeskRoomWindow, moved: readonly DeskMoved[]): 
   return { ...room, answer, left, kept: keptMoved ? kept : room.kept };
 }
 
-/** 개요's `최근 7일` line (mission-134 decision 11): the week's detail stands in 개요's place; only while 개요 stands at the right. */
-export function openWeek(room: DeskRoomWindow): DeskRoomWindow {
-  return room.thread === null && room.start === null && room.settings === null && room.automation === null && !room.week && !room.now ? { ...room, week: true } : room;
+/** A line of 개요 pressed: its page stands in 개요's place; only while 개요 stands at the right. */
+export function openPage(room: DeskRoomWindow, page: GlancePage): DeskRoomWindow {
+  return room.thread === null && room.start === null && room.settings === null && room.automation === null && room.page !== page ? { ...room, page } : room;
 }
 
-/**
- * The head's counts or 개요's first line (operator decision 2026-12-10, thread #85): `개요 › 지금` stands at the right in
- * 개요's place, whatever stood there (a thread, the bot settings, an automation, the week's detail, nothing with 개요
- * folded), with the left of the room's own desk, as `‹ 개요` brings it; `‹ 개요` goes back to 개요.
- */
-export function openNow(room: DeskRoomWindow): DeskRoomWindow {
-  if (room.now) return room;
-  return withLeft(room, { ...room, ...RIGHT_CLEARED, thread: null, now: true });
+/** The head's counts pressed (contract B19): the 개요 they stand goes to its top. */
+export function toTop(room: DeskRoomWindow): DeskRoomWindow {
+  return { ...room, top: room.top + 1 };
 }
 
 /**
@@ -602,7 +595,7 @@ export function editAutomationOver(room: DeskRoomWindow, automation: string | nu
  * side (`keyboard`). The left never closes a thread, nor a thread closing a session the room's own desk shows.
  */
 export function closeSide(room: DeskRoomWindow, keyboard = false): DeskRoomWindow {
-  if (room.thread === null && room.start === null && room.settings === null && room.automation === null && !room.week && !room.now && !room.glanceOver) return room;
+  if (room.thread === null && room.start === null && room.settings === null && room.automation === null && room.page === null && !room.glanceOver) return room;
   return inBox(withLeft(room, { ...room, ...RIGHT_CLEARED, thread: null }), "centre", keyboard);
 }
 
@@ -618,7 +611,7 @@ export function showGlance(room: DeskRoomWindow, shown: boolean): DeskRoomWindow
  * when the room stands again (contract B21).
  */
 export function leaveRoom(room: DeskRoomWindow): DeskRoomWindow {
-  return { ...room, left: null, answer: null, keyboard: sideTalks(room) ? room.box : "centre", seek: null, kept: [], picks: [], settings: null, week: false, now: false, glanceOver: false, automation: null, editing: null };
+  return { ...room, left: null, answer: null, keyboard: sideTalks(room) ? room.box : "centre", seek: null, kept: [], picks: [], settings: null, page: null, top: 0, glanceOver: false, automation: null, editing: null };
 }
 
 /**

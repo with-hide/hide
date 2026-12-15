@@ -2,14 +2,13 @@
 // `DeskTalk`'s, as a thread's are; what is the centre's own is the threads started from its messages, each a line under
 // the one it started from (`ThreadLines`), and a bot never talked to, which offers first tasks in its place.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import type { Actions } from "./actions";
 import { AnswerFolders } from "./components/desk/file-path-chip";
 import { DeskAgentBar } from "./components/desk/desk-composer";
 import { DeskEmpty, GoneThreads, type MessageLines } from "./components/desk/desk-chat";
 import type { MentionInputHandle } from "./components/desk/mention-input";
-import { ThreadLines, type LineFailure, type ThreadLineActions } from "./components/desk/thread-lines";
-import { useThreadRowMenu } from "./components/desk/thread-row-menu";
+import { ThreadLines, type ThreadLineActions } from "./components/desk/thread-lines";
 import { BotFace } from "./components/bot-mark";
 import { DeskFindBar } from "./Overlays";
 import { botBox, EMPTY_BOX, startBox, type ThreadStart } from "./deskBoxes";
@@ -23,10 +22,10 @@ import type { DeskItem, DeskJob, DeskMention } from "./desk";
 import { useInterfaceTranslation } from "./i18n/client";
 import { catalogWorkspaces, type DeskAgent, type DeskBot } from "./snapshot";
 import { useShellStore } from "./store";
-import { cancelThread, retryThread } from "./talkSend";
 import { useUiStore } from "./ui";
 import { usePostMenu } from "./usePostMenu";
 import { useStartedThreads } from "./useStartedThreads";
+import { useThreadPresses } from "./useThreadPresses";
 
 const NO_AGENTS: readonly DeskAgent[] = [];
 const NO_ITEMS: readonly DeskItem[] = [];
@@ -103,8 +102,6 @@ export function DeskConversation({ bot, botId, head, look, actions, room }: { bo
  * message the window does not hold yet, the answer still being written, stands under that answer.
  */
 function useMessageLines({ botId, conversation, started, items, head, newer, actions, line }: { botId: string; conversation: number | null; started: StartedThreads; items: readonly DeskItem[]; head: number | null; newer: boolean; actions: Actions; line: ConversationOpens["line"] }): { lines: MessageLines; dialog: ReactNode } {
-  const { t } = useInterfaceTranslation();
-  const [failure, setFailure] = useState<LineFailure | null>(null);
   const open = useUiStore((s) => s.deskRoom.thread);
   const start = useUiStore((s) => s.deskRoom.start);
   const cards = useShellStore((s) => s.deskJobs?.jobs ?? NO_JOBS);
@@ -115,35 +112,9 @@ function useMessageLines({ botId, conversation, started, items, head, newer, act
   const drafts = useMemo(() => new Set(`${written} ${attached}`.split(" ").filter(Boolean).map(Number)), [written, attached]);
   const arrived = useArrivals(conversation, started, items, head);
 
-  // Read at the press, so a line's handlers stay the same while other threads move and only a changed line is drawn again.
-  const held = useRef(started);
-  held.current = started;
-  const cancel = useCallback((thread: number) => {
-    setFailure(null);
-    const row = [...held.current.values()].flat().find((one) => one.number === thread);
-    const origin = row?.origin?.opened_by === "operator" ? { conversation: row.origin.conversation, item: row.origin.item } : null;
-    void cancelThread(thread, origin).then((code) => {
-      if (code === null) {
-        // What was open there is the message's unsent thread again.
-        if (origin && useUiStore.getState().deskRoom.thread === thread) actions.openDeskStart(origin);
-        return;
-      }
-      setFailure({ thread, text: t("desk.list.cancelFailed") });
-      useShellStore.getState().noteDiagnostic(`desk thread cancel: ${code}`);
-    });
-  }, [actions, t]);
-  const retry = useCallback((thread: number) => {
-    setFailure(null);
-    void retryThread(thread).then((code) => {
-      if (code === null) return;
-      setFailure({ thread, text: t("desk.line.retryFailed") });
-      useShellStore.getState().noteDiagnostic(`desk thread retry: ${code}`);
-    });
-  }, [t]);
-  const menu = useThreadRowMenu(actions, cancel);
-  const select = useRef(menu.select);
-  select.current = menu.select;
-  const lineActions = useMemo<ThreadLineActions>(() => ({ ...line, onOpen: (thread) => actions.openDeskThread(thread, botId), onCancel: cancel, onRetry: retry, onMenu: (row, action) => select.current(row, action) }), [line, actions, botId, cancel, retry]);
+  const presses = useThreadPresses(actions, (thread) => [...started.values()].flat().find((one) => one.number === thread) ?? null);
+  const { onCancel, onRetry, onMenu, failure } = presses;
+  const lineActions = useMemo<ThreadLineActions>(() => ({ ...line, onOpen: (thread) => actions.openDeskThread(thread, botId), onCancel, onRetry, onMenu }), [line, actions, botId, onCancel, onRetry, onMenu]);
 
   const lines = useMemo<MessageLines>(() => {
     const draw = (item: number) => {
@@ -161,7 +132,7 @@ function useMessageLines({ botId, conversation, started, items, head, newer, act
     const coming = newer || last === null ? [] : [...started.keys()].filter((item) => item > last && !items.some((one) => one.id === item)).sort((a, b) => a - b);
     return { under: draw, tail: coming.length > 0 ? coming.map((item) => <div key={item}>{draw(item)}</div>) : null };
   }, [started, drafts, conversation, open, start, arrived, jobs, failure, lineActions, actions, items, head, newer]);
-  return { lines, dialog: menu.dialog };
+  return { lines, dialog: presses.dialog };
 }
 
 /** `지우기` on a new thread not sent yet: its words, quote and files go, and its side closes if it stands open. */

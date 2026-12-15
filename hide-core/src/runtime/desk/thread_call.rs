@@ -4,6 +4,8 @@
 //! needs and memory does not hold was read off the lock first
 //! (`Core::desk_thread_call`), so nothing here reads a file.
 
+mod moved;
+
 use std::collections::{BTreeSet, HashSet};
 
 use serde_json::{Value, json};
@@ -201,6 +203,7 @@ impl Runtime {
             | DeskThreadCall::Open(_)
             | DeskThreadCall::Gone(_)
             | DeskThreadCall::List(_)
+            | DeskThreadCall::Threads(_)
             | DeskThreadCall::BotCreate(_)
             | DeskThreadCall::BotEdit(_)
             | DeskThreadCall::BotDelete(_) => None,
@@ -260,6 +263,9 @@ impl Runtime {
                 let page = self.desk_thread_list(&list);
                 Ok((encode(serde_json::to_value(page))?, false, Vec::new()))
             }
+            // Answered by `Core::desk_thread_call`, whose caller's thread
+            // reads the records a find needs.
+            DeskThreadCall::Threads(_) => Err("invalid_request".into()),
             // A bot's settings window, answered to it alone with the
             // refusal's code (PRD Hide Bot 2 B4, B28, B29).
             DeskThreadCall::BotCreate(edit) => {
@@ -1505,6 +1511,9 @@ pub(super) mod tests {
         call: Value,
     ) -> Result<Value, String> {
         let call: crate::model::DeskThreadCall = serde_json::from_value(call).expect("a call");
+        if let crate::model::DeskThreadCall::Threads(read) = &call {
+            return crate::DeskThreadAnswer::finding(runtime.desk_threads_read(read)?).settle();
+        }
         let loaded = runtime.load_for_call(runtime.desk_thread_call_target(&call));
         let answered =
             runtime.desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop);

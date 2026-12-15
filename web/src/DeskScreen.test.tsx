@@ -369,39 +369,61 @@ describe("Hide Bot's room", () => {
     expect(head.querySelectorAll("button")).toHaveLength(0);
   });
 
-  // Operator decision 2026-12-10 (thread #85, Doop ⑤): the head's counts are one pill of the core's groups in the
-  // sidebar's order, and it and 개요's first line stand `개요 › 지금` at the right, whose line opens its thread.
-  it("stands 개요 › 지금 from the head's pill and 개요's first line, the core's groups in the sidebar's order", async () => {
+  // Contract B19 (drawing 01; operator decision 2026-12-10, thread #85): the head's counts are one pill of the core's
+  // groups in the sidebar's order, the same threads stand unfolded at 개요's top, and the pill brings that top back.
+  it("unfolds what goes on now at 개요's top, the core's groups in the sidebar's order, and the head's pill brings it back", async () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
-    await render(desk());
-    expect(document.body.querySelector("[data-desk-head-now]")).toBeNull();
-    expect(document.body.querySelector("[data-desk-glance-now]")).toBeNull();
+    await render(withBots());
+    expect(document.body.querySelector("[data-desk-head-now], [data-desk-now-group]")).toBeNull();
     const row = (number: number, over: Partial<DeskThreadRow>) => ({ ...threadRowOf(thread(), 1), number, title: `post ${number}`, text: `post ${number}`, ...over });
+    const minutes = (count: number) => ({ last_at_unix_ms: Date.now() - count * 60_000 });
     const ask: DeskThreadAsk = { id: "desk:3:4", thread: 3, title: "post 3", since_unix_ms: 0, ask: { kind: "question", line: "PRD에 넣을까요?" } };
+    // Thread 4 is one the window holds no row of (past the section's live rows): the core counts it, and no line names it.
     await act(async () => useShellStore.setState({ deskThreads: {
       ...threadsOf(null, 1),
-      rows: [row(3, { state: "asking", mark: "turn" }), row(5, { state: "done", mark: "done", unread: true, preview: { kind: "text", text: "슬라이드를 12장으로 줄였어요. 표지는 그대로예요." }, summary: "12장으로 줄였어요" }), row(7, { state: "working", mark: "waiting", last_at_unix_ms: Date.now() - 120_000 })],
-      counts: { asking: 1, reads: 1, active: 1 }, asking: [3], reads: [5], active: [7], asks: [ask],
+      rows: [
+        row(3, { state: "asking", mark: "turn" }),
+        row(5, { state: "done", mark: "done", unread: true, preview: { kind: "text", text: "슬라이드를 12장으로 줄였어요. 표지는 그대로예요." }, summary: "12장으로 줄였어요" }),
+        row(7, { state: "working", mark: "waiting", ...minutes(2), child_work: { sessions: [{ job: "j1", pane_id: "w1:p1", title: "화면 구현", agent_kind: "claude", mark: "going", started_at_unix_ms: 1 }, { job: "j2", pane_id: "w1:p2", title: "리뷰", agent_kind: "codex", mark: "going", started_at_unix_ms: 1 }] } }),
+        row(8, { state: "waiting", wait: 2, mark: "waiting", ...minutes(9) }),
+        row(9, { state: "stopped", mark: "unread", unread: true }),
+      ],
+      bots: [{ bot: "hide", unread: true, turn: true, more: false, counts: { asking: 1, reads: 3, active: 2 } }],
+      counts: { asking: 1, reads: 3, active: 2 }, asking: [3], reads: [4, 5, 9], active: [7, 8], asks: [ask],
     } }));
-    expect(document.body.querySelector("[data-desk-head-now]")?.getAttribute("data-desk-head-now")).toBe("needs_you:1 done:1 working:1");
-    expect(document.body.querySelector("[data-desk-glance-now]")?.getAttribute("data-desk-glance-now")).toBe("needs_you:1 done:1 working:1");
+    expect(document.body.querySelector("[data-desk-head-now]")?.getAttribute("data-desk-head-now")).toBe("needs_you:1 done:3 working:2");
+    const groups = [...document.body.querySelectorAll<HTMLElement>("[data-desk-now-group]")];
+    expect(groups.map((group) => [group.dataset.deskNowGroup, group.querySelector("[data-desk-glance-group-count]")?.textContent, [...group.querySelectorAll<HTMLElement>("[data-desk-thread-row]")].map((line) => line.dataset.deskThreadRow)]))
+      .toEqual([["needs_you", "1", ["3"]], ["done", "3", ["9", "5"]], ["working", "2", ["7", "8"]]]);
+    const of = (thread: number, part: string) => document.body.querySelector<HTMLElement>(`[data-desk-thread-row='${thread}'] [data-desk-thread-row-${part}]`)?.textContent;
+    expect([3, 5, 9, 7, 8].map((thread) => of(thread, "words"))).toEqual(["PRD에 넣을까요?", "12장으로 줄였어요", "The reply didn't finish", "화면 구현 1 more", "2 in line"]);
+    expect([3, 5, 7].map((thread) => of(thread, "end"))).toEqual(["#3", "#5", "2m"]);
+    expect([...document.body.querySelectorAll<HTMLElement>("[data-desk-thread-row-action]")].map((one) => one.dataset.deskThreadRowAction)).toEqual(["retry", "cancel"]);
 
+    // A thread opened from it takes 개요's place; the pill brings 개요 back, at its top however far it was scrolled.
+    await press("[data-desk-thread-row='5'] [data-desk-thread-row-open]");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 5, keyboard: null, box: "side" });
     await press("[data-desk-head-now]");
-    expect(useUiStore.getState().deskRoom.now).toBe(true);
-    const groups = Array.from(document.body.querySelectorAll("[data-desk-now-group]")).map((group) => group.getAttribute("data-desk-now-group"));
-    expect(groups).toEqual(["needs_you", "done", "working"]);
-    const words = (thread: number) => document.body.querySelector(`[data-desk-now-line='${thread}'] [data-desk-now-words]`)?.textContent;
-    expect(words(3)).toBe("PRD에 넣을까요?");
-    expect(words(5)).toBe("12장으로 줄였어요");
-    expect(document.body.querySelector("[data-desk-now-line='7'] [data-desk-now-elapsed]")).not.toBeNull();
-    expect(document.body.querySelector("[data-desk-now-line='5'] [data-desk-now-number='5']")).not.toBeNull();
+    const scroller = document.body.querySelector<HTMLElement>("[data-desk-glance-scroll]")!;
+    expect(useUiStore.getState().deskRoom.thread).toBeNull();
+    scroller.scrollTop = 400;
+    await press("[data-desk-head-now]");
+    expect(scroller.scrollTop).toBe(0);
+  });
 
-    await press("[data-desk-glance-back]");
-    expect(useUiStore.getState().deskRoom.now).toBe(false);
-    await press("[data-desk-glance-now]");
-    expect(useUiStore.getState().deskRoom.now).toBe(true);
-    await press("[data-desk-now-line='5']");
-    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 5, now: false });
+  // Contract B19, inventory Q-4: the lasting conversation stands among them only while it calls the operator, by its bot's
+  // name and with no number, and its line leads to the centre.
+  it("stands the bot's conversation in 내 차례 by its name alone, leading to the centre's box", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(withBots());
+    const talk = 4_503_599_627_370_498;
+    const conversation = { ...threadRowOf(thread(), 1), number: talk, bot: "hide", source: "conversation" as const, title: "Hide", text: "Hide", state: "asking" as const, mark: "turn" as const };
+    const ask: DeskThreadAsk = { id: `desk:${talk}:4`, thread: talk, bot: "hide", title: "Hide", since_unix_ms: Date.now() - 180_000, ask: { kind: "bot", line: "메일을 보낼까요?" } };
+    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: [], counts: { asking: 1, reads: 0, active: 0 }, asking: [talk], asks: [ask], bots: [{ bot: "hide", conversation, unread: false, turn: true, counts: { asking: 1, reads: 0, active: 0 }, more: false }] } }));
+    const line = document.body.querySelector<HTMLElement>("[data-desk-thread-row]")!;
+    expect(line.textContent).toBe("Hide메일을 보낼까요?3 min. ago");
+    await press("[data-desk-thread-row] [data-desk-thread-row-open]");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: null, box: "centre" });
   });
 
   // PRD Hide Bot 2 B10-B13, B15 (drawings ② and ③): a bot's room lists its own threads, each with where its sessions went

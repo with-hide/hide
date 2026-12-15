@@ -40,11 +40,11 @@ export function ScreenHead({ title, line, action, ...data }: { title: ReactNode;
  * the warning colour. One part draws every head of a list, so none folds or reads apart from the others. `end` stands the count at
  * the row's right, over the numbers and times its rows end with.
  */
-export function SectionHead({ title, count, warning = false, end = false }: { title: ReactNode; count: number; warning?: boolean; end?: boolean }) {
+export function SectionHead({ title, count, warning = false, end = false }: { title: ReactNode; /** None while how many there are is not known. */ count: number | null; warning?: boolean; end?: boolean }) {
   return (
     <h2 className={cn("flex gap-sm pb-xs text-subhead", end && "justify-between", warning ? "font-semibold text-warning" : "text-muted-foreground")}>
       <span>{title}</span>
-      <span className="font-mono" data-phone-group-count={count}>{count}</span>
+      {count === null ? null : <span className="font-mono" data-phone-group-count={count}>{count}</span>}
     </h2>
   );
 }

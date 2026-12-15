@@ -390,8 +390,8 @@ type PhoneState = {
   threadOpen: number | null;
   startOpen: number | null;
   threadsOpen: boolean;
-  /** A message the open conversation goes to and lights once (`대화에서 보기`, contract B23); taken when it went. */
-  talkSeek: { item: number; press: number } | null;
+  /** A message the open conversation or thread goes to and lights once (`대화에서 보기`, a found word; contract B20, B23); taken when it went. */
+  talkSeek: { thread: number; item: number; press: number } | null;
   /** The bot's page the 에이전트 tab showed when another tab's page opened, which pressing the 에이전트 tab opens again (mission-135); kept in memory only. */
   botKept: BotPlace | null;
   /** Settings, opened from the top button of a list over the tab it was opened on (PRD Hide Bot 2 B35). */
@@ -931,11 +931,14 @@ function threadPlace(state: PhoneState, bot: string, thread: number): BotPlace {
   return state.bots?.bots.find((one) => one.id === bot)?.conversation?.number === thread ? { kind: "bot", id: bot } : { kind: "thread", bot, thread };
 }
 
-/** Opens a thread's page, from its line in the conversation, from the bot's threads, from 내 차례 or from a notice (B37). */
-export function openThread(bot: string, thread: number): void {
+/** `thread` goes to message `item` once its page stands. */
+const seekOf = (state: PhoneState, thread: number, item: number) => ({ thread, item, press: (state.talkSeek?.press ?? 0) + 1 });
+
+/** Opens a thread's page, from its line in the conversation, from the bot's threads, from 내 차례 or from a notice (B37); at message `item` where a search found its words. */
+export function openThread(bot: string, thread: number, item?: number): void {
   usePhone.setState((state) => {
     const to = threadPlace(state, bot, thread);
-    return { ...placeFields(state, to), backTrail: trailTo(state, to) };
+    return { ...placeFields(state, to), backTrail: trailTo(state, to), ...(item === undefined ? {} : { talkSeek: seekOf(state, thread, item) }) };
   });
 }
 
@@ -966,13 +969,13 @@ export function openBotThreads(bot: string): void {
   usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
 }
 
-/** `대화에서 보기`: the bot's conversation at message `item`, lit once; a step back when it was opened from there, so back never walks in circles. */
-export function showInTalk(bot: string, item: number): void {
+/** `대화에서 보기`: the bot's conversation `thread` at message `item`, lit once; a step back when it was opened from there, so back never walks in circles. */
+export function showInTalk(bot: string, thread: number, item: number): void {
   usePhone.setState((state) => {
     const to: PhonePlace = { kind: "bot", id: bot };
     const before = state.backTrail.at(-1);
     const back = before?.kind === "bot" && before.id === bot;
-    return { ...placeFields(state, to), backTrail: back ? state.backTrail.slice(0, -1) : trailTo(state, to), talkSeek: { item, press: (state.talkSeek?.press ?? 0) + 1 } };
+    return { ...placeFields(state, to), backTrail: back ? state.backTrail.slice(0, -1) : trailTo(state, to), talkSeek: seekOf(state, thread, item) };
   });
 }
 

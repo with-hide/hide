@@ -1,14 +1,20 @@
 // A bot's threads on the phone (drawing 14-5), from the pill of its conversation: what is going on now in the groups the core puts
 // each thread in (내 차례, 읽을 것, 작업 중), the talk that came from outside the conversation by where it came from (외부 대화,
-// contract B17), then the rest by the day each last moved, newest first. 개요's automations, projects, files and usage stay on
-// the computer. A press opens the thread, whose back returns here.
+// contract B17), then the rest by the day each last moved, newest first; or the threads a search finds. Every thread is the
+// desktop lists' own row (`ThreadRowView`). 개요's automations, projects, files and usage stay on the computer. A press opens the
+// thread, whose back returns here.
 
 import { ChevronDownIcon, ChevronRightIcon, SearchIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { dayWords } from "../components/desk/day-caption";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { laterFirst } from "../activityPages";
+import { agentProductName } from "../agentAdapters";
+import { useReadOn } from "../components/desk/all-threads";
+import { useDayWords } from "../components/desk/day-caption";
+import { AgoWords } from "../components/desk/thread-clock";
 import { ThreadMark } from "../components/desk/thread-mark";
-import { Elapsed } from "../components/elapsed";
+import { ThreadRowView, type ThreadRowFound } from "../components/desk/thread-row";
 import { StatusMark } from "../components/status-mark";
+import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { RowButton } from "../components/ui/row-button";
 import { keepScroll, keptScroll, placeAt, scrollPlace } from "../conversationScroll";
@@ -17,9 +23,12 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { agentGroupTitle } from "../navigation";
 import { deskAskLine } from "../ownAsks";
+import type { DeskOutsidePlace, DeskThreadHit } from "../snapshot";
+import { lineWords } from "../talkLines";
+import { deskRowOf } from "./botDesk";
+import { keptList, matches, useBotThreadPages, type BotThreadPages } from "./botThreadPages";
 import { useDimmed } from "./BotTalk";
 import { MoreRows } from "./BotRoom";
-import { threadLine } from "./BotsScreen";
 import { goBack, openFoldedSession } from "./connection";
 import { PageHead, SectionHead, TwoLineRow } from "./layout";
 import { ConnectionLine } from "./OfflineText";
@@ -28,50 +37,38 @@ import { readMoreRows, useRoomRows } from "./roomRows";
 import { useMissionWords } from "./rowMissions";
 import { closeOverTalk, openMission, openThread, useOwnRows, usePhone } from "./store";
 
-/** When a thread last moved, which the list orders and dates it by. */
-const movedAt = (row: PhoneThreadRow): number => row.moved_at_unix_ms ?? row.last_reply_at_unix_ms ?? row.last_at_unix_ms;
+const NO_JOBS: Readonly<Record<string, never>> = {};
+const NO_HITS: ReadonlyMap<number, DeskThreadHit> = new Map();
 
-/** One place talk came from outside the conversation: the hotkey, this computer's terminal, a program or a connection by its name. */
-type OutsidePlace = { key: string; name: string; rows: PhoneThreadRow[] };
+/** One place talk came from outside the conversation: the hotkey, this computer's terminal, a program or a connection by its name; `threads` may be more than `rows` holds. */
+type OutsidePlace = { key: string; name: string | null; threads: number; at: number; rows: PhoneThreadRow[] };
 
-/** Where a thread's talk came from, as a key and whether it names itself; null for one of the bot's own. */
+const nameKey = (name: string): string => `name:${name}`;
+
+/** Where a thread's talk came from, as a place's key; null for one of the bot's own. */
 function placeKey(row: PhoneThreadRow): string | null {
   if (row.source === "hotkey") return "hotkey";
   if (row.outside === "terminal") return "terminal";
   const name = row.connection ?? (row.outside === "program" ? row.from : undefined);
-  return name === undefined ? null : `name:${name}`;
+  return name === undefined ? null : nameKey(name);
 }
 
-/** The bot's threads laid out: the places outside talk came from, the newest first, and the rest by day. */
-function laidOut(rows: readonly PhoneThreadRow[], now: ReadonlySet<number>, names: { hotkey: string; terminal: string }): { outside: OutsidePlace[]; days: PhoneThreadRow[][] } {
-  const newest = [...rows].sort((a, b) => movedAt(b) - movedAt(a) || b.number - a.number);
+/** The places of `rows`, the one that moved last first, with what the computer says of each (`told`) where it does. */
+function placesOf(rows: readonly PhoneThreadRow[], told: readonly DeskOutsidePlace[]): OutsidePlace[] {
   const places = new Map<string, OutsidePlace>();
-  const days: PhoneThreadRow[][] = [];
-  for (const row of newest) {
-    const key = placeKey(row);
-    if (key !== null) {
-      const place = places.get(key) ?? { key, name: key === "hotkey" ? names.hotkey : key === "terminal" ? names.terminal : key.slice("name:".length), rows: [] };
-      place.rows.push(row);
-      places.set(key, place);
-      continue;
-    }
-    if (now.has(row.number)) continue;
-    const day = days.at(-1);
-    if (day && sameDay(movedAt(day[0]!), movedAt(row))) day.push(row);
-    else days.push([row]);
+  for (const { place, name, threads, last_at_unix_ms: at } of told) {
+    const key = place === "hotkey" || place === "terminal" ? place : nameKey(name ?? "");
+    const same = places.get(key);
+    places.set(key, { key, name: name ?? null, threads: (same?.threads ?? 0) + threads, at: Math.max(same?.at ?? 0, at), rows: [] });
   }
-  return { outside: [...places.values()], days };
-}
-
-/**
- * Whether a thread answers what is searched: its number (`#12`), its title, its first words or its last reply's line, in any case.
- * The one place the phone decides it.
- */
-function matches(row: PhoneThreadRow, search: string): boolean {
-  const number = /^#?(\d+)$/.exec(search)?.[1];
-  if (number !== undefined && String(row.number).startsWith(number)) return true;
-  const line = row.line?.kind === "text" ? row.line.text : row.line?.line;
-  return [row.title, row.text, line].some((words) => words?.toLowerCase().includes(search.toLowerCase()));
+  for (const row of [...rows].sort(laterFirst)) {
+    const key = placeKey(row);
+    if (key === null) continue;
+    const place = places.get(key) ?? { key, name: key.startsWith("name:") ? key.slice("name:".length) : null, threads: 0, at: row.last_at_unix_ms, rows: [] };
+    place.rows.push(row);
+    places.set(key, { ...place, threads: Math.max(place.threads, place.rows.length) });
+  }
+  return [...places.values()].sort((a, b) => b.at - a.at);
 }
 
 /** Keeps the list where it was left while a thread opened from it is read. */
@@ -87,21 +84,90 @@ function useKeptPlace(key: string) {
   return ref;
 }
 
+/** What a list draws, however its computer is asked: the threads found, or the bot's own newest first with the places outside talk came from. */
+type Listed = {
+  rows: readonly PhoneThreadRow[];
+  hits: ReadonlyMap<number, DeskThreadHit>;
+  places: readonly OutsidePlace[];
+  /** Places the computer left out. */
+  placesMore: number;
+  /** More of `rows` can be read, so its oldest day is not whole. */
+  more: boolean;
+  /** Nothing is being read and none was missed. */
+  settled: boolean;
+  /** An open place whose rows are not all here asks for the rest. */
+  onPlace: () => void;
+  foot: ReactNode;
+};
+
+type Field = { search: string; words: string; setSearch: (search: string) => void; list: RefObject<HTMLDivElement | null> };
+
 export function BotThreadList({ bot }: { bot: PhoneBot }) {
-  const { t } = useInterfaceTranslation();
-  const dim = useDimmed();
   const host = usePhone((s) => s.room);
-  const room = useRoomRows(bot);
-  const own = useOwnRows();
-  const [search, setSearch] = useState("");
-  const wanted = search.trim();
+  const kept = keptList(host, bot.id);
+  const [search, show] = useState(kept.search);
   const list = useKeptPlace(`phone:${host ?? ""}:list:${bot.id}`);
-  // A search reads back to the bot's oldest thread, one page at a time, while it stands.
+  const field = { search, words: search.trim(), setSearch: (next: string) => { kept.search = next; show(next); }, list };
+  return bot.listed === undefined ? <ListOfPosts bot={bot} {...field} /> : <ListOfThreads bot={bot} {...field} />;
+}
+
+/** The threads of a computer that lists them by when each moved and finds the words in them. */
+function ListOfThreads({ bot, words, ...field }: { bot: PhoneBot } & Field) {
+  const { t } = useInterfaceTranslation();
+  const host = usePhone((s) => s.room);
+  const kept = keptList(host, bot.id);
+  const own = useBotThreadPages(bot, false, words, kept.room);
+  const outside = useBotThreadPages(bot, true, words, kept.outside);
+  const finding = words !== "";
+  // A search reads both parts as one list; the whole list reads on through the bot's own threads, a place's as it is opened.
+  const parts = finding ? [own, outside] : [own];
+  const pages: BotThreadPages = {
+    rows: finding ? [...own.rows, ...outside.rows].sort(laterFirst) : own.rows,
+    hits: finding ? new Map([...own.hits, ...outside.hits]) : NO_HITS,
+    more: parts.some((one) => one.more),
+    state: parts.some((one) => one.state === "failed") ? "failed" : parts.some((one) => one.state === "reading") ? "reading" : "ready",
+    onMore: () => parts.forEach((one) => one.onMore()),
+    onRetry: () => parts.forEach((one) => { if (one.state === "failed") one.onRetry(); }),
+  };
   const connected = usePhone((s) => s.connected);
-  const reads = wanted !== "" && connected && room.more && !room.reading && !room.failed;
+  const onScroll = useReadOn(field.list, pages);
+  const listed: Listed = {
+    rows: pages.rows, hits: pages.hits, places: finding ? [] : placesOf(outside.rows, bot.outside ?? []), placesMore: bot.outside_more ?? 0,
+    more: pages.more, settled: pages.state === "ready" && !pages.more, onPlace: outside.onMore,
+    foot: pages.state === "reading" ? <p role="status" className="px-lg text-center text-body text-muted-foreground" data-phone-bot-room-reading="true">{t(finding ? "desk.threads.finding" : "mobile.bots.reading")}</p>
+      : pages.state === "failed" ? (
+        <div role="status" className="flex items-center justify-center gap-sm px-lg text-body text-warning" data-phone-bot-more-failed="true">
+          {t("desk.list.readFailed")}
+          <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={!connected} onClick={pages.onRetry} data-phone-bot-more="true">{t("common.retry")}</Button>
+        </div>
+      ) : null,
+  };
+  return <ListPage bot={bot} listed={listed} placeholder={t("desk.threads.find")} onScroll={onScroll} words={words} {...field} />;
+}
+
+/** The threads of a computer whose bots keep a list of posts (contract B25), read by number; a search reads back to the oldest of them, by what their rows say. */
+function ListOfPosts({ bot, words, ...field }: { bot: PhoneBot } & Field) {
+  const { t } = useInterfaceTranslation();
+  const room = useRoomRows(bot);
+  const connected = usePhone((s) => s.connected);
+  const reads = words !== "" && connected && room.more && !room.reading && !room.failed;
   useEffect(() => {
     if (reads) readMoreRows(bot);
   }, [reads, bot.id]);
+  const newest = useMemo(() => [...room.rows].sort(laterFirst), [room.rows]);
+  const listed: Listed = {
+    rows: words === "" ? newest.filter((row) => placeKey(row) === null) : newest.filter((row) => matches(row, words)), hits: NO_HITS,
+    places: words === "" ? placesOf(newest, []) : [], placesMore: 0, more: room.more, settled: !room.reading && !room.more, onPlace: () => undefined,
+    foot: room.reading ? <p role="status" className="text-center text-body text-muted-foreground" data-phone-bot-room-reading="true">{t("mobile.bots.reading")}</p> : room.more ? <div className="flex justify-center"><MoreRows room={room} bot={bot} /></div> : null,
+  };
+  return <ListPage bot={bot} listed={listed} placeholder={t("mobile.bots.search")} words={words} {...field} />;
+}
+
+function ListPage({ bot, listed, placeholder, search, words, setSearch, list, onScroll }: { bot: PhoneBot; listed: Listed; placeholder: string; onScroll?: () => void } & Field) {
+  const { t } = useInterfaceTranslation();
+  const day = useDayWords();
+  const dim = useDimmed();
+  const own = useOwnRows();
   // The groups are the core's one list of what stands where (`PhoneNotices`), as the 에이전트 tab reads it.
   const now = useMemo(() => {
     const asks = own.flatMap((one) => (one.kind === "desk_asks" ? one.rows.filter((row) => row.bot.id === bot.id).map((row) => row.ask) : []));
@@ -109,76 +175,71 @@ export function BotThreadList({ bot }: { bot: PhoneBot }) {
     const works = own.flatMap((one) => (one.kind === "desk_works" ? one.rows.filter((row) => row.bot.id === bot.id).map((row) => row.row) : []));
     return { asks, reads, works, numbers: new Set([...asks.map((ask) => ask.thread), ...reads.map((row) => row.number), ...works.map((row) => row.number)]) };
   }, [own, bot.id]);
-  const { outside, days } = useMemo(() => laidOut(room.rows, now.numbers, { hotkey: t("ask.source.hotkey"), terminal: t("mobile.bots.terminal") }), [room.rows, now, t]);
-  const found = useMemo(() => (wanted === "" ? null : [...room.rows].filter((row) => matches(row, wanted)).sort((a, b) => movedAt(b) - movedAt(a))), [room.rows, wanted]);
-  const open = (thread: number) => openThread(bot.id, thread);
-  const empty = found ? found.length === 0 : now.numbers.size === 0 && outside.length === 0 && days.length === 0;
+  const finding = words !== "";
+  const days = useMemo(() => {
+    const days: PhoneThreadRow[][] = [];
+    for (const row of finding ? [] : listed.rows) {
+      if (now.numbers.has(row.number)) continue;
+      const last = days.at(-1);
+      if (last && sameDay(last[0]!.last_at_unix_ms, row.last_at_unix_ms)) last.push(row);
+      else days.push([row]);
+    }
+    return days;
+  }, [finding, listed.rows, now]);
+  const open = (thread: number, item?: number) => openThread(bot.id, thread, item);
+  const empty = finding ? listed.rows.length === 0 : now.numbers.size === 0 && listed.places.length === 0 && days.length === 0;
   return (
     <main className="flex h-full flex-col" data-phone-bot-threads={bot.id}>
       <PageHead back={{ label: t("common.back"), onClick: () => goBack(closeOverTalk), tag: "threads" }} title={t("mobile.bots.threadsOf", { name: bot.name })} />
       <ConnectionLine dim={dim} waiting={false} />
-      <div ref={list} className={cn("phone-safe-bottom flex min-h-0 flex-1 flex-col gap-lg overflow-auto overscroll-contain px-lg py-md", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
-        <Input value={search} onChange={(event) => setSearch(event.target.value)} start={<SearchIcon />} placeholder={t("mobile.bots.search")} aria-label={t("mobile.bots.search")} enterKeyHint="search" autoComplete="off" autoCorrect="off" className="min-h-(--size-touch-target) shrink-0 text-title" data-phone-bot-search="true" />
-        {found ? (
-          <ul data-phone-bot-found={found.length}>{found.map((row) => <ThreadItem key={row.number} row={row} onOpen={() => open(row.number)} />)}</ul>
+      <div ref={list} onScroll={onScroll} className={cn("phone-safe-bottom flex min-h-0 flex-1 flex-col gap-lg overflow-auto overscroll-contain py-md", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
+        <div className="shrink-0 px-lg">
+          <Input value={search} onChange={(event) => setSearch(event.target.value)} start={<SearchIcon />} placeholder={placeholder} aria-label={placeholder} enterKeyHint="search" autoComplete="off" autoCorrect="off" className="min-h-(--size-touch-target) text-title" data-phone-bot-search="true" />
+        </div>
+        {finding ? (
+          <ul data-phone-bot-found={listed.rows.length}>
+            {listed.rows.map((row) => {
+              const hit = listed.hits.get(row.number);
+              return <ThreadItem key={row.number} row={row} end="number" found={hit ? { text: hit.text, term: words } : null} onOpen={() => open(row.number, hit?.item)} />;
+            })}
+          </ul>
         ) : (
           <>
             <Group title={agentGroupTitle("needs_you", t)} count={now.asks.length} tag="needs_you">
               {now.asks.map((ask) => <AskItem key={ask.id} ask={ask} bot={bot} onOpen={() => open(ask.thread)} />)}
             </Group>
             <Group title={agentGroupTitle("done", t)} count={now.reads.length} tag="done">
-              {now.reads.map((row) => <ThreadItem key={row.number} row={row} onOpen={() => open(row.number)} />)}
+              {now.reads.map((row) => <ThreadItem key={row.number} row={row} end="number" onOpen={() => open(row.number)} />)}
             </Group>
             <Group title={agentGroupTitle("working", t)} count={now.works.length} tag="working">
-              {now.works.map((row) => <ThreadItem key={row.number} row={row} at={row.moved_at_unix_ms ?? row.last_at_unix_ms} onOpen={() => open(row.number)} />)}
+              {now.works.map((row) => <ThreadItem key={row.number} row={row} end="worked" onOpen={() => open(row.number)} />)}
             </Group>
-            <Group title={t("mobile.bots.outside")} count={outside.length} tag="outside">
-              {outside.map((place) => <PlaceItem key={place.key} place={place} onOpen={open} />)}
+            <Group title={t("ask.overview.titleNone")} count={listed.places.length + listed.placesMore} tag="outside">
+              {listed.places.map((place) => <PlaceItem key={place.key} place={place} onRead={listed.onPlace} onOpen={open} />)}
             </Group>
-            {days.map((rows) => (
-              <Group key={movedAt(rows[0]!)} title={<DayTitle at={movedAt(rows[0]!)} />} count={rows.length} tag="day">
-                {rows.map((row) => <ThreadItem key={row.number} row={row} onOpen={() => open(row.number)} />)}
+            {days.map((rows, index) => (
+              // The oldest day goes on past what was read, so it is not counted until it is whole.
+              <Group key={rows[0]!.last_at_unix_ms} title={day(rows[0]!.last_at_unix_ms)} count={listed.more && index === days.length - 1 ? null : rows.length} tag="day">
+                {rows.map((row) => <ThreadItem key={row.number} row={row} end="number" onOpen={() => open(row.number)} />)}
               </Group>
             ))}
           </>
         )}
-        {empty && !room.reading && !room.more ? <p className="py-lg text-center text-body text-muted-foreground" role="status" data-phone-bot-threads-empty="true">{t(found ? "mobile.bots.searchNone" : "mobile.bots.threadsNone")}</p> : null}
-        {room.reading ? <p role="status" className="text-center text-body text-muted-foreground" data-phone-bot-room-reading="true">{t("mobile.bots.reading")}</p> : room.more ? <div className="flex justify-center"><MoreRows room={room} bot={bot} /></div> : null}
+        {empty && listed.settled ? <p className="px-lg py-lg text-center text-body text-muted-foreground" role="status" data-phone-bot-threads-empty="true">{t(finding ? "desk.threads.none" : "mobile.bots.threadsNone")}</p> : null}
+        {listed.foot}
       </div>
     </main>
   );
 }
 
 /** A group's name and how many it holds, over its rows; none while it holds none. */
-function Group({ title, count, tag, children }: { title: ReactNode; count: number; tag: string; children: ReactNode }) {
+function Group({ title, count, tag, children }: { title: ReactNode; count: number | null; tag: string; children: ReactNode }) {
   if (count === 0) return null;
   return (
     <section data-phone-bot-group={tag}>
-      <SectionHead title={title} count={count} end />
+      <div className="px-lg"><SectionHead title={title} count={count} end /></div>
       <ul className="flex flex-col">{children}</ul>
     </section>
-  );
-}
-
-function DayTitle({ at }: { at: number }) {
-  const { t, i18n } = useInterfaceTranslation();
-  return <>{dayWords(at, t, i18n.language)}</>;
-}
-
-/** One row of the list, pressed whole: the thread's mark, its title over one line about it, and what its right end says. */
-function Item({ mark, title, line, tone = "text-muted-foreground", end, anchor, onOpen, children, ...data }: { mark: ReactNode; title: string; line: ReactNode; tone?: string; end: ReactNode; /** What names the row for the place the list is left at. */ anchor: string; onOpen: () => void; children?: ReactNode } & Record<`data-${string}`, string | number | undefined>) {
-  return (
-    <li data-scroll-anchor={anchor} {...data}>
-      <RowButton className="min-h-(--size-touch-target) px-none py-xs" onClick={onOpen}>
-        <TwoLineRow
-          lead={mark}
-          head={<span className="min-w-0 truncate text-title font-medium text-foreground" data-phone-bot-item-title="true">{title}</span>}
-          end={end}
-          line={line ? <span className={cn("min-w-0 truncate", tone)} data-phone-bot-item-line="true">{line}</span> : null}
-        />
-      </RowButton>
-      {children}
-    </li>
   );
 }
 
@@ -190,37 +251,59 @@ function AskItem({ ask, bot, onOpen }: { ask: PhoneBotAsk; bot: PhoneBot; onOpen
     if (!openFoldedSession(ask.pane_id, ask.device_id, ask.ask.kind === "session" ? ask.ask.name : "")) onOpen();
   };
   // A question of the lasting conversation has no number for people.
-  const numbered = bot.conversation?.number !== ask.thread;
-  return <Item mark={<StatusMark mark="turn" />} title={ask.title} line={deskAskLine(ask, t)} tone="text-warning" end={numbered ? `#${ask.thread}` : null} anchor={ask.id} onOpen={open} data-phone-bot-item={ask.thread} />;
+  const end = bot.conversation?.number === ask.thread ? "ago" : "number";
+  return (
+    <li data-scroll-anchor={ask.id} data-phone-bot-item={ask.thread}>
+      <ThreadRowView size="phone" number={ask.thread} title={ask.title} mark={<StatusMark mark="turn" />} words={{ tone: "ask", text: deskAskLine(ask, t), turn: null }} at={ask.since_unix_ms} worked={ask.since_unix_ms} end={end} onOpen={open} />
+    </li>
+  );
 }
 
-/** A thread: its last reply's line under its title and its number at the right, or for one at work (`at`) how long since it last moved. */
-function ThreadItem({ row, at, onOpen }: { row: PhoneThreadRow; at?: number; onOpen: () => void }) {
+/** A thread, saying what its line in the conversation says, its mission's while nothing more pressing is said, or the words a search found in it. */
+function ThreadItem({ row, end, found = null, onOpen }: { row: PhoneThreadRow; end: "number" | "worked" | "ago"; found?: ThreadRowFound | null; onOpen: () => void }) {
   const { t } = useInterfaceTranslation();
-  const mission = useMissionWords(row.number);
-  const line = row.working_line ?? mission ?? threadLine(row, t);
-  return <Item mark={<ThreadMark row={row} />} title={row.title} line={line} end={at !== undefined ? <Elapsed since={at} /> : row.source ? null : `#${row.number}`} anchor={String(row.number)} onOpen={onOpen} data-phone-bot-item={row.number} />;
+  const ask = usePhone((s) => s.bots?.asks?.find((one) => one.thread === row.number) ?? null);
+  const resting = usePhone((s) => s.bots?.resting?.find((one) => one.thread === row.number) ?? null);
+  const mission = useMissionWords(row.missions);
+  const desk = useMemo(() => deskRowOf(row), [row]);
+  const said = lineWords(desk, { live: null, ask, resting, agent: agentProductName(row.agent) ?? "", jobs: NO_JOBS }, t);
+  const words = mission !== null && said.tone === "quiet" && said.turn === null ? { ...said, text: mission } : said;
+  // The hotkey's conversation has no number for people.
+  const ends = end === "number" && row.source === "hotkey" ? "ago" : end;
+  return (
+    <li data-scroll-anchor={row.number} data-phone-bot-item={row.number}>
+      <ThreadRowView size="phone" number={row.number} title={row.title} mark={<ThreadMark row={row} />} words={words} at={row.last_at_unix_ms} worked={row.moved_at_unix_ms ?? row.last_at_unix_ms} end={ends} found={found} onOpen={onOpen} />
+    </li>
+  );
 }
 
 /**
  * A place outside talk came from: its name, when its newest talk moved and what that says. One talk opens at a press; several open in
  * place, each its own row.
  */
-function PlaceItem({ place, onOpen }: { place: OutsidePlace; onOpen: (thread: number) => void }) {
+function PlaceItem({ place, onRead, onOpen }: { place: OutsidePlace; onRead: () => void; onOpen: (thread: number) => void }) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState(false);
   const [newest] = place.rows;
-  if (!newest) return null;
-  const many = place.rows.length > 1;
+  const many = place.threads > 1;
+  const short = (open || !newest) && place.rows.length < place.threads;
+  useEffect(() => {
+    if (short) onRead();
+  }, [short, onRead]);
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
-  const line = many ? `${t("externalTools.posts", { count: place.rows.length })} · ${newest.title}` : newest.title;
+  const name = place.name ?? t(place.key === "terminal" ? "common.terminal" : "ask.source.hotkey");
+  const line = [many ? t("externalTools.posts", { count: place.threads }) : null, newest?.title].filter(Boolean).join(" · ");
   return (
-    <Item
-      mark={<ThreadMark row={newest} />} title={place.name} line={line}
-      end={<span className="flex items-center gap-xs"><Elapsed since={movedAt(newest)} />{many ? <Chevron aria-hidden="true" className="size-(--size-icon)" /> : null}</span>}
-      anchor={place.key} onOpen={() => (many ? setOpen(!open) : onOpen(newest.number))} data-phone-bot-place={place.key} data-phone-bot-place-open={open ? "true" : undefined}
-    >
-      {open ? <ul className="flex flex-col pl-lg">{place.rows.map((row) => <ThreadItem key={row.number} row={row} onOpen={() => onOpen(row.number)} />)}</ul> : null}
-    </Item>
+    <li data-scroll-anchor={place.key} data-phone-bot-place={place.key} data-phone-bot-place-open={open ? "true" : undefined}>
+      <RowButton className="min-h-(--size-touch-target) px-lg py-xs" aria-expanded={many ? open : undefined} onClick={() => (many || !newest ? setOpen(!open) : onOpen(newest.number))}>
+        <TwoLineRow
+          lead={newest ? <ThreadMark row={newest} /> : null}
+          head={<span className="min-w-0 truncate text-subhead font-medium text-foreground">{name}</span>}
+          end={<span className="flex items-center gap-xs"><AgoWords at={place.at} />{many ? <Chevron aria-hidden="true" className="size-(--size-icon)" /> : null}</span>}
+          line={line ? <span className="min-w-0 truncate text-muted-foreground">{line}</span> : null}
+        />
+      </RowButton>
+      {open ? <ul className="flex flex-col pl-lg">{place.rows.map((row) => <ThreadItem key={row.number} row={row} end="ago" onOpen={() => onOpen(row.number)} />)}</ul> : null}
+    </li>
   );
 }

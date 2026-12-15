@@ -19,9 +19,9 @@ use crate::agent_state::RowMark;
 use crate::agent_state::work::family::SessionPull;
 use crate::model::{
     DeskAgentSnapshot, DeskBotLook, DeskBotSnapshot, DeskBotThreads, DeskOutputKind,
-    DeskRunningWork, DeskSelection, DeskSnapshot, DeskThreadAsk, DeskThreadAskKind,
-    DeskThreadBlocked, DeskThreadCounts, DeskThreadMade, DeskThreadPreview, DeskThreadRow,
-    DeskThreadState, DeskThreadsSection,
+    DeskOutsidePlace, DeskRunningWork, DeskSelection, DeskSnapshot, DeskThreadAsk,
+    DeskThreadAskKind, DeskThreadBlocked, DeskThreadCounts, DeskThreadMade, DeskThreadPreview,
+    DeskThreadRow, DeskThreadState, DeskThreadsSection,
 };
 use hide_desk::AdapterId;
 
@@ -104,6 +104,16 @@ pub struct PhoneBot {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<u64>,
     pub conversation: Option<PhoneConversation>,
+    /// How many threads were started in Hide with it
+    /// (`DeskBotThreads::listed`). A phone asks `threads` (the one that
+    /// moved last first, or those a word finds) only of a bot that has it.
+    pub listed: u32,
+    /// Where its talk from outside came from (`DeskBotThreads::outside`, bot
+    /// contract B17); a phone before it reads past it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub outside: Vec<DeskOutsidePlace>,
+    /// Places left out of `outside`.
+    pub outside_more: u32,
 }
 
 /// Even a frame too full for its row identifies the room to read.
@@ -420,7 +430,6 @@ impl PhoneBots {
         rows.sort_by_key(|row| row.number);
         // A bot whose rows the budget dropped has older threads its room
         // reads by `list`, as one past the section's newest has.
-        let mut bots = bots;
         for dropped in &before[..omitted] {
             if let Some(bot) = bots.iter_mut().find(|bot| &bot.id == dropped) {
                 bot.more = true;
@@ -509,6 +518,9 @@ fn phone_bot(
                 row: None,
             }
         }),
+        listed: threads.map_or(0, |of| of.listed),
+        outside: threads.map(|of| of.outside.clone()).unwrap_or_default(),
+        outside_more: threads.map_or(0, |of| of.outside_more),
     }
 }
 
@@ -931,6 +943,14 @@ mod tests {
                     active: 2,
                 },
                 more: true,
+                listed: 120,
+                outside: vec![DeskOutsidePlace {
+                    place: crate::model::DeskThreadSource::Program,
+                    id: None,
+                    name: Some("Hermes".into()),
+                    threads: 3,
+                    last_at_unix_ms: 8,
+                }],
                 ..DeskBotThreads::default()
             }],
             ..DeskThreadsSection::default()
@@ -944,6 +964,7 @@ mod tests {
         let made = bots.bot("b1").unwrap();
         assert!(made.unread && made.turn && made.more);
         assert_eq!(made.rows_rev, 99);
+        assert_eq!((made.listed, made.outside[0].threads), (120, 3));
         assert_eq!((made.counts.asking, made.counts.active), (1, 2));
         assert_eq!(
             (made.model.as_deref(), made.effort.as_deref()),

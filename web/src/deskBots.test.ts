@@ -114,22 +114,15 @@ describe("a bot's projects, case by case", () => {
 });
 
 // PR 3553 review round 3, 3; mission-134 decision 2: 개요's projects are the core's parts of the bot as they come
-// (`desk_threads.bots[].parts`), one row each, then a project only a mission or a file lies in, then 프로젝트 없음.
+// (`desk_threads.bots[].parts`), one row each, then a project only a file lies in. The threads of no project are 모든
+// 스레드's to list (drawings 01, 09).
 describe("개요's projects", () => {
   const part = (project: DeskThreadProject | null, start: boolean, threads: number): DeskBotPart => ({ project, start, threads, recent: [] });
-  const drawn = (rows: ReturnType<typeof roomProjects>) => rows.map((one) => [one.project?.label ?? "없음", one.start, one.count]);
 
-  it("keeps the core's parts, order and counts, then a project only a mission or a file lies in by name, then 프로젝트 없음", () => {
+  it("keeps the core's parts, order and counts, then a project only a file lies in by name, and no row for no project", () => {
     const parts = [part({ id: "w-start", label: "start", gone: false }, true, 12), part({ id: "w-old", label: "old", gone: true }, false, 3), part(null, false, 2)];
     const rows = roomProjects(parts, [{ id: "w-start", label: "start" }, { id: "w-zed", label: "zed" }, null, { id: "w-api", label: "api" }]);
-    expect(drawn(rows)).toEqual([["start", true, 12], ["old", false, 3], ["api", false, 0], ["zed", false, 0], ["없음", false, 2]]);
-    expect(rows.find((one) => one.project?.id === "w-old")!.project!.gone).toBe(true);
-    expect(rows.find((one) => one.project?.id === "w-api")!.project!.gone).toBe(false);
-  });
-
-  it("stands 프로젝트 없음 only when something lies in none", () => {
-    expect(drawn(roomProjects([part({ id: "w", label: "w", gone: false }, false, 1)], [])).map((one) => one[0])).toEqual(["w"]);
-    expect(drawn(roomProjects([], [null])).map((one) => one[0])).toEqual(["없음"]);
+    expect(rows.map((one) => [one.project.label, one.start, one.count, one.project.gone])).toEqual([["start", true, 12, false], ["old", false, 3, true], ["api", false, 0, false], ["zed", false, 0, false]]);
   });
 });
 

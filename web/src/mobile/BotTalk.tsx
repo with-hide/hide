@@ -106,7 +106,7 @@ const NO_WORDS_YET: DeskLiveAnswer = { text: "", lines: [], cut: 0, mentions: []
 /**
  * A conversation and its box. `page` is what the phone holds of it, null before its first message, when `empty` stands in its place;
  * `row` its row as the computer's frames carry it, whose state moves without a page read. `lasting`: the bot's one conversation,
- * whose days are named, whose messages start threads (`onStart`, contract B6) and which `대화에서 보기` takes to a message.
+ * whose days are named, and whose messages start threads (`onStart`, contract B6).
  */
 export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = true, scrollKey, lead = null, empty = null, lines, placeholder, label, onStart }: {
   bot: PhoneBot;
@@ -160,8 +160,8 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
     openThreadLook(thread, view);
   }), [outputs, thread]);
 
-  // `대화에서 보기`: once the page stands the conversation goes to the message, lit once, and the press is spent.
-  const seek = usePhone((s) => (lasting ? s.talkSeek : null));
+  // `대화에서 보기` and a found word: once the page stands it goes to the message, lit once, and the press is spent.
+  const seek = usePhone((s) => (s.talkSeek?.thread === thread ? s.talkSeek : null));
   const { goItem } = tray;
   useEffect(() => {
     if (seek === null || held === null) return;

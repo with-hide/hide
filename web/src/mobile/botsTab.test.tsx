@@ -301,7 +301,7 @@ async function connect(fakeTimers = false, hello: { thread_look?: boolean; attac
   // Every bot call this phone sent, on any of its connections.
   const calls = () => opened.flatMap((one) => one.sent).filter((message) => message.type === "bot_thread") as { request_id: string; call: Record<string, unknown> }[];
   /** hided answers the last bot call. */
-  const answer = (result: { ok: boolean; value?: unknown; code?: string }) => serve({ type: "bot_thread_result", request_id: calls().at(-1)!.request_id, ...result });
+  const answer = (result: { ok: boolean; value?: unknown; code?: string }, request = calls().at(-1)!.request_id) => serve({ type: "bot_thread_result", request_id: request, ...result });
   const type = (selector: string, text: string) =>
     act(async () => {
       const element = q(selector) as HTMLInputElement | HTMLTextAreaElement;
@@ -1927,6 +1927,45 @@ it("lists the bot's threads from the pill: now, where outside talk came from, th
     expect(q("[data-phone-bot-thread]")?.getAttribute("data-phone-bot-thread")).toBe("6");
     await click('[data-phone-back="thread"]');
     expect(q("[data-phone-bot-threads]")).not.toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+// Contract B17 and B20 on a computer that takes `threads`: the past by when each thread moved, outside talk as the computer counts it,
+// and a search of every word written, whose hit opens the thread at its message. The list comes back as it was left.
+it("finds a thread by any words exchanged in it on a computer that looks for them, and comes back to the search", async () => {
+  const phone = await connect();
+  const { q, all, click, calls, type, answer, unmount } = phone;
+  try {
+    const at = (hours: number) => ({ last_at_unix_ms: NOW - hours * 3_600_000, last_reply_at_unix_ms: NOW - hours * 3_600_000, state: "done" as const, mark: "quiet" as const });
+    const program = (number: number, hours: number) => row(number, { outside: "program", from: "Hermes", ...at(hours) });
+    await openTalk(phone, talking({ rows: [row(5, at(1)), program(6, 2)], bot: { more: true, listed: 3, outside: [{ place: "program", name: "Hermes", threads: 2, last_at_unix_ms: NOW }] } }));
+    await click("[data-desk-head-now]");
+    const [own, outside] = calls().slice(-2);
+    expect([own!.call, outside!.call]).toEqual([false, true].map((outside) => ({ threads: { bot: "deploy", outside, find: "", from: null } })));
+    await answer({ ok: true, value: { rows: [program(6, 2), program(4, 30)], hits: [], next: null } }, outside!.request_id);
+    await answer({ ok: true, value: { rows: [row(5, at(1)), row(3, at(2000))], hits: [], next: null } }, own!.request_id);
+    const items = (within: string) => all(`${within} [data-phone-bot-item]`).map((item) => item.dataset.phoneBotItem);
+    expect(items('[data-phone-bot-group="day"]')).toEqual(["5", "3"]);
+    await click('[data-phone-bot-place="name:Hermes"] button');
+    expect(items('[data-phone-bot-place="name:Hermes"]')).toEqual(["6", "4"]);
+
+    await type("[data-phone-bot-search]", "harvest moon");
+    await act(async () => { await new Promise((done) => setTimeout(done, 250)); });
+    const [finds, findsOutside] = calls().slice(-2);
+    expect(finds!.call).toEqual({ threads: { bot: "deploy", outside: false, find: "harvest moon", from: null } });
+    await answer({ ok: true, value: { rows: [row(3, at(2000))], hits: [{ thread: 3, item: 9, text: "the harvest moon rises" }], next: null } }, finds!.request_id);
+    await answer({ ok: true, value: { rows: [], hits: [], next: null } }, findsOutside!.request_id);
+    expect(items("[data-phone-bot-found]")).toEqual(["3"]);
+    expect(q('[data-phone-bot-item="3"]')!.textContent).toContain("the harvest moon rises");
+    await click('[data-phone-bot-item="3"] button');
+    expect(phone.store.usePhone.getState()).toMatchObject({ threadOpen: 3, talkSeek: { thread: 3, item: 9 } });
+    const asked = calls().length;
+    await click('[data-phone-back="thread"]');
+    expect((q("[data-phone-bot-search]") as HTMLInputElement).value).toBe("harvest moon");
+    expect(items("[data-phone-bot-found]")).toEqual(["3"]);
+    expect(calls()).toHaveLength(asked);
   } finally {
     await unmount();
   }

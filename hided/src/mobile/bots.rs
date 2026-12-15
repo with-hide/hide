@@ -1,7 +1,8 @@
 //! A phone's Hide Bot (PRD Hide Bot 2 B35-B37, B40, B46, B49): the `bots`
 //! frame, and the phone's two requests on the threads, each the desktop
 //! window's own way into the core. `bot_thread` is one `desk_thread_call`
-//! (`read` a page, `list` a bot's older rows, `send` a post or a reply, an
+//! (`read` a page, `list` a bot's older rows, `threads` its threads by when
+//! each moved or by the words in them, `send` a post or a reply, an
 //! answer to the bot's card among them) with the phone as its surface,
 //! answered by `bot_thread_result` to this phone alone; `bot_seen` is the
 //! desktop's `desk_thread_seen`. A call is taken only while the phone's
@@ -24,7 +25,7 @@ use tokio::sync::mpsc;
 
 use super::projection::PhoneBots;
 use super::{InputState, Mobile, Reservation};
-use hide_core::agent_state::phone::{PhoneThreadPage, rows_of_wire};
+use hide_core::agent_state::phone::{PhoneThreadPage, PhoneThreadsPage, rows_of_wire};
 use hide_core::product_analytics::ActiveSurface;
 
 pub(super) fn bots_frame(bots: &PhoneBots) -> Value {
@@ -51,7 +52,23 @@ enum Call {
         #[serde(default)]
         since: Option<u64>,
     },
+    Threads(Threads),
     Send(Box<Send>),
+}
+
+/// A bot's threads as the core's `DeskThreadsRead` names them, with no
+/// project filter, which the phone has none of.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Threads {
+    bot: String,
+    #[serde(default)]
+    outside: bool,
+    #[serde(default)]
+    find: Option<String>,
+    /// The `next` of the page before.
+    #[serde(default)]
+    from: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -104,7 +121,11 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
         Call::List { bot, before, since } if listed(bot) => {
             json!({"list": {"bot": bot, "before": before, "since": since}})
         }
-        Call::List { .. } => return Err("gone"),
+        Call::Threads(read) if listed(&read.bot) => json!({"threads": {
+            "bot": read.bot, "place": if read.outside { "outside" } else { "room" },
+            "find": read.find, "from": read.from,
+        }}),
+        Call::List { .. } | Call::Threads(_) => return Err("gone"),
         Call::Send(send) => {
             if send
                 .source
@@ -158,6 +179,9 @@ fn phone_value(call: &Call, value: Value) -> Result<Value, &'static str> {
         Call::List { .. } => {
             let (rows, more) = rows_of_wire(value).map_err(|_| "unavailable")?;
             Ok(json!({"rows": rows, "more": more}))
+        }
+        Call::Threads(_) => {
+            serde_json::to_value(PhoneThreadsPage::of_wire(value).map_err(|_| "unavailable")?)
         }
         Call::Send(_) => Ok(json!({"thread": value.get("thread")})),
     };
@@ -391,6 +415,9 @@ mod tests {
                     more: false,
                     sources: Vec::new(),
                     conversation: None,
+                    listed: 0,
+                    outside: Vec::new(),
+                    outside_more: 0,
                 })
                 .collect(),
             ..PhoneBots::default()
@@ -459,6 +486,40 @@ mod tests {
             core_call(&way, &bots(&["hide"])).err(),
             Some("invalid_request")
         );
+    }
+
+    /// What a phone finds its bot's threads by (bot contract B17, B20): the
+    /// core's own read of one bot it was sent, asked on from where the page
+    /// before ended.
+    #[test]
+    fn a_phone_reads_and_finds_a_bot_s_threads_by_the_core_s_own_read() {
+        let asked = |read: Value| {
+            core_call(&call(json!({ "threads": read })).unwrap(), &bots(&["hide"])).map(|call| {
+                match call {
+                    CoreCall::Call(call) => match *call {
+                        hide_core::DeskThreadCall::Threads(read) => read,
+                        _ => panic!("a read of the threads"),
+                    },
+                    CoreCall::Files(_) => panic!("a call"),
+                }
+            })
+        };
+        let found = asked(json!({
+            "bot": "hide", "find": "sign", "from": {"at_unix_ms": 9, "thread": 4, "part": 2},
+        }))
+        .unwrap();
+        assert_eq!(found.find.as_deref(), Some("sign"));
+        assert_eq!(format!("{:?}", found.place), "Room");
+        let from = found.from.unwrap();
+        assert_eq!((from.at_unix_ms, from.thread, from.part), (9, 4, Some(2)));
+        let outside = asked(json!({"bot": "hide", "outside": true})).unwrap();
+        assert_eq!(format!("{:?}", outside.place), "Outside");
+        assert_eq!(asked(json!({"bot": "b9"})).err(), Some("gone"));
+        assert_eq!(
+            asked(json!({"bot": "hide", "from": 3})).err(),
+            Some("invalid_request")
+        );
+        assert!(call(json!({"threads": {"bot": "hide", "filter": null}})).is_err());
     }
 
     #[test]

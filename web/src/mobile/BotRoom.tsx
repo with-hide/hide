@@ -29,7 +29,7 @@ import { copyOnPhone } from "./parts";
 import type { PhoneBot, PhoneThreadRow } from "./protocol";
 import { readMoreRows, useRoomRows, type RoomRows } from "./roomRows";
 import { useMissionWords } from "./rowMissions";
-import { closeBot, openBotThreads, openStart, openThread, setBotDraft, usePhone } from "./store";
+import { closeBot, heldRow, openBotThreads, openStart, openThread, setBotDraft, usePhone } from "./store";
 
 const NO_PULLS: readonly SessionPull[] = [];
 const NO_JOBS: Readonly<Record<string, never>> = {};
@@ -43,7 +43,7 @@ const PHONE_LINES: ThreadLineSource = {
     live: null,
     ask: usePhone((s) => s.bots?.asks?.find((one) => one.thread === thread) ?? null),
     resting: usePhone((s) => s.bots?.resting?.find((one) => one.thread === thread) ?? null),
-    mission: useMissionWords(thread),
+    mission: useMissionWords(usePhone((s) => heldRow(s, thread)?.missions)),
   }),
   useDraft: (start) => {
     const key = startBox(start);

@@ -4,7 +4,7 @@
 // `rev` in the `desk_threads` section says when a thread the window holds
 // is to be read again; a reply being written comes through `desk_live`.
 
-import type { DeskAgentId, DeskAttachment, DeskBotLook, DeskMention, DeskThreadCancelled, DeskThreadListPage, DeskThreadPage, DeskThreadStart, DeskThreadStopped } from "./snapshot";
+import type { DeskAgentId, DeskAttachment, DeskBotLook, DeskMention, DeskThreadCancelled, DeskThreadListPage, DeskThreadPage, DeskThreadsPage, DeskThreadsRead, DeskThreadStart, DeskThreadStopped } from "./snapshot";
 import { type CallAnswer, windowCalls } from "./windowCall";
 
 /** How a bot's question card was answered (PRD Hide Bot 2 B52): a choice pressed, or the operator's own words. */
@@ -25,6 +25,8 @@ export type DeskThreadCall =
   | { read: { thread: number; before?: number; through?: number; after?: number } | { pane: string; before?: number } }
   /** `through` reaches back at least to that thread number, a find's hit on an older post. */
   | { list: { before: number; bot?: string; through?: number } }
+  /** One bot's threads by when each last moved, or those `find` names (contract B17, B20; `useThreadPages.ts`). */
+  | { threads: DeskThreadsRead }
   | { cancel: { thread: number } }
   /** ■ on the thread's turn; it answers the message given back when the agent had done nothing yet (mission-135). */
   | { stop: { thread: number } }
@@ -65,6 +67,8 @@ type Answer<C> = C extends { send: unknown } | { open: unknown }
     ? DeskThreadPage
     : C extends { list: unknown }
       ? DeskThreadListPage
+      : C extends { threads: unknown }
+      ? DeskThreadsPage
       : C extends { cancel: unknown }
         ? DeskThreadCancelled
         : C extends { stop: unknown }
