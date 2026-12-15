@@ -472,7 +472,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
         : t(target.kind === "thread" ? "desk.talk.goOn" : "desk.talk.easy");
   return (
     // A file dropped anywhere on the conversation attaches to its box.
-    <FileDropZone tray={look === "covered" ? null : dropTray} className="flex min-h-0 min-w-0 flex-1 flex-col" {...(centre ? { "data-desk-chat-drop": "true", "data-desk-find-scope": "room" } : { "data-desk-thread-drop": String(thread ?? "start") })}>
+    <FileDropZone tray={look === "covered" ? null : dropTray} className="flex min-h-0 min-w-0 flex-1 flex-col" {...(centre ? { "data-desk-chat-drop": "true", "data-desk-find-scope": "room", "data-desk-conversation": thread ?? "none" } : { "data-desk-thread-drop": String(thread ?? "start") })}>
       {head}
       <div ref={scroller} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto" {...(centre ? { "data-desk-chat-scroll": "true" } : { "data-desk-thread-scroll": "true" })}>
         {top}

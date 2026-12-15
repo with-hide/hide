@@ -1,0 +1,174 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
+import type { DeskSection } from "../src/snapshot";
+import { deskCall } from "./bot-calls";
+import { prepareBotSeat } from "./bot-seat";
+import { startFixture } from "./engine-fixture";
+import { threadOf, type Stack } from "./hide-bot-stack";
+import { connectControl, useControl } from "./hided-control.mjs";
+import { startHided } from "./hided-fixture";
+import { enterWorkspace, screenshot } from "./wire";
+
+// A bot's lasting conversation on an isolated engine and hided (contract B1, B5, B6, B21, B22): the posts Hide kept
+// before it are its messages, each thread's line under the one it started from. What the operator types is the first
+// promise: while the core opens a thread under a message and takes it away again, the box keeps the keyboard, the
+// syllable being composed, the caret and the scroll, and nothing opens at the right. The bot's agent is the stand-in seat
+// (`bot-seat.ts`), which answers each turn; the threads come through the core's own calls, as the bot's do.
+
+/** Posts enough to scroll, each a request in the conversation. */
+const POSTS = 24;
+
+/**
+ * Hide Bot on with its stand-in seat ready, and `POSTS` posts Hide kept before the conversation, which the restarted core
+ * moves into it, each its own thread's line under its message.
+ */
+async function startTalk(page: Page, name: string): Promise<Stack> {
+  const engine = await startFixture({ agents: false });
+  let daemon = await startHided(engine, name, undefined, {}, true);
+  try {
+    daemon = (await prepareBotSeat(engine, daemon)).daemon;
+    const made = Array.from({ length: POSTS }, (_, at) => threadOf(at + 1, `요청 ${at + 1}: 지난 영상 반응을 정리해 줘`, `${at + 1}번째 정리를 끝냈어요.`, [], []));
+    daemon = await daemon.restart((stateDir) => {
+      const threads = path.join(stateDir, "desk", "threads");
+      fs.writeFileSync(path.join(threads, "index.json"), JSON.stringify({ schema_version: 1, next_number: POSTS + 1, lines: made.map((one) => one.line) }));
+      made.forEach((one, at) => fs.writeFileSync(path.join(threads, `${at + 1}.json`), JSON.stringify(one.body)));
+    });
+    await useControl(await connectControl({ ...daemon, clientKind: "web" }), (control) =>
+      control.until((_, { desk }) => (desk as DeskSection | null)?.agents.some((agent) => agent.id === "claude" && agent.state === "ready"), "bot seat ready after the restart"));
+    await page.goto(`${daemon.origin}/#token=${daemon.token}`);
+    await enterWorkspace(page, "fixture");
+    return { page, engine, daemon, agent: null };
+  } catch (error) {
+    daemon.stop();
+    engine.stop();
+    throw error;
+  }
+}
+
+/** What the operator sees of the box and around it: the words, who holds the keyboard, the caret, the place read and the right side. */
+async function held(page: Page, box: Locator, scroll: Locator) {
+  return {
+    words: await box.innerText(),
+    focused: await box.evaluate((element) => document.activeElement === element),
+    caret: await box.evaluate((element) => {
+      const at = document.getSelection();
+      return at && element.contains(at.anchorNode) ? `${at.anchorNode?.textContent}@${at.anchorOffset}` : null;
+    }),
+    // What is read there: the first message in view and how far it stands from the top; a line coming in above it moves nothing in view.
+    scroll: await scroll.evaluate((element) => {
+      const top = element.getBoundingClientRect().top;
+      const shown = [...element.querySelectorAll<HTMLElement>("[data-scroll-anchor]")].find((one) => one.getBoundingClientRect().bottom > top);
+      return shown ? `${shown.dataset.scrollAnchor}@${Math.round(shown.getBoundingClientRect().top - top)}` : null;
+    }),
+    right: await page.locator("[data-desk-room]").getAttribute("data-desk-room"),
+  };
+}
+
+test("typing in the conversation keeps the keyboard, a syllable being composed, the caret and the scroll while a thread opens under a message and goes again (contract B5, B21, B22) @platform", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const stack = await startTalk(page, "bot-talk-typing");
+  const { engine, daemon } = stack;
+  try {
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    const room = page.locator('[data-desk-find-scope="room"]');
+    await expect(room.locator("[data-desk-line]")).toHaveCount(POSTS);
+    const conversation = Number(await room.getAttribute("data-desk-conversation"));
+    expect(conversation).toBeGreaterThan(POSTS);
+    const scroll = room.locator("[data-desk-chat-scroll]");
+    // The operator reads back up a little, then writes, the last syllable still being composed.
+    await scroll.hover();
+    await page.mouse.wheel(0, -600);
+    await expect.poll(() => scroll.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight)).toBeGreaterThan(300);
+    const box = room.locator("[data-desk-composer-input]");
+    await box.click();
+    await page.keyboard.type("사람들이 제일 ");
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "궁", selectionStart: 1, selectionEnd: 1 });
+    const before = await held(page, box, scroll);
+    expect(before).toMatchObject({ words: "사람들이 제일 궁", focused: true, right: "glance" });
+
+    // A thread opens under the message of post 3, its line coming in there.
+    const message = room.locator("[data-scroll-anchor]").filter({ has: page.locator("[data-desk-line='3']") });
+    const item = Number(await message.getAttribute("data-scroll-anchor"));
+    const opened = await deskCall(stack, { send: { bot: "hide", start: { conversation, item }, text: "이 질문만 따로 봐 줘", mentions: [], intent: "bot-talk-typing" } });
+    const thread = Number(opened.thread);
+    await expect(message.locator(`[data-desk-line='${thread}']`)).toBeVisible();
+    expect(await held(page, box, scroll)).toEqual(before);
+    await screenshot(page, "bot-talk-typing-opened");
+
+    // It goes again: its line leaves, and still nothing the operator holds moves.
+    await deskCall(stack, { delete: { thread } });
+    await expect(room.locator(`[data-desk-line='${thread}']`)).toHaveCount(0);
+    expect(await held(page, box, scroll)).toEqual(before);
+
+    // The syllable ends as the input method ends it, and the next one goes on after it: the words are the box's.
+    await cdp.send("Input.insertText", { text: "궁" });
+    await cdp.detach();
+    await page.keyboard.type("금한 게 뭐야?");
+    await expect(box).toHaveText("사람들이 제일 궁금한 게 뭐야?");
+  } finally {
+    daemon.stop();
+    engine.stop();
+  }
+});
+
+test("a thread pressed on its line opens at the right with the conversation's box folded over its words, a message's 스레드 열기 starts one not sent yet, and a narrow window shows one side at a time (drawings 01, 03, 06, 07, 13) @platform", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { engine, daemon } = await startTalk(page, "bot-talk-sides");
+  try {
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    const room = page.locator('[data-desk-find-scope="room"]');
+    const centre = room.locator("[data-desk-composer-input]");
+    await expect(centre).toBeFocused();
+    await screenshot(page, "bot-talk-01");
+    await page.keyboard.type("그리고 영상 길이는 8분 안쪽으로");
+
+    // A line pressed: its thread at the right with the keyboard, the conversation's box one line saying what was written.
+    const line = room.locator(`[data-desk-line='${POSTS}']`);
+    await line.locator("[data-desk-line-open]").click();
+    const side = page.locator(`[data-hide-bot-thread='${POSTS}']`);
+    await expect(side.locator("[data-desk-composer-input]")).toBeFocused();
+    await expect(line.locator("[data-desk-line-open]")).toHaveAttribute("aria-current", "true");
+    await expect(room.locator("[data-desk-composer-folded-words]")).toHaveText("그리고 영상 길이는 8분 안쪽으로");
+    await expect(page.locator("[data-desk-composer-send]")).toHaveCount(1);
+    await screenshot(page, "bot-talk-03");
+    await page.keyboard.type("실제 사례로 가자");
+
+    // The folded box pressed: the words come back with the caret at their end, and the thread's box folds over its own.
+    await room.locator("[data-desk-composer-unfold]").click();
+    await expect(centre).toBeFocused();
+    await page.keyboard.type("!");
+    await expect(centre).toHaveText("그리고 영상 길이는 8분 안쪽으로!");
+    await expect(side.locator("[data-desk-composer-folded-words]")).toHaveText("실제 사례로 가자");
+    await screenshot(page, "bot-talk-04");
+
+    // 스레드 열기 on a message: an empty new thread at the right; words in it leave a dashed line under the message.
+    const message = room.locator("[data-scroll-anchor]").filter({ has: page.locator(`[data-desk-line='${POSTS - 1}']`) });
+    await message.hover();
+    await message.locator("[data-desk-post-tool='start']").click();
+    const start = page.locator("[data-hide-bot-start]");
+    await expect(start.locator("[data-desk-composer-input]")).toBeFocused();
+    await expect(start.locator("[data-desk-origin-words]")).toContainText(`요청 ${POSTS - 1}`);
+    await page.keyboard.type("제목 세 개만 뽑아 줘");
+    await expect(message.locator("[data-desk-line-draft] [data-desk-line-words]")).toContainText("제목 세 개만 뽑아 줘");
+    await screenshot(page, "bot-talk-07");
+    await start.locator("[data-desk-thread-close]").click();
+    await expect(start).toHaveCount(0);
+    await expect(message.locator("[data-desk-line-draft]")).toBeVisible();
+
+    // A narrow window: the thread stands over the conversation alone, and closing it brings the conversation back as it was.
+    await line.locator("[data-desk-line-open]").click();
+    await page.setViewportSize({ width: 900, height: 900 });
+    await expect(side.locator("[data-desk-composer-input]")).toBeVisible();
+    await expect(room.locator("[data-desk-composer-frame]")).toHaveCount(0);
+    await screenshot(page, "bot-talk-13");
+    await side.locator("[data-desk-thread-close]").click();
+    await expect(centre).toHaveText("그리고 영상 길이는 8분 안쪽으로!");
+  } finally {
+    daemon.stop();
+    engine.stop();
+  }
+});
