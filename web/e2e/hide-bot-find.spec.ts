@@ -99,6 +99,7 @@ test("⌘F in a bot thread finds a reply the window has not read and brings it i
       expect(await replies.count()).toBeLessThanOrEqual(500);
     }
     await expect(side.locator("[data-desk-thread-earlier]")).toHaveCount(0);
+    await page.mouse.wheel(0, -1_000_000);
     await expect(side.getByText("예전 답")).toBeInViewport();
     await screenshot(page, "hide-bot-first-reply");
 

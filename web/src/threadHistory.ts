@@ -28,15 +28,17 @@ export function useThreadEdges(
   more: boolean | undefined, newer: boolean | undefined, earlier: () => void, later: () => void,
 ): void {
   const place = useRef<ReturnType<typeof scrollPlace>>(null);
-  const edge = useRef<number | undefined>(undefined);
+  const edges = useRef({ first: items[0]?.id, last: items.at(-1)?.id });
   useLayoutEffect(() => {
     const box = scroller.current;
     if (!box) return;
-    if (edge.current !== items.at(-1)?.id && place.current && !stick.current) {
-      placeAt(box, place.current);
+    const first = items[0]?.id;
+    const last = items.at(-1)?.id;
+    if (first !== edges.current.first || last !== edges.current.last) {
+      if (place.current && !stick.current) placeAt(box, place.current);
       place.current = null;
+      edges.current = { first, last };
     }
-    edge.current = items.at(-1)?.id;
     const read = () => {
       if (box.clientHeight === 0) return;
       if (newer && box.scrollHeight - box.scrollTop - box.clientHeight < 80) {
@@ -44,6 +46,10 @@ export function useThreadEdges(
         place.current = scrollPlace(box);
         later();
       } else if (more && box.scrollTop <= 0 && !stick.current) {
+        // The post stays at the top on every page. Anchor the first reply
+        // instead so a second upward gesture can reach the next page.
+        const row = box.querySelector<HTMLElement>("[data-scroll-anchor]:not([data-desk-thread-first])");
+        place.current = row ? { anchor: row.dataset.scrollAnchor!, offset: row.getBoundingClientRect().top - box.getBoundingClientRect().top } : null;
         earlier();
       } else {
         place.current = null;
