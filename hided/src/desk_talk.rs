@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use hide_core::agent_state::phone::{PhoneThreadList, PhoneThreadPage};
 use hide_core::{DESK_CONNECTION_IN_FLIGHT, DESK_WAIT_MS, DeskThreadCommand, DeskWaitEnd};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
@@ -144,7 +145,8 @@ const WAIT_READ_EVERY: Duration = Duration::from_millis(250);
 
 /// `hide thread|bot read --wait` by `caller`: the read, once the thread
 /// says why the wait ends, the connection or its bot ended, Hide Bot was
-/// switched off, or [`DESK_WAIT_MS`] passed (D-31); `ended` says which.
+/// switched off, or `longest` passed (D-31; [`Road`] says how long); `ended`
+/// says which.
 /// The caller's socket owns it: `left` turning true, as that socket closes,
 /// ends it and gives its slot back (review round 1, O1). `seat` is the
 /// socket's place among this machine's clients, given up once the wait is
@@ -155,6 +157,7 @@ fn read_waiting(
     (device, caller): (&str, &str),
     command: DeskThreadCommand,
     (left, seat): (watch::Receiver<bool>, Option<LocalSeat>),
+    longest: Duration,
 ) -> Result<Value, String> {
     let _held = waits.take(caller)?;
     // Admitted: the wait is held to the waits' own caps now, not to one of
@@ -169,7 +172,7 @@ fn read_waiting(
         || core.desk_thread_command(device, caller, command.clone()),
         || core.desk_thread_command(device, caller, last),
         (changes, left),
-        Instant::now() + Duration::from_millis(DESK_WAIT_MS),
+        Instant::now() + longest,
     )
 }
 
@@ -256,7 +259,7 @@ fn ended_by(code: &str) -> Option<DeskWaitEnd> {
 /// from their paths on this machine, then the post or reply goes as a
 /// window's does. A file that cannot be read, or one past a message's caps,
 /// refuses the message, and nothing is sent.
-pub fn send(
+fn send(
     core: &CoreHandle,
     attachments: &Attachments,
     keyed: &KeyedCalls,
@@ -325,30 +328,113 @@ pub fn send(
     crate::desk_thread_call::talk(core, attachments, keyed, caller, send, from)
 }
 
-/// A connection's read (B8, B15): the files its replies carry, each as a
-/// path of this machine, a file on another machine copied into Hide Bot's
-/// files first, under a message's caps. A file that could not come says why
-/// in its place, and the rest of the page comes as it is.
-pub fn read(
+/// Which road a connection's command came by: what it sets is how long its
+/// read may wait, whether it takes files, and what of the answer leaves this
+/// machine. Everything else, what the connection may do at all, the core
+/// decides once for both (`Core::desk_thread_command`, `desk_thread_talk`).
+pub enum Road {
+    /// A command on this machine, over loopback: its read waits up to
+    /// [`DESK_WAIT_MS`] and its reply files come as paths of this machine
+    /// (B8, B15). `seat` is the socket's place among this machine's
+    /// clients, given up once a wait is admitted.
+    Local {
+        left: watch::Receiver<bool>,
+        seat: Option<LocalSeat>,
+    },
+    /// A command from another computer through Hide's relay (mission-157):
+    /// it sends no files (D7), its read waits up to [`RELAY_WAIT_MS`] (D6),
+    /// and what it reads leaves as a phone's page and rows do.
+    Relay { left: watch::Receiver<bool> },
+}
+
+/// The longest a read through the relay waits: the wait holds one of the
+/// room's four seats, which phones need too (mission-157 D6).
+const RELAY_WAIT_MS: u64 = hide_relay_protocol::bot::RELAY_WAIT_MAX_MS;
+
+/// A file sent through the relay (mission-157 D7).
+pub const FILES_UNSUPPORTED: &str = "bot_files_unsupported";
+
+/// A connection's command with Hide Bot (`hide bot list|send|reply|read`),
+/// by either road: the one entry the loopback server and the relay door both
+/// call, so only what [`Road`] changes differs between them.
+pub fn talk(
     core: &CoreHandle,
-    (attachments, talk): (&Attachments, &Talk),
+    (attachments, keyed, talk): (&Attachments, &KeyedCalls, &Talk),
     (device, caller): (&str, &str),
     command: DeskThreadCommand,
-    (left, seat): (watch::Receiver<bool>, Option<LocalSeat>),
+    road: Road,
 ) -> Result<Value, String> {
-    let mut page = match command {
-        DeskThreadCommand::Read { wait: true, .. } => {
-            read_waiting(core, &talk.waits, (device, caller), command, (left, seat))?
+    let relay = matches!(road, Road::Relay { .. });
+    match command {
+        DeskThreadCommand::Send { ref files, .. } | DeskThreadCommand::Reply { ref files, .. }
+            if relay && !files.is_empty() =>
+        {
+            Err(FILES_UNSUPPORTED.to_owned())
         }
-        command => core.desk_thread_command(device, caller, command)?,
-    };
-    if matches!(
-        hide_core::workspace_control::Caller::parse(caller),
-        hide_core::workspace_control::Caller::Access { .. }
-    ) {
-        local_files(core, (attachments, &talk.copies), &mut page);
+        DeskThreadCommand::Send { .. } | DeskThreadCommand::Reply { .. } => {
+            send(core, attachments, keyed, caller, command)
+        }
+        DeskThreadCommand::Read { wait, .. } => {
+            let (left, seat, longest) = match road {
+                Road::Local { left, seat } => (left, seat, DESK_WAIT_MS),
+                Road::Relay { left } => (left, None, RELAY_WAIT_MS),
+            };
+            let page = if wait {
+                read_waiting(
+                    core,
+                    &talk.waits,
+                    (device, caller),
+                    command,
+                    (left, seat),
+                    Duration::from_millis(longest),
+                )?
+            } else {
+                core.desk_thread_command(device, caller, command)?
+            };
+            if relay {
+                return outside_page(page);
+            }
+            let mut page = page;
+            if matches!(
+                hide_core::workspace_control::Caller::parse(caller),
+                hide_core::workspace_control::Caller::Access { .. }
+            ) {
+                local_files(core, (attachments, &talk.copies), &mut page);
+            }
+            Ok(page)
+        }
+        DeskThreadCommand::List { bot: Some(_), .. } if relay => {
+            let list = core.desk_thread_command(device, caller, command)?;
+            serde_json::to_value(PhoneThreadList::of_wire(list).map_err(|_| UNAVAILABLE)?)
+                .map_err(|_| UNAVAILABLE.to_owned())
+        }
+        command => core.desk_thread_command(device, caller, command),
     }
-    Ok(page)
+}
+
+/// The refusal for a page the core answered that is not one.
+const UNAVAILABLE: &str = "desk_thread_unavailable";
+
+/// A page as it leaves this machine for another computer: the page a phone
+/// is sent (`PhoneThreadPage`), the one whitelist of what of a thread goes
+/// out (no path, no file but its name, no tool call, letter body or session
+/// record), cut to one relay frame with `more` and the oldest items first,
+/// with the wait's end when it has one. Words the operator or the bot wrote
+/// go as they are, a path typed in them included.
+fn outside_page(page: Value) -> Result<Value, String> {
+    let ended = page.get("ended").filter(|ended| !ended.is_null()).cloned();
+    // A wait the connection or Hide Bot ended carries no page (B27, B29).
+    if page.get("row").is_none_or(Value::is_null) {
+        return ended
+            .map(|ended| json!({ "ended": ended }))
+            .ok_or_else(|| UNAVAILABLE.to_owned());
+    }
+    let mut out = serde_json::to_value(PhoneThreadPage::of_wire(page).map_err(|_| UNAVAILABLE)?)
+        .map_err(|_| UNAVAILABLE.to_owned())?;
+    if let Some(ended) = ended {
+        out["ended"] = ended;
+    }
+    Ok(out)
 }
 
 /// Where a page's reply files come from: this machine's node, and another
@@ -379,7 +465,7 @@ impl Devices for CoreHandle {
     }
 }
 
-/// Each reply's files of `page`, as [`read`] gives them.
+/// Each reply's files of `page`, as a local [`talk`] read gives them.
 fn local_files(
     core: &dyn Devices,
     (attachments, copies): (&Attachments, &DeviceCopies),
@@ -906,5 +992,16 @@ mod tests {
             json!({"name": "plan.md", "device": "gone", "error": "device_unavailable"})
         );
         assert!(page["items"][0].get("files").is_none());
+    }
+
+    /// The page itself is the phone's (`PhoneThreadPage`), whose own tests
+    /// say what of a thread it keeps; what a wait's end adds is said here.
+    #[test]
+    fn a_wait_that_ended_without_a_page_leaves_this_machine_as_its_end_alone() {
+        assert_eq!(
+            outside_page(json!({"ended": DeskWaitEnd::BotDeleted})).unwrap(),
+            json!({"ended": DeskWaitEnd::BotDeleted})
+        );
+        assert_eq!(outside_page(json!({})).unwrap_err(), UNAVAILABLE);
     }
 }

@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod admission;
+pub mod bot;
 pub mod frame;
 pub mod noise;
 pub mod qr;
@@ -21,6 +22,7 @@ pub enum Error {
     InvalidKey,
     InvalidSignature,
     InvalidQr,
+    InvalidInvite,
     RandomUnavailable,
     SessionClosed,
     InvalidState,
@@ -37,6 +39,7 @@ impl std::fmt::Display for Error {
             Self::InvalidKey => "invalid_key",
             Self::InvalidSignature => "invalid_signature",
             Self::InvalidQr => "invalid_qr",
+            Self::InvalidInvite => "invalid_invite",
             Self::RandomUnavailable => "random_unavailable",
             Self::SessionClosed => "session_closed",
             Self::InvalidState => "invalid_state",

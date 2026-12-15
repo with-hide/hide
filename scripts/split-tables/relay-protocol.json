@@ -1,0 +1,74 @@
+{
+ "source": "docs/RELAY_PROTOCOL.md",
+ "folder": "docs/relay-protocol",
+ "pieces": [
+  {
+   "name": "routing",
+   "title": "Device admission, routing and the server's limits",
+   "code": [
+    "hide-relay-protocol/src/admission.rs",
+    "hide-relay/src/server.rs",
+    "hide-relay/src/state.rs",
+    "hide-relay/src/limits.rs",
+    "hide-relay/src/event.rs"
+   ],
+   "sections": [
+    "Device admission and routing"
+   ]
+  },
+  {
+   "name": "push",
+   "title": "The push relay",
+   "code": [
+    "hide-relay/src/apns.rs",
+    "hide-relay/src/fcm.rs",
+    "hide-relay/src/limits.rs"
+   ],
+   "sections": [
+    "Push relay"
+   ]
+  },
+  {
+   "name": "sessions",
+   "title": "Encrypted sessions, files and the pairing QR",
+   "code": [
+    "hide-relay-protocol/src/noise.rs",
+    "hide-relay-protocol/src/frame.rs",
+    "hide-relay-protocol/src/qr.rs",
+    "hided/src/mobile/phone.rs"
+   ],
+   "sections": [
+    "Files a phone attaches",
+    "Encrypted frames and messages",
+    "QR v2"
+   ]
+  },
+  {
+   "name": "bot-connections",
+   "title": "Bot connections from another computer",
+   "code": [
+    "hide-relay-protocol/src/bot.rs",
+    "hided/src/mobile/bot_relay.rs",
+    "hided/src/bot_relay_cli.rs",
+    "hided/src/access_cli.rs",
+    "hided/src/desk_talk.rs",
+    "hide-core/src/agent_state/tally/phone/bot_thread.rs"
+   ],
+   "sections": [
+    "Bot connections"
+   ]
+  },
+  {
+   "name": "build-and-evidence",
+   "title": "Building the protocol and proving it",
+   "code": [
+    "hide-relay-protocol/",
+    "scripts/check-relay-protocol.sh",
+    ".github/workflows/relay-protocol.yml"
+   ],
+   "sections": [
+    "Build and evidence"
+   ]
+  }
+ ]
+}

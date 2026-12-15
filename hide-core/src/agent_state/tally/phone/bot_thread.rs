@@ -1,6 +1,8 @@
 //! What a phone reads of one Hide Bot thread (PRD Hide Bot 2 B36, B37, B40,
-//! B46, B49): the page and the older rows `desk_thread_call` answers a
-//! window, read through private `Deserialize` copies that are the whitelist.
+//! B46, B49), and an outside bot connection through the relay too
+//! (mission-157): the page, the list and the older rows `desk_thread_call`
+//! answers a window, read through private `Deserialize` copies that are the
+//! whitelist of what of a thread leaves this Mac.
 //! A page keeps the words a thread shows (the operator's posts, the bot's
 //! replies and progress with the sessions and missions they name, a session's letters, what
 //! the bot answered in a session's prompt, the bot's question card, a
@@ -746,6 +748,34 @@ fn cut_to(text: &mut String, bytes: usize) -> bool {
     true
 }
 
+/// A bot's newest threads (a `list` answer naming its bot) as they leave
+/// this Mac: each the row a phone's room draws (`PhoneThreadRow::of`), which
+/// keeps no path. An outside bot connection reads its list through it, as it
+/// reads a page through [`PhoneThreadPage`] (mission-157): what of a thread
+/// leaves this Mac is decided here, once, for the phone and the relay alike.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PhoneThreadList {
+    pub threads: Vec<PhoneThreadRow>,
+    /// Older threads exist past the list's limit.
+    pub more: bool,
+}
+
+impl PhoneThreadList {
+    /// The list from a `list` answer; an answer that is not one is refused.
+    pub fn of_wire(list: Value) -> Result<Self, serde_json::Error> {
+        #[derive(Deserialize)]
+        struct ListIn {
+            threads: Vec<DeskThreadRow>,
+            more: bool,
+        }
+        let list: ListIn = serde_json::from_value(list)?;
+        Ok(Self {
+            threads: list.threads.iter().map(PhoneThreadRow::of).collect(),
+            more: list.more,
+        })
+    }
+}
+
 /// Older rows from a `list` answer, oldest first, as a room's rows.
 pub fn rows_of_wire(list: Value) -> Result<(Vec<PhoneThreadRow>, bool), serde_json::Error> {
     #[derive(Deserialize)]
@@ -811,7 +841,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                     {
                         if let Some(text) = call.pointer("/content/text").and_then(Value::as_str) {
                             progress.push(PhoneProgress {
-                                text: text.to_owned(),
+                                text: pathless(text),
                                 before,
                             });
                         }
@@ -820,7 +850,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 }
             }
             progress.reverse();
-            let (text, truncated) = capped(text);
+            let (text, truncated) = capped(pathless(&text));
             PhoneItem::Reply {
                 id,
                 agent,
@@ -848,7 +878,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             id,
             name,
             letter_kind,
-            line,
+            line: pathless(&line),
             at_ms,
             agent_kind,
         },
@@ -862,7 +892,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             id,
             name,
             letter_kind,
-            line,
+            line: pathless(&line),
             agent_kind,
         },
         ItemIn::Answered {
@@ -875,9 +905,9 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
         } => PhoneItem::Answered {
             id,
             name,
-            sent,
+            sent: pathless(&sent),
             answer,
-            words,
+            words: words.map(|words| pathless(&words)),
             at_ms,
         },
         ItemIn::SessionEnd {
@@ -902,8 +932,8 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
         } => PhoneItem::MissionAnswer {
             id,
             mission,
-            question,
-            answer,
+            question: pathless(&question),
+            answer: pathless(&answer),
             option,
             key,
             at_ms,
@@ -918,8 +948,8 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             replaced,
         } => PhoneItem::Ask {
             id,
-            question,
-            choices,
+            question: pathless(&question),
+            choices: choices.iter().map(|choice| pathless(choice)).collect(),
             session: session.map(|session| session.name),
             at_ms,
             answer,
@@ -983,7 +1013,68 @@ fn plain_mentions(text: &str, mentions: &[DeskMention]) -> String {
     for (token, name) in tokens {
         plain = plain.replace(&token, &name);
     }
-    plain
+    pathless(&plain)
+}
+
+const PROJECT_TOKEN: &str = "@project(";
+
+/// `text` with each project token (`@project(<path> <name>)`) holding its
+/// name in its path's place, for words that came with no list of mentions: a
+/// reply's, a row's, a post typed on the command line. The phone's parts
+/// draw the same chip from it (`markedName`, `web/src/desk.ts`), and the path
+/// stays on this Mac. A token a title's cut left open loses what it holds.
+pub(super) fn pathless(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(PROJECT_TOKEN) {
+        let inside = &rest[at + PROJECT_TOKEN.len()..];
+        out.push_str(&rest[..at]);
+        match token_end(inside) {
+            Some(end) if inside[end..].starts_with(')') => {
+                let name = project_name(&inside[..end]);
+                out.push_str(&format!("{PROJECT_TOKEN}{name} {name})"));
+                rest = &inside[end + 1..];
+            }
+            end => {
+                out.push_str("@project…");
+                rest = &inside[end.unwrap_or(inside.len())..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Where a token's inside ends: at the bracket that closes it, the pairs a
+/// folder's own name holds read past, or at its line's end when none does.
+fn token_end(inside: &str) -> Option<usize> {
+    let mut open = 0usize;
+    inside.char_indices().find_map(|(at, letter)| {
+        match letter {
+            '(' => open += 1,
+            ')' if open > 0 => open -= 1,
+            ')' | '\n' => return Some(at),
+            _ => {}
+        }
+        None
+    })
+}
+
+/// The name in a project token, whose path may hold spaces: the words after
+/// the path they are the last folder of, else what follows the path's last
+/// folder, else that folder.
+fn project_name(inside: &str) -> &str {
+    let named = inside.match_indices(' ').find_map(|(at, _)| {
+        let (path, name) = (&inside[..at], &inside[at + 1..]);
+        (path == name || path.rsplit(['/', '\\']).next() == Some(name)).then_some(name)
+    });
+    named.unwrap_or_else(|| {
+        let folder = inside.rsplit(['/', '\\']).next().unwrap_or(inside);
+        match folder.split_once(' ') {
+            Some((_, name)) if !name.trim().is_empty() => name,
+            _ => folder,
+        }
+    })
 }
 
 fn kind_word(kind: DeskMentionKind) -> &'static str {
@@ -998,6 +1089,33 @@ fn kind_word(kind: DeskMentionKind) -> &'static str {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_project_token_keeps_its_name_and_never_its_path() {
+        for (words, kept) in [
+            (
+                "look at @project(/srv/me/app app), then go",
+                "look at @project(app app), then go",
+            ),
+            (
+                "@project(/srv/my work/my app my app) and @project(C:\\work\\site site)",
+                "@project(my app my app) and @project(site site)",
+            ),
+            // A label of its own, and a path with no name beside it.
+            ("@project(/srv/me/app The app)", "@project(The app The app)"),
+            ("@project(/srv/me/app)", "@project(app app)"),
+            // A folder whose own name holds brackets.
+            (
+                "@project(/srv/me/clients (old)/acme acme) done",
+                "@project(acme acme) done",
+            ),
+            // A title's cut left the token open.
+            ("fix @project(/srv/me/ap", "fix @project…"),
+            ("@session(p1 build) stays", "@session(p1 build) stays"),
+        ] {
+            assert_eq!(pathless(words), kept);
+        }
+    }
 
     fn row(number: u64) -> Value {
         json!({

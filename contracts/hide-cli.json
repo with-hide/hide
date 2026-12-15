@@ -4933,8 +4933,10 @@
             "bot_code_invalid": "The code is unknown, expired or used. On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>.",
             "bot_core_only": "Run the tool on the machine where Hide's core runs",
             "bot_deleted": "The bot was deleted. Run hide bot leave to remove its key, then run hide directly or join another bot from its overview.",
+            "bot_files_unsupported": "Sending files over the relay is not supported yet; omit --file and send text only.",
             "bot_from_pane": "An agent in a Hide pane acts as itself and reads Hide Bot's threads with hide thread; run hide bot from the tool, outside Hide's panes",
             "bot_in_flight": "The post or wait limit has been reached. Try again after a turn or wait ends.",
+            "bot_invite_stale": "That computer's Hide no longer holds this connection's relay key; get a new code from the bot overview and run hide bot join <code>",
             "bot_join_pending": "This home has a join that did not finish; run the hide bot join command it names again to finish it, then run this one",
             "bot_key_exists": "This home already keeps another key under the bot's name; if that bot is no longer used run HIDE_BOT=<name> hide bot leave, or join from another home, then run the same hide bot join again",
             "bot_key_unreadable": "This key file cannot be read. Restore the account's private key file or disconnect in the bot overview and join from a clean home.",
@@ -4954,7 +4956,12 @@
             "bot_talk_only": "This bot connection talks with its own bot only: list it with hide bot list, read its threads with hide bot list <bot> and hide bot read <n>, post with hide bot send <bot> and answer with hide bot reply <n>, omit --from on both, see where it stands with hide bot status and end it with hide bot leave; for anything else run hide directly on this computer",
             "bot_unavailable": "Start Hide on this machine, then run the same command again",
             "bot_unknown": "This machine has no Hide Bot bot with that id or name; ask the operator for the bot's id or name, then run the same command with it",
-            "caller_origin_unavailable": "Reconnect Hide, then retry from a terminal outside Hide's panes"
+            "caller_origin_unavailable": "Reconnect Hide, then retry from a terminal outside Hide's panes",
+            "hide_offline": "Hide is off on that computer; send again once it is on.",
+            "relay_answer_lost": "The command was sent but its answer did not arrive. Run the same command again: a post with the same --intent is not sent twice",
+            "relay_busy": "That computer's relay seats are taken, or this connection already runs a command there; run the same command again in a few seconds",
+            "relay_unreachable": "Hide's relay could not be reached from this computer; check its network, then run the same command again",
+            "relay_version_mismatch": "This hide and that computer's Hide do not read each other; update both to the same version, then run the same command again"
         }
     },
     "commands": [
@@ -7161,7 +7168,13 @@
                 "bot_from_pane",
                 "bot_off",
                 "bot_unknown",
-                "bot_talk_only"
+                "bot_talk_only",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7201,7 +7214,13 @@
                 "bot_from_pane",
                 "bot_off",
                 "bot_unknown",
-                "bot_talk_only"
+                "bot_talk_only",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -7267,6 +7286,13 @@
                 "bot_talk_only",
                 "bot_in_flight",
                 "bot_unknown",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch",
+                "bot_files_unsupported",
                 "message_size",
                 "file_unreadable",
                 "too_large",
@@ -7335,6 +7361,13 @@
                 "bot_talk_only",
                 "bot_in_flight",
                 "bot_unknown",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch",
+                "bot_files_unsupported",
                 "message_size",
                 "file_unreadable",
                 "too_large",
@@ -7405,6 +7438,13 @@
                 "bot_talk_only",
                 "bot_approval_operator_only",
                 "bot_in_flight",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch",
+                "bot_files_unsupported",
                 "thread_not_found",
                 "desk_queued_full",
                 "message_size",
@@ -7476,6 +7516,13 @@
                 "bot_talk_only",
                 "bot_approval_operator_only",
                 "bot_in_flight",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch",
+                "bot_files_unsupported",
                 "thread_not_found",
                 "desk_queued_full",
                 "message_size",
@@ -7540,6 +7587,12 @@
                 "bot_deleted",
                 "bot_talk_only",
                 "bot_in_flight",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch",
                 "thread_not_found"
             ],
             "repeats_at_most": null,
@@ -7598,6 +7651,12 @@
                 "bot_deleted",
                 "bot_talk_only",
                 "bot_in_flight",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch",
                 "thread_not_found"
             ],
             "repeats_at_most": null,
@@ -7630,7 +7689,13 @@
                 "bot_code_invalid",
                 "bot_join_pending",
                 "bot_key_exists",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7661,7 +7726,13 @@
                 "bot_code_invalid",
                 "bot_join_pending",
                 "bot_key_exists",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -7831,7 +7902,13 @@
                 "bot_revoked",
                 "bot_key_unreadable",
                 "bot_not_connected",
-                "bot_talk_only"
+                "bot_talk_only",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7865,7 +7942,13 @@
                 "bot_revoked",
                 "bot_key_unreadable",
                 "bot_not_connected",
-                "bot_talk_only"
+                "bot_talk_only",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -7889,7 +7972,13 @@
                 "bot_from_pane",
                 "bot_ambiguous",
                 "bot_not_connected",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7912,7 +8001,13 @@
                 "bot_from_pane",
                 "bot_ambiguous",
                 "bot_not_connected",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -13927,7 +14022,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:dcd3ef14095e71b53dd4715aa3c5e44ee4bf981857b5b38412701a535f0e5ac3",
+    "digest": "sha256:a3748dd5542d8b6181d600667f7a2fc55c7ded9db50ad9abef9c0580019770c6",
     "envelopes": {
         "access": {
             "answer": "value",
