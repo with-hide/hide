@@ -1711,6 +1711,10 @@ pub struct Runtime {
     /// worker drains it (`runtime/usage_ledger.rs`).
     ai_usage: Arc<crate::usage_ledger::ai_usage::AiUsageQueue>,
     product_analytics: Option<Arc<dyn crate::product_analytics::Sink>>,
+    /// Where a settled screen question goes once its answer is on disk
+    /// (`Core::on_screen_answer`, mission-156 takeover): the desktop host
+    /// holding the request runs or drops it.
+    screen_answers: Option<Arc<dyn Fn(crate::model::ScreenAnswer) + Send + Sync>>,
     device_connect_analytics: device_analytics::Attempts,
     /// Whether the diagnostic log last said the order is paused by the limit.
     usage_pause_announced: bool,
@@ -2754,6 +2758,7 @@ impl Runtime {
             ai_profiles: Arc::default(),
             ai_usage: crate::usage_ledger::ai_usage::AiUsageQueue::new(),
             product_analytics: None,
+            screen_answers: None,
             device_connect_analytics: device_analytics::Attempts::default(),
             usage_pause_announced: false,
             recent_visible_tabs: Vec::new(),

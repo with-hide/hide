@@ -838,6 +838,7 @@ mod tests {
                     subject: None,
                     asks: None,
                 },
+                screen: None,
             }],
             bots: vec![DeskBotThreads {
                 bot: "b1".into(),
@@ -917,6 +918,7 @@ mod tests {
                 subject: None,
                 asks: None,
             },
+            screen: None,
         };
         let threads = DeskThreadsSection {
             rows: vec![row(4, "hide")],
@@ -1129,6 +1131,7 @@ mod tests {
                 ask: DeskThreadAskKind::Approval {
                     card: DeskCardKind::Command,
                 },
+                screen: None,
             }],
             ..DeskThreadsSection::default()
         };

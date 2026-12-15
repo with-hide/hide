@@ -62,7 +62,7 @@ const rect = (b: AdRect): AskRect => [Math.round(b.x), Math.round(b.y), Math.rou
 
 
 /** The address a window shows: a web area's own, else an address field's inside a toolbar. */
-function addressOf(tree: AdNode): string | null {
+export function addressOf(tree: AdNode): string | null {
   const walk = (node: AdNode, inToolbar: boolean): string | null => {
     const value = clean(node.value);
     if (value && URL_SHAPE.test(value) && (node.role === "webarea" || (inToolbar && VALUED.has(node.role)))) return value;

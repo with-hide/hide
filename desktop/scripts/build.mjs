@@ -49,6 +49,8 @@ await build({ ...common, entryPoints: [path.join(root, "src/preload/remote.ts")]
 // Ask with a hotkey: the small window's bridge and the pick overlay's, each carrying only its own channels.
 await build({ ...common, entryPoints: [path.join(root, "src/preload/ask.ts")], outfile: path.join(dist, "ask-preload.js") });
 await build({ ...common, entryPoints: [path.join(root, "src/preload/pick.ts")], outfile: path.join(dist, "pick-preload.js") });
+// The screen mini (mission-156 takeover): its own bridge, nothing else.
+await build({ ...common, entryPoints: [path.join(root, "src/preload/mini.ts")], outfile: path.join(dist, "mini-preload.js") });
 
 copyTree(path.join(root, "static"), path.join(dist, "static"));
 // JSON is embedded in the local script: file: needs neither fetch nor a relaxed CSP.

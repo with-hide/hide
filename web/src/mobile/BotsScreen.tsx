@@ -139,11 +139,11 @@ type SourceLineRow = Parameters<typeof SourceRow>[0]["row"];
  * The room's top part `다른 곳에서 온 대화 n` (mission-156, Doop frame ⑨): where talk came from outside the room, each
  * place one row, the desktop 개요's own (`SourceRow`) at the phone's size; a press opens that conversation.
  */
-function SourcesLine({ rows, onOpen }: { rows: readonly SourceLineRow[]; onOpen: (thread: number) => void }) {
+function SourcesLine({ rows, dim, onOpen }: { rows: readonly SourceLineRow[]; dim: boolean; onOpen: (thread: number) => void }) {
   const { t } = useInterfaceTranslation();
   if (rows.length === 0) return null;
   return (
-    <section className="flex flex-col pt-md" aria-label={t("ask.overview.title", { count: rows.length })} data-phone-bot-sources={rows.length}>
+    <section className={cn("flex shrink-0 flex-col border-b border-border py-md", dim && "opacity-(--opacity-dimmed)")} aria-label={t("ask.overview.title", { count: rows.length })} data-phone-bot-sources={rows.length}>
       <div className="px-lg"><SectionHead title={t("ask.overview.titleNone")} count={rows.length} /></div>
       {rows.map((row) => <SourceRow key={row.number} row={row} size="phone" onOpen={() => onOpen(row.number)} />)}
     </section>
@@ -217,6 +217,8 @@ export function BotRoom({ bot }: { bot: PhoneBot }) {
     <main className="flex h-full flex-col" data-phone-bot-room={bot.id}>
       <PageHead back={{ label: t("common.back"), onClick: () => goBack(closeBot), tag: "bots" }} lead={<BotFace bot={bot} size="head" />} title={bot.name} line={counts || null} />
       <ConnectionLine dim={dim} waiting={false} />
+      {/* Where talk came from stands over the list, never scrolled away by the room's own threads (Doop ⑥, verify O-V3). */}
+      <SourcesLine rows={sources} dim={dim} onOpen={(thread) => openThread(bot.id, thread)} />
       <div ref={scroller} className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {refreshFailed && rev !== undefined ? (
           <div className="flex items-center gap-sm px-xl pt-lg" role="status">
@@ -224,7 +226,6 @@ export function BotRoom({ bot }: { bot: PhoneBot }) {
             <Button variant="outline" size="sm" className="min-h-(--size-touch-target)" disabled={!connected} data-phone-bot-room-retry onClick={() => refreshRoomRows(bot.id, rev)}>{t("common.retry")}</Button>
           </div>
         ) : null}
-        <SourcesLine rows={sources} onOpen={(thread) => openThread(bot.id, thread)} />
         {rows.length === 0 && older?.reading ? (
           <p role="status" className="px-xl py-lg text-body text-muted-foreground" data-phone-bot-room-reading="true">{t("mobile.bots.reading")}</p>
         ) : (

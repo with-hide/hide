@@ -396,6 +396,24 @@ const ok = (result: ActResult): Extract<ActResult, { status: "ok" }> => {
 const refOf = (view: ActReadView, name: string): string => view.elements.find((element) => element.name === name)!.ref;
 
 describe("ActHost", () => {
+  // Review O6: an allowed screen step holds the one queue; a read sent meanwhile answers once it ended.
+  it("runs a screen step alone in its queue: an act call sent meanwhile waits for it", async () => {
+    const { host, act } = makeHarness();
+    const order: string[] = [];
+    let finish!: () => void;
+    const step = host.exclusive(async () => {
+      order.push("step started");
+      await new Promise<void>((resolve) => (finish = resolve));
+      order.push("step ended");
+    });
+    const read = act({ conversationId: "thread:1", action: { kind: "read" } }).then((result) => order.push(`read ${result.status}`));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(order).toEqual(["step started"]);
+    finish();
+    await Promise.all([step, read]);
+    expect(order).toEqual(["step started", "step ended", "read ok"]);
+  });
+
   it("reads the picked window, writes via set-value, verifies via re-read, and invalidates stale refs", async () => {
     const { act, world } = makeHarness();
     const read = ok(await act({ conversationId: "thread:1", threadId: 1, action: { kind: "read" } }));

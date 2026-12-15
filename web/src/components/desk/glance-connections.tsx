@@ -16,7 +16,7 @@ import { RowButton } from "../ui/row-button";
 import { CountedName, GLANCE_ROW, GlanceEmpty, GlanceSlot, PartHead } from "./glance-panel";
 
 // A bot's 개요 `다른 곳에서 온 대화` part (mission-156, E3, Doop frame ⑤; before it PRD external-connections B1, B3,
-// B5, final3.html ①, Doop final ⑧), right under its automations and drawn by the same parts (operator 2026-12-06):
+// B5, final3.html ①, Doop final ⑧), first after the top line (redesign ④) and drawn by the same parts (operator 2026-12-06):
 // one row per place its talk comes from, `다른 곳에서 온 대화 n` counting them. First the bot's source conversations,
 // its hotkey's (`단축키`, the keyboard in the icon's column, its last move at the right, the conversation's title under
 // it with `· 새 답` while an answer waits to be read), a press opening that conversation at the room's right; then a row
@@ -83,16 +83,20 @@ export function SourceRow({ row, size = "desktop", onOpen }: { row: Pick<DeskThr
   const phone = size === "phone";
   return (
     <RowButton className={cn("items-start rounded-xs py-xs", phone ? "min-h-(--size-touch-target) px-lg" : GLANCE_ROW)} aria-label={t("ask.overview.open", { name })} onClick={onOpen} data-desk-glance-source={row.source} data-desk-glance-source-thread={row.number}>
-      <GlanceSlot className="h-(--size-sidebar-line) text-muted-foreground [&_svg]:size-(--size-icon-sm)"><KeyboardIcon aria-hidden="true" /></GlanceSlot>
+      {/* The source's mark in a tile, as a connection's letter stands beside it (Doop ④ and ⑥). */}
+      <GlanceSlot className="h-(--size-sidebar-line)">
+        <span aria-hidden="true" className="flex size-(--size-icon-lg) shrink-0 items-center justify-center rounded-sm border border-border text-subtle-foreground [&_svg]:size-(--size-icon-sm)">
+          <KeyboardIcon />
+        </span>
+      </GlanceSlot>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-center gap-xs">
           <span className="min-w-0 flex-1 truncate text-body font-semibold text-foreground">{name}</span>
           {row.last_at_unix_ms > 0 ? <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{agoText(row.last_at_unix_ms, now, t, language)}</span> : null}
+          {/* An answer waiting to be read is one dot after the time (mission-156 round 2, open question: one dot). */}
+          {row.unread ? <span role="img" aria-label={t("ask.overview.newReply")} className="size-(--size-tab-status-dot) shrink-0 rounded-full bg-foreground" data-desk-glance-source-new="true" /> : null}
         </span>
-        <span className={cn("flex min-w-0 items-center gap-xs text-subtle-foreground", phone ? "text-body" : "text-caption")}>
-          <span className="min-w-0 truncate">{row.title}</span>
-          {row.unread ? <span className="shrink-0 text-success" data-desk-glance-source-new="true">· {t("ask.overview.newReply")}</span> : null}
-        </span>
+        <span className={cn("min-w-0 truncate text-subtle-foreground", phone ? "text-body" : "text-caption")}>{row.title}</span>
       </span>
     </RowButton>
   );

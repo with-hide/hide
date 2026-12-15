@@ -17,6 +17,7 @@
 
 import type { LogFields } from "../../log";
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "../agentDesktop";
+import { addressOf } from "../bundle";
 import { pickable, type PickWindow } from "../pick";
 import { stackWindows, type MacStack } from "../stack";
 import type { HostCall } from "../../browserCdp";
@@ -236,6 +237,18 @@ export class ActHost {
     this.latestRead = null;
     if (held && this.deps.reader) this.deps.reader.releaseActFolder(held.homeDir);
     await this.deps.winFallback?.stop();
+  }
+
+  /**
+   * Runs `job` in this host's one queue, after every act call queued before
+   * it and before any queued after (`../physical/`): a screen step the
+   * operator allowed never runs beside a background step, and a `hide app
+   * read` sent meanwhile answers once it ended.
+   */
+  exclusive<T>(job: () => Promise<T>): Promise<T> {
+    const turn = this.queue.then(job);
+    this.queue = turn.catch(() => undefined);
+    return turn;
   }
 
   /** Entry point of the `POST /app-act` host call (`actHostCall`). */
@@ -552,7 +565,9 @@ export class ActHost {
   }
 
   private window(after: ReadSession) {
-    return { app: after.window.app_name, windowId: after.window.id, windowTitle: after.view.window.title };
+    // The title whole, as the window has it, for a screen step to tell the same conversation (the read's is cut).
+    const address = addressOf(after.snapshot.tree);
+    return { app: after.window.app_name, windowId: after.window.id, windowTitle: after.window.title, ...(address ? { address } : {}) };
   }
 
   private async execute(request: ActRequest): Promise<ActResult> {
@@ -746,6 +761,8 @@ export class ActHost {
       container = findScrollContainer(current.snapshot.tree);
       direction = action.direction!;
     }
+    // A screen step scrolls the whole window only when no list stood there from the start; one that went meanwhile is gone (review S9).
+    const listed = container !== null;
 
     // Each rung moves the container; scrolling to an element repeats a rung while the list moves and the element is still out of view.
     const rungs: { step: string; run: (at: ReadSession, box: AdNode | null) => ((ms: number) => Promise<unknown>) | null }[] = [
@@ -812,6 +829,7 @@ export class ActHost {
       }
     }
 
+    if (listed && !container) return gone();
     const reason: ActPhysicalReason = attempts.length === 0 ? "no_scrollable_container" : physicalReasonFrom(attempts);
     return this.needsPhysical(
       "Background scroll did not bring the view where it was asked; physical wheel scroll is needed",
@@ -824,6 +842,7 @@ export class ActHost {
         point: centerOf(container?.bounds ?? current.window.bounds, this.unit()),
         direction,
         amount,
+        ...(container ? {} : { whole: true as const }),
       },
       current,
       reason,

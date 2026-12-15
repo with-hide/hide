@@ -322,6 +322,28 @@ export function findSameNode(afterTree: AdNode, before: AdNode): AdNode | undefi
 }
 
 /**
+ * The one node a real click or wheel may go to in a window: named `label`
+ * (`elementLabel`: its name, else its description, else its role) among the
+ * nodes that stand inside the window's own frame, `frame` in the read's unit
+ * (mission-156 verify round 3: Windows' Aside hands a page's document twice,
+ * once offset from the window's corner, so a copy outside the frame is no
+ * candidate). Two such nodes anywhere in the frame are `ambiguous`, however
+ * far apart, since the real mouse would press whichever it took; none is
+ * null. One matcher for the act host and the screen step.
+ */
+export function onScreenTarget(tree: AdNode, frame: AdRect, label: string): AdNode | "ambiguous" | null {
+  const within = (rect: AdRect) => rect.width > 0 && rect.height > 0 && rect.x >= frame.x && rect.y >= frame.y && rect.x + rect.width <= frame.x + frame.width && rect.y + rect.height <= frame.y + frame.height;
+  const found: AdNode[] = [];
+  const walk = (node: AdNode) => {
+    if (node.bounds && within(node.bounds) && elementLabel(node, "") === label) found.push(node);
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(tree);
+  if (found.length > 1) return "ambiguous";
+  return found[0] ?? null;
+}
+
+/**
  * The list a scroll moved, found again after it: the same role, name and
  * description. Its place is no part of who it is, since a list that is part
  * of a scrolling page moves with each scroll (review O4); place only tells

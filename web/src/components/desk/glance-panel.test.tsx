@@ -83,12 +83,12 @@ it("lists a bot folder mission under no project without showing its working path
   expect(document.body.textContent).not.toContain(own.project);
 });
 
-it("stands the week line, projects, the bot's automations, its connections, missions and files in that order, with no sessions or recent threads (decisions 1, 5, 6)", async () => {
+it("stands the week line, the conversations from elsewhere (Doop ④), projects, the bot's automations, missions and files in that order, with no sessions or recent threads (decisions 1, 5, 6)", async () => {
   const cards = [card("c1", "Session", "working", { bot: "b2", thread: 9 })];
   const files = [file("a", "c1", false, { bot: "b2" })];
   await render(panel(botGlance({ files }, cards, "b2", [led("mission-126", 9, "running")])));
   const order = all("[data-test-week], [data-desk-glance-part], [data-desk-glance-automations-empty], [data-test-connections]").map((one) => one.dataset.deskGlancePart ?? Object.keys(one.dataset)[0]);
-  expect(order).toEqual(["testWeek", "projects", "automations", "deskGlanceAutomationsEmpty", "testConnections", "missions", "files"]);
+  expect(order).toEqual(["testWeek", "testConnections", "projects", "automations", "deskGlanceAutomationsEmpty", "missions", "files"]);
   expect(document.querySelector("[data-desk-glance-session], [data-desk-glance-recent], [data-desk-glance-part='sessions'], [data-desk-glance-part='threads']")).toBeNull();
 });
 

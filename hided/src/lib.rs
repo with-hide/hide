@@ -98,6 +98,7 @@ pub mod remote_screen;
 pub mod role;
 pub mod screen_event;
 pub mod screen_net;
+mod screen_notes;
 pub mod screen_sign_in;
 pub mod seat;
 pub mod server;
@@ -621,6 +622,16 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
     // The desktop windows' gateways, shared by `hide browser`, the phone's
     // screenshot of a page and the outside files a view's routes read.
     let browser_control = Arc::new(browser_control::BrowserControl::default());
+    // What the desktop host hears of its screen requests (mission-156
+    // takeover): a question settled in a thread (its card, Needs You, the
+    // phone) reaches the host holding the request, off the core's owner
+    // thread (`screen_notes.rs`).
+    let screen_notes =
+        screen_notes::ScreenNotes::start(Arc::clone(&browser_control), Arc::downgrade(&core));
+    {
+        let notes = Arc::clone(&screen_notes);
+        core.on_screen_answer(move |answer| notes.answer(&answer));
+    }
     let browser_routes = browser_routes::BrowserRoutes::new(
         Arc::new(browser_routes::MachinePages {
             core: Arc::clone(&core),
@@ -804,6 +815,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         pane_capabilities: Arc::clone(&pane_capabilities),
         browser_routes,
         browser_control,
+        screen_notes,
         browser_comments: Arc::default(),
         page_stills: Arc::clone(&page_stills),
         allowed_origins: Arc::new(server::allowed_origins(port, env.vite_origin.as_deref())),
