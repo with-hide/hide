@@ -1211,6 +1211,21 @@ describe("ActHost after a write and around drafts", () => {
       expect(await typeInto(harness)).toMatchObject({ status: "needs_physical", physical: { kind: "type" } });
       expect([harness.world.writes, harness.world.fieldValue]).toEqual([[], "ab"]);
     }
+    // Nor one in a read that stopped short, its own words given or not, at the first write over it or at the next.
+    for (const from of ["typeRefs", "writes"] as const) {
+      const harness = makeHarness(
+        {
+          ...typesUnsupported,
+          setValueMode: "unsupported",
+          change: (snapshot) => {
+            snapshot.complete = harness.world[from].length === 0;
+          },
+        },
+        "win32",
+      );
+      expect(await typeInto(harness)).toMatchObject({ status: "needs_physical" });
+      expect([harness.world.writes.length, harness.world.msaaBounds.length, harness.world.fieldValue]).toEqual([from === "writes" ? 1 : 0, 0, "ab"]);
+    }
     // Nor one cut deeper, under a run the read did give.
     expect(readBox({ role: "edit", value: "\n", children: [{ role: "group", subtree_truncated: true, children: [{ role: "text", value: "a" }] }] })).toEqual({ text: "a", read: true, exact: false });
   });
@@ -1292,6 +1307,8 @@ describe("ActHost after a write and around drafts", () => {
     expect(focused.world.typeRefs).toEqual(["@s1:e2"]);
     // A text box is one whatever it is called; a control of no text role that sends is not.
     expect(isWritable({ role: "textfield", name: "Reply" })).toBe(true);
+    expect(isWritable({ role: "combobox", available_actions: ["SetValue", "TypeText"] })).toBe(true);
+    expect(isWritable({ role: "combobox", available_actions: ["Click", "SetValue"] })).toBe(false);
     expect(isWritable({ role: "group", name: "Send", available_actions: ["SetValue"] })).toBe(false);
   });
 
@@ -1358,15 +1375,14 @@ describe("ActHost after a write and around drafts", () => {
     shrunk.world.windows[0] = { ...WINDOW_SLACK, bounds: { x: 0, y: 0, width: 800, height: 520 } };
     expect(await shrunk.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "x" } })).toMatchObject({ status: "refused", code: "element_not_found" });
     expect(shrunk.world.writes).toEqual([]);
-    // A background press reaches a control out of view, but no screen step is pointed at it.
+    // A control out of view, or a copy of one beside the window, is not pressed in the background either: it is scrolled to first.
     const button = (snapshot: AdSnapshot) => {
       snapshot.tree.children!.find((node) => node.name === "Composer")!.children![1]!.bounds!.y = 700;
     };
-    for (const [clickMode, answer] of [["ok", { status: "ok" }], ["unsupported", { status: "refused", code: "element_not_found" }]] as const) {
-      const harness = makeHarness({ clickMode, change: button });
-      await readNow(harness);
-      expect(await harness.act({ ...conversation, action: { kind: "click", ref: "@s1:e3" } })).toMatchObject(answer);
-    }
+    const out = makeHarness({ change: button });
+    await readNow(out);
+    expect(await out.act({ ...conversation, action: { kind: "click", ref: "@s1:e3" } })).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect(out.world.clickCalls).toEqual([]);
     const box: AdNode = { ref_id: "@s1:a", role: "textfield", name: "Message", bounds: { x: 10, y: 10, width: 100, height: 20 } };
     const copy: AdNode = { ...box, ref_id: "@s1:b", bounds: { x: -10, y: 5, width: 100, height: 20 } };
     const frame = { x: 0, y: 0, width: 400, height: 400 };
@@ -1386,6 +1402,8 @@ describe("ActHost after a write and around drafts", () => {
     expect(Buffer.byteLength(JSON.stringify(view))).toBeLessThanOrEqual(256 * 1024);
     expect(view.window.url).toMatch(/^https:\/\/a\.test\/x+…$/);
     expect(view.dropped.cut).toBeGreaterThanOrEqual(2);
+    // A description past the cap by itself is an error, never an answer over it.
+    expect(() => fitReadView({ ...view, readId: "r".repeat(300_000) }, 256 * 1024)).toThrow(AgentDesktopError);
     // What is in the window is still there: only the long words went.
     expect(view.elements.some((element) => element.name === "Message")).toBe(true);
   });

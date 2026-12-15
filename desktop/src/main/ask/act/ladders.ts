@@ -3,7 +3,7 @@
 // derivation, and before/after re-read change detection. Kept pure so every
 // rule is pinned by fast unit tests on every OS.
 
-import type { AdNode, AdRect, AdSnapshot } from "../agentDesktop";
+import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot } from "../agentDesktop";
 import { buildBundle } from "../bundle";
 import { innerText, isTextRole, nodeRole, ownText } from "../roles";
 import type { PickWindow } from "../pick";
@@ -148,7 +148,9 @@ const DROPPED_COUNT_BYTES = 24;
  * go first, from the top, then elements that did not show, from the end,
  * then the oldest lines from the top and the last elements, the newest
  * lines at the bottom (a composer, the latest messages) kept longest; each
- * line or element cut is counted in `dropped.bytes`.
+ * line or element cut is counted in `dropped.bytes`. A read whose own
+ * description (its window, its lists) is past the cap alone throws: an
+ * answer over the cap is never returned.
  */
 export function fitReadView(view: ActReadView, max: number): ActReadView {
   const bytes = (value: unknown): number => utf8Bytes(JSON.stringify(value));
@@ -186,7 +188,10 @@ export function fitReadView(view: ActReadView, max: number): ActReadView {
   });
   // The sizes above are counted entry by entry; the answer itself is measured, and cut further while it is still over.
   let out = fitted();
-  while (bytes(out) > max && dropNext()) out = fitted();
+  while (bytes(out) > max) {
+    if (!dropNext()) throw new AgentDesktopError("read", "read_too_large");
+    out = fitted();
+  }
   return out;
 }
 
@@ -535,14 +540,16 @@ const PRESSED_ROLES: ReadonlySet<string> = new Set(["button", "menubutton", "dis
 
 /**
  * Whether Hide may write into `node` now: narrower than `isEditable`, which
- * takes anything that could hold a draft. A text box or an editable combobox
- * is one whatever it is called ("Reply"); any other node that takes a value
+ * takes anything that could hold a draft. A text box, or a combobox that
+ * takes typed text and not only a choice (`TypeText`), is one whatever it is
+ * called ("Reply"); any other node that takes a value
  * is one only when nothing says it is pressed (a role, a `Click`) or sends
  * (its name or description), since typing a space there would press it.
  */
 export function isWritable(node: AdNode): boolean {
   if (!isEditable(node)) return false;
-  if (EDITABLE_ROLES.has(node.role) || node.role === "combobox") return true;
+  if (EDITABLE_ROLES.has(node.role)) return true;
+  if (node.role === "combobox") return (node.available_actions ?? []).includes("TypeText");
   return !PRESSED_ROLES.has(node.role) && !(node.available_actions ?? []).includes("Click") && !isSendControl(node.name, node.description);
 }
 

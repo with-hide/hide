@@ -233,7 +233,7 @@ const notOneBox = (): ActResult =>
   refused("element_not_found", "The box is gone, or another of the same name stands where it is, so which one to write is not certain", "Run `hide app read` and pass the ref of the one box");
 
 const outOfFrame = (): ActResult =>
-  refused("element_not_found", "The element is not wholly inside its window as it is now, so nothing is written or pointed at there", "Scroll it into view with `hide app scroll <ref>`, read the window again and use the fresh ref");
+  refused("element_not_found", "The element is not wholly inside its window as it is now, so nothing is written or pressed there", "Scroll it into view with `hide app scroll <ref>`, read the window again and use the fresh ref");
 
 const notABox = (): ActResult =>
   refused("element_not_found", "The element is not a box that takes text: Hide writes only into a box", "Run `hide app read` and pass the ref of an input field");
@@ -852,8 +852,9 @@ export class ActHost {
     if (this.locked(found.session.window)) return writeLocked();
     // The window as it is now, right before the press: a draft any box holds, or one that cannot be told, stops it (review S4).
     const session = await this.readWindow(found.window, request.conversationId);
-    const node = findSameNode(session.snapshot.tree, found.node);
-    if (!node?.ref_id) return gone();
+    // Only what stands in the window's frame is pressed, in the background too: a copy of a page beside the window is never the target, and a row out of view is scrolled to first.
+    const node = findSameNode(session.snapshot.tree, found.node, session.window.bounds);
+    if (!node?.ref_id) return findSameNode(session.snapshot.tree, found.node) ? outOfFrame() : gone();
     // What is pressed is the node read now: its own words are checked again.
     if (isSendControl(node.name, node.description)) return sendByUser("This control sends");
     const pending = boxesHold(session.snapshot);
@@ -1124,7 +1125,8 @@ export class ActHost {
     if (now.text !== held && !blank) {
       return { stop: refused("unconfirmed", "The field changed while typing and does not hold the text", "Run `hide app read` and check the field before writing more") };
     }
-    return now.exact ? { node: box.node } : { stop: this.physicalType(attempts, after, node, text) };
+    // A read that stopped short may have left words of the box out, whatever the box itself says.
+    return now.exact && after.snapshot.complete ? { node: box.node } : { stop: this.physicalType(attempts, after, node, text) };
   }
 
   private physicalType(attempts: ActStepAttempt[], after: ReadSession, node: AdNode, text: string): ActResult {
