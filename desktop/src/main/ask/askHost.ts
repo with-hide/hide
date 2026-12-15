@@ -71,7 +71,8 @@ export type AskHostDeps = {
   showInactive: boolean;
 };
 
-type Overlay = { window: BrowserWindow; display: Rectangle; ready: Promise<boolean> };
+/** One display's overlay: loaded once (`ready`), and between picks drawn empty and put away (`parked`), then used again. */
+type Overlay = { window: BrowserWindow; display: Rectangle; ready: Promise<boolean>; parked: Promise<void> };
 
 type Target = PickTargetState;
 
@@ -168,6 +169,8 @@ const MAX_WINDOWS = 16;
  * a face shown at once was in 6 of 6 pictures, and one shown 20 ms later in none of 6 (measured on macOS 15.1).
  */
 const FACE_AFTER_CAPTURE_MS = 20;
+/** A page that has not said it drew nothing by then is put away all the same; it is drawn again before it shows. */
+const PARK_DEADLINE_MS = 400;
 /** A quit waits this long at most for the pick's children to exit and their state to go. */
 const STOP_DEADLINE_MS = 3_000;
 
@@ -185,16 +188,22 @@ export class AskHost {
   private askHeight: number = ASK_WINDOW.initialHeight;
   private askUrl: string | null = null;
   /**
-   * The pick overlay, one window per display, made while the hotkey is on:
-   * made at the press, its page took about two seconds to show on Windows,
-   * and a drag in that time fell through to the app under it. Between picks
-   * macOS keeps it hidden, and Windows keeps it shown outside every display
-   * (`awayFrom`), since showing a hidden window there takes 0.17 s.
+   * The pick overlay, one window per display, made while the hotkey is on and
+   * used again by every pick: made at the press, its page took about two
+   * seconds to show on Windows, and a drag in that time fell through to the
+   * app under it; made again after each pick, its first face took 0.1 to 0.3 s
+   * more to reach the screen than a page that had drawn before (measured
+   * 2026-12-15). Between picks macOS keeps it hidden, and Windows keeps it
+   * shown outside every display (`awayFrom`): showing a hidden window there
+   * takes 0.17 s, and a hidden and shown again transparent window that takes
+   * no focus there stopped getting the left button's press.
    */
   private overlays: Overlay[] = [];
   /** Whether the hotkey switch keeps a fresh overlay and the small window ready between picks. */
   private warmed = false;
   private escape = false;
+  /** An overlay drawn empty after its pick, waiting to be put away. */
+  private readonly cleared = new Map<Overlay, () => void>();
   private last: AskUpdate | null = null;
   private watchingDisplays = false;
   /** macOS asks for its permissions once per launch, at the first press that lacks them (D6). */
@@ -240,7 +249,9 @@ export class AskHost {
       this.ask.setBounds(this.session?.place ? askWindowBounds(this.session.place, area, this.askHeight) : resized);
     });
     ipcMain.on(PICK_POINTER_CHANNEL, (event, kind: unknown, x: unknown, y: unknown, x2: unknown, y2: unknown) => {
-      if (!this.overlays.some((overlay) => overlay.window.webContents === event.sender) || !this.session) return;
+      const from = this.overlays.find((overlay) => overlay.window.webContents === event.sender);
+      if (from && kind === "cleared") return void this.cleared.get(from)?.();
+      if (!from || !this.session) return;
       if (![x, y].every((n) => typeof n === "number" && Number.isFinite(n))) return;
       const at = { x: x as number, y: y as number };
       // An outline and a click name what the overlay outlined there, its window's id and its element's, each or null.
@@ -429,6 +440,7 @@ export class AskHost {
   private destroyOverlays(): void {
     for (const overlay of this.overlays) if (!overlay.window.isDestroyed()) overlay.window.destroy();
     this.overlays = [];
+    for (const away of [...this.cleared.values()]) away();
   }
 
   private stopping: Promise<void> | null = null;
@@ -734,12 +746,9 @@ export class AskHost {
   }
 
   /**
-   * The pick is over: its reads stop, the overlay is destroyed (never hidden and
-   * reused, since Windows drops left-button `mousedown` on a non-focusable
-   * transparent overlay after hide/show), Escape is released, and a fresh
-   * overlay is made once the screen and the keyboard are the operator's again,
-   * while the hotkey stays on; the small window stays for the answer (`sent`)
-   * or goes too (`close`).
+   * The pick is over: its reads stop, the overlay is put away for the next
+   * pick (`park`), Escape is released, and the small window stays for the
+   * answer (`sent`) or goes too (`close`).
    */
   private endPicking(why: "sent" | "escape" | "page" | "settings" | "closed" | "failed" | "load_failed" | "page_gone"): void {
     const session = this.session;
@@ -750,9 +759,7 @@ export class AskHost {
     this.deps.frames?.cancel();
     this.releaseEscape();
     if (!session) return;
-    // A shown overlay is remade, not hidden: only a pick shows one, and a second end keeps the one made for the next press.
-    this.destroyOverlays();
-    if (this.warmed && why !== "closed" && why !== "load_failed") setImmediate(() => this.rewarm());
+    for (const overlay of this.overlays) this.park(overlay);
     this.deps.log.event("ask.pick_ended", { why, after_ms: Date.now() - session.capturedAt });
     if (this.last?.session === session.id) this.send({ ...this.last, picking: false });
     if (!this.ask || this.ask.isDestroyed()) return;
@@ -761,14 +768,31 @@ export class AskHost {
     if (process.platform === "darwin") this.ask.setVisibleOnAllWorkspaces(false, { visibleOnFullScreen: true, skipTransformProcessType: true });
   }
 
-  private rewarm(): void {
-    if (!this.warmed || this.session) return;
-    try {
-      this.warm();
-    } catch (error) {
-      // The next press makes the overlay again (`showOverlays`), and fails that pick if it cannot.
-      this.deps.log.event("ask.overlay_remake_failed", { code: error instanceof Error ? error.name : "other" });
-    }
+  /**
+   * The pick's overlay is drawn empty and put away once its page says so, or after `PARK_DEADLINE_MS`: the mouse is the
+   * app's under it at once (it takes none while it waits), and no frame of this pick shows when the next one shows it.
+   */
+  private park(overlay: Overlay): void {
+    if (overlay.window.isDestroyed()) return;
+    overlay.window.setIgnoreMouseEvents(true);
+    overlay.parked = new Promise<void>((resolve) => {
+      const away = () => {
+        clearTimeout(timer);
+        this.cleared.delete(overlay);
+        if (!overlay.window.isDestroyed()) {
+          if (process.platform === "win32") overlay.window.setBounds(awayFrom(screen.getAllDisplays().map((display) => display.bounds), overlay.display));
+          else overlay.window.hide();
+          overlay.window.setIgnoreMouseEvents(false);
+        }
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        this.deps.log.event("ask.overlay_park_late", {});
+        away();
+      }, PARK_DEADLINE_MS);
+      this.cleared.set(overlay, away);
+    });
+    overlay.window.webContents.send(PICK_STATE_CHANNEL, null);
   }
 
   private close(why: "escape" | "page" | "load_failed" | "page_gone"): void {
@@ -821,9 +845,8 @@ export class AskHost {
   // --- the windows ------------------------------------------------------------
 
   private makeOverlay(display: Rectangle, displays: readonly Rectangle[]): Overlay {
-    const waits = process.platform === "win32" ? awayFrom(displays, display) : display;
     const window = new BrowserWindow({
-      ...waits,
+      ...display,
       show: false,
       frame: false,
       transparent: true,
@@ -843,7 +866,7 @@ export class AskHost {
     });
     try {
       // Windows makes a new window no larger than the work area, which would leave the taskbar undimmed; set after, the bounds hold.
-      if (process.platform === "win32") window.setBounds(waits);
+      if (process.platform === "win32") window.setBounds(display);
       window.setAlwaysOnTop(true, "pop-up-menu");
       // The pictures are still being taken while it shows; nothing of it may be in them.
       window.setContentProtection(true);
@@ -854,17 +877,22 @@ export class AskHost {
       window.destroy();
       throw error;
     }
-    // Shown from now on where no display is, so a press only moves it (`overlays`).
-    if (process.platform === "win32") window.showInactive();
     // Read from beside the archive when packaged, where `loadFile` can reach it (`statusPage.ts`).
     const ready = window.loadFile(staticFile(this.deps.distDir, "pick.html")).then(
-      () => true,
+      () => {
+        // Loaded on its display, then shown from now on where no display is, so a press only moves it (`overlays`).
+        if (process.platform === "win32" && !window.isDestroyed()) {
+          window.setBounds(awayFrom(displays, display));
+          window.showInactive();
+        }
+        return true;
+      },
       (error: unknown) => {
         this.deps.log.event("ask.overlay_load_failed", loadFailureFields(error));
         return false;
       },
     );
-    return { window, display, ready };
+    return { window, display, ready, parked: Promise.resolve() };
   }
 
   /** Draws the press on every display's overlay and shows it, without taking the keyboard; one that cannot show fails the pick. */
@@ -877,6 +905,8 @@ export class AskHost {
       return;
     }
     const shown = await Promise.all(this.overlays.map((overlay) => overlay.ready));
+    // An overlay still being put away from the pick before is put away first, then shown with this one.
+    await Promise.all(this.overlays.map((overlay) => overlay.parked));
     if (this.session !== session) return;
     if (shown.includes(false) || this.overlays.some((overlay) => overlay.window.isDestroyed())) {
       this.failPick("overlay");

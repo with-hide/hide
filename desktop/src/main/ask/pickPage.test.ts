@@ -30,7 +30,7 @@ function loadPage() {
       addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener),
       body: { dataset: {} },
     },
-    window: { hidePick: { onState: (listener: (state: unknown) => void) => (onState = listener), pointer: (...args: unknown[]) => sent.push(args) } },
+    window: { requestAnimationFrame: (run: () => void) => run(), hidePick: { onState: (listener: (state: unknown) => void) => (onState = listener), pointer: (...args: unknown[]) => sent.push(args) } },
     JSON,
     Math,
     Set,
@@ -220,6 +220,16 @@ describe("the pick overlay page", () => {
     page.mouse("mousedown", 50, 50);
     page.mouse("mouseup", 50, 50);
     expect(page.sent.filter(([kind]) => kind !== "outline")).toEqual([["drag", 400, 260], ["region", 300, 200, 400, 260], ["click", 50, 50, null, null]]);
+  });
+
+  it("draws nothing once the pick ends, says so, and draws the next press with the same page", () => {
+    const page = loadPage();
+    page.state(state("p1", undefined, { pointer: { x: 300, y: 200 } }));
+    page.state(null);
+    expect(["target", "target-tag", "hover", "face"].map((id) => page.elements.get(id)!.hidden)).toEqual([true, true, true, true]);
+    expect(page.sent.at(-1)).toEqual(["cleared", 0, 0]);
+    page.state(pressed());
+    expect(page.elements.get("face")!.hidden).toBe(false);
   });
 
   // A full-screen app's window reaches every edge of its display, where an edge drawn around it was cut off.

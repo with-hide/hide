@@ -4,7 +4,9 @@
 // stands beside the pointer then), the windows front to back with their
 // pre-sorted hit-testable elements, and the picked target, all in screen
 // DIPs. The windows and the target come after the press: until then the page
-// draws the face alone and takes a press or a drag all the same. The page
+// draws the face alone and takes a press or a drag all the same. A null state
+// ends the pick: the page draws nothing and says so (`cleared`), and the same
+// page draws the next one. The page
 // draws the face, the hover and the live drag cutout locally at 60fps with zero OS calls, and tells the host
 // each change of what it outlines (which reads an unread window, and is what typing without a pick asks about),
 // the start of a drag, a click, with the ids of what it outlined there, or a finished drag, in screen DIPs. The keyboard
@@ -247,7 +249,19 @@ function updateHover(point) {
   }
 }
 
+/** The pick ended: nothing of it is drawn, and once that is on the screen the host puts the window away. */
+function clear() {
+  state = null;
+  press = null;
+  lastPoint = null;
+  told = "";
+  for (const element of [target, targetTag, hover, hoverLabel, drag, dragLabel, face]) element.hidden = true;
+  for (const dim of dims) Object.assign(dim.style, { width: "0px", height: "0px" });
+  window.requestAnimationFrame(() => window.requestAnimationFrame(() => window.hidePick.pointer("cleared", 0, 0)));
+}
+
 window.hidePick.onState((next) => {
+  if (next === null) return clear();
   // A new press starts with no hover and no drag of the last one, and the pointer where it stood at the press, which no
   // move has told yet; a redraw of the same one (the windows, a frame or an element tree arriving, a new target) keeps a
   // press in progress, so the drag still ends as a region.

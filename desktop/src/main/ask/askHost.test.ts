@@ -203,6 +203,7 @@ describe("a press", () => {
     await onPlatform("win32", async () => {
       const { host } = setup();
       host.warm();
+      await flush();
       const made = world.windows.find((window) => window.options.focusable === false)!;
       expect([made.visible, made.bounds.x + made.bounds.width <= 0]).toEqual([true, true]);
       await host.press();
@@ -466,38 +467,21 @@ describe("a press", () => {
   });
 
   // Review round 2, O4: the second display's overlay failing left the first made and the next warm making none.
-  it("makes every display's overlay or none, and a pick ends even when remaking them fails", async () => {
+  it("makes every display's overlay or none, and says so at the press when it cannot", async () => {
     world.displays = 2;
     world.overlayFailsAt = 2;
-    const { host, closePick, updates, logged } = setup();
+    const { host, logged, ask } = setup();
     const live = () => world.windows.filter((window) => window.options.focusable === false && !window.destroyed);
     expect(() => host.warm()).toThrow("overlay");
     expect(live()).toHaveLength(0);
     host.warm();
     expect(live()).toHaveLength(2);
-    await host.press();
-    world.overlayFailsAt = world.overlaysMade + 2;
-    closePick();
-    await flush();
-    expect(live()).toHaveLength(0);
-    expect(logged.some(([event]) => event === "ask.overlay_remake_failed")).toBe(true);
-    expect((updates().at(-1) as unknown as { picking: boolean }).picking).toBe(false);
-    world.overlayFailsAt = 0;
     host.cool();
-  });
-
-  it("ends the next press's pick and says so when its overlay cannot be made either", async () => {
-    const { host, closePick, logged, updates, ask } = setup();
-    host.warm();
-    await host.press();
     world.overlaysFail = true;
-    closePick();
-    await flush();
     await host.press();
     expect(world.notified).toEqual(["ask-failed"]);
     expect(logged.some(([event, fields]) => event === "ask.pick_failed" && (fields as { reason: string }).reason === "overlay")).toBe(true);
     expect(ask().visible).toBe(false);
-    expect((updates().at(-1) as unknown as { picking: boolean }).picking).toBe(false);
     world.overlaysFail = false;
     host.cool();
   });
@@ -526,18 +510,15 @@ describe("a press", () => {
     host.cool();
   });
 
-  it("keeps the overlay made for the next press when a pick's end comes twice", async () => {
+  it("keeps the one overlay when a pick's end comes twice", async () => {
     const { host, endPicking, closePick } = setup();
     host.warm();
     await host.press();
-    endPicking();
-    await flush();
     const live = () => world.windows.filter((window) => window.options.focusable === false && !window.destroyed);
-    const next = live();
-    expect(next).toHaveLength(1);
+    const made = live();
+    endPicking();
     closePick();
-    await flush();
-    expect(live()).toEqual(next);
+    expect(live()).toEqual(made);
     host.cool();
   });
 
@@ -642,26 +623,43 @@ describe("a press", () => {
     host.cool();
   });
 
-  it("destroys the pick overlay at the end of each pick and makes a fresh one for the next press (d1)", async () => {
+  // A page made again after each pick drew its first face 0.1 to 0.3 s later than one that had drawn before (2026-12-15).
+  it("puts the same overlay away at each pick's end once its page drew nothing, and shows it again at the next press", async () => {
     const { host, closePick, endPicking } = setup();
     host.warm();
-    const liveOverlays = () => world.windows.filter((window) => window.options.focusable === false && !window.destroyed);
-    const first = liveOverlays()[0]!;
+    const live = () => world.windows.filter((window) => window.options.focusable === false && !window.destroyed);
+    const overlay = live()[0]!;
+    const cleared = () => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay.webContents }, "cleared", 0, 0);
     await host.press();
-    expect(first.visible).toBe(true);
+    expect(overlay.visible).toBe(true);
     closePick();
-    await flush();
-    expect(first.destroyed).toBe(true);
-    const second = liveOverlays()[0]!;
-    expect([liveOverlays().length, second === first, second.visible]).toEqual([1, false, false]);
+    // The page is told to draw nothing, and the app under it gets the mouse at once.
+    expect([overlay.sent.at(-1), overlay.ignoring]).toEqual([[PICK_STATE_CHANNEL, null], [true]]);
+    expect(overlay.visible).toBe(true);
+    cleared();
+    expect([overlay.visible, overlay.destroyed, overlay.ignoring]).toEqual([false, false, [false]]);
     await host.press();
-    expect(second.visible).toBe(true);
+    expect(live()).toEqual([overlay]);
+    expect(overlay.visible).toBe(true);
     endPicking();
-    await flush();
-    expect(second.destroyed).toBe(true);
-    expect(liveOverlays()).toHaveLength(1);
+    cleared();
     host.cool();
-    expect(liveOverlays()).toHaveLength(0);
+    expect(live()).toHaveLength(0);
+  });
+
+  it("puts an overlay away whose page never says it drew nothing, after a while", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { host, closePick, logged } = setup();
+    host.warm();
+    const overlay = world.windows.find((window) => window.options.focusable === false)!;
+    const pressing = host.press();
+    await vi.advanceTimersByTimeAsync(50);
+    await pressing;
+    closePick();
+    await vi.advanceTimersByTimeAsync(500);
+    expect([overlay.visible, logged.some(([event]) => event === "ask.overlay_park_late")]).toEqual([false, true]);
+    vi.useRealTimers();
+    host.cool();
   });
 
   for (const first of ["text", "frames"] as const) {
