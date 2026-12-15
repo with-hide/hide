@@ -2184,7 +2184,11 @@ pub(super) mod tests {
         let one = runtime
             .desk_caller_turn(&caller)
             .expect("the first message's turn");
-        assert_eq!(runtime.desk_caller_turn("h1:p1"), None, "a pane has no turn");
+        assert_eq!(
+            runtime.desk_caller_turn("h1:p1"),
+            None,
+            "a pane has no turn"
+        );
         call(&mut runtime, json!({"send": {"thread": 1, "text": "다음"}})).unwrap();
         assert_eq!(
             runtime.desk_caller_turn(&caller),
