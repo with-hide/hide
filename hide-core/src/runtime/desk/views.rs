@@ -1,9 +1,10 @@
 //! Desk's own desks (PRD desk-own-desk D-01-D-04, D-10-D-13): the View
 //! areas Desk opens files, pages and cards in, the same tree a Workspace's
-//! Agent tab keeps and the same operations on it, but no checkout's. The
-//! room has one, for what is opened outside any thread, and each Hide Bot
-//! thread has its own, for what its bot, its sessions and the operator opened
-//! in it (operator decision 2026-12-04).
+//! Agent tab keeps and the same operations on it, but no checkout's. Each
+//! Hide Bot thread has its own, for what its bot, its sessions and the
+//! operator opened in it (operator decision 2026-12-04), and so has each
+//! bot's lasting conversation, for a room with no thread at its right; a room
+//! whose bot has no conversation yet shows the one desk that is nobody's.
 //!
 //! The trees are kept in Desk's store (`Stored::views` and
 //! `Stored::thread_views`, written off the lock with the rest of it) and
@@ -18,8 +19,8 @@
 //! it; a card reads its data while it is in front.
 //!
 //! One desk is in front, as one Workspace is (`desk_front`): the window
-//! names the room it shows, whose thread's desk that is, and an open names
-//! the thread it was made in. Only the desk in front is in the snapshot's `desk_view`, has its
+//! names the room it shows, whose thread's or conversation's desk that is,
+//! and an open names the one it was made in. Only the desk in front is in the snapshot's `desk_view`, has its
 //! documents and its card read, and has its tab in front seen; every desk
 //! holds its documents and loads its pages. Whether the desk is drawn is the
 //! window's: the core keeps the tabs, the areas and each area's tab in
@@ -474,7 +475,9 @@ impl Runtime {
 
     /// `desk_front`: the window's room shows `payload`. The desk of the
     /// thread at its right, else of the one a quick view came out of, comes
-    /// in front, none for the room's own, and the side is kept for its bot
+    /// in front, else the desk of the bot's lasting conversation, where its
+    /// opens in the conversation land, and the room's own only while that
+    /// conversation has no line yet; the side is kept for its bot
     /// (`desk_bot_side_keep`). A thread that left or a pane id past its
     /// bound is refused whole. Returns whether the snapshot changed.
     pub(in crate::runtime) fn desk_front(&mut self, payload: FrontPayload) -> bool {
@@ -493,8 +496,38 @@ impl Runtime {
         {
             return super::refused("desk_front_thread_unknown");
         }
-        let moved = self.set_front_desk(DeskSlot::of_thread(payload.thread.or(payload.from)));
+        let shown = payload
+            .thread
+            .or(payload.from)
+            .or_else(|| self.conversation_with_desk(&payload.bot));
+        let moved = self.set_front_desk(DeskSlot::of_thread(shown));
         self.desk_bot_side_keep(payload) | moved
+    }
+
+    /// The lasting conversation of `bot` whose desk is its room's: none for
+    /// a bot no longer kept and before the conversation has a line. The tabs
+    /// still on the desk every bot's room once shared, from before
+    /// conversations or opened before this one's first message, come along
+    /// to the first conversation shown without a desk, so none is left where
+    /// no room shows it.
+    fn conversation_with_desk(&mut self, bot: &str) -> Option<u64> {
+        self.desk.bots.live(Some(bot)).ok()?;
+        let room = super::conversation::number(Some(bot)).ok()?;
+        self.desk.threads.line(room)?;
+        if self.desk.stored.views.display_count() > 0
+            && self.desk_layout(DeskSlot::Thread(room)).is_none()
+        {
+            let views = std::mem::take(&mut self.desk.stored.views);
+            self.desk.opened_on.remove(&DeskSlot::Room);
+            self.desk.stored.thread_views.push(ThreadDesk {
+                thread: room,
+                used_ms: crate::runtime::unix_milliseconds(),
+                views,
+            });
+            self.hold_thread_desks(room);
+            self.desk_views_changed(true);
+        }
+        Some(room)
     }
 
     /// Brings the desk `slot` in front, a thread that has left refused, and
@@ -1400,5 +1433,59 @@ impl Runtime {
     #[cfg(test)]
     pub(in crate::runtime) fn read_desk_store_for_test(&mut self, stored: crate::desk::Stored) {
         self.desk.stored = stored;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::sent;
+    use super::super::thread_call::tests::{call, started};
+    use crate::desk::DeskSlot;
+    use serde_json::json;
+
+    fn front(runtime: &mut crate::runtime::Runtime, payload: serde_json::Value) -> bool {
+        runtime.desk_front(serde_json::from_value(payload).unwrap())
+    }
+
+    /// The room with no thread at its right shows the bot's lasting
+    /// conversation, so its desk is that conversation's, where its bot's
+    /// opens in it land, and the tabs of the desk every room once shared
+    /// come to it (contract Q-11).
+    #[test]
+    fn a_room_with_no_thread_brings_its_conversations_desk_in_front() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        front(&mut runtime, json!({"bot": "hide", "thread": null}));
+        assert_eq!(runtime.desk.front, DeskSlot::Room, "no conversation yet");
+        // A tab opened there before the bot's first message.
+        let views = runtime.room_desk_for_test();
+        let area = views.active_area().id.clone();
+        let mut file = views.new_display("/p/a.md", super::DisplayKind::File, None, false);
+        file.origin = Some(super::ViewOrigin {
+            device_id: "d".into(),
+            path: "/p".into(),
+        });
+        views.append(&area, file).unwrap();
+
+        call(
+            &mut runtime,
+            json!({"send": {"source": "conversation", "text": "hello"}}),
+        )
+        .unwrap();
+        let room = sent(&received).thread;
+        let thread = call(
+            &mut runtime,
+            json!({"send": {"text": "apart", "start": "new"}}),
+        )
+        .unwrap()["thread"]
+            .as_u64()
+            .unwrap();
+        front(&mut runtime, json!({"bot": "hide", "thread": thread}));
+        assert_eq!(runtime.desk.front, DeskSlot::Thread(thread));
+        front(&mut runtime, json!({"bot": "hide", "thread": null}));
+        assert_eq!(runtime.desk.front, DeskSlot::Thread(room));
+        let carried = runtime.desk_layout(DeskSlot::Thread(room)).unwrap();
+        assert_eq!(carried.display_count(), 1);
+        assert_eq!(runtime.desk.stored.views.display_count(), 0);
     }
 }

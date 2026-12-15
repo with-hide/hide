@@ -8,7 +8,8 @@
 
 import { livePane } from "./desk";
 import type { ThreadStart } from "./deskBoxes";
-import type { BotConversation, DeskBotSide, DeskMoved, DeskOutput } from "./snapshot";
+import type { BotConversation, DeskBotSide, DeskMoved, DeskOutput, DeskThreadsSection } from "./snapshot";
+import { conversationRow } from "./talkLines";
 import { absolutePathRoot, fileAddressPath, normalize, underFolder } from "./terminalLinks";
 
 /** The session the left shows: its pane, and whether it shows its terminal (`터미널 ⌘J`) in place of its conversation. */
@@ -151,12 +152,13 @@ export const DEFAULT_BOT = "hide";
 export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, start: null, left: null, answer: null, box: "centre", boxes: {}, keyboard: "centre", seek: null, kept: [], picks: [], settings: null, week: false, now: false, glanceOver: false, automation: null, editing: null };
 
 /**
- * The thread whose desk the room shows (operator decision 2026-12-04): the thread at the right; null for the room's
- * own desk, behind 개요. The window names its room to the core, which brings this thread's desk in front
- * (`desk_front`, `deskSides.ts`), and an open in the room lands on it.
+ * The thread whose desk the room shows (operator decision 2026-12-04): the thread at the right, else the bot's lasting
+ * conversation (contract Q-11), by the number the core gives that bot; null, the desk no conversation has yet, before its
+ * first message and from a core before conversations. The window names its room to the core, which brings this desk in
+ * front (`desk_front`, `deskSides.ts`), and an open in the room lands on it.
  */
-export function deskThread(room: Pick<DeskRoomWindow, "thread">): number | null {
-  return room.thread;
+export function deskThread(room: Pick<DeskRoomWindow, "thread" | "bot">, threads: Pick<DeskThreadsSection, "bots"> | null): number | null {
+  return room.thread ?? conversationRow(threads, room.bot)?.number ?? null;
 }
 
 /**
@@ -230,7 +232,9 @@ export function openConversation(room: DeskRoomWindow, bot: string, side: DeskBo
  * the conversation, closes.
  */
 export function showStart(room: DeskRoomWindow, start: ThreadStart, narrow: boolean): DeskRoomWindow {
-  return { ...(narrow ? closeSide(room) : room), seek: { thread: start.conversation, item: start.item, exact: true } };
+  // The press took the keyboard from the box it was in; it goes back there (drawings 08, 15).
+  const there = narrow ? closeSide(room) : room;
+  return { ...there, seek: { thread: start.conversation, item: start.item, exact: true }, keyboard: there.box };
 }
 
 /** `스레드 열기` on a message, or its dashed line (contract B6, drawing 07): the new thread's empty side with the cursor in its box. */

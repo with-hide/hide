@@ -79,6 +79,28 @@ test("each thread keeps its own desk: a file opened in one stands only on its de
     await expect(tabs).toHaveCount(0);
     await expect(panel.locator("[data-desk-panel-empty]")).toBeVisible();
     await expect(page.locator('[data-hide-bot-thread="1"] [data-desk-thread-toggle]')).toHaveAttribute("data-desk-thread-toggle", "open");
+
+    // With no thread at the right the room's desk is the bot's conversation's, its own too: a file opened there stands on
+    // it alone, and ⌘E folds and shows it (Q-11). The stack's bot has a conversation the threads were started from.
+    await page.locator('[data-hide-bot-thread="1"] [data-desk-thread-close]').click();
+    await expect(page.locator("[data-hide-bot-thread]")).toHaveCount(0);
+    const conversation = `"path":"hide:desk/thread/${2 ** 52}"`;
+    await expect.poll(() => frames.some((frame) => frame.includes(conversation))).toBe(true);
+    await openFile("beta-notes");
+    await expect(tabs).toHaveCount(1);
+    await expect(tabs).toContainText("beta-notes.md");
+    await page.keyboard.press(chord("toggle_lane"));
+    await expect(panel).toHaveCount(0);
+    await page.keyboard.press(chord("toggle_lane"));
+    await expect(tabs).toContainText("beta-notes.md");
+    await screenshot(page, "hide-bot-conversation-desk");
+    // Folded, since it lies over the threads' lines; thread 2's desk holds nothing of it.
+    await page.keyboard.press(chord("toggle_lane"));
+    await expect(panel).toHaveCount(0);
+    await toThread(2);
+    await page.keyboard.press(chord("toggle_lane"));
+    await expect(panel.locator("[data-desk-panel-empty]")).toBeVisible();
+    await expect(tabs).toHaveCount(0);
   } finally {
     daemon.stop();
     engine.stop();

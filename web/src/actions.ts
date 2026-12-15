@@ -106,7 +106,8 @@ import { rowBot } from "./deskBots";
 import { threadRow } from "./deskThreads";
 import { boxOf, conversationBot, EMPTY_BOX, givenBack, type ThreadStart } from "./deskBoxes";
 import { conversationRow } from "./talkLines";
-import { clearFromList, forgetFromList, showViews, toggleLeft, closeSide as closeDeskSession, leftSession, deskThread, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, showGlance, showStart, unfoldBox, type TalkSide, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, openNow as openDeskNow, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { deskThreadNow } from "./deskFront";
+import { clearFromList, forgetFromList, showViews, toggleLeft, closeSide as closeDeskSession, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, showGlance, showStart, unfoldBox, type TalkSide, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, openNow as openDeskNow, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
@@ -1058,7 +1059,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
   /** The Workspace in front, whose View areas an open lands in; in Desk's room, Desk's own desk (PRD desk-own-desk D-03). */
   const frontViewWorkspace = (): ViewWorkspace | null => {
-    const desk = deskWorkspaceOf(rest(), deskThread(ui().deskRoom));
+    const desk = deskWorkspaceOf(rest(), deskThreadNow());
     if (ui().screen?.kind === "desk" && desk) return desk;
     const view = workspaceViewOf(rest());
     return view ? { device_id: view.device_id, path: view.path } : null;
@@ -1068,7 +1069,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   const linkPlace = (): LinkPlace => {
     const view = workspaceViewOf(rest());
     const front = view ? { device_id: view.device_id, path: view.path } : null;
-    return { screen: ui().screen, front, desk: deskWorkspaceOf(rest(), deskThread(ui().deskRoom)) };
+    return { screen: ui().screen, front, desk: deskWorkspaceOf(rest(), deskThreadNow()) };
   };
 
   /** Where a link pressed now opens (`linkWhere`): the one decision every link open asks. */
@@ -3145,7 +3146,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       ui().setDeskRoom(showDesk);
       // It opens on the desk of the thread the room shows, which the core brings in front with it (operator decision
       // 2026-12-04).
-      const thread = deskThread(ui().deskRoom);
+      const thread = deskThreadNow();
       const desk = deskWorkspaceOf(rest(), thread);
       let payload: Record<string, unknown> = { ...sent.send, thread };
       let request_id: string | undefined;
@@ -3195,7 +3196,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (ui().screen?.kind !== "desk" || room.settings) return diagnostic("desk files: the bot settings stand at the right");
       const listed = room.left?.tree && "project" in room.left.tree && room.left.tree.project === project;
       if (!listed && !projectPlace(rest(), project)) return diagnostic("desk files: the project is not listed");
-      const tabs = deskTabCount(deskViewOf(rest(), deskThread(room)));
+      const tabs = deskTabCount(deskViewOf(rest(), deskThreadNow()));
       ui().setDeskRoom((now) => toggleProjectFiles(now, project, tabs));
     },
 
@@ -3285,7 +3286,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     deskToggleList() {
       const room = ui().deskRoom;
       if (room.thread === null) return diagnostic("desk list: no thread at the right");
-      const tabs = deskTabCount(deskViewOf(rest(), deskThread(room)));
+      const tabs = deskTabCount(deskViewOf(rest(), deskThreadNow()));
       ui().setDeskRoom((now) => toggleLeft(now, tabs));
     },
 
@@ -3309,8 +3310,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * the desk is the front Workspace on Hide Bot's screen, so the core takes the focus there.
      */
     deskFocusTab(displayId: string) {
-      const room = ui().deskRoom;
-      const desk = deskWorkspaceOf(rest(), deskThread(room));
+      const desk = deskWorkspaceOf(rest(), deskThreadNow());
       if (!desk) return diagnostic("desk list: no desk to focus a tab on");
       ui().setDeskRoom(showDesk);
       ui().setViewFocusRequest({ workspace: workspaceKey(desk), displayId, from: null });
@@ -4590,7 +4590,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     deskToggleDesk() {
       const room = ui().deskRoom;
-      const view = deskViewOf(rest(), deskThread(room));
+      const view = deskViewOf(rest(), deskThreadNow());
       const tabs = deskTabCount(view);
       const next = toggleLeft(room, tabs);
       if (next === room) return diagnostic("toggle_lane: Desk's desk holds no tab to show");

@@ -7,7 +7,8 @@
 
 import { deskTabCount, deskViewOf } from "./deskDesk";
 import { conversationRow } from "./talkLines";
-import { deskShown, deskThread, glanceFolded, rightSide } from "./deskRoom";
+import { deskThreadNow } from "./deskFront";
+import { deskShown, glanceFolded, rightSide } from "./deskRoom";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
@@ -22,7 +23,7 @@ export function shownTalk(): ShownTalk {
   if (remoteScreen !== null || screen?.kind !== "desk") return NONE;
   const shell = useShellStore.getState();
   const side = rightSide(deskRoom, glanceFolded(deskRoom, false, deskNarrow));
-  const covered = overviewOpen || (deskNarrow && side !== null) || deskShown(deskRoom, deskTabCount(deskViewOf(shell.rest, deskThread(deskRoom))));
+  const covered = overviewOpen || (deskNarrow && side !== null) || deskShown(deskRoom, deskTabCount(deskViewOf(shell.rest, deskThreadNow())));
   return { thread: side === "thread" ? deskRoom.thread : null, conversation: covered ? null : (conversationRow(shell.deskThreads, deskRoom.bot)?.number ?? null) };
 }
 

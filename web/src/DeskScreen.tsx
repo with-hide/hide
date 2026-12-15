@@ -16,7 +16,7 @@ import { answerPlace, fileCheckout, type AnswerPlace, type ThreadProject } from 
 import { threadPost, threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
 import { deskOn, ENDED_JOB_STATES, laneCards, livePane, recordCard, type DeskRecord, type DeskJob, type DeskOutput, type DeskSessionRef } from "./desk";
-import { agentShowDesk, closeLastTab, DEFAULT_BOT, deskShown, deskThread, endTerminal, followMoved, leftSession, openSession, glanceFolded, openBox, outputNamed, rightSide, sideTalks, takeAnswer, threadFilesPress, threadPick, type DeskLeftSession, type TalkSide } from "./deskRoom";
+import { agentShowDesk, closeLastTab, DEFAULT_BOT, deskShown, endTerminal, followMoved, leftSession, openSession, glanceFolded, openBox, outputNamed, rightSide, sideTalks, takeAnswer, threadFilesPress, threadPick, type DeskLeftSession, type TalkSide } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botOf, botThreads, handingCard, HIDE_FACE, roomProjects, rowBot, rowBotFace } from "./deskBots";
 import { nowParts, nowSections } from "./deskNow";
@@ -36,12 +36,12 @@ import { AgentPrMark } from "./components/pr-mark";
 import { activeDisplay } from "./areaLayout";
 import { StoredMissionChip } from "./components/mission-chip";
 import { agentOpenedHere, deskViewOf, pullRequestCard, DESK_SCREEN, type DeskOpenOptions, type DeskOpenSeen } from "./deskDesk";
-import { CardOnDesk } from "./deskFront";
+import { CardOnDesk, useDeskThread } from "./deskFront";
 import { DeskConversation, type ConversationOpens } from "./DeskConversation";
 import { DeskTalk, useTalkPage, type BoxLook } from "./DeskTalk";
 import { usePostMenu } from "./usePostMenu";
 import { conversationRow } from "./talkLines";
-import { EMPTY_BOX, startBox, threadBox, type ThreadStart } from "./deskBoxes";
+import { botBox, EMPTY_BOX, startBox, threadBox, type ThreadStart } from "./deskBoxes";
 import { OpeningWords, OriginQuote, useStartMessage } from "./components/desk/origin-quote";
 import { DeskViewAreas } from "./ViewAreas";
 import { ExplorerTree, type ExplorerScope } from "./ExplorerTree";
@@ -171,7 +171,9 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const kept = useShellStore((s) => s.desk?.lane.bot_sides?.[place.bot]?.glance_folded ?? false);
   const folded = rightSide(place, glanceFolded(place, kept, narrow)) === null;
   // Which of the two boxes stands unfolded (contract B21); a box whose agent is blocked keeps its own form.
-  const blocked = useShellStore((s) => `${conversationRow(s.deskThreads, botId)?.blocked ? "centre" : ""}${place.thread !== null && threadRow(place.thread, s.deskThreads)?.blocked ? "side" : ""}`);
+  // One with another agent picked to go on with sends again, so it unfolds as any other (`goOn` in `talkSend.ts`).
+  const goesOn = useUiStore(useShallow((s) => ({ centre: (s.deskBoxes[botBox(botId)]?.next ?? null) !== null, side: place.thread !== null && (s.deskBoxes[threadBox(place.thread)]?.next ?? null) !== null })));
+  const blocked = useShellStore((s) => `${conversationRow(s.deskThreads, botId)?.blocked && !goesOn.centre ? "centre" : ""}${place.thread !== null && threadRow(place.thread, s.deskThreads)?.blocked && !goesOn.side ? "side" : ""}`);
   const unfolded = openBox(place, narrow, { centre: blocked.startsWith("centre"), side: blocked.endsWith("side") });
 
   if (!desk) return null;
@@ -345,7 +347,8 @@ function DeskRoomView({ actions, room, chat, unfolded }: { actions: Actions; roo
   const { t } = useInterfaceTranslation();
   const place = useUiStore((s) => s.deskRoom);
   const lane = useShellStore((s) => s.desk?.lane ?? NO_WIDTHS);
-  const view = useShellStore((s) => deskViewOf(s.rest, deskThread(place)));
+  const deskOf = useDeskThread();
+  const view = useShellStore((s) => deskViewOf(s.rest, deskOf));
   // What the left's tree lists (B37; Doop 12-04 ⑨, 3): a session's checkout or a project's folder; with no tree, the
   // checkout of the session at the left, where its Explorer's opens land.
   const tree = place.left?.tree ?? null;
@@ -1025,7 +1028,7 @@ function DeskNow({ actions, bot }: { actions: Actions; bot: string }) {
  * a move of that desk's number after the room came to it shows it.
  */
 function useDeskAgentOpens() {
-  const thread = useUiStore((s) => deskThread(s.deskRoom));
+  const thread = useDeskThread();
   const view = useShellStore((s) => deskViewOf(s.rest, thread));
   const seen = useRef<DeskOpenSeen>({ thread, opened: view?.opened ?? null });
   useEffect(() => {
@@ -1043,7 +1046,7 @@ function useDeskAgentOpens() {
  * thread counts: another desk in front, or this thread's not come yet, reads as no desk, never as a desk emptied.
  */
 function useDeskLastTab() {
-  const thread = useUiStore((s) => deskThread(s.deskRoom));
+  const thread = useDeskThread();
   const tabs = useShellStore((s) => deskViewOf(s.rest, thread)?.layout.display_count ?? null);
   const seen = useRef({ thread, tabs });
   useEffect(() => {

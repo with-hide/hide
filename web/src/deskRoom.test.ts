@@ -261,7 +261,7 @@ describe("a thread at the right", () => {
     const session = openSession(replies, "p4");
     expect(session.thread).toBe(12);
     expect(openThread(session, 12), "pressed again, only its box takes the cursor").toEqual({ ...session, keyboard: "side" });
-    expect(deskThread(session)).toBe(12);
+    expect(deskThread(session, null)).toBe(12);
   });
 
   // Contract B21: a thread pressed anywhere, already open or not, gives its box the cursor, which takes it once; a close
@@ -316,7 +316,7 @@ describe("a thread at the right", () => {
   it("goes to the message a thread started from, the thread staying but in a narrow room", () => {
     const start = { conversation: 99, item: 10 };
     const open = takeKeyboard(openThread(DESK_ROOM_CLOSED, 12), "side");
-    expect(showStart(open, start, false)).toEqual({ ...open, seek: { thread: 99, item: 10, exact: true } });
+    expect(showStart(open, start, false), "the keyboard goes back to the box it was in").toEqual({ ...open, seek: { thread: 99, item: 10, exact: true }, keyboard: "side" });
     expect(showStart(open, start, true)).toMatchObject({ thread: null, seek: { thread: 99, item: 10, exact: true } });
   });
 
@@ -341,7 +341,7 @@ describe("a thread at the right", () => {
     expect(openThread(closeSide(shown), 12).left, "the thread's left after 개요").not.toBeNull();
     expect(openBot(shown, "creator").left, "another bot's 개요 shows the room's own left").toBeNull();
     expect(openThread(shown, 3, "creator").left, "another bot's thread").toBeNull();
-    expect(deskThread(closeSide(shown))).toBeNull();
+    expect(deskThread(closeSide(shown), null)).toBeNull();
     // Leaving the room folds every left, so the room opens folded (operator decision 2026-11-27).
     const away = leaveRoom(openThread(shown, 3));
     expect(away.kept).toEqual([]);
