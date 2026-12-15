@@ -620,7 +620,7 @@ it("gives a notice no time, and takes no more height than the host allows", asyn
   const heads = [...talk.querySelectorAll("[data-desk-message-head]")].map((head) => head.textContent);
   expect(heads).toEqual(["Hide"]);
   await act(async () => push({ ...ready("p2"), maxHeight: 300 }));
-  expect(document.querySelector<HTMLElement>("[data-window-card]")!.style.maxHeight).toBe("300px");
+  expect(Number.parseFloat(document.querySelector<HTMLElement>("[data-window-card]")!.style.maxHeight)).toBe(300);
 });
 
 it("opens macOS's settings from a pick that Accessibility kept from being read", async () => {

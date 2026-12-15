@@ -45,7 +45,7 @@ The bot's question is answered there as in its thread, and anything else a press
 
 Why: the operator asks about what is on screen without leaving the app they are in, and decides with one key whether the answer is read there or in Hide.
 
-Check: `web/src/ask/AskApp.test.tsx` (empty Enter, Enter, ⌘Enter and Ctrl+Enter, Esc, `✕`, a send while reading, the theme, the talk a press starts with and what the `✕` brings back, the bubble and the answer's line, the settings), `web/src/components/desk/desk-turns.test.ts` (`windowRows`), `desktop/src/main/ask/askWindow.test.ts` (where the card stands), `web/e2e/ask-window.spec.ts`, `web/src/ask/ask.test.ts` (the chip's words, the keys shown five times), `web/src/ws.test.ts` (`window_call` naming a thread), and the gallery's `scene=desk&state=ask-window` and `ask-window-windows`, the eight states of the design in its own words.
+Check: `web/src/ask/AskApp.test.tsx` (empty Enter, Enter, ⌘Enter and Ctrl+Enter, Esc, `✕`, a send while reading, the theme, the talk a press starts with and what the `✕` brings back, the bubble and the answer's line, the settings), `web/src/components/desk/desk-turns.test.ts` (`windowRows`), `desktop/src/main/ask/askWindow.test.ts` (where the card stands), `desktop/src/main/ask/askHost.test.ts` and `web/src/ask/WindowCard.test.tsx` (whose the mouse is beside the card), `web/e2e/ask-window.spec.ts`, `web/src/ask/ask.test.ts` (the chip's words, the keys shown five times), `web/src/ws.test.ts` (`window_call` naming a thread), and the gallery's `scene=desk&state=ask-window` and `ask-window-windows`, the eight states of the design in its own words.
 
 ## One hotkey conversation per bot
 
