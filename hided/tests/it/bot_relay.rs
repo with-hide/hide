@@ -116,9 +116,10 @@ async fn serve_relay_socket(
     };
     match ClientMessage::decode(&first) {
         Ok(ClientMessage::Device { hello }) => {
-            let Ok((pending, challenge)) = PendingAdmission::begin(hello) else {
+            let Ok(pending) = PendingAdmission::new(hello, 1_000) else {
                 return;
             };
+            let challenge = pending.challenge().clone();
             let _ = ws
                 .send(Message::Text(
                     ServerMessage::Challenge { challenge }
@@ -133,11 +134,11 @@ async fn serve_relay_socket(
             let Ok(ClientMessage::Proof { signature }) = ClientMessage::decode(&proof_text) else {
                 return;
             };
-            let Ok(admitted) = pending.verify(&signature) else {
+            let Ok(admitted) = pending.verify(&signature, 1_100) else {
                 let _ = ws
                     .send(Message::Text(
                         ServerMessage::Refused {
-                            reason: Refusal::InvalidSignature,
+                            reason: Refusal::InvalidProof,
                         }
                         .encode()
                         .unwrap()
@@ -509,7 +510,8 @@ async fn outside_hide_cli_joins_talks_and_stays_inside_its_one_bot_through_the_r
 
     let bots = outside.run_with(&["bot", "list", "--json"], &relay_env);
     assert!(bots.ok, "{}", bots.out);
-    let bot_ids: Vec<&str> = bots.json()["value"]["bots"]
+    let bots_json = bots.json();
+    let bot_ids: Vec<&str> = bots_json["value"]["bots"]
         .as_array()
         .unwrap()
         .iter()
@@ -699,7 +701,7 @@ async fn offline_mac_fails_immediately_with_hide_offline_and_same_mac_stays_loca
     late.run_with(&["bot", "join", &offline_invite, "--json"], &relay_env)
         .refused("hide_offline");
     assert!(
-        !hide_kit::layout::access_keys(&root.join("late"))
+        !hide_kit::layout::access_keys(&root.path().join("late"))
             .join("join.pending")
             .exists(),
         "offline join must not leave a stale join.pending"
