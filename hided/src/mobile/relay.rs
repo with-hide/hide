@@ -691,7 +691,7 @@ pub(super) async fn serve(
             }
             bot_relay::serve_socket(
                 socket,
-                text,
+                text.to_string(),
                 mobile,
                 road.connection_id(connection),
             )

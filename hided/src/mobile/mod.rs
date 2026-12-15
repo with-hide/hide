@@ -453,6 +453,7 @@ struct JoinRateWindow {
 
 const BOT_JOIN_WINDOW: Duration = Duration::from_secs(60);
 
+#[derive(Debug)]
 pub(super) enum BotSlotError {
     Unauthorized,
     Busy,

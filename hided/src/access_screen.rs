@@ -204,7 +204,10 @@ mod tests {
         assert!(wrapped.starts_with(hide_relay_protocol::bot::INVITE_PREFIX));
         let parsed = BotInvite::decode(wrapped).unwrap();
         assert_eq!(parsed.code, raw_code);
-        assert_eq!(parsed.decode_noise_key().unwrap(), noise_key);
+        assert_eq!(
+            hide_relay_protocol::bot::decode_noise_key(&parsed.noise_key).unwrap(),
+            noise_key
+        );
         assert_eq!(
             parsed.room,
             hide_relay_protocol::admission::room_id(&device_key)
