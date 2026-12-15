@@ -1,13 +1,16 @@
 // Ask with a hotkey's switch (D1): ⌘⇧Space on macOS, Ctrl+Shift+Space on
 // Windows, registered with Electron's global shortcuts while the app runs,
-// off until the operator turns it on in the app menu (or, on Windows, the
-// tray), the choice kept in `ask-hotkey.json` in the profile. A chord another
-// app already holds is not registered: the switch stays off and the caller
-// says so (`taken`). Linux has no form this round (docs/INSTALL.md).
+// off until the operator turns it on in Settings › Labs, the choice kept in
+// `ask-hotkey.json` in the profile, its one owner. A chord another app already
+// holds is not registered: the switch stays off and says so (`taken`). While
+// it is off the app has nothing of the feature (`AskSwitch`). Linux has no
+// form this round (docs/INSTALL.md).
 
 import path from "node:path";
+import type { AskHotkeyStatus } from "../../../../web/src/host";
 import { readJsonFile, writeJsonFile } from "../jsonFile";
 import type { LogFields } from "../log";
+import type { ActResult } from "./act/contract";
 
 /** The systems Ask with a hotkey runs on this round. */
 export function askSupported(platform: NodeJS.Platform): boolean {
@@ -90,5 +93,54 @@ export class AskHotkey {
     } catch (error) {
       this.log.event("ask.hotkey_store_failed", { detail: String(error) });
     }
+  }
+}
+
+/** What `hide app` answers while the switch is off: the app then reads no window and runs no reader, whoever asks. */
+export const ASK_OFF: ActResult = {
+  status: "refused",
+  changed: false,
+  code: "host_unavailable",
+  message: "Ask with a hotkey is off on this computer, and app actions are part of it",
+  nextAction: "Tell the operator it is turned on in Settings › Labs; do not retry until then",
+};
+
+/**
+ * What stands only while the switch is on: the chord's windows made ahead (`warm`), the switch's item in the app menu and
+ * the tray, the tray itself, and the app staying with no window (`../resident.ts`). `on` and `off` put each where the
+ * switch says; `changed` is for what shows the switch.
+ */
+export type SwitchEffects = { on(): void; off(): void; changed(status: AskHotkeyStatus): void };
+
+/** The operator's one switch: Settings › Labs, the app menu and the tray all read and turn this. */
+export class AskSwitch {
+  private taken = false;
+
+  constructor(private readonly hotkey: AskHotkey, private readonly chord: string, private readonly effects: SwitchEffects) {}
+
+  get on(): boolean {
+    return this.hotkey.on;
+  }
+
+  status(): AskHotkeyStatus {
+    return { on: this.hotkey.on, chord: this.chord, taken: this.taken };
+  }
+
+  /** At launch: the stored choice. Off, nothing follows at all. */
+  start(): "on" | "off" | "taken" {
+    const outcome = this.hotkey.start();
+    this.taken = outcome === "taken";
+    if (outcome === "on") this.effects.on();
+    return outcome;
+  }
+
+  set(on: boolean): void {
+    const before = this.hotkey.on;
+    this.taken = this.hotkey.set(on) === "taken";
+    if (this.hotkey.on !== before) {
+      if (this.hotkey.on) this.effects.on();
+      else this.effects.off();
+    }
+    this.effects.changed(this.status());
   }
 }

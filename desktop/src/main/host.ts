@@ -14,10 +14,10 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, Notification, powerMonitor, screen, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type NativeImage } from "electron";
 import { DebUpdater, MacUpdater, NsisUpdater, RpmUpdater } from "electron-updater";
-import { CHECK_UPDATES_COMMAND, OPEN_HIDE_BOT_COMMAND, SETUP_COMMAND, type ExternalGrant } from "../../../web/src/host";
+import { CHECK_UPDATES_COMMAND, OPEN_HIDE_BOT_COMMAND, SETUP_COMMAND, type AskHotkeyStatus, type ExternalGrant } from "../../../web/src/host";
 import { keySystemOf, pageKeepsKeyboard, systemRegistry } from "../../../web/src/shortcuts";
 import type { MenuCommand } from "./menu";
-import { COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, EDITOR_OPEN_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_PEER_STATE_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_FORGOT_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, EXTERNAL_REFUSED_CHANNEL, EXTERNAL_WAKE_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_DIAGNOSTICS_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL } from "../channel";
+import { ASK_HOTKEY_CHANNEL, ASK_HOTKEY_GET_CHANNEL, ASK_HOTKEY_SET_CHANNEL, COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, EDITOR_OPEN_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_PEER_STATE_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_FORGOT_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, EXTERNAL_REFUSED_CHANNEL, EXTERNAL_WAKE_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_DIAGNOSTICS_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL } from "../channel";
 import { ComputerUse } from "./computerUse";
 import { BrowserViews, PageRouteRefusal, type ResolvedPage } from "./browser";
 import { RemoteScreens, type Daemon } from "./remoteScreens";
@@ -802,6 +802,20 @@ export class DesktopHost {
       const { shown, seen, opened } = update as { shown?: unknown; seen?: unknown; opened?: unknown };
       whatsNew.save({ shown, seen, opened });
     });
+  }
+
+  /** Ask with a hotkey's switch for this window's page (Settings › Labs): its status asked for once and told on each change (`tell`), and the operator's choice. Only the shell on the daemon origin is heard or told. */
+  serveAskHotkey(status: () => AskHotkeyStatus | null, set: (on: boolean) => void): { tell: (status: AskHotkeyStatus) => void } {
+    ipcMain.handle(ASK_HOTKEY_GET_CHANNEL, (event: IpcMainInvokeEvent) => (this.fromShell(event) ? status() : null));
+    ipcMain.on(ASK_HOTKEY_SET_CHANNEL, (event: IpcMainEvent, on: unknown) => {
+      if (this.fromShell(event) && typeof on === "boolean") set(on);
+    });
+    return {
+      tell: (now) => {
+        const window = this.window;
+        if (window && !window.isDestroyed() && this.isDaemonUrl(window.webContents.getURL())) window.webContents.send(ASK_HOTKEY_CHANNEL, now);
+      },
+    };
   }
 
   /** Calls `run` each time a core answers, another one included: `daemonUrl` is new then. */

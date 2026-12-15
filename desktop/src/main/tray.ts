@@ -1,7 +1,8 @@
-// The tray icon on Windows and Linux (D4): the app stays running when its
-// last window closes, as it does on macOS, and the tray is how the operator
-// opens a window again and quits there, since neither system keeps an app in
-// a Dock. macOS keeps its Dock icon and has no tray item.
+// The tray icon on Windows and Linux (D4): while Ask with a hotkey is on, the
+// app stays running when its last window closes, as it always does on macOS
+// (`resident.ts`), and the tray is how the operator opens a window again and
+// quits there, since neither system keeps an app in a Dock. Off, there is no
+// tray icon. macOS keeps its Dock icon and has no tray item.
 
 import { Menu, nativeImage, Tray, type MenuItemConstructorOptions } from "electron";
 import type { TFunction } from "i18next";
@@ -17,7 +18,7 @@ export function hasTray(platform: NodeJS.Platform): boolean {
 const TRAY_NAME = "Hide";
 
 /**
- * The tray's menu (Doop ⑦): open a window and Ask with a hotkey's switch where the system has it, then quit with the
+ * The tray's menu (Doop ⑦): open a window and Ask with a hotkey's switch while it is on, then quit with the
  * app menu's chord beside it, which the app menu already holds (so the tray only shows it).
  */
 export function trayTemplate(options: { t: TFunction<"translation">; open: () => void; quit: () => void; askHotkey?: AskHotkeyItem }): MenuItemConstructorOptions[] {

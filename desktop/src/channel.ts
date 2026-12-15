@@ -123,6 +123,16 @@ export const UPDATE_PRERELEASE_CHANNEL = "hide:update-prerelease";
 export const UPDATE_DISMISS_CHANNEL = "hide:update-dismiss";
 
 /**
+ * Ask with a hotkey's switch (`ask/hotkey.ts`), which Settings › Labs shows:
+ * the shell asks for the status once (invoke; null where this app has no
+ * such feature) and hears every change (main -> renderer); it turns the
+ * switch on or off (renderer -> main).
+ */
+export const ASK_HOTKEY_GET_CHANNEL = "hide:ask-hotkey-get";
+export const ASK_HOTKEY_CHANNEL = "hide:ask-hotkey";
+export const ASK_HOTKEY_SET_CHANNEL = "hide:ask-hotkey-set";
+
+/**
  * What each released version brought (docs/UI_BEHAVIOR.md, What's new and
  * Update history): the shell asks for the state once (invoke) and hears every
  * change (main -> renderer); it asks for a fetch when the history opens and

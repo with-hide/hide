@@ -19,7 +19,7 @@ import { AskHost } from "./ask/askHost";
 import { MiniWindow } from "./ask/mini/miniWindow";
 import { HeadedAgentDesktop, runScreenStep, screenLine, SCREEN_PATH, Takeover } from "./ask/physical";
 import { coordsFor } from "./ask/coords";
-import { AskHotkey, askAccelerator, askChord, askHotkeyFile, askSupported } from "./ask/hotkey";
+import { ASK_OFF, AskHotkey, AskSwitch, askAccelerator, askChord, askHotkeyFile, askSupported } from "./ask/hotkey";
 import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
 import { staysWithoutWindow, watchLastWindow } from "./resident";
 import { WindowFrames } from "./ask/winFrames";
@@ -58,7 +58,7 @@ if (!app.requestSingleInstanceLock()) {
     // An unpackaged build's live check presses the hotkey from a second launch; a packaged app takes only the chord.
     if (!app.isPackaged && argv.includes(`--${ASK_PRESS_SWITCH}`)) {
       log.event("ask.press_switch", {});
-      void ask?.press();
+      if (askSwitch?.on) void ask?.press();
       return;
     }
     host.reopen("second-instance");
@@ -76,6 +76,8 @@ if (!app.requestSingleInstanceLock()) {
   let headed: HeadedAgentDesktop | null = null;
   let screenControl: Takeover | null = null;
   let hotkey: AskHotkey | null = null;
+  // Settings › Labs' switch, and the app menu's and the tray's while it is on; null on a system without the feature.
+  let askSwitch: AskSwitch | null = null;
   const lastWindowCheck = watchLastWindow(app, () => BrowserWindow.getAllWindows(), (window) => (ask?.owns(window) ?? false) || (mini?.owns(window) ?? false), () => staysWithoutWindow(process.platform, hotkey?.on ?? false), () => host.installOnWindowClose(), () => app.quit());
 
   // Ask with a hotkey (D1, D5): the reader the app ships, the switch, and the session they drive; none on a system without the feature.
@@ -94,18 +96,8 @@ if (!app.requestSingleInstanceLock()) {
       tray = null;
     }
   };
-  const askItem = (): AskHotkeyItem | undefined => (hotkey ? { on: hotkey.on, chord, toggle: (on) => setHotkey(on) } : undefined);
-  const setHotkey = (on: boolean) => {
-    const outcome = hotkey?.set(on);
-    if (outcome === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
-    // The overlay is kept ready only while the chord can open it.
-    if (outcome === "on") ask?.warm();
-    else ask?.cool();
-    syncTray();
-    showMenu(current, true);
-    // Off with no window open, nothing keeps the app on Windows and Linux.
-    lastWindowCheck();
-  };
+  // In the menus only while it is on, to turn it off there too: off, only Settings › Labs names it (operator, 2026-12-15).
+  const askItem = (): AskHotkeyItem | undefined => (askSwitch?.on ? { on: true, chord, toggle: (on) => askSwitch?.set(on) } : undefined);
   app.on("before-quit", () => {
     hotkey?.stop();
     // The quit waits (bounded) for the pick's children to exit and the reader's state to go; the host's own hold carries it.
@@ -161,7 +153,7 @@ if (!app.requestSingleInstanceLock()) {
       // `hide app` reaches the act module through the host's gateway on every system; with none it refuses `unsupported_os`.
       // A step that comes back `needs_physical` asks for the screen first (`ask/physical/`), where the reader runs.
       const actCall = actHostCall(() => act);
-      host.setHostCall(ACT_PATH, { ...actCall, run: (body) => screenControl?.handle(body) ?? actCall.run(body) });
+      host.setHostCall(ACT_PATH, { ...actCall, run: (body) => (askSwitch && !askSwitch.on ? Promise.resolve(ASK_OFF) : screenControl?.handle(body) ?? actCall.run(body)) });
       // Where a screen request was asked and how its thread's question settled, from `hided` (`ask/physical/takeover.ts`).
       host.setHostCall(SCREEN_PATH, { maxBodyBytes: 4 * 1024, timeoutMs: 4_000, run: async (body) => screenControl?.note(body) ?? { known: false } });
       if (readerFile) {
@@ -239,11 +231,27 @@ if (!app.requestSingleInstanceLock()) {
         hotkey = new AskHotkey(globalShortcut, askAccelerator(process.platform), askHotkeyFile(app.getPath("userData")), log, () => void ask?.press());
         // The small window's page is loaded from the core before a press needs it.
         host.listenAttached(() => ask?.attached());
-        const started = hotkey.start();
-        if (started === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
-        if (started === "on") ask.warm();
+        const shell = host.serveAskHotkey(() => askSwitch?.status() ?? null, (on) => askSwitch?.set(on));
+        askSwitch = new AskSwitch(hotkey, chord, {
+          // The overlay and the small window are kept ready only while the chord can open them.
+          on: () => {
+            ask?.warm();
+            syncTray();
+          },
+          off: () => {
+            ask?.turnOff();
+            syncTray();
+            // With no window open, nothing keeps the app on Windows and Linux.
+            lastWindowCheck();
+          },
+          changed: (status) => {
+            showMenu(current, true);
+            shell.tell(status);
+          },
+        });
+        // Only someone who had turned it on is told at launch that another app holds the chord; Settings says it on the switch's own row.
+        if (askSwitch.start() === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
       }
-      syncTray();
       showMenu(current, true);
       host.start();
     },

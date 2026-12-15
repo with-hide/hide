@@ -436,6 +436,13 @@ export class AskHost {
     this.destroyOverlays();
   }
 
+  /** The switch went off: the pick, the overlay and the small window go, so nothing of the feature is left on the machine. */
+  turnOff(): void {
+    this.cool();
+    this.dropAsk();
+    this.deps.windowsChanged();
+  }
+
   private destroyOverlays(): void {
     for (const overlay of this.overlays) if (!overlay.window.isDestroyed()) overlay.window.destroy();
     this.overlays = [];

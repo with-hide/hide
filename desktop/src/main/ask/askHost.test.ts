@@ -668,6 +668,19 @@ describe("a press", () => {
     host.cool();
   });
 
+  it("leaves no window of its own once the switch goes off, and makes none before it is on", async () => {
+    const { host, hover } = setup();
+    expect(world.windows).toEqual([]);
+    host.attached();
+    expect(world.windows).toEqual([]);
+    host.warm();
+    await host.press();
+    hover(300, 300, "w-1");
+    host.turnOff();
+    expect(world.windows.length).toBeGreaterThan(0);
+    expect(world.windows.filter((window) => !window.destroyed)).toEqual([]);
+  });
+
   for (const first of ["text", "frames"] as const) {
     it(`finishes a pick once when its ${first} come${first === "text" ? "s" : ""} first`, async () => {
       const { host, reads, frames, updates, click } = setup();

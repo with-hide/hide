@@ -5,16 +5,19 @@
 
 ## The switch and the resident app
 
-Desktop owner: `desktop/src/main/ask/hotkey.ts` (`AskHotkey`), `desktop/src/main/menu.ts` (`askHotkeyItem`), `desktop/src/main/tray.ts`, `desktop/src/main/index.ts`.
+Desktop owner: `desktop/src/main/ask/hotkey.ts` (`AskHotkey`, `AskSwitch`), `desktop/src/main/menu.ts` (`askHotkeyItem`), `desktop/src/main/tray.ts`, `desktop/src/main/index.ts`.
+Web owner: `web/src/settings/LabsTab.tsx`, `web/src/askHotkey.ts`.
 
 Ask with a hotkey lets the operator press a chord anywhere, pick what is on the screen and ask Hide about it.
 The chord is ⌘⇧Space on macOS and Ctrl+Shift+Space on Windows.
-It is off until the operator turns it on with the checkable `⌘⇧Space 단축키로 묻기` item under Settings in the app menu (Windows: the same item in the tray's menu too); the choice is kept in `ask-hotkey.json` in the profile and taken again at the next launch.
-When another app already holds the chord, the item stays unchecked, the stored choice is off, and a system notification says so (`ask.hotkey_taken` in the host log); nothing else changes.
+It is off until the operator turns it on in [Settings › 실험실](settings.md#labs), the one place that offers it while it is off (operator decision, 2026-12-15: only people who turn it on themselves have it, until it is steady enough for everyone); the choice is kept in `ask-hotkey.json` in the profile, its one owner, and taken again at the next launch, so someone who had it on keeps it.
+While it is on, the checkable `⌘⇧Space 단축키로 묻기` item stands under Settings in the app menu (Windows: in the tray's menu too) and turns it off from there, and Settings follows.
+While it is off the app has nothing of it: no item in a menu, no tray icon, no chord, no window made ahead, no run of agent-desktop, no permission asked for, and `hide app` is refused `host_unavailable`, saying where it is turned on; turning it off takes the overlay and the small window away at once (`AskSwitch`, `AskHost.turnOff`).
+When another app already holds the chord the switch goes back to off, stored off, and its row in Settings says why; at a launch, where no one is looking at Settings, a system notification says so (`ask.hotkey_taken` in the host log).
 The app stays running when its last window closes on macOS, as a Mac app does, and on Windows and Linux only while the switch is on, so the chord answers with no window open (operator decision, 2026-12-15): on macOS the Dock icon opens a window again, and on Windows and Linux a tray icon does, with `Hide 열기` and the switch together, then a line and Quit with `Ctrl+Shift+Q` beside it, the app menu's chord (Doop ⑦).
 With the switch off, Windows and Linux show no tray icon and closing the last window quits the app, as before the switch existed; turning the switch off with no window open quits it at once, and turning it on brings the tray icon (`staysWithoutWindow`, `desktop/src/main/resident.ts`).
 Quitting from the menu or the tray still quits, and a ready update is installed when the last window closes on macOS and Windows, as quitting would; the pick's own windows waiting (the overlay, the small window between picks) do not count as open. A Linux package installs only through Restart, which asks for a password.
-Linux has no chord this round: no menu item, no reader in its package ([INSTALL.md](../INSTALL.md#what-each-system-supports)).
+Linux has no chord this round: no Labs page, no menu item, no reader in its package ([INSTALL.md](../INSTALL.md#what-each-system-supports)).
 
 ## The press and the pick
 
