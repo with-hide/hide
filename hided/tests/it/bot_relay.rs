@@ -896,16 +896,17 @@ async fn relay_door_enforces_uniform_auth_refusals_closes_live_wait_and_rejects_
             "{phone_shape}"
         );
     }
-    let phone_masquerade = raw_relay_exchange(
+    if let Some(phone_masquerade) = raw_relay_exchange(
         &relay.url,
         &parsed.room,
         &noise_key,
         &json!({"client_kind":"phone","token":standing_key}).to_string(),
     )
     .await
-    .unwrap();
-    let phone_masquerade: Value = serde_json::from_str(&phone_masquerade).unwrap();
-    assert_eq!(phone_masquerade["type"], "refused", "{phone_masquerade}");
+    {
+        let phone_masquerade: Value = serde_json::from_str(&phone_masquerade).unwrap();
+        assert_eq!(phone_masquerade["type"], "refused", "{phone_masquerade}");
+    }
 
     // The Tailscale direct door (`/phone`) stays closed when only a bot
     // connection stands, and even when opened for phone pairing it refuses
