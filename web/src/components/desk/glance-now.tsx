@@ -1,4 +1,4 @@
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronRightIcon, ListIcon } from "lucide-react";
 import { Fragment } from "react";
 import type { DeskJob } from "../../desk";
 import type { NowLine, NowPart, NowSection } from "../../deskNow";
@@ -25,16 +25,27 @@ function useNowWords(parts: readonly NowPart[]): string {
 /**
  * The room head's counts (operator decision 2026-12-10, thread #85, Doop ⑤ 1): one pill, each group that holds a
  * thread as its dot and number in the sidebar's order, 내 차례, 읽을 것, 작업 중; a press stands `개요 › 지금` at the
- * right. Nothing is drawn while every count is 0.
+ * right. Nothing is drawn while every count is 0. `phone`: the one door to the bot's threads there, so it always stands, at rest
+ * as a list mark with no number, and its press reaches a finger's height.
  */
-export function NowButton({ parts, onOpen }: { parts: readonly NowPart[]; /** None in a picture of the room, which nothing presses. */ onOpen?: () => void }) {
+export function NowButton({ parts, size = "desktop", onOpen }: { parts: readonly NowPart[]; size?: "desktop" | "phone"; /** None in a picture of the room, which nothing presses. */ onOpen?: () => void }) {
   const { t } = useInterfaceTranslation();
   const words = useNowWords(parts);
+  const marks = <BadgeMarks parts={parts.map((part) => ({ state: part.mark as "turn" | "done" | "going", mark: part.mark, count: part.count }))} />;
+  if (size === "phone") {
+    return (
+      <Button variant="ghost" className="h-auto min-h-(--size-touch-target) px-none py-none hover:bg-transparent" aria-label={[words, t("mobile.bots.threads")].filter(Boolean).join(", ")} data-desk-head-now={parts.map((part) => `${part.group}:${part.count}`).join(" ")} onClick={onOpen}>
+        <span className="flex h-(--size-control-lg) items-center gap-sm rounded-full border border-border px-md font-mono text-body font-normal tabular-nums text-subtle-foreground">
+          {parts.length > 0 ? marks : <ListIcon aria-hidden="true" className="size-(--size-icon)" />}
+        </span>
+      </Button>
+    );
+  }
   if (parts.length === 0) return null;
   return (
     <Hint label={`${words} · ${t("desk.now.open")}`}>
       <Button variant="outline" size="sm" aria-label={`${words}, ${t("desk.now.open")}`} className="h-(--size-control-compact) gap-sm rounded-full px-sm font-mono text-caption font-normal tabular-nums text-subtle-foreground" data-desk-head-now={parts.map((part) => `${part.group}:${part.count}`).join(" ")} onClick={onOpen}>
-        <BadgeMarks parts={parts.map((part) => ({ state: part.mark as "turn" | "done" | "going", mark: part.mark, count: part.count }))} />
+        {marks}
       </Button>
     </Hint>
   );

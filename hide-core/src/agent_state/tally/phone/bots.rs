@@ -25,6 +25,10 @@ use crate::model::{
 };
 use hide_desk::AdapterId;
 
+/// The most of a frame the bots' conversations' rows take: a quarter, so the
+/// threads' rows keep the rest.
+const CONVERSATION_BUDGET: usize = LIST_BUDGET / 4;
+
 /// The longest reply line a row carries, in characters: one line on a
 /// phone's row.
 const LINE_CHARS: usize = 200;
@@ -107,6 +111,13 @@ pub struct PhoneBot {
 pub struct PhoneConversation {
     pub number: u64,
     pub rev: u64,
+    /// Its row, whose state (working, blocked) moves without `rev`, so the
+    /// phone's room says what the bot does now with no page read; absent
+    /// past [`CONVERSATION_BUDGET`]. A phone before it lists no
+    /// conversation, so the row stays out of `rows`, where that phone would
+    /// take it for a source conversation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row: Option<PhoneThreadRow>,
 }
 
 /// One thread as a room's row draws it (B36): no first-post words past its
@@ -322,7 +333,7 @@ impl PhoneBots {
         };
         let empty = DeskThreadsSection::default();
         let threads = threads.unwrap_or(&empty);
-        let bots: Vec<PhoneBot> = desk
+        let mut bots: Vec<PhoneBot> = desk
             .bots
             .iter()
             .map(|bot| PhoneBot {
@@ -339,6 +350,23 @@ impl PhoneBots {
                 )
             })
             .collect();
+        let mut room = CONVERSATION_BUDGET;
+        for bot in &mut bots {
+            let of = threads.bots.iter().find(|of| of.bot == bot.id);
+            let Some((held, row)) = bot
+                .conversation
+                .as_mut()
+                .zip(of.and_then(|of| of.conversation.as_ref()))
+            else {
+                continue;
+            };
+            let row = PhoneThreadRow::of(row);
+            let cost = wire_len(&row);
+            if cost <= room {
+                room -= cost;
+                held.row = Some(row);
+            }
+        }
         let listed = |bot: &str| bots.iter().any(|one| one.id == bot);
         let mut rows: Vec<PhoneThreadRow> = threads
             .live_rows
@@ -478,6 +506,7 @@ fn phone_bot(
             PhoneConversation {
                 number: row.number,
                 rev: row.rev,
+                row: None,
             }
         }),
     }
@@ -1128,6 +1157,42 @@ mod tests {
         assert_eq!(numbers, [2]);
         assert_eq!(bots.bot("hide").unwrap().sources, [1]);
         assert!(wire_len(&bots) <= super::super::FRAME_LIMIT);
+    }
+
+    /// A conversation's state moves without its revision, so its row rides
+    /// with its bot and never among the threads' rows, where a phone before
+    /// it would list it; one too large for its share leaves the number and
+    /// the revision to read the room by.
+    #[test]
+    fn a_conversation_s_row_rides_with_its_bot_within_its_share() {
+        let project = |title: &str| {
+            let mut conversation = row(7, "hide");
+            conversation.source = Some(crate::model::DeskThreadSource::Conversation);
+            conversation.state = DeskThreadState::Thinking;
+            conversation.title = title.into();
+            let threads = DeskThreadsSection {
+                rows: vec![row(8, "hide")],
+                bots: vec![DeskBotThreads {
+                    bot: "hide".into(),
+                    conversation: Some(conversation),
+                    ..DeskBotThreads::default()
+                }],
+                ..DeskThreadsSection::default()
+            };
+            PhoneBots::project(Some(&desk(true, vec![bot("hide", true)])), Some(&threads))
+        };
+        let frame = serde_json::to_value(project("Hide")).unwrap();
+        assert_eq!(frame["bots"][0]["conversation"]["row"]["state"], "thinking");
+        assert_eq!(frame["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(frame["rows"][0]["number"], 8);
+        assert!(frame["bots"][0].get("sources").is_none());
+
+        let full = serde_json::to_value(project(&"가".repeat(LIST_BUDGET / 5))).unwrap();
+        assert_eq!(
+            full["bots"][0]["conversation"],
+            serde_json::json!({"number": 7, "rev": 7})
+        );
+        assert_eq!(full["rows"][0]["number"], 8);
     }
 
     /// A bot whose rows the budget dropped reads them in its room by `list`,

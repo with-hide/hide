@@ -12,6 +12,7 @@ import { requireInterfaceLanguage } from "../../i18n/locale";
 import { revealExternalEntry, type RevealHost } from "../../revealExternal";
 import type { DeskAttachment } from "../../snapshot";
 import { EntryContextMenu, EntryDropdown, type MenuEntry } from "../entry-menu";
+import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Hint } from "../ui/tooltip";
 
@@ -117,9 +118,9 @@ export function QuoteBlock({ quote, onFind }: { quote: SentQuote; onFind?: () =>
 
 /**
  * The post a box will quote, over it (B14): `<who> · <time> 글에 답글` over a thread's box, `<who> · <time> 스레드 인용`
- * over a room's new-post box (`인용해 말하기`, a quote of another thread), its line, and `✕`.
+ * over a room's new-post box (`인용해 말하기`, a quote of another thread), its line, and `✕`, a finger's height on the phone.
  */
-export function QuoteBand({ quote, onRemove }: { quote: DeskQuote; onRemove: () => void }) {
+export function QuoteBand({ quote, size = "desktop", onRemove }: { quote: DeskQuote; size?: "desktop" | "phone"; onRemove: () => void }) {
   const { t, i18n } = useInterfaceTranslation();
   const head = postHead(t, i18n.language, quote.who, quote.at_ms);
   return (
@@ -128,7 +129,7 @@ export function QuoteBand({ quote, onRemove }: { quote: DeskQuote; onRemove: () 
         <span className="block truncate text-micro text-muted-foreground">{quote.thread === undefined ? t("deskBots.quote.band", { head }) : t("deskBots.quote.bandPost", { head })}</span>
         <span className="block truncate text-caption text-subtle-foreground">{quote.line}</span>
       </span>
-      <Button variant="ghost" size="icon-xs" aria-label={t("deskBots.quote.remove")} onClick={onRemove} data-desk-quote-remove="true"><XIcon /></Button>
+      <Button variant="ghost" size="icon-xs" className={cn(size === "phone" && "size-(--size-touch-target) shrink-0")} aria-label={t("deskBots.quote.remove")} onClick={onRemove} data-desk-quote-remove="true"><XIcon /></Button>
     </div>
   );
 }

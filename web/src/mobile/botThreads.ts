@@ -1,17 +1,20 @@
-// Hide Bot's threads on the phone (PRD Hide Bot 2 B36, B37, B46): one
+// Hide Bot's conversations and threads on the phone (PRD Hide Bot 2 B36, B37, B46): one
 // `bot_thread` per call, answered by one `bot_thread_result` to this phone
-// alone, as the desktop window's `desk_thread_call` is. A thread's page is
+// alone, as the desktop window's `desk_thread_call` is. A page is
 // read when it opens and again when its row's `rev` moves; older items and a
-// bot's older threads are read on a press. A send leaves its box's words in
+// bot's older threads are read on a press. A bot's lasting conversation is a thread with a page of its
+// own (`botTalk`), held beside the thread opened from it. A send leaves its box's words in
 // the box until the core took them; one whose answer never came goes again
 // under the same request id, and a new post under the same intent, so the
 // core takes it once.
 
 import { sameParts, takenParts, type SentParts } from "../sentParts";
+import { startBox, type ThreadStart } from "../deskBoxes";
 import { keepThreadWindow } from "../threadHistory";
+import type { DeskAgentId } from "../snapshot";
 import type { BotSelect, BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
 import { MAX_FRAME_BYTES, STAGE_CHARS } from "./protocol";
-import { patch, usePhone, type BotPage, type BotRoomOlder } from "./store";
+import { patch, startSent, usePhone, type BotDraft, type BotPage, type BotRoomOlder } from "./store";
 import { filesTaken, replyFiles, reuploadFiles } from "./uploads";
 
 type Send = (message: PhoneMessage) => boolean;
@@ -25,13 +28,19 @@ export function bindBotThreads(send: Send, newRequestId: () => string): void {
   requestId = newRequestId;
 }
 
-/** The box a send leaves from: a bot's new post, a thread's reply, or a card's answer. */
-export type BotBox = { kind: "post"; bot: string } | { kind: "reply"; thread: number } | { kind: "answer"; thread: number; ask: number; way: "choice" | "direct" };
+/**
+ * The box a send leaves from: a bot's conversation, a new thread from a message of it, a thread's reply, or a card's answer; a
+ * `post` is a new thread in the room of a computer whose bots keep no conversation.
+ */
+export type BotBox = { kind: "talk"; bot: string } | { kind: "start"; bot: string; start: ThreadStart } | { kind: "post"; bot: string } | { kind: "reply"; thread: number } | { kind: "answer"; thread: number; ask: number; way: "choice" | "direct" };
 
 export function boxKey(box: BotBox): string {
   switch (box.kind) {
+    case "talk":
     case "post":
       return `bot:${box.bot}`;
+    case "start":
+      return startBox(box.start);
     case "reply":
       return `thread:${box.thread}`;
     case "answer":
@@ -41,10 +50,10 @@ export function boxKey(box: BotBox): string {
 
 type Waiting =
   | { kind: "after"; thread: number; cursor: number }
-  | { kind: "read"; thread: number; before: number | null; refresh: boolean }
+  | { kind: "read"; thread: number; before: number | null; refresh: boolean; rowsRev: number | null }
   | { kind: "list"; bot: string; rowsRev: number | null }
   | RoomRefresh
-  | { kind: "send"; box: string; sent: Unanswered; unanswered: string };
+  | { kind: "send"; from: BotBox; box: string; sent: Unanswered; unanswered: string };
 
 /** One scan of the changed rows, sharing the ordinary list's page and byte limits. */
 type RoomRefresh = { kind: "refresh"; bot: string; since: number | null; rev: number };
@@ -53,7 +62,7 @@ type RoomRefresh = { kind: "refresh"; bot: string; since: number | null; rev: nu
 const waiting = new Map<string, Waiting>();
 
 /** A send no answer settled: a press again on the same words and files in its box goes under the same id and intent. */
-type Unanswered = SentParts<{ text: string } | undefined> & { text: string; requestId: string; intent: string | null };
+type Unanswered = SentParts<BotDraft | undefined> & { text: string; agent: DeskAgentId | null; requestId: string; intent: string | null };
 
 /**
  * How many boxes keep an unanswered send. None is forgotten while unanswered, since the core may have taken it: at the cap a
@@ -78,6 +87,25 @@ function call(id: string, message: BotThreadCall, what: Waiting): boolean {
   return true;
 }
 
+/** Where a thread's page is held: the open bot's conversation apart from the one thread open over it. */
+type Slot = "botTalk" | "botPage";
+
+/** The page held of thread `thread`, and where; null while none is. */
+function heldPage(thread: number): { slot: Slot; page: BotPage } | null {
+  const state = usePhone.getState();
+  for (const slot of ["botTalk", "botPage"] as const) {
+    const page = state[slot];
+    if (page?.thread === thread) return { slot, page };
+  }
+  return null;
+}
+
+/** The bot whose conversation thread `thread` is, with its rows' revision now; null for an ordinary thread. */
+function talkOf(thread: number): { bot: string; rowsRev: number | null } | null {
+  const bot = usePhone.getState().bots?.bots.find((one) => one.conversation?.number === thread);
+  return bot ? { bot: bot.id, rowsRev: bot.rows_rev ?? null } : null;
+}
+
 /** Continue from the last visible item when the newer edge was trimmed. */
 export function readLater(thread: number, cursor: number): void {
   for (const request of waiting.values()) {
@@ -94,18 +122,19 @@ export function readThread(thread: number, before: number | null = null, refresh
       return true;
     }
   }
-  const page = usePhone.getState().botPage;
-  if (before !== null && page?.thread === thread) patch({ botPage: { ...page, olderReading: true, olderFailed: false } });
-  return call(requestId(), { read: before === null ? { thread } : { thread, before } }, { kind: "read", thread, before, refresh: false });
+  const held = heldPage(thread);
+  if (before !== null && held) patch({ [held.slot]: { ...held.page, olderReading: true, olderFailed: false } });
+  return call(requestId(), { read: before === null ? { thread } : { thread, before } }, { kind: "read", thread, before, refresh: false, rowsRev: talkOf(thread)?.rowsRev ?? null });
 }
 
 /**
  * The open thread's page: read when the thread opens, and again once its row's `rev` moved past the page's or a read failed;
- * a page that is current is kept.
+ * a page that is current is kept. `talk`: it is the open bot's conversation, held apart.
  */
-export function openThreadPage(thread: number, rev: number | null, refresh = false): void {
-  const page = usePhone.getState().botPage;
-  if (page?.thread !== thread) patch({ botPage: { thread, page: null, state: "reading", stale: false, older: [], olderMore: null, olderReading: false, olderFailed: false } });
+export function openThreadPage(thread: number, rev: number | null, refresh = false, talk = false): void {
+  const slot: Slot = talk ? "botTalk" : "botPage";
+  const page = usePhone.getState()[slot];
+  if (page?.thread !== thread) patch({ [slot]: { thread, page: null, state: "reading", stale: false, older: [], olderMore: null, olderReading: false, olderFailed: false } });
   else if (!refresh && page.page && page.state === "ok" && !page.stale && page.page.row.rev === rev) return;
   readThread(thread, null, true);
 }
@@ -136,8 +165,9 @@ function readRoomChanges(refresh: RoomRefresh, before: number): boolean {
 /** Only list replies update the room's cached rows, independently of the thread page. */
 export function refreshRoomRows(bot: string, rev: number): void {
   const older = usePhone.getState().botRoomOlder;
-  if (older?.bot !== bot || older.cursor === null || older.reading || older.rowsRev === rev) return;
+  if (older?.bot !== bot || older.reading || older.rowsRev === rev) return;
   if ([...waiting.values()].some((pending) => pending.kind === "refresh" && pending.bot === bot)) return;
+  if (older.rows.length === 0) return patch({ botRoomOlder: { ...older, rowsRev: rev } });
   const before = older.rows.reduce((newest, row) => Math.max(newest, row.number + 1), 0);
   // When the core's revisions start over, read the whole visible range once.
   const since = older.rowsRev !== null && older.rowsRev < rev ? older.rowsRev : null;
@@ -146,13 +176,17 @@ export function refreshRoomRows(bot: string, rev: number): void {
 }
 
 /** The message a send makes, with the stages of the box's files; `fits` says whether it is one phone message hided reads. */
-function sendCall(box: BotBox, text: string, intent: string | null, stages: readonly string[]): BotThreadCall {
-  const files = stages.length > 0 ? { stages: [...stages] } : {};
+function sendCall(box: BotBox, text: string, intent: string | null, stages: readonly string[], agent: DeskAgentId | null = null): BotThreadCall {
+  const rest = { ...(intent ? { intent } : {}), ...(agent ? { continue_with: agent } : {}), ...(stages.length > 0 ? { stages: [...stages] } : {}) };
   switch (box.kind) {
+    case "talk":
+      return { send: { bot: box.bot, source: "conversation", text, ...rest } };
+    case "start":
+      return { send: { bot: box.bot, start: box.start, text, ...rest } };
     case "post":
-      return { send: { bot: box.bot, text, ...(intent ? { intent } : {}), ...files } };
+      return { send: { bot: box.bot, text, ...rest } };
     case "reply":
-      return { send: { thread: box.thread, text, ...files } };
+      return { send: { thread: box.thread, text, ...rest } };
     case "answer":
       return { send: { thread: box.thread, text, ask: box.ask, way: box.way } };
   }
@@ -166,16 +200,17 @@ export function botSendFits(box: BotBox, text: string, files = 0): boolean {
 }
 
 /**
- * Sends a box's words and the files picked in it (`uploads.ts`), once the computer has every one: a new post to its bot, a reply to
- * its thread, or a card's answer (B36, B46). One send at a time; the words and files stay in their box until the core took them,
- * and a refusal stays under the box until the words change.
+ * Sends a box's words and the files picked in it (`uploads.ts`), once the computer has every one: to its bot's conversation, into a
+ * new thread, as a reply to its thread, or as a card's answer (B36, B46). One send at a time; the words and files stay in their box
+ * until the core took them, and a refusal stays under the box until the words change. `agent` goes on with another agent where the
+ * box's own is blocked (contract, Q-5), which may carry no words of its own: what waits goes with it.
  */
-export function sendBot(box: BotBox, text: string, draft?: { text: string }): boolean {
+export function sendBot(box: BotBox, text: string, draft?: BotDraft, agent: DeskAgentId | null = null): boolean {
   const state = usePhone.getState();
   const key = boxKey(box);
   const own = box.kind !== "answer" && state.filesFor === key && state.files.length > 0;
   const attached = own ? replyFiles() : { ids: [], stages: [] };
-  if (state.botSending || !attached || (!text.trim() && attached.ids.length === 0)) return false;
+  if (state.botSending || !attached || (!text.trim() && attached.ids.length === 0 && agent === null)) return false;
   const kept = unansweredKey(key);
   const last = unanswered.get(kept);
   // The box's own unanswered send is replaced by its new words; another box's never is.
@@ -184,12 +219,14 @@ export function sendBot(box: BotBox, text: string, draft?: { text: string }): bo
     return false;
   }
   // The files by what was picked, not by their stages: a file uploaded again after a lost connection is the same send's.
-  const again = last?.text === text && sameParts(last, draft, attached.ids) ? last : null;
+  const again = last?.text === text && last.agent === agent && sameParts(last, draft, attached.ids) ? last : null;
   const id = again?.requestId ?? requestId();
-  const intent = box.kind === "post" ? (again?.intent ?? requestId()) : null;
-  const press = again ?? { text, draft, files: attached.ids, requestId: id, intent };
+  // What the core could take twice carries a key of its own: a message with no thread yet, and one that changes the agent.
+  const keyed = box.kind === "talk" || box.kind === "start" || box.kind === "post" || agent !== null;
+  const intent = keyed ? (again?.intent ?? requestId()) : null;
+  const press = again ?? { text, agent, draft, files: attached.ids, requestId: id, intent };
   unanswered.set(kept, press);
-  const sent = call(id, sendCall(box, text, intent, attached.stages), { kind: "send", box: key, sent: press, unanswered: kept });
+  const sent = call(id, sendCall(box, text, intent, attached.stages, agent), { kind: "send", from: box, box: key, sent: press, unanswered: kept });
   patch(sent ? { botSending: { requestId: id, box: key }, botRefusal: null } : { botRefusal: { box: key, code: "offline" } });
   return sent;
 }
@@ -238,24 +275,24 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
   const state = usePhone.getState();
   switch (pending.kind) {
     case "after": {
-      const page = state.botPage;
-      if (!frame.ok || page?.thread !== pending.thread || !page.page?.newer) return;
+      const held = heldPage(pending.thread);
+      if (!frame.ok || !held?.page.page?.newer) return;
+      const { page } = held;
       const shown = pageItems(page);
       if (shown.at(-1)?.id !== pending.cursor) return;
       const next = frame.value as PhoneThreadPage;
       const joined = [...shown, ...next.items];
       const items = keepThreadWindow(joined, true);
-      patch({ botPage: { ...page, page: { ...next, items }, older: [], olderMore: items.length < joined.length || page.olderMore } });
+      patch({ [held.slot]: { ...page, page: { ...next, items }, older: [], olderMore: items.length < joined.length || page.olderMore } });
+      keepStarted(pending.thread, next, null);
       return;
     }
     case "read": {
-      const page = state.botPage;
-      if (pending.before !== null) {
-        if (page?.thread === pending.thread) patch({ botPage: olderPage(page, frame) });
-        return;
-      }
-      if (page?.thread === pending.thread) patch({ botPage: newestPage(page, frame) });
-      if (pending.refresh && state.threadOpen === pending.thread) readThread(pending.thread);
+      const held = heldPage(pending.thread);
+      if (frame.ok) keepStarted(pending.thread, frame.value as PhoneThreadPage, pending.rowsRev);
+      else if (frame.code === "thread_not_found") dropRow(pending.thread);
+      if (held) patch({ [held.slot]: pending.before !== null ? olderPage(held.page, frame) : newestPage(held.page, frame) });
+      if (pending.before === null && pending.refresh && (state.threadOpen === pending.thread || held?.slot === "botTalk")) readThread(pending.thread);
       return;
     }
     case "refresh": {
@@ -265,7 +302,8 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       const value = frame.value as { rows: PhoneThreadRow[]; more: boolean };
       const changed = new Map(value.rows.map((row) => [row.number, row]));
       const before = value.rows[0]?.number;
-      const more = value.more && before !== undefined && older.cursor !== null && before > older.cursor;
+      const oldest = older.rows.reduce((least, row) => Math.min(least, row.number), older.cursor ?? NEWEST);
+      const more = value.more && before !== undefined && before > oldest;
       const refreshFailed = more && !readRoomChanges(pending, before);
       patch({ botRoomOlder: {
         ...older,
@@ -280,12 +318,10 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       if (older?.bot !== pending.bot) return;
       if (!frame.ok) return patch({ botRoomOlder: { ...older, reading: false, failed: true } });
       const value = frame.value as { rows: PhoneThreadRow[]; more: boolean };
-      const known = new Set(older.rows.map((row) => row.number));
       const cursor = value.rows.reduce((oldest, row) => Math.min(oldest, row.number), older.cursor ?? NEWEST);
-      const added = value.rows.filter((row) => !known.has(row.number));
       const rowsRev = older.rowsRev === null || pending.rowsRev === null
         ? null : Math.min(older.rowsRev, pending.rowsRev);
-      patch({ botRoomOlder: { ...older, rows: [...added, ...older.rows], more: value.more, cursor, reading: false, failed: false, rowsRev } });
+      patch({ botRoomOlder: { ...older, rows: joinRows(older.rows, value.rows), more: value.more, cursor, reading: false, failed: false, rowsRev } });
       return;
     }
     case "send": {
@@ -297,12 +333,40 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       const taken = takenParts(pending.sent, drafts[pending.box], state.files);
       if (frame.ok && taken.draft) delete drafts[pending.box];
       patch({ botSending: null, botDrafts: drafts, botRefusal: frame.ok ? null : { box: pending.box, code: frame.code ?? "failed" } });
+      if (frame.ok && pending.from.kind === "start") startSent(pending.from.bot, pending.from.start.item, (frame.value as { thread?: number | null } | undefined)?.thread ?? null);
       if (frame.ok && taken.files.length) filesTaken(taken.files);
       // The computer no longer holds a file the send named: every file goes up again, and the send waits for them.
       else if (frame.code === "attachment_lost") reuploadFiles();
       return;
     }
   }
+}
+
+/** `held` with each row of `rows`, the newer copy of each, oldest first. */
+function joinRows(held: readonly PhoneThreadRow[], rows: readonly PhoneThreadRow[]): PhoneThreadRow[] {
+  const byNumber = new Map(held.map((row) => [row.number, row]));
+  for (const row of rows) if ((byNumber.get(row.number)?.rev ?? -1) < row.rev) byNumber.set(row.number, row);
+  return [...byNumber.values()].sort((a, b) => a.number - b.number);
+}
+
+/**
+ * The threads a conversation's page carries, the ones started from its messages (contract B5), held with the bot's other threads past
+ * the frame, so one change of the bot's rows reads them all again. `rowsRev` is what the page was asked at; null leaves the cache's.
+ */
+function keepStarted(thread: number, page: PhoneThreadPage, rowsRev: number | null): void {
+  const talk = talkOf(thread);
+  if (!talk || !page.threads?.length) return;
+  const held = usePhone.getState().botRoomOlder;
+  const kept: BotRoomOlder = held?.bot === talk.bot ? held : { bot: talk.bot, rows: [], more: true, cursor: null, reading: false, failed: false, rowsRev, refreshFailed: false };
+  // Rows read at an older revision are read again from it.
+  const at = kept.rowsRev !== null && rowsRev !== null ? Math.min(kept.rowsRev, rowsRev) : kept.rowsRev;
+  patch({ botRoomOlder: { ...kept, rows: joinRows(kept.rows, page.threads), rowsRev: at } });
+}
+
+/** A thread the computer no longer keeps leaves the rows this phone held of it. */
+function dropRow(thread: number): void {
+  const held = usePhone.getState().botRoomOlder;
+  if (held?.rows.some((row) => row.number === thread)) patch({ botRoomOlder: { ...held, rows: held.rows.filter((row) => row.number !== thread) } });
 }
 
 function newestPage(page: BotPage, frame: Extract<ServerFrame, { type: "bot_thread_result" }>): BotPage {
@@ -338,11 +402,12 @@ function olderPage(page: BotPage, frame: Extract<ServerFrame, { type: "bot_threa
 export function refuseWaitingBotCalls(): void {
   waiting.clear();
   const state = usePhone.getState();
-  const page = state.botPage;
+  const still = (page: BotPage | null) => (page?.olderReading ? { ...page, olderReading: false } : page);
   patch({
     botSending: null,
     botRefusal: state.botSending ? { box: state.botSending.box, code: "offline" } : state.botRefusal,
-    botPage: page?.olderReading ? { ...page, olderReading: false } : page,
+    botPage: still(state.botPage),
+    botTalk: still(state.botTalk),
     botRoomOlder: state.botRoomOlder ? { ...state.botRoomOlder, reading: false, rowsRev: null, refreshFailed: false } : null,
   });
 }

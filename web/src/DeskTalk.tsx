@@ -12,7 +12,8 @@ import { signInStart } from "./agentProfiles";
 import { AuthorFace, AuthorName, authorKey } from "./components/desk/post-author";
 import { QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { useComposerMenus } from "./components/desk/composer-menus";
-import { contextPercent, CONTEXT_WARN_PERCENT } from "./components/desk/context-meter";
+import { contextShown } from "./components/desk/context-meter";
+import { agentContinues, ContinueWith } from "./components/desk/continue-with";
 import { DeskChat, DeskUserMessage, type DeskChatActions, type DeskNoticeAction, type MessageLines } from "./components/desk/desk-chat";
 import { DeskAgentBar, DeskComposer, type FoldedBox } from "./components/desk/desk-composer";
 import { FileDropZone } from "./components/desk/file-drop";
@@ -25,10 +26,8 @@ import { useThreadMission } from "./components/desk/thread-mission";
 import { threadSessions, useDeskThreadPage } from "./components/desk/desk-thread-panel";
 import { useThreadTray } from "./components/desk/thread-tray";
 import { outputTrayViews, type TrayViews } from "./components/desk/output-shelf";
-import { AgentItemLabel } from "./components/agent-picker";
 import { JOINED_ROOM, ThreadMessage, useMessageHover } from "./components/conversation/thread-message";
 import { Button } from "./components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
 import { threadTurnLine, type DeskItem, type DeskJob, type DeskMention, type DeskOutput, type DeskQueuedMessage, type DeskRecord } from "./desk";
 import { deskBoxSends } from "./deskBox";
 import { EMPTY_BOX, type DeskDraft } from "./deskBoxes";
@@ -351,7 +350,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const blocked = row?.blocked ?? null;
   // The agent picked to go on with while nothing was there to send: the next message goes with it, unless its own came back first.
   const picked = useUiStore((s) => s.deskBoxes[key]?.next ?? null);
-  const next = blocked !== null && CONTINUES.has(blocked) ? picked : null;
+  const next = agentContinues(blocked) ? picked : null;
   // A box held up with no agent to go on with; with one it writes and sends as any other.
   const stuck = blocked !== null && next === null;
   useEffect(() => {
@@ -572,7 +571,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               {blocked ? (
                 <span className="mr-auto flex min-w-0 flex-wrap items-center gap-md">
                   <BlockedFix blocked={blocked} agent={started} profile={page?.profile ?? null} actions={actions} />
-                  {CONTINUES.has(blocked) ? <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={started} onPick={(id) => { send.goOn(id, queued.length > 0); unfold(); }} /> : null}
+                  {agentContinues(blocked) ? <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={started} onPick={(id) => { send.goOn(id, queued.length > 0); unfold(); }} /> : null}
                 </span>
               ) : !row ? bar : agent && desk && thread !== null ? (
                 <DeskAgentBar fixed fixedHint={centre ? t("desk.talk.agentFixed") : undefined} agents={desk.agents} selection={{ agent: agent.id, model: page?.model ?? null, effort: page?.effort ?? null, profile: page?.profile ?? null }} choice={page?.choice} usage={usage} onAgent={(_, profile) => actions.deskThreadSelect(thread, null, null, profile)} onModel={(model) => actions.deskThreadSelect(thread, model, null)} onEffort={(effort) => actions.deskThreadSelect(thread, null, effort)} />
@@ -589,14 +588,6 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
 /** Whether the operator's message `item` went straight into a thread of its own (⌘↵): the thread's first post is that message. */
 function ownThread(threads: readonly DeskThreadRow[] | undefined, item: Extract<DeskItem, { kind: "user" }>): boolean {
   return (threads ?? []).some((row) => row.origin?.item === item.id && row.origin.opened_by === "operator" && row.origin.asked_in === "conversation");
-}
-
-/**
- * How full the session's context is, as its box draws it: always for a thread; for a bot's lasting conversation, which
- * never starts over, only from the share its agent is near to shortening it at (contract, Q-8).
- */
-function contextShown<U extends Parameters<typeof contextPercent>[0]>(usage: U | null, lasting: boolean): U | null {
-  return usage && lasting && contextPercent(usage) < CONTEXT_WARN_PERCENT ? null : usage;
 }
 
 /**
@@ -622,29 +613,4 @@ function BlockedFix({ blocked, agent, profile, actions }: { blocked: DeskThreadB
   }
   const command = agentSignIn(agent);
   return command ? <FixCommand command={command} what={`${agent} sign-in command`} actions={actions} data-desk-talk-sign-in-command={agent} /> : settings;
-}
-
-/** Why a conversation's or a thread's agent cannot go on that another agent can take over from (contract, Q-5). */
-const CONTINUES: ReadonlySet<string> = new Set(["signed_out", "agent_off", "not_installed"]);
-
-/**
- * `다른 에이전트로 이어 가기` in a blocked conversation's or thread's box (contract, Q-5): the agents that can start now; a pick goes on with
- * that one, which reads the conversation so far, and sends what waited and the words in the box. Nothing is switched by
- * itself, and with no agent to pick it is not offered.
- */
-function ContinueWith({ agents, current, onPick }: { agents: readonly DeskAgent[]; current: string | null; onPick: (agent: DeskAgent["id"]) => void }) {
-  const { t } = useInterfaceTranslation();
-  const ready = agents.filter((one) => one.id !== current && one.state === "ready" && one.signed_in !== false);
-  if (ready.length === 0) return null;
-  return (
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild>
-        <Button variant="text-link" size="inline" className="min-w-0 truncate text-caption" data-desk-talk-continue="true">{t("desk.talk.continueWith")}</Button>
-      </DropdownMenuTrigger>
-      {/* The box takes the cursor for the words that go with the pick, not the menu's button. */}
-      <DropdownMenuContent align="start" side="top" className="min-w-(--size-tab-preferred)" onCloseAutoFocus={(event) => event.preventDefault()}>
-        {ready.map((one) => <DropdownMenuItem key={one.id} onSelect={() => onPick(one.id)} data-desk-talk-continue-with={one.id}><AgentItemLabel kind={one.id} label={one.label} profile={null} className="truncate" /></DropdownMenuItem>)}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
 }

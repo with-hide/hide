@@ -29,6 +29,16 @@ export const mobileBotsEnglish = {
   "mobile.bots.queuedCut_one": "{{count}} waiting reply shows only its start here · the Mac shows it whole",
   "mobile.bots.queuedCut_other": "{{count}} waiting replies show only their start here · the Mac shows them whole",
   "mobile.bots.reading": "Reading threads…",
+  "mobile.bots.threads": "This bot's threads",
+  "mobile.bots.threadsOf": "{{name}}'s threads",
+  "mobile.bots.threadsNone": "No threads yet",
+  "mobile.bots.outside": "From outside",
+  "mobile.bots.terminal": "Terminal",
+  "mobile.bots.search": "Title, first words, #number",
+  "mobile.bots.searchNone": "No thread matches",
+  "mobile.bots.mission": "Mission {{done}}/{{total}}",
+  "mobile.bots.missionPlain": "Mission",
+  "mobile.bots.signInThere": "sign in on the computer",
 } as const;
 
 const ko = {
@@ -56,6 +66,16 @@ const ko = {
   "mobile.bots.queuedCut_one": "기다리는 답글 {{count}}개는 앞부분만 보여요 · Mac에서는 전부 보여요",
   "mobile.bots.queuedCut_other": "기다리는 답글 {{count}}개는 앞부분만 보여요 · Mac에서는 전부 보여요",
   "mobile.bots.reading": "스레드를 읽는 중…",
+  "mobile.bots.threads": "이 봇의 스레드",
+  "mobile.bots.threadsOf": "{{name}}의 스레드",
+  "mobile.bots.threadsNone": "아직 스레드가 없어요",
+  "mobile.bots.outside": "외부 대화",
+  "mobile.bots.terminal": "터미널",
+  "mobile.bots.search": "제목, 첫 말, #번호",
+  "mobile.bots.searchNone": "맞는 스레드가 없어요",
+  "mobile.bots.mission": "미션 {{done}}/{{total}}",
+  "mobile.bots.missionPlain": "미션",
+  "mobile.bots.signInThere": "로그인은 컴퓨터에서 해 주세요",
 } satisfies Catalog<typeof mobileBotsEnglish>;
 
 const zhCN = {
@@ -83,6 +103,16 @@ const zhCN = {
   "mobile.bots.queuedCut_one": "{{count}} 条等待中的回复这里只显示开头 · Mac 上显示完整内容",
   "mobile.bots.queuedCut_other": "{{count}} 条等待中的回复这里只显示开头 · Mac 上显示完整内容",
   "mobile.bots.reading": "正在读取话题…",
+  "mobile.bots.threads": "此机器人的线程",
+  "mobile.bots.threadsOf": "{{name}} 的线程",
+  "mobile.bots.threadsNone": "还没有线程",
+  "mobile.bots.outside": "外部对话",
+  "mobile.bots.terminal": "终端",
+  "mobile.bots.search": "标题、开头的话、#编号",
+  "mobile.bots.searchNone": "没有匹配的线程",
+  "mobile.bots.mission": "任务 {{done}}/{{total}}",
+  "mobile.bots.missionPlain": "任务",
+  "mobile.bots.signInThere": "请在电脑上登录",
 } satisfies Catalog<typeof mobileBotsEnglish>;
 
 const ja = {
@@ -110,6 +140,16 @@ const ja = {
   "mobile.bots.queuedCut_one": "待機中の返信 {{count}} 件はここでは冒頭のみ表示されます · Mac では全文が表示されます",
   "mobile.bots.queuedCut_other": "待機中の返信 {{count}} 件はここでは冒頭のみ表示されます · Mac では全文が表示されます",
   "mobile.bots.reading": "スレッドを読み込み中…",
+  "mobile.bots.threads": "このボットのスレッド",
+  "mobile.bots.threadsOf": "{{name}}のスレッド",
+  "mobile.bots.threadsNone": "まだスレッドがありません",
+  "mobile.bots.outside": "外部の会話",
+  "mobile.bots.terminal": "ターミナル",
+  "mobile.bots.search": "タイトル、最初の言葉、#番号",
+  "mobile.bots.searchNone": "一致するスレッドがありません",
+  "mobile.bots.mission": "ミッション {{done}}/{{total}}",
+  "mobile.bots.missionPlain": "ミッション",
+  "mobile.bots.signInThere": "ログインはパソコンで行ってください",
 } satisfies Catalog<typeof mobileBotsEnglish>;
 
 export const mobileBotsCatalogs = { en: mobileBotsEnglish, ko, "zh-CN": zhCN, ja } satisfies Catalogs<typeof mobileBotsEnglish>;

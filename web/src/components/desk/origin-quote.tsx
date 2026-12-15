@@ -15,7 +15,7 @@ import type { DeskThreadMessage, DeskThreadOpener, DeskThreadOrigin, DeskThreadP
 import { useShellStore } from "../../store";
 import { MessageAside } from "../conversation/thread-message";
 import { PicturePreview } from "../conversation/image-preview";
-import { RAIL_ALONE, RailLetterLine } from "../conversation/rail";
+import { RAIL_ALONE, RailLetterLine, type RailSize } from "../conversation/rail";
 import { RuleLine } from "../conversation/rule-line";
 import { Button } from "../ui/button";
 import { MarkedText, SentFiles } from "./desk-chat";
@@ -65,9 +65,10 @@ export function useStartMessage(start: ThreadStart | null, bot: { id: string; na
 /**
  * The quote and the line under it. The words read plain, up to six lines with `더 보기` for the rest; a thread whose own first
  * post it is (⌘↵, a post from before the conversation) shows its files here, since the thread does not repeat it. `opened`
- * is who opened the thread, null while it is not sent yet, when the line says what it will start knowing.
+ * is who opened the thread, null while it is not sent yet, when the line says what it will start knowing. `phone`: its presses reach
+ * a finger's height, the words where they stood.
  */
-export function OriginQuote({ message, opened, bot, onShow }: { message: StartMessage | null; opened: DeskThreadOrigin["opened_by"] | null; bot: string; onShow: () => void }) {
+export function OriginQuote({ message, opened, bot, size = "desktop", onShow }: { message: StartMessage | null; opened: DeskThreadOrigin["opened_by"] | null; bot: string; size?: RailSize; onShow: () => void }) {
   const { t, i18n } = useInterfaceTranslation();
   const block = useRef<HTMLParagraphElement>(null);
   const [whole, setWhole] = useState(false);
@@ -76,19 +77,20 @@ export function OriginQuote({ message, opened, bot, onShow }: { message: StartMe
   const words = message === null ? "" : own ? splitQuote(message.text).words : markdownPlainText(mentionWords(message.text));
   const long = useOverflowing(block, !whole, words);
   const subject = withParticle(bot, "subject", i18n.language);
+  const reach = size === "phone" && "-my-md py-md";
   return (
     <div className="mx-auto w-full max-w-(--size-editor-measure) px-lg pt-lg" data-desk-origin={message?.item ?? "none"}>
       {message ? (
         <div className="min-w-0 border-l-(length:--size-selected-edge) border-border pl-[calc(var(--spacing-sm)+var(--spacing-xxs))]">
           <div className="flex min-w-0 items-baseline gap-sm text-micro text-muted-foreground">
             <span className="min-w-0 flex-1 truncate">{postHead(t, i18n.language, own ? null : author.name, message.at_unix_ms)}</span>
-            <Button variant="text" size="inline" className="shrink-0 text-caption text-subtle-foreground" onClick={onShow} data-desk-thread-start="show">{t("desk.talk.showStart")}</Button>
+            <Button variant="text" size="inline" className={cn("shrink-0 text-caption text-subtle-foreground", reach)} onClick={onShow} data-desk-thread-start="show">{t("desk.talk.showStart")}</Button>
           </div>
           <p ref={block} className={cn("mt-xxs min-w-0 whitespace-pre-wrap break-keep text-body text-subtle-foreground", !whole && "line-clamp-6")} data-desk-origin-words="true">
             {own ? <MarkedText text={words} mentions={message.mentions} /> : words}
           </p>
           {long || whole ? (
-            <Button variant="text" size="inline" className="text-caption text-muted-foreground" aria-expanded={whole} onClick={() => setWhole(!whole)} data-desk-origin-more="true">
+            <Button variant="text" size="inline" className={cn("text-caption text-muted-foreground", reach)} aria-expanded={whole} onClick={() => setWhole(!whole)} data-desk-origin-more="true">
               {t(whole ? "desk.list.postLess" : "desk.list.postMore")}
               {whole ? <ChevronUpIcon aria-hidden="true" /> : <ChevronDownIcon aria-hidden="true" />}
             </Button>
@@ -107,16 +109,16 @@ export function OriginQuote({ message, opened, bot, onShow }: { message: StartMe
  * What the bot told the thread as it opened it, folded into one line under the quote that opens in place: its own words, so
  * never drawn as the operator's message.
  */
-export function OpeningWords({ head, bot }: { head: DeskThreadPage["head"]; bot: string }) {
+export function OpeningWords({ head, bot, size = "desktop" }: { head: Pick<DeskThreadPage["head"], "item" | "text" | "mentions">; bot: string; size?: RailSize }) {
   const { t, i18n } = useInterfaceTranslation();
   const [open, setOpen] = useState(false);
   const first = markdownPlainText(mentionWords(head.text)).split("\n")[0] ?? "";
   return (
     <div className="mx-auto w-full max-w-(--size-editor-measure)" data-desk-opening-words={head.item}>
-      <MessageAside>
+      <MessageAside size={size === "phone" ? size : undefined}>
         <RailLetterLine
           letter={{ key: `head${head.item}`, direction: "received", peer: null, kind: null, first, text: head.text, command: null }}
-          tag="received" open={open} onToggle={() => setOpen(!open)} link={RAIL_ALONE}
+          tag="received" open={open} onToggle={() => setOpen(!open)} link={RAIL_ALONE} size={size}
           name={t("desk.talk.conversationOf", { who: withParticle(bot, "with", i18n.language) })} note={first}
           words={(text) => <MarkedText text={text} mentions={head.mentions} />}
         />

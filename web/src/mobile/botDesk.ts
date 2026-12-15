@@ -1,12 +1,13 @@
 // A Hide Bot room and thread as the phone's frames carry them, in the shapes the desktop's parts draw
-// (`DeskThreadList`, `DeskChat`), so the phone draws a bot with the desktop's own parts at its size and never a copy
+// (`ThreadLines`, `DeskChat`), so the phone draws a bot with the desktop's own parts at its size and never a copy
 // (web/AGENTS.md; operator 2026-12-07, mission-135). The phone is sent less than a window: a row's first post cut to its
 // title and its files to their count, a thread's files by name, no session's pane outside a reply's chips; what it is
 // not sent stays out of the shapes (no project, no size, no job's state), so nothing is drawn that the computer did not say.
 
 import type { DeskItem, DeskJob, DeskTurnLine } from "../desk";
+import type { StartMessage } from "../components/desk/origin-quote";
 import type { DeskAttachment, DeskThreadOpener, DeskThreadRow } from "../snapshot";
-import type { PhoneFileWire, PhoneItem, PhoneThreadPage, PhoneThreadRow } from "./protocol";
+import type { PhoneBot, PhoneFileWire, PhoneItem, PhoneThreadPage, PhoneThreadRow } from "./protocol";
 
 /** A file the phone knows by its name alone: the computer keeps its bytes and path, so its tile shows no size. */
 export const UNSENT_BYTES = -1;
@@ -20,14 +21,15 @@ function fileOf(file: PhoneFileWire): DeskAttachment {
   return { name: file.name, bytes: UNSENT_BYTES, path: file.stored ?? "" };
 }
 
-/** A local source still writes as the operator. Older computers omit the source. */
-export function openerOf(row: { automation?: string; connection?: string; from?: string }): DeskThreadOpener {
+/** A local source still writes as the operator; a message's own `author` says a bot or an automation wrote it. Older computers omit both. */
+export function openerOf(row: { author?: DeskThreadOpener; automation?: string; connection?: string; from?: string }): DeskThreadOpener {
+  if (row.author) return row.author;
   if (row.automation !== undefined) return { kind: "automation", id: row.automation, name: row.automation, day: "" };
   if (row.connection !== undefined) return { kind: "connection", id: row.connection, name: row.connection };
   return row.from ? { kind: "operator", from: row.from } : { kind: "operator" };
 }
 
-/** A room's row as the desktop's list draws it: its post, else its title, standing for the post, its last reply's line for the preview. */
+/** A thread's row as the desktop's parts draw it: its post, else its title, standing for the post, its last reply's line for the preview. */
 export function deskRowOf(row: PhoneThreadRow): DeskThreadRow {
   const source = row.source ?? row.outside;
   return {
@@ -119,20 +121,57 @@ function cutWords(text: string, cut: boolean | undefined): string {
   return cut && !text.endsWith("…") ? `${text}…` : text;
 }
 
-/** A thread's page in the desktop conversation's shapes: its first post, its items and the job cards they name. */
-export function deskPageOf(page: PhoneThreadPage, items: readonly PhoneItem[]): { first: { item: number; text: string; mentions: []; attachments: DeskAttachment[]; at_ms: number; replies: number; author: DeskThreadOpener }; items: DeskItem[]; jobs: Record<string, DeskJob> } {
+/** A post as the desktop conversation's head draws it. */
+type FirstPost = { item: number; text: string; mentions: []; attachments: DeskAttachment[]; at_ms: number; replies: number; author: DeskThreadOpener };
+
+/**
+ * A page's first post as its conversation heads with it, null where the page's head is drawn elsewhere or holds no words (contract
+ * B5, B24): the message of the bot's conversation the thread started from, which its quote draws, the words the bot opened it with
+ * (`OpeningWords`), and a conversation whose older posts were moved into it. `lasting`: a bot's conversation, whose first message
+ * stands only once no earlier page remains.
+ */
+export function firstPostOf(page: PhoneThreadPage, more: boolean, lasting: boolean): FirstPost | null {
+  const { head } = page;
+  if ((lasting && more) || head.is_start || head.author?.kind === "bot" || (head.text === "" && head.files.length === 0)) return null;
+  return { item: head.item, text: cutWords(head.text, head.truncated), mentions: [], attachments: head.files.map(fileOf), at_ms: head.at_unix_ms, replies: lasting || page.start ? 0 : page.row.replies, author: head.author ?? openerOf(page.row) };
+}
+
+/** The message a thread started from, as its quote reads it; null for one that started from none, or whose message is gone. */
+export function startOf(page: PhoneThreadPage): StartMessage | null {
+  const { start } = page;
+  return start ? { item: start.item, author: start.author, text: cutWords(start.text, start.truncated), mentions: [], attachments: start.files.map(fileOf), at_unix_ms: start.at_unix_ms } : null;
+}
+
+/** The conversation's item `item` as the message a new thread starts from; null while the phone does not hold it. */
+export function startFrom(items: readonly DeskItem[], first: FirstPost | null, item: number, bot: PhoneBot): StartMessage | null {
+  if (first?.item === item) return { item, author: first.author, text: first.text, mentions: [], attachments: first.attachments, at_unix_ms: first.at_ms };
+  const held = items.find((one) => one.id === item);
+  if (held?.kind === "user") return { item, author: held.author ?? { kind: "operator" }, text: held.text, mentions: held.mentions, attachments: held.attachments ?? [], at_unix_ms: held.at_ms };
+  return held?.kind === "reply" ? { item, author: { kind: "bot", id: bot.id, name: bot.name }, text: held.text, mentions: [], attachments: [], at_unix_ms: held.at_ms } : null;
+}
+
+/**
+ * An older computer's posts as messages of the room (contract B25): its bots keep a list of posts, each the start of one thread, so a
+ * post is a message named by its thread's number, whose line stands under it; its files are known by their count alone.
+ */
+export function postsOf(rows: readonly PhoneThreadRow[], files: (count: number) => string): DeskItem[] {
+  return rows.map((row): DeskItem => ({ kind: "user", id: row.number, text: row.text ?? row.title, at_ms: row.at_unix_ms, mentions: [], attachments: row.files > 0 ? [{ name: files(row.files), bytes: UNSENT_BYTES, path: "" }] : [], author: openerOf(row) }));
+}
+
+/** A page's items in the desktop conversation's shapes, with the job cards they name. */
+export function deskItemsOf(items: readonly PhoneItem[]): { items: DeskItem[]; jobs: Record<string, DeskJob> } {
   const shown = new Set(items.map((item) => item.id));
   const jobs: Record<string, DeskJob> = {};
   const desk = items.flatMap((item): DeskItem[] => {
     switch (item.kind) {
       case "user":
-        return [{ kind: "user", id: item.id, text: cutWords(item.text, item.truncated), at_ms: item.at_ms, mentions: [], attachments: item.files.map(fileOf), ...(item.connection !== undefined || item.from !== undefined ? { author: openerOf(item) } : {}) }];
+        return [{ kind: "user", id: item.id, text: cutWords(item.text, item.truncated), at_ms: item.at_ms, mentions: [], attachments: item.files.map(fileOf), ...(item.author !== undefined || item.connection !== undefined || item.from !== undefined ? { author: openerOf(item) } : {}) }];
       case "reply":
         return [{ kind: "reply", id: item.id, agent: item.agent, text: cutWords(item.text, item.truncated), at_ms: item.at_ms, state: item.state, thought_ms: null, lines: replyLines(item.progress ?? [], shown), ...(item.progress_cut ? { lines_cut: 1 } : {}), ...(item.end ? { end: item.end } : {}), mentions: item.sessions, missions: item.missions, ...(item.automations ? { automations: item.automations } : {}) }];
       case "letter":
-        return [{ kind: "letter", id: item.id, agent_id: "", pane_id: "", name: item.name, letter_kind: item.letter_kind, line: item.line, letter_id: String(item.id), at_ms: item.at_ms, agent_kind: item.agent_kind, mark: null }];
+        return [{ kind: "letter", id: item.id, agent_id: "", pane_id: "", name: item.name, letter_kind: item.letter_kind, line: item.line, letter_id: String(item.id), at_ms: item.at_ms, agent_kind: item.agent_kind, mark: null, ...(item.thread !== undefined ? { thread: item.thread } : {}) }];
       case "handed":
-        return [{ kind: "handed", id: item.id, agent_id: "", pane_id: "", name: item.name, project: null, letter_kind: item.letter_kind, line: item.line, letter_id: null, read: true, agent_kind: item.agent_kind, mark: null }];
+        return [{ kind: "handed", id: item.id, agent_id: "", pane_id: "", name: item.name, project: null, letter_kind: item.letter_kind, line: item.line, letter_id: null, read: true, agent_kind: item.agent_kind, mark: null, ...(item.thread !== undefined ? { thread: item.thread } : {}) }];
       case "answered":
         return [{ kind: "answered", id: item.id, agent_id: null, pane_id: "", name: item.name, sent: item.sent, ...(item.answer ? { answer: item.answer } : {}), ...(item.words !== undefined ? { words: item.words } : {}), at_ms: item.at_ms }];
       case "session_end":
@@ -145,6 +184,8 @@ export function deskPageOf(page: PhoneThreadPage, items: readonly PhoneItem[]): 
         return [{ kind: "approval", id: item.id, card: item.card, command: item.command, folder: null, reason: null, options: [], state: item.state, chosen: null, refusal: null }];
       case "notice":
         return PHONE_NOTICES.has(item.notice) ? [{ kind: "notice", id: item.id, notice: item.notice, agent: item.agent, detail: null }] : [];
+      case "switched":
+        return [{ kind: "profile", id: item.id, name: null, agent: item.agent }];
       case "job": {
         if (!item.title) return [];
         const job = jobOf(item);
@@ -156,10 +197,5 @@ export function deskPageOf(page: PhoneThreadPage, items: readonly PhoneItem[]): 
         return [];
     }
   });
-  const author = openerOf(page.row);
-  return {
-    first: { item: page.head.item, text: cutWords(page.head.text, page.head.truncated), mentions: [], attachments: page.head.files.map(fileOf), at_ms: page.head.at_unix_ms, replies: page.row.replies, author },
-    items: desk,
-    jobs,
-  };
+  return { items: desk, jobs };
 }

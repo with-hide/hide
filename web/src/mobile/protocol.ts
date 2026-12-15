@@ -17,7 +17,7 @@ import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
 import type { AskLine } from "../components/open-asks";
 import type { Notice as ListNotice } from "../notices";
-import type { DeskBotConversation, DeskThreadHeadFlags, DeskThreadOpener, DeskThreadStart } from "../generated/hided-ws";
+import type { DeskThreadHeadFlags, DeskThreadOpener, DeskThreadStart } from "../generated/hided-ws";
 import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskThreadAsk, DeskThreadRow, ThreadChoice } from "../snapshot";
 import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionNodeRepo, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
 
@@ -741,7 +741,11 @@ export type PhoneBot = {
   more: boolean;
   /** Its source conversations by number (mission-156), which the room's top line opens whether or not the frame carries their rows; absent from a Mac before them. */
   sources?: number[];
-  conversation?: DeskBotConversation | null;
+  /**
+   * Its lasting conversation: its number and revision, with its row, whose state moves without the revision, while the frame had
+   * room for it; null before the first message, absent from a computer whose bots keep a list of posts.
+   */
+  conversation?: { number: number; rev: number; row?: PhoneThreadRow } | null;
 };
 
 /** A thread's row in its bot's room (the desktop's `DeskThreadRow`, its first post cut to its title and its files to their count). */
@@ -823,6 +827,8 @@ export type PhoneItem =
   | { kind: "ask"; id: number; question: string; choices: string[]; session: string | null; at_ms: number; answer: DeskAskAnswer | null; replaced: boolean }
   | { kind: "approval"; id: number; card: DeskCardKind; command: string; state: DeskApprovalState }
   | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null }
+  /** Another agent went on with a blocked conversation or thread (contract, Q-5): the one that did. */
+  | { kind: "switched"; id: number; agent: DeskAgentId }
   | { kind: "job"; id: number; title: string | null; agent_kind: string | null; mark: RowMark | null };
 
 /** A page of a thread (`bot_thread` `read`): its row, its first post, its items oldest first and the replies waiting their turn. */
@@ -831,7 +837,9 @@ export type PhoneThreadMessage = { item: number; text: string; truncated?: boole
 export type PhoneThreadPage = {
   row: PhoneThreadRow;
   head: DeskThreadHeadFlags & PhoneThreadMessage;
+  /** The message of the bot's conversation it started from, which it heads with as a quote (contract B5); absent for one that started from none, and from a computer whose bots keep a list of posts. */
   start?: PhoneThreadMessage & { author: DeskThreadOpener; agent: DeskAgentId | null };
+  /** A conversation's page: the threads started from the messages it carries; `threads_more` when the frame left some out. */
   threads?: PhoneThreadRow[];
   threads_more?: true;
   items: PhoneItem[];

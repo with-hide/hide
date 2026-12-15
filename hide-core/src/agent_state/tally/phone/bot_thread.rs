@@ -344,6 +344,13 @@ pub enum PhoneItem {
         notice: DeskNotice,
         agent: Option<AdapterId>,
     },
+    /// Another agent went on with a conversation or a thread whose own was
+    /// blocked (`DeskItem::Profile` naming one), which is `agent`. A phone
+    /// before it passes the line by, as it does a model's change.
+    Switched {
+        id: u64,
+        agent: AdapterId,
+    },
     /// A session the thread started, as its card names it; none once the
     /// page carries no card for it.
     Job {
@@ -558,6 +565,11 @@ enum ItemIn {
     Job {
         id: u64,
         job_id: String,
+    },
+    Profile {
+        id: u64,
+        #[serde(default)]
+        agent: Option<AdapterId>,
     },
     /// A kind the phone does not draw (a model change) or one a later core
     /// adds.
@@ -1058,7 +1070,11 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 mark: card.and_then(|card| card.mark),
             }
         }
-        ItemIn::Other => return None,
+        ItemIn::Profile {
+            id,
+            agent: Some(agent),
+        } => PhoneItem::Switched { id, agent },
+        ItemIn::Profile { agent: None, .. } | ItemIn::Other => return None,
     })
 }
 
@@ -1320,6 +1336,21 @@ mod tests {
         assert!(!wire.to_string().contains("00000000000000a7"));
     }
 
+    /// The line where another agent went on (ADR 0066) reaches the
+    /// phone with that agent; a profile's own change stays the desktop's.
+    #[test]
+    fn the_agent_a_blocked_thread_went_on_with_reaches_the_phone() {
+        let wire = page(json!([
+            {"kind": "profile", "id": 7, "name": "work"},
+            {"kind": "profile", "id": 8, "name": null, "agent": "codex"}
+        ]));
+        let wire = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
+        assert_eq!(
+            wire["items"],
+            json!([{"kind": "switched", "id": 8, "agent": "codex"}])
+        );
+    }
+
     /// A stopped reply reaches the phone with the end the core wrote, which
     /// it draws as the desktop's end line; a reply without one carries none.
     #[test]
@@ -1482,6 +1513,7 @@ mod tests {
                 PhoneItem::Answered { .. } => "answered",
                 PhoneItem::Reply { .. } => "reply",
                 PhoneItem::Job { .. } => "job",
+                PhoneItem::Switched { .. } => "switched",
                 PhoneItem::Ask { .. } => "ask",
                 PhoneItem::SessionEnd { .. } => "session_end",
                 PhoneItem::MissionAnswer { .. } => "mission_answer",

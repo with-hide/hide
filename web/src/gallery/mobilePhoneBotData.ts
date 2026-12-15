@@ -1,0 +1,85 @@
+// A bot's lasting conversation on the phone as the approved drawing has it (14-1 to 14-5), for the gallery's `phone-bot-talk*`
+// scenes: what a computer's frames carry of it, with invented rows and no socket.
+
+import type { PhoneNotices, PhoneBot, PhoneBotAsk, PhoneItem, PhoneMission, PhoneThreadPage, PhoneThreadRow } from "../mobile/protocol";
+import { noticeItem } from "../noticeStandIn";
+import type { BotPage } from "../mobile/store";
+import type { DeskAgent } from "../snapshot";
+
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+
+export const TALK = 100;
+export const ASKING = 130;
+/** The message the drawing's new thread starts from. */
+export const START_ITEM = 7;
+
+const MODELS: DeskAgent[] = [
+  { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", profiles: [], models: [{ id: "opus", label: "Opus 5.5" }], efforts: [{ id: "high", label: "high" }] },
+  { id: "codex", label: "Codex", state: "ready", detail: null, signed_in: true, login_command: "codex login", profiles: [], models: [{ id: "gpt", label: "GPT-6.1" }], efforts: [] },
+];
+const PICK = { agent: "claude" as const, model: "opus", effort: "high", profile: null };
+
+const held = (thread: number, page: PhoneThreadPage): BotPage => ({ thread, page, state: "ok", stale: false, older: [], olderMore: false, olderReading: false, olderFailed: false });
+
+/** The frames and pages of the drawing's bot, its times counted back from now; `blocked` signs its agent out. */
+export function phoneBotTalk(blocked = false) {
+  const now = Date.now();
+  const row = (number: number, title: string, minutes: number, over: Partial<PhoneThreadRow> = {}): PhoneThreadRow => ({
+    number, bot: "marketing", at_unix_ms: now - minutes * MINUTE, last_at_unix_ms: now - minutes * MINUTE, moved_at_unix_ms: now - minutes * MINUTE, last_reply_at_unix_ms: now - minutes * MINUTE,
+    agent: "claude", title, text: title, files: 0, replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, line: null, ...over,
+  });
+  const from = (item: number, opened_by: "operator" | "bot" = "bot") => ({ origin: { conversation: TALK, item, opened_by, asked_in: "conversation" as const } });
+  const asking = row(ASKING, "첫 장면 정하기", 3, { ...from(3), state: "asking", mark: "turn" });
+  const working = row(129, "지난 영상 댓글 분석", 2, { ...from(3), state: "thinking", mark: "going", working_line: "댓글 86개를 주제별로 나누는 중", replies: 0 });
+  const mission = row(131, "예고편 만들기", 4, { ...from(9), state: "working", mark: "waiting", missions: ["mission-trailer"] });
+  const rows: PhoneThreadRow[] = [
+    row(124, "채널 소개 글 다듬기", 3 * 24 * 60, { line: { kind: "text", text: "짧은 버전으로 바꿈" } }),
+    row(125, "경쟁 채널 구독자 변화", 3 * 24 * 60 - 30, { line: { kind: "text", text: "세 곳 모두 조금씩 늘어남" } }),
+    row(126, "12월 영상 일정 짜기", 3 * 24 * 60 - 60, { line: { kind: "text", text: "네 편, 매주 목요일 공개" } }),
+    row(127, "썸네일 문구 후보", 25 * 60, { line: { kind: "text", text: "두 번째 문구로 정함" } }),
+    row(128, "새 댓글 확인 · 12-14", 24 * 60 + 20, { line: { kind: "text", text: "새로 답할 댓글 없음" }, automation: "새 댓글 확인" }),
+    working, asking, mission,
+    row(90, "댓글에 뭐라고 답할지", 12, { source: "hotkey", line: { kind: "text", text: "짧게 고맙다고 해요" } }),
+    ...["이번 주 조회수 보내 줘", "다음 공개일 확인", "채널 소개 글 보내 줘", "지난달 영상 목록"].map((title, index) => row(112 - index, title, 60 + index * 2_000, { outside: "connection", connection: "Hermes" })),
+  ].sort((a, b) => a.number - b.number);
+  const at = (minutes: number) => now - minutes * MINUTE;
+  const said = (id: number, minutes: number, text: string): PhoneItem => ({ kind: "user", id, text, at_ms: at(minutes), mentions: [], files: [] });
+  const reply = (id: number, minutes: number, text: string): PhoneItem => ({ kind: "reply", id, agent: "claude", text, at_ms: at(minutes), state: "done", sessions: [], missions: [] });
+  const items: PhoneItem[] = [
+    { ...reply(1, 0, "결과가 안 보여서 약해요. “3일 만에”처럼 숫자를 넣으면 나아질 거예요."), at_ms: now - DAY } as PhoneItem,
+    said(2, 12, "다음 영상은 봇 자동화로 가자. 지난 영상 반응 보고 구성 좀 잡아 줘."),
+    reply(3, 11, "영상 시작을 어떻게 할지 같이 정하면 좋겠어요. 그동안 지난 영상 댓글을 살펴볼게요."),
+    said(6, 10, "사람들이 제일 궁금해하는 게 뭐야?"),
+    reply(START_ITEM, 10, "아직 보는 중인데, “자고 일어나면 봇이 뭘 해 놓을 수 있나요?”라는 질문이 자주 보여요."),
+    said(8, 8, "오 좋다. 예고편도 하나 만들어 줘."),
+    reply(9, 8, "30초짜리로 만들게요."),
+  ];
+  const talkRow = row(TALK, "마케팅", 8, { source: "conversation", blocked: blocked ? "signed_out" : null });
+  const bot: PhoneBot = {
+    id: "marketing", name: "마케팅", default: false, look: { animal: "fox", color: "slate" }, agent: "claude", model: "Opus 5.5", effort: "high", selection: PICK, unread: false, turn: true, counts: { asking: 1, reads: 0, active: 2 }, more: false, rows_rev: 1, sources: [90],
+    conversation: { number: TALK, rev: 1, row: talkRow },
+  };
+  const head = { item: 1, text: "", mentions: [], files: [], at_unix_ms: at(0) };
+  const talk = held(TALK, { row: talkRow, head: { ...head, is_start: true }, items, more: false, queued: [], selection: PICK });
+  const ask: PhoneBotAsk = { id: `desk:${ASKING}:2`, thread: ASKING, bot: "marketing", title: asking.title, since_unix_ms: at(3), ask: { kind: "bot", line: "실제 사례와 기능 소개 중 어느 쪽으로 시작할까요?" } };
+  const thread = held(ASKING, {
+    row: asking, head: { ...head, item: 1, author: { kind: "bot", id: "marketing", name: "마케팅" } },
+    start: { item: 3, text: "영상 시작을 어떻게 할지 같이 정하면 좋겠어요. 그동안 지난 영상 댓글을 살펴볼게요.", mentions: [], files: [], at_unix_ms: at(11), author: { kind: "bot", id: "marketing", name: "마케팅" }, agent: "claude" },
+    items: [
+      reply(2, 11, "처음 10초를 두 가지로 생각해 봤어요. “자는 동안 뭘 해 주나요?”라는 댓글이 많아서, 저는 아침에 받은 결과부터 보여 주는 쪽을 추천해요."),
+      { kind: "ask", id: 4, question: "처음 10초를 어떻게 시작할까요?", choices: ["실제 사례로 시작", "기능 소개로 시작"], session: null, at_ms: at(10), answer: null, replaced: false },
+    ],
+    more: false, queued: [], selection: PICK, context: { used: 12_000, size: 200_000 },
+  });
+  const place = (number: number) => ({ kind: "bot" as const, device: "local", bot: "marketing", thread: number });
+  const notices: PhoneNotices = { omitted: 0, needs_you: 1, items: [noticeItem("bot_thread_asks", place(ASKING), "needs_you"), noticeItem("bot_thread_working", place(129), "working"), noticeItem("bot_thread_working", place(131), "working")] };
+  return { bot, bots: { bots: [bot], agents: MODELS.map((agent) => (blocked && agent.id === "claude" ? { ...agent, signed_in: false } : agent)), rows, omitted: 0, asks: [ask], unreadable: false }, talk, thread, notices };
+}
+
+/** The mission under `예고편 만들기`: two of five steps done, one at work. */
+export function trailerMission(like: PhoneMission): PhoneMission {
+  const step = like.nodes[0]!;
+  const node = (key: string, title: string, status: PhoneMission["nodes"][number]["status"]) => ({ ...step, key, title, status });
+  return { ...like, id: "mission-trailer", title: "30초 예고편", status: "running", decision: null, question: null, answer: null, asks: undefined, nodes: [node("a", "대본", "done"), node("b", "장면 고르기", "done"), node("c", "자막 넣는 중", "working"), node("d", "음악", "planned"), node("e", "내보내기", "planned")] };
+}

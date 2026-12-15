@@ -46,6 +46,7 @@ import { JOINED_ROOM, messageGroups, ThreadMessage, useMessageHover, type Messag
 import { NewSessionLine } from "../conversation/new-session-line";
 import { onRail, RailEnd, RailItem, RailLetter, RailLetterLine, railLinks, RailProgress, RailRun, standsApart, type RailLink, type RailSize } from "../conversation/rail";
 import { useSentPictures, type PictureReads } from "../../sentPictures";
+import { useLongPress } from "../../lib/useLongPress";
 import { useOnScreen } from "../../lib/useOnScreen";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
 import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ToolLineView } from "../conversation/tool-lines";
@@ -396,6 +397,8 @@ export type ReplyChipSource = {
   useAutomation: (id: string) => MentionedAutomation | null;
   useZone: () => string | undefined;
   useOpens: () => (mention: DeskMention) => boolean;
+  /** A thread a letter names: its title, and the bot's name when it is that bot's lasting conversation; null for one the screen does not hold. */
+  useThread: (thread: number) => { title: string; conversationOf: string | null } | null;
 };
 
 const OPENS_ALL = () => true;
@@ -408,6 +411,11 @@ const WINDOW_CHIPS: ReplyChipSource = {
   useAutomation: (id) => useShellStore((s) => s.automations?.items.find((one) => one.id === id) ?? null),
   useZone: () => useShellStore((s) => s.automations?.zone),
   useOpens: () => OPENS_ALL,
+  useThread: (thread) => {
+    const row = useShellStore((s) => threadRow(thread, s.deskThreads));
+    const conversationOf = useShellStore((s) => (conversationBot(s.deskThreads, thread) !== null && row ? rowBotFace(row, s.desk).name : null));
+    return row ? { title: row.title, conversationOf } : null;
+  },
 };
 
 export const ReplyChips = createContext<ReplyChipSource>(WINDOW_CHIPS);
@@ -887,12 +895,13 @@ function markedWords(onMention: (mention: DeskMention) => void): (text: string) 
 function TalkPeer({ thread, name, onMention }: { thread: number; name: string; onMention: (mention: DeskMention) => void }) {
   const { t, i18n } = useInterfaceTranslation();
   const gone = useContext(GoneThreads);
-  const row = useShellStore((s) => threadRow(thread, s.deskThreads));
-  const bot = useShellStore((s) => (conversationBot(s.deskThreads, thread) !== null && row ? rowBotFace(row, s.desk).name : null));
-  const words = bot !== null ? t("desk.talk.conversationOf", { who: withParticle(bot, "with", i18n.language) }) : `#${thread} ${row?.title ?? name}`;
+  const held = useContext(ReplyChips).useThread(thread);
+  const bot = held?.conversationOf ?? null;
+  const title = held?.title ?? name;
+  const words = bot !== null ? t("desk.talk.conversationOf", { who: withParticle(bot, "with", i18n.language) }) : `#${thread} ${title}`;
   return gone.has(thread)
     ? <span className="opacity-(--opacity-secondary)" title={t("desk.mention.threadGone")} data-letter-thread-gone={thread}>{words}</span>
-    : <Button variant="text" size="inline" className="max-w-full justify-start truncate hover:underline" onClick={() => onMention({ kind: "thread", id: String(thread), name: row?.title ?? name })} data-letter-thread={thread}>{words}</Button>;
+    : <Button variant="text" size="inline" className="max-w-full justify-start truncate hover:underline" onClick={() => onMention({ kind: "thread", id: String(thread), name: title })} data-letter-thread={thread}>{words}</Button>;
 }
 
 /** The kinds of letter whose word stands before its note: what it wants of the other side. */
@@ -908,7 +917,8 @@ function DeskLetter({ item, letter, open, onToggle, onOpen, onMention, link }: {
   const size = useRailSize();
   // A letter to a thread tells it something; every other one, the conversation's own answer to its bot too, is sent.
   const sent = item.kind === "handed";
-  const toThread = useShellStore((s) => sent && item.thread !== undefined && conversationBot(s.deskThreads, item.thread) === null);
+  const peer = useContext(ReplyChips).useThread(item.thread ?? 0);
+  const toThread = sent && item.thread !== undefined && (peer?.conversationOf ?? null) === null;
   const name = item.thread !== undefined
     ? <TalkPeer thread={item.thread} name={item.name} onMention={onMention} />
     : <SessionChip session={letter.peer ?? handedSession(item)} look="plain" status onPress={sessionPress(onOpen, item.pane_id)} />;
@@ -1066,6 +1076,32 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
 export type MessageLines = { under: (item: number) => ReactNode; tail: ReactNode };
 
 /**
+ * The phone's way to a message's tools (contract B6, drawing 14-2): held, `onHold` is told the message, which stands raised on a card
+ * over the page's dim while `item` names it, moved up by `lift` pixels where the sheet would cover it.
+ */
+export type MessageHold = { item: number | null; lift: number; onHold: (post: QuotedPost) => void };
+
+/** A held message's row, over the dim of the sheet its hold opened (`ui/sheet.tsx`, z-50) and under the sheet itself (`MessageSheet`, z-60). */
+const RAISED = "z-55";
+const raisedAt = (hold: MessageHold | undefined, item: number | undefined) => (hold && item !== undefined && hold.item === item && hold.lift > 0 ? { transform: `translateY(${-hold.lift}px)` } : undefined);
+
+/**
+ * A message that a hold opens (`MessageHold`), its words left to the hold rather than to the browser's own selection. Raised, it
+ * stands on a card that leaves the words where they are; its row stands over the sheet's dim (`RAISED`).
+ */
+function HeldMessage({ hold, post, children }: { hold: MessageHold | undefined; post: QuotedPost | null; children: ReactNode }) {
+  const press = useLongPress(hold && post ? () => hold.onHold(post) : null);
+  if (!hold || !post) return <>{children}</>;
+  const raised = hold.item === post.item;
+  return (
+    <div {...press} className="relative isolate select-none [-webkit-touch-callout:none] [&_*]:select-none" data-desk-message-hold={post.item} data-desk-message-raised={raised ? "true" : undefined}>
+      {raised ? <span aria-hidden="true" className="absolute inset-y-0 inset-x-sm -z-10 rounded-lg bg-raised shadow-modal" /> : null}
+      {children}
+    </div>
+  );
+}
+
+/**
  * A thread's conversation (D-17, D-39, D-75, B7-B16; Doop page `가독성 (Slack처럼) 12-03`, ThreadMsg): the first post
  * whole with `답글 N` under it, then every message at the left with its writer's face, name and time, a writer's
  * messages minutes apart grouped. Each answer is drawn as a session's conversation is, by the same rule and parts
@@ -1074,7 +1110,7 @@ export type MessageLines = { under: (item: number) => ReactNode; tail: ReactNode
  * the cards and the notices where they came, in the bot's message; a model change a line between messages. `live` is
  * the answer still arriving; `working`, when given, is the owl at the foot with the call running now under it.
  */
-export function DeskChat({ items, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, size = "desktop", named, days = false, lines, ...actions }: {
+export function DeskChat({ items, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, size = "desktop", named, days = false, lines, hold, ...actions }: {
   items: readonly DeskItem[];
   /**
    * The phone draws the conversation at its size (`RailSize`). `window`, the small ask window (Doop 리디자인 ②): the operator's
@@ -1088,6 +1124,8 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   days?: boolean;
   /** What stands under messages: the lines of the threads started from them (contract B5). */
   lines?: MessageLines;
+  /** A message held by a finger, where a message's tools are a sheet (the phone): which one is raised now, and what a hold does. */
+  hold?: MessageHold;
   /** The thread's first post, drawn whole above its replies with `답글 N` under it. */
   first?: { item: number; text: string; mentions: readonly DeskMention[]; attachments: readonly DeskAttachment[]; at_ms: number; replies: number; /** Who wrote it: an automation or an outside connection stands under its name (PRD bot-automation B9, external-connections B11); none is the operator's. */ author?: PostAuthor } | null;
   /** The bot the replies are written as: its face, its name, and the agent a message names none of runs on; Hide's when absent. */
@@ -1186,14 +1224,10 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
     return bringToMiddle(() => anchored(key));
   }, [goPress]);
   const foundEnd = (key: string) => setFound((now) => (now?.key === key ? null : now));
-  const replyPosts = useMemo(() => {
-    const byKey = new Map<string, { post: QuotedPost; actions: DeskPostMenu }>();
-    if (!posts) return byKey;
-    for (const item of items) {
-      if (item.kind === "reply") byKey.set(`r${item.id}`, { post: { item: item.id, who: posts.bot, at_ms: item.at_ms, text: item.text, mentions: replyMentions(item) }, actions: posts });
-    }
-    return byKey;
-  }, [items, posts]);
+  const replyBy = posts?.bot ?? (hold ? (bot?.name ?? null) : null);
+  // Each kept reply as a post by its turn's key, for its menu, its tools or its hold.
+  const replies = useMemo(() => new Map<string, QuotedPost>(replyBy === null ? [] : items.flatMap((item) => (item.kind === "reply" ? [[`r${item.id}`, { item: item.id, who: replyBy, at_ms: item.at_ms, text: item.text, mentions: replyMentions(item) }] as const] : []))), [items, replyBy]);
+  const replyPosts = useMemo(() => new Map([...(posts ? replies : [])].map(([key, post]) => [key, { post, actions: posts! }] as const)), [replies, posts]);
   // A hit on a reply lights the first of its rows of words that holds the term, and the row of the list it stands in.
   const lit = useMemo(() => (hit ? foundIn(built.rows, hit) : null), [built.rows, hit]);
   const context: RowContext = { jobs, open, onToggle, items: built.items, working, actions, post: (key) => replyPosts.get(key), found: lit?.words && hit ? { row: lit.words, term: hit.term } : null };
@@ -1298,6 +1332,13 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
     const reply = row.kind === "segment" ? replyPosts.get(row.segment.source.key) : undefined;
     return reply ? quoteTools(reply.post, reply.actions) : null;
   };
+  /** The message a row belongs to, as a hold opens it: mine, or the answer the row came in; none for a line between messages. */
+  const heldPost = (row: DeskRow): QuotedPost | null => {
+    if (!hold) return null;
+    if (row.kind === "item" && row.item.kind === "user") return { item: row.item.id, who: toldBy(row.item.author), at_ms: row.item.at_ms, text: row.item.text, mentions: row.item.mentions };
+    const turn = row.kind === "item" ? row.turn : row.kind === "segment" ? row.segment.source.key : undefined;
+    return (turn === undefined ? undefined : replies.get(turn)) ?? null;
+  };
   const head = first ? { item: first.item, who: toldBy(first.author), at_ms: first.at_ms, text: first.text, mentions: first.mentions } : null;
   // A quote's press: one of another thread (`인용해 말하기`) opens that thread, as its chip does; one of this conversation goes to the message while it is held.
   const quotePress = (text: string) => {
@@ -1380,12 +1421,14 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
       {first && head ? (
         <>
           {days ? <DayCaption at={first.at_ms} className="px-lg" /> : null}
-          <li className="relative isolate flex min-w-0 flex-col rounded-md" data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found?.key === String(first.item) ? "true" : undefined} data-desk-found={hit?.item === first.item || undefined}>
+          <li className={cn("relative isolate flex min-w-0 flex-col rounded-md", hold?.item === first.item && RAISED)} style={raisedAt(hold, first.item)} data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found?.key === String(first.item) ? "true" : undefined} data-desk-found={hit?.item === first.item || undefined}>
             {found?.key === String(first.item) ? <FoundWash press={found.press} onEnd={() => foundEnd(String(first.item))} /> : null}
+            <HeldMessage hold={hold} post={head}>
             <ThreadMessage face={inWindow ? null : <AuthorFace author={first.author} bot={writer.face} agent={writer.agent} />} name={<AuthorName author={first.author} />} at={first.at_ms} grouped={false} ends size={messageSize} tools={posts ? quoteTools(head, posts) : null} data-desk-message={first.author && first.author.kind !== "operator" ? first.author.kind : "me"}>
               <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} onFind={quotePress(first.text)} found={hit?.item === first.item ? hit.term : null} picked={named?.get(first.item) ?? null} />
               {lines?.under(first.item) ?? null}
             </ThreadMessage>
+            </HeldMessage>
           </li>
           {first.replies > 0 && !inWindow ? (
             <li className="px-lg pt-md pb-xs"><RuleLine align="start" tone="count" data-desk-thread-count={String(first.replies)}>{t("desk.list.replies", { count: first.replies })}</RuleLine></li>
@@ -1398,6 +1441,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         const day = days ? dayOver(index) : null;
         const { grouped, ends, at, head, timed } = groups[index]!;
         const linked = links[index]!;
+        const held = heldPost(row);
         const body = row.kind === "item" ? own(row.item, row.index, linked[0]!)
           : row.kind === "segment" ? row.segment.rows.map((one, at) => {
             const link = linked[at]!;
@@ -1421,9 +1465,9 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         const line = (
           // A grouped message of mine or a card stands a step under the one before, inside the message; a reply's rows
           // carry their own gaps.
-          <li key={row.key} className={cn("relative isolate flex min-w-0 flex-col rounded-md", inWindow && (grouped ? "pt-sm" : "not-first:pt-lg"))} data-scroll-anchor={row.key} data-desk-quoted={found?.key === row.key ? "true" : undefined} data-desk-found={lit?.list === row.key || undefined}>
+          <li key={row.key} className={cn("relative isolate flex min-w-0 flex-col rounded-md", inWindow && (grouped ? "pt-sm" : "not-first:pt-lg"), held !== null && hold?.item === held.item && RAISED)} style={raisedAt(hold, held?.item)} data-scroll-anchor={row.key} data-desk-quoted={found?.key === row.key ? "true" : undefined} data-desk-found={lit?.list === row.key || undefined}>
             {found?.key === row.key ? <FoundWash press={found.press} onEnd={() => foundEnd(row.key)} /> : null}
-            {by === null ? body : <ThreadMessage face={inWindow && posted(by) ? null : faceOf(by)} name={nameOf(by)} at={at} grouped={grouped} ends={ends} size={messageSize} live={row.kind === "segment" ? row.segment.source.live : row.kind !== "item" && row.source.live} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} tools={toolsOf(row)} data-desk-message={by.key}>{body}{under[index]}</ThreadMessage>}
+            {by === null ? body : <HeldMessage hold={hold} post={held}><ThreadMessage face={inWindow && posted(by) ? null : faceOf(by)} name={nameOf(by)} at={at} grouped={grouped} ends={ends} size={messageSize} live={row.kind === "segment" ? row.segment.source.live : row.kind !== "item" && row.source.live} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} tools={toolsOf(row)} data-desk-message={by.key}>{body}{under[index]}</ThreadMessage></HeldMessage>}
           </li>
         );
         return day === null ? line : <Fragment key={row.key}><li><DayCaption at={day} className="px-lg" /></li>{line}</Fragment>;

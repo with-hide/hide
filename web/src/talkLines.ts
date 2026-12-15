@@ -6,8 +6,8 @@ import type { TFunction } from "i18next";
 import { threadTurnLine, type DeskJob, type ThreadTurnLine } from "./desk";
 import { botThreads } from "./deskBots";
 import { previewText } from "./deskThreads";
-import { deskAskLine } from "./ownAsks";
-import type { DeskLiveTurn, DeskThreadAsk, DeskThreadBlocked, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+import { deskAskLine, type DeskAskWords } from "./ownAsks";
+import type { DeskLiveTurn, DeskThreadBlocked, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 
 /** Bot `bot`'s lasting conversation; null before its first message. */
 export function conversationRow(section: Pick<DeskThreadsSection, "bots"> | null | undefined, bot: string): DeskThreadRow | null {
@@ -68,6 +68,9 @@ export function shownLines(rows: readonly DeskThreadRow[], open: number | null, 
   return { shown, folded: rows.length - shown.length };
 }
 
+/** What a line reads of its thread's 내 차례 line: the words, and since when. */
+export type LineAsk = { ask: DeskAskWords; since_unix_ms: number };
+
 /** How a line reads: the colour its second line takes, and whether its title stands back. */
 export type LineTone = "ask" | "read" | "stop" | "quiet";
 
@@ -87,7 +90,7 @@ const BLOCKED = {
  * not installed), what it asks, read or not, its agent's turn or its wait for a seat, that its answer did not finish,
  * else Hide AI's line about its last reply. `ask` is its 내 차례 line, `resting` the same one once read.
  */
-export function lineWords(row: DeskThreadRow, at: { ask: DeskThreadAsk | null; resting: DeskThreadAsk | null; live: DeskLiveTurn | null; agent: string; jobs: Readonly<Record<string, DeskJob>> }, t: TFunction<"translation">): LineWords {
+export function lineWords(row: DeskThreadRow, at: { ask: LineAsk | null; resting: LineAsk | null; live: DeskLiveTurn | null; agent: string; jobs: Readonly<Record<string, DeskJob>> }, t: TFunction<"translation">): LineWords {
   const held = heldUp(row);
   if (held !== null) return { tone: "ask", text: t(BLOCKED[held], { agent: at.agent }), turn: null };
   if (at.ask) return { tone: "ask", text: deskAskLine(at.ask, t), turn: null };
@@ -99,7 +102,7 @@ export function lineWords(row: DeskThreadRow, at: { ask: DeskThreadAsk | null; r
 }
 
 /** When a line's thread last moved, which its end says; null while its agent works or waits, whose line counts by itself. */
-export function lineAt(row: DeskThreadRow, words: LineWords, ask: DeskThreadAsk | null): number | null {
+export function lineAt(row: DeskThreadRow, words: LineWords, ask: LineAsk | null): number | null {
   if (words.turn) return null;
   return ask?.since_unix_ms ?? row.moved_at_unix_ms ?? row.last_reply_at_unix_ms ?? row.last_at_unix_ms;
 }

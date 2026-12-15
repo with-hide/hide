@@ -8,7 +8,7 @@
 // being written comes through `desk_live`.
 
 import { ThreadPostHint } from "./thread-post-hint";
-import { ArrowUpRightIcon, ChevronLeftIcon, FolderIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, XIcon } from "lucide-react";
+import { ArrowUpRightIcon, FolderIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ENDED_JOB_STATES, textMentions } from "../../desk";
 import { keepThreadWindow } from "../../threadHistory";
@@ -26,7 +26,6 @@ import { UnseenMark } from "./desk-job-card";
 import { MarkWithCornerDot } from "../bot-mark";
 import { RowButton } from "../ui/row-button";
 import { Hint, Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
-import { Elapsed } from "../elapsed";
 import { threadTabName } from "../../threadTabs";
 
 /** What the window holds of a thread's body: being read, read, refused as gone (B45), or not read. */
@@ -307,8 +306,8 @@ export function ThreadFolderPick({ folders, shown, onPick }: { folders: readonly
   );
 }
 
-/** What both sizes of the head carry. */
-type HeadBase = {
+/** What the thread's head carries. */
+type ThreadHeadProps = {
   thread: number;
   /** Its title: Hide AI's, else its first post's first line (PRD bot-thread-analysis D-05, B1, B3). */
   title: string;
@@ -317,11 +316,6 @@ type HeadBase = {
   /** `파일`; null for a thread with no project listed. */
   files: ReactNode;
   onClose: () => void;
-};
-
-/** The window's head: one row (operator decision 2026-12-09, thread #66, frame 1). */
-type DesktopHead = HeadBase & {
-  size?: "desktop";
   /** Its first post as the title's hover shows it (`threadPost`, B2); null for none. */
   post?: string | null;
   /** The title pressed: the conversation goes to the message the thread started from (contract B23); null for one that started from none. */
@@ -333,67 +327,27 @@ type DesktopHead = HeadBase & {
 };
 
 /**
- * The phone's page head (operator 2026-12-07): two rows at its text size under the notch, `‹` leading the first row
- * where the window's ✕ ends it, since a phone page goes back rather than closes, and each press a finger's height.
- */
-type PhoneHead = HeadBase & {
-  size: "phone";
-  face: ReactNode;
-  replies: number;
-  /** When its newest reply came, else its post; the time the second row ends with. */
-  at: number;
-  /** `뷰 N`, the missions and the pull requests its sessions made; null when they made none. */
-  made: ReactNode;
-};
-
-/**
- * The thread's head. In the window it is one row (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page
+ * The thread's head in the window, one row (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page
  * rDxwRPDU0I, frame 1): at its left end the panel toggle, which opens and folds the left with the thread's list, and
  * `파일`, which turns that list's column into the file tree and back, both at the edge the left opens at; then
  * `#n <its title>`, its first post on hover; then the mission and PR chips, which open the left at their line of the list; then
- * `작업공간 ↗` and `✕`, which goes back to 개요. On the phone it keeps its two rows: `‹`, the bot's face, the title and
- * `파일`, then `작업공간 ↗`, what the sessions made and `답글 n · <time>`. A session's pane head starts its second row
- * with `#n`, back here (`PaneThreadChip`), so the two heads point at each other.
+ * `작업공간 ↗` and `✕`, which goes back to 개요. The phone's is its page head (`PageHead`). A session's pane head starts its
+ * second row with `#n`, back here (`PaneThreadChip`), so the two heads point at each other.
  */
-export function ThreadHead(props: DesktopHead | PhoneHead) {
+export function ThreadHead({ thread, title, workspace, files, onClose, post = null, onStart = null, panel, chips }: ThreadHeadProps) {
   const { t } = useInterfaceTranslation();
-  const { thread, title, workspace, files, onClose } = props;
   const name = threadTabName(thread, title);
-  if (props.size === "phone") {
-    return (
-      <header className="phone-safe-top flex shrink-0 flex-col border-b border-border bg-background pb-sm" data-desk-thread-top={thread} data-desk-thread-size="phone">
-        <div className="flex min-w-0 items-center gap-xs pt-sm pr-lg pl-xs" data-desk-thread-head-row="1">
-          <Button variant="ghost" size="icon" aria-label={t("common.back")} className="size-(--size-touch-target) shrink-0 text-foreground" data-desk-thread-close="back" onClick={onClose}>
-            <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-lg)" />
-          </Button>
-          {props.face}
-          <h1 className="min-w-0 flex-1 truncate text-title font-semibold text-foreground" title={name} data-desk-thread-title={thread}>{name}</h1>
-          {files}
-        </div>
-        <div className="flex min-w-0 items-center gap-sm pr-lg pl-[calc(var(--size-touch-target)+var(--spacing-xs))] text-body text-muted-foreground" data-desk-thread-head-row="2">
-          {workspace ? <WorkspaceChip {...workspace} /> : null}
-          {/* A narrow phone wraps what the sessions made, as an agent's detail wraps its chips, rather than cut one. */}
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-xs gap-y-xxs" data-desk-shelf-made="true">{props.made}</div>
-          <span className="flex shrink-0 items-center gap-xxs whitespace-nowrap" data-desk-thread-replies-at={props.replies}>
-            {t("desk.panel.replies", { count: props.replies })}
-            <span aria-hidden="true">·</span>
-            <Elapsed since={props.at} />
-          </span>
-        </div>
-      </header>
-    );
-  }
   return (
     <header className="@container/pane flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border bg-sidebar pl-xs pr-xs text-caption" data-desk-thread-top={thread} data-desk-thread-head-row="1">
-      {props.panel}
+      {panel}
       {files}
-      <ThreadPostHint post={props.post ?? null} label={name} reveals>
+      <ThreadPostHint post={post} label={name} reveals>
         <h2 className="flex min-w-0 flex-1 gap-xs truncate pl-xxs text-body font-semibold text-foreground" data-desk-thread-title={thread}>
-          <StartPress onPress={props.onStart ?? null}><span className="shrink-0 text-muted-foreground">#{thread} </span><span className="min-w-0 truncate">{title}</span></StartPress>
+          <StartPress onPress={onStart}><span className="shrink-0 text-muted-foreground">#{thread} </span><span className="min-w-0 truncate">{title}</span></StartPress>
         </h2>
       </ThreadPostHint>
       {/* The chips give way before the title: past their share a mission chip's name is cut short, its whole in its hint. */}
-      <div className="flex min-w-0 max-w-[45%] shrink items-center gap-xs overflow-hidden text-muted-foreground" data-desk-thread-chips="true">{props.chips}</div>
+      <div className="flex min-w-0 max-w-[45%] shrink items-center gap-xs overflow-hidden text-muted-foreground" data-desk-thread-chips="true">{chips}</div>
       {workspace ? <WorkspaceChip {...workspace} /> : null}
       <Hint label={t("desk.panel.close")}>
         <Button variant="ghost" size="icon-sm" className="shrink-0 text-muted-foreground" aria-label={t("desk.panel.close")} data-desk-thread-close="true" onClick={onClose}><XIcon /></Button>
