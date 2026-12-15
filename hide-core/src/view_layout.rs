@@ -365,6 +365,15 @@ impl Display {
         )
     }
 
+    /// Whether this is a card that lives only as long as what it stands
+    /// beside, so it is never written to the stored file and leaves with its
+    /// desk: a run's summary, which the core places again, and a session's
+    /// tab, which one press opens again and which stands beside a pane a
+    /// restart may not bring back.
+    pub fn is_passing_card(&self) -> bool {
+        self.is_run_summary() || matches!(self.card, Some(crate::model::DetailItem::Session { .. }))
+    }
+
     /// A shell-owned new-tab page; no native page exists until navigation.
     pub fn is_new_tab(&self) -> bool {
         self.kind == DisplayKind::Browser && self.url.is_none()
@@ -796,13 +805,12 @@ impl Layout {
         }
     }
 
-    /// Takes every run summary card out, as the stored file wants the tree:
-    /// the core places the card again when the run's screen shows the run,
-    /// so it is never written. Returns how many went.
-    pub fn remove_run_summaries(&mut self) -> usize {
+    /// Takes every passing card out (`Display::is_passing_card`), as the
+    /// stored file wants the tree. Returns how many went.
+    pub fn remove_passing_cards(&mut self) -> usize {
         let gone: Vec<String> = self
             .displays()
-            .filter(|display| display.is_run_summary())
+            .filter(|display| display.is_passing_card())
             .map(|display| display.id.clone())
             .collect();
         for id in &gone {
@@ -1423,7 +1431,7 @@ mod tests {
         );
         assert!(!empty.holds_views_beyond_run_summary());
 
-        assert_eq!(layout.remove_run_summaries(), 1);
+        assert_eq!(layout.remove_passing_cards(), 1);
         assert!(layout.display(&summary_id).is_none());
         assert_eq!(layout.display_count(), 2);
     }

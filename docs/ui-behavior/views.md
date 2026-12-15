@@ -96,7 +96,8 @@ A session already drawn in an Agent tab on screen is gone to instead of opened; 
 In focus mode the other panes of the tab are out of sight, so one of them opens as a tab too.
 The tab belongs to the pane it was opened beside (`owner_pane`), so focus mode keeps that pane at the left with the tab on its strip; that pane's `뷰 N` does not count it.
 The tab follows its session (`hide-core/src/runtime/session_cards.rs`): woken in another pane it shows that one, asleep with no pane it offers `에이전트 깨우기`, on a machine that is away it waits, and once its pane is gone the tab becomes its record.
-A connected device's session opens the same way, and the tab is kept across a restart as every View is.
+A connected device's session opens the same way.
+The tab is not kept across a restart of Hide, and it goes with its desk when that Agent tab closes rather than moving to the desk in front; the session itself runs on, one press away.
 
 ## Opening, preview, and Open to the side
 

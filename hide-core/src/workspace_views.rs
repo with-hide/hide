@@ -760,9 +760,10 @@ impl WorkspaceView {
         let tray = self.trays.remove(index);
         let heir = if heir == tab { PENDING_TRAY } else { heir };
         for display in tray.layout.displays().cloned().collect::<Vec<_>>() {
-            // A run's summary card is the run's alone: it is made again
-            // where the run is shown, never inherited or shelved.
-            if display.is_run_summary() {
+            // A run's summary card is the run's alone, made again where the
+            // run is shown, and a session's tab stands beside a pane of this
+            // tab: neither is inherited or shelved.
+            if display.is_passing_card() {
                 continue;
             }
             if !display.operator && !display.openers.is_empty() {
@@ -1260,13 +1261,15 @@ fn settle(
         if external > 0 {
             notes.push(format!("{external} outside-file views had no grant"));
         }
-        // No build writes a run's summary card either: the core places it.
-        let summaries: usize = view
+        // No build writes a run's summary card or a session's tab either.
+        let passing: usize = view
             .layouts_mut()
-            .map(|layout| layout.remove_run_summaries())
+            .map(|layout| layout.remove_passing_cards())
             .sum();
-        if summaries > 0 {
-            notes.push(format!("{summaries} run summary cards were stored"));
+        if passing > 0 {
+            notes.push(format!(
+                "{passing} run summary or session cards were stored"
+            ));
         }
         for layout in view.layouts_mut() {
             notes.extend(layout.repair());
@@ -1401,12 +1404,12 @@ pub fn save(path: &Path, views: &WorkspaceViews) -> Result<(), String> {
         .map_err(|_| "Workspace view state directory could not be prepared".to_owned())?;
     // An outside file's tab lives as long as the desktop host's grant, which
     // ends with the app: it is never written (PRD outside-path-in-hide D-07).
-    // A run's summary card is the core's to place where the run is shown, so
-    // it is never written either.
+    // A run's summary card and a session's tab are never written either
+    // (`Display::is_passing_card`).
     let kept: Vec<WorkspaceView>;
     let workspaces = if views.workspaces.iter().any(|view| {
         view.views().any(|display| {
-            display.kind == crate::view_layout::DisplayKind::External || display.is_run_summary()
+            display.kind == crate::view_layout::DisplayKind::External || display.is_passing_card()
         })
     }) {
         kept = views
@@ -1416,7 +1419,7 @@ pub fn save(path: &Path, views: &WorkspaceViews) -> Result<(), String> {
             .map(|mut view| {
                 for layout in view.layouts_mut() {
                     layout.remove_external(|_| false);
-                    layout.remove_run_summaries();
+                    layout.remove_passing_cards();
                 }
                 view
             })
@@ -1650,6 +1653,45 @@ mod tests {
         unique.sort_unstable();
         unique.dedup();
         assert_eq!(unique.len(), ids.len(), "one id names one View: {ids:?}");
+    }
+
+    /// A session's tab is never written, so an older build reads the file
+    /// whole, and it leaves with its desk when that tab closes, while what
+    /// the operator opened beside it goes to the desk in front.
+    #[test]
+    fn a_session_tab_is_never_written_and_leaves_with_its_desk() {
+        let path = scratch("session-tab").join("workspace-views.json");
+        let mut views = WorkspaceViews::default();
+        let entry = views.entry("local", "/repo");
+        for card in [
+            crate::model::DetailItem::Cost {
+                workspace_id: "w".into(),
+            },
+            crate::model::DetailItem::Session {
+                device_id: "local".into(),
+                terminal_id: "term-worker".into(),
+                session: None,
+            },
+        ] {
+            let layout = &mut entry.tray_entry("w1:t1").layout;
+            let display = layout.new_card_display(card);
+            let area = layout.active_area().id.clone();
+            layout.insert(&area, display, 1).unwrap();
+        }
+        let cards = |view: &WorkspaceView, tab: &str| {
+            view.tray(tab).map_or(0, |tray| tray.layout.display_count())
+        };
+        save(&path, &views).unwrap();
+        assert!(!fs::read_to_string(&path).unwrap().contains("term-worker"));
+        let (loaded, outcome) = load(&path, 1);
+        assert_eq!(outcome, current());
+        assert_eq!(cards(&loaded.workspaces[0], "w1:t1"), 1);
+
+        let entry = views.entry("local", "/repo");
+        assert_eq!(cards(entry, "w1:t1"), 2, "a save takes nothing away");
+        let retired = entry.retire_tray("w1:t1", "w1:t2");
+        assert_eq!((retired.inherited, retired.dropped), (1, 0));
+        assert_eq!(cards(entry, "w1:t2"), 1);
     }
 
     /// B1, B23: a Workspace seen for the first time has its lane closed,
