@@ -1799,7 +1799,7 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
     const harness = makeHarness({ clickMode: "unsupported", browser: true, change: (snapshot) => void snapshot.tree.children!.push({ role: "tablist", children: [{ role: "tab", name: "Page", children: [{ ...tab }] }] }) });
     expect((await allowed(harness, click)).mouse).toEqual([[660, 520]]);
     // Chrome's tab search stands beside its row of tabs, in no toolbar: the part that holds both is as tall as the tabs.
-    const tabRow = (beside: AdNode[], height = 30): AdNode => ({ role: "group", bounds: { x: 0, y: 0, width: 800, height }, children: [{ role: "group", bounds: { x: 0, y: 0, width: 300, height: 30 }, children: [{ role: "tablist", bounds: { x: 0, y: 0, width: 300, height: 30 } }] }, ...beside] });
+    const tabRow = (beside: AdNode[], tabs = 30): AdNode => ({ role: "group", bounds: { x: 0, y: 0, width: 800, height: 30 }, children: [{ role: "group", bounds: { x: 0, y: 0, width: 300, height: tabs }, children: [{ role: "tablist", bounds: { x: 0, y: 0, width: 300, height: tabs } }] }, ...beside] });
     const search: AdNode = { role: "combobox", name: "Tab search", available_actions: ["Click", "SetValue", "Select", "SetFocus", "TypeText", "Expand", "Collapse"], bounds: { x: 0, y: 0, width: 28, height: 28 } };
     const strip = makeHarness({ clickMode: "unsupported", browser: true, change: (snapshot) => void snapshot.tree.children!.push(tabRow([search])) });
     expect((await allowed(strip, click)).mouse).toEqual([[660, 520]]);
@@ -1816,12 +1816,13 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
     const places: ((box: AdNode) => AdNode)[] = [
       // A side panel with tabs of its own over a form, a part taller than its tabs, a row of tabs under the page, a form in the row.
       (box) => ({ role: "group", bounds: { x: 0, y: 30, width: 300, height: 570 }, children: [{ role: "tablist", bounds: { x: 0, y: 30, width: 300, height: 40 } }, { role: "form", bounds: { x: 0, y: 120, width: 300, height: 470 }, children: [box] }] }),
-      (box) => tabRow([box], 31),
+      (box) => tabRow([box], 29),
       (box) => ({ ...tabRow([box]), bounds: { x: 0, y: 20, width: 800, height: 30 } }),
       (box) => tabRow([{ role: "form", children: [box] }]),
       (box) => tabRow([{ role: "dialog", children: [{ role: "toolbar", children: [box] }] }]),
       (box) => ({ role: "toolbar", bounds: { x: 0, y: 0, width: 300, height: 30 }, children: [box] }),
       (box) => ({ role: "tab", children: [{ role: "form", children: [box] }] }),
+      (box) => ({ role: "dialog", children: [{ role: "tab", children: [box] }] }),
     ];
     for (const [index, place] of places.entries()) {
       for (const box of [search, tab]) {
@@ -1831,8 +1832,8 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
         }
       }
     }
-    // The keyboard in one that is known otherwise says it may be typed into.
-    for (const known of [tabRow([focused(search)]), { role: "tab", children: [focused(tab)] }]) {
+    // The keyboard in one that is known otherwise, or a size a tab's name has, says it may be typed into.
+    for (const known of [tabRow([focused(search)]), { role: "tab", children: [focused(tab)] }, { role: "tab", children: [{ ...tab, bounds: { x: 0, y: 0, width: 90, height: 20 } }] }]) {
       const typed = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void snapshot.tree.children!.push(known));
       expect([typed.mouse, typed.outcome.code]).toEqual([[], "draft_pending"]);
     }
