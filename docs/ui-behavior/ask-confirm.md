@@ -56,7 +56,7 @@ Rule: allowed, the step waits its turn in the act host's one queue, and right be
 | The window | Its number and its app's process |
 | The room or document | The window's title, its page's address, its headings outside lists, and the entries picked in its lists |
 | The text | Every box that goes with it, character for character |
-| The control | Who it is, where it stands, and that it is not disabled |
+| The control | Who it is, found again where it stood, and that it is not disabled |
 | What is around it, for a delete, a payment or a step with no words | All that shows of the row, the dialog or the page it is in |
 
 Any difference presses nothing, and one line says which (`방이나 문서가 바뀌어서 보내지 않았어요`); a new message in the same room is none.

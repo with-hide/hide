@@ -171,7 +171,7 @@ export class Takeover {
       ({ conversationId: of, wanted }) => of === conversationId && wanted.kind === "final" && wanted.confirm.windowId === confirm.windowId && wanted.confirm.kind === confirm.kind && changedFact(wanted.confirm.facts, confirm.facts) === null,
     );
     if (waits) return told;
-    const full = this.full();
+    const full = result.carried ? null : this.full();
     if (full) return full;
     const request = this.open(conversationId, threadId, { kind: "final", confirm, words }, line, result.carried === true);
     if (!result.carried) return { ...told, takeover: { id: request.id, line: request.line, confirm: words } };

@@ -149,7 +149,7 @@ export type FinalFacts = {
   room: string;
   /** Each box and every word in it. */
   text: string;
-  /** The control and where it stands in the window's tree. */
+  /** Who the control is, what it does and whether it can be pressed. */
   control: string;
   /** For what is judged by more than its words (a delete, a payment), all that shows of the row, the dialog or the page it is in. */
   around: string;
@@ -241,8 +241,9 @@ export function cardOf(window: PickWindow, snapshot: AdSnapshot, final: Final): 
     facts: {
       window: digest([window.id, window.pid]),
       room: digest([window.title, pageAddress(tree), headings(tree), chosen.map(entryName)]),
-      text: digest(boxes.map(({ node, text }) => [node.role, node.name, node.description, node.bounds, text ?? (node.value ?? "").length])),
-      control: digest([identityOf(final.control), (final.control.states ?? []).includes("disabled"), final.kind, final.label]),
+      // Where a box or the control stands is told by finding it again (`findSameNode`): a new message may move both a little.
+      text: digest(boxes.map(({ node, text }) => [node.role, node.name, node.description, text ?? (node.value ?? "").length])),
+      control: digest([final.control.role, final.control.name, final.control.description, (final.control.states ?? []).includes("disabled"), final.kind, final.label]),
       around: byWords ? "" : digest(shownIn(window.bounds, held ?? page)),
     },
   };
