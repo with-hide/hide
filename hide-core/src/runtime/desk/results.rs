@@ -166,12 +166,9 @@ impl Runtime {
             let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
                 continue;
             };
-            if !body
-                .conversation
-                .items
-                .iter()
-                .any(|item| matches!(item,DeskItem::Handed{letter_id:Some(old),..} if *old==id))
-            {
+            if !body.conversation.items.iter().any(
+                |item| matches!(item, DeskItem::Handed { letter_id: Some(old), .. } if *old == id),
+            ) {
                 let item = body.conversation.next_id();
                 body.conversation.push(DeskItem::Handed {
                     thread: Some(room),
@@ -449,6 +446,41 @@ mod tests {
         let section = runtime.snapshot.desk_threads.as_ref().unwrap();
         assert_eq!(section.reads, [job.thread]);
         assert_eq!(section.rows[0].state, DeskThreadState::Stopped);
+        assert!(!runtime.tick_desk_results(u64::MAX));
+
+        let page = call(&mut runtime, json!({"read":{"thread":job.thread}})).unwrap();
+        let again = &page["head"]["item"];
+        call(
+            &mut runtime,
+            json!({"send":{"thread":job.thread,"text":"job","again":again}}),
+        )
+        .unwrap();
+        let retried = sent(&rx);
+        assert_eq!(retried.thread, job.thread);
+        finish(&mut runtime, retried.tag, "recovered");
+        assert!(runtime.tick_desk_results(u64::MAX));
+        let report = sent(&rx);
+        assert_eq!(report.thread, ROOM);
+        assert_eq!(report.text.matches("[Result #1] recovered").count(), 1);
+    }
+
+    #[test]
+    fn deleting_work_leaves_its_starting_words_and_cancels_the_pending_wake() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, rx) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send":{"text":"keep these words","start":"new"}}),
+        )
+        .unwrap();
+        let job = sent(&rx);
+        opened(&mut runtime, job.adapter);
+        finish(&mut runtime, job.tag, "discard this answer");
+        call(&mut runtime, json!({"delete":{"thread":job.thread}})).unwrap();
+        let room = call(&mut runtime, json!({"read":{"thread":ROOM}})).unwrap();
+        assert_eq!(room["items"][0]["text"], "keep these words");
+        assert!(room["threads"].as_array().is_none_or(Vec::is_empty));
+        assert!(runtime.desk.threads.line(job.thread).is_none());
         assert!(!runtime.tick_desk_results(u64::MAX));
     }
 }
