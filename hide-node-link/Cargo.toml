@@ -26,7 +26,7 @@ hide-platform = { path = "../hide-platform" }
 hide-project = { path = "../hide-project" }
 hide-session = { path = "../hide-session" }
 base64 = "=0.23.1"
-libc = "=0.2.190"
+libc = "=0.2.191"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["raw_value"] }
 sha2 = "=0.10.9"
