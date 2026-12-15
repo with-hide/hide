@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { agentShowDesk, clearFromList, closeLastTab, closeSide, DESK_ROOM_CLOSED, deskFindPlace, type DeskRoomWindow, deskShown, deskThread, editAutomationOver, endTerminal, followMoved, forgetFromList, hideDesk, leaveRoom, leftSession, namesView, openAutomationSide, openBot, openBox, openNow, openSession, openSettings, openStart, openThread, openWeek, outputNamed, rightSide, roomWidths, sentStart, showDesk, showStart, showViews, takeAnswer, takeKeyboard, takeSeek, threadFilesPress, threadPick, toggleExpanded, toggleExplorer, toggleLeft, toggleProjectFiles, toggleTerminal, unfoldBox } from "./deskRoom";
+import { deskThread } from "./deskFront";
+import { agentShowDesk, clearFromList, closeLastTab, closeSide, DESK_ROOM_CLOSED, deskFindPlace, type DeskRoomWindow, deskShown, editAutomationOver, endTerminal, followMoved, forgetFromList, hideDesk, leaveRoom, leftSession, namesView, openAutomationSide, openBot, openBox, openNow, openSession, openSettings, openStart, openThread, openWeek, outputNamed, rightSide, roomWidths, sentStart, showDesk, showStart, showViews, takeAnswer, takeKeyboard, takeSeek, threadFilesPress, threadPick, toggleExpanded, toggleExplorer, toggleLeft, toggleProjectFiles, toggleTerminal, unfoldBox } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 

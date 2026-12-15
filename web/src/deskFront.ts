@@ -6,12 +6,23 @@
 import { createContext } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { deskViewOf } from "./deskDesk";
-import { deskThread } from "./deskRoom";
+import type { DeskRoomWindow } from "./deskRoom";
 import { deskOnScreen } from "./pairView";
-import { sameDetailItem, type DetailItem, type SnapshotRest } from "./snapshot";
+import { sameDetailItem, type DeskThreadsSection, type DetailItem, type SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
+import { conversationRow } from "./talkLines";
 import { useUiStore } from "./ui";
 import { frontCard, workspaceViewOf } from "./workspace";
+
+/**
+ * The thread whose desk the room shows (operator decision 2026-12-04): the thread at the right, else the bot's lasting
+ * conversation (contract Q-11), by the number the core gives that bot; null, the desk no conversation has yet, before its
+ * first message and from a core before conversations. The window names its room to the core, which brings this desk in
+ * front (`desk_front`, `deskSides.ts`), and an open in the room lands on it.
+ */
+export function deskThread(room: Pick<DeskRoomWindow, "thread" | "bot">, threads: Pick<DeskThreadsSection, "bots"> | null): number | null {
+  return room.thread ?? conversationRow(threads, room.bot)?.number ?? null;
+}
 
 /** The thread whose desk this window's room shows (`deskThread`). */
 export function deskThreadNow(): number | null {

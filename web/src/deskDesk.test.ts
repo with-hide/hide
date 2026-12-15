@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { deskViewOf } from "./deskDesk";
-import { deskThread } from "./deskRoom";
+import { deskThread } from "./deskFront";
 import type { DeskThreadsSection, SnapshotRest } from "./snapshot";
 
 const rest = (thread: number | null) => ({ desk_view: { device_id: "local", path: "/state/desk", thread, layout: { display_count: 1 }, opened: 1, in_front_since: 1 } }) as unknown as SnapshotRest;

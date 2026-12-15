@@ -8,8 +8,7 @@
 
 import { livePane } from "./desk";
 import type { ThreadStart } from "./deskBoxes";
-import type { BotConversation, DeskBotSide, DeskMoved, DeskOutput, DeskThreadsSection } from "./snapshot";
-import { conversationRow } from "./talkLines";
+import type { BotConversation, DeskBotSide, DeskMoved, DeskOutput } from "./snapshot";
 import { absolutePathRoot, fileAddressPath, normalize, underFolder } from "./terminalLinks";
 
 /** The session the left shows: its pane, and whether it shows its terminal (`터미널 ⌘J`) in place of its conversation. */
@@ -150,16 +149,6 @@ export type KeptPick = { thread: number | null; project: string };
 export const DEFAULT_BOT = "hide";
 
 export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, start: null, left: null, answer: null, box: "centre", boxes: {}, keyboard: "centre", seek: null, kept: [], picks: [], settings: null, week: false, now: false, glanceOver: false, automation: null, editing: null };
-
-/**
- * The thread whose desk the room shows (operator decision 2026-12-04): the thread at the right, else the bot's lasting
- * conversation (contract Q-11), by the number the core gives that bot; null, the desk no conversation has yet, before its
- * first message and from a core before conversations. The window names its room to the core, which brings this desk in
- * front (`desk_front`, `deskSides.ts`), and an open in the room lands on it.
- */
-export function deskThread(room: Pick<DeskRoomWindow, "thread" | "bot">, threads: Pick<DeskThreadsSection, "bots"> | null): number | null {
-  return room.thread ?? conversationRow(threads, room.bot)?.number ?? null;
-}
 
 /**
  * `next`, a move of the right side from `room`, with each desk's left as it was left (operator decisions 2026-12-04,
