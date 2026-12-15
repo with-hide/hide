@@ -332,6 +332,16 @@ pub fn desk_threads_index(threads_dir: &Path) -> PathBuf {
     threads_dir.join("index.json")
 }
 
+/// The conversation lines and post links older hosts must leave alone.
+pub fn desk_rooms_index(threads_dir: &Path) -> PathBuf {
+    threads_dir.join("rooms.json")
+}
+
+/// The post index before the first move. The post bodies stay in place.
+pub fn desk_posts_backup(threads_dir: &Path) -> PathBuf {
+    threads_dir.join("posts.before-rooms.json")
+}
+
 /// Room numbers share the thread protocol and are exact JavaScript integers.
 /// Their files have their own prefix so a build which only knows the post
 /// index cannot sweep them as orphaned posts.

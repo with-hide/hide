@@ -44,6 +44,14 @@ pub(crate) fn made_number(id: &str) -> Option<u64> {
     decimal.parse().ok()
 }
 
+pub(crate) fn conversation_number(bot: Option<&str>) -> u64 {
+    let id = match bot {
+        None | Some(DEFAULT_BOT) => 0,
+        Some(id) => made_number(id).expect("a live made bot has a number"),
+    };
+    hide_kit::layout::DESK_CONVERSATION_BASE + id
+}
+
 const SCHEMA_VERSION: u32 = 1;
 /// The file's cap, both ends (review round 1): a read takes no more, and a
 /// change whose list could be more is refused before it is made

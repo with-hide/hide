@@ -3203,10 +3203,10 @@ pub(super) mod tests {
         );
     }
 
-    fn save_long_thread(runtime: &mut Runtime) -> (u64, Vec<u64>) {
+    fn save_long_thread(runtime: &mut Runtime, number: u64) -> (u64, Vec<u64>) {
         use crate::model::{DESK_THREAD_PAGE_ITEMS, DeskItem};
         use std::time::Duration;
-        let body = runtime.desk.threads.body_mut(1).unwrap();
+        let body = runtime.desk.threads.body_mut(number).unwrap();
         let mut ids = Vec::new();
         for at in 0..DESK_THREAD_PAGE_ITEMS * 12 + 20 {
             let id = body.conversation.next_id();
@@ -3230,11 +3230,50 @@ pub(super) mod tests {
         runtime
             .desk
             .threads
-            .changed_written(1)
+            .changed_written(number)
             .expect("a store keeps the thread")
             .wait(Duration::from_secs(10))
             .unwrap();
         (head, ids)
+    }
+
+    #[test]
+    fn a_starting_message_in_a_room_part_is_searchable_linked_and_recoverable() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        let first = call(
+            &mut runtime,
+            json!({"send":{"text":"anchor word","start":"new"}}),
+        )
+        .unwrap();
+        sent(&received);
+        let n = hide_kit::layout::DESK_CONVERSATION_BASE;
+        save_long_thread(&mut runtime, n);
+        let dir = runtime.desk.threads.dir().unwrap();
+        let body = crate::desk::thread_store::read_body(&dir, n)
+            .unwrap()
+            .unwrap();
+        assert!(!body.conversation.archive.empty());
+        let hits = super::desk_body_hits(&body, &dir, "anchor word", 5, &Default::default());
+        assert_eq!(hits, [1]);
+        let read = json!({"read":{"thread":n,"through":1}});
+        let page = call(&mut runtime, read.clone()).unwrap();
+        assert_eq!(page["threads"][0]["number"], first["thread"]);
+        assert_eq!(page["items"][0]["text"], "anchor word");
+        let next = call(
+            &mut runtime,
+            json!({"send":{"text":"draft","intent":"draft","start":{"conversation":n,"item":1}}}),
+        )
+        .unwrap();
+        assert_eq!(
+            call(&mut runtime, json!({"read":next})).unwrap()["start"]["text"],
+            "anchor word"
+        );
+        runtime.desk.threads.drop_body(n);
+        std::fs::remove_file(hide_kit::layout::desk_thread_file(&dir, n)).unwrap();
+        let page = call(&mut runtime, read).unwrap();
+        assert_eq!(page["items"][0]["text"], "anchor word");
+        assert_eq!(page["threads"].as_array().unwrap().len(), 2);
     }
 
     /// Force both ways a report can release a saved body, first after
@@ -3245,7 +3284,7 @@ pub(super) mod tests {
         let (mut runtime, received) = started(root.path());
         call(&mut runtime, json!({"send": {"text": "첫 글"}})).unwrap();
         sent(&received);
-        let (head, ids) = save_long_thread(&mut runtime);
+        let (head, ids) = save_long_thread(&mut runtime, 1);
         let command = DeskThreadCommand::Read {
             thread: 1,
             before: None,
@@ -3306,7 +3345,7 @@ pub(super) mod tests {
         let (mut runtime, received) = started(root.path());
         call(&mut runtime, json!({"send": {"text": "배포 PORT 점검"}})).unwrap();
         sent(&received);
-        let (head, ids) = save_long_thread(&mut runtime);
+        let (head, ids) = save_long_thread(&mut runtime, 1);
         runtime.desk.threads.drop_body(1);
         assert!(
             runtime.desk.threads.body(1).is_none(),

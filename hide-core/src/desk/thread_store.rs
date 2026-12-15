@@ -1257,7 +1257,7 @@ fn encode(file: &ThreadFile) -> Result<Vec<u8>, String> {
         ThreadFile::Index(index) => (
             serde_json::to_vec(&File {
                 schema_version: SCHEMA_VERSION,
-                value: index,
+                value: rooms::posts(index),
             }),
             INDEX_READ_CAP,
         ),
@@ -1312,7 +1312,7 @@ impl ThreadStore {
             dir,
             bots,
             files: LatestFiles::new("hide-desk-threads-save", "desk", "desk_threads", encode)
-                .with_companions(archive::companions, archive::committed),
+                .with_companions(rooms::companions, archive::committed),
         }
     }
 
@@ -1857,6 +1857,7 @@ fn sweep_orphans(dir: &Path, index: &ThreadIndex) {
     }
 }
 
+pub(super) mod rooms;
 #[cfg(test)]
 mod tests;
 

@@ -1,18 +1,12 @@
 //! A room is a source thread. Its stable number also keeps old hosts
 //! allocating their own post numbers when they reopen the same store.
-use crate::desk::{AdapterId, bots};
+use crate::desk::AdapterId;
 use crate::model::{
     DeskAgentState, DeskItem, DeskThreadBlocked, DeskThreadSend, DeskThreadSent, DeskThreadSource,
 };
 use crate::runtime::Runtime;
 
-pub(super) fn number(bot: Option<&str>) -> u64 {
-    let id = match bot {
-        None | Some(bots::DEFAULT_BOT) => 0,
-        Some(id) => bots::made_number(id).expect("a live made bot has a number"),
-    };
-    hide_kit::layout::DESK_CONVERSATION_BASE + id
-}
+pub(super) use crate::desk::bots::conversation_number as number;
 
 impl Runtime {
     /// Switching a blocked room reuses the queue, including the message the

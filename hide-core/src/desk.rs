@@ -1998,13 +1998,26 @@ pub(crate) fn restore(state_dir: &std::path::Path) -> Restored {
     // Hide Bot's threads, and the move of an older Desk's one conversation
     // into thread 1 (D-17).
     let threads_dir = layout::desk_threads_dir(state_dir);
-    let threads_restored = thread_store::restore(
+    let mut threads_restored = thread_store::restore(
         &threads_dir,
         &layout::desk_store(state_dir),
         &layout::desk_store_backup(state_dir),
         &mut stored,
         bots_restored.list.first_thread,
     );
+    if threads_restored.unreadable.is_none()
+        && let Err(reason) = thread_store::rooms::restore(
+            &threads_dir,
+            &bots_restored.list,
+            &stored.selection,
+            &mut threads_restored,
+        )
+    {
+        crate::diagnostic!(
+            serde_json::json!({"component":"desk","kind":"desk.rooms_unreadable","message":reason})
+        );
+        threads_restored.unreadable = Some(reason);
+    }
     Restored {
         folder: layout::desk_dir(state_dir),
         files: layout::desk_attachments(state_dir),
