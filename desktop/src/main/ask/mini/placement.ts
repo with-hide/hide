@@ -6,10 +6,10 @@ import { MINI_PARAM, MINI_WINDOW } from "../../../../../web/src/ask/hostMini";
 import { isInterfaceLanguage } from "../../../../../web/src/i18n/locale";
 import { windowOf } from "../askWindow";
 
-/** The mini's system window on a display's work area, its card top right on macOS, bottom right above the taskbar elsewhere; the room for its shadow may reach past it. */
-export function miniBounds(platform: NodeJS.Platform, workArea: Rectangle): Rectangle {
+/** The mini's system window on a display's work area, its card top right on macOS, bottom right above the taskbar elsewhere; the room for its shadow may reach past it. `tall`: it asks about a step that is hard to undo. */
+export function miniBounds(platform: NodeJS.Platform, workArea: Rectangle, tall = false): Rectangle {
   const width = Math.min(MINI_WINDOW.width, workArea.width);
-  const height = Math.min(MINI_WINDOW.height, workArea.height);
+  const height = Math.min(tall ? MINI_WINDOW.confirmHeight : MINI_WINDOW.height, workArea.height);
   const x = workArea.x + workArea.width - width - MINI_WINDOW.margin;
   const y = platform === "darwin" ? workArea.y + MINI_WINDOW.margin : workArea.y + workArea.height - height - MINI_WINDOW.margin;
   return windowOf({ x: Math.round(Math.max(workArea.x, x)), y: Math.round(Math.max(workArea.y, y)), width, height });

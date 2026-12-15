@@ -188,6 +188,29 @@ export type ExternalBridge = {
 export type ExternalWakeFailure = "missing" | "changed" | "unreadable" | "full" | "gone";
 export type ExternalWake = { awake: true } | { failure: ExternalWakeFailure };
 
+/**
+ * Ask with a hotkey's one switch, which the desktop app keeps (`ask-hotkey.json` in its profile, `desktop/src/main/ask/hotkey.ts`):
+ * whether the chord is this app's now, the chord as this system writes it, and whether the last turn on failed because
+ * another app holds it.
+ */
+export type AskHotkeyStatus = { on: boolean; chord: string; taken: boolean };
+
+export type AskHotkeyBridge = {
+  /** Delivers the status at once and on every change; never, where this app has no Ask with a hotkey (Linux). Returns the unsubscribe. */
+  onStatus(listener: (status: AskHotkeyStatus) => void): () => void;
+  set(on: boolean): void;
+};
+
+/** One app's notes (`desktop/src/main/ask/notes/`): its name, how many tries did not go through in the background, and the lines agents left, the newest first. */
+export type AppNotesRow = { key: string; name: string; tries: number; lines: string[] };
+
+export type AppNotesBridge = {
+  /** Delivers every app with notes, the one learned about last first, at once and on every change; none while Ask with a hotkey is off. Returns the unsubscribe. */
+  onList(listener: (apps: AppNotesRow[]) => void): () => void;
+  /** Forgets one app by its key, or all of them with none; false when it could not be deleted. */
+  forget(key?: string): Promise<boolean>;
+};
+
 export type HostBridge = {
   kind: "electron";
   /** Replays system use once, then reports transitions only; absent on an older host. */
@@ -274,6 +297,10 @@ export type HostBridge = {
   updates: UpdatesBridge;
   /** What each released version brought, from the file built into the app (`desktop/src/main/whatsNew.ts`). */
   whatsNew: WhatsNewBridge;
+  /** Settings › Labs' switch for Ask with a hotkey; absent from an older host. */
+  askHotkey?: AskHotkeyBridge;
+  /** What Ask with a hotkey learned about each app, for Settings › Labs; absent from an older host. */
+  appNotes?: AppNotesBridge;
 };
 
 /**

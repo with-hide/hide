@@ -511,7 +511,7 @@ export type ServerFrame =
    * reply of `MAX_REPLY_CHARS`.
    */
   /** `attachments`: the computer takes files attached to a reply (`uploads.ts`); absent from every computer before it, which shows no `+`. */
-  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer reads the thread `bot_viewing` names. */ thread_look?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer takes a reply's files on a Hide Bot post or reply (`stages`) and reads a sent picture back by the name Hide gave it (`still_open` with `sent`). */ sent_files?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown } }
+  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer reads the thread `bot_viewing` names. */ thread_look?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer takes a reply's files on a Hide Bot post or reply (`stages`) and reads a sent picture back by the name Hide gave it (`still_open` with `sent`). */ sent_files?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** The computer takes Tab, Shift+Tab, Left and Right from the keys over the terminal (`QuickKey`). */ terminal_keys?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown } }
   // Older computers still send off; new phone settings do not use this global mode.
   /** `machines`: the other machines this computer opens that run work of their own (PRD device-connect-iroh B56); absent when none. */
   | { type: "meta"; push_mode: "off" | "app_closed" | "always"; other_phones: number; machines?: OtherMachine[] }
@@ -820,7 +820,7 @@ export type PhoneItem =
   | { kind: "session_end"; id: number; name: string; end: SessionEndKind; at_ms: number }
   /** The operator's answer to a mission the thread records, where it was given (mission-149): its press opens the mission's page. */
   | { kind: "mission_answer"; id: number; mission: string; question: string; answer: string; option?: number; key: number; at_ms: number }
-  | { kind: "ask"; id: number; question: string; choices: string[]; session: string | null; at_ms: number; answer: DeskAskAnswer | null; replaced: boolean }
+  | { kind: "ask"; id: number; question: string; choices: string[]; session: string | null; at_ms: number; answer: DeskAskAnswer | null; replaced: boolean; /** Hide asks it for a step in another app; absent otherwise and from an older computer. */ screen?: true }
   | { kind: "approval"; id: number; card: DeskCardKind; command: string; state: DeskApprovalState }
   | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null }
   | { kind: "job"; id: number; title: string | null; agent_kind: string | null; mark: RowMark | null };
@@ -1001,16 +1001,21 @@ export const GROUP_TITLE: Record<GroupId, MessageKey> = {
 };
 
 
-/** The five quick keys (B26, B38): what hided sends the engine, the keycap, and the accessible name. */
-export type QuickKey = "enter" | "escape" | "up" | "down" | "ctrl_c";
+/** A key the phone presses in a pane's terminal (B26, B38), by the name hided takes (`pane::engine_key`); the last four only to a computer whose hello says `terminal_keys`. */
+export type QuickKey = "enter" | "escape" | "up" | "down" | "ctrl_c" | "tab" | "shift_tab" | "left" | "right";
 
-export const QUICK_KEYS: readonly { key: QuickKey; label: string; name: MessageKey }[] = [
-  { key: "enter", label: "Enter", name: "mobile.key.enter" },
-  { key: "escape", label: "Esc", name: "mobile.key.escape" },
-  { key: "up", label: "↑", name: "mobile.key.up" },
-  { key: "down", label: "↓", name: "mobile.key.down" },
-  { key: "ctrl_c", label: "Ctrl-C", name: "mobile.key.ctrlC" },
-];
+/** Each key's keycap and accessible name. */
+export const QUICK_KEY: Record<QuickKey, { label: string; name: MessageKey }> = {
+  enter: { label: "Enter", name: "mobile.key.enter" },
+  escape: { label: "Esc", name: "mobile.key.escape" },
+  up: { label: "↑", name: "mobile.key.up" },
+  down: { label: "↓", name: "mobile.key.down" },
+  ctrl_c: { label: "Ctrl-C", name: "mobile.key.ctrlC" },
+  tab: { label: "Tab", name: "mobile.key.tab" },
+  shift_tab: { label: "⇧Tab", name: "mobile.key.shiftTab" },
+  left: { label: "←", name: "mobile.key.left" },
+  right: { label: "→", name: "mobile.key.right" },
+};
 
 /** The longest reply a computer before `answer` writes in one input, on one line. */
 export const MAX_REPLY_CHARS = 2000;
@@ -1147,6 +1152,9 @@ export function inputFailure(reason: string | null, lines = false): Notice {
       return { key: "mobile.input.attachmentFailed" };
     case "offline":
       return { key: "mobile.input.offline" };
+    // ■ that never left this phone.
+    case "stop_unsent":
+      return { key: "mobile.input.stopUnsent" };
     // The pane's waiting line and ■, in the desktop's words (PRD desk-queue B8, B9, B12).
     case "queue_full":
       return { key: "desk.queued.full" };

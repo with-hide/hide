@@ -1134,6 +1134,7 @@ pub(crate) mod tests {
             .to_owned();
         for mutation in [
             Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: spawn.clone(),
                 path: Some("/fixture/topic".into()),

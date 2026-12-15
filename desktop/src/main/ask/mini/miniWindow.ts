@@ -15,7 +15,7 @@ import { MINI_CARD_CHANNEL, MINI_EXPAND_CHANNEL, MINI_GET_CHANNEL, MINI_SETTLE_C
 import type { MiniView } from "../../../../../web/src/ask/hostMini";
 import { readCardBox } from "../../../../../web/src/hostAsk";
 import { CardPointer } from "../cardPointer";
-import { miniOtherEdge, miniUnder, miniUrl } from "./placement";
+import { miniBounds, miniOtherEdge, miniUnder, miniUrl } from "./placement";
 import { loadFailureFields, type LogFields } from "../../log";
 
 type Log = { event(name: string, fields: LogFields): void };
@@ -133,7 +133,7 @@ export class MiniWindow {
     }
     if (this.window && (this.window.isDestroyed() || this.url !== url)) this.drop();
     if (this.placed?.id !== view.id) this.placed = { id: view.id, workArea: screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea, flipped: false };
-    const bounds = miniOtherEdge(process.platform, this.placed.workArea, this.placed.flipped);
+    const bounds = view.kind === "asking" && view.confirm ? miniBounds(process.platform, this.placed.workArea, true) : miniOtherEdge(process.platform, this.placed.workArea, this.placed.flipped);
     if (!this.window) {
       this.window = this.make(url, bounds);
       this.pointer = new CardPointer(this.window, () => screen.getCursorScreenPoint());

@@ -371,7 +371,7 @@ pub fn run(dir: &str) -> ! {
             format!("another node still owns this folder's panes: {error:?}"),
         )
     });
-    let life = Arc::new(Life::default());
+    let life = Arc::clone(&hub.life);
     {
         let owned = Arc::clone(&owned);
         let life = Arc::clone(&life);

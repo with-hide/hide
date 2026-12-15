@@ -1587,6 +1587,8 @@ pub(super) struct OwnUpdatesPayload {
 /// D-77 (5)). The whole list each time, as the paired machines are.
 #[derive(Debug, Deserialize)]
 pub(super) struct GuestPanesPayload {
+    #[serde(default)]
+    pub(super) resumed: bool,
     pub(super) guests: Vec<crate::guest_panes::GuestPanes>,
 }
 
@@ -2917,11 +2919,16 @@ impl Runtime {
                 false
             }
             Event::GuestPanes(payload) => {
+                // A tap can read the flag before resume ends and collect a
+                // newer list afterwards. Keep both the list and readiness.
+                let first = !self.guests_resumed && payload.resumed;
+                self.guests_resumed |= payload.resumed;
                 let changed = self.snapshot.navigator.guest_panes != payload.guests;
                 if changed {
                     self.snapshot.navigator.guest_panes = payload.guests;
+                    self.project_opens.guest_changed.notify_all();
                 }
-                changed
+                ((changed || first) && self.settle_temporary_projects()) || changed
             }
             Event::PeerWork(payload) => self.take_peer_work(&payload.key, payload.work),
             Event::DeviceSwitch(payload) => self.device_switch(payload),

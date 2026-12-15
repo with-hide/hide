@@ -3668,6 +3668,19 @@ pub const DESK_KEPT_MS: u64 = 10 * 60 * 1000;
 /// ends.
 pub const DESK_KEPT_MAX: usize = 8;
 
+/// What a confirmation card says beside its line, as the desktop host wrote
+/// it in the operator's language (`confirmWords`,
+/// `desktop/src/main/ask/physical/index.ts`).
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize)]
+pub struct ScreenConfirm {
+    /// The words that go with the step, exactly as they stand in the app.
+    pub text: String,
+    /// What of them could not be shown; empty when all are.
+    pub note: String,
+    /// The word of the button that does it.
+    pub yes: String,
+}
+
 /// How a screen question of Hide's settled (mission-156 takeover): the
 /// desktop host's request `id`, and whether its step may run. The core
 /// tells it once the answer is on disk (`Core::on_screen_answer`).

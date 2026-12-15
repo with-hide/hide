@@ -5,7 +5,7 @@
 // shows as pending until the snapshot says it landed. The sheet is the shell:
 // each page is its own module under `settings/`.
 
-import { BellIcon, BlocksIcon, GaugeIcon, BotIcon, FolderGit2Icon, ListTreeIcon, InfoIcon, KeyboardIcon, MonitorSmartphoneIcon, SendIcon, ShieldIcon, SlidersHorizontalIcon, SparklesIcon, XIcon, type LucideIcon } from "lucide-react";
+import { BellIcon, BlocksIcon, GaugeIcon, BotIcon, FlaskConicalIcon, FolderGit2Icon, ListTreeIcon, InfoIcon, KeyboardIcon, MonitorSmartphoneIcon, SendIcon, ShieldIcon, SlidersHorizontalIcon, SparklesIcon, XIcon, type LucideIcon } from "lucide-react";
 import { useSyncExternalStore } from "react";
 import type { Actions } from "./actions";
 import { BotFaceGlyph } from "./components/bot-mark";
@@ -16,7 +16,8 @@ import { Hint } from "./components/ui/tooltip";
 import { useInterfaceTranslation } from "./i18n/client";
 import { SkillsTab } from "./settings/SkillsTab";
 import { awayDevice, coreMachineName, machineName, windowDeviceId } from "./screenMachine";
-import { SETTINGS_GROUPS, type SettingsTab } from "./settings";
+import { useAskHotkey } from "./askHotkey";
+import { settingsGroups, type SettingsTab } from "./settings";
 import { AboutTab } from "./settings/AboutTab";
 import { AgentsTab } from "./settings/AgentsTab";
 import { ConductorTab } from "./settings/ConductorTab";
@@ -29,6 +30,7 @@ import { BotsTab } from "./settings/BotsTab";
 import { UsageTab } from "./settings/UsageTab";
 import { NotificationsTab } from "./settings/NotificationsTab";
 import { ShortcutsTab } from "./settings/ShortcutsTab";
+import { LabsTab } from "./settings/LabsTab";
 import { PrivacyTab } from "./settings/PrivacyTab";
 import { SettingsCopyButton } from "./settings/SettingsCopy";
 import { useShellStore } from "./store";
@@ -55,6 +57,7 @@ const TAB_ICONS: Record<SettingsTab, LucideIcon | typeof BotFaceGlyph> = {
   conductor: ListTreeIcon,
   bots: BotFaceGlyph,
   github: FolderGit2Icon,
+  labs: FlaskConicalIcon,
   about: InfoIcon,
   privacy: ShieldIcon,
 };
@@ -75,7 +78,9 @@ function SettingsSheet({ actions }: { actions: Actions }) {
   const ownName = useShellStore((s) => machineName(s.rest?.navigator?.devices, windowDeviceId(s.rest?.navigator?.devices), t));
   // Hide AI, Mobile and GitHub are the core's machine's, which a window on another machine names by its name.
   const machineGroup = useShellStore((s) => coreMachineName(s.rest?.navigator?.devices, t));
-  const groupName = (id: (typeof SETTINGS_GROUPS)[number]["id"]) => (id === "app" ? t("settings.groups.app") : machineGroup);
+  // Labs is there only while the desktop app has something to turn on in it.
+  const groups = settingsGroups(useAskHotkey() !== null);
+  const groupName = (id: (typeof groups)[number]["id"]) => (id === "app" ? t("settings.groups.app") : machineGroup);
   return (
     <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
       {/* A Shortcuts chip that is recording owns Escape: it cancels the recording, not the sheet (B61).
@@ -96,7 +101,7 @@ function SettingsSheet({ actions }: { actions: Actions }) {
             <DialogTitle className="shrink-0 truncate px-sm pb-xs text-title font-semibold" data-settings-title="true">{t("settings.titleOf", { machine: ownName })}</DialogTitle>
             <TabsList variant="nav" aria-label={t("settings.section")} className="min-h-0 w-full flex-1 flex-col items-stretch gap-xxs rounded-none bg-transparent p-none">
               <div className="flex min-h-0 flex-1 scroll-py-xxs flex-col gap-xxs overflow-y-auto pb-xxs" data-settings-page-list="true">
-                {SETTINGS_GROUPS.map((group) => (
+                {groups.map((group) => (
                   <div key={group.id} className="flex shrink-0 flex-col gap-xxs" data-settings-nav-group={group.id}>
                     <div className="truncate px-sm pb-xs pt-xs text-micro font-medium text-muted-foreground">{groupName(group.id)}</div>
                     {group.tabs.map((row) => (
@@ -153,6 +158,7 @@ function SettingsSheet({ actions }: { actions: Actions }) {
               {tab === "conductor" ? <ConductorTab actions={actions} /> : null}
               {tab === "github" ? <RemoteRepositoriesTab actions={actions} /> : null}
               {tab === "bots" ? <BotsTab actions={actions} /> : null}
+              {tab === "labs" ? <LabsTab /> : null}
               {tab === "about" ? <AboutTab actions={actions} /> : null}
               {tab === "privacy" ? <PrivacyTab actions={actions} /> : null}
             </TabsContent>

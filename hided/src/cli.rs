@@ -157,8 +157,9 @@ pub enum CommandKind {
     /// `hide thread list|read`: Hide Bot's threads, read as `Session` is
     /// (PRD hide-bot-threads D-05).
     Thread(crate::thread_cli::Cli),
-    /// `hide app read|fill|click|scroll|type|press`: read and act inside
-    /// another desktop app's window through the desktop host (mission-156 round 2).
+    /// `hide app read|fill|click|scroll|type|press|note`: read and act inside
+    /// another desktop app's window through the desktop host, and leave a line
+    /// about how it works.
     App(crate::app_cli::Cli),
     /// `hide memory show|search|add|forget|undo|placed|building|unbuilt|outdated|skipped|stale|release`
     /// (PRD project-memory-v2 D-03, D-11; PRD memory-stale-cards).
@@ -2061,6 +2062,13 @@ fn workspace_action_before_send_refusal<T>(request_id: &str, reason: &str) -> Re
 }
 
 pub(crate) fn absolute_caller_path(path: &str) -> Result<String, String> {
+    let (_, resolved) = caller_paths(path)?;
+    hide_platform::path::to_wire(&resolved).map_err(|_| "path_unavailable".to_owned())
+}
+
+/// Keep both spellings for an open. A link leading out of home is judged
+/// where it was written, even when its destination is another valid path.
+pub(crate) fn caller_paths(path: &str) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
     use std::path::{Component, PathBuf};
     let cwd = std::env::current_dir().map_err(|_| "cwd_unavailable".to_owned())?;
     let input = PathBuf::from(path);
@@ -2094,7 +2102,7 @@ pub(crate) fn absolute_caller_path(path: &str) -> Result<String, String> {
     for component in missing.into_iter().rev() {
         resolved.push(component);
     }
-    hide_platform::path::to_wire(&resolved).map_err(|_| "path_unavailable".to_owned())
+    Ok((normalized, resolved))
 }
 
 fn workspace_action_refusal<T>(request_id: &str, reason: &str) -> Result<T, String> {

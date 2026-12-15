@@ -201,6 +201,20 @@
       "sections": []
     },
     {
+      "name": "ask-confirm",
+      "title": "Ask with a hotkey: a step that is hard to undo",
+      "code": [
+        "desktop/src/main/ask/act/final.ts",
+        "desktop/src/main/ask/act/finalWords.ts",
+        "desktop/src/main/ask/act/receipt.ts",
+        "desktop/src/main/ask/physical/journal.ts",
+        "web/src/ask/MiniApp.tsx",
+        "web/src/components/desk/bot-ask-card.tsx",
+        "hide-core/src/runtime/desk/ask.rs"
+      ],
+      "sections": []
+    },
+    {
       "name": "ask-window",
       "title": "Ask with a hotkey: the small window's page and the hotkey conversation",
       "code": [
