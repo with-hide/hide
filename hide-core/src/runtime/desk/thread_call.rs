@@ -2164,6 +2164,70 @@ pub(super) mod tests {
         );
     }
 
+    /// Mission-156 round 2: `hide app` binds its reads and its write lock
+    /// to the operator's message its caller's turn answers: a message that
+    /// waits starts no turn, the next one's turn names that message, and a
+    /// message its agent never took goes back in line with its number, so
+    /// its next start is the same turn.
+    #[test]
+    fn a_seat_caller_s_turn_is_the_message_it_answers_until_the_next() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send": {"text": "써줘", "source": "hotkey"}}),
+        )
+        .unwrap();
+        let first = sent(&received);
+        let grant = opened(&mut runtime, AdapterId::CLAUDE);
+        let caller = crate::workspace_control::desk_caller_id(grant);
+        let one = runtime
+            .desk_caller_turn(&caller)
+            .expect("the first message's turn");
+        assert_eq!(runtime.desk_caller_turn("h1:p1"), None, "a pane has no turn");
+        call(&mut runtime, json!({"send": {"thread": 1, "text": "다음"}})).unwrap();
+        assert_eq!(
+            runtime.desk_caller_turn(&caller),
+            Some(one),
+            "a waiting message starts no turn"
+        );
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Done,
+        });
+        sent(&received);
+        let two = runtime
+            .desk_caller_turn(&caller)
+            .expect("the second message's turn");
+        assert!(two > one, "the next message is a new turn");
+
+        // A start its agent never took (a refused sign-in): the message
+        // goes back in line with its number, its turn's.
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send": {"text": "써줘", "source": "hotkey"}}),
+        )
+        .unwrap();
+        let send = sent(&received);
+        let grant = opened(&mut runtime, AdapterId::CLAUDE);
+        let turn = runtime
+            .desk_caller_turn(&crate::workspace_control::desk_caller_id(grant))
+            .expect("its turn");
+        runtime.test_seat_report(SeatReport::OpenFailed {
+            adapter: AdapterId::CLAUDE,
+            error: hide_desk::session::OpenError::Login,
+            turn: send.tag,
+        });
+        let queued = &runtime.desk.threads.body(1).expect("the thread").queued;
+        assert_eq!(
+            queued.first().map(|message| message.id),
+            Some(turn),
+            "a message put back in line keeps its turn"
+        );
+    }
+
     /// Mission-156, E2 to E4: every hotkey message to a bot joins its one
     /// source conversation, made by the first; its agent reads where it was
     /// asked after the words, which the conversation alone shows; the

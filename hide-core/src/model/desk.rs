@@ -3060,6 +3060,17 @@ pub struct DeskPicked {
     pub title: String,
 }
 
+/// What `hide app` acts for when a Desk seat calls it (mission-156
+/// round 2): the seat's thread, the window its conversation was last asked
+/// over (the default target), and the operator's message the turn under
+/// way answers, which binds reads and the write lock to that turn.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DeskCallerConversation {
+    pub thread: u64,
+    pub picked: Option<DeskPicked>,
+    pub turn: Option<u64>,
+}
+
 /// The most of one [`DeskPicked`] field, in bytes.
 pub const DESK_PICKED_BYTES: usize = 1024;
 

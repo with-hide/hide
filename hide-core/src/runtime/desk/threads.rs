@@ -2946,6 +2946,25 @@ impl Runtime {
             .map(|(_, picked)| picked)
     }
 
+    /// The operator's message the turn under way in `caller`'s seat
+    /// answers (mission-156 round 2): `hide app` binds its reads, and the
+    /// write lock a write takes, to that turn until the next message's. A
+    /// message put back in line keeps its number, so its next start is the
+    /// same turn; a turn no message began (a notice) has none.
+    pub(crate) fn desk_caller_turn(&self, caller: &str) -> Option<u64> {
+        let crate::workspace_control::Caller::Desk { grant } =
+            crate::workspace_control::Caller::parse(caller)
+        else {
+            return None;
+        };
+        self.desk
+            .seats
+            .get(self.desk.seats.granted(grant)?)?
+            .turn
+            .as_ref()?
+            .message
+    }
+
     /// A hotkey message of `thread` starts its turn: the window it was
     /// asked over is its conversation's now, and one sent without a window
     /// leaves the conversation with none, so no act goes to an earlier

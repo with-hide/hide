@@ -140,16 +140,21 @@ impl AppActCommand {
     }
 
     /// Builds the `POST /app-act` JSON frame sent to the desktop host: the
-    /// caller's pane, or its Hide Bot thread and the window that
-    /// conversation was last asked over (`picked`, its default target).
+    /// caller's pane, or its Hide Bot thread, the window that conversation
+    /// was last asked over (`picked`, its default target) and the
+    /// operator's message its turn answers (`turn`: reads and the write
+    /// lock are bound to it).
     pub fn host_frame(&self, pane: &str, conversation: Option<&Conversation>) -> Value {
         let mut frame = json!({
             "conversationId": conversation_id(pane, conversation),
             "action": self.action,
         });
-        if let Some((thread, picked)) = conversation {
-            frame["threadId"] = json!(thread);
-            if let Some(picked) = picked {
+        if let Some(conversation) = conversation {
+            frame["threadId"] = json!(conversation.thread);
+            if let Some(turn) = conversation.turn {
+                frame["turn"] = json!(turn);
+            }
+            if let Some(picked) = &conversation.picked {
                 frame["picked"] = json!({
                     "app": picked.app,
                     "pid": picked.pid,
@@ -167,19 +172,22 @@ impl AppActCommand {
     }
 }
 
-/// Hands one `hide app` command, run in `conversation_id` (and Hide Bot
-/// thread `thread_id`, when the caller is one), to this machine's desktop
-/// host and returns its `ActResult`.
-/// A caller's Hide Bot thread and the window its conversation was last
-/// asked over with the hotkey (`Core::desk_caller_conversation`).
-pub type Conversation = (u64, Option<hide_core::DeskPicked>);
+/// A caller's Hide Bot thread, the window its conversation was last asked
+/// over with the hotkey and its turn's message
+/// (`Core::desk_caller_conversation`).
+pub type Conversation = hide_core::DeskCallerConversation;
 
 /// The conversation an act is logged and routed under: its Hide Bot thread,
 /// or the caller's pane.
 fn conversation_id(pane: &str, conversation: Option<&Conversation>) -> String {
-    conversation.map_or_else(|| pane.to_owned(), |(thread, _)| format!("thread:{thread}"))
+    conversation.map_or_else(
+        || pane.to_owned(),
+        |conversation| format!("thread:{}", conversation.thread),
+    )
 }
 
+/// Hands one `hide app` command, run in the caller's pane or Hide Bot
+/// conversation, to this machine's desktop host and returns its `ActResult`.
 pub fn forward(
     control: &BrowserControl,
     command: &AppActCommand,
@@ -601,19 +609,21 @@ mod tests {
         assert_eq!(
             read.command.host_frame(
                 "h1:p1",
-                Some(&(
-                    7,
-                    Some(hide_core::DeskPicked {
+                Some(&hide_core::DeskCallerConversation {
+                    thread: 7,
+                    picked: Some(hide_core::DeskPicked {
                         app: "Slack".to_owned(),
                         pid: 42,
                         window_id: "w-9".to_owned(),
                         title: "DM".to_owned(),
-                    })
-                ))
+                    }),
+                    turn: Some(31),
+                })
             ),
             json!({
                 "conversationId": "thread:7",
                 "threadId": 7,
+                "turn": 31,
                 "picked": {"app": "Slack", "pid": 42, "windowId": "w-9", "title": "DM"},
                 "target": {"app": "캘린더"},
                 "action": {"kind": "read"},

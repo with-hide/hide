@@ -204,7 +204,7 @@ enum Command {
     },
     DeskCallerConversation {
         caller: String,
-        reply: Sender<Option<(u64, Option<hide_core::DeskPicked>)>>,
+        reply: Sender<Option<hide_core::DeskCallerConversation>>,
     },
     Automation {
         call: hide_core::automations::Call,
@@ -1166,13 +1166,13 @@ impl CoreHandle {
             .settle()
     }
 
-    /// The Hide Bot thread a Desk seat caller runs in, and the window its
+    /// The Hide Bot thread a Desk seat caller runs in, the window its
     /// conversation was last asked over with the hotkey (`hide app`'s
-    /// default window).
+    /// default window) and the operator's message its turn answers.
     pub fn desk_caller_conversation(
         &self,
         caller: &str,
-    ) -> Option<(u64, Option<hide_core::DeskPicked>)> {
+    ) -> Option<hide_core::DeskCallerConversation> {
         let (reply, result) = mpsc::channel();
         self.commands
             .send(Command::DeskCallerConversation {
