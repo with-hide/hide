@@ -58,7 +58,8 @@ export function targetWords(update: AskUpdate, t: TFunction<"translation">): { n
     if (snippet) return { name, detail: t("ask.target.elementQuote", { text: snippet }) };
   }
   const count = update.bundle.pieces.filter((piece) => piece.text.trim() !== "").length;
-  return { name, detail: t(update.bundle.image ? "ask.target.read" : "ask.target.readNoPicture", { count }) };
+  // The picture itself says there is one.
+  return { name, detail: t("ask.target.read", { count }) };
 }
 
 /** The bytes a staged file's name may take, extension included (`safeName` in `../attachments.ts`, the daemon's cap). */

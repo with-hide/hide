@@ -15,7 +15,7 @@ import { stageDeskFiles } from "../attachments";
 import { browserClipboard } from "../clipboard";
 import { Button } from "../components/ui/button";
 import { Kbd } from "../components/ui/kbd";
-import { DeskChat, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
+import { DeskChat, PickedPicture, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
 import { DeskComposer, WaitRing } from "../components/desk/desk-composer";
 import { useDeskThreadPage } from "../components/desk/desk-thread-panel";
 import { laneCards, threadTurnLine } from "../desk";
@@ -75,16 +75,13 @@ function useShownHere(dispatch: RefObject<DispatchFn | null>, thread: number | n
   }, [dispatch, live, thread, press]);
 }
 
-/** A target as the chip names it. */
-const targetKey = (update: AskUpdate) => JSON.stringify([update.target.kind, update.target.app, update.target.title, update.target.element ?? null]);
-
 /**
- * The newest update of the pick the host sent, one of an earlier press dropped, and the pick it is: each read the host
- * starts is a pick of its own (it sends `reading` at the press and at each new target, and `ready` or `failed` once
- * read), so a send waiting on one never goes with the next, however alike their names (review round 2, S1).
+ * The newest update of the pick the host sent, one of an earlier press dropped, and the pick it is: each the operator
+ * makes is a pick of its own (`AskUpdate.pick`), so a send waiting on one never goes with the next, however alike their
+ * names (review round 2, S1).
  */
-function useAskUpdate(bridge: HideAskBridge | null, onPress: () => void, onHostEnd: () => void, ending: RefObject<boolean>): { update: AskUpdate | null; pick: string | null } {
-  const [held, setHeld] = useState<{ update: AskUpdate | null; pick: string | null }>({ update: null, pick: null });
+function useAskUpdate(bridge: HideAskBridge | null, onPress: () => void, onHostEnd: () => void, ending: RefObject<boolean>): AskUpdate | null {
+  const [held, setHeld] = useState<AskUpdate | null>(null);
   const press = useRef(onPress);
   press.current = onPress;
   const hostEnd = useRef(onHostEnd);
@@ -92,7 +89,6 @@ function useAskUpdate(bridge: HideAskBridge | null, onPress: () => void, onHostE
   useEffect(() => {
     if (!bridge) return;
     let before: AskUpdate | null = null;
-    let reads = 0;
     return bridge.onUpdate((next) => {
       if (next.session !== before?.session) press.current();
       // The pick ended without this page asking (the host's own Escape over it): the window is going (review round 2).
@@ -100,10 +96,8 @@ function useAskUpdate(bridge: HideAskBridge | null, onPress: () => void, onHostE
         if (ending.current) ending.current = false;
         else hostEnd.current();
       }
-      const another = next.state === "reading" || next.session !== before?.session || targetKey(next) !== targetKey(before!);
-      if (another) reads += 1;
       before = next;
-      setHeld({ update: next, pick: `${next.session}:${reads}` });
+      setHeld(next);
     });
   }, [bridge]);
   return held;
@@ -138,6 +132,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   const [shown, setShown] = useState<Shown | null>(null);
   // The keys under the box, for the first few presses only (mission-156 round 2).
   const [keys, setKeys] = useState(true);
+  // What each message sent with a pick and no picture was about, by its item, which its bubble then says alone.
+  const [named, setNamed] = useState<ReadonlyMap<number, string>>(new Map());
   // One key per thing sent, kept until the core took it, so a send asked again after a lost answer makes nothing twice
   // (review S10).
   const key = useRef(resendKey());
@@ -145,7 +141,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   const page = useRef<HTMLDivElement>(null);
   // This page asked the host to end the pick (a send went out), which its next update reports.
   const ending = useRef(false);
-  const { update, pick } = useAskUpdate(
+  const update = useAskUpdate(
     bridge,
     () => {
       setSpent(null);
@@ -163,7 +159,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     ending,
   );
   const target = update && update.session !== spent ? update : null;
-  const pickKey = target ? pick : null;
+  const pickKey = target ? `${target.session}:${target.pick}` : null;
   // The press and the pick the window shows now and how many times it hid, read when a send's answer comes: an answer
   // to a send from before any of them moved touches nothing of what is in front (review S1).
   const now = useRef<{ press: string | null; pick: string | null; hid: number }>({ press: null, pick: null, hid: 0 });
@@ -190,7 +186,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     setSending(true);
     setNotice(null);
     const bundle = target?.state === "ready" ? target.bundle : null;
-    const staged = bundle?.image ? stageDeskFiles(bundleFiles(bundle, targetWords(target!, t).name)) : { request_id: "", stages: [] };
+    const name = bundle ? targetWords(target!, t).name : null;
+    const staged = bundle?.image ? stageDeskFiles(bundleFiles(bundle, name!)) : { request_id: "", stages: [] };
     if (staged === null || "refused" in staged) {
       setSending(false);
       return setNotice(t("ask.refused", { reason: staged === null ? t("ask.connecting") : staged.refused }));
@@ -207,6 +204,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     const { thread, item } = answer.value as { thread: number; item?: number | null };
     // The conversation drawn here starts at this window's first message in it, again when a new conversation took the
     // place of the one shown (it was deleted).
+    if (name !== null && !bundle!.image && item != null) setNamed((all) => new Map(all).set(item, name));
     setShown((shownNow) => (shownNow?.thread === thread ? shownNow : { thread, since: item ?? 0 }));
     // The window hid or a new press came while it was on its way: the press in front keeps its words, pick and window.
     if (!current) return;
@@ -297,7 +295,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
 
   return (
     <AskCard cardRef={page} platform={platform} known={known}>
-      {row && shown?.thread === row.number ? <AskConversation key={row.number} row={row} since={shown.since} dispatch={dispatch} press={update?.session ?? null} onOpenHide={() => void openHide()} /> : null}
+      {row && shown?.thread === row.number ? <AskConversation key={row.number} row={row} since={shown.since} named={named} dispatch={dispatch} press={update?.session ?? null} onOpenHide={() => void openHide()} /> : null}
       <AskBox
         update={target}
         draft={draft}
@@ -416,35 +414,52 @@ function PickTrouble({ reason, next, onSettings }: { reason: string; next?: "set
 }
 
 /**
- * The picked window, region or element in the box, on one line (E1, I4, Doop 리디자인 ②): a small window with its part marked,
- * `<앱> · 창`, `<앱> · 고른 영역` or `<앱> · <요소>`, what was read (a spinner while it reads, a warning when nothing could be), and
- * × to send without it.
+ * The picked window, region or element in the box (E1, I4; operator 2026-12-15, after Codex's box): the picture the press
+ * took of it, with `읽는 중` beside it while its text is read, and under it the app's icon, when the system gave one, its
+ * name (`<앱> · 창`, `<앱> · 고른 영역`, `<앱> · <요소>`) and what was read; × sends without it. With no picture the name stands alone.
  */
 function TargetChip({ update, onRemove }: { update: AskUpdate; onRemove: () => void }) {
   const { t } = useInterfaceTranslation();
   const { name, detail, failed = false } = targetWords(update, t);
-  return (
-    <span className="flex h-(--size-control) min-w-0 max-w-full items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))] rounded-sm bg-secondary pr-[calc(var(--spacing-xs)-var(--size-hairline))] pl-xs text-caption inset-ring inset-ring-hairline" data-ask-target={update.target.kind} data-ask-target-state={update.state}>
-      <PickMark part={update.target.kind !== "window"} />
+  const image = update.bundle?.image ?? update.preview;
+  const data = { "data-ask-target": update.target.kind, "data-ask-target-state": update.state };
+  const said = (
+    <>
+      {update.icon ? <img src={update.icon} alt="" className="size-(--size-icon) shrink-0" data-ask-target-icon="true" /> : null}
       <span className="min-w-0 shrink truncate font-medium text-foreground" data-ask-target-name="true">{name}</span>
-      {update.state === "reading" ? <WaitRing className="size-[calc(var(--size-icon-sm)-var(--spacing-xxs))] border-t-muted-foreground" /> : failed ? <TriangleAlertIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-warning" /> : null}
-      <span className={cn("min-w-0 shrink-[2] truncate", failed ? "text-warning" : "text-muted-foreground")} data-ask-target-detail="true">{detail}</span>
-      <Button variant="row-action" size="icon-xs" className="size-(--size-icon-lg) shrink-0" aria-label={t("ask.target.remove", { name })} onClick={onRemove} data-ask-target-remove="true"><XIcon /></Button>
+    </>
+  );
+  const read = (
+    <span className={cn("flex min-w-0 shrink-[2] items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]", failed ? "text-warning" : "text-muted-foreground")}>
+      {update.state === "reading" ? <WaitRing className="size-[calc(var(--size-icon-sm)-var(--spacing-xxs))] border-t-muted-foreground" /> : failed ? <TriangleAlertIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" /> : null}
+      <span className="min-w-0 truncate" data-ask-target-detail="true">{detail}</span>
     </span>
   );
-}
-
-/** A window drawn small, its title bar and two lines, with a dashed box over them when a part of it was picked. */
-function PickMark({ part }: { part: boolean }) {
+  const remove = (className: string) => <Button variant="row-action" size="icon-xs" className={cn("size-(--size-icon-lg) shrink-0", className)} aria-label={t("ask.target.remove", { name })} onClick={onRemove} data-ask-target-remove="true"><XIcon /></Button>;
+  if (!image) {
+    return (
+      <span className="flex h-(--size-control) min-w-0 max-w-full items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))] rounded-sm bg-secondary pr-[calc(var(--spacing-xs)-var(--size-hairline))] pl-sm text-caption inset-ring inset-ring-hairline" {...data}>
+        {said}
+        {read}
+        {remove("")}
+      </span>
+    );
+  }
   return (
-    <svg aria-hidden="true" viewBox="0 0 26 18" className="h-(--size-keycap-height) w-[calc(var(--size-control)-var(--spacing-xxs))] shrink-0">
-      <rect width="26" height="18" rx="3" className="fill-raised" />
-      <path d="M0 4V3a3 3 0 0 1 3-3h20a3 3 0 0 1 3 3v1z" className="fill-border" />
-      <rect x="0.5" y="0.5" width="25" height="17" rx="2.5" fill="none" className="stroke-border" />
-      <rect x="4" y="8" width="12" height="2" rx="1" className="fill-lineage-rail" />
-      <rect x="4" y="12" width="16" height="2" rx="1" className="fill-lineage-rail" />
-      {part ? <rect x="3.5" y="6.5" width="17" height="8" rx="0.5" fill="none" strokeDasharray="3 2" className="stroke-primary" /> : null}
-    </svg>
+    <span className="flex min-w-0 max-w-full flex-col gap-xs pt-xs pl-xs text-caption" {...data}>
+      <span className="flex min-w-0 items-center gap-md">
+        <span className="relative flex min-w-0">
+          <PickedPicture src={`data:${image.mime};base64,${image.data}`} />
+          {/* On a picture of any colour, so its own ground is opaque. */}
+          {remove("absolute -top-xs -right-xs rounded-full border border-border bg-raised hover:bg-raised")}
+        </span>
+        {update.state === "reading" ? read : null}
+      </span>
+      <span className="flex min-w-0 items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]">
+        {said}
+        {update.state === "reading" ? null : read}
+      </span>
+    </span>
   );
 }
 
@@ -455,7 +470,7 @@ const NOT_BEGUN: DeskLiveAnswer = { text: "", lines: [], cut: 0, mentions: [], m
  * The hotkey conversation from the first message this press sent into it (E1), or from the bot's last answer (`since`
  * null), its answer being written included and a message that waits for the turn before it.
  */
-function AskConversation({ row, since: given, dispatch, press, onOpenHide }: { row: DeskThreadRow; since: number | null; dispatch: RefObject<DispatchFn | null>; press: string | null; onOpenHide: () => void }) {
+function AskConversation({ row, since: given, named, dispatch, press, onOpenHide }: { row: DeskThreadRow; since: number | null; named: ReadonlyMap<number, string>; dispatch: RefObject<DispatchFn | null>; press: string | null; onOpenHide: () => void }) {
   const { t } = useInterfaceTranslation();
   const sweep = useShellStore((s) => s.deskThreads?.sweep_rev ?? null);
   const read = useDeskThreadPage(row.number, row.rev, sweep);
@@ -516,7 +531,7 @@ function AskConversation({ row, since: given, dispatch, press, onOpenHide }: { r
   };
   return (
     <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-xs pt-sm pb-xs" data-ask-conversation={row.number}>
-      <DeskChat size="window" items={items} first={first} jobs={cards} agents={desk?.agents ?? []} live={liveAnswer} working={working} bot={writer} {...actions} />
+      <DeskChat size="window" named={named} items={items} first={first} jobs={cards} agents={desk?.agents ?? []} live={liveAnswer} working={working} bot={writer} {...actions} />
     </div>
   );
 }

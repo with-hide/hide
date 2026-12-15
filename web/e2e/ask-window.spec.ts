@@ -41,6 +41,9 @@ async function standInHost(page: Page) {
 
 const pick = (session: string): AskUpdate => ({
   session,
+  pick: 0,
+  icon: null,
+  preview: null,
   picking: true,
   state: "ready",
   target: { kind: "window", app: "Slack", title: "#release" },

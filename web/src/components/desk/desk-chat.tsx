@@ -274,17 +274,32 @@ export function SentFileList({ files: sent, device, reads, small, size, more, me
 /** The operator's message in the small ask window (Doop 리디자인 ②, AskMine): a quiet bubble whose corner points at who said it. */
 const WINDOW_BUBBLE = "max-w-[calc(var(--size-control)*10)] rounded-dialog rounded-br-xs bg-secondary px-[calc(var(--spacing-md)-var(--size-hairline))] py-[calc(var(--spacing-sm)-var(--size-hairline))] text-body leading-[calc(19/13)]";
 
-/** What went with a message of the small ask window: its picture, and the chip's words beside it, which name the file (`bundleFiles`). */
-function PickedPictures({ attachments }: { attachments: readonly DeskAttachment[] }) {
+/**
+ * What was picked, as the press took its picture (operator 2026-12-15, after Codex's box), at one size in the small ask
+ * window's box and over its bubble: its own shape up to a height, past which its foot is cut, and its foot fades out.
+ */
+export function PickedPicture({ src }: { src: string }) {
+  return (
+    <span className="relative block max-h-[calc(var(--size-control)*4)] w-[calc(var(--size-control)*6)] max-w-full overflow-hidden rounded-md bg-card mask-b-from-60%" data-ask-picture="true">
+      <img src={src} alt="" className="block min-h-(--size-control) w-full object-cover object-left-top" />
+      <span aria-hidden="true" className="absolute inset-0 rounded-md inset-ring inset-ring-border" />
+    </span>
+  );
+}
+
+/**
+ * What went with a message of the small ask window: its picture, and under it the chip's words, which name the file
+ * (`bundleFiles`); `name`, those words alone for a pick that had no picture.
+ */
+function PickedWith({ attachments, name }: { attachments: readonly DeskAttachment[]; name: string | null }) {
   const sent = useMemo(() => attachments.map((file) => ({ ...sentAttachment(file.path, file.bytes >= 0 ? file.bytes : null), name: file.name })), [attachments]);
   const files = useSentPictures(sent, null);
+  const said = (words: string) => <span className="max-w-full truncate text-micro text-muted-foreground">{words}</span>;
+  if (files.length === 0) return name === null ? null : <div className="flex min-w-0 max-w-full" data-ask-picked={name}>{said(name)}</div>;
   return files.map((file, index) => (
-    <div key={`${index}-${file.name}`} className="flex min-w-0 max-w-full items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]" data-ask-picked={file.name}>
-      <span className="min-w-0 truncate text-micro text-muted-foreground">{file.name.replace(/\.[^.]+$/, "")}</span>
-      <span className="relative block h-[calc(var(--size-control)+var(--spacing-lg))] w-[calc(var(--size-control)*2+var(--spacing-lg))] shrink-0 overflow-hidden rounded-sm bg-card">
-        {file.preview ? <img src={file.preview} alt="" className="size-full object-cover object-left-top" /> : null}
-        <span aria-hidden="true" className="absolute inset-0 rounded-sm inset-ring inset-ring-border" />
-      </span>
+    <div key={`${index}-${file.name}`} className="flex min-w-0 max-w-full flex-col items-end gap-xxs" data-ask-picked={file.name}>
+      {file.preview ? <PickedPicture src={file.preview} /> : null}
+      {said(file.name.replace(/\.[^.]+$/, ""))}
     </div>
   ));
 }
@@ -294,7 +309,7 @@ function PickedPictures({ attachments }: { attachments: readonly DeskAttachment[
  * column as every message is, the words whole and then their files; the message's frame draws `나` and the time. A
  * message offers no `복사` of its own (operator decision 2026-11-27): its post tools and right-click copy it.
  */
-export function DeskUserMessage({ text, mentions, attachments = [], queued, onMention, menu, onFind, found = null }: {
+export function DeskUserMessage({ text, mentions, attachments = [], queued, onMention, menu, onFind, found = null, picked = null }: {
   text: string;
   /** The chips its words hold, each spelt as the box wrote it (`@thread(7 old)`, `markedMention`), the first post's too. */
   mentions: readonly DeskMention[];
@@ -308,6 +323,8 @@ export function DeskUserMessage({ text, mentions, attachments = [], queued, onMe
   onFind?: (quote: SentQuote) => void;
   /** A find's term, lit in its words while the find shows this message. */
   found?: string | null;
+  /** What it was about, for a message of the small ask window whose pick had no picture. */
+  picked?: string | null;
 }) {
   const { t } = useInterfaceTranslation();
   const inWindow = useContext(ChatSize) === "window";
@@ -322,7 +339,7 @@ export function DeskUserMessage({ text, mentions, attachments = [], queued, onMe
     // What was picked stands over the words that went with it (Doop 리디자인 ②).
     return (
       <div className="flex min-w-0 max-w-full flex-col items-end gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]" data-desk-item="user">
-        <PickedPictures attachments={attachments} />
+        <PickedWith attachments={attachments} name={picked} />
         {body}
       </div>
     );
@@ -1012,7 +1029,7 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
  * the cards and the notices where they came, in the bot's message; a model change a line between messages. `live` is
  * the answer still arriving; `working`, when given, is the owl at the foot with the call running now under it.
  */
-export function DeskChat({ items, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, size = "desktop", ...actions }: {
+export function DeskChat({ items, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, size = "desktop", named, ...actions }: {
   items: readonly DeskItem[];
   /**
    * The phone draws the conversation at its size (`RailSize`). `window`, the small ask window (Doop 리디자인 ②): the operator's
@@ -1020,6 +1037,8 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
    * steps it took, with the count line over the replies, are left to Hide's own window.
    */
   size?: DeskChatSize;
+  /** What the small ask window's messages with no picture were about, by item. */
+  named?: ReadonlyMap<number, string>;
   /** The thread's first post, drawn whole above its replies with `답글 N` under it. */
   first?: { item: number; text: string; mentions: readonly DeskMention[]; attachments: readonly DeskAttachment[]; at_ms: number; replies: number; /** Who wrote it: an automation or an outside connection stands under its name (PRD bot-automation B9, external-connections B11); none is the operator's. */ author?: PostAuthor } | null;
   /** The bot the replies are written as: its face, its name, and the agent a message names none of runs on; Hide's when absent. */
@@ -1211,7 +1230,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
       case "user": {
         const quoted = splitQuote(item.text).quote;
         const menu = posts ? { post: { item: item.id, who: null, at_ms: item.at_ms, text: item.text, mentions: item.mentions }, actions: posts } : undefined;
-        return <DeskUserMessage text={item.text} mentions={item.mentions} attachments={item.attachments} onMention={actions.onMention} menu={menu} onFind={quoted && quoted.thread === null && shownIds.has(quoted.item) ? (one) => find(one.item) : undefined} found={hit?.item === item.id ? hit.term : null} />;
+        return <DeskUserMessage text={item.text} mentions={item.mentions} attachments={item.attachments} onMention={actions.onMention} menu={menu} onFind={quoted && quoted.thread === null && shownIds.has(quoted.item) ? (one) => find(one.item) : undefined} found={hit?.item === item.id ? hit.term : null} picked={named?.get(item.id) ?? null} />;
       }
       case "model":
         // A line between messages that changes no state: the model changed (B8, B9).
@@ -1279,7 +1298,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
           <li className="relative isolate flex min-w-0 flex-col rounded-md" data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found?.key === String(first.item) ? "true" : undefined} data-desk-found={hit?.item === first.item || undefined}>
             {found?.key === String(first.item) ? <FoundWash press={found.press} onEnd={() => foundEnd(String(first.item))} /> : null}
             <ThreadMessage face={inWindow ? null : <AuthorFace author={first.author} />} name={<AuthorName author={first.author} />} at={first.at_ms} grouped={false} ends size={messageSize} tools={posts ? quoteTools(head, posts) : null} data-desk-message={first.author && first.author.kind !== "operator" ? first.author.kind : "me"}>
-              <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} onFind={openQuoted} found={hit?.item === first.item ? hit.term : null} />
+              <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} onFind={openQuoted} found={hit?.item === first.item ? hit.term : null} picked={named?.get(first.item) ?? null} />
             </ThreadMessage>
           </li>
           {first.replies > 0 && !inWindow ? (

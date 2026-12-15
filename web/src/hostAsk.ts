@@ -291,10 +291,16 @@ export type AskTarget = {
  */
 export type AskUpdate = {
   session: string;
+  /** Which pick of the press it is of, from 0: each one the operator makes is a read of its own, however alike two are named. */
+  pick: number;
   /** The overlay is up and a click or a drag still changes the target. */
   picking: boolean;
   state: "reading" | "ready" | "failed";
   target: AskTarget;
+  /** The picked app's icon as a PNG `data:` URL, once the system gave one. */
+  icon: string | null;
+  /** While its text is still read, the picture the press took of the pick, once it is in; a ready pick's is its bundle's. */
+  preview: AskImage | null;
   bundle: AskBundle | null;
   /** Why the read failed: `permission` (macOS Accessibility missing), `read` (the reader answered with an error or nothing). */
   /** `gone`: the element pointed at left its window's list before it was picked (a frame or a redraw crossed the click). */
@@ -347,8 +353,9 @@ function isTargetElement(value: unknown): boolean {
  */
 export function readAskUpdate(value: unknown): AskUpdate | null {
   if (!isRecord(value)) return null;
-  const { session, picking, state, target, bundle, failure } = value;
-  if (typeof session !== "string" || typeof picking !== "boolean") return null;
+  const { session, pick, picking, state, target, icon, preview, bundle, failure } = value;
+  if (typeof session !== "string" || typeof picking !== "boolean" || !isCount(pick)) return null;
+  if (!(icon === null || (typeof icon === "string" && icon.startsWith("data:image/png;base64,"))) || !isImage(preview) || (preview !== null && state !== "reading")) return null;
   if (!isRecord(target) || (target.kind !== "window" && target.kind !== "region" && target.kind !== "element") || typeof target.app !== "string" || typeof target.title !== "string") return null;
   if (target.kind === "element" ? !isTargetElement(target.element) : target.element !== undefined) return null;
   // Each state carries exactly what it says: reading nothing yet, ready its bundle, failed its reason.

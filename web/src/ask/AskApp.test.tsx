@@ -59,7 +59,7 @@ const bundle: AskBundle = {
   image: { mime: "image/jpeg", data: btoa("jpeg"), width: 10, height: 10, area: [0, 0, 10, 10], scale: 1, source: "window", takenAt: 0, complete: true },
   completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, text: "read", image: "captured" },
 };
-const ready = (session: string, app = "Slack"): AskUpdate => ({ session, picking: true, state: "ready", target: { kind: "window", app, title: "#general" }, bundle: { ...bundle, app: { name: app, pid: 1 } }, failure: null });
+const ready = (session: string, app = "Slack", pick = 0): AskUpdate => ({ session, pick, icon: null, preview: null, picking: true, state: "ready", target: { kind: "window", app, title: "#general" }, bundle: { ...bundle, app: { name: app, pid: 1 } }, failure: null });
 
 let push: (update: AskUpdate) => void = () => undefined;
 let bridge: HideAskBridge & { endPicking: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; openHide: ReturnType<typeof vi.fn> };
@@ -145,7 +145,7 @@ it("draws a picked element chip and sends its element header in context", async 
   };
   await act(async () =>
     push({
-      session: "p-el",
+      session: "p-el", pick: 0, icon: null, preview: null,
       picking: true,
       state: "ready",
       target: { kind: "element", app: "Slack", title: "#general", element: { role: "button", name: "Send", snippet: "Send" } },
@@ -170,7 +170,7 @@ it("sends a text-only pick (no image) without staging an empty file list (d2)", 
   };
   await act(async () =>
     push({
-      session: "p-no-img",
+      session: "p-no-img", pick: 0, icon: null, preview: null,
       picking: true,
       state: "ready",
       target: { kind: "window", app: "Slack", title: "#general" },
@@ -261,8 +261,8 @@ it("drops a send that waited on a pick once Esc, a new press or another target t
   expect(calls.sends).toEqual([]);
   await act(async () => push({ ...ready("p3"), state: "reading", bundle: null }));
   await press("Enter");
-  await act(async () => push({ ...ready("p3", "KakaoTalk"), state: "reading", bundle: null }));
-  await act(async () => push(ready("p3", "KakaoTalk")));
+  await act(async () => push({ ...ready("p3", "KakaoTalk", 1), state: "reading", bundle: null }));
+  await act(async () => push(ready("p3", "KakaoTalk", 1)));
   expect(calls.sends).toEqual([]);
   expect(box().value).toBe("뭐야");
 });
@@ -399,8 +399,8 @@ it("drops a waiting send when the same window is read again before its read ends
   await type("뭐야");
   await press("Enter");
   // The same window picked again: the host starts a new read under the same press and name.
-  await act(async () => push({ ...ready("p1"), state: "reading", bundle: null }));
-  await act(async () => push(ready("p1")));
+  await act(async () => push({ ...ready("p1", "Slack", 1), state: "reading", bundle: null }));
+  await act(async () => push(ready("p1", "Slack", 1)));
   expect(calls.sends).toEqual([]);
   expect(box().value).toBe("뭐야");
 });
@@ -412,8 +412,8 @@ it("keys a send by its words and pick, never by Enter or ⌘Enter", async () => 
   await type("같은 질문");
   await press("Enter");
   await press("Enter", { metaKey: true });
-  await act(async () => push({ ...ready("p1"), state: "reading", bundle: null }));
-  await act(async () => push(ready("p1")));
+  await act(async () => push({ ...ready("p1", "Slack", 1), state: "reading", bundle: null }));
+  await act(async () => push(ready("p1", "Slack", 1)));
   await press("Enter");
   const keys = calls.sends.map((send) => (send as { intent: string }).intent);
   expect(keys[1]).toBe(keys[0]);
@@ -429,7 +429,7 @@ it("leaves a new pick of the same press alone when an earlier send's answer come
   await act(async () => push(ready("p1")));
   await type("첫 질문");
   await press("Enter");
-  await act(async () => push({ ...ready("p1", "KakaoTalk"), state: "reading", bundle: null }));
+  await act(async () => push({ ...ready("p1", "KakaoTalk", 1), state: "reading", bundle: null }));
   await act(async () => release());
   expect(document.querySelector("[data-ask-target-name]")?.textContent).toBe("KakaoTalk · window");
   expect(bridge.endPicking).not.toHaveBeenCalled();
@@ -550,4 +550,35 @@ it("opens macOS's settings from a pick that Accessibility kept from being read",
   await act(async () => push({ ...ready("p1"), state: "failed", bundle: null, failure: "permission" }));
   await act(async () => document.querySelector<HTMLElement>("[data-ask-settings]")!.click());
   expect(bridge.openSettings).toHaveBeenCalledOnce();
+});
+
+// Operator, 2026-12-15: the pick shows as the picture the press took, at once, while its text is still read.
+it("shows the press's picture of the pick while its text is read and after, and still sends what was pressed meanwhile", async () => {
+  await render();
+  await act(async () => push({ ...ready("p1"), state: "reading", bundle: null }));
+  const picture = () => document.querySelector<HTMLImageElement>("[data-ask-target] [data-ask-picture] img")?.src;
+  expect(picture()).toBeUndefined();
+  await type("뭐야");
+  await press("Enter");
+  // The picture comes in under the same pick, which the waiting send keeps.
+  await act(async () => push({ ...ready("p1"), state: "reading", bundle: null, preview: bundle.image, icon: "data:image/png;base64,aWNvbg==" }));
+  expect(picture()).toBe(`data:image/jpeg;base64,${btoa("jpeg")}`);
+  expect(document.querySelector("[data-ask-target-detail]")!.textContent).toBe("Reading");
+  expect(document.querySelector<HTMLImageElement>("[data-ask-target-icon]")!.src).toContain("aWNvbg==");
+  expect(calls.sends).toEqual([]);
+  await act(async () => push(ready("p1")));
+  expect(calls.sends[0]).toMatchObject({ text: "뭐야", stages: ["r-0"] });
+});
+
+it("names a pick that had no picture, in the box and over the message it went with", async () => {
+  conversationOf([{ kind: "user", id: 7, text: "요약해 줘", at_ms: 7, mentions: [], attachments: [] }]);
+  calls.answers.push({ ok: true, value: { thread: 4, item: 7 } });
+  await render();
+  await act(async () => push({ ...ready("p1"), bundle: { ...bundle, image: null, completeness: { ...bundle.completeness, image: "failed" } } }));
+  expect(document.querySelector("[data-ask-picture]")).toBeNull();
+  expect(document.querySelector("[data-ask-target]")!.textContent).toBe("Slack · window1 line");
+  await type("요약해 줘");
+  await press("Enter");
+  await settle();
+  expect(document.querySelector('[data-desk-message="me"] [data-ask-picked]')!.textContent).toBe("Slack · window");
 });

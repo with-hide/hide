@@ -143,8 +143,26 @@ describe("a press", () => {
     const thumbnail = { isEmpty: () => false, getSize: () => ({ width: 1200, height: 800 }), crop: () => thumbnail, resize: () => thumbnail, toJPEG: () => Buffer.from("jpeg") };
     sources.resolve([{ id: "window:1:0", thumbnail }]);
     await flush();
-    expect(updates().map((update) => update.state)).toEqual(["reading", "ready"]);
-    expect((updates()[1]!.bundle as unknown as { image: { source: string } }).image.source).toBe("window");
+    expect(updates().at(-1)!.state).toBe("ready");
+    expect((updates().at(-1)!.bundle as unknown as { image: { source: string } }).image.source).toBe("window");
+  });
+
+  // Operator, 2026-12-15: the pick shows as the picture the press took, before its text is read.
+  it("hands the small window the press's picture and the app's icon under the same pick while the text is still read, and the icon alone where there is no picture", async () => {
+    const picture = (words: string) => {
+      const image = { isEmpty: () => false, getSize: () => ({ width: 1200, height: 800 }), crop: () => image, resize: () => image, toJPEG: () => Buffer.from(words), toDataURL: () => `data:image/png;base64,${words}` };
+      return image;
+    };
+    world.windowSources = Promise.resolve([{ id: "window:1:0", thumbnail: picture("window"), appIcon: picture("icon") }]);
+    const { host, updates, drag } = setup();
+    await host.press();
+    await flush();
+    const told = () => updates().map((update) => { const { pick, state, icon, preview } = update as unknown as { pick: number; state: string; icon: string | null; preview: { data: string } | null }; return [pick, state, icon, preview && Buffer.from(preview.data, "base64").toString()]; });
+    expect(told()).toEqual([[0, "reading", null, null], [0, "reading", "data:image/png;base64,icon", "window"]]);
+    // With no picture of the displays, a region has its app's icon alone.
+    drag(120, 120, 300, 200);
+    expect(told().at(-1)).toEqual([1, "reading", "data:image/png;base64,icon", null]);
+    host.cool();
   });
 
   it("reads only the front window at press (I1), and reads another window lazily on first hover", async () => {
