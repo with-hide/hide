@@ -26,7 +26,7 @@ describe("a stalled capture", () => {
     await vi.advanceTimersByTimeAsync(0);
     getSources.mockResolvedValueOnce([source("window:2:0")]);
     const next = await captureWindowPictures();
-    expect([...(next ?? new Map()).keys()]).toEqual([2]);
+    expect([...next!.pictures.keys()]).toEqual([2]);
     expect(getSources).toHaveBeenCalledTimes(2);
   });
 });

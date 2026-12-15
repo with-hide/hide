@@ -36,7 +36,7 @@ import { SettingsGate } from "./SettingsSheet";
 import { StartPanelHost } from "./StartPanel";
 import { GroupNameDialog } from "./AgentGroupControls";
 import { InlineStartHost } from "./AgentTabStart";
-import { FONT_SIZE_BASE, usableAccent, usableFontSize, usableTerminalFontFamily, usableTerminalFontSize } from "./settings";
+import { usableTerminalFontFamily, usableTerminalFontSize } from "./settings";
 import { ShortcutSheet } from "./ShortcutSheet";
 import { Sidebar } from "./sidebar";
 import { RemoteStage } from "./RemoteStage";
@@ -52,9 +52,8 @@ import { shownGuestPane, takeComputerWork } from "./computerWork";
 import { takeProgramCopy } from "./clipboard";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { WorkspaceDialogs, WorkspaceNotices } from "./WorkspaceDialogs";
-import { applyEditorTheme } from "./editor/theme";
-import { applyTerminalFontFamily, applyTerminalFontSize, applyTerminalTheme, attachedPaneIds, feedChunks, liveTerminalIds, resetAllTerminals, retainTerminals, terminalFor, terminalSelectionText, terminalShown } from "./terminals";
-import { PALETTE_HIDE_CLASS, primaryValue, readColorTheme, readTheme, resolveTheme } from "./theme";
+import { applyTerminalFontFamily, applyTerminalFontSize, attachedPaneIds, feedChunks, liveTerminalIds, resetAllTerminals, retainTerminals, terminalFor, terminalSelectionText, terminalShown } from "./terminals";
+import { useAppearance } from "./appearance";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { useUsageWindowHint } from "./components/usage";
 import { useUiStore } from "./ui";
@@ -268,51 +267,11 @@ export function App() {
     };
   }, [actions]);
 
-  // Appearance is the core's: the stored accent drives the primary token and
-  // the stored interface size scales the interface text tokens, so a reload
-  // restores both from the snapshot (B4). A value outside what the sheet
-  // offers leaves the token default rather than drawing a guess.
-  const accentHex = useShellStore((s) => usableAccent(s.rest?.ui_state?.accent_hex));
-  const fontSize = useShellStore((s) => usableFontSize(s.rest?.ui_state?.font_size));
-  useEffect(() => {
-    const root = document.documentElement.style;
-    const primary = primaryValue(accentHex);
-    if (primary) root.setProperty("--primary", primary);
-    else root.removeProperty("--primary");
-    if (fontSize) root.setProperty("--interface-scale", String(fontSize / FONT_SIZE_BASE));
-    else root.removeProperty("--interface-scale");
-  }, [accentHex, fontSize]);
+  useAppearance();
   const terminalFontSize = useShellStore((s) => usableTerminalFontSize(s.rest?.ui_state?.terminal_font_size));
   useEffect(() => applyTerminalFontSize(terminalFontSize), [terminalFontSize]);
   const terminalFontFamily = useShellStore((s) => usableTerminalFontFamily(s.rest?.ui_state?.terminal_font_family));
   useEffect(() => applyTerminalFontFamily(terminalFontFamily), [terminalFontFamily]);
-
-  // The theme is the core's too (D-14, D-15): System follows the OS
-  // appearance while it changes, and the terminals are re-colored in place.
-  // The color theme rides on the same root as one more class
-  // (hide-color-theme D-10), so a change of either re-colors once.
-  const storedTheme = useShellStore((s) => s.rest?.ui_state?.theme);
-  const storedColorTheme = useShellStore((s) => s.rest?.ui_state?.color_theme);
-  useEffect(() => {
-    const { choice, unknown } = readTheme(storedTheme);
-    if (unknown) useShellStore.getState().noteDiagnostic("ui_state.theme is not one this page knows; Dark is shown");
-    const palette = readColorTheme(storedColorTheme);
-    if (palette.unknown) useShellStore.getState().noteDiagnostic("ui_state.color_theme is not one this page knows; Hide is shown");
-    const query = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => {
-      const theme = resolveTheme(choice, query.matches);
-      const root = document.documentElement.classList;
-      root.toggle("dark", theme === "dark");
-      root.toggle("light", theme === "light");
-      root.toggle(PALETTE_HIDE_CLASS, palette.choice === "hide");
-      applyTerminalTheme();
-      applyEditorTheme();
-    };
-    apply();
-    if (choice !== "system") return;
-    query.addEventListener("change", apply);
-    return () => query.removeEventListener("change", apply);
-  }, [storedTheme, storedColorTheme]);
 
   // A reconnect cancels an in-flight drag or cycle; the registration text
   // stays because its component is not remounted (PRD S2 B14).

@@ -177,7 +177,7 @@ describe("the ask bundle", () => {
 
   it("is read back by the page's reader, and another version is refused", () => {
     const bundle = buildBundle(INPUT);
-    const update = { session: "p1", picking: true, state: "ready", target: { kind: "window", app: "Chat", title: "Chat" }, bundle, failure: null };
+    const update = { session: "p1", pick: 0, icon: null, preview: null, maxHeight: 640, picking: true, state: "ready", target: { kind: "window", app: "Chat", title: "Chat" }, bundle, failure: null };
     expect(readAskUpdate(JSON.parse(JSON.stringify(update)))).toEqual(update);
     expect(readAskUpdate({ ...update, bundle: { ...bundle, v: 1 } })).toBeNull();
     expect(readAskUpdate({ ...update, bundle: { ...bundle, v: 3 } })).toBeNull();
@@ -221,6 +221,10 @@ describe("the ask bundle", () => {
     expect(askBundleText(bundle)).toContain('element: button @s1:e1 "Back" screen(point): 110, 60, 30, 20 window(point): 10, 10, 30, 20');
     const update = {
       session: "p1",
+      pick: 0,
+      icon: null,
+      preview: null,
+      maxHeight: 640,
       picking: true,
       state: "ready",
       target: { kind: "element", app: "Chat", title: "Chat", element: { role: "button", name: "Back", snippet: "Back" } },

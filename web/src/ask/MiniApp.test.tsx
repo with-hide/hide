@@ -39,6 +39,8 @@ function threadPage(answer: unknown = null, rev = 1) {
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   calls.sends = [];
   calls.opens = [];
   calls.page = null;
@@ -49,8 +51,9 @@ beforeEach(() => {
     stop: vi.fn(),
     expand: vi.fn(),
     shown: vi.fn(),
+    card: vi.fn(),
   };
-  useShellStore.setState({ connection: "live" });
+  useShellStore.setState({ connection: "live", rest: { ui_state: { theme: "dark" } } as never });
 });
 afterEach(async () => {
   if (root) await act(async () => root!.unmount());
@@ -65,7 +68,7 @@ async function render(view: MiniView) {
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root!.render(<TooltipProvider><MiniApp bridge={bridge} /></TooltipProvider>));
+  await act(async () => root!.render(<TooltipProvider><MiniApp bridge={bridge} platform="darwin" /></TooltipProvider>));
   await act(async () => show(view));
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 }
@@ -155,4 +158,19 @@ it("reads only a view of the contract's shape", () => {
   expect(readMiniView({ kind: "done", id: "s", threadId: null, line: "", outcome: "won", action: "click", label: "" })).toBeNull();
   // The real keyboard is not used in this round: no view says it typed.
   expect(readMiniView({ kind: "done", id: "s", threadId: null, line: "", outcome: "unconfirmed", action: "type", label: "" })).toBeNull();
+});
+
+// Mission-156 round 2, node ask-window-look: the mini draws Hide's own theme, as the small ask window does.
+it("draws in the theme Hide keeps, and nothing the host counts as drawn until Hide told it", async () => {
+  useShellStore.setState({ connection: "live", rest: null });
+  threadPage();
+  await render(asking);
+  const line = () => document.querySelector("[data-window-card]")!.closest(".opacity-0");
+  expect(line()).not.toBeNull();
+  expect(bridge.shown).not.toHaveBeenCalled();
+  await act(async () => useShellStore.setState({ rest: { ui_state: { theme: "light" } } as never }));
+  expect(document.documentElement.classList.contains("light")).toBe(true);
+  expect(document.documentElement.classList.contains("dark")).toBe(false);
+  expect(line()).toBeNull();
+  expect(bridge.shown).toHaveBeenCalledWith("s-1", "asking");
 });

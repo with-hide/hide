@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DeskItem, DeskTurnLine } from "../../desk";
-import { deskItemRow, deskRows, type DeskRow, type DeskTurnSource } from "./desk-turns";
+import { deskItemRow, deskRows, type DeskRow, type DeskTurnSource, windowRows } from "./desk-turns";
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 
@@ -173,5 +173,26 @@ describe("deskItemRow", () => {
     expect(deskItemRow(rows, 4)).toBe("5");
     expect(drawn("5")).toMatchObject({ kind: "item", item: { id: 4 } });
     expect(deskItemRow(rows, 9)).toBeNull();
+  });
+});
+
+// Mission-156 round 2 (Doop 리디자인 ②): the small ask window draws messages, and leaves the steps to Hide's own window.
+describe("windowRows", () => {
+  const drawn = (items: DeskItem[], live: DeskTurnSource | null, working = false) => shape(windowRows(deskRows(items, live, { open: new Set(), working }).rows));
+
+  it("keeps the messages and what needs the operator, and leaves out calls, letters and started sessions", () => {
+    const words = "먼저 볼게요.";
+    const items = [user(1), job(2, "plan"), handed(3), approval(4), reply(5, `${words}\n\n시작했어요.`, [call(bytes(words), "a"), { kind: "item", at: bytes(words), id: 2 }, { kind: "item", at: bytes(words), id: 3 }, { kind: "item", at: bytes(words), id: 4 }])];
+    expect(drawn(items, null)).toEqual(["item:user", "text:먼저 볼게요.", "item:approval", "text:시작했어요."]);
+  });
+
+  it("shows the foot only while the answer has no words of its own yet", () => {
+    const live: DeskTurnSource = { key: "live", text: "볼게요.", lines: [], cut: 0, compactions: [], thoughtMs: null, mentions: [], missions: [], live: true, stopped: false };
+    expect(drawn([user(1)], live, true)).toEqual(["item:user", "text:볼게요."]);
+    expect(drawn([user(1)], { ...live, lines: [call(bytes("볼게요."), "a", "in_progress")] }, true)).toEqual(["item:user", "foot:live~a"]);
+  });
+
+  it("keeps the words an answer ended on when a call came after them all", () => {
+    expect(drawn([user(1), reply(2, "적어 뒀어요.", [call(bytes("적어 뒀어요."), "a")])], null)).toEqual(["item:user", "text:적어 뒀어요."]);
   });
 });

@@ -6,11 +6,13 @@
 // compile against: the host owns the request and the run, the core owns the
 // thread's question, and the page draws both and answers through the core.
 
+import type { CardBox } from "../hostAsk";
+
 /** The search parameter that makes the shell's page the mini's (`?mini=1`). */
 export const MINI_PARAM = "mini";
 
-/** The mini's size in DIPs, its shadow's room included (Doop ③: one line, about 370 wide, with room for a long Korean line). */
-export const MINI_WINDOW = { width: 440, height: 100, margin: 12 } as const;
+/** The most the mini's card takes, in DIPs (Doop ③: one line, about 370 wide, with room for a long Korean line on two), and how far it stands from the work area's edge. */
+export const MINI_WINDOW = { width: 440, height: 76, margin: 12 } as const;
 
 /** The longest screen request id and step line; `hide-core/src/runtime/desk/ask.rs` holds the same two for its question. */
 export const SCREEN_ID_MAX = 64;
@@ -50,6 +52,8 @@ export type HideMiniBridge = {
   stop(): void;
   /** The expand arrow: Hide's window comes forward on the conversation. */
   expand(): void;
+  /** Where the page's card stands in its window, and whether a press on it is still held; the rest of the window lets the mouse through to what lies under it. */
+  card(box: CardBox): void;
 };
 
 declare global {

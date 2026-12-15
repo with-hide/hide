@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { WorkingPhase } from "../../desk";
+import type { ThreadTurnLine, WorkingPhase } from "../../desk";
 import type { MessageKey } from "../../i18n/catalogs";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { Elapsed } from "../elapsed";
@@ -18,6 +18,22 @@ const PHASE_WORDS = {
   starts: "desk.working.starts",
   other: "desk.working.other",
 } as const satisfies Record<WorkingPhase, MessageKey>;
+
+/**
+ * The small ask window's line while an answer has no words yet (Doop 리디자인 ②): three dots passing a light along, `생각하는 중` beside
+ * them, or the place in line while another message's turn comes first.
+ */
+export function ThinkingDots({ line }: { line: ThreadTurnLine }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <p role="status" className="flex min-h-(--size-icon-lg) min-w-0 items-center gap-[calc(var(--spacing-xxs)+var(--size-hairline))] text-caption text-muted-foreground" data-working-line={line.phase}>
+      {[0, 1, 2].map((place) => (
+        <span key={place} aria-hidden="true" className="size-(--size-rail-dot) shrink-0 rounded-full bg-agent-working motion-safe:animate-working-pulse" style={{ animationDelay: `calc(var(--motion-working-pulse) * ${place / 6} * 1s)` }} />
+      ))}
+      <span className="ml-xs truncate">{line.phase === "waiting" ? t(PHASE_WORDS.waiting, { place: line.place ?? 1 }) : t("ask.thinking")}</span>
+    </p>
+  );
+}
 
 /**
  * The one line that says an agent is working (feedback 1 c3), at the foot of

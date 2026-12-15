@@ -291,15 +291,26 @@ export type AskTarget = {
  */
 export type AskUpdate = {
   session: string;
+  /** Which pick of the press it is of, from 0: each one the operator makes is a read of its own, however alike two are named. */
+  pick: number;
   /** The overlay is up and a click or a drag still changes the target. */
   picking: boolean;
   state: "reading" | "ready" | "failed";
   target: AskTarget;
+  /** The picked app's icon as a PNG `data:` URL, once the system gave one. */
+  icon: string | null;
+  /** While its text is still read, the picture the press took of the pick, once it is in; a ready pick's is its bundle's. */
+  preview: AskImage | null;
+  /** The most the card may take on the display it stands on, in CSS pixels. */
+  maxHeight: number;
   bundle: AskBundle | null;
   /** Why the read failed: `permission` (macOS Accessibility missing), `read` (the reader answered with an error or nothing). */
   /** `gone`: the element pointed at left its window's list before it was picked (a frame or a redraw crossed the click). */
   failure: "permission" | "read" | "gone" | null;
 };
+
+/** Where a small window's page drew its card, in its window's own pixels, and whether a press that began on it is still held. */
+export type CardBox = { x: number; y: number; width: number; height: number; held: boolean };
 
 /** What the small window's preload exposes; nothing else of the host reaches that page. */
 export type HideAskBridge = {
@@ -314,12 +325,23 @@ export type HideAskBridge = {
    * makes it) and showing Hide Bot's room, where the conversation the small window asked in is kept (⌘Enter).
    */
   openHide(): void;
-  /** The height the page's content needs, in CSS pixels; the host keeps it within `ASK_WINDOW`'s heights and on the screen. */
+  /** macOS's Accessibility settings, for a pick that could not be read for want of it; the pick ends, since its overlay stands over every window. */
+  openSettings(): void;
+  /** Where the page's card stands in its window, and whether a press on it is still held; the rest of the window lets the mouse through to what lies under it. */
+  card(box: CardBox): void;
+  /** The height the page's card needs, in CSS pixels; the host keeps it within `ASK_WINDOW`'s heights and on the screen. */
   setHeight(height: number): void;
 };
 
-/** The small window's width and the heights it takes, in CSS pixels (Doop ①: input with a chip, then the answer under it). */
-export const ASK_WINDOW = { width: 380, minHeight: 120, initialHeight: 176, maxHeight: 640 } as const;
+/**
+ * How much larger than its card the system window of a small window is, on each side, in CSS pixels: the window is
+ * see-through and the page draws the card's shadow there (`WindowCard`), since the one the system draws comes with a
+ * black line around the card on macOS and not at all on Windows. The small ask window's and the screen mini's.
+ */
+export const CARD_SHADOW = { top: 12, side: 20, bottom: 28 } as const;
+
+/** The small window's card: its width, its edge included, and the heights it takes, in CSS pixels (Doop 리디자인 ②). */
+export const ASK_WINDOW = { width: 382, minHeight: 60, initialHeight: 128, maxHeight: 640 } as const;
 
 declare global {
   interface Window {
@@ -334,6 +356,14 @@ function isTargetElement(value: unknown): boolean {
   return isRecord(value) && typeof value.role === "string" && typeof value.name === "string" && typeof value.snippet === "string";
 }
 
+/** The card's place the host may trust, or null. */
+export function readCardBox(value: unknown): CardBox | null {
+  if (!isRecord(value) || typeof value.held !== "boolean") return null;
+  const { x, y, width, height, held } = value;
+  if (![x, y, width, height].every((one) => typeof one === "number" && Number.isFinite(one) && one >= 0)) return null;
+  return { x, y, width, height, held } as CardBox;
+}
+
 /**
  * The update the page may trust, or null. The host builds it, but what
  * crosses the bridge is checked all the same, and a bundle of another
@@ -341,8 +371,10 @@ function isTargetElement(value: unknown): boolean {
  */
 export function readAskUpdate(value: unknown): AskUpdate | null {
   if (!isRecord(value)) return null;
-  const { session, picking, state, target, bundle, failure } = value;
-  if (typeof session !== "string" || typeof picking !== "boolean") return null;
+  const { session, pick, picking, state, target, icon, preview, maxHeight, bundle, failure } = value;
+  if (typeof session !== "string" || typeof picking !== "boolean" || !isCount(pick)) return null;
+  if (!(icon === null || (typeof icon === "string" && icon.startsWith("data:image/png;base64,"))) || !isImage(preview) || (preview !== null && state !== "reading")) return null;
+  if (typeof maxHeight !== "number" || !(maxHeight > 0)) return null;
   if (!isRecord(target) || (target.kind !== "window" && target.kind !== "region" && target.kind !== "element") || typeof target.app !== "string" || typeof target.title !== "string") return null;
   if (target.kind === "element" ? !isTargetElement(target.element) : target.element !== undefined) return null;
   // Each state carries exactly what it says: reading nothing yet, ready its bundle, failed its reason.

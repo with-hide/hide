@@ -11,9 +11,11 @@
 
 import path from "node:path";
 import { BrowserWindow, ipcMain, screen, type IpcMainEvent, type Rectangle } from "electron";
-import { MINI_EXPAND_CHANNEL, MINI_GET_CHANNEL, MINI_SETTLE_CHANNEL, MINI_SHOWN_CHANNEL, MINI_STOP_CHANNEL, MINI_VIEW_CHANNEL } from "../../../channel";
+import { MINI_CARD_CHANNEL, MINI_EXPAND_CHANNEL, MINI_GET_CHANNEL, MINI_SETTLE_CHANNEL, MINI_SHOWN_CHANNEL, MINI_STOP_CHANNEL, MINI_VIEW_CHANNEL } from "../../../channel";
 import type { MiniView } from "../../../../../web/src/ask/hostMini";
-import { miniOtherEdge, miniUrl } from "./placement";
+import { readCardBox } from "../../../../../web/src/hostAsk";
+import { CardPointer } from "../cardPointer";
+import { miniOtherEdge, miniUnder, miniUrl } from "./placement";
 import { loadFailureFields, type LogFields } from "../../log";
 
 type Log = { event(name: string, fields: LogFields): void };
@@ -34,6 +36,7 @@ export type MiniDeps = {
 
 export class MiniWindow {
   private window: BrowserWindow | null = null;
+  private pointer: CardPointer | null = null;
   private url: string | null = null;
   private view: MiniView = { kind: "idle" };
   /** The display a request's mini stands on, picked once when it first shows (review m4): a step that moves the pointer never moves the mini. */
@@ -55,6 +58,10 @@ export class MiniWindow {
     });
     ipcMain.on(MINI_EXPAND_CHANNEL, (event) => {
       if (this.fromMini(event)) this.deps.expand();
+    });
+    ipcMain.on(MINI_CARD_CHANNEL, (event, value: unknown) => {
+      const card = readCardBox(value);
+      if (this.fromMini(event) && card) this.pointer?.card(card);
     });
     ipcMain.on(MINI_SHOWN_CHANNEL, (event, id: unknown, kind: unknown) => {
       if (!this.fromMini(event) || typeof id !== "string" || this.view.kind === "idle" || this.view.id !== id || this.view.kind !== kind) return;
@@ -95,8 +102,7 @@ export class MiniWindow {
     const window = this.window;
     if (!window || window.isDestroyed() || !this.placed) return;
     const at = this.deps.toDip(point);
-    const bounds = window.getBounds();
-    if (at.x < bounds.x || at.x > bounds.x + bounds.width || at.y < bounds.y || at.y > bounds.y + bounds.height) return;
+    if (!miniUnder(window.getBounds(), at)) return;
     this.placed = { ...this.placed, flipped: !this.placed.flipped };
     window.setBounds(miniOtherEdge(process.platform, this.placed.workArea, this.placed.flipped));
     await new Promise((resolve) => setTimeout(resolve, 120));
@@ -115,6 +121,7 @@ export class MiniWindow {
       if (this.window && !this.window.isDestroyed()) {
         this.window.webContents.send(MINI_VIEW_CHANNEL, view);
         this.window.hide();
+        this.pointer?.rest();
       }
       return;
     }
@@ -127,10 +134,13 @@ export class MiniWindow {
     if (this.window && (this.window.isDestroyed() || this.url !== url)) this.drop();
     if (this.placed?.id !== view.id) this.placed = { id: view.id, workArea: screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea, flipped: false };
     const bounds = miniOtherEdge(process.platform, this.placed.workArea, this.placed.flipped);
-    if (!this.window) this.window = this.make(url, bounds);
-    else this.window.setBounds(bounds);
+    if (!this.window) {
+      this.window = this.make(url, bounds);
+      this.pointer = new CardPointer(this.window, () => screen.getCursorScreenPoint());
+    } else this.window.setBounds(bounds);
     this.window.webContents.send(MINI_VIEW_CHANNEL, view);
     this.window.setAlwaysOnTop(true, "screen-saver");
+    this.pointer?.follow();
     this.window.showInactive();
   }
 
@@ -146,6 +156,8 @@ export class MiniWindow {
       frame: false,
       transparent: true,
       hasShadow: false,
+      // Its shadow's room reaches past the work area, where macOS would push the window back.
+      enableLargerThanScreen: true,
       resizable: false,
       movable: false,
       minimizable: false,
@@ -178,6 +190,8 @@ export class MiniWindow {
     window.webContents.on("render-process-gone", () => {
       this.deps.log.event("ask.mini_page_gone", {});
       this.drawn = null;
+      // Not kept: the next request makes the window again.
+      if (this.window === window) this.drop();
       this.deps.gone();
     });
     window.loadURL(url).catch((error: unknown) => {

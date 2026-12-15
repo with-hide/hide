@@ -48,8 +48,8 @@ const MIB = MAX_FILE_BYTES / (1024 * 1024);
  * inside, so the files above and the bar under them stay in view.
  */
 const TEXT_HEIGHT = "max-h-(--size-desk-composer-text-max) min-h-[calc(var(--text-body)*1.5*2+var(--spacing-xxs)*2)]";
-/** The small window's one line, growing with the words as the box does (`inline`). */
-const INLINE_TEXT_HEIGHT = "max-h-(--size-desk-composer-text-max)";
+/** The small window's one line, growing with the words as the box does, its line as tall as send's middle asks (`inline`). */
+const INLINE_TEXT = "min-w-0 flex-1 max-h-(--size-desk-composer-text-max) text-subhead leading-[calc(20/14)] pb-xs";
 const BATCH_MIB = MAX_BATCH_BYTES / (1024 * 1024);
 
 function useByteSize(): (bytes: number) => string {
@@ -161,7 +161,12 @@ export function SentAttachments({ files, small = false, size, more = 0, onOpen, 
 const NO_KEPT: readonly { name: string; path: string; size: number | null; onRemove: () => void }[] = [];
 const NO_SENT: readonly Recalled[] = [];
 
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, inline = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, onChange, onCaret, onRecall, onKeyDown, onSend, onStop, onMenuOpenChange, children }: {
+/** The small ask window's turning ring (Doop 리디자인 ②): a faint circle whose one quarter, in the caller's colour, goes round while something is waited for. */
+export function WaitRing({ className }: { className: string }) {
+  return <span aria-hidden="true" className={cn("shrink-0 rounded-full border-[length:calc(var(--size-hairline)*1.5)] border-border motion-safe:animate-spin", className)} />;
+}
+
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, inline = false, waiting = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, onChange, onCaret, onRecall, onKeyDown, onSend, onStop, onMenuOpenChange, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -177,11 +182,13 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   /** What the words are about, on the files' row before them (the small window's picked window or region, `AskTarget`, mission-156). */
   target?: ReactNode;
   /**
-   * The small window's one-line box (mission-156 round 2, Doop ②): one line of words with send at its end, the send lime
-   * once there is something to send, and the waiting line or the notice inside the frame under the words. A box with
+   * The small window's one-line box (mission-156 round 2, Doop 리디자인 ②): one line of words with send at its end, the send
+   * lime once there is something to send, and the waiting line or the notice inside the frame under the words. A box with
    * files, a bar or a stop never takes it.
    */
   inline?: boolean;
+  /** The words wait to go (the one-line box): they are dimmed and send turns until they do. */
+  waiting?: boolean;
   /** Desk is answering, or a session's agent works: send becomes stop (B7, PRD desk-queue B10); ↵ still sends. */
   answering?: boolean;
   /** The agent the next message goes to is being opened ahead of it (mission-132): `준비 중` with its spinner beside send. */
@@ -195,7 +202,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   /** Send waits: the words have nowhere to go yet, or the last ones are still on their way. */
   held?: boolean;
   /** One line under the box: why the last words were not sent, or why none can be. */
-  notice?: string | null;
+  notice?: ReactNode;
   /** A quiet line under the box that says what it waits for, never a refusal: no agent to post on yet. */
   hint?: string | null;
   menu?: ReactNode;
@@ -268,17 +275,23 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   // Words scrolled past the box's top fade out there, so the line cut under the files reads as more above.
   const [above, setAbove] = useState(false);
   const scrolled = (event: UIEvent<HTMLElement>) => setAbove(event.currentTarget.scrollTop > 0);
-  const text = cn(inline ? INLINE_TEXT_HEIGHT : TEXT_HEIGHT, above && "mask-t-from-75%");
+  const text = cn(inline ? INLINE_TEXT : TEXT_HEIGHT, waiting && "text-muted-foreground", above && "mask-t-from-75%");
   const sendButton = (
     <Hint label={t("desk.composer.send")} shortcut="↵">
-      <Button variant={inline && !blocked ? "default" : "secondary"} size="icon-sm" className="rounded-full" aria-label={t("desk.composer.send")} disabled={blocked} data-desk-composer-send="true" onClick={onSend}><ArrowUpIcon /></Button>
+      {inline ? (
+        // At rest it is a quiet round fill, not a dimmed button: the box holds nothing to send yet, which is no fault to show.
+        <Button variant={blocked ? "secondary" : "default"} size="icon" className="rounded-full border-0 disabled:text-muted-foreground disabled:opacity-100" aria-label={t("desk.composer.send")} disabled={blocked} data-desk-composer-send={waiting ? "waiting" : "true"} onClick={onSend}>{waiting ? <WaitRing className="size-(--size-icon-sm) border-t-foreground" /> : <ArrowUpIcon strokeWidth={2.4} />}</Button>
+      ) : (
+        <Button variant="secondary" size="icon-sm" className="rounded-full" aria-label={t("desk.composer.send")} disabled={blocked} data-desk-composer-send="true" onClick={onSend}><ArrowUpIcon /></Button>
+      )}
     </Hint>
   );
   // The plain box, in its own row or beside send in the one-line form (`inline`).
   const plain = (
-    <Textarea ref={textRef} bare rows={1} value={value} aria-label={label} aria-autocomplete={menuIds ? "list" : undefined} aria-controls={menuIds?.list} aria-activedescendant={menuIds?.option ?? undefined} onSelect={(event) => onCaret?.(event.currentTarget.selectionStart)} placeholder={placeholder} className={cn("field-sizing-content overflow-y-auto py-xxs", inline && "min-w-0 flex-1", text)} onScroll={scrolled} autoFocus={focused} onChange={(event) => onChange(event.target.value, event.target.selectionStart)} data-desk-composer-input="true" onKeyDown={keyDown} />
+    <Textarea ref={textRef} bare rows={1} value={value} aria-label={label} aria-autocomplete={menuIds ? "list" : undefined} aria-controls={menuIds?.list} aria-activedescendant={menuIds?.option ?? undefined} onSelect={(event) => onCaret?.(event.currentTarget.selectionStart)} placeholder={placeholder} className={cn("field-sizing-content overflow-y-auto", !inline && "py-xxs", text)} onScroll={scrolled} autoFocus={focused} onChange={(event) => onChange(event.target.value, event.target.selectionStart)} data-desk-composer-input="true" onKeyDown={keyDown} />
   );
-  const under = notice ? <p role="status" className="px-xs text-caption text-warning" data-desk-composer-notice="true">{notice}</p> : hint ? <p role="status" className="px-xs text-caption text-muted-foreground" data-desk-composer-hint="true">{hint}</p> : null;
+  const line = cn("text-caption", inline ? "leading-[calc(16/12)]" : "px-xs");
+  const under = notice ? <p role="status" className={cn(line, "text-warning")} data-desk-composer-notice="true">{notice}</p> : hint ? <p role="status" className={cn(line, "text-muted-foreground")} data-desk-composer-hint="true">{hint}</p> : null;
   // A notice in the window's corner stands above the box, never over it.
   useNoticeFloor(box);
   return (
@@ -288,7 +301,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
           <div
             // A quiet border at rest, one grey step brighter while the keyboard is in the box (no ring, no accent), and the
             // ring's color only while files are dragged over it.
-            className={cn("relative flex min-w-0 flex-col gap-xs rounded-xl border bg-background px-md py-sm", over ? "border-ring" : inside ? "border-input-focus" : "border-input")}
+            // The small window's one box keeps its quiet edge: the keyboard is always in it.
+            className={cn("relative flex min-w-0 flex-col bg-background", inline ? "gap-sm rounded-lg py-sm pr-sm pl-md inset-ring inset-ring-input" : cn("gap-xs rounded-xl border px-md py-sm", over ? "border-ring" : inside ? "border-input-focus" : "border-input"))}
             data-desk-composer-frame={over ? "drop" : inside ? "focus" : "rest"}
             onPasteCapture={paste}
             onFocus={() => setInside(true)}
@@ -296,7 +310,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
           >
             {files.length + kept.length > 0 || target !== null ? (
               // The files stand on a row of their own, clear of the words under them; the space above keeps each `✕` inside the frame.
-              <ul className="flex min-w-0 flex-wrap gap-sm pt-xs pr-xs pb-sm" data-desk-attachments={files.length + kept.length}>
+              <ul className={cn("flex min-w-0 flex-wrap gap-sm", inline ? "-ml-xs" : "pt-xs pr-xs pb-sm")} data-desk-attachments={files.length + kept.length}>
                 {target !== null ? <li className="relative flex min-w-0 shrink" data-desk-composer-target="true">{target}</li> : null}
                 {kept.map((file) => <AttachmentTile key={`kept:${file.path}`} name={file.name} size={file.size} preview={null} state="ready" onRemove={file.onRemove} />)}
                 {files.map((file) => <AttachmentTile key={file.id} name={file.name} size={file.size} preview={file.preview} state={file.state} read={file.read} onRemove={() => tray?.remove(file.id)} />)}
@@ -304,7 +318,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
             ) : null}
             {inline ? (
               <>
-                <div className="flex min-w-0 items-end gap-xs">
+                <div className="flex min-w-0 items-end gap-sm">
                   {plain}
                   {sendButton}
                 </div>

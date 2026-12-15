@@ -8,7 +8,7 @@ import path from "node:path";
 import { prepareBotSeat } from "./bot-seat";
 import { startFixture } from "./engine-fixture";
 import { startHided } from "./hided-fixture";
-import { ASK_WINDOW, type AskUpdate } from "../src/hostAsk";
+import { ASK_WINDOW, CARD_SHADOW, type AskUpdate } from "../src/hostAsk";
 
 test.describe.configure({ timeout: 180_000 }); // wait-ok: a fixture, a daemon and its bot seat, started and stopped whole
 
@@ -27,6 +27,7 @@ async function standInHost(page: Page) {
       endPicking: () => host.calls.push("endPicking"),
       close: () => host.calls.push("close"),
       openHide: () => host.calls.push("openHide"),
+      card: () => undefined,
       setHeight: (height: number) => host.heights.push(height),
     };
   });
@@ -39,6 +40,10 @@ async function standInHost(page: Page) {
 
 const pick = (session: string): AskUpdate => ({
   session,
+  pick: 0,
+  icon: null,
+  preview: null,
+  maxHeight: ASK_WINDOW.maxHeight,
   picking: true,
   state: "ready",
   target: { kind: "window", app: "Slack", title: "#release" },
@@ -64,16 +69,18 @@ test("a question from the small window joins the hotkey conversation, answers th
     await expect(page.locator("[data-desk-chat-column] [data-desk-composer-input]")).toBeVisible();
 
     const ask = await page.context().newPage();
-    // The small window opens at its first height, and takes each height its page asks for as the host does.
-    await ask.setViewportSize({ width: ASK_WINDOW.width, height: ASK_WINDOW.initialHeight });
+    // The system window holds the card and the room its shadow takes; it opens at its first height, and takes each
+    // height its page asks for its card as the host does.
+    const windowOf = (height: number) => ({ width: ASK_WINDOW.width + CARD_SHADOW.side * 2, height: height + CARD_SHADOW.top + CARD_SHADOW.bottom });
+    await ask.setViewportSize(windowOf(ASK_WINDOW.initialHeight));
     const host = await standInHost(ask);
     const follow = async () => {
       for (let step = 0; step < 6; step += 1) {
         const asked = (await host.heights()).at(-1);
         if (asked === undefined) return;
         const height = Math.min(Math.max(asked, ASK_WINDOW.minHeight), ASK_WINDOW.maxHeight);
-        if (height === ask.viewportSize()?.height) return;
-        await ask.setViewportSize({ width: ASK_WINDOW.width, height });
+        if (windowOf(height).height === ask.viewportSize()?.height) return;
+        await ask.setViewportSize(windowOf(height));
         await ask.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       }
     };
@@ -94,6 +101,8 @@ test("a question from the small window joins the hotkey conversation, answers th
     const conversation = ask.locator("[data-ask-conversation]");
     await expect(conversation).toContainText("What does this ask?");
     await expect(conversation).toContainText("Done");
+    // The picture that went with it is read back from Hide and stands over the words.
+    await expect(conversation.locator("[data-ask-picked] [data-ask-picture] img")).toHaveAttribute("src", /^blob:/);
     expect(await host.calls()).toEqual(["endPicking"]);
     // The window grows with its answer: at the heights its page asked for, the whole conversation shows.
     await expect.poll(async () => {
