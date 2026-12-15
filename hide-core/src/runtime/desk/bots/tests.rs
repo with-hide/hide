@@ -885,7 +885,14 @@ fn a_thread_s_session_starts_in_the_project_its_words_name_else_its_bot_s() {
     let place = |runtime: &mut Runtime, thread: u64, branch: Option<&str>| {
         let asked =
             runtime.desk_bot_place(&crate::delivery::Actor::desk_thread(thread, node), None);
-        runtime.spawn_place(&crate::desk::desk_context(node), None, None, asked, branch)
+        runtime.spawn_place(
+            &crate::desk::desk_context(node),
+            None,
+            None,
+            asked,
+            branch,
+            false,
+        )
     };
 
     post(&mut runtime, Some("b1"), "deploy").unwrap();
@@ -1576,6 +1583,17 @@ fn a_bot_s_folder_is_never_a_project() {
     let wire = |path: &Path| hide_platform::path::to_wire_lossy(path);
     let path = wire(&desk.join("bots").join("b1"));
     assert!(runtime.desk_folder_holds(&path));
+    assert_eq!(
+        runtime.spawn_place(
+            &crate::desk::desk_context(crate::node::TEST_NODE),
+            None,
+            None,
+            Some(path.clone()),
+            None,
+            true,
+        ),
+        Err("spawn_desk_folder".into())
+    );
     assert!(runtime.desk_folder_holds(&format!("{}/bots/../bots/b1/", wire(&desk))));
     assert!(!runtime.desk_folder_holds(&format!("{}-notes", wire(&desk))));
     // The folder with its links followed (`/private/var` for `/var` on
@@ -1607,6 +1625,37 @@ fn a_bot_s_folder_is_never_a_project() {
             .as_ref()
             .map(|error| error.kind.as_str()),
         Some("workspace.create_bot_folder")
+    );
+
+    // Even an innocent spelling is refused if the node follows a link to Desk.
+    use crate::node_access::{LinkAnswer, LinkError, NodeLink};
+    use std::time::Duration;
+    struct Alias(String);
+    impl NodeLink for Alias {
+        fn call(
+            &self,
+            call: hide_node_link::protocol::Call,
+            _: Duration,
+        ) -> Result<LinkAnswer, LinkError> {
+            assert!(matches!(
+                call,
+                hide_node_link::protocol::Call::Registrable { .. }
+            ));
+            Ok(LinkAnswer::Parsed(json!({"root": self.0, "is_git": false})))
+        }
+    }
+    runtime.own_node = Arc::new(Alias(path));
+    let core = Arc::new(Mutex::new(runtime));
+    assert_eq!(
+        crate::runtime::spawn_folder::prepare(
+            &core,
+            crate::node::TEST_NODE,
+            &wire(&root.path().join("notes")),
+            crate::coordination::FolderStart::Open,
+            Duration::from_secs(1)
+        )
+        .err(),
+        Some("spawn_desk_folder".into())
     );
 }
 

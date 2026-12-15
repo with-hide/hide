@@ -264,6 +264,8 @@ impl Daemon {
             }
         };
         assert_eq!(hello["silent_limit_ms"], 45_000);
+        // A phone draws Tab, Shift+Tab, Left and Right only where this stands.
+        assert_eq!(hello["terminal_keys"], true);
         // The frames queued before the pairing list no phone; reading up to
         // the one that lists this phone leaves a later "no phones" frame to a
         // revoke.

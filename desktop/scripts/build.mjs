@@ -58,6 +58,8 @@ await build({ entryPoints: [path.join(root, "static/status.js")], outfile: path.
 fs.rmSync(path.join(dist, "static/owl-motion.js"));
 // The startup owl is the site's canonical pose, copied rather than kept twice.
 for (const file of ["owl-blink.svg", "owl-blink-still.svg"]) fs.copyFileSync(path.join(root, "../site/public/assets/owls", file), path.join(dist, "static", file));
+// The pick overlay's face is the site's own mark, copied as the owl is.
+fs.copyFileSync(path.join(root, "../site/public/assets/hide-icon.svg"), path.join(dist, "static", "hide-icon.svg"));
 // The tray icon on Windows and Linux (`src/main/tray.ts`) is the app's own picture.
 fs.copyFileSync(path.join(root, "resources", "hide-icon-1024.png"), path.join(dist, "static", "tray.png"));
 fs.writeFileSync(path.join(dist, "static", "tokens.css"), tokenCss.replace(themeBlocks, ":root {"));

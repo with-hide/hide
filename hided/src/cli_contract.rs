@@ -699,6 +699,25 @@ const APP_BASE_OPTIONS: &[Opt] = &[
     optional("--window", Key),
     switch("--json"),
 ];
+const APP_CLICK_OPTIONS: &[Opt] = &[
+    switch("--final"),
+    optional("--app", Text),
+    optional("--window", Key),
+    switch("--json"),
+];
+const APP_PRESS_OPTIONS: &[Opt] = &[
+    optional("--ref", Ref),
+    switch("--final"),
+    optional("--app", Text),
+    optional("--window", Key),
+    switch("--json"),
+];
+const APP_FILL_OPTIONS: &[Opt] = &[
+    switch("--replace"),
+    optional("--app", Text),
+    optional("--window", Key),
+    switch("--json"),
+];
 const APP_SCROLL_OPTIONS: &[Opt] = &[
     optional("--amount", Unsigned32),
     optional("--app", Text),
@@ -1405,6 +1424,12 @@ pub const COMMANDS: &[Spec] = &[
             "spawn_repo_required",
             "spawn_project_loading",
             "spawn_folder_unreadable",
+            "spawn_folder_missing",
+            "spawn_outside_home",
+            "spawn_home_confirmation",
+            "spawn_desk_folder",
+            "project_open_busy",
+            "project_open_rate_limited",
             "update_needed",
             "agent_not_installed",
             "agent_hook_off",
@@ -3844,12 +3869,12 @@ pub const COMMANDS: &[Spec] = &[
         ],
         repeats: None,
         needs_one_of: &[],
-        options: APP_BASE_OPTIONS,
+        options: APP_FILL_OPTIONS,
         rest: Some(Rest::Arguments),
         answers: &[],
         refusals: &[],
     },
-    spec(&["app", "click"], &[APP_REF_ARG], APP_BASE_OPTIONS, &[]),
+    spec(&["app", "click"], &[APP_REF_ARG], APP_CLICK_OPTIONS, &[]),
     spec(
         &["app", "scroll"],
         &[Arg {
@@ -3884,7 +3909,18 @@ pub const COMMANDS: &[Spec] = &[
             required: true,
             value_with: None,
         }],
-        APP_REF_OPTIONS,
+        APP_PRESS_OPTIONS,
+        &[],
+    ),
+    spec(
+        &["app", "note"],
+        &[Arg {
+            name: "line",
+            value: Text,
+            required: true,
+            value_with: None,
+        }],
+        APP_BASE_OPTIONS,
         &[],
     ),
 ];
@@ -3971,6 +4007,10 @@ pub const VERBS: &[(&str, &str)] = &[
     ("move", "move a View to another area"),
     ("network", "show a page's network requests"),
     ("node", "change one node or step of a plan"),
+    (
+        "note",
+        "leave one line about an app for the next agent that works in it",
+    ),
     ("off", "turn a store item off for agents"),
     ("on", "turn a store item on for agents"),
     (

@@ -432,6 +432,7 @@ fn the_operator_s_own_open_of_a_temporary_project_takes_it_and_brings_it_forward
 #[test]
 fn a_temporary_project_stays_while_its_opener_lives_and_leaves_once_its_agents_end() {
     let mut runtime = live_runtime();
+    runtime.guests_resumed = true;
     let node = runtime.node.as_str().to_owned();
     let path = "/tmp/hide-temp-measure";
     with_agents(
@@ -483,6 +484,7 @@ fn a_temporary_project_stays_while_its_opener_lives_and_leaves_once_its_agents_e
 #[test]
 fn a_temporary_project_nothing_started_in_leaves_when_its_opener_ends() {
     let mut runtime = live_runtime();
+    runtime.guests_resumed = true;
     let node = runtime.node.as_str().to_owned();
     with_agents(
         &mut runtime,
@@ -497,6 +499,7 @@ fn a_temporary_project_nothing_started_in_leaves_when_its_opener_ends() {
 #[test]
 fn pinning_a_temporary_project_keeps_it_as_the_operator_s() {
     let mut runtime = live_runtime();
+    runtime.guests_resumed = true;
     let node = runtime.node.as_str().to_owned();
     with_agents(
         &mut runtime,
@@ -589,4 +592,70 @@ fn adding_a_temporary_project_s_folder_takes_it_and_brings_it_forward_as_an_add_
         runtime.snapshot.navigator.focused_checkout_id.as_deref(),
         Some(alpha_checkout.as_str())
     );
+}
+
+#[test]
+fn a_paired_spawn_uses_the_guest_pane_until_it_closes() {
+    let mut runtime = live_runtime();
+    let path = "/home/me/notes";
+    let restore = |runtime: &mut Runtime| {
+        // An agent here opened the project first. It has since ended,
+        // leaving only the guest's pane in the folder at restart.
+        let node = runtime.node.as_str().to_owned();
+        with_agents(
+            runtime,
+            vec![agent_record("agent-1", &node, "w1:p1", None, true)],
+        );
+        let registration = temporary_registration(runtime, path, Some("agent-1"));
+        runtime.ingest_session(Ok(context_payload()));
+        assert!(registration_of(runtime, &registration.id).is_some());
+        registration.id
+    };
+    let id = restore(&mut runtime);
+    let report = |guests, resumed| {
+        serde_json::to_vec(&serde_json::json!({
+            "schema_version": SCHEMA_VERSION,
+            "kind":"guest_panes", "payload":{"guests":guests,"resumed":resumed}
+        }))
+        .unwrap()
+    };
+    runtime.dispatch_json(&report(serde_json::json!([]), false));
+    assert!(registration_of(&runtime, &id).is_some());
+    runtime.dispatch_json(&report(serde_json::json!([{
+        "device_id":"laptop", "key":"a1".repeat(32),
+        "panes":[{"id":"guest:laptop:pane:w2:p1","pane":"w2:p1","since_unix_ms":1,"folder":path}]
+    }]), true));
+    runtime.ingest_session(Ok(context_payload()));
+    assert!(registration_of(&runtime, &id).is_some());
+    // A tap may have read the old flag before it took this newer list.
+    runtime.dispatch_json(&report(serde_json::json!([]), false));
+    assert!(registration_of(&runtime, &id).is_none());
+
+    // No panes survived. The complete empty report changes no pane.
+    let mut runtime = live_runtime();
+    let id = restore(&mut runtime);
+    runtime.dispatch_json(&report(serde_json::json!([]), true));
+    assert!(registration_of(&runtime, &id).is_none());
+}
+
+#[test]
+fn an_ssh_project_does_not_wait_for_this_hosts_guest_panes() {
+    let mut runtime = live_runtime();
+    with_agents(&mut runtime, vec![]);
+    let path = "/home/me/notes";
+    let device = "ssh-machine";
+    let mut registration = workspace::registration(path, "", device).unwrap();
+    registration.temporary = Some(Default::default());
+    let id = registration.id.clone();
+    runtime
+        .snapshot
+        .ui_state
+        .workspace_registrations
+        .push(registration);
+    let mut row = workspace(&id, "notes", path, vec![checkout(&id, "notes", path, None)]);
+    row.device_id = device.into();
+    row.remote_target_id = Some(device.into());
+    runtime.snapshot.navigator.workspaces.push(row);
+    assert!(runtime.settle_temporary_projects());
+    assert!(registration_of(&runtime, &id).is_none());
 }

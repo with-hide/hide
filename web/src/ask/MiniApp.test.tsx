@@ -174,3 +174,52 @@ it("draws in the theme Hide keeps, and nothing the host counts as drawn until Hi
   expect(line()).toBeNull();
   expect(bridge.shown).toHaveBeenCalledWith("s-1", "asking");
 });
+
+const confirm = { text: "첫 줄\n\n둘째 줄", note: "", yes: "보내기" };
+const line = "카카오톡 ‘나와의 채팅’에 이 글을 보낼까요?";
+
+it("asks about a step that is hard to undo with its whole text and its own word, and answers as the thread's card", async () => {
+  threadPage();
+  Object.assign((calls.page as { items: object[] }).items[0]!, { question: `${line}\n\n${confirm.text}`, choices: ["보내기", "직접 할게요"] });
+  await render({ ...asking, line, confirm });
+  expect(text("[data-mini-title]")).toBe(line);
+  expect(text("[data-ask-words]")).toBe(confirm.text);
+  expect([text("[data-mini-allow]"), text("[data-mini-myself]")]).toEqual(["보내기", "직접 할게요"]);
+  await press("[data-mini-allow]");
+  expect(calls.sends).toEqual([{ thread: 4, text: "보내기", mentions: [], ask: 9, way: "choice" }]);
+  // Pressed again, or before it is known where it is asked, it sends nothing.
+  await press("[data-mini-allow]");
+  expect(calls.sends).toHaveLength(1);
+});
+
+it("says what could not be read, in the card itself", async () => {
+  threadPage();
+  await render({ ...asking, asked: "mini", threadId: null, line, confirm: { text: "", note: "글을 전부 읽지 못했어요.", yes: "보내기" } });
+  expect([text("[data-mini-title]"), text("[data-ask-note]")]).toEqual([line, "글을 전부 읽지 못했어요."]);
+  expect(document.querySelector("[data-ask-words]")).toBeNull();
+  await press("[data-mini-myself]");
+  expect(bridge.settle).toHaveBeenCalledWith("s-1", false);
+});
+
+it("says a confirmed step was done only when the host saw it, else asks the person to check, or says why nothing was pressed", async () => {
+  threadPage();
+  await render({ kind: "using", id: "s-1", threadId: 4, line, final: "send" });
+  // Nothing of the screen is used and nothing can be stopped halfway.
+  expect([text("[data-mini-title]"), document.querySelector("[data-mini-stop]")]).toEqual(["Sending", null]);
+  const ended = async (view: object) => {
+    await act(async () => show({ kind: "done", id: "s-1", threadId: 4, line, action: "send", label: "전송", ...view } as MiniView));
+    return [document.querySelector("[data-mini]")!.getAttribute("data-mini"), text("[data-mini-title]")];
+  };
+  expect(await ended({ outcome: "done" })).toEqual(["done", "Sent"]);
+  expect(await ended({ outcome: "unconfirmed" })).toEqual(["asking", "Check that it was sent"]);
+  expect(await ended({ outcome: "failed", why: "room" })).toEqual(["failed", "Not sent: the room or document changed"]);
+  expect(await ended({ outcome: "failed", why: "by_hand" })).toEqual(["failed", "Please press it yourself"]);
+  expect(await ended({ outcome: "failed", why: "unrecorded" })).toEqual(["failed", "Not sent: it could not be pressed"]);
+});
+
+it("reads no confirmation that is not whole, so none is shown without its words", () => {
+  expect(readMiniView({ ...asking, confirm })).toEqual({ ...asking, confirm });
+  for (const bad of [{ text: "x", note: "" }, { ...confirm, yes: "" }, { ...confirm, text: "가".repeat(20_001) }, "x"]) expect(readMiniView({ ...asking, confirm: bad })).toBeNull();
+  expect(readMiniView({ kind: "using", id: "s", threadId: null, line: "", final: "click" })).toBeNull();
+  expect(readMiniView({ kind: "done", id: "s", threadId: null, line: "", outcome: "failed", action: "send", label: "", why: "x" })).toBeNull();
+});

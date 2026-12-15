@@ -1886,6 +1886,7 @@ impl Runtime {
         machine: Option<&str>,
         repo: Option<String>,
         branch: Option<&str>,
+        open: bool,
     ) -> Result<String, String> {
         use super::CheckoutKind;
         if branch.is_some() && bot_folder.is_some() {
@@ -1895,9 +1896,6 @@ impl Runtime {
             return repo.ok_or_else(|| "spawn_repo_required".to_owned());
         }
         let device = machine.unwrap_or(caller.device_id.as_str());
-        if device != caller.device_id {
-            self.spawn_target(&caller.device_id, device)?;
-        }
         let folder = match repo {
             Some(repo) => repo,
             // The caller's checkout is on its own machine.
@@ -1913,10 +1911,9 @@ impl Runtime {
         // first worker. The executor checks the seat's folder off-lock.
         let kind = if bot_folder.is_some() {
             Some(CheckoutKind::Folder)
-        } else if device == self.node.as_str() && self.desk_folder_holds(&folder) {
-            // A worker's engine row never lends its folder to another thread.
-            None
         } else {
+            // A worker's engine row never lends its folder to another thread.
+            self.check_spawn_root(device, &folder)?;
             self.checkout_kind(device, &folder)
         };
         // A device's projects are listed with its first session; until then
@@ -1932,7 +1929,10 @@ impl Runtime {
         {
             return Err("spawn_project_loading".into());
         }
-        CheckoutKind::admit_spawn(kind, &folder)?;
+        // Only an explicit folder may need a node read, off this lock.
+        if kind.is_some() || !open {
+            CheckoutKind::admit_spawn(kind, &folder)?;
+        }
         Ok(folder)
     }
 
@@ -2282,6 +2282,18 @@ impl Runtime {
         {
             *name = self.machine_named(name)?;
         }
+        if let Command::Agents {
+            command:
+                crate::coordination::Command::Spawn {
+                    machine: Some(_),
+                    repo: Some(path),
+                    branch: None,
+                    ..
+                },
+        } = &mut command
+        {
+            *path = hide_platform::path::device_folder(std::mem::take(path));
+        }
         // A read or a start another machine's core runs is asked of it,
         // and nothing of it is prepared here (D-59, D-72).
         if let Some((forward, start)) = self.core_delivery_forward(&actor, &command)? {
@@ -2326,6 +2338,7 @@ impl Runtime {
             // names.
             return Err("reserved_name".into());
         }
+        let open = matches!(&command, Command::Agents { command } if command.folder_start() == crate::coordination::FolderStart::Open);
         // A Conductor's spawn is one of its mission's workers: refused before
         // the plan is approved or on another machine, and capped in the
         // ledger (PRD software-factory-conductor B4, B11, B12).
@@ -2382,6 +2395,15 @@ impl Runtime {
                 .map(|record| record.repo.clone());
             // A retry keeps its admitted folder. For a new start, the
             // node's repository comes before any thread default.
+            // Even a mission's choice of repository can request a read on
+            // the device. Check authority before asking for that choice.
+            if admitted.is_none()
+                && branch.is_none()
+                && let Some(target) = machine.as_deref()
+                && target != actor.device_id
+            {
+                self.spawn_target(&actor.device_id, target)?;
+            }
             let asked = match (admitted.as_ref(), repo.take()) {
                 (None, asked) => self
                     .prepare_worker_place(&actor, machine.as_deref(), intent, asked)?
@@ -2401,6 +2423,7 @@ impl Runtime {
                     machine.as_deref(),
                     asked,
                     branch.as_deref(),
+                    open,
                 )?,
             };
             *repo = Some(place);
@@ -5166,6 +5189,7 @@ pub(crate) mod tests {
                 .to_owned();
             let mut steps = vec![
                 Mutation::Advance {
+                    open_folder: false,
                     seed_tab: None,
                     id: spawn.clone(),
                     path: Some("/checkouts/fixture.worktrees/topic".into()),

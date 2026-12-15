@@ -1,15 +1,14 @@
 // The real mouse, through the agent-desktop the app ships, run
-// only for a screen step the operator allowed (`step.ts`, mission-156
-// takeover). It has a child of its own, one at a time, so a stop ends the
+// only for a screen step the operator allowed (`step.ts`). It has a child of its own, one at a time, so a stop ends the
 // command in flight at once without touching the act host's reader; the act
 // host's queue keeps the two from running together (`ActHost.exclusive`).
 // Its state folder is its own and goes when the app quits.
 
 import fs from "node:fs";
 import { AgentDesktopError, parseSnapshot, parseWindows, readEnvelope, type AdRect, type AdSnapshot, type AdWindow } from "../agentDesktop";
-import { ASK_LIMITS } from "../../../../../web/src/hostAsk";
 import { Cancelled, SerialChild } from "../serial";
 import { frontToBack, type MacStack } from "../stack";
+import { BuiltPages, readWindowTree, treeArgs } from "../windowTree";
 import type { PhysicalPoint } from "../act/contract";
 import type { HeadedTool } from "./step";
 
@@ -18,8 +17,6 @@ const COMMAND_DEADLINE_MS = 4_000;
 const CHILD_SLACK_MS = 2_000;
 /** A window's tree can be large (`agentDesktop.ts`); past this it is refused, never cut. */
 const OUTPUT_CAP_BYTES = 8 * 1024 * 1024;
-/** As deep as the act host read the window when it asked: the two reads are held against each other. */
-const SNAPSHOT_DEPTH = ASK_LIMITS.depth;
 
 const xy = (point: PhysicalPoint) => `--xy=${Math.round(point.x)},${Math.round(point.y)}`;
 
@@ -34,6 +31,7 @@ export function headedArgs(args: readonly string[], deadlineMs: number): string[
 
 export class HeadedAgentDesktop implements HeadedTool {
   private readonly child = new SerialChild(OUTPUT_CAP_BYTES, 2);
+  private readonly built = new BuiltPages();
 
   constructor(
     private readonly file: string,
@@ -54,8 +52,9 @@ export class HeadedAgentDesktop implements HeadedTool {
     return frontToBack(windows, standing, this.displays());
   }
 
+  /** As the act host read the window when it asked: the two reads are held against each other. */
   snapshot(windowId: string): Promise<AdSnapshot> {
-    return this.run(["snapshot", "--window-id", windowId, "--include-bounds", "--max-depth", String(SNAPSHOT_DEPTH)]).then(parseSnapshot);
+    return readWindowTree(windowId, async (more, ms) => parseSnapshot(await this.run([...treeArgs(windowId), ...more], ms)), COMMAND_DEADLINE_MS, this.built);
   }
 
   async focusWindow(windowId: string): Promise<void> {
@@ -70,6 +69,11 @@ export class HeadedAgentDesktop implements HeadedTool {
     await this.run(["mouse-wheel", "--headed", `--x=${Math.round(point.x)}`, `--y=${Math.round(point.y)}`, `--dx=${dx}`, `--dy=${dy}`]);
   }
 
+
+  async value(ref: string): Promise<string | null> {
+    const value = ((await this.run(["get", "--property", "value", "--timeout-ms", String(COMMAND_DEADLINE_MS), "--", ref])) as { value?: unknown } | null)?.value;
+    return typeof value === "string" ? value : null;
+  }
 
   async moveCursor(point: PhysicalPoint): Promise<void> {
     await this.run(["mouse-move", "--headed", xy(point)]);

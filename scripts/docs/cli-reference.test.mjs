@@ -108,6 +108,12 @@ test("a binary whose help lists a command with no note fails, tagged with that b
   assert.ok(run.stderr.includes(`commands with no note (1): session teleport [${hide}]`), run.stderr);
 });
 
+test("a Labs feature's commands are left out of the reference and need no note", () => {
+  const run = generate(fakeHide([...Object.keys(notes).map((name) => `hide ${name}`), "hide app read"]));
+  assert.equal(run.status, 0, run.stderr);
+  assert.doesNotMatch(run.stdout, /hide app/);
+});
+
 test("a binary whose help lists a note's command no more fails as a gone note, and a matching help passes", () => {
   const names = Object.keys(notes);
   const goneHide = fakeHide(names.slice(1).map((name) => `hide ${name}`));

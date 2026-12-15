@@ -1,11 +1,11 @@
 // The small window's whole view of the host (Ask with a hotkey,
-// `web/src/hostAsk.ts`): the pick's state in, the end of the pick, the close,
+// `web/src/hostAsk.ts`): the pick's state in, that a press is drawn, its first typing, the end of the pick, the close,
 // Hide's own window, macOS's Accessibility settings, where its card stands and the height that needs out. No Node API, no other channel; the
 // main process hears these only from that window's top frame on the daemon
 // origin (`ask/askHost.ts`).
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import { ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_UPDATE_CHANNEL } from "../channel";
+import { ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_TYPED_CHANNEL, ASK_UPDATE_CHANNEL } from "../channel";
 import { readAskUpdate, type AskUpdate, type CardBox, type HideAskBridge } from "../../../web/src/hostAsk";
 
 const bridge: HideAskBridge = {
@@ -18,6 +18,12 @@ const bridge: HideAskBridge = {
     // Registered first, then asked: an update sent while the page loaded is not lost.
     ipcRenderer.send(ASK_GET_CHANNEL);
     return () => ipcRenderer.removeListener(ASK_UPDATE_CHANNEL, handler);
+  },
+  drawn(session: string): void {
+    ipcRenderer.send(ASK_DRAWN_CHANNEL, session);
+  },
+  typed(): void {
+    ipcRenderer.send(ASK_TYPED_CHANNEL);
   },
   endPicking(): void {
     ipcRenderer.send(ASK_END_PICKING_CHANNEL);

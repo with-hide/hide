@@ -3009,7 +3009,9 @@ pub(super) mod tests {
             "needs_physical",
             "ask the operator",
             "send_by_user",
-            "not through a browser automation tool",
+            "a command or a connection for this app or tab",
+            "never made again another way",
+            "--replace",
         ] {
             assert!(prompt.contains(phrase), "missing {phrase:?} in:\n{prompt}");
         }

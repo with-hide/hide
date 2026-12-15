@@ -24,10 +24,16 @@ export class CardPointer {
 
   constructor(private readonly window: Pick<BrowserWindow, "setIgnoreMouseEvents" | "getBounds" | "isDestroyed">, private readonly cursor: () => Point) {}
 
-  /** The window is about to show: decided at once, for a card that comes under a pointer that stands still, and from then on until `rest`. */
+  /** The window is about to show: decided at once, for a card that comes under a pointer that stands still, and from then on until `pass` or `rest`. */
   follow(): void {
     this.timer ??= setInterval(() => this.look(), POINTER_READ_MS);
     this.look();
+  }
+
+  /** The window shows but draws nothing: every mouse event is the window's below, wherever the pointer is. */
+  pass(): void {
+    this.stop();
+    if (!this.window.isDestroyed()) this.take(false);
   }
 
   /** The window hid: nothing follows the pointer for it. */
