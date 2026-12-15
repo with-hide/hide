@@ -6,8 +6,10 @@ import type { TFunction } from "i18next";
 import { threadTurnLine, type DeskJob, type ThreadTurnLine } from "./desk";
 import { botThreads } from "./deskBots";
 import { previewText } from "./deskThreads";
+import { missionCounts } from "./missions";
 import { deskAskLine } from "./ownAsks";
-import type { DeskLiveTurn, DeskThreadAsk, DeskThreadBlocked, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+import type { DeskLiveTurn, DeskThreadAsk, DeskThreadBlocked, DeskThreadRow, DeskThreadsSection, Mission } from "./snapshot";
+import { childHold, childMissionLine, childSessionsLine } from "./threadChildWork";
 
 /** Bot `bot`'s lasting conversation; null before its first message. */
 export function conversationRow(section: Pick<DeskThreadsSection, "bots"> | null | undefined, bot: string): DeskThreadRow | null {
@@ -96,6 +98,27 @@ export function lineWords(row: DeskThreadRow, at: { ask: DeskThreadAsk | null; r
   if (at.resting) return { tone: "quiet", text: deskAskLine(at.resting, t), turn: null };
   if (row.state === "stopped") return { tone: "stop", text: t("desk.notice.turn_failed"), turn: null };
   return { tone: row.mark === "done" ? "read" : "quiet", text: previewText(row, at.jobs, t)?.text ?? null, turn: null };
+}
+
+/**
+ * What a thread says where it has one line for it (개요, `모든 스레드`, `외부 대화`): as its line in the conversation
+ * (`lineWords`), and while its bot rests over its missions or sessions at work, what they do, the mission's first
+ * (`ThreadChildWork` draws the same two under the conversation's line).
+ */
+export function rowWords(row: DeskThreadRow, at: Parameters<typeof lineWords>[1] & { mission: Mission | null }, t: TFunction<"translation">): LineWords {
+  const words = lineWords(row, at, t);
+  const work = words.tone === "quiet" && words.turn === null ? (row.child_work ?? null) : null;
+  if (!work) return words;
+  const more = (name: string, count: number) => (count > 0 ? `${name} ${t("desk.running.more", { count })}` : name);
+  if (at.mission) {
+    const { done, total } = missionCounts(at.mission);
+    const now = childMissionLine(at.mission, row.asking_missions?.includes(at.mission.id) ?? false, t);
+    return { ...words, text: [t("desk.row.mission", { done, total }), now.words && more(now.words, now.more)].filter(Boolean).join(" · ") };
+  }
+  const line = childSessionsLine(work.sessions ?? []);
+  if (!line) return words;
+  const hold = childHold(line.named);
+  return { ...words, text: more([line.named.title, hold && t(hold)].filter(Boolean).join(" · "), line.rest.length) };
 }
 
 /** When a line's thread last moved, which its end says; null while its agent works or waits, whose line counts by itself. */

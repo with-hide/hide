@@ -300,25 +300,23 @@ test("the recent chord in a thread's left walks the session opened there and the
   }
 });
 
-test("a thread that leads a mission puts its chip in the thread head's row, which opens its map at the left at once, and its line in the thread's list, 개요's mission row opens the thread with the mission beside, and a node pressed on the map opens only its summary, whose 대화 and 터미널 open the worker at the left (PRD Hide Bot 2 B47, B50; final.html ⑦; operator decision 2026-12-09) @platform", async ({ page }) => {
+test("a thread that leads a mission puts its chip in the thread head's row, which opens its map at the left at once, and its line in the thread's list, the mission's line under the thread in the conversation opens the thread with the map beside, and a node pressed on the map opens only its summary, whose 대화 and 터미널 open the worker at the left (PRD Hide Bot 2 B47, B50; final.html ⑦; operator decision 2026-12-09) @platform", async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const stack = await startRooms(page, "hide-bot-rooms-mission", true);
   const { engine } = stack;
   try {
     await threadMission(stack, "working");
-    // 개요 lists the mission first, naming the thread that started it.
-    const missions = page.locator('[data-desk-glance-part="missions"]');
-    await expect(missions).toBeVisible();
-    const row = missions.locator("[data-desk-glance-mission]");
-    await expect(row).toHaveCount(1);
-    await expect(row).toContainText("1.3.1 릴리스");
-    await expect(row.locator("[data-desk-glance-thread]")).toContainText("#1");
+    // 개요 says what the thread's mission does now on its one line, and lists no missions of its own (bot contract B19).
+    const going = page.locator('[data-desk-now-group="working"] [data-desk-thread-row="1"]');
+    await expect(going).toContainText("Mission 0/1 · 릴리스 노트");
+    await expect(page.locator('[data-desk-glance-part="missions"]')).toHaveCount(0);
     await screenshot(page, "hide-bot-rooms-glance-mission");
+    const row = page.locator("[data-desk-line='1'] [data-desk-thread-child-chip]");
 
     // The node's worker is the thread's live session, the agent the stack registered.
     const [, live] = engine.panes;
-    // A press on the row opens thread 1 at the right with the mission map at the left.
+    // A press on the mission under the thread's line opens thread 1 at the right with the mission map at the left.
     await row.click();
     const thread = page.locator('[data-hide-bot-thread="1"]');
     await expect(thread).toBeVisible();
@@ -355,7 +353,7 @@ test("a thread that leads a mission puts its chip in the thread head's row, whic
     await expect(page.locator(`[data-thread-list-group='missions'] [data-thread-list-session="${live}"]`)).toBeVisible();
     await expect(page.locator(`[data-thread-list-group='work'] [data-thread-list-session="${live}"]`)).toHaveCount(0);
 
-    // Back to the map by 개요's row, its 터미널 opens the worker at the left on its terminal, never the Workspace.
+    // Back to the map by the thread's line, its 터미널 opens the worker at the left on its terminal, never the Workspace.
     await page.locator("[data-desk-thread-close]").click();
     await row.click();
     await expect(thread).toBeVisible();
@@ -370,9 +368,9 @@ test("a thread that leads a mission puts its chip in the thread head's row, whic
   }
 });
 
-// Review round 1, O2 (operator 2026-12-04, drawings ⑪ ①②; mission-134 decision 2): thread 1's sessions ran in the
-// fixture project, which the core records on the thread, and thread 2 worked nowhere. 개요 stands one row for each, a
-// row's press filters the room's list through the core, the head's chip ✕ lifts it, and `📁 파일` lists the
+// Review round 1, O2 (operator 2026-12-04, drawings ⑪ ①②; mission-134 decision 2; bot contract B20): thread 1's sessions
+// ran in the fixture project, which the core records on the thread, and thread 2 worked nowhere. 개요 stands one row for
+// the project, whose press opens 모든 스레드 with it picked, the core's filter, which its chips change; `📁 파일` lists the
 // project's folder in the Explorer of the room's own desk.
 test("lists each project the room's threads worked in under 개요, and that project's folder on the room's desk @platform", async ({ page }) => {
   test.setTimeout(150_000);
@@ -383,13 +381,27 @@ test("lists each project the room's threads worked in under 개요, and that pro
     await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
     const rows = page.locator("[data-desk-line]");
     await expect(rows).toHaveCount(2);
-    // The core records the fixture project on thread 1 once its sessions run there; thread 2 is under 프로젝트 없음.
-    const fixture = page.locator("[data-desk-glance-project]:not([data-desk-glance-project='none'])");
+    // The core records the fixture project on thread 1 once its sessions run there; thread 2 is in none.
+    const fixture = page.locator("[data-desk-glance-project]");
     await expect(fixture).toHaveCount(1, { timeout: 20_000 }); // wait-ok: the core's session pass records the fixture project on thread 1 once it has read this machine's projects
     // One row per project with its thread count (mission-134 decision 2).
     await expect(fixture).toContainText("1 thread");
-    await expect(page.locator("[data-desk-glance-project='none']")).toContainText("1 thread");
     await screenshot(page, "hide-bot-rooms-projects");
+
+    // Its press opens 모든 스레드 with the project picked; the core keeps the pick, so a page loaded again still has it.
+    await fixture.locator("[data-desk-glance-project-filter]").click();
+    const listed = page.locator("[data-desk-all-threads] [data-desk-thread-row]");
+    await expect(listed).toHaveCount(1);
+    await expect(listed).toHaveAttribute("data-desk-thread-row", "1");
+    await page.reload();
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    await page.locator('[data-desk-glance-line="threads"]').click();
+    await expect(listed).toHaveCount(1);
+    await page.locator("[data-desk-threads-filter]").getByText("No project").click();
+    await expect(listed).toHaveAttribute("data-desk-thread-row", "2");
+    await page.locator("[data-desk-threads-filter]").getByText("All").click();
+    await expect(listed).toHaveCount(2);
+    await page.locator("[data-desk-glance-back]").click();
 
     // A file of the project's own, which its folder lists once the Explorer opens there.
     fs.writeFileSync(path.join(engine.root, "fixture", "plan.md"), "# Plan\n");

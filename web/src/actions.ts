@@ -107,7 +107,7 @@ import { threadRow } from "./deskThreads";
 import { boxOf, conversationBot, EMPTY_BOX, givenBack, type ThreadStart } from "./deskBoxes";
 import { conversationRow } from "./talkLines";
 import { deskThreadNow } from "./deskFront";
-import { clearFromList, forgetFromList, showViews, toggleLeft, closeSide as closeDeskSession, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, showGlance, showStart, unfoldBox, type TalkSide, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, openNow as openDeskNow, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { clearFromList, forgetFromList, showViews, toggleLeft, closeSide as closeDeskSession, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, showGlance, showStart, unfoldBox, type TalkSide, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openPage, toTop, type GlancePage, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
@@ -3065,13 +3065,13 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * line's source chip (PRD bot-thread-analysis B10, B15). A bot's lasting conversation named by its number is its room's
      * centre, never the right side.
      */
-    openDeskThread(thread: number, bot?: string, options: { reply?: boolean; item?: number } = {}) {
+    openDeskThread(thread: number, bot?: string, options: { reply?: boolean; item?: number; exact?: true } = {}) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       const own = conversationBot(useShellStore.getState().deskThreads, thread);
       const owner = bot ?? knownThreadBot(thread) ?? undefined;
       if (own !== null) {
         const side = useShellStore.getState().desk?.lane.bot_sides?.[own];
-        ui().setDeskRoom((room) => openConversation(room, own, side, ui().deskNarrow, options.item === undefined ? null : { thread, item: options.item }));
+        ui().setDeskRoom((room) => openConversation(room, own, side, ui().deskNarrow, options.item === undefined ? null : { thread, item: options.item, ...(options.exact ? { exact: true as const } : {}) }));
       } else ui().setDeskRoom((room) => openDeskThread(room, thread, owner, options));
       // The Overview may stand over the room itself (a press inside it): it closes, as it does over another screen.
       if (ui().screen?.kind !== "desk" || ui().overviewOpen) this.openDesk();
@@ -3246,17 +3246,15 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       this.deskGlanceBack();
     },
 
-    /** 개요's `최근 7일` line (mission-134 decision 11): the week's detail stands in 개요's place until `‹ 개요`. */
-    deskOpenWeek() {
-      ui().setDeskRoom(openDeskWeek);
+    /** A line of 개요 pressed: `최근 7일`, `모든 스레드` or `외부 대화` stands in its place until `‹ 개요`. */
+    deskOpenPage(page: GlancePage) {
+      ui().setDeskRoom((room) => openPage(room, page));
     },
 
-    /**
-     * The room head's counts or 개요's first line (operator decision 2026-12-10, thread #85): `개요 › 지금` stands at the
-     * right in place of whatever stood there, 개요 folded or not, until `‹ 개요`.
-     */
-    deskOpenNow() {
-      ui().setDeskRoom(openDeskNow);
+    /** The room head's counts (contract B19): 개요 at the right, unfolded and at its top, in place of whatever stood there. */
+    deskGlanceTop() {
+      this.deskGlanceBack();
+      ui().setDeskRoom(toTop);
     },
 
     /** A thread's `✕`: 개요 stands there again, Desk's desk stays (B13), and the cursor goes to the conversation's box (contract B21). */

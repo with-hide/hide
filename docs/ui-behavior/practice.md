@@ -81,13 +81,13 @@ The agent step ends on whichever agent the switcher stopped on and the project s
 The `project` chapter, the project at a glance (`chapters/project.ts`, kept until the Overview flow takes it over), starts on the sidebar's pin: its world lists a second project, the pin waits for the pointer at the start of a project row's buttons, and pressing it (`workspace_pin_set`) moves that project to the top of the list with a line under the pinned ones, as the core lists them; it then opens the right lane beside an agent at work with the Project tool's rail icon (`toggle_lane_project`), so ⏎ reaches the Project tool even after the learner showed another one, and reads its count line and its 최근 7일, whose invented cost wears the `예시` mark; ⇧⌘E (`toggle_lane_explorer`) or the rail's folder shows the files the agent changed in the file tree, the viewing column's list column (mission-152), ⇧⌘L (`open_project_memory`) Hide AI on its Memory tab with the project's Memory cards (its rail icon would open the 제안 tab), and ⌘E puts the lane away.
 A tool step ends when the lane shows that tool, whether by its chord or its rail icon, and the closing step when the lane is no longer drawn, by ⌘E or by the tool's ×; the world answers the pin too, and nothing opens from a tile, a row or a file, which the bubbles say.
 
-Flow 8 (봇 연결, `chapters/bots.ts`, since 1.2.12, version 3) starts in the 투자 bot's room.
-In its overview the learner presses `＋ 연결하기`, names the connection `nightly`, creates it and copies the sentence for the AI.
+Flow 8 (봇 연결, `chapters/bots.ts`, since 1.2.12, version 4) starts in the 투자 bot's room.
+In its overview the learner opens `외부 대화`, presses `＋ 연결하기` there, names the connection `nightly`, creates it and copies the sentence for the AI.
 Closing the sentence starts the wait.
 The practice world stages the AI joining four seconds later, without using a live code or the operator's clipboard.
-The last step points to the connected row in the overview.
+The last step points to the connection's name in `외부 대화`.
 A completed flow stays complete.
-Version 2 steps 2 through 9 map to steps 0 through 7, from opening the dialog to seeing the connection.
+Version 3's steps, and version 2's steps 2 through 9, map to the steps after the first one, from naming the connection to seeing it; one stopped at opening the dialog starts at the first step.
 Other unfinished steps without a counterpart restart at the first step.
 Settings opens over every practice screen as over Hide (`SettingsGate` in `PracticePlayer.tsx`), each world answering only the events its chapter needs, and the guide keeps ⏎, → and ← while it is up, since it is a page the guide walks through rather than a palette that takes the keyboard.
 

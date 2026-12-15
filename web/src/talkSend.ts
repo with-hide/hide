@@ -78,11 +78,12 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
   const kept = useUiStore((s) => s.deskBoxes[key]?.kept ?? NO_KEPT);
 
   const refusal = useUiStore((s) => s.deskBoxes[key]?.refusal);
-  // B6: emptying a start and leaving it ends even an unanswered press. Its accepted thread can still arrive as a row.
+  // B6: emptying a start and leaving it ends even an unanswered press. Its accepted thread can still arrive as a row. The
+  // agent picked for its next message is a choice, not a word, and waits there for it.
   useEffect(() => () => {
     if (!isStartBox(key)) return;
     const now = boxNow(key);
-    if (!now.draft.text.trim() && !now.quote && !now.kept.length && !trayFiles(key).length) set(key, EMPTY_BOX);
+    if (!now.draft.text.trim() && !now.quote && !now.kept.length && !trayFiles(key).length) set(key, { ...EMPTY_BOX, next: now.next });
   }, [key, set]);
 
   const settle = (sent: DeskSend, answer: CallAnswer<{ thread: number }>, uncertain: boolean) => {

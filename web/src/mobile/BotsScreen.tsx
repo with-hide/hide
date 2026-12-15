@@ -136,7 +136,7 @@ function roomSources(bot: PhoneBot, rows: readonly PhoneThreadRow[]): SourceLine
 type SourceLineRow = Parameters<typeof SourceRow>[0]["row"];
 
 /**
- * The room's top part `다른 곳에서 온 대화 n` (mission-156, Doop frame ⑨): where talk came from outside the room, each
+ * The room's top part `외부 대화 n` (mission-156, Doop frame ⑨): where talk came from outside the room, each
  * place one row, the desktop 개요's own (`SourceRow`) at the phone's size; a press opens that conversation.
  */
 function SourcesLine({ rows, dim, onOpen }: { rows: readonly SourceLineRow[]; dim: boolean; onOpen: (thread: number) => void }) {
@@ -145,7 +145,7 @@ function SourcesLine({ rows, dim, onOpen }: { rows: readonly SourceLineRow[]; di
   return (
     <section className={cn("flex shrink-0 flex-col border-b border-border py-md", dim && "opacity-(--opacity-dimmed)")} aria-label={t("ask.overview.title", { count: rows.length })} data-phone-bot-sources={rows.length}>
       <div className="px-lg"><SectionHead title={t("ask.overview.titleNone")} count={rows.length} /></div>
-      {rows.map((row) => <SourceRow key={row.number} row={row} size="phone" onOpen={() => onOpen(row.number)} />)}
+      {rows.map((row) => <SourceRow key={row.number} row={row} onOpen={() => onOpen(row.number)} />)}
     </section>
   );
 }

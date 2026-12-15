@@ -9,11 +9,11 @@ import { TooltipProvider } from "../components/ui/tooltip";
 import { botBox, startBox, threadBox, type DeskBox, EMPTY_BOX } from "../deskBoxes";
 import type { DeskItem, DeskJob } from "../desk";
 import { configureDeskThreadCalls, receiveDeskThreadResult, type DeskThreadCall } from "../deskThreadCall";
-import { openBot, openStart, openThread, unfoldBox, DESK_ROOM_CLOSED, type DeskRoomWindow } from "../deskRoom";
+import { openBot, openPage, openStart, openThread, unfoldBox, DESK_ROOM_CLOSED, type DeskRoomWindow } from "../deskRoom";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useFollowInterfaceLanguage } from "../i18n/translator";
 import { NOTHING_UNDER_WAY } from "../pairing";
-import type { Automation, DeskBot, DeskContextUsage, DeskGlanceFile, DeskLiveTurn, DeskSection, DeskThreadAsk, DeskThreadChildSession, DeskThreadPage, DeskThreadRow, DeskThreadsSection, DeskTurnLine, Mission } from "../snapshot";
+import type { Automation, DeskBot, DeskBotPart, DeskContextUsage, DeskGlanceFile, DeskLiveTurn, DeskOutsidePlace, DeskSection, DeskThreadAsk, DeskThreadChildSession, DeskThreadPage, DeskThreadRow, DeskThreadsSection, DeskTurnLine, Mission } from "../snapshot";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 import { AGENTS, OUTPUTS, storyJobs } from "./deskSceneData";
@@ -32,7 +32,11 @@ export const HIDE_BOT_TALK_SCENES = [
   { state: "lines", label: "Every state a thread's line has: thinking, its work running, asking, a question read, a reply to read, resting, waiting, stopped, not sent" },
   { state: "many", label: "Seven threads from one message: the finished ones fold into 지난 스레드 n개 더 보기, and unfold with 접기" },
   { state: "records", label: "A tool call and a letter as one folded line inside the bot's own reply, on both sides" },
-  { state: "first", label: "A bot never talked to: its face, one line and four first tasks" },
+  { state: "first", label: "A bot never talked to: its face, one line and four first tasks; 개요 keeps what it can start, 외부 대화, the automations and the start folder" },
+  { state: "returned", label: "개요 with one thread at work, named by its mission's step, then 모든 스레드 and 외부 대화 with how many each holds" },
+  { state: "all-threads", label: "개요 › 모든 스레드: the field, a chip per project, and every thread under the day it last moved" },
+  { state: "outside", label: "개요 › 외부 대화: the hotkey's talk, then Hermes's four, and 연결하기" },
+  { state: "outside-codes", label: "개요 › 외부 대화 with no talk yet: what it is for, a code that waits and one that ran out over 연결하기" },
 ] as const;
 
 type SceneState = (typeof HIDE_BOT_TALK_SCENES)[number]["state"];
@@ -56,7 +60,7 @@ const DESK: DeskSection = {
 };
 
 /** The moment a scene is drawn at, on the afternoon's own clock. */
-const DRAWN_AT: Record<SceneState, string> = { talk: "10:08", opened: "10:01", thread: "10:08", both: "10:10", waits: "10:12", idle: "10:14", start: "10:15", sent: "10:19", blocked: "09:18", lines: "10:20", many: "10:20", records: "10:35", first: "10:00" };
+const DRAWN_AT: Record<SceneState, string> = { talk: "10:08", opened: "10:01", thread: "10:08", both: "10:10", waits: "10:12", idle: "10:14", start: "10:15", sent: "10:19", blocked: "09:18", lines: "10:20", many: "10:20", records: "10:35", first: "10:00", returned: "10:42", "all-threads": "14:04", outside: "10:42", "outside-codes": "10:42" };
 
 /** `HH:MM` of the afternoon the scene draws, as a time before `now`; `days` before it for another day. */
 type Clock = (time: string, days?: number) => number;
@@ -113,7 +117,7 @@ const ROOM = openBot(DESK_ROOM_CLOSED, BOT);
 
 function drawn(state: SceneState, now: number): Drawn {
   const at = clockOf(state, now);
-  if (state === "first") return { talk: [], rows: [], asks: [], live: {}, missions: [], sides: {}, room: ROOM, boxes: {} };
+  if (state === "first" || state === "outside-codes") return { talk: [], rows: [], asks: [], live: {}, missions: [], sides: {}, room: state === "first" ? ROOM : openPage(ROOM, "outside"), boxes: {} };
   if (state === "blocked") return blockedMorning(at, now);
   if (state === "lines" || state === "many") return everyLine(state, at, now);
   const yesterday: DeskItem[] = [
@@ -128,7 +132,7 @@ function drawn(state: SceneState, now: number): Drawn {
   const thumbnails = row(127, "썸네일 문구 후보", at("17:30", 1), { item: 6, by: "operator" }, { unread: true, mark: "done", replies: 3, summary: "세 가지로 좁혔어요. 두 번째를 추천해요" });
   const asking = (since: number) => row(130, "첫 장면 정하기", at("10:01") - 1_000, { item: 8 }, { state: "asking", mark: "turn", last_at_unix_ms: since });
   const chosen = (closed: number) => row(130, "첫 장면 정하기", at("10:01") - 1_000, { item: 8 }, { last_at_unix_ms: closed, last_reply_at_unix_ms: closed, replies: 2, summary: "실제 사례로 시작, 알림 온 폰 화면이 먼저" });
-  const working = (line: string) => row(129, "지난 영상 댓글 분석", at("10:01"), { item: 8 }, { state: "thinking", mark: "going", working_line: line, sessions: 2 });
+  const working = (line: string) => row(129, "지난 영상 댓글 분석", at("10:01"), { item: 8 }, { state: "thinking", mark: "going", working_line: line, sessions: 2, last_at_unix_ms: at("10:06") });
   const trailerRow = row(131, "예고편 만들기", at("10:04"), { item: 12 }, { state: "working", mark: "waiting", sessions: 1, running: 1, missions: [TRAILER], child_work: { missions: [TRAILER] } });
   const talked: DeskItem[] = [
     ...yesterday, ...opening,
@@ -205,7 +209,56 @@ function drawn(state: SceneState, now: number): Drawn {
       };
     case "records":
       return records(at, now);
+    case "returned":
+    case "outside": {
+      const rest = (number: number, title: string, time: string, summary: string) => row(number, title, at("10:01"), { item: 8 }, { last_at_unix_ms: at(time), last_reply_at_unix_ms: at(time), summary });
+      return {
+        talk: [...told, me(16, at("10:09"), "그리고 영상 길이는 8분 안쪽으로 하자"), bot(17, at("10:09"), "네, 8분 안쪽으로 잡을게요. 구성안 쓸 때 반영할게요.")],
+        rows: [{ ...thumbnails, unread: false, mark: "quiet", summary: "두 번째 문구로 정함" }, rest(130, "첫 장면 정하기", "10:09", "실제 사례로 시작, 알림 온 폰 화면이 먼저"), rest(129, "지난 영상 댓글 분석", "10:38", "처음 쓰는 사람 질문 21개까지 표로 정리"), trailerRow],
+        asks: [], live: {}, missions: [trailer(now, 4, "화질 확인하는 중")], sides: {}, room: state === "outside" ? openPage(ROOM, "outside") : ROOM, boxes: {},
+      };
+    }
+    case "all-threads":
+      return { talk: told, rows: everyThread(at), asks: [{ ...askOf(at("14:02")), id: "desk:131:4", thread: 131, title: "예고편 만들기", ask: { kind: "bot", line: "배경 음악을 A와 B 중에 골라 주세요" } }], live: {}, missions: [], sides: {}, room: openPage(ROOM, "threads"), boxes: {} };
   }
+}
+
+/** Forty-four threads over three weeks, four of them in no project: today's, yesterday's and back. */
+function everyThread(at: Clock): DeskThreadRow[] {
+  const one = (number: number, title: string, time: string, days: number, summary: string | null, extra: Partial<DeskThreadRow> = {}) => row(number, title, at(time, days), { item: 8 }, { summary, preview: summary === null ? null : { kind: "text", text: summary }, ...extra });
+  const older = ["썸네일 글꼴 바꾸기", "지난달 조회수 정리", "커뮤니티 글 초안", "협찬 메일 답장", "배경 음악 저작권 확인", "대본 맞춤법 보기"];
+  return [
+    one(133, "새 댓글 확인 · 12-15", "14:00", 0, "답할 만한 댓글 3개를 골라 뒀어요", { unread: true, mark: "done" }),
+    one(131, "예고편 만들기", "13:50", 0, "배경 음악 후보 두 개", { state: "asking", mark: "turn" }),
+    one(129, "지난 영상 댓글 분석", "11:38", 0, "처음 쓰는 사람 질문 21개까지 표로 정리"),
+    one(132, "영상 제목 정하기", "10:19", 0, "‘자는 동안 봇한테 일을 맡겨 봤어요’로 정함"),
+    one(130, "첫 장면 정하기", "10:09", 0, "실제 사례로 시작, 알림 온 폰 화면이 먼저"),
+    one(128, "새 댓글 확인 · 12-14", "14:00", 1, "새로 답할 댓글 없음"),
+    one(127, "썸네일 문구 후보", "13:30", 1, "두 번째 문구로 정함"),
+    one(126, "12월 영상 일정 짜기", "16:00", 3, "네 편, 매주 목요일 공개"),
+    one(125, "경쟁 채널 구독자 변화", "15:00", 3, null, { state: "stopped" }),
+    one(124, "채널 소개 글 다듬기", "11:00", 3, "짧은 버전으로 바꿈"),
+    ...Array.from({ length: 34 }, (_, index) => one(123 - index, older[index % older.length]!, "11:00", 5 + Math.floor(index / 3), "정리해서 올렸어요", index % 9 === 4 ? { projects: [] } : {})),
+  ];
+}
+
+/** What came from outside: one talk by the hotkey, and four threads of a connection, with a code that waits and one that ran out. */
+const HERMES = { id: "conn-hermes", name: "Hermes" };
+function outsideTalk(at: Clock): { source: DeskThreadRow; threads: DeskThreadRow[] } {
+  const one = (number: number, title: string, time: string, days: number, summary: string): DeskThreadRow => ({ ...row(number, title, at(time, days), null, { summary }), source: "connection", opener: { kind: "connection", ...HERMES } });
+  return {
+    source: { ...row(88, "댓글에 뭐라고 답할지", at("10:30"), null, { summary: "짧게 고맙다고 하고 다음 영상 얘기로 이으면 좋아요" }), source: "hotkey" },
+    threads: [one(119, "이번 주 조회수 보내 줘", "09:40", 0, "목요일에 올린 영상이 2.1만이에요"), one(118, "다음 공개일 확인", "10:10", 1, "목요일 저녁 7시예요"), one(117, "채널 소개 글 보내 줘", "10:10", 3, "짧은 버전으로 보냈어요"), one(116, "지난달 영상 목록", "10:10", 5, "다섯 편을 표로 정리했어요")],
+  };
+}
+function accessOf(state: SceneState, now: number) {
+  const mode = { kind: "bot", bot: BOT };
+  const code = (id: string, name: string, left: number) => ({ id, name, mode, created_ms: now - 10 * MINUTE + left, expires_ms: now + left });
+  return {
+    machine: "gallery", limit: 16, pending: [],
+    invites: state === "outside-codes" ? [code("inv-wait", "slack-relay", 8 * MINUTE), code("inv-past", "nightly", -MINUTE)] : [],
+    connections: state === "returned" || state === "outside" ? [{ ...HERMES, mode, program: null, created_ms: now - 20 * DAY, last_used_ms: now - 62 * MINUTE, post_count: 4, agent_count: 0, mission_count: 0 }] : [],
+  };
 }
 
 /** The session thread 129 started to put the comments in a table. */
@@ -300,17 +353,22 @@ function everyLine(state: "lines" | "many", at: Clock, now: number): Drawn {
 }
 
 /** The section the core sends for the rows: each in the one group it belongs to, and the bot's conversation beside them. */
-function section(rows: readonly DeskThreadRow[], asks: DeskThreadAsk[], resting: DeskThreadAsk[], talk: readonly DeskItem[], at: number): DeskThreadsSection {
-  const list = [...rows].sort((a, b) => a.at_unix_ms - b.at_unix_ms || a.number - b.number);
+function section(rows: readonly DeskThreadRow[], asks: DeskThreadAsk[], resting: DeskThreadAsk[], talk: readonly DeskItem[], at: number, outside: ReturnType<typeof outsideTalk> | null = null, counted: { listed: number; video: number } | null = null): DeskThreadsSection {
+  const list = [...rows, ...(outside?.threads ?? [])].sort((a, b) => a.at_unix_ms - b.at_unix_ms || a.number - b.number);
   const asking = asks.map((ask) => ask.thread);
   const reads = list.filter((one) => !asking.includes(one.number) && one.unread).map((one) => one.number);
   const active = list.filter((one) => ["thinking", "waiting", "working"].includes(one.state) && !asking.includes(one.number) && !reads.includes(one.number)).map((one) => one.number);
   const counts = { asking: asking.length, reads: reads.length, active: active.length };
   const conversation = talk.length === 0 ? null : { ...row(TALK, MARKETING.name, at, null), source: "conversation" as const, projects: undefined };
   const recent = [...list].reverse().slice(0, 10).map((one) => ({ number: one.number, title: one.title, replies: one.replies, last_at_unix_ms: one.last_at_unix_ms }));
+  const listed = counted?.listed ?? rows.length;
+  const video = counted?.video ?? rows.filter((one) => (one.projects ?? []).length > 0).length;
+  const parts: DeskBotPart[] = listed === 0 ? [] : [{ project: { id: PROJECT.id, label: PROJECT.label }, start: true, threads: video, recent }, ...(listed > video ? [{ project: null, start: false, threads: listed - video, recent: [] }] : [])];
+  const came: DeskOutsidePlace[] = outside ? [{ place: "hotkey", threads: 1, last_at_unix_ms: outside.source.last_at_unix_ms }, { place: "connection", ...HERMES, threads: outside.threads.length, last_at_unix_ms: outside.threads[0]!.last_at_unix_ms }] : [];
   return {
+    ...(outside ? { sources: [outside.source] } : {}),
     rows: list, more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts, asking, active, reads, unread: reads.length > 0, asks, resting, unreadable: false,
-    bots: [{ bot: BOT, rows_rev: 1, conversation, unread: reads.length > 0, turn: asking.length > 0, counts, more: false, parts: [{ project: { id: PROJECT.id, label: PROJECT.label }, start: true, threads: 38, recent }] }],
+    bots: [{ bot: BOT, rows_rev: 1, conversation, unread: reads.length > 0, turn: asking.length > 0, counts, more: false, parts, listed, outside: came }],
   };
 }
 
@@ -341,12 +399,14 @@ function automations(now: number): Automation[] {
   const next = (hour: number, days: number) => new Date(now + days * DAY).setHours(hour, 0, 0, 0);
   return [
     { ...base, id: "a-comments", name: "새 댓글 확인", task: "새 댓글을 보고 답이 필요한 것만 알려 줘.", schedule: { kind: "daily", time: "14:00" }, reads_as: { kind: "daily", time: "14:00" }, next_run_at_unix_ms: next(14, 0) },
-    { ...base, id: "a-weekly", name: "주간 콘텐츠 정리", task: "지난주 콘텐츠를 정리해 줘.", schedule: { kind: "weekly", days: ["mon"], time: "09:00" }, reads_as: { kind: "weekly", days: ["mon"], time: "09:00" }, next_run_at_unix_ms: next(9, 5) },
+    { ...base, id: "a-weekly", name: "주간 콘텐츠 정리", task: "지난주 콘텐츠를 정리해 줘.", schedule: { kind: "weekly", days: ["mon"], time: "09:00" }, reads_as: { kind: "weekly", days: ["mon"], time: "09:00" }, next_run_at_unix_ms: next(9, 6) },
   ] as Automation[];
 }
 
-function files(at: Clock): DeskGlanceFile[] {
+function files(state: SceneState, at: Clock): DeskGlanceFile[] {
   const file = (id: string, label: string, thread: number, opened: number): DeskGlanceFile => ({ ...OUTPUTS.notes, id, label, seen: true, device_id: "local", checkout: PROJECT.path, path: `${PROJECT.path}/${label}`, pane_id: null, thread, bot: BOT, opened_at_unix_ms: opened });
+  if (state === "first" || state === "outside-codes") return [];
+  if (state === "returned") return [file("f-plan", "구성안.md", TALK, at("10:42")), file("f-raw", "댓글-원문.csv", 129, at("10:36")), file("f-comments", "댓글-분류.md", 129, at("10:30")), file("f-thumbs", "썸네일-후보.html", 127, at("17:40", 1)), file("f-script", "대본.md", 126, at("12:00", 3))];
   return [file("f-comments", "댓글-분류.md", 129, at("10:07")), file("f-thumbs", "썸네일-후보.html", 127, at("17:40", 1))];
 }
 
@@ -366,7 +426,13 @@ export function HideBotTalkScene({ params }: { params: URLSearchParams }) {
     const at = clockOf(state, now);
     const shown = drawn(state, now);
     const cards = state === "waits" || state === "records" ? [job(now)] : [];
-    const first = section(shown.rows, shown.asks, shown.resting ?? [], shown.talk, now);
+    // Drawn before any talk, the bot has neither a start folder nor work of its own yet.
+    const fresh = state === "first" || state === "outside-codes";
+    const desk = fresh ? { ...DESK, bots: [{ ...MARKETING, project: null, threads: 0, running: 0 }] } : shown.agents ? { ...DESK, agents: shown.agents } : DESK;
+    const outside = state === "returned" || state === "outside" ? outsideTalk(at) : null;
+    // The afternoon's drawings count threads the scene holds no row of.
+    const counted = fresh ? null : state === "returned" || state === "outside" ? { listed: 43, video: 39 } : state === "all-threads" ? null : { listed: 42, video: 38 };
+    const first = section(shown.rows, shown.asks, shown.resting ?? [], shown.talk, now, outside, counted);
     let current = first;
     configureDeskThreadCalls((event) => {
       const { request_id, call } = (event as unknown as { payload: { request_id: string; call: DeskThreadCall } }).payload;
@@ -375,21 +441,21 @@ export function HideBotTalkScene({ params }: { params: URLSearchParams }) {
       return true;
     });
     useShellStore.setState({
-      connection: "live", agents: [], desk: shown.agents ? { ...DESK, agents: shown.agents } : DESK, deskThreads: first, deskLive: { threads: shown.live },
-      deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: files(at) } },
+      connection: "live", agents: [], desk, deskThreads: first, deskLive: { threads: shown.live },
+      deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: files(state, at) } },
       rest: {
         ui_state: { interface_language: "ko", agent_logo_mode: "shown" },
         navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: { raised: [], desk_asks: [] } }], workspaces: [{ id: PROJECT.id, label: PROJECT.label, path: PROJECT.path, device_id: "local", registered: true, temporary: false, checkouts: [checkout] }] },
         missions: { items: shown.missions },
       },
-      access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] }, pairing: NOTHING_UNDER_WAY, usage: { nodes: [{ bots: [week(now)], projects_failed: false, agents: [] }] }, automations: { items: automations(now) },
+      access: accessOf(state, now), pairing: NOTHING_UNDER_WAY, usage: { nodes: [{ bots: fresh ? [] : [week(now)], projects_failed: false, agents: [] }] }, automations: { items: fresh ? [] : automations(now) },
     } as never);
     useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: shown.room, deskBoxes: shown.boxes });
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");
     const { later } = shown;
     const timer = later && setTimeout(() => {
-      current = section([...shown.rows, ...later.rows], later.asks, [], shown.talk, now);
+      current = section([...shown.rows, ...later.rows], later.asks, [], shown.talk, now, outside, counted);
       useShellStore.setState({ deskThreads: current, deskLive: { threads: later.live } });
     }, 600);
     return () => {

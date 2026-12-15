@@ -11,17 +11,18 @@ Only this computer's own window can make or copy a code or disconnect a program.
 Another computer's view shows the bot's connections without those controls.
 The phone shows who wrote a post and leaves connection management to the computer.
 
-## A bot's 다른 곳에서 온 대화 part
+## A bot's 외부 대화
 
-In the bot's overview, `다른 곳에서 온 대화` comes first after the top line, over projects and automations, so a new answer there is seen (Doop page 단축키로 묻기 리디자인 ④): one row per place talk comes from (mission-156, E3, Doop frame ⑤).
-Its heading has a conversation icon, a muted count of its rows, and `＋ 연결하기` on the right, which a core that keeps no connections leaves out.
-An empty section reads `밖의 AI가 이 봇에게 말을 걸어요`.
-The bot's hotkey conversation comes first, as [ask-window.md](ask-window.md#where-it-shows) says; a press opens it at the room's right.
-Each connection's row shows its letter face, its name in bold, its last use on the right and `글 N개` below.
-Pressing the row leaves the overview open.
-On hover or keyboard focus, `⋯` takes the place of the time.
-It opens the same menu as a right-click on the row, with just `끊기` in the destructive colour.
-This disconnects immediately.
+`외부 대화` is the line under `모든 스레드` in the bot's 개요, with how many places the bot's talk from outside comes from as its number, a connection that has not talked yet one of them, and `· 새 답` after it while one has an answer not read; it stands without a number while there is none, so the way to connect is always there (contract B17, drawing 18).
+Its press stands the page `‹ 개요 › 외부 대화` in 개요's place (`OutsideTalks` in `web/src/components/desk/glance-connections.tsx`), and what comes from outside stands in the bot's lasting conversation and in `모든 스레드` nowhere; what of it needs the operator stands in 개요's 내 차례 too, and in no other group there.
+The page groups the threads by where they came from, each group under that name with how many came: `단축키` first, which is one conversation and says no number ([ask-window.md](ask-window.md#where-it-shows)), then each connection, each program of this computer by its name and `터미널`, the one that moved last first, as the core lists them (`desk_threads.bots[].outside`, the 32 that moved last and every connection that stands); a place past those stands once a thread of it was read, its number once all were.
+A thread there is the row 개요 draws everywhere ([room.md](hide-bot/room.md#now)) with how long ago it last moved at its end, read 50 at a time, the newest activity first, and its press opens it at the right.
+A connection that has not talked yet stands with no thread and when it last came by.
+On hover or keyboard focus, a live connection's name shows `⋯` before its number.
+It opens the same menu as a right-click on the name, with just `끊기` in the destructive colour.
+This disconnects immediately; the group stays while it has a thread, and goes with its last one.
+`＋ 연결하기` stands under the groups, left out by a core that keeps no connections and in another computer's window.
+With no place and no waiting code the page says `밖의 AI가 이 봇에게 말을 걸어요` over it.
 Deleting the bot says in its confirmation that its connections will close too, `외부 연결 N개도 끊겨요`.
 
 ## Making a bot connection
@@ -38,7 +39,7 @@ The name may already be in use or reserved by an operating system, or the comput
 On success, the dialog shows a sentence with `복사` and `닫기`.
 The sentence names the bot, says the program may run it on any computer, includes the one-line install commands for macOS/Linux (`curl -fsSL https://withhide.dev/cli | sh`) and Windows PowerShell (`irm https://withhide.dev/cli.ps1 | iex`), and asks it to run `hide bot join <code>` and then follow `hide guide bots`.
 
-A waiting code shows `연결 기다리는 중 · N분 남음`, `문장 복사` and `취소` in the overview.
+A waiting code shows `연결 기다리는 중 · N분 남음`, `문장 복사` and `취소` over `＋ 연결하기` in `외부 대화`.
 Copy reads the live code again from the core.
 A code works once, for ten minutes, and is lost on restart.
 After expiry, `코드 만료` and `새 코드` replace the wait and copy controls.
@@ -66,7 +67,7 @@ Only the operator can give approval.
 
 Settings › 봇 holds the shared switch, task location and conversation cap.
 When the switch is off the sidebar's bot section and its connection lists disappear.
-To disconnect, turn bots on and use the overview, or run `hide bot leave` from the connected program.
+To disconnect, turn bots on and use `외부 대화`, or run `hide bot leave` from the connected program.
 
 ## The Beta chip
 

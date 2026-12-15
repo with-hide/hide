@@ -9,13 +9,13 @@ import { agentProductName } from "../../agentAdapters";
 import { startBox, type ThreadStart } from "../../deskBoxes";
 import { useTrayNames } from "../../deskComposer";
 import { namedText } from "../../deskQuote";
-import { lineAt, lineRetries, lineWords, shownLines, type LineTone } from "../../talkLines";
+import { lineAt, lineWords, shownLines } from "../../talkLines";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
-import type { DeskJob, DeskLiveTurn, DeskThreadAsk, DeskThreadRow, SessionPull } from "../../snapshot";
+import type { DeskJob, DeskThreadRow, SessionPull } from "../../snapshot";
 import { sameData, useSteady } from "../../steady";
-import { useShellStore } from "../../store";
 import { useUiStore } from "../../ui";
+import type { LineFailure } from "../../useThreadPresses";
 import { RAIL_ELBOW } from "../agent-tree";
 import { FoundWash } from "../conversation/found-wash";
 import { EntryContextMenu } from "../entry-menu";
@@ -24,9 +24,9 @@ import { Button } from "../ui/button";
 import { RowOverlayButton } from "../ui/row-button";
 import { ThreadChildWork, type ChildWorkActions, type RowPulls } from "./thread-child-work";
 import { AgoWords } from "./thread-clock";
+import { ThreadFace, useFaceAction, useThreadFacts, type ThreadFacts } from "./thread-face";
 import { ThreadMark } from "./thread-mark";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
-import { WorkingLine } from "./working-line";
 
 /** What a press on a line does, each for its thread. */
 export type ThreadLineActions = {
@@ -40,14 +40,6 @@ export type ThreadLineActions = {
   child: (thread: number) => ChildWorkActions;
   pulls: RowPulls;
 };
-
-/** A press on a line the core refused, said where it was pressed until the next press. */
-export type LineFailure = { thread: number; text: string };
-
-const TONE: Record<LineTone, string> = { ask: "text-warning", read: "text-subtle-foreground", stop: "text-destructive", quiet: "text-muted-foreground" };
-
-/** Where the words under a title start: after the status mark and the line's gap. */
-const UNDER = "pl-[calc(var(--size-agent-mark)+var(--spacing-xs)+var(--spacing-xxs))]";
 
 const NO_PULLS: readonly SessionPull[] = [];
 const NO_MISSIONS: readonly string[] = [];
@@ -73,22 +65,8 @@ function LineFrame({ last, selected, label, onOpen, arrived = false, children, .
   );
 }
 
-/** A line's first row: its mark, its title and what stands beside it, then its end. */
-function LineHead({ mark, title, tone, beside = null, end }: { mark: ReactNode; title: string; tone: "bold" | "plain" | "back"; beside?: ReactNode; end: ReactNode }) {
-  return (
-    <div className="flex h-(--size-icon-lg) min-w-0 items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]">
-      {mark}
-      <span className={cn("min-w-0 truncate text-body", tone === "bold" ? "font-semibold text-foreground" : tone === "plain" ? "font-medium text-foreground" : "font-medium text-subtle-foreground")} data-desk-line-title="true">{title}</span>
-      {beside}
-      <span className="flex-1" />
-      {end}
-      <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
-    </div>
-  );
-}
-
-/** What the window knows of a line's thread beside its row: its agent's turn now, and its 내 차례 line, read or not. */
-type LineFacts = { live: DeskLiveTurn | null; ask: DeskThreadAsk | null; resting: DeskThreadAsk | null };
+/** The way on at a line's end. */
+const ON = <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />;
 
 /**
  * One thread's line. While its agent works its second line is the conversation's own working line, Hide AI's words once
@@ -101,24 +79,23 @@ const ThreadLine = memo(function ThreadLine({ row, last, selected, arrived, jobs
   // Drawn again (a fold, another page) it has arrived already.
   const [slides] = useState(() => arrived.has(number));
   useEffect(() => void arrived.delete(number), [arrived, number]);
-  const live = useShellStore((s) => s.deskLive?.threads?.[String(number)] ?? null);
-  const ask = useShellStore((s) => s.deskThreads?.asks.find((one) => one.thread === number) ?? null);
-  const resting = useShellStore((s) => s.deskThreads?.resting?.find((one) => one.thread === number) ?? null);
+  const facts = useThreadFacts(number);
   return (
     <EntryContextMenu label={t("deskBots.row.menu")} title={row.title} items={() => threadRowMenu(row, t)} onSelect={(action) => actions.onMenu(row, action)} data-desk-thread-menu={String(number)}>
-      <ThreadLineView row={row} last={last} selected={selected} slides={slides} jobs={jobs} failure={failure} facts={{ live, ask, resting }} actions={actions} />
+      <ThreadLineView row={row} last={last} selected={selected} slides={slides} jobs={jobs} failure={failure} facts={facts} actions={actions} />
     </EntryContextMenu>
   );
 }, sameData);
 
 /** The line as drawn, from what it is given alone: a picture of one (the What's new window) gives it an example's. */
-export function ThreadLineView({ row, last, selected = false, slides = false, jobs, failure = null, facts, actions }: { row: DeskThreadRow; last: boolean; selected?: boolean; slides?: boolean; jobs: Readonly<Record<string, DeskJob>>; failure?: string | null; facts: LineFacts; actions: Pick<ThreadLineActions, "onOpen" | "onCancel" | "onRetry" | "child" | "pulls"> }) {
+export function ThreadLineView({ row, last, selected = false, slides = false, jobs, failure = null, facts, actions }: { row: DeskThreadRow; last: boolean; selected?: boolean; slides?: boolean; jobs: Readonly<Record<string, DeskJob>>; failure?: string | null; facts: ThreadFacts; actions: Pick<ThreadLineActions, "onOpen" | "onCancel" | "onRetry" | "child" | "pulls"> }) {
   const { t } = useInterfaceTranslation();
   const number = row.number;
   const { ask } = facts;
   const child = useSteady(actions.child)!;
   const words = lineWords(row, { ...facts, agent: agentProductName(row.agent) ?? "", jobs }, t);
   const at = lineAt(row, words, ask);
+  const action = useFaceAction(row, actions);
   const pulls = actions.pulls.of(row) ?? NO_PULLS;
   const work = row.child_work && !(ask && (ask.ask.kind === "mission" || ask.ask.kind === "session")) ? row.child_work : null;
   const lines = useMemo(() => (work ? child(number) : null), [child, work !== null, number]);
@@ -126,37 +103,19 @@ export function ThreadLineView({ row, last, selected = false, slides = false, jo
   const back = !strong && words.tone !== "stop" && words.turn === null && row.state === "done" && !row.child_work;
   return (
     <LineFrame last={last} selected={selected} arrived={slides} label={`#${number} ${row.title}`} onOpen={() => actions.onOpen(number)} data-desk-line={number} data-desk-line-state={row.state} data-desk-line-tone={words.tone}>
-      <LineHead
-        mark={<ThreadMark row={row} data-desk-line-mark={row.mark ?? "none"} />}
-        title={row.title}
-        tone={strong ? "bold" : back ? "back" : "plain"}
+      <ThreadFace
+        name="desk-line" place="line" mark={<ThreadMark row={row} data-desk-line-mark={row.mark ?? "none"} />} title={row.title} weight={strong ? "bold" : back ? "back" : "plain"}
         beside={(
           <>
             <span className="shrink-0 text-caption tabular-nums text-muted-foreground" data-desk-line-number="true">#{number}</span>
             {pulls.length > 0 ? <span className="pointer-events-auto relative -mx-xxs flex shrink-0 text-caption text-muted-foreground" data-desk-line-pr={number}><AgentPrMark agent={null} pulls={pulls} side="bottom" onOpen={(pull) => actions.pulls.onOpen(pull, number)} /></span> : null}
           </>
         )}
-        end={(
-          <span className="flex shrink-0 items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))] text-caption text-muted-foreground">
-            {failure ? <span className="text-warning" role="status" data-desk-line-failed="true">{failure}</span> : null}
-            {at !== null ? <AgoWords at={at} /> : null}
-            {row.state === "waiting" && row.blocked === null ? <LineAction name="cancel" label={t("desk.list.cancel")} onClick={() => actions.onCancel(number)} /> : null}
-            {lineRetries(row) ? <LineAction name="retry" label={t("desk.action.retry")} onClick={() => actions.onRetry(number)} /> : null}
-          </span>
-        )}
+        says={work && words.tone === "quiet" && !words.turn ? null : words} failure={failure} lead={at !== null ? <span className="text-caption"><AgoWords at={at} /></span> : null} action={action} end={ON}
       />
-      {words.turn ? (
-        <span className={cn("flex min-w-0", UNDER)} data-desk-line-words="turn"><WorkingLine dense owl={false} phase={words.turn.phase} since={words.turn.phase === "waiting" ? null : words.turn.since} place={words.turn.place} line={words.turn.line} /></span>
-      ) : words.text && !(work && words.tone === "quiet") ? (
-        <span className={cn("min-w-0 truncate text-caption leading-normal", UNDER, TONE[words.tone])} data-desk-line-words={words.tone}>{words.text}</span>
-      ) : null}
       {work && lines ? <ThreadChildWork work={work} asking={row.asking_missions ?? NO_MISSIONS} faced={null} onThread={() => actions.onOpen(number)} actions={lines} /> : null}
     </LineFrame>
   );
-}
-
-function LineAction({ name, label, onClick }: { name: string; label: string; onClick: () => void }) {
-  return <Button variant="text-link" size="inline" className="pointer-events-auto relative text-caption text-subtle-foreground" onClick={onClick} data-desk-line-action={name}>{label}</Button>;
 }
 
 /**
@@ -173,13 +132,10 @@ function DraftLine({ start, last, selected, onOpen, onClear }: { start: ThreadSt
   const count = (files === "" ? 0 : files.split("\n").length) + kept;
   return (
     <LineFrame last={last} selected={selected} label={t("desk.talk.new")} onOpen={onOpen} data-desk-line-draft={start.item}>
-      <LineHead
-        mark={<CircleDashedIcon aria-hidden="true" className="size-(--size-agent-mark) shrink-0 text-muted-foreground" />}
-        title={t("desk.talk.new")}
-        tone="back"
-        end={<LineAction name="clear" label={t("desk.line.clear")} onClick={onClear} />}
+      <ThreadFace
+        name="desk-line" place="line" mark={<CircleDashedIcon aria-hidden="true" className="size-(--size-agent-mark) shrink-0 text-muted-foreground" />} title={t("desk.talk.new")} weight="back"
+        says={{ tone: "draft", text: `${t("desk.talk.draft")} · ${words || t("desk.list.files", { count })}`, turn: null }} action={{ name: "clear", label: t("desk.line.clear"), onPress: onClear }} end={ON}
       />
-      <span className={cn("min-w-0 truncate text-caption leading-normal text-muted-foreground", UNDER)} data-desk-line-words="draft">{t("desk.talk.draft")} · {words || t("desk.list.files", { count })}</span>
     </LineFrame>
   );
 }

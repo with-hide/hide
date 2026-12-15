@@ -110,6 +110,13 @@ it("details the week: figures, by model and by project with 프로젝트 없음,
   expect([thread.mock.calls, back.mock.calls.length]).toEqual([[[9]], 1]);
 });
 
+// Inventory Q-33: the lasting conversation's cost counts among the costliest, under the bot's name and no number.
+it("names the bot's lasting conversation by the bot alone among the costliest", async () => {
+  const talk = 4_503_599_627_370_498;
+  await render(<BotWeekDetail week={week({ costly: [{ number: talk, title: "마케팅", micro_usd: 6_200_000, unpriced: false }, { number: 9, title: "먼저 볼 이슈", micro_usd: 1_000_000, unpriced: false }] })} failed={false} counts={{ automationRuns: 0, automationFailed: 0, cut: false }} projectName={() => null} conversation={talk} onThread={vi.fn()} onBack={vi.fn()} />);
+  expect([...document.querySelectorAll<HTMLElement>("[data-bot-week-thread]")].map((row) => row.textContent)).toEqual(["마케팅$6.20", "#9 먼저 볼 이슈$1.00"]);
+});
+
 // Review round 1, O1 and M6: a run count the window holds only part of reads `50+`; a project Hide no longer lists, and
 // whose name the bot's threads did not keep, says it was removed rather than its id; rows past the sixteen named are
 // counted under their list.

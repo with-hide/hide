@@ -1046,6 +1046,8 @@ async fn screen_loop(
     // This screen's search across every project, and its asks of agents,
     // each one at a time, off the socket loop.
     let file_search = OneAtATime::<Option<Value>>::default();
+    // The bots' thread lists this screen reads, which end with it.
+    let mut thread_lists = crate::desk_thread_call::ThreadLists::new(&state.core);
     let screen_asks = OneAtATime::<ScreenAsks>::default();
     // One outstanding thread input per connection. A one-shot keeps every
     // completion apart from display snapshots and ends with this socket.
@@ -1547,6 +1549,7 @@ async fn screen_loop(
                                 crate::automation_screen::spawn(&state.core, event, look_screen.clone(), device_frames_tx.clone());
                             }
                             Ok(ClientAction::DeskThread(event)) => {
+                                thread_lists.note(&event);
                                 crate::desk_thread_call::spawn(&state.core, &state.attachments, &state.desk_calls, event, device_frames_tx.clone(), &state.window_calls);
                             }
                             Ok(ClientAction::Access(event)) => {

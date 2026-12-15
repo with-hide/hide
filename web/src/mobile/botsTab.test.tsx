@@ -623,7 +623,7 @@ it("keeps a bot's hotkey conversation off its room's list and opens it from the 
     expect(all("[data-desk-thread-row]").map((one) => one.getAttribute("data-desk-thread-row"))).toEqual(["11"]);
     const line = q("[data-phone-bot-sources]")!;
     expect(line.getAttribute("data-phone-bot-sources")).toBe("1");
-    expect(line.querySelector("h2")?.textContent).toBe("From elsewhere1");
+    expect(line.querySelector("h2")?.textContent).toBe("Outside talks1");
     expect(line.textContent).toContain("Hotkey");
     expect(line.textContent).toContain("캘린더에 넣기");
     expect(line.querySelector("[data-desk-glance-source-new]")).not.toBeNull();

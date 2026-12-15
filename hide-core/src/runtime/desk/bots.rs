@@ -1483,8 +1483,13 @@ impl Runtime {
             .collect();
         let mut parts_by_bot: Vec<super::overview::Parts> =
             by_bot.iter().map(|_| Default::default()).collect();
+        let mut outside_by_bot: Vec<super::overview::Outside> =
+            by_bot.iter().map(|_| Default::default()).collect();
         // Each thread's bot, by its place in `by_bot`.
         let mut owners: HashMap<u64, usize> = HashMap::new();
+        // What was written from outside stands in 외부 대화, and beside it
+        // in 내 차례 alone (bot contract B17).
+        let mut away: std::collections::HashSet<u64> = std::collections::HashSet::new();
         // The lines the section's lists were read from: a leaving bot's are not there.
         let shown = self
             .desk
@@ -1499,25 +1504,45 @@ impl Runtime {
                 continue;
             };
             owners.insert(line.number, index);
+            if line.source.is_some() {
+                away.insert(line.number);
+            }
             let entry = &mut by_bot[index];
             entry.rows_rev = entry.rows_rev.max(self.desk.threads.rev(line.number));
             entry.unread |= calls && line.unread();
             // A source conversation counts in its bot's dot, groups and
             // revision, but stands in none of the list's rows and none of
             // its project parts, whose rows a press filters the list to
-            // (mission-156, E3; review S5).
+            // (mission-156, E3; review S5). What was written from outside
+            // is a row and counts in its place alone (bot contract B17).
+            outside_by_bot[index].add(line);
             if line.lasting() {
                 continue;
             }
             entry.more |= at < newest;
             at += 1;
-            parts_by_bot[index].add(line);
+            if line.source.is_none() {
+                entry.listed = entry.listed.saturating_add(1);
+                parts_by_bot[index].add(line);
+            }
         }
         let filters = &self.desk.stored.lane.bot_filters;
+        let standing = self.delivery_tool_connections().unwrap_or_default();
+        for (entry, outside) in by_bot.iter_mut().zip(outside_by_bot) {
+            (entry.outside, entry.outside_more) =
+                outside.compose(|id| standing.iter().any(|one| one == id));
+        }
         for (index, (entry, parts)) in by_bot.iter_mut().zip(parts_by_bot).enumerate() {
-            entry.counts = super::threads::desk_thread_counts(asking, reads, active, |number| {
-                owners.get(&number) == Some(&index)
-            });
+            let own = |number: u64| owners.get(&number) == Some(&index);
+            entry.counts = crate::model::DeskThreadCounts {
+                asking: super::threads::desk_thread_counts(asking, &[], &[], own).asking,
+                ..super::threads::desk_thread_counts(&[], reads, active, |number| {
+                    own(number) && !away.contains(&number)
+                })
+            };
+            entry.outside_unread = reads
+                .iter()
+                .any(|number| own(*number) && away.contains(number));
             entry.turn = entry.counts.asking > 0;
             let start = self
                 .desk

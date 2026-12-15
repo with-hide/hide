@@ -152,7 +152,7 @@ pub struct PhoneThreadRow {
     pub from: Option<String>,
     /// The place it is its bot's source conversation of
     /// (`DeskThreadRow::source`, mission-156): the room's list leaves it out
-    /// and its top line `다른 곳에서 온 대화` opens it; an older phone reads
+    /// and its top line `외부 대화` opens it; an older phone reads
     /// past it and lists it as any thread.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<crate::model::DeskThreadSource>,

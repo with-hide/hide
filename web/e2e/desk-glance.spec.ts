@@ -40,7 +40,7 @@ async function startGlance(page: Page, name: string): Promise<Stack> {
 
 const room = (page: Page) => page.locator("[data-desk-room]");
 
-test("개요 stands the week line, the conversations from elsewhere, projects and automations on top, lists the file the bot's session opened with its session and time, whose row opens it on the desk and turns it seen, and lists no session @platform", async ({ page }) => {
+test("개요 stands the lines of its pages, automations, projects, files and the week in that order, lists the file the bot's session opened with its session and time, whose row opens it on the desk and turns it seen, and lists no session @platform", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const { engine, daemon, agent } = await startRooms(page, "desk-glance-list", true);
@@ -53,15 +53,12 @@ test("개요 stands the week line, the conversations from elsewhere, projects an
     expect(opened.status, opened.out).toBe(0);
     await setAgentState(daemon, live!, "working");
     await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
-    // mission-134 decisions 1, 3, 6: the week line first, then the conversations from elsewhere (mission-156, Doop ④),
-    // the projects, the bot's automations with `＋` though it has none, then the results; no sessions part and no recent
-    // threads.
+    // Bot contract B19: what goes on now, the lines of 모든 스레드 and 외부 대화, the bot's automations with `＋` though it has
+    // none, its projects, then the results and the week; no missions or sessions part and no recent threads.
     const glance = page.locator("[data-desk-glance]");
     await expect(glance.locator("[data-bot-week]").first()).toBeVisible();
-    const parts = await glance.locator("[data-desk-glance-part]").evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.deskGlancePart));
-    // The conversations from elsewhere stand only while the bot can be reached from elsewhere; when they do, first.
-    const top = parts.includes("connections") ? ["connections", "projects", "automations"] : ["projects", "automations"];
-    expect(parts.slice(0, top.length)).toEqual(top);
+    const order = await glance.locator("[data-desk-glance-lines], [data-desk-glance-part], [data-bot-week]").evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.deskGlancePart ?? (one.hasAttribute("data-bot-week") ? "week" : "lines")));
+    expect(order).toEqual(["lines", "automations", "projects", "files", "week"]);
     await expect(glance.locator("[data-desk-glance-automation-new]")).toBeVisible();
     await expect(glance.locator("[data-desk-glance-session], [data-desk-glance-recent], [data-desk-glance-part='sessions']")).toHaveCount(0);
     // The file is under 파일 1, naming its session and when it opened it.

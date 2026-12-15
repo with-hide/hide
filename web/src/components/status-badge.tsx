@@ -5,7 +5,7 @@ import { StatusMark } from "./status-mark";
 import { Badge } from "./ui/badge";
 
 /** A badge's marks, each in the colour its rows draw it, with its count. */
-export function BadgeMarks({ parts }: { parts: BadgePart[] }) {
+export function BadgeMarks({ parts }: { parts: readonly (Omit<BadgePart, "count"> & { count: number | string })[] }) {
   return parts.map((part) => (
     <span key={part.state} className="mark-with-count inline-flex items-center gap-xs" data-badge-part={part.state}>
       <StatusMark mark={part.mark} />
