@@ -25,6 +25,7 @@ const SETTLE_MS = 700;
 const MIN_READ_MS = 250;
 /** What the reader answers when its wait ended with the tree still small, or ran out. */
 const STILL_SMALL: ReadonlySet<string> = new Set(["ACTION_FAILED", "TIMEOUT", "timed_out"]);
+const stillSmall = (error: unknown): boolean => STILL_SMALL.has(String((error as { code?: unknown } | null)?.code));
 
 /** The reader's arguments for `windowId`'s whole tree, as deep as a bundle reads. */
 export const treeArgs = (windowId: string): string[] => ["snapshot", "--window-id", windowId, "--include-bounds", "--max-depth", String(ASK_LIMITS.depth)];
@@ -95,22 +96,33 @@ async function readUntilBuilt(read: ReadTree, ms: number, known: boolean, now: (
   let last = await read([AS_IT_IS], ms);
   // One its time cut is the caller's to take as it is, as before.
   if (!last.complete || ready(last, () => known && shows(last))) return last;
+  let failed: unknown = new AgentDesktopError("read", "ACTION_FAILED");
   for (;;) {
-    const room = Math.max(left(), MIN_READ_MS);
-    let failed: unknown = new AgentDesktopError("read", "ACTION_FAILED");
+    const room = left();
+    if (room < MIN_READ_MS) break;
     try {
       const told = await read([], Math.min(SETTLE_MS, room));
       // Only the reader can tell a native window from a browser frame still waiting for its page.
       if (ready(told, () => told.complete)) return told;
+      if (waitingForPage(told.tree)) last = told;
     } catch (error) {
-      if (!STILL_SMALL.has(String((error as { code?: unknown } | null)?.code))) throw error;
+      if (!stillSmall(error)) throw error;
       failed = error;
     }
-    if (left() < MIN_READ_MS) throw failed;
-    const next = await read([AS_IT_IS], left());
+    const remaining = left();
+    if (remaining < MIN_READ_MS) break;
+    let next: AdSnapshot;
+    try {
+      next = await read([AS_IT_IS], remaining);
+    } catch (error) {
+      if (!waitingForPage(last.tree) || !stillSmall(error)) throw error;
+      break;
+    }
     if (ready(next, () => shows(next) && same(last, next))) return next;
-    // Cut short now, or out of time: nothing says this is a page and not one being built.
-    if (!next.complete || left() < MIN_READ_MS) throw failed;
     last = next;
+    if (!last.complete) break;
   }
+  // The browser frame is still useful, but it says nothing about the missing page.
+  if (waitingForPage(last.tree)) return { ...last, complete: false };
+  throw failed;
 }

@@ -10,7 +10,7 @@ const shell = () => page(0, at(0, 0));
 const native = (): AdSnapshot => ({ app: "Native", snapshot_id: "n", complete: true, tree: { role: "window", bounds: at(300, 200), children: [{ role: "button", name: "확인", bounds: at(80, 20) }] } });
 
 /** Reads as the reader answers: `asIs` one after another with the switch, `settled` without it, each read taking `cost`. */
-const reading = async (asIs: AdSnapshot[], settled: (AdSnapshot | string)[], { cost = 150, platform = "win32" as NodeJS.Platform, built = new BuiltPages() } = {}) => {
+const reading = async (asIs: (AdSnapshot | string)[], settled: (AdSnapshot | string)[], { cost = 150, platform = "win32" as NodeJS.Platform, built = new BuiltPages() } = {}) => {
   let now = 0;
   const calls: string[] = [];
   const answer = readWindowTree("w-1", async (more, ms) => {
@@ -22,12 +22,12 @@ const reading = async (asIs: AdSnapshot[], settled: (AdSnapshot | string)[], { c
     return next;
   }, 4_000, built, platform, () => now);
   const result = await answer.catch((error: AgentDesktopError) => error.code);
-  return { nodes: typeof result === "string" ? result : (result.tree.children![0]!.children?.length ?? 0), calls, took: now };
+  return { complete: typeof result === "string" ? undefined : result.complete, nodes: typeof result === "string" ? result : (result.tree.children![0]!.children?.length ?? 0), calls, took: now };
 };
 
 describe("reading a window's tree on Windows", () => {
   it("reads a large page, and a read cut short, once", async () => {
-    expect(await reading([page(60)], [])).toEqual({ nodes: 60, calls: ["as is 4000"], took: 150 });
+    expect(await reading([page(60)], [])).toEqual({ complete: true, nodes: 60, calls: ["as is 4000"], took: 150 });
     const cut = { ...page(5), complete: false };
     expect((await reading([cut], [])).calls).toEqual(["as is 4000"]);
   });
@@ -42,13 +42,17 @@ describe("reading a window's tree on Windows", () => {
     const loaded = page(64);
     expect((await reading([frame], [loaded])).nodes).toBe(64);
     expect((await reading([frame, loaded], [frame])).nodes).toBe(64);
-    expect((await reading([frame], Array.from({ length: 15 }, () => frame))).nodes).toBe("ACTION_FAILED");
+    expect(await reading([frame, "TIMEOUT"], [frame])).toMatchObject({ nodes: 60, complete: false });
+    const stalled = await reading([frame], Array.from({ length: 15 }, () => frame));
+    expect(stalled).toMatchObject({ nodes: 60, complete: false });
+    expect(stalled.took).toBeLessThanOrEqual(4_000);
+    expect(await reading([frame], [], { cost: 3_900 })).toMatchObject({ complete: false, calls: ["as is 4000"] });
   });
 
   it("takes a small page once it reads the same twice, in a second and not at the deadline", async () => {
     for (const words of [0, 1, 5, 30]) {
       const small = await reading([page(words), page(words)], ["ACTION_FAILED"]);
-      expect(small, String(words)).toEqual({ nodes: words, calls: ["as is 4000", "wait 700", "as is 3150"], took: 1_000 });
+      expect(small, String(words)).toEqual({ complete: true, nodes: words, calls: ["as is 4000", "wait 700", "as is 3150"], took: 1_000 });
     }
   });
 
