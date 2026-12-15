@@ -214,6 +214,10 @@ impl Ran {
     /// says; the command line prints the code in its current spelling
     /// (`hided::cli_answer`), never in the old one.
     pub(crate) fn refused(&self, code: &str) {
+        self.refused_with_next_action(code, hided::access::next_action(code));
+    }
+
+    fn refused_with_next_action(&self, code: &str, next: Option<&str>) {
         assert!(!self.ok, "{code} expected, the command ran: {}", self.out);
         let printed = hided::cli_answer::code(code);
         assert!(
@@ -224,7 +228,7 @@ impl Ran {
         if printed != code {
             assert!(!self.out.contains(code), "{code} printed: {}", self.out);
         }
-        if let Some(next) = hided::access::next_action(code) {
+        if let Some(next) = next {
             assert!(
                 self.out.contains(next),
                 "{code}'s next action: {}",
@@ -440,14 +444,17 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
     let status = tool.run(&["access", "status", "--json"]);
     assert_eq!(status.json()["value"]["name"], "hermes", "{}", status.out);
 
-    // The code is spent, and a code of the wrong shape says the same.
+    // The code is spent. A malformed invite asks for a fresh copy.
     let other = Tool::new(root.path(), "other-home");
     other
         .run(&["access", "join", &code])
         .refused("access_code_invalid");
     other
         .run(&["access", "join", "not-a-code"])
-        .refused("access_code_invalid");
+        .refused_with_next_action(
+            "access_code_invalid",
+            Some("Copy the code again from the bot overview and run hide bot join <code>."),
+        );
     assert!(
         !hide_kit::layout::access_keys(&other.home)
             .join("join.pending")
@@ -519,11 +526,9 @@ async fn local_commands_run_as_the_operator_without_requesting_a_connection() {
     }
     assert!(!hide_kit::layout::access_keys(&tool.home).exists());
     let old_code = tool.run(&["bot", "join", "K7Q4-MZ2P-X3RD", "--json"]);
-    old_code.refused("access_code_invalid");
-    assert!(
-        old_code
-            .out
-            .contains("Copy the code again from the bot overview")
+    old_code.refused_with_next_action(
+        "access_code_invalid",
+        Some("Copy the code again from the bot overview and run hide bot join <code>."),
     );
     for args in [
         &["access", "status", "--json"][..],
