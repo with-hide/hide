@@ -101,6 +101,7 @@ type FolderOf = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 #[derive(Default)]
 pub(super) struct TapHub {
+    pub(super) life: Arc<super::Life>,
     state: Mutex<TapState>,
     ready: Condvar,
     node: OnceLock<Weak<NodeTerminals>>,
@@ -676,6 +677,24 @@ mod tests {
                 kind: "terminal.input_discarded".to_owned(),
             }
         );
+    }
+
+    /// A fast child can register before the next periodic holder scan.
+    /// Whichever arrives first, a grid or output, asks the watch for the
+    /// pane's folder. Later frames of that pane need no further scan.
+    #[test]
+    fn a_new_guest_pane_asks_for_its_folder_as_soon_as_it_appears() {
+        let hub = TapHub::default();
+        let asked = || std::mem::take(&mut lock(&hub.life.state).look);
+        hub.grid("w1:p1", 24, 80);
+        assert!(asked());
+        hub.output("w1:p1", b"text", true);
+        hub.grid("w1:p1", 25, 80);
+        assert!(!asked());
+        hub.output("w1:p2", b"text", true);
+        assert!(asked());
+        hub.grid("w1:p2", 24, 80);
+        assert!(!asked());
     }
 
     /// The host connects before the replacement node has finished reading
