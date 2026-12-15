@@ -81,9 +81,10 @@ function draftsIn(tree: AdNode): Draft[] {
  * when `target` is null. `written` are the boxes Hide wrote into in this
  * turn as the read has them; null when one of them is not found for sure, so
  * every press in the window reaches it. A read that stopped short may hide a
- * draft anywhere.
+ * draft anywhere. `writing` is a box the act writes into itself, no draft
+ * of it.
  */
-export async function reachOf(snapshot: AdSnapshot, target: AdNode | null, written: readonly AdNode[] | null, ask?: AskBox): Promise<Reach> {
+export async function reachOf(snapshot: AdSnapshot, target: AdNode | null, written: readonly AdNode[] | null, ask?: AskBox, writing?: AdNode): Promise<Reach> {
   const { tree } = snapshot;
   const at = target ? pathTo(tree, target) : null;
   const reaches = (line: readonly AdNode[] | null): boolean => !at || !line || !apart(line, at);
@@ -91,7 +92,8 @@ export async function reachOf(snapshot: AdSnapshot, target: AdNode | null, writt
   let reach: Reach = snapshot.complete ? "clear" : "unknown";
   const asked: AdNode[] = [];
   for (const draft of draftsIn(tree)) {
-    if (!reaches(draft.line)) continue;
+    // The box a key writes into is that write's own, judged as one, never a draft beside it.
+    if (draft.line.at(-1) === writing || !reaches(draft.line)) continue;
     if (draft.ask && ask && asked.length < MAX_ASKED) asked.push(draft.ask);
     else reach = worse(reach, draft.reach);
   }

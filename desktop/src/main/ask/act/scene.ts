@@ -49,7 +49,9 @@ const lasting = (states: readonly string[] | undefined): string[] => (states ?? 
 const own = (node: AdNode): unknown[] => [
   node.role,
   node.subrole,
-  ...(isSecure(node) ? [] : [node.name, node.value, node.description]),
+  node.name,
+  ...(isSecure(node) ? [] : [node.value]),
+  node.description,
   lasting(node.states),
   [...(node.available_actions ?? [])].sort(),
   node.bounds,
@@ -175,10 +177,10 @@ export function sceneOf(read: SceneRead, kind: "click" | "scroll", places: reado
     target: {
       pid: read.window.pid,
       frame,
-      // A password box's words, name and description stay out of it, as out of every answer.
+      // What a password box holds stays out of it, as out of every answer.
       parts: parts.map((part) => {
         const { role, name, value, description, states, available_actions, bounds } = part;
-        return { role, ...(isSecure(part) ? {} : { name, value, description }), states: lasting(states), available_actions, bounds };
+        return { role, name, ...(isSecure(part) ? {} : { value }), description, states: lasting(states), available_actions, bounds };
       }),
       at: places.map((place) => [...place]),
       around: digest(shownIn(frame, around)),
