@@ -171,6 +171,9 @@ function refused(code: ActRefusalCode, message: string, nextAction: string): Act
   return { status: "refused", changed: false, code, message, nextAction };
 }
 
+/** When the window is read after a focus or an MSAA write: once when it was denied or found no box, since it moved nothing then, else as after any step. */
+const waitsIfRan = (error: Classified | null): readonly number[] => (error?.outcome === "denied" || error?.outcome === "unsupported" ? [0] : VERIFY_POLL_DELAYS_MS);
+
 /** The system refused the reader: nothing was done, and no later step can do better. */
 class PermissionDenied extends Error {}
 
@@ -841,17 +844,15 @@ export class ActHost {
    * behind for seconds): a write into a page's box that the read does not
    * show yet is read again after that box is focused, so the write is judged
    * by what the box holds and a draft it left is seen by the next press. A
-   * focus that was denied (as Windows denies one from behind) moved nothing,
-   * so the window is read once after it and not waited on.
+   * focus that was denied (as Windows denies one from behind) is not waited
+   * on (`waitsIfRan`).
    */
   private async settle(tried: Attempted, node: AdNode, window: PickWindow, conversationId: string, judge: (after: ReadSession) => string | null): Promise<Attempted> {
     if (tried.observed || !this.timeFor()) return tried;
     const fresh = this.boxNow(tried.after, node);
     if ("refusal" in fresh || !inPage(tried.after.snapshot.tree, fresh.node)) return tried;
     const homeDir = tried.after.homeDir;
-    const focused = await this.attempt((ms) => this.deps.reader!.actFocus(fresh.node.ref_id!, homeDir, ms), window, conversationId, judge, (error) =>
-      error?.outcome === "denied" ? [0] : VERIFY_POLL_DELAYS_MS,
-    );
+    const focused = await this.attempt((ms) => this.deps.reader!.actFocus(fresh.node.ref_id!, homeDir, ms), window, conversationId, judge, waitsIfRan);
     return focused.observed ? focused : { ...tried, after: focused.after };
   }
 
@@ -911,7 +912,7 @@ export class ActHost {
 
     // Windows: MSAA IAccessible.accValue for apps that ignore UIA (KakaoTalk), at the field's place in the latest read.
     if (this.deps.platform === "win32" && this.deps.winFallback && this.fallbackFits()) {
-      const msaa = await this.attempt(this.msaaRun(window.id, box.node.bounds!, text), window, id, judge);
+      const msaa = await this.attempt(this.msaaRun(window.id, box.node.bounds!, text), window, id, judge, waitsIfRan);
       attempts.push(attemptOf("msaa_value", msaa, "value unchanged after MSAA write"));
       if (msaa.observed) return this.ok("msaa_value", changed, msaa.observed, attempts, msaa.after);
       after = msaa.after;
@@ -1183,7 +1184,7 @@ export class ActHost {
       const matched = findSameNode(next.snapshot.tree, node);
       return matched && fieldValueMatches(readFieldText(matched), combined) ? "field value updated" : null;
     };
-    const writes: { step: string; fits: () => boolean; run: (box: AdNode) => (ms: number) => Promise<unknown> }[] = [
+    const writes: { step: string; fits: () => boolean; run: (box: AdNode) => (ms: number) => Promise<unknown>; waits?: typeof waitsIfRan }[] = [
       {
         step: "set_value",
         fits: () => this.timeFor(),
@@ -1196,6 +1197,7 @@ export class ActHost {
         step: "msaa_value",
         fits: () => this.deps.platform === "win32" && this.deps.winFallback !== null && this.fallbackFits(),
         run: (box) => this.msaaRun(window.id, box.bounds!, combined),
+        waits: waitsIfRan,
       },
     ];
     for (const write of writes) {
@@ -1203,7 +1205,7 @@ export class ActHost {
       const box = this.untouched(after, node, held, attempts, text);
       if ("stop" in box) return box.stop;
       if (!write.fits()) continue;
-      const ran = await this.attempt(write.run(box.node), window, id, judge);
+      const ran = await this.attempt(write.run(box.node), window, id, judge, write.waits);
       const tried = write.step === "set_value" ? await this.settle(ran, node, window, id, judge) : ran;
       attempts.push(attemptOf(write.step, tried, "reported success but the field did not change"));
       if (tried.observed) return this.ok(write.step, true, tried.observed, attempts, tried.after);

@@ -903,6 +903,15 @@ describe("ActHost", () => {
     expect((await late({ clickMode: "silent_noop", actCost: 9_000 }, press)).result).toMatchObject({ status: "refused", code: "unconfirmed" });
   });
 
+  it("reads once after a Windows write that found no box to write, and waits on no more", async () => {
+    const { act, world } = makeHarness({ setValueMode: "unsupported", msaaMode: "no_match" }, "win32");
+    const read = ok(await act({ conversationId: "thread:6", action: { kind: "read" } }));
+    const reads = world.snapshotSeq;
+    expect(await act({ conversationId: "thread:6", action: { kind: "fill", ref: refOf(read.read, "Message"), text: "글" } })).toMatchObject({ status: "needs_physical" });
+    // One before the write, four after the set-value that may still show, one after the write that found nothing.
+    expect([world.msaaBounds.length, world.snapshotSeq - reads]).toEqual([1, 6]);
+  });
+
   it("answers a write into a box that left before it with one read, and writes nothing", async () => {
     const harness = makeHarness({ browser: true }, "win32");
     const read = ok(await harness.act({ conversationId: "thread:6", action: { kind: "read" } }));
