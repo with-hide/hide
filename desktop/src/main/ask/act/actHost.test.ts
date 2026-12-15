@@ -1736,7 +1736,7 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
   it("clicks on when only what does not show changed: a copy beside the window, a hidden part, the browser's own bars", async () => {
     const beside = await allowed(clickable(), click, (snapshot) => {
       const button = composerRow(snapshot).children![1]!;
-      snapshot.tree.children!.push({ ...button, ref_id: "@s9:e8", bounds: { ...button.bounds!, x: 840 } }, { role: "dialog", name: "Closed", states: ["hidden"], bounds: { x: 600, y: 400, width: 200, height: 200 } });
+      snapshot.tree.children!.push({ ...button, ref_id: "@s9:e8", bounds: { ...button.bounds!, x: 840 } }, { ...button, ref_id: "@s9:e7", states: ["hidden"], bounds: { ...button.bounds!, x: 310 } }, { role: "dialog", name: "Closed", states: ["hidden"], bounds: { x: 600, y: 400, width: 200, height: 200 } });
     });
     expect(beside.mouse).toEqual([[660, 520]]);
     // The tab strip's figures change with every read.
@@ -1838,7 +1838,7 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
     "what holds it is hidden": [(snapshot) => void (composerRow(snapshot).states = ["hidden"]), "element_not_found"],
     "a send button in it stands at a place not known": [(snapshot) => void (composerRow(snapshot).children![1]!.children = [{ role: "button", name: "Send" }]), "send_by_user"],
     "another control stands at a part of it, where the click would go": [(snapshot) => void snapshot.tree.children!.push({ role: "group", name: "Veil", available_actions: ["Click"], bounds: { x: 655, y: 515, width: 10, height: 10 } }), "element_not_found"],
-    "its middle is on no display": [(snapshot) => void (snapshot.tree.children = [{ ...composerRow(snapshot), children: composerRow(snapshot).children!.map((node) => ({ ...node, bounds: { ...node.bounds!, x: node.bounds!.x + 1000 } })) }]), "element_not_found"],
+    "its middle is on no display": [(snapshot) => void (snapshot.tree.children = [{ ...composerRow(snapshot), bounds: { x: 1020, y: 500, width: 760, height: 40 }, children: composerRow(snapshot).children!.map((node) => ({ ...node, bounds: { ...node.bounds!, x: node.bounds!.x + 1000 } })) }]), "element_not_found"],
   };
   for (const [what, [change, code]] of Object.entries(unaskable)) {
     it(`asks for no click when ${what}`, async () => {
