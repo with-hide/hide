@@ -302,7 +302,7 @@ describe("a press", () => {
     second.host.cool();
   });
 
-  // Review of #4017: the empty click was taken for the pick, and the region under it was never read.
+  // The empty click was taken for the pick, and the region under it was never read.
   it("keeps a region dragged before the window list when a click after it turns out to be on no window", async () => {
     const listing = deferred<AdWindow[]>();
     world.screenSources = Promise.resolve([{ display_id: "1", id: "screen:1:0", thumbnail: picture("screen") }]);
@@ -321,7 +321,7 @@ describe("a press", () => {
     host.cool();
   });
 
-  // Review of #4017: Windows' list reaches past the frame a person sees, so a region beside a window was read as that
+  // Windows' list reaches past the frame a person sees, so a region beside a window was read as that
   // window's while its picture showed the one behind.
   it("gives a region, or a click before the list, to the window seen there once Windows' frames are in, as the same pick", async () => {
     const back = win("w-3", "Behind", { x: 400, y: 100, width: 700, height: 400 });
@@ -430,7 +430,7 @@ describe("a press", () => {
     click(1000, 300, "w-2");
     expect(updates().filter((update) => update.state === "reading").map((update) => [update.pick, update.target!.app])).toEqual([[1, "Chat"], [2, "Browser"]]);
     expect(ask().bounds).not.toEqual(first);
-    // The same window again is a pick too: its picture may have been left out, or a send may wait on it (review of #4017).
+    // The same window again is a pick too: its picture may have been left out, or a send may wait on it.
     click(1010, 310, "w-2");
     expect(updates().at(-1)).toMatchObject({ pick: 3, state: "reading", target: { app: "Browser" } });
     expect(order).toEqual(["w-1", "w-2"]);
@@ -610,7 +610,7 @@ describe("a press", () => {
     world.overlayFailsAt = 2;
     const { host, logged, ask } = setup();
     const live = () => world.windows.filter((window) => window.options.focusable === false && !window.destroyed);
-    // The app's start and the switch go on; the press makes it again and says so if it cannot (review of #4017).
+    // The app's start and the switch go on; the press makes it again and says so if it cannot.
     host.warm();
     expect(live()).toHaveLength(0);
     expect(logged.map(([event]) => event)).toContain("ask.warm_failed");

@@ -487,7 +487,7 @@ it("drops a waiting send when the same window is read again before its read ends
   expect(box().value).toBe("뭐야");
 });
 
-// Review of #4017: a drag's start is a pick of its own, so the send that waited on the one before ends there, and one
+// A drag's start is a pick of its own, so the send that waited on the one before ends there, and one
 // already on its way does not end the new pick.
 it("sends nothing for the pick a drag left, and keeps the words and the new pick", async () => {
   await render();
