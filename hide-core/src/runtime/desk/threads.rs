@@ -107,6 +107,9 @@ pub(super) struct Threads {
     /// restart.
     revs: HashMap<u64, u64>,
     next_rev: u64,
+    /// A result captured early by a follow-up keeps the same gathering
+    /// deadline. Only the delay is volatile, never the letter.
+    pub(super) settling: HashMap<u64, u64>,
     pub(super) told_rev: HashMap<u64, u64>,
     /// Moves when the sweep deletes threads.
     sweep_rev: u64,
@@ -228,6 +231,7 @@ impl Default for Threads {
             unreadable: None,
             revs: HashMap::new(),
             next_rev: 0,
+            settling: HashMap::new(),
             told_rev: HashMap::new(),
             sweep_rev: 0,
             spawned: BTreeMap::new(),
@@ -779,6 +783,7 @@ impl Threads {
             self.moved(origin.conversation);
         }
         self.told_rev.remove(&number);
+        self.settling.remove(&number);
         self.revs.remove(&number);
         self.spawned.remove(&number);
         self.context.remove(&number);

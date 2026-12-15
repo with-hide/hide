@@ -1612,9 +1612,21 @@ pub(crate) fn restore(
     }
     let mut bodies = BTreeMap::new();
     let mut rebuilt = Vec::new();
-    for line in index.lines.iter_mut().filter(|line| line.has_own_work()) {
+    for line in index
+        .lines
+        .iter_mut()
+        .filter(|line| line.has_own_work() || line.reporting)
+    {
         match read_body(dir, line.number) {
             Ok(Some(mut body)) => {
+                // A crash may leave the last reply on disk ahead of
+                // its index. Re-read it before deciding there is no work.
+                if line.reporting {
+                    line.summarize(&body);
+                    if !line.has_own_work() {
+                        continue;
+                    }
+                }
                 if line.settle_ask(&mut body) {
                     rebuilt.push(line.number);
                 }

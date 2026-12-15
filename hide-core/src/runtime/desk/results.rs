@@ -17,6 +17,7 @@ const SETTLE_MS: u64 = 1000;
 impl Runtime {
     pub(super) fn desk_has_results(&self, line: &ThreadLine) -> bool {
         line.is_conversation()
+            && !self.desk.threads.settling.contains_key(&line.number)
             && self.desk.threads.body(line.number).is_some_and(|body| {
                 body.conversation
                     .results
@@ -28,7 +29,12 @@ impl Runtime {
     // The same pass that wakes a resting room also runs at the start of
     // any earlier operator turn. Delay only a wake, never that turn.
     pub(crate) fn tick_desk_results(&mut self, now: u64) -> bool {
-        if !self.desk.stored.settings.enabled || !self.desk_collect_results(None, now) {
+        if !self.desk.stored.settings.enabled {
+            return false;
+        }
+        let before = self.desk.threads.settling.len();
+        self.desk.threads.settling.retain(|_, due| *due > now);
+        if !self.desk_collect_results(None, now) && self.desk.threads.settling.len() == before {
             return false;
         }
         self.desk_changed();
@@ -146,6 +152,15 @@ impl Runtime {
                     agent_kind: None,
                     mark: None,
                 });
+                if only.is_some() {
+                    let due = at.saturating_add(SETTLE_MS);
+                    self.desk
+                        .threads
+                        .settling
+                        .entry(room)
+                        .and_modify(|old| *old = (*old).min(due))
+                        .or_insert(due);
+                }
                 self.desk.threads.save_body(room);
             }
             let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
@@ -191,6 +206,7 @@ impl Runtime {
             return String::new();
         }
         self.desk_collect_results(Some(room), crate::links::now_ms());
+        self.desk.threads.settling.remove(&room);
         let Some(body) = self.desk.threads.body_mut(room) else {
             return String::new();
         };
@@ -407,13 +423,13 @@ mod tests {
             json!({"send":{"thread":job.thread,"text":"more"}}),
         )
         .unwrap();
-        let prompts = [sent(&rx), sent(&rx)];
-        let summary = prompts.iter().find(|send| send.thread == ROOM).unwrap();
+        let work = sent(&rx);
+        assert_eq!(work.thread, job.thread);
+        assert!(!runtime.tick_desk_results(0));
+        assert!(runtime.tick_desk_results(u64::MAX));
+        let summary = sent(&rx);
+        assert_eq!(summary.thread, ROOM);
         assert!(summary.text.contains("[Result #1] first result"));
-        let work = prompts
-            .iter()
-            .find(|send| send.thread == job.thread)
-            .unwrap();
         finish(&mut runtime, work.tag, "second result");
         assert!(!runtime.tick_desk_results(u64::MAX));
         assert!(runtime.desk.threads.line(job.thread).unwrap().unread());

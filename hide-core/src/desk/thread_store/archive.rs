@@ -641,7 +641,7 @@ impl ThreadBody {
             bot: self.bot.clone(),
             head: self.head.clone(),
             conversation: super::Conversation {
-                results: Default::default(),
+                results: live.results.clone(),
                 generation: live.generation,
                 initial: live.initial.clone(),
                 next_id: live.next_id,
