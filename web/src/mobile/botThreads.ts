@@ -7,6 +7,7 @@
 // under the same request id, and a new post under the same intent, so the
 // core takes it once.
 
+import { keepThreadWindow } from "../threadHistory";
 import type { BotSelect, BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
 import { MAX_FRAME_BYTES, STAGE_CHARS } from "./protocol";
 import { patch, usePhone, type BotPage, type BotRoomOlder } from "./store";
@@ -38,6 +39,7 @@ export function boxKey(box: BotBox): string {
 }
 
 type Waiting =
+  | { kind: "after"; thread: number; cursor: number }
   | { kind: "read"; thread: number; before: number | null; refresh: boolean }
   | { kind: "list"; bot: string; rowsRev: number | null }
   | RoomRefresh
@@ -73,6 +75,14 @@ function call(id: string, message: BotThreadCall, what: Waiting): boolean {
   if (!sendMessage({ type: "bot_thread", request_id: id, call: message })) return false;
   waiting.set(id, what);
   return true;
+}
+
+/** Continue from the last visible item when the newer edge was trimmed. */
+export function readLater(thread: number, cursor: number): void {
+  for (const request of waiting.values()) {
+    if (request.kind === "after" && request.thread === thread) return;
+  }
+  call(requestId(), { read: { thread, after: cursor } }, { kind: "after", thread, cursor });
 }
 
 /** Reads the open thread's newest page, or the page before item `before`; one read per thread and window at a time. */
@@ -225,6 +235,17 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
   waiting.delete(frame.request_id);
   const state = usePhone.getState();
   switch (pending.kind) {
+    case "after": {
+      const page = state.botPage;
+      if (!frame.ok || page?.thread !== pending.thread || !page.page?.newer) return;
+      const shown = pageItems(page);
+      if (shown.at(-1)?.id !== pending.cursor) return;
+      const next = frame.value as PhoneThreadPage;
+      const joined = [...shown, ...next.items];
+      const items = keepThreadWindow(joined, true);
+      patch({ botPage: { ...page, page: { ...next, items }, older: [], olderMore: items.length < joined.length || page.olderMore } });
+      return;
+    }
     case "read": {
       const page = state.botPage;
       if (pending.before !== null) {
@@ -285,6 +306,7 @@ function newestPage(page: BotPage, frame: Extract<ServerFrame, { type: "bot_thre
   // A page already shown stays, said to be old; with none shown the read failed.
   if (!frame.ok) return frame.code === "thread_not_found" ? { ...page, state: "gone" } : page.page ? { ...page, state: "ok", stale: true } : { ...page, state: "failed" };
   const next = frame.value as PhoneThreadPage;
+  if (page.page?.newer) return { ...page, page: { ...next, items: page.page.items, newer: true }, state: "ok", stale: false };
   // The items read before this page stay, those it now carries itself left out: by number, since a message keeps the one it was taken with and the numbers' order is not the thread's.
   const carried = new Set(next.items.map((item) => item.id));
   const older = page.older.filter((item) => !carried.has(item.id));
@@ -296,6 +318,11 @@ function olderPage(page: BotPage, frame: Extract<ServerFrame, { type: "bot_threa
   const value = frame.value as PhoneThreadPage;
   const known = new Set([...page.older, ...(page.page?.items ?? [])].map((item) => item.id));
   const items: PhoneItem[] = value.items.filter((item) => !known.has(item.id));
+  const joined = [...items, ...pageItems(page)];
+  const kept = keepThreadWindow(joined, false);
+  if (page.page && (kept.length < joined.length || page.page.newer)) {
+    return { ...page, page: { ...page.page, items: kept, newer: true }, older: [], olderMore: value.more, olderReading: false, olderFailed: false };
+  }
   return { ...page, older: [...items, ...page.older], olderMore: value.more, olderReading: false, olderFailed: false };
 }
 

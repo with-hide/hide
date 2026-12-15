@@ -1,0 +1,56 @@
+// Desktop and phone keep one contiguous window, dropping the opposite edge
+// as the reader moves. Cache weights only while the items themselves live.
+import { useLayoutEffect, useRef, type RefObject } from "react";
+import { placeAt, scrollPlace } from "./conversationScroll";
+
+const weights = new WeakMap<object, number>();
+const KEEP_ITEMS = 500;
+const KEEP_BYTES = 4 * 1024 * 1024;
+
+export function keepThreadWindow<T extends object>(items: T[], forward: boolean): T[] {
+  let bytes = 0;
+  let count = 0;
+  while (count < items.length && count < KEEP_ITEMS) {
+    const item = items[forward ? items.length - count - 1 : count]!;
+    const weight = weights.get(item) ?? new TextEncoder().encode(JSON.stringify(item)).length;
+    weights.set(item, weight);
+    if (count && bytes + weight > KEEP_BYTES) break;
+    bytes += weight;
+    count++;
+  }
+  return forward ? items.slice(items.length - count) : items.slice(0, count);
+}
+
+/** Preserve the reader's place across a page change, including when the
+ * opposite edge was trimmed. A temporary end is not the live foot. */
+export function useThreadEdges(
+  scroller: RefObject<HTMLDivElement | null>, stick: RefObject<boolean>, items: readonly { id: number }[],
+  more: boolean | undefined, newer: boolean | undefined, earlier: () => void, later: () => void,
+): void {
+  const place = useRef<ReturnType<typeof scrollPlace>>(null);
+  const edge = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const box = scroller.current;
+    if (!box) return;
+    if (edge.current !== items.at(-1)?.id && place.current && !stick.current) {
+      placeAt(box, place.current);
+      place.current = null;
+    }
+    edge.current = items.at(-1)?.id;
+    const read = () => {
+      if (box.clientHeight === 0) return;
+      if (newer && box.scrollHeight - box.scrollTop - box.clientHeight < 80) {
+        stick.current = false;
+        place.current = scrollPlace(box);
+        later();
+      } else if (more && box.scrollTop <= 0 && !stick.current) {
+        earlier();
+      } else {
+        place.current = null;
+      }
+    };
+    box.addEventListener("scroll", read, { passive: true });
+    if (newer && box.scrollHeight <= box.clientHeight) read();
+    return () => box.removeEventListener("scroll", read);
+  }, [scroller, stick, items, more, newer, earlier, later]);
+}

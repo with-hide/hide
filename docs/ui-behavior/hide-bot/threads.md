@@ -1,6 +1,6 @@
 # A bot thread and thread mentions
 
-- Code: `web/src/deskThreadCall.ts`, `web/src/components/desk/desk-thread-panel.tsx`, `web/src/components/desk/desk-chat.tsx`, `web/src/components/desk/bot-ask-card.tsx`, `web/src/components/desk/thread-row-menu.tsx`, `web/src/components/desk/composer-menus.tsx`, `web/src/mobile/BotThread.tsx`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/thread_end.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/runtime/desk/parent.rs`, `hide-desk/src/context.rs`, `web/src/components/desk/context-meter.tsx`, `web/src/escapeStops.ts`
+- Code: `web/src/deskThreadCall.ts`, `web/src/threadHistory.ts`, `web/src/mobile/botThreads.ts`, `hide-core/src/desk/thread_store/archive.rs`, `web/src/components/desk/desk-thread-panel.tsx`, `web/src/components/desk/desk-chat.tsx`, `web/src/components/desk/bot-ask-card.tsx`, `web/src/components/desk/thread-row-menu.tsx`, `web/src/components/desk/composer-menus.tsx`, `web/src/mobile/BotThread.tsx`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/thread_end.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/runtime/desk/parent.rs`, `hide-desk/src/context.rs`, `web/src/components/desk/context-meter.tsx`, `web/src/escapeStops.ts`
 - Index: [hide-bot.md](../hide-bot.md)
 
 ## A thread at the right
@@ -60,6 +60,10 @@ The thread's own box writes to the thread's agent, which the bar names and does 
 A reply sent while Hide Bot writes waits over the box as a dimmed `나` message with `취소`, at most eight a thread; ■ pauses them as it pauses a session's line.
 A thread whose agent is switched off, not installed or signed out is read only: its box says why in one line with a way to Settings › Agents.
 A thread open on its replies tab is read in every window, as it opens and as each reply lands while it stays open, whether or not the window holds the keyboard ([status-model.md](../../status-model.md#hide-owns-the-read-axis-at-pane-level)); a reply that lands after it closed is unread.
+Scrolling up or pressing the earlier replies button continues into [older parts](../../adr/0066-hide-bot-threads.md#threads-on-disk) until the first reply, on the desktop and phone.
+Both keep one continuous window of at most 500 items or 4 MiB of encoded items, always allowing one item.
+As one edge leaves memory, scrolling back to it reads the next items from the last visible id.
+An unreadable part stands as one notice in its place, so the operator can continue past the gap.
 A thread the sweep or `스레드 지우기…` deleted closes at the right, and a chip that names it is dimmed and does not open, on an earlier page too, by that page's own read; a sweep keeps the earlier replies where the reader is and asks which threads their chips name are gone (`desk_thread_call` `gone`), each number once, a hundred a call, one call after another, which reaches replies on pages the core cut short and replies it no longer keeps alike; a newer read of the thread does not end that check, and a failed call, such as one a closing socket refused, leaves it pending until the connection comes back, the hook reads again or an earlier page is read in, one check at a time; an earlier read asked before a sweep is dropped when it answers after it, the next scroll up asking again (`useDeskThreadPage`, review rounds 2 and 3, C3).
 
 ### The thread's list
