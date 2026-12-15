@@ -108,15 +108,19 @@ export function AllThreads({ bot, jobs, presses, actions, onBack, onFold }: { bo
   );
 }
 
-/** What stands at a list's foot while it reads, could not read or holds nothing (`empty`). */
+/**
+ * What stands at a list's foot while it reads, could not read, holds nothing (`empty`) or found all it could but in
+ * `unreadable` threads, whose record the core could not read whole, so nothing found there is no answer.
+ */
 export function ReadState({ pages, finding = false, empty }: { pages: ThreadPages; finding?: boolean; empty: ReactNode }) {
   const { t } = useInterfaceTranslation();
-  if (pages.state === "ready" && (pages.rows.length > 0 || pages.more)) return null;
+  const unread = pages.state === "ready" && pages.unreadable > 0;
+  if (pages.state === "ready" && !unread && (pages.rows.length > 0 || pages.more)) return null;
   return (
     <div role="status" className="flex min-w-0 items-center gap-sm text-caption text-muted-foreground" data-desk-threads-state={pages.state}>
-      {pages.state === "ready" ? empty : pages.state === "reading" ? t(finding ? "desk.threads.finding" : "desk.threads.reading") : (
+      {pages.state === "ready" && !unread ? empty : pages.state === "reading" ? t(finding ? "desk.threads.finding" : "desk.threads.reading") : (
         <>
-          {t("desk.list.readFailed")}
+          <span data-desk-threads-unreadable={unread ? pages.unreadable : undefined}>{unread ? t("desk.threads.unreadable", { count: pages.unreadable }) : t("desk.list.readFailed")}</span>
           <Button variant="text-link" size="inline" onClick={pages.onRetry} data-desk-threads-retry="true">{t("common.retry")}</Button>
         </>
       )}

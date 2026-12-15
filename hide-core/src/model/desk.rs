@@ -2864,6 +2864,8 @@ pub struct DeskBotThreads {
     /// A thread of it stands in Needs You (B2's orange dot).
     pub turn: bool,
     /// Its threads in 내 차례, 읽을 것 and 작업 중, from the section's lists.
+    /// One written from outside counts in 내 차례 alone: its place is 외부
+    /// 대화 (bot contract B17).
     pub counts: DeskThreadCounts,
     /// Its threads older than the section's rows, which `list` with its
     /// `bot` reads (B7).
@@ -2888,10 +2890,15 @@ pub struct DeskBotThreads {
     /// that moved last first (`외부 대화`, bot contract B17), at most
     /// [`DESK_OUTSIDE_PLACES`].
     pub outside: Vec<DeskOutsidePlace>,
-    /// Places left out past [`DESK_OUTSIDE_PLACES`], the quietest first.
+    /// Places left out past [`DESK_OUTSIDE_PLACES`], the quietest first and
+    /// never a connection that stands; their threads are still read by
+    /// `threads`, each naming where it came from.
     /// Absent while none is.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub outside_more: u32,
+    /// A thread written from outside has an answer no window has read,
+    /// which 개요's 외부 대화 line says, since it counts nowhere else there.
+    pub outside_unread: bool,
 }
 
 /// One place a bot's talk from outside comes from, with how many of its
@@ -3006,6 +3013,8 @@ pub enum DeskThreadCall {
     /// One bot's threads, the one that moved last first, or those a word
     /// finds (bot contract B20): 개요's `모든 스레드` and `외부 대화`.
     Threads(DeskThreadsRead),
+    /// The find a list started is no longer wanted (`DeskThreadsRead::search`).
+    ThreadsStop(DeskThreadsSearch),
     Cancel(DeskThreadCancel),
     /// ■ on a thread's turn, answered with the message it gives back to the
     /// box when the agent had done nothing yet (mission-135).
@@ -3280,7 +3289,36 @@ pub struct DeskThreadsRead {
     /// Where the page before ended (its `next`); none from the newest.
     #[serde(default)]
     pub from: Option<DeskThreadSpot>,
+    /// Only the threads that moved after this spot, the `newest` of a page
+    /// read earlier: what a list read before has to catch up on, since a
+    /// thread that moves stands ahead of every `from`.
+    #[serde(default)]
+    pub until: Option<DeskThreadSpot>,
+    /// Only the threads in 읽을 것 (`desk_threads.reads`).
+    #[serde(default)]
+    pub unread: bool,
+    /// Which list asks, and which of its turns this is: the next read of
+    /// the same turn, any read of a later one, or a `threads_stop` ends what
+    /// the list still has reading, which answers `desk_threads_stopped`.
+    #[serde(default)]
+    pub search: Option<DeskThreadsSearch>,
 }
+
+/// One turn of one list on one screen. The calls of a window are answered
+/// side by side, so a later one can come first: a turn that ended or was
+/// passed never reads again, and a stop never reaches a later turn.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadsSearch {
+    /// A name no other list on any screen has, at most
+    /// [`DESK_SEARCH_CHARS`] characters.
+    pub list: String,
+    /// Grows each time the list is asked for something else.
+    pub turn: u64,
+}
+
+/// The characters a list's name holds at most.
+pub const DESK_SEARCH_CHARS: usize = 64;
 
 /// Which of a bot's threads a read takes.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize)]
@@ -3318,6 +3356,12 @@ pub struct DeskThreadsPage {
     /// reads a bounded part of the record at a time, so a page can hold few
     /// rows or none and still have a `next`.
     pub next: Option<DeskThreadSpot>,
+    /// The thread of the list that moved last, whether the words are in it
+    /// or not; none in an empty list. A later read takes it as `until`.
+    pub newest: Option<DeskThreadSpot>,
+    /// The threads a find could not read whole, on none of whose read words
+    /// it found anything: the words may still be in them.
+    pub unreadable: Vec<u64>,
 }
 
 /// The line of a thread a find's words stand in.

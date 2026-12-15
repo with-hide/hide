@@ -42,8 +42,8 @@ export function useBotThreadPages(bot: PhoneBot, outside: boolean, words: string
   const pages = useActivityPages({
     want: JSON.stringify([bot.id, outside, words]), words, held: rows, says: matches, kept: held,
     asks: words !== "" || bot.more,
-    rev: words === "" ? String(bot.rows_rev ?? 0) : "",
-    read: (from) => readThreads({ bot: bot.id, outside, find: words, from }),
+    rev: bot.rows_rev ?? 0,
+    read: (from, until) => readThreads({ bot: bot.id, outside, find: words, from, ...(until ? { until } : {}) }),
   });
   // A connection that came back asks again for what it lost.
   const { state, onRetry } = pages;

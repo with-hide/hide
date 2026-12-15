@@ -33,108 +33,181 @@ export function rowSays(number: number, lines: readonly (string | null | undefin
   return lines.some((text) => text?.toLowerCase().includes(needle)) || (digits !== "" && String(number).startsWith(digits));
 }
 
-type Pages<R> = { of: string; rows: R[]; hits: ReadonlyMap<number, DeskThreadHit>; next: DeskThreadSpot | null; state: "reading" | "ready" | "failed" };
+type Pages<R> = {
+  of: string;
+  rows: R[];
+  hits: ReadonlyMap<number, DeskThreadHit>;
+  next: DeskThreadSpot | null;
+  /** The thread that had moved last when the list was read: what moved after it is read by itself (`until`). */
+  newest: DeskThreadSpot | null;
+  /** Threads a find could not read whole and has found nothing in. */
+  unreadable: ReadonlySet<number>;
+  state: "reading" | "ready" | "failed";
+};
 
 export type ThreadPages<R = DeskThreadRow> = {
   rows: readonly R[];
   hits: ReadonlyMap<number, DeskThreadHit>;
   /** More can be read by `onMore`. */
   more: boolean;
+  /** How many threads may still hold the words, their record not read whole. */
+  unreadable: number;
   state: Pages<R>["state"];
   onMore: () => void;
   onRetry: () => void;
 };
 
-/** One read's answer; null when it failed. */
-export type PageRead<R> = { rows: readonly R[]; hits: readonly DeskThreadHit[]; next: DeskThreadSpot | null } | null;
+/** What one read answers, as the core's page (`DeskThreadsPage`). */
+export type PageRead<R> = { rows: readonly R[]; hits: readonly DeskThreadHit[]; next: DeskThreadSpot | null; newest: DeskThreadSpot | null; unreadable: readonly number[] };
 
-/** What a list had read when it left the screen, for one that comes back to stand as it was: its pages, and the revision they were read at. */
-export type KeptPages<R> = { current: { pages: Pages<R>; rev: string } | null };
+/** What the screen said when the list was last read or caught up. */
+type ReadAt = { want: string; rev: number; sweep: number };
+
+/** What a list had read when it left the screen, for one that comes back to stand as it was. */
+export type KeptPages<R> = { current: { pages: Pages<R>; at: ReadAt } | null };
 
 const NO_HITS: ReadonlyMap<number, DeskThreadHit> = new Map();
-const none = <R>(of: string): Pages<R> => ({ of, rows: [], hits: NO_HITS, next: null, state: "reading" });
+const NONE: ReadonlySet<number> = new Set();
+
+/** `pages` with what `answer` brought: each thread once, in its newer copy. */
+function joined<R extends PagedRow>(pages: Pages<R>, { rows, hits, unreadable }: PageRead<R>): Pages<R> {
+  const brought = new Set(rows.map((row) => row.number));
+  const all = [...pages.rows.filter((row) => !brought.has(row.number)), ...rows];
+  const found = new Set(all.map((row) => row.number));
+  return { ...pages, rows: all, hits: new Map([...pages.hits, ...hits.map((hit) => [hit.thread, hit] as const)]), unreadable: new Set([...pages.unreadable, ...unreadable].filter((thread) => !found.has(thread))) };
+}
 
 /**
  * The pages of one list. `want` names what is listed, and another one starts over; `words` is what is found in it, none for the whole
- * list; `asks` says whether the core is asked at all, `held` being everything there is while it is not; `rev` moves when what was
- * read may be old; `read` asks the core for the page after `from`, and `says` is how a held row is found.
+ * list; `asks` says whether the core is asked at all, `held` being everything there is while it is not. A thread that moves (`rev`)
+ * stands ahead of every page read later, so a list that moved is caught up from its top: a find reads only what moved since, and
+ * any other list is read again as far as it stood; a deleted one (`sweep`) has every list read again.
  */
-export function useActivityPages<R extends PagedRow>({ want, words, held, asks, rev, read: ask, says, kept }: {
+export function useActivityPages<R extends PagedRow>({ want, words, held, waits = null, asks, rev, sweep = 0, read: answer, stop = null, says, kept }: {
   want: string;
   words: string;
   held: readonly R[];
+  /** The threads the list keeps to, each dropped as it leaves them; null for a list that keeps every one. */
+  waits?: ReadonlySet<number> | null;
   asks: boolean;
-  rev: string;
-  read: (from: DeskThreadSpot | null) => Promise<PageRead<R>>;
+  rev: number;
+  sweep?: number;
+  /** Asks the core for the page after `from`, of what moved after `until`; null when it could not be read. `turn` grows with each thing the list is asked for. */
+  read: (from: DeskThreadSpot | null, until: DeskThreadSpot | null, turn: number) => Promise<PageRead<R> | null>;
+  /** Tells the core nobody waits for turn `turn` any more. */
+  stop?: ((turn: number) => void) | null;
+  /** How a held row is found. */
   says: (row: R, words: string) => boolean;
   kept?: KeptPages<R>;
 }): ThreadPages<R> {
-  const [pages, setPages] = useState<Pages<R>>(() => kept?.current?.pages ?? none(""));
+  const fresh = useMemo((): Pages<R> => ({ of: want, rows: [], hits: NO_HITS, next: null, newest: null, unreadable: NONE, state: "reading" }), [want]);
+  const [pages, setPages] = useState<Pages<R>>(() => kept?.current?.pages ?? { ...fresh, of: "" });
   // The reading under way: another want, or this list gone, lets it go, and its answer changes nothing.
   const reading = useRef<object | null>(null);
-  const readAt = useRef({ want: kept?.current?.pages.of ?? "", rev: kept?.current?.rev ?? "" });
+  const turn = useRef(0);
+  const readAt = useRef<ReadAt>(kept?.current?.at ?? { want: "", rev: 0, sweep: 0 });
 
-  /** Reads on from `from` until `least` more threads came or none is left, each answer drawn as it comes unless it replaces what stands (`whole`). */
-  const read = useCallback(async (from: Pages<R>, least: number, whole: boolean) => {
+  /** Asks until `enough`, from `cursor` on, and gives each answer to `take`; whether it came to its end, neither refused nor let go. */
+  const ask = useCallback(async (cursor: DeskThreadSpot | null, until: DeskThreadSpot | null, take: (page: PageRead<R>) => { enough: boolean }): Promise<"done" | "failed" | "gone"> => {
     const mine = {};
     reading.current = mine;
-    let now = from;
-    const end = from.rows.length + least;
-    if (!whole) setPages({ ...now, state: "reading" });
-    do {
-      const answer = await ask(now.next);
-      if (reading.current !== mine) return;
-      if (!answer) {
+    for (let from = cursor; ; ) {
+      const page = await answer(from, until, turn.current);
+      if (reading.current !== mine) return "gone";
+      if (!page) {
         reading.current = null;
-        return setPages((shown) => ({ ...(whole ? shown : now), state: "failed" }));
+        return "failed";
       }
-      const { rows, hits, next } = answer;
-      const brought = new Set(rows.map((row) => row.number));
-      now = { ...now, rows: [...now.rows.filter((row) => !brought.has(row.number)), ...rows], hits: new Map([...now.hits, ...hits.map((hit) => [hit.thread, hit] as const)]), next, state: next && now.rows.length + rows.length < end ? "reading" : "ready" };
-      if (!whole) setPages(now);
-    } while (now.next && now.rows.length < end);
-    reading.current = null;
-    setPages({ ...now, state: "ready" });
+      from = page.next;
+      if (take(page).enough || !from) {
+        reading.current = null;
+        return "done";
+      }
+    }
   }, [want]);
+
+  /** Reads on from `base` until `least` more threads came or none is left; each answer is drawn as it comes unless it replaces what stands (`quiet`). */
+  const read = useCallback(async (base: Pages<R>, least: number, quiet: boolean) => {
+    const end = base.rows.length + least;
+    let now = base;
+    if (!quiet) setPages({ ...now, state: "reading" });
+    const came = await ask(base.next, null, (page) => {
+      // The first page alone says what had moved last before anything was read.
+      now = { ...joined(now, page), next: page.next, newest: now.newest ?? page.newest };
+      const enough = now.rows.length >= end;
+      if (!quiet) setPages({ ...now, state: enough || !page.next ? "ready" : "reading" });
+      return { enough };
+    });
+    if (came === "failed") {
+      if (quiet) readAt.current = { ...readAt.current, rev: -1 };
+      setPages((shown) => ({ ...(quiet ? shown : now), state: "failed" }));
+    } else if (came === "done" && quiet) setPages({ ...now, state: "ready" });
+  }, [ask, fresh]);
+
+  /** Reads what moved since `base` was read, whatever is still left of it to read on. */
+  const catchUp = useCallback(async (base: Pages<R>, until: DeskThreadSpot) => {
+    let now = base;
+    let newest: DeskThreadSpot | null = null;
+    const came = await ask(null, until, (page) => {
+      now = joined(now, page);
+      newest ??= page.newest;
+      return { enough: false };
+    });
+    if (came === "failed") {
+      readAt.current = { ...readAt.current, rev: -1 };
+      setPages({ ...base, state: "failed" });
+    } else if (came === "done") setPages({ ...now, newest: newest ?? until, state: "ready" });
+  }, [ask]);
 
   useEffect(() => {
     // What a list that came back had read stands; a thread moved since reads it again below.
     if (!asks || (kept?.current?.pages.of === want && pages === kept.current.pages)) return;
-    const first = (): void => void read(none(want), PAGE, false);
+    turn.current += 1;
+    const first = (): void => void read(fresh, PAGE, false);
     const typing = words === "" ? null : window.setTimeout(first, TYPING_MS);
     if (typing === null) first();
     return () => {
       if (typing !== null) window.clearTimeout(typing);
+      // The core stops a find nobody waits for before its next file; any other read is over by then.
+      if (words !== "" && reading.current !== null) stop?.(turn.current);
       reading.current = null;
     };
-  }, [want, asks, read]);
+  }, [fresh, asks, read]);
 
   const mine = pages.of === want;
 
-  // A thread only a page holds goes stale when it moves out of the screen's own rows, so once `rev` moved what was read is read
-  // again in the background, one reading at a time.
-  if (readAt.current.want !== want) readAt.current = { want, rev };
-  const alone = useMemo(() => { const numbers = new Set(held.map((row) => row.number)); return mine && pages.rows.some((row) => !numbers.has(row.number)); }, [held, mine, pages.rows]);
+  // Once a thread moved, or some were deleted, what was read is brought up to it in the background, one reading at a time: rows only
+  // a page holds go stale, and a thread that moved was passed over by every later page.
+  if (readAt.current.want !== want) readAt.current = { want, rev, sweep };
+  const partial = useMemo(() => { const numbers = new Set(held.map((row) => row.number)); return mine && (pages.next !== null || pages.rows.some((row) => !numbers.has(row.number))); }, [held, mine, pages]);
   useEffect(() => {
-    if (!asks || !alone || pages.state !== "ready" || reading.current !== null || readAt.current.rev === rev) return;
-    readAt.current = { want, rev };
-    void read(none(want), pages.rows.length, true);
-  }, [asks, alone, rev, want, pages, read]);
+    const at = readAt.current;
+    if (!asks || !mine || pages.state !== "ready" || reading.current !== null || (at.rev === rev && at.sweep === sweep)) return;
+    readAt.current = { want, rev, sweep };
+    // A find is read again whole only for a deleted thread: every word again would follow each turn of a thread.
+    if (words !== "" && at.sweep === sweep && pages.newest) void catchUp(pages, pages.newest);
+    else if (words !== "" || partial) void read(fresh, Math.max(pages.rows.length, 1), true);
+  }, [asks, mine, partial, rev, sweep, fresh, pages, read, catchUp]);
   useEffect(() => {
-    if (kept && mine && pages.state === "ready") kept.current = { pages, rev: readAt.current.rev };
+    if (kept && mine && pages.state === "ready") kept.current = { pages, at: readAt.current };
   }, [kept, mine, pages]);
 
   const rows = useMemo(() => {
     if (!asks) return (words === "" ? [...held] : held.filter((row) => says(row, words))).sort(laterFirst);
-    if (words === "") return mine ? pagedRows(held, pages.rows, pages.next) : [];
+    if (words === "") return mine ? pagedRows(held, pages.rows, pages.next).filter((row) => waits === null || waits.has(row.number)) : waits ? [...held].sort(laterFirst) : [];
     // What the screen can tell itself stands at once, then everything the core finds, each as the screen has it now.
-    const fresh = new Map(held.map((row) => [row.number, row]));
-    const found = mine ? pages.rows.map((row) => { const now = fresh.get(row.number); return now && now.rev >= row.rev ? now : row; }) : [];
+    const nowHeld = new Map(held.map((row) => [row.number, row]));
+    const found = mine ? pages.rows.map((row) => { const now = nowHeld.get(row.number); return now && now.rev >= row.rev ? now : row; }) : [];
     const numbers = new Set(found.map((row) => row.number));
     return [...found, ...held.filter((row) => !numbers.has(row.number) && says(row, words))].sort(laterFirst);
-  }, [asks, words, held, mine, pages]);
+  }, [asks, words, held, waits, mine, pages]);
   const onMore = useCallback(() => { if (mine && pages.next && pages.state === "ready" && reading.current === null) void read(pages, PAGE, false); }, [mine, pages, read]);
-  const onRetry = useCallback(() => void read(mine ? pages : none(want), PAGE, false), [mine, pages, read, want]);
-  if (!asks) return { rows, hits: NO_HITS, more: false, state: "ready", onMore, onRetry };
-  return { rows, hits: mine ? pages.hits : NO_HITS, more: mine && pages.next !== null, state: mine ? pages.state : "reading", onMore, onRetry };
+  const onRetry = useCallback(() => {
+    if (!mine) return;
+    // What failed behind a list that stands is tried again as it was started, by what moved since.
+    if (pages.state === "failed" && readAt.current.rev === -1) setPages({ ...pages, state: "ready" });
+    else void read(pages.state === "failed" ? pages : fresh, PAGE, false);
+  }, [mine, pages, read, fresh]);
+  if (!asks) return { rows, hits: NO_HITS, more: false, unreadable: 0, state: "ready", onMore, onRetry };
+  return { rows, hits: mine ? pages.hits : NO_HITS, more: mine && pages.next !== null, unreadable: mine ? pages.unreadable.size : 0, state: mine ? pages.state : "reading", onMore, onRetry };
 }

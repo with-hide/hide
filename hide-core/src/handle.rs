@@ -213,7 +213,8 @@ impl ExecAsk {
 
 /// Reads the records a page of a bot's threads still needs, off the owner
 /// thread (`Runtime::desk_threads_read`).
-pub(crate) type FindThreads = Box<dyn FnOnce() -> crate::model::DeskThreadsPage + Send>;
+pub(crate) type FindThreads =
+    Box<dyn FnOnce() -> Result<crate::model::DeskThreadsPage, String> + Send>;
 
 /// A Hide Bot thread call's answer, held until the files it changed are on
 /// disk: a thread delete's index without its line and its removed file
@@ -258,7 +259,7 @@ impl DeskThreadAnswer {
     /// same call asked again ends anew.
     pub fn settle(self) -> Result<serde_json::Value, String> {
         if let Some(finding) = self.finding {
-            return serde_json::to_value(finding())
+            return serde_json::to_value(finding()?)
                 .map_err(|error| format!("desk_thread_encode: {error}"));
         }
         for written in &self.saving {

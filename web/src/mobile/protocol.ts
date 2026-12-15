@@ -801,8 +801,8 @@ export type PhoneBotAsk = Omit<DeskThreadAsk, "ask" | "menu"> & { bot: string; a
 export type BotThreadCall =
   | { read: { thread: number; before?: number; after?: number } }
   | { list: { bot: string; before: number; since?: number } }
-  /** The bot's threads by when each last moved, or those `find` names, the page after `from` (contract B17, B20). */
-  | { threads: { bot: string; outside: boolean; find: string; from: DeskThreadSpot | null } }
+  /** The bot's threads by when each last moved, or those `find` names, the page after `from`, of what moved after `until` (contract B17, B20). */
+  | { threads: { bot: string; outside: boolean; find: string; from: DeskThreadSpot | null; until?: DeskThreadSpot } }
   | { send: { thread?: number; bot?: string; text: string; source?: "conversation"; start?: DeskThreadStart; continue_with?: DeskAgentId; ask?: number; way?: "choice" | "direct"; intent?: string; /** The files uploaded for the box (`uploads.ts`), to a computer whose hello says `sent_files`. */ stages?: string[] } };
 
 /**
@@ -838,8 +838,8 @@ export type PhoneItem =
   | { kind: "switched"; id: number; agent: DeskAgentId }
   | { kind: "job"; id: number; title: string | null; agent_kind: string | null; mark: RowMark | null };
 
-/** A page of a bot's threads, the one that moved last first, or of those some words find (`bot_thread` `threads`); `next` is where to go on. */
-export type PhoneThreadsPage = { rows: PhoneThreadRow[]; hits: DeskThreadHit[]; next: DeskThreadSpot | null };
+/** A page of a bot's threads, the one that moved last first, or of those some words find (`bot_thread` `threads`); `next` is where to go on, `newest` the thread that had moved last (what `until` takes) and `unreadable` the threads whose record could not be read whole. */
+export type PhoneThreadsPage = { rows: PhoneThreadRow[]; hits: DeskThreadHit[]; next: DeskThreadSpot | null; newest: DeskThreadSpot | null; unreadable: number[] };
 
 /** A page of a thread (`bot_thread` `read`): its row, its first post, its items oldest first and the replies waiting their turn. */
 export type PhoneThreadMessage = { item: number; text: string; truncated?: boolean; mentions: PhoneMention[]; files: PhoneFileWire[]; at_unix_ms: number };

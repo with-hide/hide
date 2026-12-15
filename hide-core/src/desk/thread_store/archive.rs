@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock};
 use hide_platform::fs::{atomic, below};
 use serde::{Deserialize, Serialize};
 
-use super::{DeskItem, ThreadBody, ThreadFile, read_capped};
+use super::{Capped, DeskItem, ThreadBody, ThreadFile, Within, read_capped, read_within};
 use crate::desk::{
     MAX_END_ITEMS, MAX_ITEMS, MAX_RECORD_LINE_BYTES, MAX_RECORD_LINES, MAX_TEXT_BYTES,
 };
@@ -317,6 +317,17 @@ fn save_recovery(dir: &Path, body: &ThreadBody) -> Result<(), String> {
     durable(&path, &bytes)
 }
 
+/// The bytes of words `items` hold, what looking through them costs.
+pub(super) fn text_bytes(items: &[DeskItem]) -> u64 {
+    items
+        .iter()
+        .map(|item| match item {
+            DeskItem::User { text, .. } | DeskItem::Reply { text, .. } => text.len() as u64,
+            _ => 0,
+        })
+        .sum()
+}
+
 pub(super) fn recover(dir: &Path, thread: u64) -> Result<Option<ThreadBody>, String> {
     let Some(folder) =
         below::dir_below(dir, &[&hide_kit::layout::desk_thread_parts(thread)], false)
@@ -483,38 +494,70 @@ impl ThreadBody {
     /// bytes are read by a lock holder. A failed part occupies its own
     /// position, so the next turn of the page can pass it either way.
     pub(crate) fn history_part(&self, dir: Option<&Path>, number: u64) -> Cow<'_, [DeskItem]> {
+        match self.history_part_within(dir, number, u64::MAX) {
+            Some(Within::Read { value, .. }) => value,
+            Some(Within::Over) | None => Cow::Owned(vec![gap(GAP_TOP - number)]),
+        }
+    }
+
+    /// [`Self::history_part`] while it takes no more than `allowed` bytes,
+    /// from disk or looked through in memory; none for a part that cannot be
+    /// read.
+    pub(crate) fn history_part_within(
+        &self,
+        dir: Option<&Path>,
+        number: u64,
+        allowed: u64,
+    ) -> Option<Within<Cow<'_, [DeskItem]>>> {
         let archive = &self.conversation.archive;
+        let held = |items| {
+            let bytes = text_bytes(items);
+            Some(if bytes > allowed {
+                Within::Over
+            } else {
+                let value = Cow::Borrowed(items);
+                Within::Read { value, bytes }
+            })
+        };
         if number > archive.parts {
-            return Cow::Borrowed(&self.conversation.items[archive.pins.len()..]);
+            return held(&self.conversation.items[archive.pins.len()..]);
         }
         if let Some(&(id, _)) = archive.pins.iter().find(|&&(_, n)| n == number)
             && let Some(item) = self.conversation.items.iter().find(|item| item.id() == id)
         {
-            return Cow::Borrowed(std::slice::from_ref(item));
+            return held(std::slice::from_ref(item));
         }
         if let Some(part) = archive
             .pending
             .iter()
             .find(|p| p.number == number && p.saved.get().is_none())
         {
-            return Cow::Borrowed(&part.items);
+            return held(&part.items);
         }
         let thread = self.number;
         let load = || {
             let folder = folder(dir.ok_or("no history folder")?, thread, false)?;
-            let bytes = read_capped(&part_path(&folder, number), PART_BYTES)?
-                .ok_or("missing history part")?;
-            decode_part(&bytes, thread, number)
+            match read_within(&part_path(&folder, number), allowed.min(PART_BYTES))? {
+                Capped::Over(length) if length <= PART_BYTES && allowed < PART_BYTES => {
+                    Ok(Within::Over)
+                }
+                Capped::Over(length) => {
+                    Err(format!("is {length} bytes, past the {PART_BYTES} byte cap"))
+                }
+                Capped::Missing => Err("missing history part".to_owned()),
+                Capped::Bytes(bytes) => Ok(Within::Read {
+                    value: Cow::Owned(decode_part(&bytes, thread, number)?),
+                    bytes: bytes.len() as u64,
+                }),
+            }
         };
-        match load() {
-            Ok(items) => Cow::Owned(items),
-            Err(reason) => {
+        load()
+            .inspect_err(|reason| {
                 crate::diagnostic!(
                     serde_json::json!({"component":"desk","kind":"desk.history_gap","thread":thread,"part":number,"reason":reason})
                 );
-                Cow::Owned(vec![gap(GAP_TOP - number)])
-            }
-        }
+            })
+            .ok()
     }
 
     /// Locate by id, walk by placement. A distant find returns a bounded

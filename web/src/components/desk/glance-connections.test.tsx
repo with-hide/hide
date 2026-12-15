@@ -6,7 +6,7 @@ import type { Actions } from "../../actions";
 import type { AccessConnection, AccessInvite, DeskOutsidePlace, DeskThreadRow } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { TooltipProvider } from "../ui/tooltip";
-import { OutsideTalks, outsideCount } from "./glance-connections";
+import { OutsideTalks, outsideCount, outsideRows } from "./glance-connections";
 
 // Contract B17, drawing 18 and inventory Q-16: the bot's talk from outside grouped by where it came from, the hotkey's
 // first; a live connection's `⋯` and right-click hold 끊기, a cut one stays while it has a thread; a code stands over
@@ -45,8 +45,8 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-async function render({ outside = [], rows = [], sources = [], connections = [], invites = [], own = true, connectable = true, actions = {} }: { outside?: DeskOutsidePlace[]; rows?: DeskThreadRow[]; sources?: DeskThreadRow[]; connections?: AccessConnection[]; invites?: AccessInvite[]; own?: boolean; connectable?: boolean; actions?: Partial<Actions> }) {
-  useShellStore.setState({ deskThreads: { rows, live_rows: [], sources, asks: [], resting: [], sweep_rev: 0, bots: [{ bot: "b1", more: false, listed: 0, outside }] } as never });
+async function render({ outside = [], rows = [], sources = [], connections = [], invites = [], own = true, connectable = true, actions = {} }: { /** Null as a core that names no place sends none. */ outside?: DeskOutsidePlace[] | null; rows?: DeskThreadRow[]; sources?: DeskThreadRow[]; connections?: AccessConnection[]; invites?: AccessInvite[]; own?: boolean; connectable?: boolean; actions?: Partial<Actions> }) {
+  useShellStore.setState({ deskThreads: { rows, live_rows: [], sources, asks: [], resting: [], sweep_rev: 0, bots: [{ bot: "b1", more: false, ...(outside ? { listed: 0, outside } : {}) }] } as never });
   await act(async () => root.render(<TooltipProvider><OutsideTalks bot={BOT} sources={sources} connections={connections} invites={invites} own={own} connectable={connectable} jobs={{}} presses={{ onOpen: opened, onMenu: menu }} actions={actions as Actions} onBack={() => undefined} onFold={() => undefined} /></TooltipProvider>));
 }
 const all = (selector: string) => [...document.body.querySelectorAll<HTMLElement>(selector)];
@@ -68,6 +68,19 @@ it("groups the talk by where it came from, the hotkey's first with no number, an
   expect(opened).toHaveBeenCalledWith(9);
   // The connection that stands can be cut; the one cut already cannot.
   expect(all("[data-desk-outside-more]").map((one) => one.dataset.deskOutsideMore)).toEqual(["c1"]);
+});
+
+// A place past the core's cap, or any on a core that names none, is made from the threads read from it, so none is out of reach.
+it("groups a thread whose place the core did not list by where it says it came from", async () => {
+  const muse = row(30, "메모 정리", 100, { source: "program", opener: { kind: "operator", from: "Muse" } });
+  const later = row(33, "메모 하나 더", 90, { source: "program", opener: { kind: "operator", from: "Muse" } });
+  const shell = row(31, "빌드 로그 봐 줘", 200, { source: "terminal" });
+  await render({ outside: [place("hotkey"), place("connection", { id: "c1", name: "Hermes", threads: 1 })], rows: [hermes(12, "이번 주 조회수 보내 줘", 60), muse, later], sources: [hotkey], connections: [connection("c1", "Hermes")] });
+  expect(groups()).toEqual([["Hotkey", [9]], ["Hermes1", [12]], ["Muse2", [33, 30]]]);
+  const rows = [hermes(12, "이번 주 조회수 보내 줘", 60), muse, shell];
+  await render({ outside: null, rows, sources: [hotkey], connections: [connection("c1", "Hermes")] });
+  expect(groups()).toEqual([["Hotkey", [9]], ["Hermes1", [12]], ["Muse1", [30]], ["Terminal1", [31]]]);
+  expect(outsideCount(null, outsideRows(useShellStore.getState().deskThreads, "b1"), [connection("c1", "Hermes")])).toBe(4);
 });
 
 it("cuts a connection at once from its group's right-click", async () => {

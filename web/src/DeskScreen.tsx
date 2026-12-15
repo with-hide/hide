@@ -75,7 +75,7 @@ import { BotSettingsPanel, useRefusalWords } from "./BotWindows";
 import { deskChosenAgent } from "./deskBox";
 import { GoneThreads } from "./components/desk/desk-chat";
 import { botConnections } from "./externalTools";
-import { OutsideTalks, outsideCount } from "./components/desk/glance-connections";
+import { OutsideTalks, outsideCount, outsideRows } from "./components/desk/glance-connections";
 import { ownWindow } from "./pairing";
 import { DeskAgentBar } from "./components/desk/desk-composer";
 import { Button } from "./components/ui/button";
@@ -92,6 +92,7 @@ import { askingSession } from "./sessionWork";
 import { taskListWord } from "./agentRow";
 import { jobStateWords } from "./components/desk/desk-job-card";
 import { useShellStore } from "./store";
+import { useThreadPages } from "./useThreadPages";
 import { useThreadPresses } from "./useThreadPresses";
 import { focusTerminal } from "./terminals";
 import { useUiStore } from "./ui";
@@ -872,6 +873,9 @@ function threadMention(actions: Actions, room: RoomActions, mention: DeskMention
 const NO_PARTS: readonly DeskBotPart[] = [];
 const NO_RECORDS: readonly DeskRecord[] = [];
 
+/** The threads `› n개 더` under 읽을 것 adds. */
+const GLANCE_READS = 50;
+
 /**
  * 개요 at a bot room's right while no thread or session is open there (PRD Hide Bot 2 D-28, D-47; contract B17, B19,
  * B20), or the page of it a line opened (`deskRoom.page`) until `‹ 개요`: the bot's threads that go on now at its top, each
@@ -904,7 +908,12 @@ function DeskGlance({ actions, bot }: { actions: Actions; bot: string }) {
   const conversation = held?.conversation?.number ?? null;
   // The bot's source conversations (mission-156, E3), its hotkey's, which stand in `외부 대화`.
   const sources = useMemo(() => (threads?.sources ?? NO_ROWS).filter((row) => rowBot(row) === bot), [threads, bot]);
-  const sections = useMemo(() => nowSections(threads, named ? botThreads(threads, bot)?.counts : threads?.counts, named ? bot : null), [threads, named, bot]);
+  // 읽을 것 past the rows the window was sent, read as far as `› n개 더` asked.
+  const [asked, setAsked] = useState(0);
+  const unread = useThreadPages({ bot, unread: true, on: named && asked > 0 });
+  const sections = useMemo(() => nowSections(threads, named ? botThreads(threads, bot)?.counts : threads?.counts, named ? bot : null, asked > 0 ? unread.rows : NO_ROWS), [threads, named, bot, asked, unread.rows]);
+  const reads = sections.find((one) => one.group === "done")?.lines.length ?? 0;
+  useEffect(() => { if (reads < asked && unread.more && unread.state === "ready") unread.onMore(); }, [reads, asked, unread]);
   const { onCancel, onRetry, onMenu, failure, dialog } = useThreadPresses(actions, (thread) => threadRow(thread, threads));
   // A list that only finds a thread offers no `취소` or `다시 시도` of its own (drawing 10); its menu and the thread do.
   const finds = useMemo(() => ({ onOpen: (thread: number) => actions.openDeskThread(thread, bot), onMenu }), [actions, bot, onMenu]);
@@ -952,14 +961,13 @@ function DeskGlance({ actions, bot }: { actions: Actions; bot: string }) {
     );
   }
   if (page === "threads") return <>{dialog}<AllThreads bot={bot} jobs={jobs} presses={finds} actions={actions} {...frame} /></>;
-  const talksOutside = own && (access || sources.length > 0);
   if (page === "outside" && own) {
     return <>{dialog}<OutsideTalks bot={{ id: bot, face: own }} sources={sources} connections={reach.connections} invites={reach.invites} own={ownWindowOnly} connectable={access !== null && access !== undefined} jobs={jobs} presses={finds} actions={actions} {...frame} /></>;
   }
   // An older core counts no list, and its line says no number while the bot has a thread at all.
   const listed = held?.listed ?? null;
   const lists = listed === null ? parts.some((part) => part.threads > 0) : listed > 0;
-  const outside = outsideCount(held, sources, reach.connections);
+  const outside = outsideCount(held, outsideRows(threads, bot), reach.connections);
   return (
     <>
       {dialog}
@@ -967,11 +975,11 @@ function DeskGlance({ actions, bot }: { actions: Actions; bot: string }) {
         glance={glance}
         conversation={conversation}
         top={top}
-        now={sections.length > 0 ? <NowGroups sections={sections} conversation={conversation} jobs={jobs} presses={presses} /> : null}
-        lines={lists || talksOutside ? (
+        now={sections.length > 0 ? <NowGroups sections={sections} rest={{ pages: unread, onMore: () => setAsked(reads + GLANCE_READS) }} conversation={conversation} jobs={jobs} presses={presses} /> : null}
+        lines={lists || own ? (
           <>
             {lists ? <GlanceLine label={t("desk.threads.title")} count={listed} onOpen={() => actions.deskOpenPage("threads")} data-desk-glance-line="threads" /> : null}
-            {talksOutside ? <GlanceLine label={t("ask.overview.titleNone")} count={outside || null} onOpen={() => actions.deskOpenPage("outside")} data-desk-glance-line="outside" /> : null}
+            {own ? <GlanceLine label={t("ask.overview.titleNone")} count={outside || null} note={held?.outside_unread ? t("ask.overview.newReply") : null} onOpen={() => actions.deskOpenPage("outside")} data-desk-glance-line="outside" /> : null}
           </>
         ) : null}
         automations={(

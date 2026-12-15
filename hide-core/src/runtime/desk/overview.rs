@@ -206,17 +206,25 @@ impl Outside {
     }
 
     /// The hotkey first, then the place that moved last first, and how many
-    /// were left out past [`DESK_OUTSIDE_PLACES`].
-    pub(super) fn compose(mut self) -> (Vec<DeskOutsidePlace>, u32) {
+    /// were left out past [`DESK_OUTSIDE_PLACES`], the longest at rest first
+    /// and never a connection that still `stands`, which a window lists
+    /// whether it talked or not.
+    pub(super) fn compose(mut self, stands: impl Fn(&str) -> bool) -> (Vec<DeskOutsidePlace>, u32) {
         self.0.sort_by_key(|held| {
             (
                 held.place != DeskThreadSource::Hotkey,
                 std::cmp::Reverse(held.last_at_unix_ms),
             )
         });
-        let more = self.0.len().saturating_sub(DESK_OUTSIDE_PLACES);
-        self.0.truncate(DESK_OUTSIDE_PLACES);
-        (self.0, u32::try_from(more).unwrap_or(u32::MAX))
+        let mut left = 0;
+        let leaves = |held: &DeskOutsidePlace| !held.id.as_deref().is_some_and(&stands);
+        while self.0.len() > DESK_OUTSIDE_PLACES
+            && let Some(at) = self.0.iter().rposition(leaves)
+        {
+            self.0.remove(at);
+            left += 1;
+        }
+        (self.0, left)
     }
 }
 

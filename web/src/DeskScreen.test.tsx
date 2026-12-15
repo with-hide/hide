@@ -411,6 +411,26 @@ describe("Hide Bot's room", () => {
     expect(scroller.scrollTop).toBe(0);
   });
 
+  // Inventory R-181: 읽을 것 counts every thread with an answer to read, and the window is sent the rows of some; the
+  // rest are listed on a press. What came from outside is in none of these groups, and its line says its answer.
+  it("lists the threads to read past the rows it was sent, and says an outside answer on 외부 대화's line alone", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(withBots());
+    const row = (number: number, over: Partial<DeskThreadRow> = {}) => ({ ...threadRowOf(thread(), 1), number, bot: "hide", title: `post ${number}`, text: `post ${number}`, state: "done" as const, mark: "done" as const, unread: true, last_at_unix_ms: number, ...over });
+    const away = row(8, { source: "connection", opener: { kind: "connection", id: "c1", name: "Hermes" } });
+    await act(async () => useShellStore.setState({ deskThreads: {
+      ...threadsOf(null, 1), rows: [row(7), away], reads: [1, 2, 7, 8], counts: { asking: 0, reads: 4, active: 0 },
+      bots: [{ bot: "hide", unread: true, turn: false, more: true, listed: 3, outside: [{ place: "connection", id: "c1", name: "Hermes", threads: 1, last_at_unix_ms: 8 }], outside_unread: true, counts: { asking: 0, reads: 3, active: 0 } }],
+    } }));
+    const listed = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-now-group='done'] [data-desk-thread-row]")].map((line) => line.dataset.deskThreadRow);
+    const more = () => document.body.querySelector("[data-desk-glance-more='reads']")?.textContent ?? null;
+    expect([listed(), more(), document.body.querySelector("[data-desk-glance-line='outside']")?.textContent]).toEqual([["7"], "2 more", "Outside talks1 · New answer"]);
+    threadCalls.answer = () => ({ ok: true, value: { rows: [row(7), row(2), row(1)], hits: [], next: null, newest: { at_unix_ms: 7, thread: 7 }, unreadable: [] } });
+    await press("[data-desk-glance-more='reads']");
+    expect([listed(), more()]).toEqual([["7", "2", "1"], null]);
+    expect(threadCalls.made.at(-1)).toMatchObject({ threads: { bot: "hide", place: "room", unread: true, from: null } });
+  });
+
   // Contract B19, inventory Q-4: the lasting conversation stands among them only while it calls the operator, by its bot's
   // name and with no number, and its line leads to the centre.
   it("stands the bot's conversation in 내 차례 by its name alone, leading to the centre's box", async () => {
@@ -421,7 +441,7 @@ describe("Hide Bot's room", () => {
     const ask: DeskThreadAsk = { id: `desk:${talk}:4`, thread: talk, bot: "hide", title: "Hide", since_unix_ms: Date.now() - 180_000, ask: { kind: "bot", line: "메일을 보낼까요?" } };
     await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: [], counts: { asking: 1, reads: 0, active: 0 }, asking: [talk], asks: [ask], bots: [{ bot: "hide", conversation, unread: false, turn: true, counts: { asking: 1, reads: 0, active: 0 }, more: false }] } }));
     const line = document.body.querySelector<HTMLElement>("[data-desk-thread-row]")!;
-    expect(line.textContent).toBe("Hide메일을 보낼까요?3 min. ago");
+    expect(line.textContent).toBe("Hide3 min. ago메일을 보낼까요?");
     await press("[data-desk-thread-row] [data-desk-thread-row-open]");
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: null, box: "centre" });
   });

@@ -1,0 +1,97 @@
+// What a thread's one line looks like wherever it is listed: its mark, its title and what stands at its end, then under
+// the title what it does or says (contract B5, B17, B19, B20; drawings 00, 01, 10, 18). The conversation's lines
+// (`thread-lines.tsx`) and the rows of 개요, `모든 스레드` and `외부 대화` (`thread-row.tsx`) are this in frames of their
+// own, each naming its parts (`name`) and saying where it stands (`place`), which is all that differs.
+
+import type { ReactNode } from "react";
+import { useInterfaceTranslation } from "../../i18n/client";
+import { cn } from "../../lib/utils";
+import type { DeskLiveTurn, DeskThreadAsk, DeskThreadRow } from "../../snapshot";
+import { useShellStore } from "../../store";
+import { lineRetries, type LineTone, type LineWords } from "../../talkLines";
+import { Button } from "../ui/button";
+import { FoundWords } from "./desk-chat";
+import { WorkingLine } from "./working-line";
+
+/** Under a message in the conversation (on the phone too, where a word beside the line reaches a finger's height), in a list at the right, or in the phone's list at a finger's size. */
+export type FacePlace = "line" | "phone-line" | "row" | "phone";
+
+const LINE = {
+  head: "h-(--size-icon-lg) items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]", title: "text-body", small: "text-caption leading-normal",
+  under: "pl-[calc(var(--size-agent-mark)+var(--spacing-xs)+var(--spacing-xxs))]", end: "gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]", read: "text-subtle-foreground",
+};
+/** `under` sets what is said where the title starts: past the mark and the gap after it. */
+const PLACE: Record<FacePlace, { head: string; title: string; small: string; under: string; end: string; read: string; press?: string }> = {
+  line: LINE,
+  "phone-line": { ...LINE, press: "-my-md py-md" },
+  row: { head: "items-start gap-sm", title: "text-body", small: "text-caption", under: "pl-[calc(var(--size-icon)+var(--spacing-sm))]", end: "h-lh max-w-[45%] gap-xs", read: "text-muted-foreground" },
+  phone: { head: "items-start gap-sm", title: "text-subhead", small: "text-body", under: "pl-[calc(var(--size-icon)+var(--spacing-sm))]", end: "h-lh max-w-[45%] gap-xs", read: "text-muted-foreground" },
+};
+/** What a line says: as `talkLines.ts` words it, or the words of a thread not sent yet (`draft`). */
+export type FaceWords = Omit<LineWords, "tone"> & { tone: LineTone | "draft" };
+const TONE: Record<Exclude<FaceWords["tone"], "read">, string> = { ask: "text-warning", stop: "text-destructive", quiet: "text-muted-foreground", draft: "text-muted-foreground" };
+const WEIGHT = { bold: "font-semibold text-foreground", plain: "font-medium text-foreground", back: "font-medium text-subtle-foreground" } as const;
+
+/** What a press at a line's end does in place of opening the thread. */
+export type FaceAction = { name: "cancel" | "retry" | "clear"; label: string; onPress: () => void };
+
+export function ThreadFace({ name, place, mark, title, weight = "plain", beside, says = null, clock = true, found = null, failure = null, lead = null, action = null, end = null }: {
+  /** What its parts are named by: `data-<name>-title`, `-words`, `-failed` and `-action`. */
+  name: "desk-line" | "desk-thread-row";
+  place: FacePlace;
+  mark: ReactNode;
+  title: string;
+  weight?: keyof typeof WEIGHT;
+  /** Stands right after the title. */
+  beside?: ReactNode;
+  /** What it does or says; none where the lines under it say it all. */
+  says?: FaceWords | null;
+  /** Whether its agent's turn counts its time here, rather than at the end. */
+  clock?: boolean;
+  /** The line of it a find's words stand in, and the words, lit in it, in place of what it says. */
+  found?: { text: string; term: string } | null;
+  failure?: string | null;
+  /** Before the action at its end, and after it. */
+  lead?: ReactNode;
+  action?: FaceAction | null;
+  end?: ReactNode;
+}) {
+  const look = PLACE[place];
+  const part = (of: string, value: string) => ({ [`data-${name}-${of}`]: value });
+  return (
+    <>
+      <div className={cn("flex min-w-0", look.title, look.head)}>
+        {mark}
+        <span className={cn("min-w-0 truncate", WEIGHT[weight], beside === undefined && "flex-1")} {...part("title", "true")}>{title}</span>
+        {beside === undefined ? null : <>{beside}<span className="flex-1" /></>}
+        <span className={cn("flex shrink-0 items-center text-muted-foreground", look.end)}>
+          {failure ? <span className={cn("truncate text-warning", look.small)} role="status" {...part("failed", "true")}>{failure}</span> : null}
+          {lead}
+          {action ? <Button variant="text-link" size="inline" className={cn("pointer-events-auto relative shrink-0 text-subtle-foreground", look.small, look.press)} onClick={action.onPress} {...part("action", action.name)}>{action.label}</Button> : null}
+          {end}
+        </span>
+      </div>
+      {found ? <span className={cn("truncate text-muted-foreground", look.small, look.under)} {...part("words", "found")}><FoundWords text={found.text} term={found.term} /></span>
+        : says?.turn ? <span className={cn("flex min-w-0", look.under)} {...part("words", "turn")}><WorkingLine dense owl={false} className={place === "phone" ? look.small : undefined} phase={says.turn.phase} since={!clock || says.turn.phase === "waiting" ? null : says.turn.since} place={says.turn.place} line={says.turn.line} /></span>
+          : says?.text ? <span className={cn("min-w-0 truncate", look.small, look.under, says.tone === "read" ? look.read : TONE[says.tone])} {...part("words", says.tone)}>{says.text}</span> : null}
+    </>
+  );
+}
+
+/** What the window knows of a thread beside its row: its agent's turn now, and its 내 차례 line, read or not. */
+export type ThreadFacts = { live: DeskLiveTurn | null; ask: DeskThreadAsk | null; resting: DeskThreadAsk | null };
+
+export function useThreadFacts(thread: number): ThreadFacts {
+  const live = useShellStore((s) => s.deskLive?.threads?.[String(thread)] ?? null);
+  const ask = useShellStore((s) => s.deskThreads?.asks.find((one) => one.thread === thread) ?? null);
+  const resting = useShellStore((s) => s.deskThreads?.resting?.find((one) => one.thread === thread) ?? null);
+  return { live, ask, resting };
+}
+
+/** `취소` on a thread that waits for a seat, `다시 시도` on one whose answer did not finish; none where its list offers neither. */
+export function useFaceAction(row: DeskThreadRow, presses: { onCancel?: (thread: number) => void; onRetry?: (thread: number) => void }): FaceAction | null {
+  const { t } = useInterfaceTranslation();
+  const { onCancel, onRetry } = presses;
+  if (row.state === "waiting" && row.blocked === null) return onCancel ? { name: "cancel", label: t("desk.list.cancel"), onPress: () => onCancel(row.number) } : null;
+  return lineRetries(row) && onRetry ? { name: "retry", label: t("desk.action.retry"), onPress: () => onRetry(row.number) } : null;
+}

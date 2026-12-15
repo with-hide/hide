@@ -141,7 +141,7 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
     if (call.read) return { ok: true, value: page(Number(call.read.thread)) };
     if (call.list) return { ok: true, value: { rows: [], more: false } };
     // A search finds what the operator wrote in thread 41.
-    if (call.threads) return { ok: true, value: call.threads.outside || !call.threads.find ? { rows: [], hits: [], next: null } : { rows: rows().filter((one) => one.number === 41), hits: [{ thread: 41, item: 20, text: "테스트도 같이 돌려 줘" }], next: null } };
+    if (call.threads) return { ok: true, value: call.threads.outside || !call.threads.find ? { rows: [], hits: [], next: null, newest: null, unreadable: [] } : { rows: rows().filter((one) => one.number === 41), hits: [{ thread: 41, item: 20, text: "테스트도 같이 돌려 줘" }], next: null, newest: null, unreadable: [] } };
     if (call.send) {
       if (call.send.thread === undefined && shown(String(call.send.bot ?? "hide")).agent === null) return { ok: false, code: "no_agent" };
       const stages = (call.send.stages ?? []) as string[];

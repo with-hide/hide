@@ -19,6 +19,10 @@ pub struct PhoneThreadsPage {
     /// Where to go on reading, sent back as `from`; null once every thread
     /// was read.
     pub next: Option<DeskThreadSpot>,
+    /// The thread that had moved last, which a later read takes as `until`.
+    pub newest: Option<DeskThreadSpot>,
+    /// The threads a find could not read whole and found nothing in.
+    pub unreadable: Vec<u64>,
 }
 
 impl PhoneThreadsPage {
@@ -33,11 +37,15 @@ impl PhoneThreadsPage {
             rows: Vec<DeskThreadRow>,
             hits: Vec<DeskThreadHit>,
             next: Option<DeskThreadSpot>,
+            newest: Option<DeskThreadSpot>,
+            unreadable: Vec<u64>,
         }
         let PageIn {
             rows,
             mut hits,
             mut next,
+            newest,
+            unreadable,
         } = serde_json::from_value(page)?;
         let mut shown: Vec<PhoneThreadRow> = Vec::with_capacity(rows.len());
         let mut room = LIST_BUDGET;
@@ -67,6 +75,8 @@ impl PhoneThreadsPage {
             rows: shown,
             hits,
             next,
+            newest,
+            unreadable,
         })
     }
 }
@@ -86,7 +96,7 @@ mod tests {
         let page = PhoneThreadsPage::of_wire(json!({
             "rows": [row(2)],
             "hits": [{"thread": 2, "item": 7, "text": "see acme"}],
-            "next": next,
+            "next": next, "newest": {"at_unix_ms": 9, "thread": 4}, "unreadable": [3],
         }))
         .unwrap();
         let wire = serde_json::to_value(&page).unwrap();
@@ -96,7 +106,16 @@ mod tests {
             json!([{"thread": 2, "item": 7, "text": "see acme"}])
         );
         assert_eq!(wire["next"], next);
+        assert_eq!(wire["newest"], json!({"at_unix_ms": 9, "thread": 4}));
+        assert_eq!(wire["unreadable"], json!([3]));
         assert!(!wire.to_string().contains("secret"));
+    }
+
+    fn paged(rows: Value, hits: Value, next: Value) -> PhoneThreadsPage {
+        PhoneThreadsPage::of_wire(json!({
+            "rows": rows, "hits": hits, "next": next, "newest": null, "unreadable": [],
+        }))
+        .unwrap()
     }
 
     /// Rows too long together for one frame are read in more pages, none of
@@ -116,7 +135,7 @@ mod tests {
             .collect();
         let end = json!({"at_unix_ms": 10, "thread": 1});
         let page =
-            PhoneThreadsPage::of_wire(json!({"rows": rows, "hits": hits, "next": end})).unwrap();
+            paged(json!(rows), json!(hits), json!(end));
         let numbers: Vec<u64> = page.rows.iter().map(|row| row.number).collect();
         assert_eq!(numbers, [5, 4]);
         assert_eq!(
@@ -127,13 +146,12 @@ mod tests {
         assert_eq!(found, [4, 5]);
         assert!(wire_len(&page) <= super::super::FRAME_LIMIT);
 
-        let last = PhoneThreadsPage::of_wire(json!({"rows": [long(1)], "hits": [], "next": null}))
-            .unwrap();
+        let last = paged(json!([long(1)]), json!([]), json!(null));
         assert_eq!((last.rows.len(), last.next), (1, None));
         // A find that read its share and found nothing still says where to
         // go on.
         let quiet =
-            PhoneThreadsPage::of_wire(json!({"rows": [], "hits": [], "next": end})).unwrap();
+            paged(json!([]), json!([]), json!(end));
         assert_eq!(serde_json::to_value(quiet.next).unwrap(), end);
 
         // One row too long by what its sessions made goes without it.
@@ -147,7 +165,7 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         let page =
-            PhoneThreadsPage::of_wire(json!({"rows": [full], "hits": [], "next": null})).unwrap();
+            paged(json!([full]), json!([]), json!(null));
         assert_eq!(page.rows[0].number, 6);
         assert!(wire_len(&page) <= super::super::FRAME_LIMIT);
     }

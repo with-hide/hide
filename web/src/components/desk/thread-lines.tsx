@@ -9,85 +9,42 @@ import { agentProductName } from "../../agentAdapters";
 import { startBox, type ThreadStart } from "../../deskBoxes";
 import { useTrayNames } from "../../deskComposer";
 import { namedText } from "../../deskQuote";
-import { lineAt, lineRetries, lineWords, shownLines, type LineAsk, type LineTone } from "../../talkLines";
+import { lineAt, lineWords, shownLines, type LineAsk } from "../../talkLines";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { DeskJob, DeskLiveTurn, DeskThreadRow, SessionPull } from "../../snapshot";
 import { sameData, useSteady } from "../../steady";
-import { useShellStore } from "../../store";
 import { useUiStore } from "../../ui";
 import type { LineFailure } from "../../useThreadPresses";
 import { RAIL_ELBOW } from "../agent-tree";
-import { Elapsed } from "../elapsed";
 import { FoundWash } from "../conversation/found-wash";
 import type { RailSize } from "../conversation/rail";
+import { Elapsed } from "../elapsed";
 import { EntryContextMenu } from "../entry-menu";
 import { AgentPrMark } from "../pr-mark";
 import { Button } from "../ui/button";
 import { RowOverlayButton } from "../ui/row-button";
 import { ThreadChildWork, type ChildWorkActions, type RowPulls } from "./thread-child-work";
 import { AgoWords } from "./thread-clock";
+import { ThreadFace, useFaceAction, useThreadFacts } from "./thread-face";
 import { ThreadMark } from "./thread-mark";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
-import { WorkingLine } from "./working-line";
 
-/** What a press on a line does, each for its thread. */
+/** What a press on a line does, each for its thread; the phone has no menu and takes nothing back, so it gives neither. */
 export type ThreadLineActions = {
   onOpen: (thread: number) => void;
-  /** `취소` on one waiting for a seat; absent where the screen takes no message back (the phone). */
+  /** `취소` on one waiting for a seat. */
   onCancel?: (thread: number) => void;
-  /** `다시 시도` on one whose answer did not finish; absent where the screen sends none again (the phone). */
+  /** `다시 시도` on one whose answer did not finish. */
   onRetry?: (thread: number) => void;
-  /** The line's right-click menu; absent where a line has none (the phone). */
   onMenu?: (row: DeskThreadRow, action: ThreadRowAction) => void;
   /** Where the lines of its missions and sessions press to. */
   child: (thread: number) => ChildWorkActions;
   pulls: RowPulls;
 };
 
-const TONE: Record<LineTone, string> = { ask: "text-warning", read: "text-subtle-foreground", stop: "text-destructive", quiet: "text-muted-foreground" };
-
-/** Where the words under a title start: after the status mark and the line's gap. */
-const UNDER = "pl-[calc(var(--size-agent-mark)+var(--spacing-xs)+var(--spacing-xxs))]";
-
 const NO_PULLS: readonly SessionPull[] = [];
 const NO_MISSIONS: readonly string[] = [];
-
-/**
- * A line's frame: the branch down from the message's words, turning to the line at its title's middle and running on to
- * the next one (`last` ends it), then the line itself, pressed whole behind what it holds.
- */
-function LineFrame({ last, selected, label, onOpen, arrived = false, children, ...data }: { last: boolean; selected: boolean; label: string; onOpen: () => void; arrived?: boolean; children: ReactNode } & Record<`data-${string}`, string | number | undefined>) {
-  const [lit, setLit] = useState(arrived);
-  const phone = useContext(ThreadLineReads).size === "phone";
-  return (
-    <div className={cn("flex min-w-0", arrived && "motion-safe:animate-line-arrive")} {...data}>
-      <span aria-hidden="true" className="relative w-lg shrink-0 opacity-(--opacity-secondary)">
-        {last ? null : <span className="absolute inset-y-0 left-0 w-(--size-hairline) bg-lineage-rail" />}
-        <span className={cn("absolute top-0 left-0 h-[calc(var(--spacing-xs)+var(--size-hairline)+var(--size-icon-lg)/2)] w-md", RAIL_ELBOW)} />
-      </span>
-      <div className={cn("group/line relative isolate min-w-0 flex-1 rounded-sm py-[calc(var(--spacing-xs)+var(--size-hairline))] pr-sm pl-xs", phone && PHONE_LINE, selected ? "bg-selected" : "hover:bg-accent")} data-desk-line-selected={selected ? "true" : undefined}>
-        {lit ? <span className="motion-reduce:hidden"><FoundWash press={1} onEnd={() => setLit(false)} /></span> : null}
-        <RowOverlayButton hover={false} aria-label={label} aria-current={selected ? "true" : undefined} className="rounded-sm" onClick={onOpen} data-desk-line-open="true" />
-        <div className="pointer-events-none relative flex min-w-0 flex-col">{children}</div>
-      </div>
-    </div>
-  );
-}
-
-/** A line's first row: its mark, its title and what stands beside it, then its end. */
-function LineHead({ mark, title, tone, beside = null, end }: { mark: ReactNode; title: string; tone: "bold" | "plain" | "back"; beside?: ReactNode; end: ReactNode }) {
-  return (
-    <div className="flex h-(--size-icon-lg) min-w-0 items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]">
-      {mark}
-      <span className={cn("min-w-0 truncate text-body", tone === "bold" ? "font-semibold text-foreground" : tone === "plain" ? "font-medium text-foreground" : "font-medium text-subtle-foreground")} data-desk-line-title="true">{title}</span>
-      {beside}
-      <span className="flex-1" />
-      {end}
-      <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
-    </div>
-  );
-}
 
 /**
  * What the screen knows of a line's thread beside its row: its agent's turn now, and its 내 차례 line, read or not. `mission` is
@@ -106,11 +63,7 @@ export type ThreadLineSource = {
 /** The window's stores, which the desktop's conversation reads. */
 const WINDOW_LINES: ThreadLineSource = {
   size: "desktop",
-  useFacts: (thread) => ({
-    live: useShellStore((s) => s.deskLive?.threads?.[String(thread)] ?? null),
-    ask: useShellStore((s) => s.deskThreads?.asks.find((one) => one.thread === thread) ?? null),
-    resting: useShellStore((s) => s.deskThreads?.resting?.find((one) => one.thread === thread) ?? null),
-  }),
+  useFacts: useThreadFacts,
   // Read from its own box, so a key draws this line alone.
   useDraft: (start) => {
     const key = startBox(start);
@@ -123,9 +76,30 @@ const WINDOW_LINES: ThreadLineSource = {
 
 export const ThreadLineReads = createContext<ThreadLineSource>(WINDOW_LINES);
 
-/** On the phone, which is sent no running turn, a turn counts from its thread's last message, the one it answers; a line is at least a finger's height, and a word beside it reaches as far without moving it. */
-const PHONE_LINE = "min-h-(--size-touch-target)";
-const PHONE_REACH = "-my-md py-md";
+/**
+ * A line's frame: the branch down from the message's words, turning to the line at its title's middle and running on to
+ * the next one (`last` ends it), then the line itself, pressed whole behind what it holds.
+ */
+function LineFrame({ last, selected, label, onOpen, arrived = false, children, ...data }: { last: boolean; selected: boolean; label: string; onOpen: () => void; arrived?: boolean; children: ReactNode } & Record<`data-${string}`, string | number | undefined>) {
+  const [lit, setLit] = useState(arrived);
+  const phone = useContext(ThreadLineReads).size === "phone";
+  return (
+    <div className={cn("flex min-w-0", arrived && "motion-safe:animate-line-arrive")} {...data}>
+      <span aria-hidden="true" className="relative w-lg shrink-0 opacity-(--opacity-secondary)">
+        {last ? null : <span className="absolute inset-y-0 left-0 w-(--size-hairline) bg-lineage-rail" />}
+        <span className={cn("absolute top-0 left-0 h-[calc(var(--spacing-xs)+var(--size-hairline)+var(--size-icon-lg)/2)] w-md", RAIL_ELBOW)} />
+      </span>
+      <div className={cn("group/line relative isolate min-w-0 flex-1 rounded-sm py-[calc(var(--spacing-xs)+var(--size-hairline))] pr-sm pl-xs", phone && "min-h-(--size-touch-target)", selected ? "bg-selected" : "hover:bg-accent")} data-desk-line-selected={selected ? "true" : undefined}>
+        {lit ? <span className="motion-reduce:hidden"><FoundWash press={1} onEnd={() => setLit(false)} /></span> : null}
+        <RowOverlayButton hover={false} aria-label={label} aria-current={selected ? "true" : undefined} className="rounded-sm" onClick={onOpen} data-desk-line-open="true" />
+        <div className="pointer-events-none relative flex min-w-0 flex-col">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+/** The way on at a line's end. */
+const ON = <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />;
 
 /**
  * One thread's line. While its agent works its second line is the conversation's own working line, Hide AI's words once
@@ -156,12 +130,12 @@ export function ThreadLineView({ row, last, selected = false, slides = false, jo
   const phone = useContext(ThreadLineReads).size === "phone";
   const { ask } = facts;
   const child = useSteady(actions.child)!;
-  const { onCancel, onRetry } = actions;
-  const words = lineWords(row, { ...facts, agent: agentProductName(row.agent) ?? "", jobs }, t);
-  // What its mission does stands for the thread while the line itself says nothing more pressing.
-  const mission = words.tone === "quiet" && words.turn === null ? (facts.mission ?? null) : null;
-  const text = mission ?? words.text;
+  const own = lineWords(row, { ...facts, agent: agentProductName(row.agent) ?? "", jobs }, t);
+  const words = own.turn ? { ...own, turn: { ...own.turn, since: own.turn.since ?? (phone ? row.last_at_unix_ms : null) } }
+    // What its mission does stands for the thread while the line itself says nothing more pressing.
+    : own.tone === "quiet" && facts.mission ? { ...own, text: facts.mission } : own;
   const at = lineAt(row, words, ask);
+  const action = useFaceAction(row, actions);
   const pulls = actions.pulls.of(row) ?? NO_PULLS;
   const work = row.child_work && !(ask && (ask.ask.kind === "mission" || ask.ask.kind === "session")) ? row.child_work : null;
   const lines = useMemo(() => (work ? child(number) : null), [child, work !== null, number]);
@@ -169,38 +143,19 @@ export function ThreadLineView({ row, last, selected = false, slides = false, jo
   const back = !strong && words.tone !== "stop" && words.turn === null && row.state === "done" && !row.child_work;
   return (
     <LineFrame last={last} selected={selected} arrived={slides} label={`#${number} ${row.title}`} onOpen={() => actions.onOpen(number)} data-desk-line={number} data-desk-line-state={row.state} data-desk-line-tone={words.tone}>
-      <LineHead
-        mark={<ThreadMark row={row} data-desk-line-mark={row.mark ?? "none"} />}
-        title={row.title}
-        tone={strong ? "bold" : back ? "back" : "plain"}
+      <ThreadFace
+        name="desk-line" place={phone ? "phone-line" : "line"} mark={<ThreadMark row={row} data-desk-line-mark={row.mark ?? "none"} />} title={row.title} weight={strong ? "bold" : back ? "back" : "plain"}
         beside={(
           <>
             <span className="shrink-0 text-caption tabular-nums text-muted-foreground" data-desk-line-number="true">#{number}</span>
             {pulls.length > 0 ? <span className="pointer-events-auto relative -mx-xxs flex shrink-0 text-caption text-muted-foreground" data-desk-line-pr={number}><AgentPrMark agent={null} pulls={pulls} side="bottom" onOpen={(pull) => actions.pulls.onOpen(pull, number)} /></span> : null}
           </>
         )}
-        end={(
-          <span className="flex shrink-0 items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))] text-caption text-muted-foreground">
-            {failure ? <span className="text-warning" role="status" data-desk-line-failed="true">{failure}</span> : null}
-            {at === null ? null : phone ? <Elapsed since={at} /> : <AgoWords at={at} />}
-            {onCancel && row.state === "waiting" && row.blocked === null ? <LineAction name="cancel" label={t("desk.list.cancel")} onClick={() => onCancel(number)} /> : null}
-            {onRetry && lineRetries(row) ? <LineAction name="retry" label={t("desk.action.retry")} onClick={() => onRetry(number)} /> : null}
-          </span>
-        )}
+        says={work && words.tone === "quiet" && !words.turn ? null : words} failure={failure} lead={at !== null ? <span className="text-caption">{phone ? <Elapsed since={at} /> : <AgoWords at={at} />}</span> : null} action={action} end={ON}
       />
-      {words.turn ? (
-        <span className={cn("flex min-w-0", UNDER)} data-desk-line-words="turn"><WorkingLine dense owl={false} phase={words.turn.phase} since={words.turn.phase === "waiting" ? null : words.turn.since ?? (phone ? row.last_at_unix_ms : null)} place={words.turn.place} line={words.turn.line} /></span>
-      ) : text && !(work && words.tone === "quiet") ? (
-        <span className={cn("min-w-0 truncate text-caption leading-normal", UNDER, TONE[words.tone])} data-desk-line-words={words.tone}>{text}</span>
-      ) : null}
       {work && lines ? <ThreadChildWork work={work} asking={row.asking_missions ?? NO_MISSIONS} onThread={() => actions.onOpen(number)} actions={lines} /> : null}
     </LineFrame>
   );
-}
-
-function LineAction({ name, label, onClick }: { name: string; label: string; onClick: () => void }) {
-  const { size } = useContext(ThreadLineReads);
-  return <Button variant="text-link" size="inline" className={cn("pointer-events-auto relative text-caption text-subtle-foreground", size === "phone" && PHONE_REACH)} onClick={onClick} data-desk-line-action={name}>{label}</Button>;
 }
 
 /**
@@ -209,17 +164,15 @@ function LineAction({ name, label, onClick }: { name: string; label: string; onC
  */
 function DraftLine({ start, last, selected, onOpen, onClear }: { start: ThreadStart; last: boolean; selected: boolean; onOpen: () => void; onClear: () => void }) {
   const { t } = useInterfaceTranslation();
-  const draft = useContext(ThreadLineReads).useDraft(start);
+  const source = useContext(ThreadLineReads);
+  const draft = source.useDraft(start);
   const words = draft.words.replace(/\s+/gu, " ").trim();
   return (
     <LineFrame last={last} selected={selected} label={t("desk.talk.new")} onOpen={onOpen} data-desk-line-draft={start.item}>
-      <LineHead
-        mark={<CircleDashedIcon aria-hidden="true" className="size-(--size-agent-mark) shrink-0 text-muted-foreground" />}
-        title={t("desk.talk.new")}
-        tone="back"
-        end={<LineAction name="clear" label={t("desk.line.clear")} onClick={onClear} />}
+      <ThreadFace
+        name="desk-line" place={source.size === "phone" ? "phone-line" : "line"} mark={<CircleDashedIcon aria-hidden="true" className="size-(--size-agent-mark) shrink-0 text-muted-foreground" />} title={t("desk.talk.new")} weight="back"
+        says={{ tone: "draft", text: `${t("desk.talk.draft")} · ${words || t("desk.list.files", { count: draft.files })}`, turn: null }} action={{ name: "clear", label: t("desk.line.clear"), onPress: onClear }} end={ON}
       />
-      <span className={cn("min-w-0 truncate text-caption leading-normal text-muted-foreground", UNDER)} data-desk-line-words="draft">{t("desk.talk.draft")} · {words || t("desk.list.files", { count: draft.files })}</span>
     </LineFrame>
   );
 }

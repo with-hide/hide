@@ -127,6 +127,7 @@ function ListOfThreads({ bot, words, ...field }: { bot: PhoneBot } & Field) {
     rows: finding ? [...own.rows, ...outside.rows].sort(laterFirst) : own.rows,
     hits: finding ? new Map([...own.hits, ...outside.hits]) : NO_HITS,
     more: parts.some((one) => one.more),
+    unreadable: parts.reduce((count, one) => count + one.unreadable, 0),
     state: parts.some((one) => one.state === "failed") ? "failed" : parts.some((one) => one.state === "reading") ? "reading" : "ready",
     onMore: () => parts.forEach((one) => one.onMore()),
     onRetry: () => parts.forEach((one) => { if (one.state === "failed") one.onRetry(); }),
@@ -142,7 +143,7 @@ function ListOfThreads({ bot, words, ...field }: { bot: PhoneBot } & Field) {
           {t("desk.list.readFailed")}
           <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={!connected} onClick={pages.onRetry} data-phone-bot-more="true">{t("common.retry")}</Button>
         </div>
-      ) : null,
+      ) : pages.unreadable > 0 ? <p role="status" className="px-lg text-center text-body text-warning" data-phone-bot-unreadable={pages.unreadable}>{t("desk.threads.unreadable", { count: pages.unreadable })}</p> : null,
   };
   return <ListPage bot={bot} listed={listed} placeholder={t("desk.threads.find")} onScroll={onScroll} words={words} {...field} />;
 }
@@ -170,11 +171,12 @@ function ListPage({ bot, listed, placeholder, search, words, setSearch, list, on
   const day = useDayWords();
   const dim = useDimmed();
   const own = useOwnRows();
-  // The groups are the core's one list of what stands where (`PhoneNotices`), as the 에이전트 tab reads it.
+  // The groups are the core's one list of what stands where (`PhoneNotices`), as the 에이전트 tab reads it; talk from outside is in
+  // none of them but 내 차례, as the pill counts it, since its place is 외부 대화 (contract B17).
   const now = useMemo(() => {
     const asks = own.flatMap((one) => (one.kind === "desk_asks" ? one.rows.filter((row) => row.bot.id === bot.id).map((row) => row.ask) : []));
-    const reads = own.flatMap((one) => (one.kind === "desk_reads" ? one.rows.filter((row) => row.bot.id === bot.id).map((row) => row.row) : []));
-    const works = own.flatMap((one) => (one.kind === "desk_works" ? one.rows.filter((row) => row.bot.id === bot.id).map((row) => row.row) : []));
+    const reads = own.flatMap((one) => (one.kind === "desk_reads" ? one.rows.filter((row) => row.bot.id === bot.id && placeKey(row.row) === null).map((row) => row.row) : []));
+    const works = own.flatMap((one) => (one.kind === "desk_works" ? one.rows.filter((row) => row.bot.id === bot.id && placeKey(row.row) === null).map((row) => row.row) : []));
     return { asks, reads, works, numbers: new Set([...asks.map((ask) => ask.thread), ...reads.map((row) => row.number), ...works.map((row) => row.number)]) };
   }, [own, bot.id]);
   const finding = words !== "";

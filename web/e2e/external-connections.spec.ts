@@ -134,7 +134,7 @@ test("a bot's overview connects the bot, the program joins with the sentence's c
   }
 });
 
-test("what a local program and a connection write stands in the bot's outside talks alone, grouped by where it came from, and a reply to read among what goes on now", async ({ page }) => {
+test("what a local program and a connection write stands in the bot's outside talks alone, grouped by where it came from, whose line says an answer waits", async ({ page }) => {
   // Real posts through the bundled daemon catch a writer dropped anywhere before the room renders.
   const engine = await startFixture({ agents: false });
   let daemon = await startHided(engine, "outside-author", undefined, {}, true);
@@ -158,12 +158,13 @@ test("what a local program and a connection write stands in the bot's outside ta
     await expect(groups.filter({ hasText: "Hermes" }).locator("[data-desk-thread-row]")).toContainText("Send me this week's views");
     await screenshot(page, "bot-outside-talks");
 
-    // Its answers are to read, at 개요's top; no thread of Hide's own started, and the conversation holds nothing of it.
+    // Its line in 개요 says an answer waits; nothing of it stands among what goes on there, no thread of Hide's own
+    // started, and the conversation holds nothing of it.
     await page.locator("[data-desk-glance-back]").click();
-    await expect(page.locator('[data-desk-glance-line="outside"]')).toHaveText("Outside talks2");
-    await expect(page.locator('[data-desk-glance-line="threads"]')).toHaveCount(0);
-    await expect(page.locator('[data-desk-now-group="done"] [data-desk-thread-row]')).toHaveCount(2);
-    await page.locator('[data-desk-now-group="done"] [data-desk-thread-row]').filter({ hasText: "Summarize the notes" }).click();
+    await expect(page.locator('[data-desk-glance-line="outside"]')).toHaveText("Outside talks2 · New answer");
+    await expect(page.locator('[data-desk-glance-line="threads"], [data-desk-now-group]')).toHaveCount(0);
+    await openOutside(page);
+    await groups.filter({ hasText: "Muse" }).locator("[data-desk-thread-row]").click();
     await expect(page.locator("[data-desk-chat-column] [data-desk-line], [data-desk-chat-column] [data-scroll-anchor]")).toHaveCount(0);
     await expect(page.locator("[data-hide-bot-thread] [data-post-author]")).toHaveText("Me · via Muse");
 

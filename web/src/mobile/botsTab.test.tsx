@@ -1956,8 +1956,8 @@ it("finds a thread by any words exchanged in it on a computer that looks for the
     await click("[data-desk-head-now]");
     const [own, outside] = calls().slice(-2);
     expect([own!.call, outside!.call]).toEqual([false, true].map((outside) => ({ threads: { bot: "deploy", outside, find: "", from: null } })));
-    await answer({ ok: true, value: { rows: [program(6, 2), program(4, 30)], hits: [], next: null } }, outside!.request_id);
-    await answer({ ok: true, value: { rows: [row(5, at(1)), row(3, at(2000))], hits: [], next: null } }, own!.request_id);
+    await answer({ ok: true, value: { rows: [program(6, 2), program(4, 30)], hits: [], next: null, newest: null, unreadable: [] } }, outside!.request_id);
+    await answer({ ok: true, value: { rows: [row(5, at(1)), row(3, at(2000))], hits: [], next: null, newest: null, unreadable: [] } }, own!.request_id);
     const items = (within: string) => all(`${within} [data-phone-bot-item]`).map((item) => item.dataset.phoneBotItem);
     expect(items('[data-phone-bot-group="day"]')).toEqual(["5", "3"]);
     await click('[data-phone-bot-place="name:Hermes"] button');
@@ -1971,8 +1971,8 @@ it("finds a thread by any words exchanged in it on a computer that looks for the
     await act(async () => { await new Promise((done) => setTimeout(done, 250)); });
     const [finds, findsOutside] = calls().slice(-2);
     expect(finds!.call).toEqual({ threads: { bot: "deploy", outside: false, find: "harvest moon", from: null } });
-    await answer({ ok: true, value: { rows: [row(3, at(2000))], hits: [{ thread: 3, item: 9, text: "the harvest moon rises" }], next: null } }, finds!.request_id);
-    await answer({ ok: true, value: { rows: [], hits: [], next: null } }, findsOutside!.request_id);
+    await answer({ ok: true, value: { rows: [row(3, at(2000))], hits: [{ thread: 3, item: 9, text: "the harvest moon rises" }], next: null, newest: null, unreadable: [] } }, finds!.request_id);
+    await answer({ ok: true, value: { rows: [], hits: [], next: null, newest: null, unreadable: [] } }, findsOutside!.request_id);
     expect(items("[data-phone-bot-found]")).toEqual(["3"]);
     expect(q('[data-phone-bot-item="3"]')!.textContent).toContain("the harvest moon rises");
     await click('[data-phone-bot-item="3"] button');

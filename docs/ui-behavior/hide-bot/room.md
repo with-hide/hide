@@ -1,6 +1,6 @@
 # The bot room and finding
 
-- Code: `web/src/DeskScreen.tsx`, `web/src/DeskConversation.tsx`, `web/src/DeskTalk.tsx`, `web/src/talkLines.ts`, `web/src/talkSend.ts`, `web/src/sentParts.ts`, `web/src/deskFront.ts`, `web/src/deskBoxes.ts`, `web/src/useStartedThreads.ts`, `web/src/components/desk/thread-lines.tsx`, `web/src/components/desk/origin-quote.tsx`, `web/src/deskThreads.ts`, `web/src/deskRoom.ts`, `web/src/deskSides.ts`, `web/src/components/desk/desk-room.tsx`, `web/src/components/desk/thread-child-work.tsx`, `web/src/threadChildWork.ts`, `web/src/components/desk/glance-panel.tsx`, `web/src/deskNow.ts`, `web/src/components/desk/glance-now.tsx`, `web/src/components/desk/thread-row.tsx`, `web/src/useThreadPresses.ts`, `web/src/components/desk/all-threads.tsx`, `web/src/useThreadPages.ts`, `hide-core/src/runtime/desk/thread_call/moved.rs`, `hide-core/src/runtime/desk/bots.rs`, `web/src/components/desk/post-menu.tsx`, `hide-core/src/runtime/desk/opens.rs`, `hide-core/src/runtime/session_thread/find.rs`, `web/src/components/conversation/rule-line.tsx`, `web/src/sentPictures.ts`, `web/src/escapeStops.ts`
+- Code: `web/src/DeskScreen.tsx`, `web/src/DeskConversation.tsx`, `web/src/DeskTalk.tsx`, `web/src/talkLines.ts`, `web/src/talkSend.ts`, `web/src/sentParts.ts`, `web/src/deskFront.ts`, `web/src/deskBoxes.ts`, `web/src/useStartedThreads.ts`, `web/src/components/desk/thread-lines.tsx`, `web/src/components/desk/origin-quote.tsx`, `web/src/deskThreads.ts`, `web/src/deskRoom.ts`, `web/src/deskSides.ts`, `web/src/components/desk/desk-room.tsx`, `web/src/components/desk/thread-child-work.tsx`, `web/src/threadChildWork.ts`, `web/src/components/desk/glance-panel.tsx`, `web/src/deskNow.ts`, `web/src/components/desk/glance-now.tsx`, `web/src/components/desk/thread-row.tsx`, `web/src/components/desk/thread-face.tsx`, `web/src/useThreadPresses.ts`, `web/src/components/desk/all-threads.tsx`, `web/src/useThreadPages.ts`, `hide-core/src/runtime/desk/thread_call/moved.rs`, `hide-core/src/runtime/desk/bots.rs`, `web/src/components/desk/post-menu.tsx`, `hide-core/src/runtime/desk/opens.rs`, `hide-core/src/runtime/session_thread/find.rs`, `web/src/components/conversation/rule-line.tsx`, `web/src/sentPictures.ts`, `web/src/escapeStops.ts`
 - Index: [hide-bot.md](../hide-bot.md)
 
 ## The room
@@ -111,9 +111,10 @@ The room's head draws the bot's counts as one pill (`NowButton` in `web/src/comp
 A press brings 개요 to the right at its top, unfolded, in place of what stood there: a thread, the bot settings, an automation, a page of 개요 or 개요 read further down (`toTop` in `web/src/deskRoom.ts`; contract B19).
 There the same groups stand unfolded, 내 차례, then 읽을 것, then 작업 중, one with none not drawn, each under its name and the core's count, the thread that moved last first (`nowSections` in `web/src/deskNow.ts`, `NowGroups`); with none of them 개요 starts at `모든 스레드`.
 The bot's lasting conversation stands among them only while it asks, ending in when it asked in place of a number, and its press gives its box the keyboard.
-A thread is the bot's by its 내 차례 line or its row, so one the window holds neither of, a row left out past the section's live rows, is counted but not listed.
+A thread written from outside is in the bot's counts and these groups only while it asks, in 내 차례; its place is `외부 대화`, whose line says `· 새 답` while one has an answer not read (`outside_unread`), and the sidebar lists it as it lists any thread.
+When 읽을 것 counts more threads than the window was sent rows of, the group ends in `› n개 더`, whose press lists the next 50 (`threads` with `unread`); the rows of 작업 중 and the lines of 내 차례 always come whole.
 
-A thread is one row wherever 개요 lists it (`ThreadRow` in `web/src/components/desk/thread-row.tsx`; contract B17, B19, B20): its status mark, its title over the one line its [line in the conversation](#a-threads-line) says, by the same rules, and at its end its `#n`, how long it has been at work, or in `외부 대화` how long ago it last moved.
+A thread is one row wherever 개요 lists it (`ThreadRow` in `web/src/components/desk/thread-row.tsx`; contract B17, B19, B20), drawn by the part its [line in the conversation](#a-threads-line) is drawn by (`ThreadFace`, `web/src/components/desk/thread-face.tsx`): its status mark, its title over the one line that line says, by the same rules, and at its end its `#n`, how long it has been at work, or in `외부 대화` how long ago it last moved.
 A press anywhere on it opens the thread at the right, one in 내 차례 or 읽을 것 with the keyboard in its reply box; its right-click is [a thread's menu](#a-threads-menu).
 Among what goes on now, a thread that waits for a seat offers `취소` and one whose answer was cut short `다시 시도`, which do their own thing alone (`useThreadPresses`, which the conversation's lines share).
 
@@ -124,10 +125,12 @@ It lists every one of them, the one that moved last first, under the day it last
 It reads 50 at a time as the list nears its end (`useThreadPages`, `desk_thread_call` `threads`), draws every row the window's section holds as the section has it now, and makes no call for a bot whose every thread the section holds.
 The field finds threads by their title, by words said in them and by `#n`: what the window holds is judged at once, and the core reads the rest, the one that moved last first, a bounded part at a time and off its lock, archived parts included, the page saying `찾는 중…` until it has read them all.
 A row found by words said in it shows the line that holds them, lit, in place of its own, and its press opens the thread at that message.
-Another word or leaving the page ends the search at the part under way.
+A thread that moves while the list is read or searched stands ahead of what is still to be read, so what moved since is read by itself and none is passed over (`until`).
+Another word or leaving the page ends the search at the part under way, and closing the window does too.
+A thread whose record could not be read whole is never taken for one without the words: the list ends in `스레드 n개는 다 읽지 못했어요` with `다시 시도`, which searches again from the top.
 Over the list stand the chips `전체`, each project the bot's threads worked in and `프로젝트 없음`, with how many threads each lists, once there is something to choose between; the picked one is the room's filter the core keeps (`desk.lane.bot_filters`), which a press on a project in 개요's `프로젝트` picks too.
 With nothing found the page offers `찾기 지우기`, and with no thread in the picked project `모든 프로젝트 보기`; a page that could not be read says so with `다시 시도` under the rows that came.
-A core before this call sends no `listed`: the line then says no number and the page lists and finds among the threads the window holds.
+A core before this call sends no `listed`: the line then says no number, and the page reads its older threads by number (`list`) and finds in their titles and lines.
 
 ## Finding
 
