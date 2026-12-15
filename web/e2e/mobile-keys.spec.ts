@@ -95,7 +95,11 @@ test("the arrow row gives and takes its own room, keeps its state for every term
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await expect.poll(height).toBe(open + 54);
     await screenshot(phone, "mobile-keys-closed");
-    await toggle.tap();
+    // The row comes back in the moment the terminal scrolled by itself, as it does for each line that arrives.
+    await scroll.evaluate((element) => {
+      element.scrollTop -= 10;
+      document.querySelector<HTMLElement>("[data-phone-arrows]")!.click();
+    });
     await expect.poll(height).toBe(open);
     await expect(line("NEWEST")).toBeInViewport({ ratio: 1 });
 
@@ -118,17 +122,21 @@ test("the arrow row gives and takes its own room, keeps its state for every term
     await toggle.tap();
 
     for (const width of [320, 360, 393]) {
-      for (const scale of [1, 1.3, 2]) {
+      // The phone's own text, then 1.3 and 2 times as large.
+      for (const scale of [1.25, 1.625, 2.5]) {
         await phone.setViewportSize({ width, height: 852 });
         await phone.evaluate((to) => document.documentElement.style.setProperty("--interface-scale", String(to)), scale);
         const keys = await phone.locator("[data-phone-key], [data-phone-arrows]").evaluateAll((all) => all.map((one) => {
           const box = one.getBoundingClientRect();
-          return { name: one.getAttribute("aria-label"), width: box.width, height: box.height, left: box.left, right: box.right, cut: one.scrollWidth > one.clientWidth };
+          return { name: one.getAttribute("aria-label"), width: box.width, height: box.height, left: box.left, right: box.right, top: box.top, cut: one.scrollWidth > one.clientWidth };
         }));
         expect(keys.map((one) => one.name)).toEqual(["Left arrow", "Up arrow", "Down arrow", "Right arrow", "Escape", "Tab", "Shift+Tab", "Ctrl-C", "Arrow keys", "Enter"]);
         const poor = keys.filter((one) => one.width < 44 || one.height < 44 || one.left < 0 || one.right > width || one.cut);
         expect(poor, `keys too small, off the page or cut at ${width} px, text ${scale}`).toEqual([]);
-        if (scale === 1) await screenshot(phone, `mobile-keys-open-${width}`);
+        if (scale === 1.25) {
+          expect(new Set(keys.map((one) => one.top)).size, `rows at ${width} px`).toBe(2);
+          await screenshot(phone, `mobile-keys-open-${width}`);
+        }
       }
     }
   });

@@ -348,14 +348,16 @@ function SleepState({ sleep, agentKey }: { sleep: AgentSleep; agentKey: AgentKey
 /**
  * Keeps the newest line in view while the reader is at the bottom, when lines
  * arrive and when the view itself grows or shrinks (the keyboard coming up
- * over the reply bar); a reader scrolled up stays where they were. When older
- * lines arrive on top (`top` changes), keeps the line they were on where it
- * was (B24, B25). A scroll near the top calls `onTop`.
+ * over the reply bar, the arrow keys unfolding); a reader scrolled up stays
+ * where they were. When older lines arrive on top (`top` changes), keeps the
+ * line they were on where it was (B24, B25). A scroll near the top calls
+ * `onTop`.
  */
 function usePinnedScroll(content: unknown, top: number, onTop: () => void) {
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const heightBefore = useRef(0);
+  const viewBefore = useRef(0);
   const topBefore = useRef(top);
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -363,6 +365,7 @@ function usePinnedScroll(content: unknown, top: number, onTop: () => void) {
     if (pinned.current) element.scrollTop = element.scrollHeight;
     else if (top !== topBefore.current) element.scrollTop += element.scrollHeight - heightBefore.current;
     heightBefore.current = element.scrollHeight;
+    viewBefore.current = element.clientHeight;
     topBefore.current = top;
   }, [content, top]);
   useEffect(() => {
@@ -371,13 +374,16 @@ function usePinnedScroll(content: unknown, top: number, onTop: () => void) {
     const observer = new ResizeObserver(() => {
       if (pinned.current) element.scrollTop = element.scrollHeight;
       heightBefore.current = element.scrollHeight;
+      viewBefore.current = element.clientHeight;
     });
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
   const onScroll = (event: UIEvent<HTMLDivElement>) => {
     const element = event.currentTarget;
-    pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < PULL_EDGE;
+    // A view that changed its own height since it was last kept in place is not a reader leaving the bottom: the observer above,
+    // which runs after this event in the same frame, puts it back first.
+    if (element.clientHeight === viewBefore.current) pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < PULL_EDGE;
     heightBefore.current = element.scrollHeight;
     if (element.scrollTop < PULL_EDGE) onTop();
   };

@@ -17,8 +17,8 @@ const FIRST_KEYS: readonly QuickKey[] = ["enter", "escape", "up", "down", "ctrl_
 const ARROWS: readonly QuickKey[] = ["left", "up", "down", "right"];
 
 const GAP = "gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]";
-/** A key on the two rows: at least a touch target wide and as wide as its word. */
-const KEY = "h-(--size-mobile-key) min-w-(--size-touch-target) touch-manipulation rounded-lg px-none font-mono text-body font-normal active:fill-hovered";
+/** A key on the two rows: at least a touch target wide and as wide as its word, whose size lets six stand side by side on a 320 px phone. */
+const KEY = "h-(--size-mobile-key) min-w-(--size-touch-target) touch-manipulation rounded-lg px-none font-mono text-micro font-normal active:fill-hovered";
 /**
  * Half of the lower row. Its columns are equal until a word needs more, and the halves stand one under the other once their words
  * no longer fit side by side, as on a narrow phone with larger text, so no word is cut and no key gets too small to press.
