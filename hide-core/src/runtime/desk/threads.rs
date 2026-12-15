@@ -2260,6 +2260,16 @@ impl Runtime {
             .any(|line| self.desk.bots.owner(line.bot.as_deref()) == bot && line.holds_project(id))
     }
 
+    /// Opening a box and keeping its process must use the same brief.
+    /// A conversation gets its own instructions even on the same bot.
+    pub(super) fn desk_box_bot(&self, of: &super::preload::DeskBox) -> super::seat::SeatBot {
+        use super::preload::DeskBox;
+        match of {
+            DeskBox::Thread(thread) => self.desk_bot_seat(*thread),
+            DeskBox::Post(bot) => self.desk_bot_seat_of(bot),
+        }
+    }
+
     /// What a new process opens with for box `of`'s next message in
     /// `profile`, the one place a turn's open and one opened ahead of it
     /// read it (mission-132, review round 1, O2): the conversation it
@@ -2278,16 +2288,11 @@ impl Runtime {
             DeskBox::Thread(thread) => self.desk.threads.parts(*thread),
             DeskBox::Post(_) => None,
         };
-        let (recent, bot) = match of {
-            DeskBox::Thread(thread) => (
-                self.desk_recent_threads(*thread),
-                self.desk_bot_seat(*thread),
-            ),
-            DeskBox::Post(bot) => (
-                self.desk_bot_recent_threads(bot, None),
-                self.desk_bot_seat_of(bot),
-            ),
+        let recent = match of {
+            DeskBox::Thread(thread) => self.desk_recent_threads(*thread),
+            DeskBox::Post(bot) => self.desk_bot_recent_threads(bot, None),
         };
+        let bot = self.desk_box_bot(of);
         let guide = if line.is_some_and(|(line, _)| line.is_conversation()) {
             bot.brief
                 .conversation_digest(bot.memory.as_ref().map(|m| m.memory.id.as_str()))
