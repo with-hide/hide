@@ -48,6 +48,8 @@ describe("what is known about each app", () => {
       log: { event: (name, fields) => void logged.push([name, fields]) },
     });
 
+  const stored = () => JSON.parse(fs.readFileSync(file, "utf8")) as { apps: { version: string; tries: unknown[]; reads: number[] }[] };
+
   beforeEach(() => {
     folder = fs.mkdtempSync(path.join(os.tmpdir(), "hide-app-notes-"));
     file = appNotesFile(folder);
@@ -61,7 +63,7 @@ describe("what is known about each app", () => {
 
   it("starts the next conversation, after a restart too, with what the earlier one found", async () => {
     const first = open();
-    expect(await first.known(CHAT)).toEqual(["Nothing is known about this app yet.", expect.stringContaining("hide app note")]);
+    expect(await first.known(CHAT)).toEqual(["Nothing is noted about this app yet.", expect.stringContaining("hide app note")]);
     await first.ended(act());
     await first.ended(act({ result: byHand }));
     await first.ended(act({ result: unseen }));
@@ -72,12 +74,12 @@ describe("what is known about each app", () => {
     const told = (await open().known(CHAT)).join("\n");
     expect(told).toContain("may be out of date");
     expect(told).toContain('- an earlier agent noted: "the + button opens a box; type the title there"');
-    expect(told).toContain("- click on a button, in the background: ax_press worked 1 of 2; window_event worked 0 of 1; needed the real mouse or keyboard once; showed no effect once");
-    expect(told).toContain("- fill on a field, in the background: set_value worked 1 of 1");
-    expect(told).toContain("takes about 1.2 s");
-    expect(told).toContain("version last seen: 1.0");
+    expect(told).toContain("- click on a button: needed the real mouse or keyboard 1 of 3 times; showed no effect 1 of 3 times");
+    // What simply worked is counted and not told.
+    expect(told).not.toContain("fill on a field");
+    expect(stored().apps.at(-1)).toMatchObject({ version: "1.0", tries: [{}, {}, {}, { action: "fill", kind: "field", ways: [["set_value", true]] }], reads: [900, 1_200, 8_000] });
     // Another app is told nothing of it.
-    expect((await open().known({ app_name: "Calendar", pid: 9 }))[0]).toBe("Nothing is known about this app yet.");
+    expect((await open().known({ app_name: "Calendar", pid: 9 }))[0]).toBe("Nothing is noted about this app yet.");
   });
 
   it("keeps no word, name, title or address of a window, whatever its results hold", async () => {
@@ -111,11 +113,11 @@ describe("what is known about each app", () => {
     for (let at = 1; at <= APP_NOTE_LIMITS.lines + 1; at += 1) await notes.keep(CHAT, `line ${at}`);
     // The same line left again is one line, the newest.
     await notes.keep(CHAT, "line  3 ");
-    const told = (await notes.known(CHAT)).join("\n");
-    expect(told).toContain(`ax_press worked ${APP_NOTE_LIMITS.tries} of ${APP_NOTE_LIMITS.tries}`);
+    // The tries that needed the mouse came first, and went first.
+    expect((await notes.known(CHAT)).join("\n")).not.toContain("real mouse");
+    expect(stored().apps.at(-1)!.tries).toHaveLength(APP_NOTE_LIMITS.tries);
     expect(notes.list()[0]!.lines).toEqual(["line 3", "line 7", "line 6", "line 5", "line 4", "line 2"]);
-    const stored = JSON.parse(fs.readFileSync(file, "utf8")) as { apps: { reads: number[] }[] };
-    expect(stored.apps.at(-1)!.reads).toHaveLength(APP_NOTE_LIMITS.reads);
+    expect(stored().apps.at(-1)!.reads).toHaveLength(APP_NOTE_LIMITS.reads);
   });
 
   it("lowers what earlier versions did once the app's version changed, and says which lines are older", async () => {
@@ -128,9 +130,9 @@ describe("what is known about each app", () => {
     version = null;
     await notes.ended(act());
     const told = (await notes.known(CHAT)).join("\n");
-    expect(told).toContain(`ax_press worked 4 of ${APP_NOTE_LIMITS.beforeUpdate + 4}`);
+    expect(told).toContain(`needed the real mouse or keyboard ${APP_NOTE_LIMITS.beforeUpdate} of ${APP_NOTE_LIMITS.beforeUpdate + 4} times`);
     expect(told).toContain('"the old way" (on an earlier version)');
-    expect(told).toContain("version last seen: 2.0");
+    expect(stored().apps.at(-1)!.version).toBe("2.0");
   });
 
   it("reads and writes nothing while Ask with a hotkey is off", async () => {
@@ -166,7 +168,7 @@ describe("what is known about each app", () => {
     ids = {};
     fs.writeFileSync(file, "{");
     const notes = open();
-    expect((await notes.known(CHAT))[0]).toBe("Nothing is known about this app yet.");
+    expect((await notes.known(CHAT))[0]).toBe("Nothing is noted about this app yet.");
     await notes.ended(act());
     expect(open().list()).toHaveLength(1);
     expect(logged).toContainEqual(["ask.notes_file_unreadable", {}]);

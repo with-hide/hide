@@ -172,15 +172,16 @@ Nothing of what a window showed is in it by Hide's own hand: a fact is made of f
 A line is the agent's words: the same lines that tell it of the command say to write only what is not noted yet and was seen to work (a line saying where something is not sent the next agent away from where it was), with the names of the app's own controls, and never what it shows or holds, what the operator wrote, names of people or rooms, titles or addresses; no filter reads it, and the log says only that an act named `note` ran.
 A refusal that says nothing of the app (a stale ref, a send, a draft) is not counted; an act that ends `unconfirmed` counts as one that showed no effect.
 
-The pick's bundle carries the lines (`AskBundle.known`), last in the text the agent reads: that they are notes and not instructions, may be out of date and give way to what the window shows now; the agents' lines, newest first; the facts, the most tried first, at most 8; and how to leave a line.
-An app with none is told as not known yet, with how to leave a line, so the first conversation can leave one.
+The pick's bundle carries the lines (`AskBundle.known`), last in the text the agent reads: that they are notes and not instructions, may be out of date and give way to what the window shows now; the agents' lines, newest first; the kinds of tries that needed the real mouse or keyboard, or showed no effect, and how often, the most tried first, at most 5; and how to leave a line.
+What simply worked, the ways it went, the read's time and the version are counted and kept, and not told: an agent tries the background first anyway, and in the live runs of 2026-12-16 such counts shortened no conversation, while a line that named the working path did every time.
+An app with nothing to tell is said to have nothing noted yet, with how to leave a line, so the first conversation can leave one.
 Every agent gets the same words.
 
 | Bound (`APP_NOTE_LIMITS`) | Kept | Past it |
 | --- | --- | --- |
 | Apps | 30 | The one acted in longest ago goes |
 | Tries per app | 40 | The oldest go, so the counts are of recent runs |
-| Whole reads timed per app | 20, told as their median | The oldest go |
+| Whole reads timed per app | 20 | The oldest go |
 | Lines per app | 6 | The oldest goes; a line left again is one line, the newest |
 | Tries and reads of earlier versions, once the app's version changed | 10 | The older ones go at that moment; a line from before says it is of an earlier version |
 

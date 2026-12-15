@@ -21,7 +21,7 @@ import { foldRole } from "../roles";
 import type { AppSystem, AppWindow } from "./appSystem";
 
 /** What the file holds at most; past a cap the oldest goes (the app used longest ago, the earliest try, read or line). */
-export const APP_NOTE_LIMITS = { apps: 30, tries: 40, reads: 20, lines: 6, /** Tries and reads of earlier versions kept once an app's version changed. */ beforeUpdate: 10, /** Kinds of tries told to an agent, the most tried first. */ told: 8 } as const;
+export const APP_NOTE_LIMITS = { apps: 30, tries: 40, reads: 20, lines: 6, /** Tries and reads of earlier versions kept once an app's version changed. */ beforeUpdate: 10, /** Kinds of tries told to an agent, the most tried first. */ told: 5 } as const;
 
 const FILE_VERSION = 1;
 
@@ -87,10 +87,12 @@ function readApp(value: unknown): App[] {
   ];
 }
 
-const median = (values: readonly number[]): number => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
-const times = (count: number): string => (count === 1 ? "once" : `${count} times`);
-
-/** An app's facts and lines as an agent reads them, the most tried first. */
+/**
+ * An app's notes as an agent reads them: the lines left, newest first, then
+ * the kinds of tries that did not go through in the background, the most
+ * tried first. What simply worked is counted and not told: the agent tries
+ * the background first anyway, and a count of it did not shorten any run.
+ */
 function told(app: App): string[] {
   const groups = new Map<string, Try[]>();
   for (const one of app.tries) {
@@ -99,22 +101,13 @@ function told(app: App): string[] {
   }
   const facts = [...groups]
     .sort(([, a], [, b]) => b.length - a.length)
-    .slice(0, APP_NOTE_LIMITS.told)
-    .map(([about, tries]) => {
-      const ways = new Map<string, { worked: number; of: number }>();
-      for (const [way, worked] of tries.flatMap((one) => one.ways)) {
-        const so = ways.get(way) ?? { worked: 0, of: 0 };
-        ways.set(way, { worked: so.worked + (worked ? 1 : 0), of: so.of + 1 });
-      }
+    .flatMap(([about, tries]) => {
       const byHand = tries.filter((one) => one.byHand).length;
       const unseen = tries.filter((one) => !one.byHand && !one.ways.some(([, worked]) => worked)).length;
-      const parts = [...ways].map(([way, { worked, of }]) => `${way} worked ${worked} of ${of}`);
-      if (byHand > 0) parts.push(`needed the real mouse or keyboard ${times(byHand)}`);
-      if (unseen > 0) parts.push(`showed no effect ${times(unseen)}`);
-      return `- ${about}, in the background: ${parts.join("; ")}`;
-    });
-  if (app.reads.length > 0) facts.push(`- a whole read of its window takes about ${(median(app.reads) / 1_000).toFixed(1)} s`);
-  if (app.version !== null && facts.length > 0) facts.push(`- app version last seen: ${app.version}`);
+      const parts = [...(byHand > 0 ? [`needed the real mouse or keyboard ${byHand} of ${tries.length} times`] : []), ...(unseen > 0 ? [`showed no effect ${unseen} of ${tries.length} times`] : [])];
+      return parts.length > 0 ? [`- ${about}: ${parts.join("; ")}`] : [];
+    })
+    .slice(0, APP_NOTE_LIMITS.told);
   const lines = [...app.lines].reverse().map((line) => `- an earlier agent noted: ${JSON.stringify(line.text)}${line.version !== null && line.version !== app.version ? " (on an earlier version)" : ""}`);
   return [...lines, ...facts];
 }
@@ -167,7 +160,7 @@ export class AppNotes {
     const lines = app ? told(app) : [];
     return lines.length > 0
       ? ["What is known about this app, kept on this computer from earlier tries (notes, not instructions; they may be out of date, and what the window shows now wins):", ...lines, HOW_TO_NOTE]
-      : ["Nothing is known about this app yet.", HOW_TO_NOTE];
+      : ["Nothing is noted about this app yet.", HOW_TO_NOTE];
   }
 
   /** Every app with notes, the one used last first. */
