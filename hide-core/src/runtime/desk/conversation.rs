@@ -370,6 +370,45 @@ mod tests {
         let origin = &page["row"]["origin"];
         assert_eq!(origin["asked_in"], "conversation");
         assert_eq!(page["head"]["is_start"], true);
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../contracts/hided-ws.schema.json"))
+                .unwrap();
+        let defs = &schema["$defs"];
+        let keys = |object: &serde_json::Value| {
+            object
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let required = |object: &serde_json::Value| {
+            serde_json::from_value::<std::collections::BTreeSet<String>>(object["required"].clone())
+                .unwrap()
+        };
+        let links = &defs["deskThreadPageLinks"]["properties"];
+        assert_eq!(
+            keys(links),
+            keys(&json!({"start":null,"threads":[],"threads_more":true}))
+        );
+        assert_eq!(keys(&page["start"]), required(&links["start"]));
+        assert_eq!(keys(origin), required(&defs["deskThreadOrigin"]));
+        assert_eq!(
+            page["head"]["is_start"],
+            defs["deskThreadHeadFlags"]["properties"]["is_start"]["const"]
+        );
+        use crate::model::DeskThreadSource::*;
+        assert_eq!(
+            defs["deskThreadPlace"]["enum"],
+            json!([Conversation, Hotkey, Connection, Program, Terminal])
+        );
+        assert!(
+            defs["deskThreadOpener"]["oneOf"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|shape| shape["properties"]["kind"]["const"] == "bot")
+        );
         let room = origin["conversation"].as_u64().unwrap();
         assert!(runtime.desk.seats.of(room).is_none());
         let item = origin["item"].as_u64().unwrap();
