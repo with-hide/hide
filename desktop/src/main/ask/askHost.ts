@@ -136,10 +136,7 @@ type Missing = "accessibility" | "screenRecording";
  * Where an overlay waits between presses on Windows: left of every display, as far as it is wide and once more, so no
  * display shows any of it and the pointer never reaches it.
  */
-function awayFrom(displays: readonly Rectangle[], display: Rectangle): Rectangle {
-  const left = Math.min(...displays.map((each) => each.x));
-  return { ...display, x: left - display.width * 2 };
-}
+
 
 /** The System Settings page of each permission, opened at a press that still lacks it. */
 const PRIVACY_PANES: Record<Missing, string> = {
@@ -406,8 +403,7 @@ export class AskHost {
     // Every display's overlay or none: one display failing takes down those made before it, so the next warm makes all.
     const made: Overlay[] = [];
     try {
-      const displays = screen.getAllDisplays().map((display) => display.bounds);
-      for (const display of displays) made.push(this.makeOverlay(display, displays));
+      for (const display of screen.getAllDisplays().map((each) => each.bounds)) made.push(this.makeOverlay(display));
     } catch (error) {
       for (const overlay of made) overlay.window.destroy();
       throw error;
@@ -780,9 +776,11 @@ export class AskHost {
         clearTimeout(timer);
         this.cleared.delete(overlay);
         if (!overlay.window.isDestroyed()) {
-          if (process.platform === "win32") overlay.window.setBounds(awayFrom(screen.getAllDisplays().map((display) => display.bounds), overlay.display));
-          else overlay.window.hide();
-          overlay.window.setIgnoreMouseEvents(false);
+          if (process.platform === "win32") overlay.window.setOpacity(0);
+          else {
+            overlay.window.hide();
+            overlay.window.setIgnoreMouseEvents(false);
+          }
         }
         resolve();
       };
@@ -844,7 +842,7 @@ export class AskHost {
 
   // --- the windows ------------------------------------------------------------
 
-  private makeOverlay(display: Rectangle, displays: readonly Rectangle[]): Overlay {
+  private makeOverlay(display: Rectangle): Overlay {
     const window = new BrowserWindow({
       ...display,
       show: false,
@@ -880,9 +878,10 @@ export class AskHost {
     // Read from beside the archive when packaged, where `loadFile` can reach it (`statusPage.ts`).
     const ready = window.loadFile(staticFile(this.deps.distDir, "pick.html")).then(
       () => {
-        // Loaded on its display, then shown from now on where no display is, so a press only moves it (`overlays`).
+        // Shown from now on, see-through and letting every mouse event through, so a press only lets it take the mouse (`overlays`).
         if (process.platform === "win32" && !window.isDestroyed()) {
-          window.setBounds(awayFrom(displays, display));
+          window.setIgnoreMouseEvents(true);
+          window.setOpacity(0);
           window.showInactive();
         }
         return true;
@@ -915,7 +914,8 @@ export class AskHost {
     for (const overlay of this.overlays) {
       this.drawOverlay(overlay, session);
       if (process.platform === "win32") {
-        overlay.window.setBounds(overlay.display);
+        overlay.window.setOpacity(1);
+        overlay.window.setIgnoreMouseEvents(false);
         overlay.window.moveTop();
       } else overlay.window.showInactive();
     }
