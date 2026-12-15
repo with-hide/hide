@@ -212,6 +212,9 @@ enum Command {
     AutomationsOn {
         reply: Sender<Arc<std::sync::atomic::AtomicBool>>,
     },
+    AccessRelay {
+        reply: Sender<tokio::sync::watch::Receiver<hide_core::access::RelayDemand>>,
+    },
     AgentSleep {
         device_id: String,
         pane_id: String,
@@ -482,6 +485,9 @@ pub struct CoreHandle {
     /// Whether any automation is on: the daemon skips its idle exit while
     /// one is (PRD automations D-19), read without the owner thread.
     automations_on: Arc<std::sync::atomic::AtomicBool>,
+    /// Standing bot connections and invite deadline, watched by Mobile's relay
+    /// supervisor without waiting on the owner thread.
+    access_relay: tokio::sync::watch::Receiver<hide_core::access::RelayDemand>,
 }
 
 /// The core's owner thread and this machine's terminal service, which
@@ -1228,6 +1234,11 @@ impl CoreHandle {
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// Standing bot connections and pending invite deadline for the relay door.
+    pub fn access_relay(&self) -> tokio::sync::watch::Receiver<hide_core::access::RelayDemand> {
+        self.access_relay.clone()
+    }
+
     /// One call for an external tool (PRD hide-external-control): its
     /// request, status, leave, its key's proof or a command's check.
     pub fn access(&self, call: hide_core::access::Call) -> Result<serde_json::Value, String> {
@@ -1459,6 +1470,14 @@ impl CoreHandle {
             rx.recv()
                 .map_err(|_| "core owner thread dropped the automations flag".to_owned())?
         };
+        let access_relay = {
+            let (reply, rx) = mpsc::channel();
+            command_tx
+                .send(Command::AccessRelay { reply })
+                .map_err(|_| "core owner thread is gone".to_owned())?;
+            rx.recv()
+                .map_err(|_| "core owner thread dropped the access relay channel".to_owned())?
+        };
         let handle = Self {
             node,
             commands: command_tx,
@@ -1472,6 +1491,7 @@ impl CoreHandle {
             holders: pane_holders,
             running: Mutex::new(Some(Running { thread, local })),
             automations_on,
+            access_relay,
         };
         handle.read_agent_definitions();
         Ok(handle)
@@ -2519,6 +2539,9 @@ fn owner_loop(
             }
             Command::AutomationsOn { reply } => {
                 let _ = reply.send(core.automations_on());
+            }
+            Command::AccessRelay { reply } => {
+                let _ = reply.send(core.access_relay());
             }
             Command::AgentSleep {
                 device_id,

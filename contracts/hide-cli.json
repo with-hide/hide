@@ -4933,6 +4933,7 @@
             "bot_code_invalid": "The code is unknown, expired or used. On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>.",
             "bot_core_only": "Run the tool on the machine where Hide's core runs",
             "bot_deleted": "The bot was deleted. Run hide bot leave to remove its key, then run hide directly or join another bot from its overview.",
+            "bot_files_unsupported": "Sending files over the relay is not supported yet; omit --file and send text only.",
             "bot_from_pane": "An agent in a Hide pane acts as itself and reads Hide Bot's threads with hide thread; run hide bot from the tool, outside Hide's panes",
             "bot_in_flight": "The post or wait limit has been reached. Try again after a turn or wait ends.",
             "bot_join_pending": "This home has a join that did not finish; run the hide bot join command it names again to finish it, then run this one",
@@ -4954,7 +4955,8 @@
             "bot_talk_only": "This bot connection talks with its own bot only: list it with hide bot list, read its threads with hide bot list <bot> and hide bot read <n>, post with hide bot send <bot> and answer with hide bot reply <n>, omit --from on both, see where it stands with hide bot status and end it with hide bot leave; for anything else run hide directly on this computer",
             "bot_unavailable": "Start Hide on this machine, then run the same command again",
             "bot_unknown": "This machine has no Hide Bot bot with that id or name; ask the operator for the bot's id or name, then run the same command with it",
-            "caller_origin_unavailable": "Reconnect Hide, then retry from a terminal outside Hide's panes"
+            "caller_origin_unavailable": "Reconnect Hide, then retry from a terminal outside Hide's panes",
+            "hide_offline": "Hide is off on that computer; send again once it is on."
         }
     },
     "commands": [
@@ -7161,7 +7163,8 @@
                 "bot_from_pane",
                 "bot_off",
                 "bot_unknown",
-                "bot_talk_only"
+                "bot_talk_only",
+                "hide_offline"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7201,7 +7204,8 @@
                 "bot_from_pane",
                 "bot_off",
                 "bot_unknown",
-                "bot_talk_only"
+                "bot_talk_only",
+                "hide_offline"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -7267,6 +7271,8 @@
                 "bot_talk_only",
                 "bot_in_flight",
                 "bot_unknown",
+                "hide_offline",
+                "bot_files_unsupported",
                 "message_size",
                 "file_unreadable",
                 "too_large",
@@ -7335,6 +7341,8 @@
                 "bot_talk_only",
                 "bot_in_flight",
                 "bot_unknown",
+                "hide_offline",
+                "bot_files_unsupported",
                 "message_size",
                 "file_unreadable",
                 "too_large",
@@ -7405,6 +7413,8 @@
                 "bot_talk_only",
                 "bot_approval_operator_only",
                 "bot_in_flight",
+                "hide_offline",
+                "bot_files_unsupported",
                 "thread_not_found",
                 "desk_queued_full",
                 "message_size",
@@ -7476,6 +7486,8 @@
                 "bot_talk_only",
                 "bot_approval_operator_only",
                 "bot_in_flight",
+                "hide_offline",
+                "bot_files_unsupported",
                 "thread_not_found",
                 "desk_queued_full",
                 "message_size",
@@ -7540,6 +7552,7 @@
                 "bot_deleted",
                 "bot_talk_only",
                 "bot_in_flight",
+                "hide_offline",
                 "thread_not_found"
             ],
             "repeats_at_most": null,
@@ -7598,6 +7611,7 @@
                 "bot_deleted",
                 "bot_talk_only",
                 "bot_in_flight",
+                "hide_offline",
                 "thread_not_found"
             ],
             "repeats_at_most": null,
@@ -7630,7 +7644,8 @@
                 "bot_code_invalid",
                 "bot_join_pending",
                 "bot_key_exists",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "hide_offline"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7661,7 +7676,8 @@
                 "bot_code_invalid",
                 "bot_join_pending",
                 "bot_key_exists",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "hide_offline"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -7831,7 +7847,8 @@
                 "bot_revoked",
                 "bot_key_unreadable",
                 "bot_not_connected",
-                "bot_talk_only"
+                "bot_talk_only",
+                "hide_offline"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7865,7 +7882,8 @@
                 "bot_revoked",
                 "bot_key_unreadable",
                 "bot_not_connected",
-                "bot_talk_only"
+                "bot_talk_only",
+                "hide_offline"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -7889,7 +7907,8 @@
                 "bot_from_pane",
                 "bot_ambiguous",
                 "bot_not_connected",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "hide_offline"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7912,7 +7931,8 @@
                 "bot_from_pane",
                 "bot_ambiguous",
                 "bot_not_connected",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "hide_offline"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -13662,7 +13682,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:a65afee42958df00f7dea8f4d405513719a5e32d5f5dc1661218d5dcec0df004",
+    "digest": "sha256:99b69993eaef0836bfec3ffabccbb495a6c58f789a00bd5d49e8cad4819fb05f",
     "envelopes": {
         "access": {
             "answer": "value",

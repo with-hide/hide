@@ -1125,6 +1125,12 @@ impl Core {
         lock_recover(&self.runtime).automations_on()
     }
 
+    /// Standing bot connections and pending invite deadline, watched by the
+    /// relay supervisor and bot door without waiting on the owner thread.
+    pub fn access_relay(&self) -> tokio::sync::watch::Receiver<crate::access::RelayDemand> {
+        lock_recover(&self.runtime).access_relay()
+    }
+
     /// Runs a Conductor's `hide mission` command (PRD
     /// software-factory-conductor D-23): one change under the lock, saved
     /// by the mission store's own thread.

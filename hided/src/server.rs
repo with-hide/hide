@@ -1517,7 +1517,7 @@ async fn screen_loop(
                                 crate::desk_thread_call::spawn(&state.core, &state.attachments, &state.desk_calls, event, device_frames_tx.clone(), &state.window_calls);
                             }
                             Ok(ClientAction::Access(event)) => {
-                                crate::access_screen::spawn(&state.core, event, device_frames_tx.clone());
+                                crate::access_screen::spawn(&state.core, &state.mobile, event, device_frames_tx.clone());
                             }
                             Ok(ClientAction::Feedback(event)) => {
                                 let job = FeedbackJob { event, png: None };

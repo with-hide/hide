@@ -836,6 +836,8 @@ const SEND_REFUSALS: &[&str] = &[
     "access_bot_talk_only",
     "access_in_flight",
     "access_bot_unknown",
+    "hide_offline",
+    "bot_files_unsupported",
     "message_size",
     "file_unreadable",
     "too_large",
@@ -851,6 +853,8 @@ const REPLY_REFUSALS: &[&str] = &[
     "access_bot_talk_only",
     "access_approval_operator_only",
     "access_in_flight",
+    "hide_offline",
+    "bot_files_unsupported",
     "thread_not_found",
     "desk_queued_full",
     "message_size",
@@ -1461,6 +1465,7 @@ pub const COMMANDS: &[Spec] = &[
             "access_bot_off",
             "access_bot_unknown",
             "access_bot_talk_only",
+            "hide_offline",
         ],
     },
     Spec {
@@ -1525,6 +1530,7 @@ pub const COMMANDS: &[Spec] = &[
             "access_bot_deleted",
             "access_bot_talk_only",
             "access_in_flight",
+            "hide_offline",
             "thread_not_found",
         ],
     },
@@ -1552,6 +1558,7 @@ pub const COMMANDS: &[Spec] = &[
             "access_join_pending",
             "access_key_exists",
             "access_key_unreadable",
+            "hide_offline",
         ],
     },
     Spec {
@@ -1602,6 +1609,7 @@ pub const COMMANDS: &[Spec] = &[
             "access_key_unreadable",
             "access_not_connected",
             "access_bot_talk_only",
+            "hide_offline",
         ],
     },
     Spec {
@@ -1617,6 +1625,7 @@ pub const COMMANDS: &[Spec] = &[
             "access_ambiguous",
             "access_not_connected",
             "access_key_unreadable",
+            "hide_offline",
         ],
     },
     // The machines this one is connected to: the Hides it is paired with

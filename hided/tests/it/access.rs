@@ -98,7 +98,7 @@ impl Window {
 
     /// Settings › Bots' `access_call`, and the `access_result` it is answered
     /// with, or the refusal the connection gets instead.
-    async fn call(&mut self, call: Value) -> Value {
+    pub(crate) async fn call(&mut self, call: Value) -> Value {
         use futures_util::StreamExt;
         self.send("access_call", json!({"request_id": "r1", "call": call}))
             .await;
@@ -261,7 +261,7 @@ impl Tool {
         self.run_with(args, &[])
     }
 
-    fn run_with(&self, args: &[&str], env: &[(&str, &str)]) -> Ran {
+    pub(crate) fn run_with(&self, args: &[&str], env: &[(&str, &str)]) -> Ran {
         let mut command = self.command(args);
         for (key, value) in env {
             command.env(key, value);
@@ -363,7 +363,11 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
         .as_str()
         .unwrap()
         .to_owned();
-    assert_eq!(code.len(), 14, "{code}");
+    assert!(
+        code.starts_with(hide_relay_protocol::bot::INVITE_PREFIX)
+            && hide_relay_protocol::bot::BotInvite::decode(&code).is_ok(),
+        "{code}"
+    );
     // The name is the bot's while it waits, in any case.
     let taken = window
         .call(json!({"call": "invite", "name": "Hermes", "mode": {"kind": "bot","bot":"hide"}}))
@@ -383,11 +387,11 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
     assert!(!blocked.ok, "{}", blocked.out);
     assert_eq!(blocked.json()["error"]["code"], "bot_join_pending");
     assert!(
-        blocked.out.contains(&format!("hide bot join {code}")),
-        "{}",
+        !blocked.out.contains(&code),
+        "pending error must not echo the invite code: {}",
         blocked.out
     );
-    let joined = tool.run(&["access", "join", &code.to_lowercase(), "--json"]);
+    let joined = tool.run(&["access", "join", &code, "--json"]);
     assert!(joined.ok, "{}", joined.out);
     let value = &joined.json()["value"];
     assert_eq!(
@@ -554,11 +558,15 @@ async fn local_commands_run_as_the_operator_without_requesting_a_connection() {
 fn put_join(tool: &Tool, code: &str, kept: &str) {
     let folder = hide_kit::layout::access_keys(&tool.home);
     hide_platform::fs::private::create_dir_all(&folder).unwrap();
+    let payload = match hide_relay_protocol::bot::BotInvite::decode(code) {
+        Ok(parsed) => {
+            json!({"schema_version": 1, "code": parsed.code, "key": kept, "invite": code})
+        }
+        Err(_) => json!({"schema_version": 1, "code": code.replace('-', ""), "key": kept}),
+    };
     hide_platform::fs::atomic::write_file(
         &folder.join("join.pending"),
-        json!({"schema_version": 1, "code": code.replace('-', ""), "key": kept})
-            .to_string()
-            .as_bytes(),
+        payload.to_string().as_bytes(),
         hide_platform::fs::Access::Private,
     )
     .unwrap();
