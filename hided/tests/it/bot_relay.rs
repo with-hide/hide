@@ -178,16 +178,7 @@ async fn serve_relay_socket(
             }
             changed.send_modify(|n| *n += 1);
             loop {
-                if *end_rx.borrow_and_update() {
-                    let _ = ws.close(None).await;
-                    break;
-                }
                 tokio::select! {
-                    biased;
-                    _ = end_rx.wait_for(|ended| *ended) => {
-                        let _ = ws.close(None).await;
-                        break;
-                    }
                     incoming = ws.next() => match incoming {
                         Some(Ok(Message::Binary(bytes))) => {
                             if let Ok(frame) = Frame::decode(&bytes)
