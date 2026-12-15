@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AgentDesktopError, type AdNode, type AdSnapshot } from "./agentDesktop";
-import { readWindowTree } from "./windowTree";
+import { BuiltPages, readWindowTree } from "./windowTree";
 
 const at = (width: number, height: number) => ({ x: 0, y: 0, width, height });
 let refs = 0;
@@ -10,17 +10,17 @@ const shell = () => page(0, at(0, 0));
 const native = (): AdSnapshot => ({ app: "Native", snapshot_id: "n", complete: true, tree: { role: "window", bounds: at(300, 200), children: [{ role: "button", name: "확인", bounds: at(80, 20) }] } });
 
 /** Reads as the reader answers: `asIs` one after another with the switch, `settled` without it, each read taking `cost`. */
-const reading = async (asIs: AdSnapshot[], settled: (AdSnapshot | string)[], { cost = 150, platform = "win32" as NodeJS.Platform } = {}) => {
+const reading = async (asIs: AdSnapshot[], settled: (AdSnapshot | string)[], { cost = 150, platform = "win32" as NodeJS.Platform, built = new BuiltPages() } = {}) => {
   let now = 0;
   const calls: string[] = [];
-  const answer = readWindowTree(async (more, ms) => {
+  const answer = readWindowTree("w-1", async (more, ms) => {
     const plain = more.length === 0;
     calls.push(`${plain ? "wait" : "as is"} ${ms}`);
     const next = plain ? settled.shift() : asIs.length > 1 ? asIs.shift() : asIs[0];
     now += typeof next === "string" ? ms : cost;
     if (next === undefined || typeof next === "string") throw new AgentDesktopError("read", next ?? "ACTION_FAILED");
     return next;
-  }, 4_000, platform, () => now);
+  }, 4_000, built, platform, () => now);
   const result = await answer.catch((error: AgentDesktopError) => error.code);
   return { nodes: typeof result === "string" ? result : (result.tree.children![0]!.children?.length ?? 0), calls, took: now };
 };
@@ -33,16 +33,34 @@ describe("reading a window's tree on Windows", () => {
   });
 
   it("takes a small page once it reads the same twice, in a second and not at the deadline", async () => {
-    for (const words of [1, 5, 30]) {
+    for (const words of [0, 1, 5, 30]) {
       const small = await reading([page(words), page(words)], ["ACTION_FAILED"]);
       expect(small, String(words)).toEqual({ nodes: words, calls: ["as is 4000", "wait 700", "as is 3150"], took: 1_000 });
     }
+  });
+
+  it("reads a small page once it was read, and waits again for one that is empty now", async () => {
+    const built = new BuiltPages();
+    await reading([page(5), page(5)], ["ACTION_FAILED"], { built });
+    expect(await reading([page(7)], [], { built })).toMatchObject({ nodes: 7, took: 150 });
+    expect(await reading([shell(), page(4), page(4)], ["ACTION_FAILED", "ACTION_FAILED"], { built })).toMatchObject({ nodes: 4 });
+    // A page never shown is not kept as built.
+    const never = new BuiltPages();
+    await reading([shell()], Array.from({ length: 9 }, () => "ACTION_FAILED"), { built: never });
+    expect(never.has("w-1")).toBe(false);
   });
 
   it("never takes a page still being built: an empty one, or one that grew between two reads", async () => {
     expect(await reading([shell(), shell(), page(60)], ["ACTION_FAILED", "ACTION_FAILED"])).toMatchObject({ nodes: 60 });
     expect(await reading([shell()], [page(60)])).toMatchObject({ nodes: 60, calls: ["as is 4000", "wait 700"] });
     expect(await reading([page(3), page(9), page(9)], ["ACTION_FAILED", "TIMEOUT"])).toMatchObject({ nodes: 9 });
+    // The last read, cut short by what was left, is no page either.
+    expect((await reading([shell(), { ...shell(), complete: false }], ["ACTION_FAILED"])).nodes).toBe("ACTION_FAILED");
+    expect((await reading([page(5), { ...page(2), complete: false }], ["ACTION_FAILED"])).nodes).toBe("ACTION_FAILED");
+    // Nor is one the reader's own wait cut short.
+    const short = { ...native(), complete: false };
+    expect((await reading([shell()], Array.from({ length: 9 }, () => short))).nodes).toBe("ACTION_FAILED");
+    expect((await reading([native()], [short])).calls).toEqual(["as is 4000", "wait 3850"]);
     // One that stays empty is the reader's failure at the deadline, as before.
     const empty = await reading([shell()], Array.from({ length: 9 }, () => "ACTION_FAILED"));
     expect(empty.nodes).toBe("ACTION_FAILED");

@@ -8,7 +8,7 @@ import fs from "node:fs";
 import { AgentDesktopError, parseSnapshot, parseWindows, readEnvelope, type AdRect, type AdSnapshot, type AdWindow } from "../agentDesktop";
 import { Cancelled, SerialChild } from "../serial";
 import { frontToBack, type MacStack } from "../stack";
-import { readWindowTree, treeArgs } from "../windowTree";
+import { BuiltPages, readWindowTree, treeArgs } from "../windowTree";
 import type { PhysicalPoint } from "../act/contract";
 import type { HeadedTool } from "./step";
 
@@ -31,6 +31,7 @@ export function headedArgs(args: readonly string[], deadlineMs: number): string[
 
 export class HeadedAgentDesktop implements HeadedTool {
   private readonly child = new SerialChild(OUTPUT_CAP_BYTES, 2);
+  private readonly built = new BuiltPages();
 
   constructor(
     private readonly file: string,
@@ -53,7 +54,7 @@ export class HeadedAgentDesktop implements HeadedTool {
 
   /** As the act host read the window when it asked: the two reads are held against each other. */
   snapshot(windowId: string): Promise<AdSnapshot> {
-    return readWindowTree(async (more, ms) => parseSnapshot(await this.run([...treeArgs(windowId), ...more], ms)), COMMAND_DEADLINE_MS);
+    return readWindowTree(windowId, async (more, ms) => parseSnapshot(await this.run([...treeArgs(windowId), ...more], ms)), COMMAND_DEADLINE_MS, this.built);
   }
 
   async focusWindow(windowId: string): Promise<void> {
