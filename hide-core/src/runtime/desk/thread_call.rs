@@ -409,6 +409,15 @@ impl Runtime {
         // is taken, so a refusal leaves them for the box (review round 2,
         // S4).
         let kept = self.desk_kept_files(&send.kept, true)?;
+        if send.continue_with.is_some()
+            && send
+                .files
+                .iter()
+                .chain(&kept)
+                .any(|file| file.path.contains('"'))
+        {
+            return Err("attachments");
+        }
         if let Some(agent) = send.continue_with
             && let Some(sent) = self.desk_continue_conversation(&send, agent)?
         {
@@ -1247,8 +1256,19 @@ impl Runtime {
             refused("desk_thread_taken");
             return Err("desk_thread_taken".into());
         }
+        let by_bot = self
+            .desk
+            .threads
+            .line(thread)
+            .and_then(|line| line.origin)
+            .is_some_and(|origin| origin.opened_by == crate::model::DeskThreadOpenedBy::Bot);
         let body = self.desk.threads.remove(thread).ok_or("thread_not_found")?;
-        let head = body.head;
+        let mut head = body.head;
+        if by_bot {
+            head.text.clear();
+            head.mentions.clear();
+            head.attachments.clear();
+        }
         self.desk_hold_files(head.attachments.clone());
         self.desk.cleared.remove(&thread);
         self.drop_left_thread_desks();
@@ -2512,6 +2532,76 @@ pub(super) mod tests {
             runtime.desk_caller_turn(&crate::workspace_control::desk_caller_id(grant)),
             Some(turn),
             "its next start is the same turn"
+        );
+    }
+
+    #[test]
+    fn only_an_explicit_choice_after_a_login_failure_requeues_the_waiting_room_message_once() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        let send = call(
+            &mut runtime,
+            json!({"send":{"text":"waiting","source":"conversation","intent":"first"}}),
+        )
+        .unwrap();
+        let first = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::OpenFailed {
+            adapter: AdapterId::CLAUDE,
+            error: hide_desk::session::OpenError::Login,
+            turn: first.tag,
+        });
+        let choose = json!({"send":{"source":"conversation","continue_with":"pi","intent":"choice","text":""}});
+        let mut check = choose.clone();
+        check["send"]["check"] = json!(true);
+        assert_eq!(call(&mut runtime, check).unwrap()["thread"], 0);
+        assert_eq!(
+            runtime.desk.threads.line(first.thread).unwrap().agent,
+            Some(AdapterId::CLAUDE)
+        );
+        assert_eq!(call(&mut runtime, choose.clone()).unwrap(), send);
+        let retry = sent(&received);
+        assert_eq!(retry.adapter, AdapterId::PI);
+        assert_eq!(retry.text, "waiting");
+        assert_eq!(call(&mut runtime, choose).unwrap(), send);
+        let page = call(&mut runtime, json!({"read":{"thread":first.thread}})).unwrap();
+        let items = page["items"].as_array().unwrap();
+        assert_eq!(
+            items
+                .iter()
+                .filter(|item| item["text"] == "waiting")
+                .count(),
+            1
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item["kind"] == "profile" && item["agent"] == "pi")
+        );
+        assert!(page["queued"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_question_in_ordinary_words_does_not_call_from_the_room_and_edits_leave_its_agent() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send":{"text":"go","source":"conversation"}}),
+        )
+        .unwrap();
+        let first = sent(&received);
+        let line = runtime.desk.threads.line_mut(first.thread).unwrap();
+        line.verdict = Some(crate::desk::thread_store::ThreadVerdict {
+            question: true,
+            reply: 2,
+            line: "more?".into(),
+        });
+        assert!(!line.asks() && line.open_verdict().is_none());
+        call(&mut runtime, json!({"bot_edit":{"id":"hide","agent":"pi"}})).unwrap();
+        assert_eq!(
+            runtime.desk.threads.line(first.thread).unwrap().agent,
+            Some(AdapterId::CLAUDE)
         );
     }
 

@@ -1134,7 +1134,7 @@ impl Carry {
             let remaining = MAX_CARRIED_BYTES.saturating_sub(self.bytes + 1);
             if line.len() > remaining {
                 let start = line.ceil_char_boundary(line.len() - remaining);
-                if start < line.len() {
+                if self.lines.is_empty() && start < line.len() {
                     self.lines.push(line[start..].to_owned());
                 }
                 return false;

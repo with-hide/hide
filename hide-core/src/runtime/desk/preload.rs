@@ -1449,9 +1449,8 @@ mod tests {
                 turn: tag,
             },
         );
-        assert_eq!(
+        assert!(
             runtime.desk.seats.of(second).is_some(),
-            true,
             "a stale open cannot take the hand-over away"
         );
         assert!(orders(&received).is_empty());

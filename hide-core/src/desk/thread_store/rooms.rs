@@ -80,6 +80,10 @@ fn save(dir: &Path, index: &ThreadIndex, moving: &BTreeSet<u64>) -> Result<(), S
     if bytes.len() as u64 > INDEX_READ_CAP {
         return Err("room index exceeds read limit".into());
     }
+    if !dir.exists() {
+        hide_platform::fs::private::create_dir_all(dir)
+            .map_err(|e| format!("room folder could not be created: {e}"))?;
+    }
     hide_platform::fs::atomic::write_file_durable(
         &layout::desk_rooms_index(dir),
         &bytes,
