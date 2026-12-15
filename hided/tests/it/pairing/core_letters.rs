@@ -332,62 +332,7 @@ async fn agents_of_two_paired_hides_write_read_and_report_across() {
         "agent spawn --machine {MINI} --name lead --intent lead-1 --kind claude --repo {} --branch lead",
         quote(&project)
     );
-    let before = ready_panes(&mini_env.home).unwrap();
-    let finished = AtomicBool::new(false);
-    let (started, lead_pane) = std::thread::scope(|scope| {
-        let reporter = scope.spawn(|| {
-            let pane = wait_within("the Conductor's pane on the Mac mini", WITHIN, || {
-                if finished.load(Ordering::Relaxed) {
-                    return Ok(Some(None));
-                }
-                Ok(ready_panes(&mini_env.home)?
-                    .into_iter()
-                    .find(|pane| !before.contains(pane))
-                    .map(Some))
-            })
-            .unwrap();
-            if let Some(pane) = &pane {
-                mini.agent
-                    .report_session(pane, "fixture-lead-session")
-                    .unwrap();
-            }
-            pane
-        });
-        let mut started = mac.asks(&spawn);
-        // On a slow machine the start answers before its agent's session
-        // is in, and says so: the same command asked again answers it once
-        // the Mac mini has registered the agent.
-        let unfinished = started.status != 0 && refusal(&started) == "native_identity_unavailable";
-        if !unfinished {
-            finished.store(true, Ordering::Relaxed);
-        }
-        let pane = reporter.join().unwrap();
-        if unfinished {
-            let state = mini.machine.terminal.state.clone();
-            wait_within(
-                "the Mac mini's registration of the Conductor",
-                WITHIN,
-                || {
-                    let Some(saved) = saved(&state)? else {
-                        return Ok(None);
-                    };
-                    Ok(saved["agents"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .any(|agent| agent["name"] == "lead" && agent["ended"] == false)
-                        .then_some(()))
-                },
-            )
-            .unwrap_or_else(|error| panic!("{error:#}"));
-            started = mac.asks(&spawn);
-        }
-        (started, pane)
-    });
-    let started = started
-        .value()
-        .unwrap_or_else(|error| panic!("the start on the Mac mini: {error:#}"));
-    let lead_pane = lead_pane.expect("the Conductor's pane on the Mac mini");
+    let (started, lead_pane) = start_there(&mut mac, &mini, &spawn, "lead", "fixture-lead-session");
     // The work is the Mac mini's: its core registered the Conductor, and
     // the MacBook's agent is its origin there.
     let lead = mini
@@ -449,4 +394,85 @@ async fn agents_of_two_paired_hides_write_read_and_report_across() {
         .filter(|letter| report(letter).is_some())
         .count();
     assert_eq!(reports, 1, "{inbox}");
+
+    // The same route, this time without a project and without a branch.
+    let notes = mini_env.home.join("notes");
+    std::fs::create_dir(&notes).unwrap();
+    let spawn = format!(
+        "agent spawn --device {MINI} --name notes --intent notes-1 --kind claude --repo {}",
+        quote(&notes)
+    );
+    let (child, _) = start_there(&mut mac, &mini, &spawn, "notes", "fixture-notes-session");
+    assert_eq!(child["project"], notes.to_string_lossy().as_ref());
+    assert_eq!(mac.asks(&spawn).value().unwrap()["id"], child["id"]);
+    wait_within("the temporary project in the host's list", WITHIN, || {
+        let snapshot = screen.snapshot()?;
+        Ok(snapshot["ui_state"]["workspace_registrations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|row| row["path"] == child["project"] && row["temporary"].is_object())
+            .then_some(()))
+    })
+    .unwrap();
+}
+
+fn start_there(
+    mac: &mut Core,
+    mini: &Core,
+    spawn: &str,
+    name: &str,
+    session: &str,
+) -> (Value, String) {
+    let before = ready_panes(&mini.agent.environment.home).unwrap();
+    let finished = AtomicBool::new(false);
+    let (started, lead_pane) = std::thread::scope(|scope| {
+        let reporter = scope.spawn(|| {
+            let pane = wait_within("the child's pane on the Mac mini", WITHIN, || {
+                if finished.load(Ordering::Relaxed) {
+                    return Ok(Some(None));
+                }
+                Ok(ready_panes(&mini.agent.environment.home)?
+                    .into_iter()
+                    .find(|pane| !before.contains(pane))
+                    .map(Some))
+            })
+            .unwrap();
+            if let Some(pane) = &pane {
+                mini.agent.report_session(pane, session).unwrap();
+            }
+            pane
+        });
+        let mut started = mac.asks(spawn);
+        // On a slow machine the start answers before its agent's session
+        // is in, and says so: the same command asked again answers it once
+        // the Mac mini has registered the agent.
+        let unfinished = started.status != 0 && refusal(&started) == "native_identity_unavailable";
+        if !unfinished {
+            finished.store(true, Ordering::Relaxed);
+        }
+        let pane = reporter.join().unwrap();
+        if unfinished {
+            let state = mini.machine.terminal.state.clone();
+            wait_within("the Mac mini's registration of the child", WITHIN, || {
+                let Some(saved) = saved(&state)? else {
+                    return Ok(None);
+                };
+                Ok(saved["agents"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|agent| agent["name"] == name && agent["ended"] == false)
+                    .then_some(()))
+            })
+            .unwrap_or_else(|error| panic!("{error:#}"));
+            started = mac.asks(spawn);
+        }
+        (started, pane)
+    });
+    let started = started
+        .value()
+        .unwrap_or_else(|error| panic!("the start on the Mac mini: {error:#}"));
+    let lead_pane = lead_pane.expect("the child's pane on the Mac mini");
+    (started, lead_pane)
 }
