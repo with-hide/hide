@@ -192,7 +192,7 @@ type DraftComposerProps = Omit<ComponentProps<typeof DeskComposer>, "value" | "d
  * with everything that changes per key (the caret, the `/` and `@` menus, the seat preload), so a key draws the box
  * alone and not the messages around it.
  */
-function DraftComposer({ boxKey, typing, actions, agent, opening, face, inputRef, pickFirst = false, notice, tray, folded, takes, onTaken, onSend, onSendApart, children, ...composer }: DraftComposerProps) {
+function DraftComposer({ boxKey, typing, actions, agent, opening, face, inputRef, pickFirst = false, notice, hint, tray, folded, takes, onTaken, onSend, onSendApart, children, ...composer }: DraftComposerProps) {
   const { t } = useInterfaceTranslation();
   const held = useUiStore((s) => s.deskBoxes[boxKey] ?? EMPTY_BOX);
   const draft = held.draft;
@@ -245,7 +245,7 @@ function DraftComposer({ boxKey, typing, actions, agent, opening, face, inputRef
       inputRef={inputRef}
       tray={tray}
       notice={line ? null : notice}
-      hint={pickFirst && !line ? t("desk.composer.pickAgent") : null}
+      hint={line ? null : hint ?? (pickFirst ? t("desk.composer.pickAgent") : null)}
       focused={menus.menuOpen}
       menuOpen={menus.menuOpen}
       menuEmpty={menus.menuEmpty}
@@ -421,7 +421,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const unreadable = page === null && read.code === "desk_conversation_unreadable";
   const nextLabel = next === null ? null : (desk?.agents.find((one) => one.id === next)?.label ?? agentProductName(next) ?? next);
   // A refused send says why first, then the agent the next message goes with, then what holds the box up.
-  const lineNotice = unreadable ? t("desk.send.desk_conversation_unreadable") : send.notice !== null ? send.notice : nextLabel !== null ? t("desk.talk.continuesNext", { agent: withParticle(nextLabel, "toward", i18n.language) }) : blocked ? t(`desk.talk.blocked.${blocked}`, { agent: agent?.label ?? agentProductName(started) ?? "" }) : null;
+  const hint = nextLabel === null ? null : t("desk.talk.continuesNext", { agent: withParticle(nextLabel, "toward", i18n.language) });
+  const lineNotice = unreadable ? t("desk.send.desk_conversation_unreadable") : send.notice ?? (blocked && !hint ? t(`desk.talk.blocked.${blocked}`, { agent: agent?.label ?? agentProductName(started) ?? "" }) : null);
   // What it asks, read or not, stands over its box until answered or folded (final.html 4), as a session's does,
   // the one value its dot reads (with-hide/hide issue 3838); while a session's stands there, the box says the bot passes the
   // answer on (`desk.panel.replyAsk`).
@@ -556,6 +557,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               kept={send.kept}
               sent={sentWords}
               notice={lineNotice}
+              hint={hint}
               context={contextShown(live?.context ?? page?.context ?? null, centre)}
               answering={answering}
               preparing={preparing && !answering}

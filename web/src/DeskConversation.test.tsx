@@ -644,15 +644,25 @@ describe("a bot's lasting conversation", () => {
     const before = sends().length;
     await press("[data-desk-talk-continue-with='claude']");
     expect(sends()).toHaveLength(before);
-    expect(find(`${SIDE} [data-desk-composer-notice]`)?.textContent).toBe("다음 말부터 Claude Code로 이어 가요");
+    expect(find(`${SIDE} [data-desk-composer-notice]`)).toBeNull();
+    const hint = find(`${SIDE} [data-desk-composer-hint]`);
+    expect(hint?.textContent).toBe("다음 말부터 Claude Code로 이어 가요");
+    expect(hint?.classList.contains("text-muted-foreground")).toBe(true);
     expect(find(`${SIDE} [data-desk-composer-send]`)?.dataset.deskComposerSend).not.toBe("waits");
     expect(document.activeElement, "the box goes on as any other, with the cursor in it").toBe(input(SIDE));
     await type(SIDE, "여기부터 봐 줘");
+    const finish = hold();
     await enter(SIDE);
+    await type(SIDE, "여기부터 봐 줘 ");
+    await finish();
     expect(sends().at(-1)).toEqual({ thread: 7, text: "여기부터 봐 줘", mentions: [], continue_with: "claude", intent: expect.any(String) });
-    expect(box(threadBox(7))).toBeUndefined();
+    expect(box(threadBox(7))?.draft.text).toBe("여기부터 봐 줘 ");
+    expect(box(threadBox(7))?.next).toBeNull();
+    await type(SIDE, "");
 
-    // What already waits goes at once.
+    // What already waits goes at once, leaving the quote for the operator's next words.
+    const quote = { item: 2, at_ms: 1, who: null, line: "이어가기" };
+    await act(async () => useUiStore.getState().setDeskBox(threadBox(7), { quote }));
     side = { queued: [{ id: 9, text: "기다리던 말", mentions: [], attachments: [], at_unix_ms: 1 }] as never };
     rows = rows.map((one) => ({ ...one, rev: one.rev + 1 }));
     await draw();
@@ -660,6 +670,7 @@ describe("a bot's lasting conversation", () => {
     await settle();
     await press("[data-desk-talk-continue-with='claude']");
     expect(sends().at(-1)).toEqual({ thread: 7, text: "", mentions: [], continue_with: "claude", intent: expect.any(String) });
+    expect(box(threadBox(7))?.quote).toBe(quote);
 
     rows = [];
     talkRow = { blocked: "signed_out" };
