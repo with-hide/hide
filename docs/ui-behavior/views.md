@@ -1,6 +1,6 @@
 # Views: areas, tabs, opening and comments
 
-- Code: `web/src/ViewAreas.tsx`, `hide-core/src/workspace_views.rs`, `hide-core/src/view_layout.rs`, `web/src/ViewComments.tsx`, `web/src/viewFeedback.ts`, `web/src/editor/comments.ts`
+- Code: `web/src/ViewAreas.tsx`, `web/src/SessionPaneCard.tsx`, `web/src/sessionCard.ts`, `hide-core/src/runtime/session_cards.rs`, `hide-core/src/workspace_views.rs`, `hide-core/src/view_layout.rs`, `web/src/ViewComments.tsx`, `web/src/viewFeedback.ts`, `web/src/editor/comments.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## View areas
@@ -81,6 +81,22 @@ Local and connected-device callers follow the same rules; the phone keeps its ex
 Web owner: the shell draws the snapshot projection of the desk on screen and asks the unsaved question in `web/src/Overlays.tsx` (`ConfirmViewsClose`) from the projection's `session_drafts`.
 Core owner: `hide-core/src/runtime/{view_sessions,view_callers,view_areas,workspace_control,workspace_view}.rs` and `hide-core/src/workspace_views.rs`.
 Regression owners are `runtime/tests/desk_views.rs`, `runtime/tests/unseen_views.rs`, `runtime/view_sessions.rs`, `web/e2e/right-lane.spec.ts` and `desktop/e2e/browser.spec.ts`.
+
+## A session as a View
+
+A session pressed inside another session or its mission opens as a tab of that session's desk, and the session it was pressed in stays where it is (operator decision 2026-12-15, replacing the 2026-12-11 rule that a child's line goes to the child's pane).
+The places are a child's line, under its mission or 작업, in the list beside the desk; a row of a pane head's children chip; and every `터미널` of a mission's map or a plan's steps open as a card on the desk.
+The sidebar, ⌘K, the mission screen and a pane band's Open still go to the session's own tab.
+The tab wears the session's state and its agent's mark before its name, and its body is the session's pane as its own tab draws it (`PaneView`, through `web/src/SessionPaneCard.tsx`): the same head, turn row, terminal and conversation (⌘J), sleep and reconnect, with ↗ (`원래 화면에서 보기`), which goes to its own tab, in place of ✕, the grip, ◧ and the zoom, which arrange that tab.
+A session has one terminal, so it is moved here while the tab is in front and fits this width, and takes its own tab's size back there.
+Opening it gives its terminal the keyboard, and typing there chooses no pane: the pane it was opened beside keeps its place, its sidebar row and the list beside the desk, and ⌘J, ⌘F and the text size act on the session in the tab while ⌘W closes the tab alone, the session running on.
+Escape there is the session's, never the lane's.
+What is pressed inside it, a session, a mission, a pull request or its record, opens on the same desk.
+A session already drawn in an Agent tab on screen is gone to instead of opened; one whose tab comes on screen after it was opened says so in the desk's tab, with a button that goes there.
+In focus mode the other panes of the tab are out of sight, so one of them opens as a tab too.
+The tab belongs to the pane it was opened beside (`owner_pane`), so focus mode keeps that pane at the left with the tab on its strip; that pane's `뷰 N` does not count it.
+The tab follows its session (`hide-core/src/runtime/session_cards.rs`): woken in another pane it shows that one, asleep with no pane it offers `에이전트 깨우기`, on a machine that is away it waits, and once its pane is gone the tab becomes its record.
+A connected device's session opens the same way, and the tab is kept across a restart as every View is.
 
 ## Opening, preview, and Open to the side
 

@@ -396,7 +396,7 @@ function AskBand({ paneId, band, navigation, unreachable, actions, hasTree, tail
     actions={actions}
     agents={agents}
     raised
-    onOpenChild={(id, label) => actions.followRelation(paneId, id, label)}
+    onOpenChild={(id, label) => actions.openSessionBeside(paneId, id, label)}
     onTask={() => actions.revealTask(paneId)}
     returnFocus={() => document.querySelector<HTMLButtonElement>(`[data-pane-band-more="${paneId}"]`)?.focus()}
     triggerLabel={t("agentSessions.moreAsks", { count: band.more })}
@@ -526,7 +526,7 @@ function PaneTreeButton({ paneId, parent, children, agents, actions, connection 
     actions={actions}
     agents={agents}
     raised={(children?.raised ?? 0) > 0}
-    onOpenChild={(id, name) => actions.followRelation(paneId, id, name)}
+    onOpenChild={(id, name) => actions.openSessionBeside(paneId, id, name)}
     onTask={() => actions.revealTask(paneId)}
     returnFocus={() => document.querySelector<HTMLButtonElement>(`[data-pane-tree="${paneId}"]`)?.focus()}
     triggerLabel={label}

@@ -84,6 +84,8 @@ type Instance = {
   element: HTMLDivElement;
   /** The pane host it is shown in, or null while parked. */
   host: HTMLElement | null;
+  /** Shown in a View tab beside another session: taking the keys there chooses no pane, so its own tab stays where it is. */
+  beside: boolean;
   observer: ResizeObserver | null;
   /** A self-contained snapshot arrived while parked; the next show asks for a full frame. */
   stale: boolean;
@@ -478,7 +480,9 @@ export function focusTerminal(paneId: string) {
  */
 export function restoreFocus(previous: HTMLElement | null) {
   if (previous?.closest(".xterm")) {
-    const paneId = useShellStore.getState().focusedPaneId;
+    // A session's terminal in a View tab is not the pane the core has focused, and taking the keys back there reports nothing.
+    const beside = [...instances.values()].find((instance) => instance.beside && instance.host !== null && instance.element.contains(previous));
+    const paneId = beside?.paneId ?? useShellStore.getState().focusedPaneId;
     if (paneId) focusTerminal(paneId);
     return;
   }
@@ -1348,6 +1352,7 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     font,
     element,
     host: null,
+    beside: false,
     observer: null,
     stale: false,
     grid: null,
@@ -1465,6 +1470,7 @@ export function attachTerminal(
   dispatch: DispatchFn,
   actions: TerminalActions,
   scale: number,
+  beside = false,
 ): () => void {
   reconcileTerminalIds();
   let instance = instances.get(paneId);
@@ -1477,6 +1483,7 @@ export function attachTerminal(
   const shown = instance;
   host.append(shown.element);
   shown.host = host;
+  shown.beside = beside;
   shown.dispatch = dispatch;
   shown.actions = actions;
   if (fresh) {
@@ -1503,7 +1510,7 @@ export function attachTerminal(
       noteTerminalFocus(shown.paneId);
       // Another machine's pane is no pane of this core's: the keyboard is
       // this window's own there, and the core is told of no focus.
-      if (followingSnapshot || isGuestPaneId(shown.paneId)) return;
+      if (followingSnapshot || shown.beside || isGuestPaneId(shown.paneId)) return;
       // A snapshot can lag a newer intent. Core owns focus idempotence and
       // coalescing, so every operator focus must reach it.
       // A remote pane's focus is its host's, so it goes there by the pane's

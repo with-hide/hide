@@ -2,21 +2,24 @@
 // 2026-12-11, mockup ②-b): a Hide Bot thread's list (`ThreadList`, its rail `ThreadListRail`) for the session in use,
 // under a head naming it, at the width and fold the core keeps for every list of its kind (`desk.lane.list_width`,
 // `list_folded`). It follows the session: pressing another pane, the sidebar or ⌃⇥ moves it, and it has no switcher of
-// its own. Each press is the one the same thing takes elsewhere: a View its `뷰 N` menu's, a child its children chip's,
-// a mission its chip's, a pull request its PR mark's. The same column holds the front checkout's file tree while it is
+// its own. Each press is the one the same thing takes elsewhere: a View its `뷰 N` menu's, a child its children chip's
+// (a tab of this desk, the session in use staying; operator decision 2026-12-15), a mission its chip's, a pull request its PR mark's. The same column holds the front checkout's file tree while it is
 // on (operator decision 2026-12-12, mission-152): the head's folder, the rail's folder, the folded rail's folder and
 // ⇧⌘E turn it on and off together (`toggleExplorer`), and with nothing open yet its desk shows where a file opens.
 
 import { FolderOpenIcon } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
+import { useShallow } from "zustand/react/shallow";
 import type { Actions } from "./actions";
 import { taskListWord } from "./agentRow";
+import { findArea } from "./areaLayout";
 import { FilesButton } from "./components/desk/desk-session";
 import { DeskListColumn } from "./components/desk/list-column";
 import { ListHead } from "./components/desk/list-head";
 import { ThreadList, type ListActions, type ListViews } from "./components/desk/thread-list";
 import { SessionMark, ThreadListRail } from "./components/desk/thread-list-rail";
 import { Hint } from "./components/ui/tooltip";
+import { pullRequestCard } from "./deskDesk";
 import { ExplorerTree } from "./ExplorerTree";
 import { openedFiles } from "./explorerOpened";
 import { useInterfaceTranslation } from "./i18n/client";
@@ -27,12 +30,15 @@ import { paneList, type PaneList } from "./paneList";
 import { commandLabel } from "./shortcutLabels";
 import { catalogWorkspaces, checkoutOfPane, explorerContext, frontTabs, type DeskLane } from "./snapshot";
 import { useShellStore } from "./store";
-import { layoutDisplays, VIEW_LINES } from "./threadList";
+import { sessionPane } from "./sessionCard";
+import { layoutDisplays, shownLine, VIEW_LINES } from "./threadList";
 import { openedLines } from "./ViewComments";
 import { workspaceViewOf } from "./workspace";
 
 const NO_LANE: DeskLane = { view_width: null, session_width: null };
 const NO_PICK = { session: null, views: false, line: null };
+/** The key a View's line is picked by here, where a line is a View of this desk by its id. */
+const viewKey = (id: string) => `view:${id}`;
 
 /** The desk's View areas with the session's list at their left while it holds a line, or the file tree while it is on. */
 export function DeskPaneList({ actions, children }: { actions: Actions; children: ReactNode }) {
@@ -50,7 +56,7 @@ export function DeskPaneList({ actions, children }: { actions: Actions; children
     const sessions = [...list.model.work, ...list.model.missions.flatMap((one) => one.sessions)];
     return {
       onMission: (mission) => actions.openMission(mission),
-      onSession: (child) => actions.followRelation(list.pane, child, sessions.find((one) => one.pane === child)?.name ?? child),
+      onSession: (child) => actions.openSessionBeside(list.pane, child, sessions.find((one) => one.pane === child)?.name ?? child),
       onPull: (pull) => actions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, { pane: list.pane }),
       onTab: (display) => actions.focusView(display.id),
     };
@@ -59,8 +65,18 @@ export function DeskPaneList({ actions, children }: { actions: Actions; children
   const views = useMemo((): ListViews | null => {
     if (!list || list.views.length === 0) return null;
     const lines = openedLines(list.views, checkout, actions);
-    return { lines: lines.slice(0, VIEW_LINES), rest: lines.slice(VIEW_LINES), total: lines.length, older: Math.max(0, lines.length - VIEW_LINES), more: false, unseen: lines.some((line) => line.unseen) };
+    return { lines: lines.slice(0, VIEW_LINES), rest: lines.slice(VIEW_LINES), total: lines.length, older: Math.max(0, lines.length - VIEW_LINES), more: false, unseen: lines.some((line) => line.unseen), pick: viewKey };
   }, [list, checkout, actions]);
+  // The line of the tab in front reads as picked, as in a thread's list (`shownLine`): a session's for its tab.
+  const picked = useShellStore(useShallow((s) => {
+    const layout = workspaceViewOf(s.rest)?.layout;
+    const area = layout ? findArea(layout.root, layout.active_area) : null;
+    const front = area?.displays.find((display) => display.id === area.active);
+    if (!list || !view || !layout || !front) return NO_PICK;
+    if (front.card?.kind === "session") return { ...NO_PICK, session: sessionPane(s.rest, front.card)?.id ?? null };
+    if (list.views.some((one) => one.view_id === front.id)) return { ...NO_PICK, line: viewKey(front.id) };
+    return { ...NO_PICK, line: shownLine(list.model, { device_id: view.device_id, path: view.path }, front, (pull) => pullRequestCard(s.rest, pull.url, null)) };
+  }));
   // The head's folder, `파일 · <project>` in its hint, and while the tree shows the list icon that turns the column back.
   const files = (
     <Hint label={tree ? t("panes.lane.toList") : place ? `${t("desk.room.files")} · ${place.project}` : t("desk.room.files")} shortcut={chord}>
@@ -85,13 +101,13 @@ export function DeskPaneList({ actions, children }: { actions: Actions; children
           rail={
             <>
               <ListHead compact name={list.name} label={list.name} files={files} data-pane-list-head={list.pane} data-pane-list-head-compact="true" />
-              <ThreadListRail model={list.model} views={views} picked={NO_PICK} actions={listActions} onUnfold={() => actions.deskListColumn({ list_folded: false })} label={t("panes.lane.opened")} />
+              <ThreadListRail model={list.model} views={views} picked={picked} actions={listActions} onUnfold={() => actions.deskListColumn({ list_folded: false })} label={t("panes.lane.opened")} />
             </>
           }
           onChange={actions.deskListColumn}
         >
           <ListHead mark={<SessionMark agent={list.agent} />} name={list.name} label={list.name} files={files} data-pane-list-head={list.pane} />
-          <ThreadList model={list.model} views={views} picked={NO_PICK} actions={listActions} label={t("panes.lane.opened")} />
+          <ThreadList model={list.model} views={views} picked={picked} actions={listActions} label={t("panes.lane.opened")} />
         </DeskListColumn>
       ) : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>

@@ -5692,6 +5692,19 @@ pub enum DetailItem {
     Record {
         session: crate::links::ledger::SessionIdentity,
     },
+    /// A session itself, its terminal or its conversation, opened beside the
+    /// session or the mission it was pressed in, which stays where it is
+    /// (operator decision 2026-12-15). Named by its terminal, which a move to
+    /// another tab keeps, with the native session it ran last, which finds it
+    /// again in another terminal and is the record the tab turns into once
+    /// the session is gone; the core keeps both current
+    /// (`Runtime::settle_session_cards`).
+    Session {
+        device_id: String,
+        terminal_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<crate::links::ledger::SessionIdentity>,
+    },
     /// A Conductor's mission map, opened from wherever a mission is pressed
     /// outside the mission screen's table (operator decision 2026-11-09,
     /// replacing PRD mission-screen D-09).
@@ -5725,6 +5738,29 @@ pub enum DetailItem {
     /// fixed there (no close, no move, never stored), drawn from the
     /// `automations` section (operator choice 2026-11-24).
     AutomationRun { automation: String, run: u64 },
+}
+
+impl DetailItem {
+    /// Whether the two are one card, which a checkout holds once: a session by
+    /// its terminal, whichever native session each was last told of, and every
+    /// other card by what it names.
+    pub fn same_card(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Session {
+                    device_id,
+                    terminal_id,
+                    ..
+                },
+                Self::Session {
+                    device_id: other_device,
+                    terminal_id: other_terminal,
+                    ..
+                },
+            ) => device_id == other_device && terminal_id == other_terminal,
+            _ => self == other,
+        }
+    }
 }
 
 /// The cards an older build's 보기 slot kept for one pane, waiting to move
@@ -12406,6 +12442,11 @@ mod wire_enum_tests {
             DetailItem::Record {
                 session: session.clone(),
             },
+            DetailItem::Session {
+                device_id: "mac".into(),
+                terminal_id: "t".into(),
+                session: Some(session.clone()),
+            },
             DetailItem::Mission {
                 mission: "mission-1".into(),
             },
@@ -12434,6 +12475,7 @@ mod wire_enum_tests {
             match item {
                 DetailItem::PullRequest { .. }
                 | DetailItem::Record { .. }
+                | DetailItem::Session { .. }
                 | DetailItem::Mission { .. }
                 | DetailItem::Worktrees { .. }
                 | DetailItem::Cost { .. }

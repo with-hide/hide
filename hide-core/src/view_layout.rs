@@ -326,7 +326,8 @@ pub struct Display {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card: Option<crate::model::DetailItem>,
     /// The terminal of a pane with no agent whose link the operator pressed
-    /// to open this (PRD lane-desk-pair-view D-54): the View is that pane's.
+    /// to open this (PRD lane-desk-pair-view D-54), or, on a session's tab,
+    /// of the pane it was opened beside: the View is that pane's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_terminal: Option<crate::view_feedback::LinkTerminal>,
     /// The checkout a View on Desk's desk shows a file of, or a page of

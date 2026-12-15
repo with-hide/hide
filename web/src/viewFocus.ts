@@ -108,7 +108,8 @@ function ownerOf(target: Element | null): KeyboardOwner | null {
   // mission-152) are the tool's (PRD lane-two-columns B13, B16; PRD
   // lane-desk-pair-view D-13).
   const areaId = target.closest<HTMLElement>("[data-view-area-id]")?.dataset.viewAreaId;
-  if (areaId && target.closest('input, textarea, [data-browser-toolbar], [data-document-header], [data-view-feedback-row]')) return { kind: "tool", workspace };
+  // A session's terminal in a View tab takes its keys in a textarea of its own, which is the View's body.
+  if (areaId && !target.closest("[data-terminal-host]") && target.closest('input, textarea, [data-browser-toolbar], [data-document-header], [data-view-feedback-row]')) return { kind: "tool", workspace };
   const lane = target.closest<HTMLElement>("[data-lane]")?.dataset.lane;
   const agentArea = target.closest<HTMLElement>("[data-agent-area-id]")?.dataset.agentAreaId;
   const paneId = target.closest<HTMLElement>("[data-pane-view]")?.dataset.paneView;

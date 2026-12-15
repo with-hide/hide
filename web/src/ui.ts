@@ -406,6 +406,8 @@ type UiStore = {
   deskFind: DeskFind | null;
   /** One pane's conversation choice and bounded thread cache, kept only in this window. */
   paneConversation: { paneId: string; session: string } | null;
+  /** The session's tab on a desk ⌘F opened its bar in (`keyboardSession`); null while the bar is the focused pane's. */
+  findBeside: string | null;
   threadLease: ThreadLease | null;
   /** How far above the window's foot the corner's notices stand: the top of the input boxes drawn there (`noticeFloor.ts`). */
   noticeFloor: number;
@@ -757,6 +759,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setDeskRoom: (change) => set((state) => ({ deskRoom: change(state.deskRoom) })),
   deskFind: null,
   paneConversation: null,
+  findBeside: null,
   threadLease: null,
   noticeFloor: 0,
   setNoticeFloor: (noticeFloor) => set({ noticeFloor }),

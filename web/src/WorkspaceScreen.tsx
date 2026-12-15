@@ -236,6 +236,8 @@ export function WorkspaceScreen({ actions }: { actions: Actions }) {
  */
 function laneEscape(event: React.KeyboardEvent<HTMLElement>, frame: LaneFrame, actions: Actions): void {
   if (event.key !== "Escape" || escapeConsumed(event)) return;
+  // A session's tab is the session's own pane: its terminal's and its conversation's Escape stay theirs.
+  if (event.target instanceof Element && event.target.closest("[data-session-card]")) return;
   if (frame.mode === "expanded") useUiStore.getState().setLaneExpanded(false);
   else if (frame.mode === "overlay" || frame.mode === "docked") {
     if (event.target instanceof Element && event.target.closest("[data-editor-body]")) return;

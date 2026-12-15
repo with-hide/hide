@@ -42,7 +42,7 @@ const cases = [
 ] as const;
 
 const ways = {
-  "a child row or chip, a band Open, a relationship step": (pane: string) => (actions: ReturnType<typeof createActions>) => actions.followRelation("parent", pane, "child"),
+  "a child row or chip of a pane on screen, a band Open, a relationship step": (pane: string) => (actions: ReturnType<typeof createActions>) => actions.followRelation("parent", pane, "child"),
   "an agent row": (pane: string) => (actions: ReturnType<typeof createActions>) => actions.openAgent(pane),
 };
 

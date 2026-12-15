@@ -676,7 +676,7 @@ impl Runtime {
     /// The pane of `tab` that holds the keyboard now, on this machine or
     /// its device: the pane the operator chose, else the one the engine
     /// focuses.
-    fn tab_keyboard_pane(&self, key: &WorkspaceKey, tab: &str) -> Option<String> {
+    pub(super) fn tab_keyboard_pane(&self, key: &WorkspaceKey, tab: &str) -> Option<String> {
         let in_tab = |pane: &String| self.pane_tab(key, pane).as_deref() == Some(tab);
         if key.0 == self.node.as_str() {
             return self
@@ -743,8 +743,12 @@ impl Runtime {
         opener: Option<&crate::model::ViewOpenerSnapshot>,
         sessions: &[(String, SessionIdentity)],
     ) -> Option<String> {
-        if let Some(card) = display.card.as_ref() {
-            return self.detail_owner_pane_among(card, sessions);
+        match display.card.as_ref() {
+            // A session's tab is the session's it was pressed in, never its
+            // own, so focus mode keeps that one at the left.
+            Some(DetailItem::Session { .. }) => return self.link_pane_of(display),
+            Some(card) => return self.detail_owner_pane_among(card, sessions),
+            None => {}
         }
         let agent = match opener {
             Some(opener) => opener.pane_id.clone(),
@@ -756,7 +760,8 @@ impl Runtime {
         agent.or_else(|| self.link_pane_of(display))
     }
 
-    /// The pane whose link opened `display` last (D-54).
+    /// The pane whose link opened `display` last (D-54), or, for a session's
+    /// tab, the pane it was opened beside.
     fn link_pane_of(&self, display: &crate::view_layout::Display) -> Option<String> {
         display
             .link_terminal

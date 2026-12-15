@@ -1504,6 +1504,8 @@ export type StrayHandOff = { request_id: string; checkout_id: string; state: "se
 export type DetailItem =
   | { kind: "pull_request"; workspace_id: string; number: number }
   | { kind: "record"; session: WorkSession }
+  /** A session itself, its terminal or its conversation, opened beside the one it was pressed in: by its terminal, with the native session it ran last (`sessionCard.ts`). */
+  | { kind: "session"; device_id: string; terminal_id: string; session?: WorkSession | null }
   /** A Conductor's mission map, opened wherever a mission is pressed outside the mission screen's table. */
   | { kind: "mission"; mission: string }
   /** A project's worktrees and their disk use, from the Project tool's Git tile (PRD lane-two-columns B30). */
@@ -1528,12 +1530,13 @@ export type DetailItem =
  */
 export type DetailPlace = "here" | "owner" | { pane: string };
 
-/** Whether two 보기 items show the same thing: a record by its session, the rest by their fields. */
+/** Whether two 보기 items show the same thing: a record by its session, a session by its terminal (`DetailItem::same_card`), the rest by their fields. */
 export function sameDetailItem(a: DetailItem | null | undefined, b: DetailItem): boolean {
   if (!a || a.kind !== b.kind) return false;
   switch (a.kind) {
     case "pull_request": return b.kind === "pull_request" && a.workspace_id === b.workspace_id && a.number === b.number;
     case "record": return b.kind === "record" && a.session.device_id === b.session.device_id && a.session.agent === b.session.agent && a.session.session_id === b.session.session_id;
+    case "session": return b.kind === "session" && a.device_id === b.device_id && a.terminal_id === b.terminal_id;
     case "mission": return b.kind === "mission" && a.mission === b.mission;
     case "worktrees": return b.kind === "worktrees" && a.workspace_id === b.workspace_id;
     case "cost": return b.kind === "cost" && a.workspace_id === b.workspace_id;
