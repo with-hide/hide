@@ -56,7 +56,9 @@ fn now_unix_ms() -> u64 {
 /// caller_directory`): through its links, in the spelling paths cross
 /// machines in. `None` for a folder that is gone or cannot be spelled so.
 fn same_spelling(folder: &str) -> Option<String> {
-    let path = hide_platform::path::from_wire(folder).ok()?;
+    let path =
+        hide_platform::path::from_wire(&hide_platform::path::device_folder(folder.to_owned()))
+            .ok()?;
     let canonical = hide_platform::fs::identity::canonical(&path).ok()?;
     hide_platform::path::to_wire(&canonical).ok()
 }
@@ -753,6 +755,86 @@ pub(crate) mod tests {
     enum Drawn {
         Output(String, Vec<u8>, bool),
         Forgot(String),
+    }
+
+    /// A holder reports a pane's start folder in wire spelling. Read a
+    /// real child's directory independently and compare it to what a
+    /// folder check on this machine would have allowed.
+    #[test]
+    fn a_guest_panes_working_folder_matches_the_checked_folder() {
+        use std::io::BufRead;
+        use std::process::{Command, Stdio};
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("Folder with a long name");
+        std::fs::create_dir(&folder).unwrap();
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = Command::new("cmd.exe");
+            command.args(["/d", "/q", "/k", "echo ready"]);
+            command
+        };
+        #[cfg(unix)]
+        let mut command = {
+            let mut command = Command::new("sh");
+            command.args(["-c", "echo ready; read done"]);
+            command
+        };
+        let mut child = command
+            .current_dir(&folder)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut ready = String::new();
+        let read = std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut ready);
+        let observed = hide_platform::process::observed_cwd_of(child.id());
+        drop(child.stdin.take());
+        let _ = child.kill();
+        child.wait().unwrap();
+        read.unwrap();
+        assert_eq!(ready.trim(), "ready");
+        let observed = observed.unwrap();
+        let reported = hide_platform::path::to_wire(&observed).unwrap();
+        let check = |path: &std::path::Path| {
+            let root = hide_host::register::check(path, None, home.path())
+                .unwrap()
+                .root;
+            let pane = same_spelling(&reported).unwrap();
+            assert!(
+                hide_platform::path::same_device_folder(&pane, &root),
+                "{pane} vs {root}"
+            );
+            let alias = same_spelling(path.to_str().unwrap()).unwrap();
+            assert!(
+                hide_platform::path::same_device_folder(&alias, &root),
+                "{alias} vs {root}"
+            );
+        };
+        check(&folder);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let long = hide_platform::fs::identity::canonical(&folder).unwrap();
+            let mut alternate = long.to_str().unwrap().to_owned();
+            alternate[..1].make_ascii_lowercase();
+            check(std::path::Path::new(&alternate));
+            check(std::path::Path::new(&format!(r"\\?\{alternate}")));
+            // %~fsI returns the full name when 8.3 generation is off.
+            let short = Command::new("cmd.exe")
+                .current_dir(&folder)
+                .args(["/d", "/q", "/u", "/c"])
+                .raw_arg("for %I in (.) do @echo %~fsI")
+                .output()
+                .unwrap();
+            assert!(short.status.success());
+            let units: Vec<_> = short
+                .stdout
+                .chunks_exact(2)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .collect();
+            let short = String::from_utf16(&units).unwrap();
+            check(std::path::Path::new(short.trim()));
+        }
     }
 
     /// The screens' hub, as what reached it in order.

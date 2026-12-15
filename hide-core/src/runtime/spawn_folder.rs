@@ -267,7 +267,13 @@ impl Runtime {
             .iter()
             .filter(|guest| guest.key == key)
             .flat_map(|guest| &guest.panes)
-            .any(|row| row.pane == pane && row.folder.as_deref() == Some(path))
+            .any(|row| {
+                row.pane == pane
+                    && row
+                        .folder
+                        .as_deref()
+                        .is_some_and(|folder| hide_platform::path::same_device_folder(folder, path))
+            })
             .then_some(())
             .ok_or_else(|| "spawn_project_loading".into())
     }
