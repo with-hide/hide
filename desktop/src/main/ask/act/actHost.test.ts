@@ -1805,6 +1805,11 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
     // A password box is never known to be none, wherever it stands.
     const secure = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void snapshot.tree.children!.push({ role: "tablist", children: [{ ...tab, states: ["secure"] }] }));
     expect([secure.mouse, secure.outcome.code]).toEqual([[], "draft_pending"]);
+    // Nor is one in a bar that has a size, or opens no menu.
+    for (const box of [{ ...tab, bounds: { x: 0, y: 0, width: 90, height: 20 } }, { ...search, available_actions: ["Click", "SetValue", "TypeText"] }]) {
+      const unread = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void snapshot.tree.children![0]!.children!.push(box));
+      expect([unread.mouse, unread.outcome.code]).toEqual([[], "draft_pending"]);
+    }
   });
 
   const drafts: Record<string, (snapshot: AdSnapshot) => void> = {
