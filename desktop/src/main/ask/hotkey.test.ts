@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AskHotkey, AskSwitch, askAccelerator, askHotkeyFile } from "./hotkey";
 
 const dirs: string[] = [];
@@ -92,7 +92,7 @@ describe("the switch", () => {
     const { turn, done, shortcuts, events } = labs();
     expect(turn.start()).toBe("off");
     expect([done, shortcuts.registered.size, events]).toEqual([[], 0, []]);
-    expect(turn.status()).toEqual({ on: false, chord: "⌘⇧Space", taken: false });
+    expect(turn.status()).toEqual({ on: false, chord: "⌘⇧Space", taken: false, unsaved: false });
   });
 
   it("keeps someone who had turned it on before turned on", () => {
@@ -110,14 +110,29 @@ describe("the switch", () => {
     expect(done).toEqual(["on", "told true false", "told true false", "off", "told false false"]);
   });
 
+  // Review of #4017: a full disk kept the old choice, and the switch showed the new one as kept.
+  it("turns off for this run and says so when the choice cannot be kept, until one can", () => {
+    const { turn, shortcuts, file } = labs([], '{"on":true}');
+    turn.start();
+    const write = vi.spyOn(fs, "writeFileSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error("no space left"), { code: "ENOSPC" });
+    });
+    turn.set(false);
+    expect([turn.status(), shortcuts.registered.size]).toEqual([{ on: false, chord: "⌘⇧Space", taken: false, unsaved: true }, 0]);
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ on: true });
+    write.mockRestore();
+    turn.set(false);
+    expect([turn.status().unsaved, JSON.parse(fs.readFileSync(file, "utf8"))]).toEqual([false, { on: false }]);
+  });
+
   it("goes back to off and says the chord is taken, making nothing, until it can be turned on", () => {
     const held = ["Command+Shift+Space"];
     const { turn, done } = labs(held);
     turn.start();
     turn.set(true);
-    expect([turn.status(), done]).toEqual([{ on: false, chord: "⌘⇧Space", taken: true }, ["told false true"]]);
+    expect([turn.status(), done]).toEqual([{ on: false, chord: "⌘⇧Space", taken: true, unsaved: false }, ["told false true"]]);
     held.length = 0;
     turn.set(true);
-    expect([turn.status(), done.slice(1)]).toEqual([{ on: true, chord: "⌘⇧Space", taken: false }, ["on", "told true false"]]);
+    expect([turn.status(), done.slice(1)]).toEqual([{ on: true, chord: "⌘⇧Space", taken: false, unsaved: false }, ["on", "told true false"]]);
   });
 });

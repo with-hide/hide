@@ -487,6 +487,28 @@ it("drops a waiting send when the same window is read again before its read ends
   expect(box().value).toBe("뭐야");
 });
 
+// Review of #4017: dragging another region left the pick before it, and its send went as its read ended, before the drag was let go.
+it("sends nothing for the pick left by a drag, waiting or on its way, and keeps the words for the next", async () => {
+  await render();
+  const reading = { ...ready("p1"), state: "reading" as const, bundle: null };
+  await act(async () => push(reading));
+  await type("뭐야");
+  await press("Enter");
+  await act(async () => push({ ...reading, folded: true }));
+  await act(async () => push({ ...ready("p1"), folded: true }));
+  expect(calls.sends).toEqual([]);
+  await act(async () => push(ready("p1", "Slack", 1)));
+  expect([calls.sends, box().value]).toEqual([[], "뭐야"]);
+  // A send already on its way ends no pick that is being dragged.
+  const deskThreadCall = await import("../deskThreadCall");
+  let answer!: (value: unknown) => void;
+  vi.spyOn(deskThreadCall, "callDeskThreads").mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)) as never);
+  await press("Enter");
+  await act(async () => push({ ...ready("p1", "Slack", 1), folded: true }));
+  await act(async () => answer({ ok: true, value: { thread: 4, item: 9 } }));
+  expect(bridge.endPicking).not.toHaveBeenCalled();
+});
+
 it("keys a send by its words and pick, never by Enter or ⌘Enter", async () => {
   calls.answers.push({ ok: false, code: "socket_closed" }, { ok: false, code: "socket_closed" });
   await render();

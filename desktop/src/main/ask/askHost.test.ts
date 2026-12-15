@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_TYPED_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ASK_GET_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_TYPED_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import type { AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 
 // A stand-in Electron: windows that record what they are sent, the IPC handlers the host registers, one display.
-const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], cursor: { x: 0, y: 0 } }));
+const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], cursor: { x: 0, y: 0 }, displaysChanged: new Map<string, (event: unknown, display: unknown, changed: string[]) => void>() }));
 type FakeWindow = { page: Record<string, (...args: unknown[]) => void>; ignoring: unknown[]; heard: Record<string, () => void>; bounds: AdRect; options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; opacity: number; minimized: boolean; onTop: boolean; focused: boolean; webContents: unknown };
 vi.mock("electron", () => {
   class BrowserWindow {
@@ -60,7 +60,7 @@ vi.mock("electron", () => {
     BrowserWindow,
     ipcMain: { on: (channel: string, handler: (...args: unknown[]) => void) => world.ipc.set(channel, handler) },
     nativeTheme: { shouldUseDarkColors: false },
-    screen: { getAllDisplays: () => Array.from({ length: world.displays }, (_, index) => ({ ...display, id: index + 1, bounds: { ...display.bounds, x: index * display.bounds.width } })), getDisplayMatching: () => display, getDisplayNearestPoint: () => display, getPrimaryDisplay: () => display, getCursorScreenPoint: () => world.cursor, on: () => undefined, screenToDipRect: same, dipToScreenRect: same },
+    screen: { getAllDisplays: () => Array.from({ length: world.displays }, (_, index) => ({ ...display, id: index + 1, bounds: { ...display.bounds, x: index * display.bounds.width } })), getDisplayMatching: () => display, getDisplayNearestPoint: () => display, getPrimaryDisplay: () => display, getCursorScreenPoint: () => world.cursor, on: (name: string, run: (event: unknown, display: unknown, changed: string[]) => void) => void world.displaysChanged.set(name, run), screenToDipRect: same, dipToScreenRect: same },
     globalShortcut: { register: () => true, unregister: () => undefined },
     systemPreferences: { isTrustedAccessibilityClient: () => true, getMediaAccessStatus: () => "granted" },
     shell: { openExternal: (url: string) => (world.opened.push(url), Promise.resolve()) },
@@ -140,6 +140,8 @@ function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<voi
   return { host, reads, order, frames, updates, drawn, hover, click, drag, typed, pageDrew, endPicking, closePick, openSettings, card, ask, logged };
 }
 
+// A test that ends early still leaves the real clock to the next.
+afterEach(() => void vi.useRealTimers());
 beforeEach(() => {
   world.displays = 1;
   world.overlayFailsAt = 0;
@@ -294,6 +296,106 @@ describe("a press", () => {
     second.host.cool();
   });
 
+  // Review of #4017: the empty click was taken for the pick, and the region under it was never read.
+  it("keeps a region dragged before the window list when a click after it turns out to be on no window", async () => {
+    const listing = deferred<AdWindow[]>();
+    world.screenSources = Promise.resolve([{ display_id: "1", id: "screen:1:0", thumbnail: picture("screen") }]);
+    const { host, updates, drag, click, reads, frames } = setup({ list: listing.promise });
+    const pressing = host.press();
+    await shown();
+    drag(900, 200, 1000, 300);
+    click(1600, 1000);
+    listing.resolve([CHAT, BROWSER]);
+    await pressing;
+    frames.resolve(new Map());
+    reads.get("w-2")!.resolve(tree("hi"));
+    await flush();
+    await flush();
+    expect(updates().at(-1)).toMatchObject({ state: "ready", target: { kind: "region", app: "Browser" } });
+    host.cool();
+  });
+
+  // Review of #4017: Windows' list reaches past the frame a person sees, so a region beside a window was read as that
+  // window's while its picture showed the one behind.
+  it("gives a region, or a click before the list, to the window seen there once Windows' frames are in, as the same pick", async () => {
+    const back = win("w-3", "Behind", { x: 400, y: 100, width: 700, height: 400 });
+    for (const how of ["region", "click"] as const) {
+      world.windows.length = 0;
+      world.ipc.clear();
+      const listing = deferred<AdWindow[]>();
+      const { host, reads, frames, updates, drag, click } = setup({ list: listing.promise });
+      const pressing = host.press();
+      await shown();
+      if (how === "region") drag(695, 160, 750, 210);
+      else click(695, 160);
+      listing.resolve([CHAT, back]);
+      await pressing;
+      expect(updates().at(-1)!.target!.app).toBe("Chat");
+      const pick = updates().at(-1)!.pick;
+      frames.resolve(new Map([["w-1", { x: 109, y: 100, width: 582, height: 391 }]]));
+      await flush();
+      expect([how, updates().at(-1)!.target!.app, updates().at(-1)!.pick === pick]).toEqual([how, "Behind", how === "region"]);
+      reads.get("w-1")!.resolve(tree("front"));
+      reads.get("w-3")!.resolve(tree("behind"));
+      await flush();
+      await flush();
+      expect(updates().filter((update) => update.state === "ready").every((update) => update.target!.app === "Behind")).toBe(true);
+      host.cool();
+    }
+  });
+
+  it("ends a pick whole when the displays change under it, and not for the work area alone", async () => {
+    const { host, ask, updates } = setup({ focus: true });
+    host.warm();
+    await host.press();
+    const changed = world.displaysChanged.get("display-metrics-changed")!;
+    changed({}, {}, ["workArea"]);
+    expect([ask().visible, ask().focused]).toEqual([true, true]);
+    changed({}, {}, ["bounds", "workArea"]);
+    // The keyboard goes back with the window, and the next press starts over.
+    expect([ask().visible && !ask().minimized, ask().focused, updates().at(-1)!.picking]).toEqual([false, false, false]);
+    await host.press();
+    expect([ask().visible, updates().at(-1)]).toEqual([true, expect.objectContaining({ state: "choosing", picking: true })]);
+    host.cool();
+  });
+
+  it("makes the overlay again when its page went, waiting or in a pick, and gives the keyboard back", async () => {
+    const live = () => world.windows.filter((window) => window.options.focusable === false && !window.destroyed);
+    const { host, ask } = setup({ focus: true });
+    host.warm();
+    await flush();
+    const [waiting] = live();
+    waiting!.page["render-process-gone"]!({}, { reason: "crashed" });
+    expect(live()).toEqual([]);
+    await host.press();
+    const [shownOne] = live();
+    expect(shownOne).not.toBe(waiting);
+    shownOne!.page["render-process-gone"]!({}, { reason: "crashed" });
+    expect([live(), ask().focused, world.notified]).toEqual([[], false, ["ask-failed"]]);
+    host.cool();
+  });
+
+  it("fails a press whose small window never drew, which would hold the keyboard unseen", async () => {
+    vi.useFakeTimers();
+    const { host, ask, updates, pageDrew, logged } = setup({ focus: true });
+    const late = async (drew: boolean) => {
+      const pressing = host.press();
+      await vi.advanceTimersByTimeAsync(100);
+      await pressing;
+      if (drew) pageDrew((updates().at(-1) as unknown as { session: string }).session);
+      await vi.advanceTimersByTimeAsync(20_000);
+    };
+    await late(true);
+    expect([ask().focused, world.notified]).toEqual([true, []]);
+    host.cool();
+    const held = ask();
+    await late(false);
+    expect([held.destroyed, held.focused, world.notified]).toEqual([true, false, ["ask-failed"]]);
+    expect(logged).toContainEqual(["ask.pick_failed", { reason: "page_late" }]);
+    host.cool();
+    vi.useRealTimers();
+  });
+
   it("folds the card while a drag runs, lets the mouse through it, and unfolds it where the drag was let go", async () => {
     const { host, updates, click, ask, drag } = setup();
     await host.press();
@@ -308,16 +410,17 @@ describe("a press", () => {
   });
 
   it("picks again on another click, under a new pick number, and moves the card there", async () => {
-    const { host, updates, click, ask } = setup();
+    const { host, updates, click, ask, order } = setup();
     await host.press();
     click(300, 300, "w-1");
     const first = ask().bounds;
     click(1000, 300, "w-2");
     expect(updates().filter((update) => update.state === "reading").map((update) => [update.pick, update.target!.app])).toEqual([[1, "Chat"], [2, "Browser"]]);
     expect(ask().bounds).not.toEqual(first);
-    // The same window again is no new pick.
+    // The same window again is a pick too: its picture may have been left out, or a send may wait on it (review of #4017).
     click(1010, 310, "w-2");
-    expect(updates().at(-1)!.pick).toBe(2);
+    expect(updates().at(-1)).toMatchObject({ pick: 3, state: "reading", target: { app: "Browser" } });
+    expect(order).toEqual(["w-1", "w-2"]);
     host.cool();
   });
 
@@ -494,8 +597,10 @@ describe("a press", () => {
     world.overlayFailsAt = 2;
     const { host, logged, ask } = setup();
     const live = () => world.windows.filter((window) => window.options.focusable === false && !window.destroyed);
-    expect(() => host.warm()).toThrow("overlay");
+    // The app's start and the switch go on; the press makes it again and says so if it cannot (review of #4017).
+    host.warm();
     expect(live()).toHaveLength(0);
+    expect(logged.map(([event]) => event)).toContain("ask.warm_failed");
     host.warm();
     expect(live()).toHaveLength(2);
     host.cool();
@@ -686,7 +791,7 @@ describe("a press", () => {
   });
 
   it("leaves no window of its own once the switch goes off, and makes none before it is on", async () => {
-    const { host, hover } = setup();
+    const { host, hover, ask } = setup();
     expect(world.windows).toEqual([]);
     host.attached();
     expect(world.windows).toEqual([]);
@@ -696,6 +801,13 @@ describe("a press", () => {
     host.turnOff();
     expect(world.windows.length).toBeGreaterThan(0);
     expect(world.windows.filter((window) => !window.destroyed)).toEqual([]);
+    // What the last pick showed is gone with them: a page made when it is turned on again is told nothing.
+    world.windows.length = 0;
+    host.warm();
+    const reply = { send: vi.fn() };
+    world.ipc.get(ASK_GET_CHANNEL)!({ sender: Object.assign(ask().webContents as object, reply), senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } });
+    expect(reply.send).not.toHaveBeenCalled();
+    host.turnOff();
   });
 
   for (const first of ["text", "frames"] as const) {

@@ -29,6 +29,9 @@ test("Ask with a hotkey leaves nothing in the app until it is turned on in Labs,
     const launched = await launchShell({ ...stack.run.env, HIDE_AGENT_DESKTOP_PATH: reader });
     app = launched.app;
     const page = launched.page;
+    // Settings asks for the switch on every system; one without the feature answers none rather than refusing.
+    const failed: string[] = [];
+    page.on("pageerror", (error) => failed.push(error.message));
     await enterWorkspace(page, "fixture");
     expect(await traces(app)).toEqual(NONE);
 
@@ -37,6 +40,7 @@ test("Ask with a hotkey leaves nothing in the app until it is turned on in Labs,
     const labs = page.locator('[data-settings-tab="labs"]');
     if (process.platform === "linux") {
       await expect(labs).toHaveCount(0);
+      expect(failed).toEqual([]);
       return;
     }
     await labs.click();

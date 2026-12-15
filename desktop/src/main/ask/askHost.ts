@@ -127,6 +127,12 @@ type Session = {
   voided: boolean;
   /** Bumped by each click or drag of the operator's, never by a frame arriving: a read finishes only for the pick it began for. */
   pick: number;
+  /** Bumped by each read that begins: only the newest one's answer is the pick's. */
+  turn: number;
+  /** A click that decided its window before anything was outlined, for the frames to check on Windows. */
+  unseen: Point | null;
+  /** What this press still waits for before the operator can pick and type. */
+  awaiting: Set<"overlay" | "page">;
   reads: Map<string, Promise<WindowRead>>;
   /** Resolved snapshots per window, kept to refresh element hit boxes when Windows DWM frames arrive. */
   snapshots: Map<string, AdSnapshot>;
@@ -168,6 +174,11 @@ const MAX_WINDOWS = 16;
 const FACE_AFTER_CAPTURE_MS = 40;
 /** A page that has not said it drew nothing by then is put away all the same; it is drawn again before it shows. */
 const PARK_DEADLINE_MS = 400;
+/**
+ * A press whose overlay has not shown or whose small window has not drawn by then has failed: the keyboard is with a
+ * window nobody sees. Well past a page still loading from a core that just started.
+ */
+const READY_DEADLINE_MS = 8_000;
 /** A quit waits this long at most for the pick's children to exit and their state to go. */
 const STOP_DEADLINE_MS = 3_000;
 
@@ -204,6 +215,8 @@ export class AskHost {
   private readonly cleared = new Map<Overlay, () => void>();
   private last: AskUpdate | null = null;
   private watchingDisplays = false;
+  /** Ends a press that never became ready (`READY_DEADLINE_MS`). */
+  private late: NodeJS.Timeout | undefined;
   /** macOS asks for its permissions once per launch, at the first press that lacks them (D6). */
   private asked = false;
 
@@ -213,7 +226,10 @@ export class AskHost {
     });
     // Only once the page has drawn this press may its window show: it could still hold an earlier press's card.
     ipcMain.on(ASK_DRAWN_CHANNEL, (event, session: unknown) => {
-      if (this.fromAsk(event) && this.last?.session === session) this.ask?.setOpacity(1);
+      if (!this.fromAsk(event) || this.last?.session !== session) return;
+      this.ask?.setOpacity(1);
+      const picking = this.session;
+      if (picking && picking.id === session) this.arrived(picking, "page");
     });
     ipcMain.on(ASK_TYPED_CHANNEL, (event) => {
       if (this.fromAsk(event)) this.typed();
@@ -292,15 +308,29 @@ export class AskHost {
     const session: Session = {
       id: `ask-${capturedAt}-${(sessions += 1)}`, generation: this.generation, capturedAt, coords, pointer: screen.getCursorScreenPoint(),
       windows: null, listed: new Map(), shots: none, pictures: none, icons: new Map(), frames: null, displays: displays.map((display) => coords.toNative(display.bounds)),
-      target: null, outlined: null, clickedAt: null, face: false, dragging: false, place: null, above: false, voided: false, pick: 0, reads: new Map(), snapshots: new Map(), elements: new Map(),
+      target: null, outlined: null, clickedAt: null, face: false, dragging: false, place: null, above: false, voided: false, pick: 0, turn: 0, unseen: null, awaiting: new Set(["overlay", "page"]), reads: new Map(), snapshots: new Map(), elements: new Map(),
     };
     this.session = session;
+    this.late = setTimeout(() => this.neverReady(session), READY_DEADLINE_MS);
     try {
       await this.begin(session, url, displays);
     } catch (error) {
       this.deps.log.event("ask.press_failed", { code: error instanceof Error ? error.name : "other" });
       if (this.session === session) this.failPick("press");
     }
+  }
+
+  /** A part of the press is ready; with both, nothing is late. */
+  private arrived(session: Session, part: "overlay" | "page"): void {
+    session.awaiting.delete(part);
+    if (session.awaiting.size === 0) clearTimeout(this.late);
+  }
+
+  private neverReady(session: Session): void {
+    if (this.session !== session) return;
+    const page = session.awaiting.has("page");
+    this.failPick(page ? "page_late" : "overlay_late");
+    if (page) this.dropAsk();
   }
 
   /** The face, the keyboard and what the press takes of the screen, in the system's order (see the top of this file). */
@@ -371,14 +401,22 @@ export class AskHost {
       // Windows' frames come later than the list; the outline and the hits follow them once they are in.
       void session.frames.then((map) => this.applyFrames(session, map));
     }
-    // What the operator did before the list was in is decided by it: the window they clicked, or whose region they dragged.
+    // What the operator did before the list was in is decided by it: the window they clicked, or whose region they
+    // dragged; a click that turns out to be on no window leaves the region as it was.
     const { clickedAt, target } = session;
-    if (clickedAt) this.clicked(clickedAt, windowAt(windows, this.native(session, clickedAt))?.id ?? null, null);
-    else if (target?.kind === "region") {
-      session.target = { ...target, window: regionWindow(windows, target.from, target.region) };
-      void this.read(session);
-    }
+    session.clickedAt = null;
+    const under = clickedAt && windowAt(windows, this.native(session, clickedAt));
+    if (under) {
+      session.unseen = clickedAt;
+      this.retarget(session, { kind: "window", window: under }, clickedAt!);
+    } else if (target?.kind === "region") this.own(session, target, windows);
     this.drawOverlays(session);
+  }
+
+  /** Whose window a region is over, by the windows as they stand in `windows`, and its read from there: still the operator's one pick. */
+  private own(session: Session, target: Target & { kind: "region" }, windows: readonly PickWindow[]): void {
+    session.target = { ...target, window: regionWindow(windows, target.from, target.region) };
+    void this.read(session);
   }
 
   /** The windows' own pictures and icons, kept only for the windows a pick can take. */
@@ -390,19 +428,34 @@ export class AskHost {
     return taken?.pictures ?? null;
   }
 
-  /** The hotkey is on: the overlay and the small window are made now, so a press only draws and shows them; a display change makes the overlay again. */
+  /**
+   * The hotkey is on: the overlay and the small window are made now, so a press only draws and shows them; a display
+   * change makes the overlay again. One that cannot be made now is logged and made at the press, which says so if it
+   * cannot then either: neither the app's start nor the switch waits on it.
+   */
   warm(): void {
+    try {
+      this.make();
+    } catch (error) {
+      this.deps.log.event("ask.warm_failed", { code: error instanceof Error ? error.name : "other" });
+    }
+  }
+
+  private make(): void {
     this.warmed = true;
     if (!this.watchingDisplays) {
       this.watchingDisplays = true;
       const remake = () => {
         if (!this.warmed) return;
+        // A pick under way cannot go on over displays that changed: it goes whole, and the keyboard goes back.
+        if (this.session) this.close("displays");
         this.cool();
         this.warm();
       };
       screen.on("display-added", remake);
       screen.on("display-removed", remake);
-      screen.on("display-metrics-changed", remake);
+      // The Dock or a full-screen app's menu bar moves the work area alone, which the overlay does not follow.
+      screen.on("display-metrics-changed", (_event, _display, changed) => changed.some((metric) => metric !== "workArea") && remake());
     }
     this.warmAsk();
     if (this.overlays.length > 0) return;
@@ -513,7 +566,8 @@ export class AskHost {
    * page tests the point against what it drew, in DIPs, and testing it again
    * here in native units could land on a neighbour at an edge (125 %, 150 %).
    * Before the window list is in nothing is outlined, and the click waits for
-   * it; a click on no window (the desktop) picks nothing.
+   * it; a click on no window (the desktop) picks nothing. Every click is a pick of its own, on what is picked already
+   * too: its picture may have been left out with `✕`, or a send may wait on it. What was read of its window stands.
    */
   private clicked(at: Point, windowId: string | null, elementId: string | null): void {
     const session = this.session!;
@@ -523,9 +577,6 @@ export class AskHost {
     const hit = elementId !== null ? session.elements.get(window.id)?.find((element) => element.id === elementId) : undefined;
     if (elementId !== null && !hit) return this.voidPick(session, window, "", at);
     const target: Target = hit ? { kind: "element", window, element: hit } : { kind: "window", window };
-    const before = session.voided ? null : session.target;
-    // What is picked already is picked again only after a void, when nothing stands for it.
-    if (before?.window.id === window.id && before.kind === target.kind && (before.kind !== "element" || before.element.id === hit?.id)) return;
     this.retarget(session, target, at);
   }
 
@@ -536,6 +587,7 @@ export class AskHost {
    */
   private voidPick(session: Session, window: PickWindow, role: string, at: Point | null): void {
     session.pick += 1;
+    session.turn += 1;
     session.voided = true;
     session.target = { kind: "window", window };
     this.deps.log.event("ask.pick_stale", {});
@@ -650,9 +702,10 @@ export class AskHost {
   /** Reads the pick: its window's text with its picture, as one bundle. */
   private async read(session: Session): Promise<void> {
     let target = session.target!;
-    // Current while the pick it began for is the session's pick: a frame arriving redraws the target without making it another pick.
-    const pick = session.pick;
-    const current = () => this.session === session && session.pick === pick && session.generation === this.generation;
+    // Current until another read of the session begins, for another pick or for a region found to be another window's; a
+    // frame arriving redraws the target without either.
+    const turn = (session.turn += 1);
+    const current = () => this.session === session && session.turn === turn && session.generation === this.generation;
     this.sendReading(session, target);
     // Whose window a region is over waits for the window list, which reads it again (`list`).
     if (!session.windows) return;
@@ -732,7 +785,16 @@ export class AskHost {
         const refreshed = session.elements.get(window.id)?.find((el) => el.id === target.element.id);
         if (!refreshed) return this.voidPick(session, window, target.element.role, null);
         session.target = { kind: "element", window, element: refreshed };
-      } else session.target = { ...target, window };
+      } else if (target.kind === "region") {
+        // The list's bounds reach past the frame a person sees, so a region or a click beside a window was taken for its.
+        const owner = regionWindow(windows, target.from, target.region);
+        if (owner.id !== window.id) this.own(session, target, windows);
+        else session.target = { ...target, window };
+      } else {
+        const owner = session.unseen && windowAt(windows, this.native(session, session.unseen));
+        if (owner && owner.id !== window.id) return this.retarget(session, { kind: "window", window: owner }, session.unseen!);
+        session.target = { ...target, window };
+      }
     }
     this.drawOverlays(session);
   }
@@ -761,9 +823,10 @@ export class AskHost {
    * pick (`park`), Escape is released, and the small window stays for the
    * answer (`sent`) or goes too (`close`).
    */
-  private endPicking(why: "sent" | "escape" | "page" | "settings" | "closed" | "failed" | "load_failed" | "page_gone"): void {
+  private endPicking(why: "sent" | "escape" | "page" | "settings" | "closed" | "failed" | "load_failed" | "page_gone" | "displays"): void {
     const session = this.session;
     this.session = null;
+    clearTimeout(this.late);
     this.generation += 1;
     this.deps.reader.cancel();
     this.deps.stack?.cancel();
@@ -808,7 +871,7 @@ export class AskHost {
     overlay.window.webContents.send(PICK_STATE_CHANNEL, null);
   }
 
-  private close(why: "escape" | "page" | "load_failed" | "page_gone"): void {
+  private close(why: "escape" | "page" | "load_failed" | "page_gone" | "displays"): void {
     this.endPicking(why);
     if (this.askOut()) this.putAway(this.ask!);
   }
@@ -894,6 +957,13 @@ export class AskHost {
       }
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       window.webContents.on("will-navigate", (event) => event.preventDefault());
+      // A page that went leaves its window, which would take every click and draw nothing: the next press makes all again.
+      window.webContents.on("render-process-gone", (_event, details) => {
+        if (!this.overlays.some((overlay) => overlay.window === window)) return;
+        this.deps.log.event("ask.overlay_gone", { reason: details.reason });
+        if (this.session) this.failPick("overlay_gone");
+        else this.destroyOverlays();
+      });
     } catch (error) {
       window.destroy();
       throw error;
@@ -920,7 +990,7 @@ export class AskHost {
   /** Draws the press on every display's overlay and shows it, without taking the keyboard; one that cannot show fails the pick. */
   private async showOverlays(session: Session): Promise<void> {
     try {
-      this.warm();
+      this.make();
     } catch {
       // The overlay could not be made (again: a pick's end could not remake it either): this pick ends and says so.
       this.failPick("overlay");
@@ -942,6 +1012,7 @@ export class AskHost {
         overlay.window.moveTop();
       } else overlay.window.showInactive();
     }
+    this.arrived(session, "overlay");
     this.deps.log.event("ask.overlay_shown", { after_ms: Date.now() - session.capturedAt, displays: this.overlays.length });
     // Shown after the overlay, the small window stays above it.
     this.ask?.moveTop();
@@ -1070,6 +1141,8 @@ export class AskHost {
     const ask = this.ask;
     this.ask = null;
     this.askUrl = null;
+    // What it showed, a picture and a window's text, goes with it.
+    this.last = null;
     this.askHeight = ASK_WINDOW.initialHeight;
     if (ask && !ask.isDestroyed()) ask.destroy();
   }

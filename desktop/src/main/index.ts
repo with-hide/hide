@@ -148,6 +148,9 @@ if (!app.requestSingleInstanceLock()) {
     showMenu(resolved.registry);
   });
 
+  // Settings asks on every system; one without the feature has no switch, so it answers none and the page is not there.
+  const shell = host.serveAskHotkey(() => askSwitch?.status() ?? null, (on) => askSwitch?.set(on));
+
   app.whenReady().then(
     () => {
       // `hide app` reaches the act module through the host's gateway on every system; with none it refuses `unsupported_os`.
@@ -231,7 +234,6 @@ if (!app.requestSingleInstanceLock()) {
         hotkey = new AskHotkey(globalShortcut, askAccelerator(process.platform), askHotkeyFile(app.getPath("userData")), log, () => void ask?.press());
         // The small window's page is loaded from the core before a press needs it.
         host.listenAttached(() => ask?.attached());
-        const shell = host.serveAskHotkey(() => askSwitch?.status() ?? null, (on) => askSwitch?.set(on));
         askSwitch = new AskSwitch(hotkey, chord, {
           // The overlay and the small window are kept ready only while the chord can open them.
           on: () => {

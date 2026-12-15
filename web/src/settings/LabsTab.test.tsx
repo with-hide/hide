@@ -41,20 +41,27 @@ it("draws nothing in a browser tab or an app without the feature", async () => {
 });
 
 it("shows the app's own switch, turns it, and follows the app wherever it was turned", async () => {
-  const container = await page(true, { on: false, chord: "⌘⇧Space", taken: false });
+  const container = await page(true, { on: false, chord: "⌘⇧Space", taken: false, unsaved: false });
   const toggle = container.querySelector<HTMLElement>('[role="switch"]')!;
   expect([toggle.getAttribute("aria-checked"), container.querySelector("kbd")!.textContent]).toEqual(["false", "⌘⇧Space"]);
   await act(async () => toggle.click());
   expect(app.set).toHaveBeenCalledExactlyOnceWith(true);
   // The switch is the app's: it moves when the app says so.
   expect(toggle.getAttribute("aria-checked")).toBe("false");
-  await act(async () => app.tell({ on: true, chord: "⌘⇧Space", taken: false }));
+  await act(async () => app.tell({ on: true, chord: "⌘⇧Space", taken: false, unsaved: false }));
   expect(toggle.getAttribute("aria-checked")).toBe("true");
 });
 
 it("says on its row why it stayed off when another app holds the chord", async () => {
-  const container = await page(true, { on: false, chord: "Ctrl+Shift+Space", taken: true });
+  const container = await page(true, { on: false, chord: "Ctrl+Shift+Space", taken: true, unsaved: false });
   expect(container.querySelector("[data-ask-hotkey-taken]")!.textContent).toBe("Another app uses Ctrl+Shift+Space, so this stays off.");
-  await act(async () => app.tell({ on: false, chord: "Ctrl+Shift+Space", taken: false }));
+  await act(async () => app.tell({ on: false, chord: "Ctrl+Shift+Space", taken: false, unsaved: false }));
   expect(container.querySelector("[data-ask-hotkey-taken]")).toBeNull();
+});
+
+it("says on its row that a choice could not be kept", async () => {
+  const container = await page(true, { on: false, chord: "Ctrl+Shift+Space", taken: false, unsaved: true });
+  expect(container.querySelector("[data-ask-hotkey-unsaved]")!.textContent).toBe("This choice could not be saved, so it goes back when Hide restarts.");
+  await act(async () => app.tell({ on: false, chord: "Ctrl+Shift+Space", taken: false, unsaved: false }));
+  expect(container.querySelector("[data-ask-hotkey-unsaved]")).toBeNull();
 });

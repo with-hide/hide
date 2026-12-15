@@ -167,7 +167,9 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   // Nothing is picked yet: a question waits for the operator to point at what it is about.
   const choosing = update?.picking === true && update.state === "choosing";
   const folded = update?.folded === true;
-  const pickKey = target ? `${target.session}:${target.pick}` : null;
+  // While another region is dragged the pick before it is no longer the one in front: a send that waits on it, or whose
+  // answer is still to come, is of a pick the operator has left.
+  const pickKey = folded ? "folded" : target ? `${target.session}:${target.pick}` : null;
   // The press and the pick the window shows now and how many times it hid, read when a send's answer comes: an answer
   // to a send from before any of them moved touches nothing of what is in front (review S1).
   const now = useRef<{ press: string | null; pick: string | null; hid: number }>({ press: null, pick: null, hid: 0 });
