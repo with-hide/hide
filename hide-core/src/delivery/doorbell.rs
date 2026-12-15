@@ -2078,9 +2078,13 @@ impl NotClear {
 /// an agent with a composer declaration shows its composer empty now, since
 /// a delayed state update may cover a key the draft record has not seen
 /// (docs/delivery.md, Reading the composer). `forced` reads the composer of
-/// every kind, so one with no declaration is not clear. A refusal is held
-/// and tried again on the caller's bounded retry.
+/// every kind, so one with no declaration is not clear, and takes text an
+/// agent may draw unmarked for its own while nothing reached the pane since
+/// its last submission, as the core observes the pane once the screen is
+/// read (`composer::unless_agents_own`). A refusal is held and tried again
+/// on the caller's bounded retry.
 fn clear_to_type(
+    owner: &Mutex<Runtime>,
     engine: &dyn Engine,
     observed: &Observation,
     forced: bool,
@@ -2093,10 +2097,17 @@ fn clear_to_type(
     if !forced && !declared {
         return Ok(Ok(()));
     }
-    Ok(
-        super::composer::clear(engine, &observed.raw_pane_id, &observed.actor.kind)
-            .map_err(NotClear::Composer),
-    )
+    let read = super::composer::clear(engine, &observed.raw_pane_id, &observed.actor.kind);
+    let read = if forced {
+        super::composer::unless_agents_own(read, &observed.actor, || {
+            owner
+                .lock()
+                .is_ok_and(|guard| guard.untouched_since_submission(&observed.actor))
+        })
+    } else {
+        read
+    };
+    Ok(read.map_err(NotClear::Composer))
 }
 
 /// All delivery pane writes go through this function. The last memory check
@@ -2121,7 +2132,7 @@ fn deliver(
         return Ok(outcome);
     }
     if let Err(unclear) =
-        clear_to_type(engine, observed, letter.forced).map_err(SendFailure::NotTyped)?
+        clear_to_type(owner, engine, observed, letter.forced).map_err(SendFailure::NotTyped)?
     {
         if letter.forced
             && let NotClear::Composer(reason) = unclear
@@ -2388,7 +2399,9 @@ fn ring_status(
     if stop.load(Ordering::Acquire) {
         return Ok(Outcome::Stopped);
     }
-    if let Err(unclear) = clear_to_type(engine, observed, false).map_err(SendFailure::NotTyped)? {
+    if let Err(unclear) =
+        clear_to_type(owner, engine, observed, false).map_err(SendFailure::NotTyped)?
+    {
         return Ok(Outcome::Held(unclear.hold()));
     }
     let target = {
@@ -2427,7 +2440,7 @@ fn type_answer(
         return Ok(Outcome::Stopped);
     }
     if let Err(unclear) =
-        clear_to_type(engine, observed, work.forced).map_err(SendFailure::NotTyped)?
+        clear_to_type(owner, engine, observed, work.forced).map_err(SendFailure::NotTyped)?
     {
         return Ok(Outcome::Held(unclear.hold()));
     }
@@ -3891,6 +3904,120 @@ mod tests {
             drop(guard);
             assert!(bell.typed().is_empty(), "{code}");
         }
+    }
+
+    /// with-hide/hide#3967, as the operator approved it on 2026-12-15:
+    /// omp 19 draws its guess at the next prompt in its empty composer in a
+    /// pen typed text can take (`Composer::unmarked_suggestion`), so the
+    /// screen cannot say who wrote it. While nothing reached the pane since
+    /// a prompt hook of its own session took the composer, no one did, and
+    /// `--force` is taken and typed over it, as `hide pane send` takes text
+    /// no person can have typed.
+    #[test]
+    fn a_forced_letter_is_typed_over_omps_prediction_while_nothing_reached_the_pane_since_its_prompt()
+     {
+        use crate::runtime::delivery::tests::observe_turn_ended;
+        let bell = Bell::of_kind("omp", OMP_PREDICTED);
+        let start = now();
+        observe_turn_ended(
+            &mut bell.runtime.lock().unwrap(),
+            "recipient",
+            start - 5_000,
+        );
+        let ((), logged) = crate::diagnostics::capture(|| {
+            let answer = send_through_core(&bell, "recipient", "forced", true).unwrap();
+            assert_eq!(answer["forced"], true);
+        });
+        assert_eq!(bell.reads(), 1, "its composer is read first");
+        assert!(
+            logged
+                .iter()
+                .any(|record| record["kind"] == "composer.agents_own"
+                    && record["pane_id"] == "recipient"
+                    && record.get("text").is_none()),
+            "the text taken as omp's own is logged, without its words"
+        );
+        let mut doorbell = Doorbell::default();
+        bell.pass(&mut doorbell, start);
+        assert_eq!(bell.typed().len(), 1, "it is typed at the next pass");
+        assert_eq!(bell.reads(), 2, "after its composer is read again");
+    }
+
+    /// The same prediction refuses `--force` wherever its author cannot be
+    /// known: a key, a `hide pane send` or Hide's own typing reached the
+    /// pane since its last submission, or no prompt hook ran in this core's
+    /// life, as after a restart. A draft in a composer whose declaration
+    /// names the agent's own drawings is refused however quiet the pane.
+    #[test]
+    fn a_forced_letter_over_text_whose_author_cannot_be_known_is_refused() {
+        use crate::runtime::delivery::tests::observe_turn_ended;
+        type Since = fn(&mut Runtime, u64);
+        let cases: [(&str, &'static str, &str, Since); 5] = [
+            ("a key", "omp", OMP_PREDICTED, |runtime, hook| {
+                runtime.note_delivery_key_at("recipient", hook + 10);
+            }),
+            ("a pane send", "omp", OMP_PREDICTED, |runtime, _| {
+                let fence = runtime.input_fence("recipient").unwrap();
+                runtime.note_pane_send_write("recipient", fence);
+            }),
+            ("Hide's typing", "omp", OMP_PREDICTED, |runtime, _| {
+                runtime.note_hide_typing("recipient");
+            }),
+            ("a restart", "omp", OMP_PREDICTED, |runtime, _| {
+                let observation = runtime.delivery_observations.get_mut("recipient").unwrap();
+                observation.hook_submit_at_unix_ms = 0;
+            }),
+            ("a Codex draft", "codex", CODEX_DRAFT, |_, _| {}),
+        ];
+        for (name, kind, screen, since) in cases {
+            let bell = Bell::of_kind(kind, screen);
+            let hook = now() - 5_000;
+            {
+                let mut guard = bell.runtime.lock().unwrap();
+                observe_turn_ended(&mut guard, "recipient", hook);
+                since(&mut guard, hook);
+            }
+            let before = letters(&bell);
+            assert_eq!(
+                send_through_core(&bell, "recipient", "forced", true),
+                Err("composer_not_empty".to_owned()),
+                "{name}"
+            );
+            assert_eq!(letters(&bell), before, "{name}: nothing is recorded");
+            assert!(bell.typed().is_empty(), "{name}: nothing is typed");
+        }
+    }
+
+    /// A key that reaches omp's pane between the send and the doorbell's
+    /// last read, here while the engine answers that read, makes the text
+    /// there someone's: the forced letter is not typed and waits as an
+    /// ordinary letter (`delivery.forced_deferred`).
+    #[test]
+    fn a_key_after_a_forced_send_to_omp_defers_its_letter() {
+        use crate::runtime::delivery::tests::observe_turn_ended;
+        let bell = Bell::of_kind("omp", OMP_PREDICTED);
+        let start = now();
+        observe_turn_ended(
+            &mut bell.runtime.lock().unwrap(),
+            "recipient",
+            start - 5_000,
+        );
+        let forced = send_through_core(&bell, "recipient", "forced", true).unwrap();
+        let forced = forced["id"].as_str().unwrap().to_owned();
+        *bell.key_during_read.lock().unwrap() = Some(start - 100);
+        let mut doorbell = Doorbell::default();
+        let ((), logged) = crate::diagnostics::capture(|| {
+            doorbell.pass(&bell.runtime, &bell.client, &AtomicBool::new(false), start)
+        });
+        assert!(bell.typed().is_empty(), "nothing is typed");
+        assert!(!bell.letter_forced(&forced), "it is an ordinary letter now");
+        assert!(
+            logged
+                .iter()
+                .any(|record| record["kind"] == "delivery.forced_deferred"
+                    && record["letter_id"] == forced.as_str()
+                    && record["reason"] == "composer_not_empty")
+        );
     }
 
     /// `hide letter send` of the fixture's pending letter again, through the
@@ -5631,6 +5758,13 @@ mod tests {
     );
     const CLAUDE_TAKEN: &str = include_str!(
         "../../../hide-agent-adapter/tests/fixtures/composer/claude-2.1.332-suggest-6-taken.ansi"
+    );
+
+    /// omp 19.2.1's composer after a turn, showing the next prompt it
+    /// predicts in its theme's `dim` colour (`hide-agent-adapter`'s
+    /// `tests/fixtures/composer`, 2026-11-28).
+    const OMP_PREDICTED: &str = include_str!(
+        "../../../hide-agent-adapter/tests/fixtures/composer/omp-19.2.1-predicted.ansi"
     );
 
     /// Antigravity 1.5.11's screens as an isolated Hide read them
