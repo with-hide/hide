@@ -56,7 +56,7 @@ import { alike, findSameNode, followList, indexNodes, inPage, insideFrame, isFoc
 import { cardOf, changedFact, finalOf, sameRoom, type Final, type FinalFact, type FinalPress } from "./final";
 import type { FinalKind } from "./finalWords";
 import { openedOver, receiptOf } from "./receipt";
-import { reachOf, type AskBox, type Reached } from "./reach";
+import { reachOf, type AskBox, type Reached, type Sending } from "./reach";
 import { directionToward, findScrollbar, findScrollContainer, listAround, nextScrollbarValue, scrollsOnly } from "./scroll";
 import { resolveTargetWindow, type PickedTarget } from "./target";
 import { buildReadView, elementLabel, fitReadView } from "./view";
@@ -186,7 +186,7 @@ class PermissionDenied extends Error {}
  */
 class Guarded extends Error {
   constructor(
-    readonly why: "unread" | "readonly" | "moved" | "timed_out" | "refused",
+    readonly why: "unread" | "readonly" | "changed" | "moved" | "timed_out" | "refused",
     readonly result?: ActResult,
   ) {
     super(why);
@@ -535,7 +535,7 @@ export class ActHost {
    * conversation wrote) and a draft a box holds or may hold. A box a read
    * says nothing of is asked itself, by `ask`.
    */
-  private reach(window: { id: string; pid: number }, snapshot: AdSnapshot, target: AdNode | null, ask: AskBox | undefined, sending: boolean): Promise<Reached> {
+  private reach(window: { id: string; pid: number }, snapshot: AdSnapshot, target: AdNode | null, ask: AskBox | undefined, sending: Sending): Promise<Reached> {
     const key = windowKey(window);
     const written: AdNode[] = [];
     for (const held of this.locks.values()) {
@@ -859,6 +859,7 @@ export class ActHost {
           : refused("timed_out", "App action ran out of time before it wrote anything", "Run `hide app read` to check the window's current state");
       case "refused":
         return error.result!;
+      case "changed":
       case "unread":
         return this.acted ? this.unreadAfter() : unreadBox();
     }
@@ -1017,7 +1018,7 @@ export class ActHost {
     } catch (error) {
       if (this.acted) outcome = { outcome: "unconfirmed", did: "it was pressed, or may have been, and the window could not be read after it: read the window and ask the operator to check; never press it again" };
       else if (isPermission(error)) outcome = { outcome: "failed", code: "denied", did: "nothing was pressed: the system refused Hide access to the window" };
-      else outcome = error instanceof Guarded && error.why === "refused" ? { outcome: "failed", code: "unrecorded", did: "nothing was pressed: Hide could not write down that the step starts" } : dropped(error instanceof Guarded && error.why === "moved" ? "control" : error instanceof Guarded && error.why === "readonly" ? "text" : "unread");
+      else outcome = error instanceof Guarded && error.why === "refused" ? { outcome: "failed", code: "unrecorded", did: "nothing was pressed: Hide could not write down that the step starts" } : dropped(error instanceof Guarded && error.why === "moved" ? "control" : error instanceof Guarded && error.why === "changed" ? "text" : "unread");
     }
     this.deps.log.event("ask.final_ran", { conversation_id: conversationId, final: asked.kind, outcome: outcome.outcome, ...(outcome.code ? { code: outcome.code } : {}), elapsed_ms: this.now() - started });
     return outcome;
@@ -1030,7 +1031,7 @@ export class ActHost {
     const ways: ("ax" | "window_event")[] = asked.press.kind === "click" && this.deps.platform === "win32" && this.deps.winFallback ? ["ax", "window_event"] : ["ax"];
     let begun = false;
     for (const way of ways) {
-      if (way === "window_event" && !this.fallbackFits()) break;
+      if (way === "window_event" && (!at.snapshot.complete || !this.fallbackFits())) break;
       if (asked.whole && !at.snapshot.complete) return dropped("unread");
       const focus = at.view.focus ? at.nodesByRef.get(at.view.focus.ref) : undefined;
       const found = findSameNode(at.snapshot.tree, asked.control, at.window.bounds);
@@ -1088,7 +1089,8 @@ export class ActHost {
         for (const box of boxes.slice(0, LIVE_BOXES)) {
           if (box.value === undefined || !box.ref_id || isSecure(box)) continue;
           const value = await this.askNow(run, box, "value", left);
-          if (typeof value !== "string" || normalizeFieldValue(value) !== normalizeFieldValue(box.value)) throw new Guarded("readonly");
+          if (typeof value !== "string") throw new Guarded("unread");
+          if (normalizeFieldValue(value) !== normalizeFieldValue(box.value)) throw new Guarded("changed");
         }
         if (left() < MIN_STEP_MS) throw new Guarded("timed_out");
         start();
@@ -1382,7 +1384,8 @@ export class ActHost {
     // What the next press would reach is judged by the read it goes by, as the first one was.
     const turned = await this.final(latest, press, at.node, said);
     if (turned) return this.needsConfirm(latest, turned, said, request);
-    if (this.deps.platform === "win32" && this.deps.winFallback && this.fallbackFits()) {
+    // A read that stopped short may leave out what stands over the place: no click is posted on it.
+    if (this.deps.platform === "win32" && this.deps.winFallback && latest.snapshot.complete && this.fallbackFits()) {
       const point = asked.point;
       const before2 = { tree: latest.snapshot.tree, view: latest.view };
       const posted = await this.attempt(

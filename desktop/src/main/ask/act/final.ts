@@ -24,7 +24,7 @@ import { isActivatingKey, isSendKey, normalizeKeyCombo, type ElementIdentity } f
 import { ENTRY_ROLES, nodesWhere, PAGE_ROLES, pathTo } from "./find";
 import { namedBeside, namedIn, saysYes, type FinalKind } from "./finalWords";
 import { namedAct, namedFinal, opens, takesPress } from "./press";
-import { apart, plainKey, sharedParts, type Reached, type ReachedBox } from "./reach";
+import { apart, plainKey, sharedParts, type Reached, type ReachedBox, type Sending } from "./reach";
 import { digest, shownIn } from "./scene";
 import { LIST_ROLES } from "./scroll";
 
@@ -35,7 +35,7 @@ export type FinalPress = { kind: "click" } | { kind: "press"; key: string };
 export type Final = { kind: FinalKind; press: FinalPress; control: AdNode; label: string; boxes: ReachedBox[]; more: boolean };
 
 /** What a press on `target` reaches in the read being judged (`reachOf`); null: anything in the window. */
-export type Reaching = (target: AdNode | null, sending: boolean) => Promise<Reached>;
+export type Reaching = (target: AdNode | null, sending: Sending) => Promise<Reached>;
 
 /** Parts an app puts over its window to ask or tell something. */
 const ASKING_ROLES: ReadonlySet<string> = new Set(["dialog", "alertdialog", "alert", "sheet"]);
@@ -52,7 +52,7 @@ const sendsBeside = (node: AdNode): FinalKind | null => (takesPress(node) && !op
 function submitOf(tree: AdNode, box: readonly AdNode[]): AdNode | undefined {
   const near = nodesWhere(tree, (node) => !hiddenByState(node.states) && sendsBeside(node) !== null)
     .map((node) => ({ node, line: pathTo(tree, node)! }))
-    .filter(({ line }) => !apart(box, line, true))
+    .filter(({ node, line }) => !apart(box, line, namedAct(node) ? "sends" : "beside"))
     .map(({ node, line }) => ({ node, shared: sharedParts(box, line) }));
   return near.sort((a, b) => b.shared - a.shared)[0]?.node;
 }
@@ -75,13 +75,13 @@ async function ofControl(tree: AdNode, control: AdNode, reaching: Reaching): Pro
   const named = namedFinal(line);
   // Beside a search a "clear" or a "go" works on the words looked up.
   if (named && !line.some((node) => node.role === "search" || isEditable(node))) {
-    const { boxes, more } = await reaching(control, true);
+    const { boxes, more } = await reaching(control, "sends");
     return { kind: named.kind, control, label: called(named.node) || label, boxes, more };
   }
   const beside = sayBeside(control);
   // A sign ("↑", "➤") is no name: what it does is not told.
   if (beside || !/\p{L}/u.test(label)) {
-    const { reach, boxes, more } = await reaching(control, beside !== null);
+    const { reach, boxes, more } = await reaching(control, beside ? "beside" : "may");
     if (reach !== "clear") return { kind: beside ?? "submit", control, label, boxes, more };
   }
   const asked = saysYes(control.name) ? askedAbout(line) : null;
@@ -96,7 +96,7 @@ async function ofKey(tree: AdNode, key: string, control: AdNode, reaching: Reach
     if (inBox >= 0) {
       const box = line.slice(0, inBox + 1);
       if (searches(box)) return null;
-      const { boxes, more } = await reaching(box.at(-1)!, true);
+      const { boxes, more } = await reaching(box.at(-1)!, "beside");
       const button = submitOf(tree, box);
       const kind = (button && sendsBeside(button)) ?? (box.some((node) => node.role === "form") ? "submit" : "send");
       return { kind, control, label: button ? called(button) : "", boxes, more };
@@ -112,7 +112,7 @@ async function ofKey(tree: AdNode, key: string, control: AdNode, reaching: Reach
   if (DELETE_KEYS.has(last) && inBox < 0) return { kind: "delete", control, label: "", boxes: [], more: false };
   if (plainKey(key) || EDITING_KEYS.has(last)) return null;
   // An app's own shortcut may reach any box of the window.
-  const { reach, boxes, more } = await reaching(null, true);
+  const { reach, boxes, more } = await reaching(null, "may");
   return reach === "clear" ? null : { kind: "submit", control, label: key, boxes, more };
 }
 
@@ -121,7 +121,7 @@ export async function finalOf(tree: AdNode, press: FinalPress, control: AdNode, 
   const found = press.kind === "click" ? await ofControl(tree, control, reaching) : await ofKey(tree, press.key, control, reaching);
   if (found) return { ...found, press };
   if (!said) return null;
-  const { boxes, more } = await reaching(control, true);
+  const { boxes, more } = await reaching(control, "sends");
   return { kind: boxes.length > 0 ? "submit" : "step", press, control, label: called(control) || (press.kind === "press" ? press.key : ""), boxes, more };
 }
 

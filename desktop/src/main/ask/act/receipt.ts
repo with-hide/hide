@@ -17,9 +17,12 @@ const ROWS_ROLES: ReadonlySet<string> = new Set(["list", "table", "grid", "outli
 /** Parts drawn over a window that ask something, which an app may open before it does a step. */
 const ASKS_ROLES: ReadonlySet<string> = new Set(["dialog", "alertdialog", "alert", "sheet"]);
 
+/** What says nothing of its own, whatever a reader calls it. */
+const isBar = (node: AdNode): boolean => node.role === "scrollbar" || node.role === "splitter" || node.role === "separator";
+
 /** Every part of `tree` that shows, outside the boxes a person writes in. */
 function shown(tree: AdNode, skip: (node: AdNode) => boolean = () => false): AdNode[] {
-  if (hiddenByState(tree.states) || isEditable(tree) || skip(tree)) return [];
+  if (hiddenByState(tree.states) || isEditable(tree) || isBar(tree) || skip(tree)) return [];
   return [tree, ...(tree.children ?? []).flatMap((child) => shown(child, skip))];
 }
 
@@ -49,7 +52,7 @@ const saying = (tree: AdNode, words: string): AdNode[] => {
 /** What holds the line `node` as one of its rows: the list it is in, else the nearest part with more than one row of words. */
 function rowsAround(tree: AdNode, node: AdNode): { rows: AdNode[]; at: number } | null {
   const line = pathTo(tree, node)!;
-  const worded = (part: AdNode): AdNode[] => (part.children ?? []).filter((child) => hasWords(entryWords(child)));
+  const worded = (part: AdNode): AdNode[] => (part.children ?? []).filter((child) => !isBar(child) && !hiddenByState(child.states) && hasWords(entryWords(child)));
   const within = (part: AdNode): { rows: AdNode[]; at: number } => {
     const rows = worded(part);
     return { rows, at: rows.findIndex((row) => line.includes(row)) };

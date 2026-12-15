@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AdNode, AdSnapshot, AdWindow } from "../agentDesktop";
 import type { PhysicalAction, PhysicalPoint } from "../act/contract";
 import { nodesWhere } from "../act/find";
+import { finalOf } from "../act/final";
 import { reachOf } from "../act/reach";
 import { placeIn, sceneOf, type Scene } from "../act/scene";
 import { frontToBack, parseStanding } from "../stack";
@@ -143,7 +144,8 @@ async function run(action: ScreenAction, w: World, stop = { stopped: false, rest
   return runScreenStep(action, tool(w, stop), {
     cursor: () => w.cursor,
     stop,
-    holds: (window, snapshot, target, ask) => (w.written && window.id === TARGET.id && window.pid === TARGET.pid ? Promise.resolve("written" as const) : reachOf(snapshot, target, [], ask)),
+    hardToUndo: async (window, snapshot, target, ask) =>
+      (await finalOf(snapshot.tree, { kind: "click" }, target, false, (node, sending) => reachOf(snapshot, node, w.written && window.id === TARGET.id && window.pid === TARGET.pid ? null : [], ask, sending))) !== null,
     avoid: async () => {
       if (w.miniGivesFrontTo) w.front = w.miniGivesFrontTo;
     },
@@ -231,7 +233,7 @@ describe("a screen step the operator allowed", () => {
         w.draft = "a draft";
       },
     });
-    expect(await run(clickIn(world({ reaches: true })), changed)).toMatchObject({ code: "draft_pending" });
+    expect(await run(clickIn(world({ reaches: true })), changed)).toMatchObject({ code: "target_moved", check: "around" });
     expect(acts(changed)).toEqual([]);
   });
 });
@@ -269,25 +271,20 @@ describe("what a screen step never does", () => {
     }
   });
 
-  // Review round 4 (S1): a click goes by the act's own rules on the window as it is right before it.
-  it("clicks nothing while a box holds a draft, written before the ask or while the operator was asked, or one it cannot read", async () => {
-    for (const draft of ["a draft", "unread"] as const) {
-      const w = world({ draft, reaches: true });
-      expect(await run(clickIn(world({ reaches: true })), w)).toMatchObject({ outcome: "failed", code: "draft_pending", restored: true });
-      expect(w.log.filter((line) => line.startsWith("click"))).toEqual([]);
+  // A click goes by the act's own judge on the window as it is right before it: one that is hard to undo is never the real mouse's.
+  it("clicks nothing that could send what a box holds, written before the ask, unread, or Hide's own of this turn", async () => {
+    for (const box of [{ draft: "a draft" }, { draft: "unread" }, { draft: "", written: true }] as const) {
+      const w = world({ ...box, reaches: true, description: "OK" });
+      expect(await run(clickIn(w), w), JSON.stringify(box)).toMatchObject({ outcome: "failed", code: "send_by_user", restored: true });
+      expect(acts(w)).toEqual([]);
+      // A control that says what else it does is pressed beside the same box, and a scroll goes on whatever it holds.
+      const named = world({ ...box, reaches: true });
+      expect((await run(clickIn(named), named)).outcome, JSON.stringify(box)).toBe("unconfirmed");
+      expect((await run(scrollIn(named), world({ ...box, reaches: true }))).outcome).toBe("unconfirmed");
     }
     // A box in a part of the window the click does not reach is no matter to it.
-    expect((await run(clickIn(world({ draft: "a draft" })), world({ draft: "a draft" }))).outcome).toBe("unconfirmed");
-    // A scroll sends nothing: it goes on whatever the box holds.
-    expect((await run(scroll, world({ draft: "a draft" }))).outcome).toBe("unconfirmed");
-  });
-
-  // The write lock (act review): a page may still show the box Hide wrote into empty, so the boxes alone cannot tell.
-  it("clicks nothing in a window Hide wrote into this turn, whatever its boxes read now", async () => {
-    const w = world({ written: true, draft: "" });
-    expect(await run(click, w)).toMatchObject({ outcome: "failed", code: "draft_pending", restored: true });
-    expect(w.log.filter((line) => line.startsWith("click"))).toEqual([]);
-    expect((await run(scroll, world({ written: true }))).outcome).toBe("unconfirmed");
+    const apart = world({ draft: "a draft", description: "OK" });
+    expect((await run(clickIn(apart), apart)).outcome).toBe("unconfirmed");
   });
 
   // Measured in Chrome: what is scrolled out of view reads 0 or 1 high on the window's edge, where something else stands.
@@ -369,7 +366,7 @@ describe("a screen that is not the one the operator was asked about", () => {
   const search = (root: AdNode) => root.children!.find((node) => node.name === "Search")!;
   const changes: Record<string, [(root: AdNode) => void, string]> = {
     "a label changed": [(root) => void (search(root).name = "Find"), "parts"],
-    "a description changed": [(root) => void (search(root).description = "Delete"), "parts"],
+    "a description changed": [(root) => void (search(root).description = "Magnifier"), "parts"],
     "its state changed": [(root) => void (search(root).states = ["disabled"]), "parts"],
     "it moved by one point": [(root) => void (search(root).bounds!.x += 1), "parts"],
     "a neighbour moved": [(root) => void (root.children!.find((node) => node.name === "Chats")!.bounds!.y += 1), "around"],
@@ -444,7 +441,7 @@ describe("a screen that is not the one the operator was asked about", () => {
         let looks = 0;
         // Only the last look before the click differs: the first notes the front, the second starts the read.
         const look = () => frontToBack(windows, parseStanding(JSON.stringify((looks += 1) >= 3 ? rows : [target]))!, [display]);
-        await runScreenStep({ ...click, windowId: "w-100" }, { ...tool(w, stop), windows: async () => look() }, { cursor: () => w.cursor, stop, holds: async () => "clear" });
+        await runScreenStep({ ...click, windowId: "w-100" }, { ...tool(w, stop), windows: async () => look() }, { cursor: () => w.cursor, stop, hardToUndo: async () => false });
         expect(acts(w)).toEqual(clicks ? ["click 470,130"] : []);
       });
     }
