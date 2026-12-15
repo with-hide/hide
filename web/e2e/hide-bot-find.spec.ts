@@ -48,6 +48,7 @@ function files(): ThreadFiles {
   }
   Object.assign(body, { schema_version: 2 });
   Object.assign(body.conversation, { archive: { parts: 8, replies: 800, first_user: null, last_reply_part: 8, pins: [] } });
+  parts.files["recovery.json"] = JSON.stringify({ ...body, conversation: { ...body.conversation, items: [] } });
   Object.assign(line, { replies: REPLIES, last_reply: REPLIES + 1, seen: REPLIES + 1 });
   return { parts, index: JSON.stringify({ schema_version: 1, next_number: THREADS + 1, lines: made.map((one) => one.line) }), bodies: made.map((one) => JSON.stringify(one.body)) };
 }

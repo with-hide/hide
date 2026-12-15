@@ -553,6 +553,9 @@ impl ThreadBody {
             .transpose()?
             .unwrap_or(tail);
         let forward = read.after.is_some() || read.through.is_some();
+        // These edges are known even when the anchor's file is gone.
+        out.more = read.through.is_some() && start > 1;
+        out.newer = !forward && read.before.is_some();
         let mut used = 0;
         let mut number = start;
         loop {
@@ -572,12 +575,10 @@ impl ThreadBody {
                     if read.through == Some(self.head.item) {
                         return Err("item_not_found".into());
                     }
-                    out.more = read.through.is_some()
-                        && (number > 1
-                            || slice[..at].iter().any(|item| item.id() != self.head.item));
+                    out.more |= read.through.is_some()
+                        && slice[..at].iter().any(|item| item.id() != self.head.item);
                     slice = &slice[at + usize::from(read.after.is_some())..];
                 } else {
-                    out.newer = true;
                     slice = &slice[..at];
                 }
             }

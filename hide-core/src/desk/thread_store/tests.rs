@@ -1366,6 +1366,13 @@ fn missing_and_unreadable_parts_have_pageable_gaps_between_the_readable_ones() {
     let continued = body.window(Some(dir), &read, 65536).unwrap();
     assert_eq!(continued.items[0], items[100]);
     assert!(continued.has_reply);
+    let through = crate::model::DeskThreadRead {
+        through: Some(150),
+        ..Default::default()
+    };
+    let found = body.window(Some(dir), &through, 65536).unwrap();
+    assert!(found.more && found.newer);
+    assert_eq!(found.items[0], items[100]);
     let read = crate::model::DeskThreadRead {
         after: Some(items[102].id()),
         ..Default::default()
@@ -1720,4 +1727,28 @@ fn a_stale_index_cannot_restore_a_replaced_question_already_in_a_part() {
             .count(),
         1
     );
+}
+
+#[test]
+fn two_bad_cursor_copies_still_let_new_placements_commit() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    write(&path, &ThreadFile::Body(Box::new(archive_body(dir)))).unwrap();
+    for name in ["ids-0.json", "copy-0.json"] {
+        std::fs::write(dir.join("1.parts").join(name), b"{").unwrap();
+    }
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    body.conversation.keep(user(902, "next", 902));
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    let saved = read_body(dir, 1).unwrap().unwrap();
+    let read = crate::model::DeskThreadRead {
+        after: Some(401),
+        ..Default::default()
+    };
+    assert_eq!(
+        saved.window(Some(dir), &read, 65536).unwrap().items[0].id(),
+        402
+    );
+    assert_eq!(saved.history_part(Some(dir), 1)[0], user(1, "post 1", 1));
 }
