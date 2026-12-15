@@ -262,6 +262,40 @@ def pi_started(folder):
     write_private(folder / "settings.json", json.dumps(PI_STARTED).encode())
 
 
+# The settings omp runs with in every journey account, the fake model's and
+# a signed-in one. omp's setup wizard asks its new onboarding steps over the
+# first prompt of a start, once per setup version, and a release that adds a
+# step raises the version (19.0 raised it to 3 with its update question), so
+# the wizard is off instead of a version named (`startup.setupWizard`, which
+# 18.7.0 reads too) and a release that adds a step still starts on the
+# prompt. omp 19 turns composer predictions on by default: after each turn
+# it asks the model for the next prompt and draws it as ghost text in the
+# empty composer, in a colour a theme may give typed text too, so Hide reads
+# it as a draft (docs/delivery/bell-and-composer.md, Reading the composer).
+# They are off, so the composer cell measures drafts; 18.7.0 has no such
+# setting and ignores the key.
+OMP_SET_UP = "startup:\n  setupWizard: false\ncomposer:\n  predictions: false\n"
+# The file of the run's own that holds OMP_SET_UP for a signed-in omp.
+OMP_SETTINGS = ".omp/journey-settings.yml"
+
+
+def omp_set_up(home):
+    """Writes OMP_SET_UP for a signed-in omp in the daemon `home`, before omp
+    first runs, and returns the variable every start carries for it. The
+    route copies the account's own `config.yml` for its model roles, and on
+    the journey account writes the copy back after the run, so the settings
+    go in a file of the run's own that omp reads over it (`PI_CONFIG_FILES`,
+    an overlay of `config.yml` keys) and the copy stays the account's. With the
+    account's predictions on, omp 19.4.11's guess at the next prompt came
+    back after the composer cell erased its draft, which kept the composer
+    from reading empty (the daily real-login runs of 2026-12-14,
+    with-hide/hide#3967)."""
+    path = home / OMP_SETTINGS
+    private_directory(path.parent)
+    write_private(path, OMP_SET_UP.encode())
+    return {"PI_CONFIG_FILES": str(path)}
+
+
 def agy_home(home, operator):
     """The daemon home a signed-in agy runs in (ROUTES), made before agy
     first runs: its first-run onboarding finished, as the operator's own agy
