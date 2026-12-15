@@ -741,6 +741,32 @@ function shownPages(tree: AdNode): AdNode[] {
   return page && !another ? shown.filter((one) => one === page || !samePlace(one.bounds, page.bounds)) : shown;
 }
 
+/** Roles of one entry of a list, a table or an outline, and of a cell in it. */
+const ROW_ROLES: ReadonlySet<string> = new Set([...ENTRY_ROLES, "row", "cell"]);
+
+/** Whether what `node` holds is in a row the app itself draws, its own list's or outline's: never in a page, whose form may stand in any list, nor in a form or a dialog, which is a part of its own. */
+const inAppRow = (node: AdNode, above: boolean): boolean => !PAGE_ROLES.has(node.role) && !REGION_ROLES.has(node.role) && (above || ROW_ROLES.has(node.role));
+
+/**
+ * Whether a box is the name a row of the app's own list goes by (a calendar
+ * in Calendar's sidebar, a file in a list), which the app lets be edited in
+ * place: a one-line box in such a row (`inAppRow`) is one, and is no draft,
+ * but while the keyboard is in it.
+ */
+const isRowName = (node: AdNode, inRow: boolean): boolean => inRow && node.role === "textfield" && !isSecure(node) && nodesWhere(node, isFocused).length === 0;
+
+/**
+ * Whether a box is an app's own search box with nothing typed in it: one
+ * line that hands no value and holds only the button it is searched by,
+ * which goes by the box's own name (as macOS draws one). That name is the
+ * button's, never words typed there, and what is typed is the box's value.
+ */
+const isEmptySearch = (node: AdNode): boolean => {
+  const inside = node.children ?? [];
+  const searches = (child: AdNode): boolean => child.role === "button" && !child.children?.length && hasWords(child.name ?? "") && (child.name ?? "").trim() === (node.name ?? "").trim();
+  return node.role === "textfield" && node.value === undefined && !isSecure(node) && !isFocused(node) && !isCut(node) && inside.length === 1 && inside.every(searches);
+};
+
 /** The address a browser's own bar shows in this read (`browserFrame`), or null. */
 export const barAddress = (tree: AdNode): string | null => browserFrame(tree)?.address.value ?? null;
 
@@ -784,8 +810,10 @@ function isTabRow(node: AdNode, frame: BrowserFrame): boolean {
  * be no draft, in a browser's window alone (`browserFrame`): its address
  * bar, and of the boxes that hand no words at all a menu in that bar's own
  * toolbar or in the row of tabs (`isMenu`, `isTabRow`), and a tab's name,
- * which has no size in the tab it is of (as Windows' Aside lists it). A
- * form or a dialog is a part of its own, wherever it is drawn, and any other
+ * which has no size in the tab it is of (as Windows' Aside lists it). In any
+ * app's window the name of a row of its own list is none either
+ * (`isRowName`), and its own search box with nothing typed in it is empty
+ * (`isEmptySearch`). A form or a dialog is a part of its own, wherever it is drawn, and any other
  * box that cannot be read counts. A page hands each box's words as its value
  * or its text runs, so a page's box with neither and nothing inside is an
  * empty one (review S2 of round 3). While a box holds a
@@ -804,10 +832,10 @@ export function boxesHold(snapshot: AdSnapshot): BoxesHold {
     if (place === "tab" || node.role === "tab") return "tab";
     return place === "bar" || node === frame.toolbar || isTabRow(node, frame) ? "bar" : null;
   };
-  const walk = (node: AdNode, place: Place) => {
+  const walk = (node: AdNode, place: Place, inRow: boolean) => {
     if (held === "text") return;
     if (isCut(node)) held = "unknown";
-    if (isEditable(node) && node !== frame?.address) {
+    if (isEditable(node) && node !== frame?.address && !isRowName(node, inRow) && !(place !== "page" && isEmptySearch(node))) {
       const box = readBox(node, place === "page");
       const wordless = node.value === undefined && !node.children?.length && !isSecure(node);
       const sizeless = node.bounds !== undefined && node.bounds.width <= 0 && node.bounds.height <= 0;
@@ -816,9 +844,9 @@ export function boxesHold(snapshot: AdSnapshot): BoxesHold {
       else if (!box.read && !known) held = "unknown";
     }
     const within = placeOf(node, place);
-    for (const child of node.children ?? []) walk(child, within);
+    for (const child of node.children ?? []) walk(child, within, within !== "page" && inAppRow(node, inRow));
   };
-  walk(snapshot.tree, null);
+  walk(snapshot.tree, null, false);
   return held;
 }
 
@@ -838,19 +866,19 @@ export const isFocused = (node: AdNode): boolean => (node.states ?? []).includes
  * read's element list stops at its cap): the focused box Hide may write
  * into (`isWritable`), inside the window's frame and, in a window that shows
  * a page, inside the page (`boxRoots`), else the
- * bottom-most one shown.
+ * bottom-most one shown; never the name of a row (`isRowName`).
  */
 export function findComposer(tree: AdNode, windowBounds: AdRect): AdNode | null {
   let focused: AdNode | null = null;
   let bottom: AdNode | null = null;
-  const walk = (node: AdNode) => {
-    if (node.ref_id && isWritable(node) && insideFrame(node, windowBounds)) {
+  const walk = (node: AdNode, page: boolean, inRow: boolean) => {
+    if (node.ref_id && isWritable(node) && insideFrame(node, windowBounds) && !isRowName(node, inRow)) {
       if (isFocused(node) && !focused) focused = node;
       if (isNodeVisible(node, windowBounds) && (!bottom || (node.bounds?.y ?? 0) >= (bottom.bounds?.y ?? 0))) bottom = node;
     }
-    for (const child of node.children ?? []) walk(child);
+    for (const child of node.children ?? []) walk(child, page, !page && inAppRow(node, inRow));
   };
-  boxRoots(tree).forEach(walk);
+  for (const root of boxRoots(tree)) walk(root, PAGE_ROLES.has(root.role), false);
   return focused ?? bottom;
 }
 

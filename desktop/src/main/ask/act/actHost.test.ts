@@ -881,6 +881,54 @@ describe("ActHost", () => {
     for (const child of world.childBudgets) expect(child.at + child.ms + 2_000).toBeLessThanOrEqual(14_000);
   });
 
+  // As macOS Calendar reads (measured): each calendar in its sidebar is a box in a cell of an outline's row, and its empty search box holds only its own button.
+  describe("in an app whose list names its rows with boxes", () => {
+    const at = (y: number): AdRect => ({ x: 30, y, width: 120, height: 18 });
+    const edits = ["Click", "RightClick", "SetValue", "SetFocus"];
+    const nameBox = (more: Partial<AdNode> = {}): AdNode => ({ ref_id: "@x:name", role: "textfield", name: "Account", value: "Hide 시험", available_actions: edits, bounds: at(60), ...more });
+    const cell = (...inside: AdNode[]): AdNode => ({ ref_id: "@x:cell", role: "cell", name: "Account", states: ["focused"], available_actions: ["Click"], bounds: at(60), children: inside });
+    const outline = (inside: AdNode): AdNode => ({ role: "outline", name: "Calendars", bounds: { x: 0, y: 40, width: 186, height: 300 }, children: [{ ref_id: "@x:row", role: "treeitem", states: ["collapsed"], available_actions: ["Click"], bounds: at(60), children: [inside] }] });
+    const search = (more: Partial<AdNode> = {}): AdNode => ({ ref_id: "@x:find", role: "textfield", name: "Search", available_actions: edits, bounds: at(5), children: [{ ref_id: "@x:go", role: "button", name: "Search", available_actions: ["Click"], bounds: { ...at(5), width: 25 } }], ...more });
+    const pressing = async (...parts: AdNode[]) => {
+      const harness = makeHarness({ focus: "none", change: (snapshot) => void snapshot.tree.children!.push(...structuredClone(parts)) });
+      const read = ok(await harness.act({ conversationId: "thread:12", action: { kind: "read" } }));
+      const result = await harness.act({ conversationId: "thread:12", action: { kind: "click", ref: refOf(read.read, "Emoji") } });
+      return [result.status === "refused" ? result.code : result.status, harness.world.clickCalls.length];
+    };
+
+    it("presses beside row names no one is editing and an empty search box", async () => {
+      expect(await pressing(outline(cell(nameBox())), { role: "toolbar", children: [search()] })).toEqual(["ok", 1]);
+      for (const role of ["row", "listitem", "option"]) expect(await pressing({ role: "list", children: [{ role, children: [nameBox()] }] }), role).toEqual(["ok", 1]);
+    });
+
+    const drafts: Record<string, AdNode> = {
+      "a row's name being edited": outline(cell(nameBox({ states: ["focused"] }))),
+      "a row's name whose inside has the keyboard": outline(cell(nameBox({ children: [{ role: "group", states: ["focused"] }] }))),
+      "a new event's box, outside any row": { role: "popover", children: [nameBox({ name: "New Event" })] },
+      "a box of more lines in a row": outline(cell(nameBox({ role: "textarea" }))),
+      "a password box in a row": outline(cell(nameBox({ states: ["secure"] }))),
+      "a form in a row": outline(cell({ role: "form", children: [nameBox()] })),
+      "a box in a row of a page": { role: "webarea", children: [outline(cell(nameBox()))] },
+      "a page in a row": outline(cell({ role: "webarea", children: [nameBox()] })),
+      "a search box with words in it": search({ value: "회의" }),
+      "a search box with the keyboard in it": search({ states: ["focused"] }),
+      "a box that holds a button of another name": search({ name: "Message" }),
+      "a box that holds words beside its button": search({ children: [...search().children!, { role: "statictext", value: "글" }] }),
+      "a page's box that holds a button of its name": { role: "webarea", children: [search()] },
+    };
+    for (const [what, part] of Object.entries(drafts)) {
+      it(`presses nothing beside ${what}`, async () => {
+        expect(await pressing(part)).toEqual(["draft_pending", 0]);
+      });
+    }
+
+    it("never takes a row's name for the box a message goes in", async () => {
+      const harness = makeHarness({ composerGone: true, focus: "none", change: (snapshot) => void snapshot.tree.children!.push(outline(cell(nameBox()))) });
+      expect(await harness.act({ conversationId: "thread:12", action: { kind: "type", text: "글" } })).toMatchObject({ status: "refused", code: "element_not_found" });
+      expect(harness.world.typeRefs).toEqual([]);
+    });
+  });
+
   // agent-desktop answers a read its time cut with the part it had and no error (measured on Windows: 6 KB of 149 KB at 250 ms).
   it("never takes what a read its time cut leaves out for gone: a box a page puts back is left to the keyboard, and a press it did not see is not done", async () => {
     const whole = 2_000;
