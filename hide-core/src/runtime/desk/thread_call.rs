@@ -1886,6 +1886,83 @@ pub(super) mod tests {
         );
     }
 
+    /// What of a thread leaves this Mac for an outside bot connection
+    /// (mission-157): its page and its list, read from the core's own
+    /// answers, name no folder of this Mac, neither a post's file nor a
+    /// project a chip names nor a file the bot's tool read.
+    #[test]
+    fn a_page_and_a_list_sent_outside_name_no_folder_of_this_mac() {
+        use crate::agent_state::phone::{PhoneThreadList, PhoneThreadPage};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send": {
+                "text": "check @project(/Users/owner/secret-app secret-app)",
+                "mentions": [
+                    {"kind": "project", "id": "/Users/owner/secret-app", "name": "secret-app"}
+                ],
+                "files": [
+                    {"name": "notes.md", "bytes": 12, "path": "/Users/owner/.hide/desk/notes.md"}
+                ],
+            }}),
+        )
+        .unwrap();
+        let turn = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        let tool = crate::desk::kept_call(
+            &json!({"toolCallId": "t1", "title": "Read /Users/owner/secret-app/a.md",
+                "kind": "read", "status": "completed"}),
+            1,
+        );
+        assert!(runtime.test_seat_report(SeatReport::Call {
+            tag: turn.tag,
+            call: tool
+        }));
+        runtime.test_seat_report(SeatReport::Text {
+            tag: turn.tag,
+            text: "모두 초록입니다".into(),
+        });
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: turn.tag,
+            outcome: TurnOutcome::Done,
+        });
+
+        let page = runtime
+            .desk_thread_command(
+                "",
+                &DeskThreadCommand::Read {
+                    thread: 1,
+                    before: None,
+                    device: None,
+                    after: None,
+                    wait: false,
+                },
+            )
+            .unwrap();
+        let row = page["row"].to_string();
+        assert!(row.contains("/Users/owner"), "the core's row names them: {row}");
+        let sent_page = serde_json::to_string(&PhoneThreadPage::of_wire(page).unwrap()).unwrap();
+        for kept in ["check @secret-app", "notes.md", "모두 초록입니다"] {
+            assert!(sent_page.contains(kept), "{kept}: {sent_page}");
+        }
+        assert!(!sent_page.contains("/Users/owner"), "{sent_page}");
+
+        let list = runtime
+            .desk_thread_command(
+                "",
+                &DeskThreadCommand::List {
+                    limit: None,
+                    bot: None,
+                },
+            )
+            .unwrap();
+        assert!(list.to_string().contains("/Users/owner"));
+        let sent_list = serde_json::to_string(&PhoneThreadList::of_wire(list).unwrap()).unwrap();
+        assert!(sent_list.contains("secret-app"), "{sent_list}");
+        assert!(!sent_list.contains("/Users/owner"), "{sent_list}");
+    }
+
     /// D-05, B40: `hide thread list|read` refuses a limit past its range and
     /// thread 0 as `hide session` refuses its own, and never shortens one.
     #[test]

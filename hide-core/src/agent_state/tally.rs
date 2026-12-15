@@ -309,8 +309,8 @@ pub mod phone {
         MAX_AUTOMATIONS, MAX_RECORDS, PhoneAutomation, PhoneAutomations, PhoneRecord, PhoneRun,
     };
     pub use bot_thread::{
-        PhoneItem, PhoneMention, PhoneQueued, PhoneSession, PhoneThreadHead, PhoneThreadPage,
-        PhoneThreadQuestion, rows_of_wire,
+        PhoneItem, PhoneMention, PhoneQueued, PhoneSession, PhoneThreadHead, PhoneThreadList,
+        PhoneThreadPage, PhoneThreadQuestion, rows_of_wire,
     };
     pub use bots::{
         PhoneBot, PhoneBotAsk, PhoneBotAskKind, PhoneBots, PhoneThreadLine, PhoneThreadRow,

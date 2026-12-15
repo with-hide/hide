@@ -17,8 +17,8 @@ use hide_core::access::{
     BOT_TALK_ONLY, normalize_invite_code, reservable_name, spaced_code, valid_key, valid_name,
 };
 use hide_relay_protocol::bot::{
-    BotCall, BotClientMessage, BotInvite, INVITE_PREFIX, MAX_BODY_BYTES, decode_noise_key,
-    valid_room,
+    BotCall, BotClientMessage, BotInvite, INVITE_PREFIX, MAX_BODY_BYTES, MAX_LIST_LIMIT,
+    decode_noise_key, valid_room,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -443,12 +443,7 @@ fn talk(env: &Env, command: &DeskThreadCommand, json: bool) -> Result<(), String
     if let Some(key) = selected
         && let Some(relay) = &key.relay
     {
-        return talk_relay(env, &key, relay, command, json).map_err(|refusal| {
-            crate::cli_answer::print(
-                &json!({"ok": false, "error": {"code": refusal.code, "message": refusal.message}}),
-            );
-            refusal.code
-        });
+        return talk_relay(env, &key, relay, command, json).or_else(refused);
     }
     let command = match absolute_files(command.clone()) {
         Ok(command) => command,
@@ -464,7 +459,7 @@ fn relay_call(command: &DeskThreadCommand) -> Result<BotCall, Refusal> {
             limit: None,
         }),
         DeskThreadCommand::List { bot, limit } => {
-            if limit.is_some_and(|n| !(1..=100).contains(&n)) {
+            if limit.is_some_and(|n| !(1..=MAX_LIST_LIMIT).contains(&n)) {
                 return Err(Refusal::with(
                     "invalid_request",
                     crate::thread_cli::next_action("invalid_request").to_owned(),
@@ -486,7 +481,7 @@ fn relay_call(command: &DeskThreadCommand) -> Result<BotCall, Refusal> {
                 return Err(Refusal::new(BOT_TALK_ONLY));
             }
             if !files.is_empty() {
-                return Err(Refusal::new("bot_files_unsupported"));
+                return Err(Refusal::new(crate::desk_talk::FILES_UNSUPPORTED));
             }
             if text.len() > MAX_BODY_BYTES {
                 return Err(Refusal::with(
@@ -511,7 +506,7 @@ fn relay_call(command: &DeskThreadCommand) -> Result<BotCall, Refusal> {
                 return Err(Refusal::new(BOT_TALK_ONLY));
             }
             if !files.is_empty() {
-                return Err(Refusal::new("bot_files_unsupported"));
+                return Err(Refusal::new(crate::desk_talk::FILES_UNSUPPORTED));
             }
             if text.len() > MAX_BODY_BYTES {
                 return Err(Refusal::with(
@@ -561,14 +556,20 @@ fn talk_relay(
     if json {
         crate::cli_answer::print(&json!({"ok": true, "value": value}));
     } else {
+        let drawn = crate::thread_cli::draw(
+            command,
+            &value,
+            crate::thread_cli::Spelling::Bot,
+            hide_core::links::now_ms(),
+        );
+        // Words from another computer reach this terminal as text, never as
+        // the escape sequences they may hold.
         print!(
             "{}",
-            crate::thread_cli::draw(
-                command,
-                &value,
-                crate::thread_cli::Spelling::Bot,
-                hide_core::links::now_ms(),
-            )
+            drawn
+                .chars()
+                .filter(|letter| !letter.is_control() || matches!(letter, '\n' | '\t'))
+                .collect::<String>()
         );
     }
     Ok(())
@@ -611,17 +612,29 @@ fn parse_join_input(raw: &str) -> Result<ParsedJoin, Refusal> {
     Ok(ParsedJoin::Legacy { code })
 }
 
-/// Whether a local bootstrap refusal means no daemon on this machine owns the
-/// invite's relay room, so `hide bot join <hb1-...>` should dial the relay.
-fn try_relay_after_local(code: &str) -> bool {
-    matches!(
-        code,
-        "access_other_host"
-            | "access_unavailable"
-            | "hide_unavailable"
-            | "bootstrap_unavailable"
-            | "invalid_request"
-    )
+/// The road a bot invite's code goes by, decided once from its relay room:
+/// this computer's own Hide when that Hide says the room is its own (a
+/// program on the same Mac), else Hide's relay to the Mac that made it.
+enum JoinRoad {
+    Local,
+    Relay,
+}
+
+/// Asks this computer's Hide whether `room` is its relay room. No Hide here,
+/// one of an earlier build or one of another room sends the code over the
+/// relay; only a pane's own refusal ends the command, since an agent in a
+/// pane is never a tool (D-08).
+fn join_road(env: &Env, room: &str) -> Result<JoinRoad, Refusal> {
+    match ask(
+        env,
+        AccessAsk::RelayRoom {
+            room: room.to_owned(),
+        },
+    ) {
+        Ok(answer) if answer["ours"] == true => Ok(JoinRoad::Local),
+        Err(refusal) if refusal.code == "access_from_pane" => Err(refusal),
+        _ => Ok(JoinRoad::Relay),
+    }
 }
 
 /// `hide bot join <code>`: takes a connection made in the bot overview
@@ -640,118 +653,93 @@ fn join(env: &Env, raw_code: &str) -> Result<Value, Refusal> {
     recover_requests(env, &folder)?;
     // A restart invalidates unused codes. Do not let one block a new
     // invitation, or spend a still-live code the user did not ask to join.
+    // A pending code is asked after by the road its own room goes by, so a
+    // Hide on this computer never answers for another Mac's invite.
     if let Ok(Some(old)) = read_join(&folder.join(JOIN_FILE))
         && old.code != code
     {
-        match ask(
-            env,
-            AccessAsk::JoinStatus {
-                code: old.code,
-                key: old.key.clone(),
-            },
-        ) {
-            Ok(answer) if answer["state"] == "unknown" => remove_join(&folder, &old.key),
-            Err(refusal) if ended(&refusal.code) => remove_join(&folder, &old.key),
-            Err(_) if old.invite.is_some() => {
-                // Probe the Mac over the relay with the pending key (does not
-                // spend the old code): if it was rejected/expired, clear the
-                // stale pending file so the new join is not blocked forever.
-                if let Some(raw_old) = old.invite.as_deref()
-                    && let Ok(ParsedJoin::Invite { target, .. }) = parse_join_input(raw_old)
-                {
-                    let probe = BotClientMessage::Call {
-                        key: old.key.clone(),
-                        call: BotCall::Status {},
-                    };
-                    if let Err(err) =
-                        crate::bot_relay_cli::exchange(&env.relay_url, &target, &probe)
-                        && err.reached_mac
-                        && ended(&err.code)
-                    {
-                        remove_join(&folder, &old.key);
-                    }
-                }
+        let over_relay = match old.invite.as_deref().map(parse_join_input) {
+            Some(Ok(ParsedJoin::Invite { relay, target, .. }))
+                if matches!(join_road(env, &relay.room)?, JoinRoad::Relay) =>
+            {
+                Some(target)
             }
-            Err(refusal) => return Err(refusal),
-            Ok(_) => {} // Still live or already accepted. Keep the original retry key.
+            _ => None,
+        };
+        if let Some(target) = over_relay {
+            // A Mac that refuses this key never took its code, so the old
+            // join is over; one that keeps it took it and its answer was
+            // lost, which the same code run again finishes.
+            let probe = BotClientMessage::Call {
+                key: old.key.clone(),
+                call: BotCall::Status {},
+            };
+            if let Err(refusal) =
+                crate::bot_relay_cli::exchange(&env.relay_url, &target, &probe)
+                && refusal.reached_mac
+                && ended(&refusal.code)
+            {
+                remove_join(&folder, &old.key);
+            }
+        } else {
+            match ask(
+                env,
+                AccessAsk::JoinStatus {
+                    code: old.code,
+                    key: old.key.clone(),
+                },
+            ) {
+                Ok(answer) if answer["state"] == "unknown" => remove_join(&folder, &old.key),
+                Err(refusal) if ended(&refusal.code) => remove_join(&folder, &old.key),
+                Err(refusal) => return Err(refusal),
+                Ok(_) => {} // Still live or already accepted. Keep the original retry key.
+            }
         }
     }
+    let road = match &parsed {
+        ParsedJoin::Invite { relay, .. } => join_road(env, &relay.room)?,
+        ParsedJoin::Legacy { .. } => JoinRoad::Local,
+    };
     let key = pending_join(&folder, &code, invite_raw)?;
-    let (value, saved_relay) = match parsed {
-        ParsedJoin::Legacy { code } => {
-            let answer = ask(
-                env,
-                AccessAsk::Join {
-                    code,
-                    key: key.clone(),
-                    room: None,
-                },
-            );
-            match answer {
-                Ok(value) => (value, None),
-                Err(refusal)
-                    if ended(&refusal.code)
-                        || matches!(
-                            refusal.code.as_str(),
-                            "access_code_invalid" | "access_from_pane" | "invalid_request"
-                        ) =>
-                {
-                    remove_join(&folder, &key);
-                    return Err(refusal);
-                }
-                Err(refusal) => return Err(refusal),
-            }
-        }
-        ParsedJoin::Invite {
-            code,
-            relay,
-            target,
-            ..
-        } => {
-            let local = ask(
-                env,
-                AccessAsk::Join {
-                    code: code.clone(),
-                    key: key.clone(),
-                    room: Some(relay.room.clone()),
-                },
-            );
-            match local {
-                Ok(value) => (value, None),
-                Err(refusal) if try_relay_after_local(&refusal.code) => {
-                    let request = BotClientMessage::Join {
-                        code,
-                        key: key.clone(),
-                    };
-                    match crate::bot_relay_cli::exchange(&env.relay_url, &target, &request) {
-                        Ok(value) => (value, Some(relay)),
-                        Err(err) => {
-                            if !err.reached_mac
-                                || ended(&err.code)
-                                || matches!(
-                                    err.code.as_str(),
-                                    "access_code_invalid" | "invalid_request"
-                                )
-                            {
-                                remove_join(&folder, &key);
-                            }
-                            return Err(Refusal::with(&err.code, err.message));
-                        }
+    let (value, saved_relay) = match (road, parsed) {
+        (JoinRoad::Relay, ParsedJoin::Invite { relay, target, .. }) => {
+            let request = BotClientMessage::Join {
+                code,
+                key: key.clone(),
+            };
+            match crate::bot_relay_cli::exchange(&env.relay_url, &target, &request) {
+                Ok(value) => (value, Some(relay)),
+                Err(refusal) => {
+                    if !refusal.reached_mac
+                        || ended(&refusal.code)
+                        || refusal.code == "access_code_invalid"
+                    {
+                        remove_join(&folder, &key);
                     }
+                    return Err(Refusal::with(&refusal.code, refusal.message));
                 }
-                Err(refusal)
-                    if ended(&refusal.code)
-                        || matches!(
-                            refusal.code.as_str(),
-                            "access_code_invalid" | "access_from_pane"
-                        ) =>
-                {
-                    remove_join(&folder, &key);
-                    return Err(refusal);
-                }
-                Err(refusal) => return Err(refusal),
             }
         }
+        _ => match ask(
+            env,
+            AccessAsk::Join {
+                code,
+                key: key.clone(),
+            },
+        ) {
+            Ok(value) => (value, None),
+            Err(refusal) => {
+                if ended(&refusal.code)
+                    || matches!(
+                        refusal.code.as_str(),
+                        "access_code_invalid" | "access_from_pane" | "invalid_request"
+                    )
+                {
+                    remove_join(&folder, &key);
+                }
+                return Err(refusal);
+            }
+        },
     };
     let name = value["name"].as_str().filter(|name| valid_name(name));
     let (Some("connected" | "operator"), Some(name)) = (value["state"].as_str(), name) else {

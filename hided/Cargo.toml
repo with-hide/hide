@@ -75,6 +75,9 @@ anyhow = "=1.0.104"
 # The core's Memory store a journey seeds, keyed by the Project it reads.
 hide-memory = { path = "../hide-memory" }
 hide-project = { path = "../hide-project" }
+# The production relay, so a test of the relay road meets its real routing,
+# caps and close order instead of a copy of them.
+hide-relay = { path = "../hide-relay" }
 http-body-util = "=0.1.5"
 hyper = { version = "=1.12.0", features = ["client", "http1", "server"] }
 hyper-util = { version = "=0.1.21", features = ["client-legacy", "http1", "service", "tokio"] }

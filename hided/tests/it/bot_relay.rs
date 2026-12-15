@@ -1,361 +1,64 @@
-//! End-to-end bot relay tests (mission-157): a real `hided`, an in-process
-//! relay speaking the production `hide-relay-protocol` wire, and the real
-//! built `hide` CLI binary in an isolated outside home with no local daemon.
+//! End-to-end bot relay tests (mission-157): a real `hided`, the production
+//! relay (`hide-relay`, the library its server runs) on a loopback port, and
+//! the real built `hide` CLI binary in an isolated outside home with no local
+//! daemon. No relay policy is copied here: routing, seats, limits and the
+//! order a close preempts frames in are the relay's own.
 
-use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
-use hide_relay_protocol::admission::{ClientMessage, PendingAdmission, Refusal, ServerMessage};
+use hide_relay_protocol::admission::{ClientMessage, Refusal, ServerMessage};
 use hide_relay_protocol::bot::{
     BotCall, BotClientMessage, BotInvite, BotRefusal, BotServerMessage, decode_noise_key,
 };
-use hide_relay_protocol::frame::Frame;
 use hide_relay_protocol::noise::Session;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::access::{Tool, Window, daemon_env};
 
 const GUARD: Duration = Duration::from_secs(20);
 
-/// Minimal memory-only relay implementing the exact production routing wire:
-/// Ed25519 challenge-response device admission, `phone {version, room}` peer
-/// routing, `device_offline` when no device is registered for a room, binary
-/// frame forwarding, and `peer_left`/`close`.
-struct TestRelay {
+/// The production relay, served for one test and ended with it.
+struct Relay {
     url: String,
-    rooms: Arc<Mutex<HashMap<String, DeviceSlot>>>,
-    rooms_changed: watch::Sender<u64>,
     task: tokio::task::JoinHandle<()>,
 }
 
-#[derive(Clone)]
-struct PeerChannel {
-    tx: mpsc::Sender<Message>,
-    end: watch::Sender<bool>,
-}
-
-struct DeviceSlot {
-    phone_protocol: u32,
-    tx: mpsc::Sender<Message>,
-    peers: Arc<Mutex<HashMap<u32, PeerChannel>>>,
-}
-
-impl Drop for TestRelay {
+impl Drop for Relay {
     fn drop(&mut self) {
+        // Dropping the served future ends every socket task with it.
         self.task.abort();
     }
 }
 
-impl TestRelay {
+impl Relay {
     async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let rooms: Arc<Mutex<HashMap<String, DeviceSlot>>> = Arc::default();
-        let (rooms_changed, _) = watch::channel(0u64);
-        let next_conn = Arc::new(AtomicU32::new(1));
-        let rooms_task = Arc::clone(&rooms);
-        let changed_task = rooms_changed.clone();
+        let relay =
+            hide_relay::Relay::new(hide_relay::limits::Limits::default(), None, |_| {}).unwrap();
         let task = tokio::spawn(async move {
-            loop {
-                let Ok((stream, _)) = listener.accept().await else {
-                    break;
-                };
-                let rooms = Arc::clone(&rooms_task);
-                let changed = changed_task.clone();
-                let next_conn = Arc::clone(&next_conn);
-                tokio::spawn(async move {
-                    let Ok(ws) = tokio_tungstenite::accept_async(stream).await else {
-                        return;
-                    };
-                    serve_relay_socket(ws, rooms, changed, next_conn).await;
-                });
-            }
+            relay
+                .serve(listener, std::future::pending())
+                .await
+                .unwrap();
         });
         Self {
             url: format!("ws://127.0.0.1:{port}/ws"),
-            rooms,
-            rooms_changed,
             task,
         }
     }
-
-    fn has_room(&self, room: &str) -> bool {
-        self.rooms.lock().unwrap().contains_key(room)
-    }
-
-    fn room_count(&self) -> usize {
-        self.rooms.lock().unwrap().len()
-    }
-
-    async fn wait_room(&self, room: &str, registered: bool) {
-        let mut rx = self.rooms_changed.subscribe();
-        tokio::time::timeout(GUARD, async {
-            loop {
-                if self.has_room(room) == registered {
-                    return;
-                }
-                let _ = rx.changed().await;
-            }
-        })
-        .await
-        .unwrap_or_else(|_| panic!("timed out waiting for room registered={registered}"));
-    }
 }
 
-async fn serve_relay_socket(
-    mut ws: tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
-    rooms: Arc<Mutex<HashMap<String, DeviceSlot>>>,
-    changed: watch::Sender<u64>,
-    next_conn: Arc<AtomicU32>,
-) {
-    let Some(Ok(Message::Text(first))) = ws.next().await else {
-        return;
-    };
-    match ClientMessage::decode(&first) {
-        Ok(ClientMessage::Device { hello }) => {
-            let Ok(pending) = PendingAdmission::new(hello, 1_000) else {
-                return;
-            };
-            let challenge = pending.challenge().clone();
-            let _ = ws
-                .send(Message::Text(
-                    ServerMessage::Challenge { challenge }
-                        .encode()
-                        .unwrap()
-                        .into(),
-                ))
-                .await;
-            let Some(Ok(Message::Text(proof_text))) = ws.next().await else {
-                return;
-            };
-            let Ok(ClientMessage::Proof { signature }) = ClientMessage::decode(&proof_text) else {
-                return;
-            };
-            let Ok(admitted) = pending.verify(&signature, 1_100) else {
-                let _ = ws
-                    .send(Message::Text(
-                        ServerMessage::Refused {
-                            reason: Refusal::InvalidProof,
-                        }
-                        .encode()
-                        .unwrap()
-                        .into(),
-                    ))
-                    .await;
-                return;
-            };
-            let _ = ws
-                .send(Message::Text(
-                    ServerMessage::Registered {
-                        push: false,
-                        fcm: false,
-                    }
-                    .encode()
-                    .unwrap()
-                    .into(),
-                ))
-                .await;
-            let room = admitted.room.clone();
-            let (tx, mut rx) = mpsc::channel::<Message>(64);
-            let peers: Arc<Mutex<HashMap<u32, PeerChannel>>> = Arc::default();
-            {
-                let mut map = rooms.lock().unwrap();
-                map.insert(
-                    room.clone(),
-                    DeviceSlot {
-                        phone_protocol: admitted.phone_protocol,
-                        tx,
-                        peers: Arc::clone(&peers),
-                    },
-                );
-            }
-            changed.send_modify(|n| *n += 1);
-            loop {
-                tokio::select! {
-                    incoming = ws.next() => match incoming {
-                        Some(Ok(Message::Binary(bytes))) => {
-                            if let Ok(frame) = Frame::decode(&bytes)
-                                && let Some(peer) = peers.lock().unwrap().get(&frame.connection).cloned()
-                            {
-                                let _ = peer.tx.try_send(Message::Binary(bytes));
-                            }
-                        }
-                        Some(Ok(Message::Text(text))) => {
-                            if let Ok(ClientMessage::Close { connection }) = ClientMessage::decode(&text)
-                                && let Some(peer) = peers.lock().unwrap().remove(&connection)
-                            {
-                                // Mirror production hide-relay: Close preempts unread outbound frames.
-                                let _ = peer.end.send(true);
-                            }
-                        }
-                        Some(Ok(Message::Ping(payload))) => {
-                            let _ = ws.send(Message::Pong(payload)).await;
-                        }
-                        Some(Ok(Message::Pong(_))) => {}
-                        _ => break,
-                    },
-                    outbound = rx.recv() => match outbound {
-                        Some(message) => {
-                            if ws.send(message).await.is_err() {
-                                break;
-                            }
-                        }
-                        None => break,
-                    },
-                }
-            }
-            {
-                let mut map = rooms.lock().unwrap();
-                if map
-                    .get(&room)
-                    .is_some_and(|slot| Arc::ptr_eq(&slot.peers, &peers))
-                {
-                    map.remove(&room);
-                }
-            }
-            for (_, peer) in peers.lock().unwrap().drain() {
-                let _ = peer.tx.try_send(Message::Text(
-                    ServerMessage::PeerLeft { connection: 0 }
-                        .encode()
-                        .unwrap_or_default()
-                        .into(),
-                ));
-                let _ = peer.tx.try_send(Message::Close(None));
-            }
-            changed.send_modify(|n| *n += 1);
-        }
-        Ok(ClientMessage::Phone { version: 1, room }) => {
-            let slot = {
-                let map = rooms.lock().unwrap();
-                map.get(&room)
-                    .map(|s| (s.phone_protocol, s.tx.clone(), Arc::clone(&s.peers)))
-            };
-            let Some((phone_protocol, device_tx, peers)) = slot else {
-                let _ = ws
-                    .send(Message::Text(
-                        ServerMessage::Refused {
-                            reason: Refusal::DeviceOffline,
-                        }
-                        .encode()
-                        .unwrap()
-                        .into(),
-                    ))
-                    .await;
-                let _ = ws.close(None).await;
-                return;
-            };
-            let connection = next_conn.fetch_add(1, Ordering::Relaxed);
-            let (peer_tx, mut peer_rx) = mpsc::channel::<Message>(64);
-            let (end_tx, mut end_rx) = watch::channel(false);
-            peers.lock().unwrap().insert(
-                connection,
-                PeerChannel {
-                    tx: peer_tx,
-                    end: end_tx,
-                },
-            );
-            if device_tx
-                .send(Message::Text(
-                    ServerMessage::PeerJoined { connection }
-                        .encode()
-                        .unwrap()
-                        .into(),
-                ))
-                .await
-                .is_err()
-            {
-                peers.lock().unwrap().remove(&connection);
-                return;
-            }
-            if ws
-                .send(Message::Text(
-                    ServerMessage::Joined {
-                        connection,
-                        phone_protocol,
-                    }
-                    .encode()
-                    .unwrap()
-                    .into(),
-                ))
-                .await
-                .is_err()
-            {
-                peers.lock().unwrap().remove(&connection);
-                let _ = device_tx.try_send(Message::Text(
-                    ServerMessage::PeerLeft { connection }
-                        .encode()
-                        .unwrap()
-                        .into(),
-                ));
-                return;
-            }
-            loop {
-                if *end_rx.borrow_and_update() {
-                    let _ = ws.close(None).await;
-                    break;
-                }
-                tokio::select! {
-                    biased;
-                    changed = end_rx.changed() => {
-                        if changed.is_err() || *end_rx.borrow_and_update() {
-                            let _ = ws.close(None).await;
-                            break;
-                        }
-                    }
-                    incoming = ws.next() => match incoming {
-                        Some(Ok(Message::Binary(bytes))) => {
-                            if device_tx.send(Message::Binary(bytes)).await.is_err() {
-                                break;
-                            }
-                        }
-                        Some(Ok(Message::Ping(payload))) => {
-                            let _ = ws.send(Message::Pong(payload)).await;
-                        }
-                        Some(Ok(Message::Pong(_))) => {}
-                        _ => break,
-                    },
-                    outbound = peer_rx.recv() => match outbound {
-                        Some(Message::Close(_)) => {
-                            let _ = ws.close(None).await;
-                            break;
-                        }
-                        Some(message) => {
-                            if ws.send(message).await.is_err() {
-                                break;
-                            }
-                        }
-                        None => break,
-                    },
-                }
-            }
-            peers.lock().unwrap().remove(&connection);
-            let _ = device_tx.try_send(Message::Text(
-                ServerMessage::PeerLeft { connection }
-                    .encode()
-                    .unwrap()
-                    .into(),
-            ));
-        }
-        _ => {
-            let _ = ws
-                .send(Message::Text(
-                    ServerMessage::Refused {
-                        reason: Refusal::InvalidMessage,
-                    }
-                    .encode()
-                    .unwrap()
-                    .into(),
-                ))
-                .await;
-        }
-    }
+/// Waits until this daemon's relay link is `state`, as its windows are told.
+async fn relay_is(running: &hided::RunningDaemon, state: &str) {
+    Window::open(running)
+        .await
+        .mobile(|mobile| mobile["relay"]["state"] == state)
+        .await;
 }
 
 fn seeded_desk_with_paths() -> Value {
@@ -472,7 +175,7 @@ async fn raw_relay_exchange(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn outside_hide_cli_joins_talks_and_stays_inside_its_one_bot_through_the_relay() {
-    let relay = TestRelay::start().await;
+    let relay = Relay::start().await;
     let root = tempfile::tempdir().unwrap();
     let mut env = daemon_env(root.path());
     env.relay_url = relay.url.clone();
@@ -492,11 +195,8 @@ async fn outside_hide_cli_joins_talks_and_stays_inside_its_one_bot_through_the_r
         )
         .await;
     assert_eq!(made_bot["payload"]["value"], json!({"bot": "b1"}));
-    assert_eq!(
-        relay.room_count(),
-        0,
-        "relay stays off with no phones or bots"
-    );
+    // The relay link stays off with no phones or bots.
+    relay_is(&running, "off").await;
 
     // Creating a bot invite brings the relay up and hands back an `hb1-...` code.
     let invite_frame = window
@@ -512,7 +212,7 @@ async fn outside_hide_cli_joins_talks_and_stays_inside_its_one_bot_through_the_r
         .unwrap()
         .to_owned();
     let parsed_invite = BotInvite::decode(&invite_code).unwrap();
-    relay.wait_room(&parsed_invite.room, true).await;
+    relay_is(&running, "connected").await;
 
     let outside = outside_tool(root.path(), "outside");
     let relay_env = [("HIDE_RELAY_URL", relay.url.as_str())];
@@ -562,15 +262,15 @@ async fn outside_hide_cli_joins_talks_and_stays_inside_its_one_bot_through_the_r
     );
     let read_value = &read.json()["value"];
     assert_eq!(read_value["items"][0]["text"], "check @secret-repo please");
-    assert!(
-        read_value["items"][0]["attachments"][0]
-            .get("path")
-            .is_none()
-    );
-    assert_eq!(
-        read_value["items"][1]["files"][0],
-        json!({"name": "summary.md", "error": "bot_files_unsupported"})
-    );
+    assert_eq!(read_value["items"][0]["files"][0]["name"], "notes.md");
+    assert!(!threads.out.contains("/Users/mac-owner"), "{}", threads.out);
+
+    // Without --json the same page is drawn as text, its words without
+    // control characters.
+    let drawn = outside.run_with(&["bot", "read", "1"], &relay_env);
+    assert!(drawn.ok, "{}", drawn.out);
+    assert!(drawn.out.contains("check @secret-repo please"), "{}", drawn.out);
+    assert!(drawn.out.contains("files: notes.md"), "{}", drawn.out);
 
     // Refusals: another bot's name, --file (D7), --from, and every non-bot command.
     outside
@@ -644,14 +344,14 @@ async fn outside_hide_cli_joins_talks_and_stays_inside_its_one_bot_through_the_r
 
     // Revoking (`끊기`) refuses the next command and closes the relay once no bot remains.
     window.send("access_revoke", json!({"id": invite_id})).await;
-    relay.wait_room(&parsed_invite.room, false).await;
+    relay_is(&running, "off").await;
 
     // Make a second invite just to keep relay up while verifying revoked key refusal over relay.
     let keep_frame = window
         .call(json!({"call": "invite", "name": "keeper", "mode": {"kind": "bot", "bot": "hide"}}))
         .await;
     assert_eq!(keep_frame["payload"]["ok"], true);
-    relay.wait_room(&parsed_invite.room, true).await;
+    relay_is(&running, "connected").await;
 
     outside
         .run_with(&["bot", "list", "--json"], &relay_env)
@@ -672,13 +372,13 @@ async fn outside_hide_cli_joins_talks_and_stays_inside_its_one_bot_through_the_r
             json!({"id": keep_frame["payload"]["value"]["id"]}),
         )
         .await;
-    relay.wait_room(&parsed_invite.room, false).await;
+    relay_is(&running, "off").await;
     running.stop();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn offline_mac_fails_immediately_with_hide_offline_and_same_mac_stays_local() {
-    let relay = TestRelay::start().await;
+    let relay = Relay::start().await;
     let root = tempfile::tempdir().unwrap();
     let mut env = daemon_env(root.path());
     env.relay_url = relay.url.clone();
@@ -712,8 +412,7 @@ async fn offline_mac_fails_immediately_with_hide_offline_and_same_mac_stays_loca
         .as_str()
         .unwrap()
         .to_owned();
-    let parsed = BotInvite::decode(&remote_invite).unwrap();
-    relay.wait_room(&parsed.room, true).await;
+    relay_is(&running, "connected").await;
 
     let outside = outside_tool(root.path(), "far-mac");
     let relay_env = [("HIDE_RELAY_URL", relay.url.as_str())];
@@ -728,12 +427,13 @@ async fn offline_mac_fails_immediately_with_hide_offline_and_same_mac_stays_loca
         .unwrap()
         .to_owned();
 
-    // Stop the Mac's Hide daemon (as `supervisor::stop_core` does) and wait for the relay to drop its room.
+    // Stop the Mac's Hide daemon, as `supervisor::stop_core` does. The relay
+    // answers the room's next peer `device_offline` whether or not it has
+    // read the link's close yet.
     drop(window);
     running.mobile.shutdown().await;
     running.stop();
     drop(running);
-    relay.wait_room(&parsed.room, false).await;
 
     // Outside commands fail immediately with `hide_offline` (D3).
     let start = Instant::now();
@@ -768,7 +468,7 @@ async fn offline_mac_fails_immediately_with_hide_offline_and_same_mac_stays_loca
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn relay_door_enforces_uniform_auth_refusals_closes_live_wait_and_rejects_phone_shapes() {
-    let relay = TestRelay::start().await;
+    let relay = Relay::start().await;
     let root = tempfile::tempdir().unwrap();
     let mut env = daemon_env(root.path());
     env.relay_url = relay.url.clone();
@@ -813,7 +513,7 @@ async fn relay_door_enforces_uniform_auth_refusals_closes_live_wait_and_rejects_
         .to_owned();
     let parsed = BotInvite::decode(&invite_code).unwrap();
     let noise_key = decode_noise_key(&parsed.noise_key).unwrap();
-    relay.wait_room(&parsed.room, true).await;
+    relay_is(&running, "connected").await;
 
     // Join over raw Noise NK so we hold the standing key directly.
     let standing_key = "a".repeat(64);
@@ -877,6 +577,43 @@ async fn relay_door_enforces_uniform_auth_refusals_closes_live_wait_and_rejects_
             .unwrap_or_else(|| panic!("{label}: expected refusal"));
         assert_eq!(reply, unauthorized, "{label}: {reply}");
     }
+
+    // Wrong codes never stand in the way of a live one, however many came
+    // first: a code is 128 bits and lives ten minutes.
+    let live_invite = window
+        .call(json!({"call": "invite", "name": "patient", "mode": {"kind": "bot", "bot": "hide"}}))
+        .await["payload"]["value"]["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let live = BotInvite::decode(&live_invite).unwrap();
+    for n in 0..35 {
+        let wrong = BotClientMessage::Join {
+            code: "AAAAAAAAAAAAAAAAAAAAAA".to_owned(),
+            key: format!("{n:064x}"),
+        }
+        .encode()
+        .unwrap();
+        let reply = raw_relay_exchange(&relay.url, &parsed.room, &noise_key, &wrong).await;
+        assert_eq!(reply.as_deref(), Some(unauthorized.as_str()), "{n}");
+    }
+    let joined_after = raw_relay_exchange(
+        &relay.url,
+        &parsed.room,
+        &noise_key,
+        &BotClientMessage::Join {
+            code: live.code,
+            key: "e".repeat(64),
+        }
+        .encode()
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        BotServerMessage::decode(&joined_after).unwrap(),
+        BotServerMessage::Answer { .. }
+    ));
 
     // Phone call shapes inside a bot session are rejected with `invalid_request`,
     // and a bot key presented as `client_kind: "phone"` is refused by phone auth.
@@ -998,13 +735,42 @@ async fn relay_door_enforces_uniform_auth_refusals_closes_live_wait_and_rejects_
     }
     .encode()
     .unwrap();
-    let url_clone = relay.url.clone();
-    let room_clone = parsed.room.clone();
-    let waiting = tokio::spawn(async move {
-        raw_relay_exchange(&url_clone, &room_clone, &noise_key, &wait_payload).await
-    });
-    // Give the wait session time to enter `read_remote`'s wait loop, then revoke.
-    tokio::time::sleep(Duration::from_millis(400)).await; // wait-ok: allow remote read --wait to enter wait loop before revoke
+    let ask = {
+        let (url, room) = (relay.url.clone(), parsed.room.clone());
+        move |payload: String| {
+            let (url, room) = (url.clone(), room.clone());
+            tokio::spawn(async move { raw_relay_exchange(&url, &room, &noise_key, &payload).await })
+        }
+    };
+    // The wait holds its connection's one seat, so the same key's next
+    // command is told busy: that answer says the wait is open. A probe that
+    // took the seat first makes the wait itself busy, and it is asked again.
+    let probe = BotClientMessage::Call {
+        key: standing_key.clone(),
+        call: BotCall::Status {},
+    }
+    .encode()
+    .unwrap();
+    let busy = BotServerMessage::Refused {
+        reason: BotRefusal::Busy,
+    }
+    .encode()
+    .unwrap();
+    let mut waiting = ask(wait_payload.clone());
+    tokio::time::timeout(GUARD, async {
+        loop {
+            if waiting.is_finished() {
+                waiting = ask(wait_payload.clone());
+            }
+            if ask(probe.clone()).await.unwrap().as_deref() == Some(busy.as_str())
+                && !waiting.is_finished()
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("the wait opened");
     let revoke_at = Instant::now();
     window.send("access_revoke", json!({"id": invite_id})).await;
     let wait_reply = tokio::time::timeout(Duration::from_secs(5), waiting)
@@ -1030,7 +796,7 @@ async fn relay_door_enforces_uniform_auth_refusals_closes_live_wait_and_rejects_
         .as_str()
         .unwrap()
         .to_owned();
-    relay.wait_room(&parsed.room, true).await;
+    relay_is(&running, "connected").await;
     let tool_on_b = Tool::new(second_root.path(), "user-on-b");
     let joined_from_b = tool_on_b.run_with(
         &["bot", "join", &first_invite, "--json"],

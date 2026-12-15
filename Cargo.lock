@@ -1902,6 +1902,7 @@ dependencies = [
  "hide-peer-iroh",
  "hide-platform",
  "hide-project",
+ "hide-relay",
  "hide-relay-protocol",
  "hide-session",
  "hide-shell",

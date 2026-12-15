@@ -2690,32 +2690,16 @@ async fn scoped_client_loop(
                                         // An outside connection's post, reply
                                         // and wait (PRD external-connections
                                         // B6-B8); the core judges the caller.
-                                        match command {
-                                            hide_core::DeskThreadCommand::Send { .. }
-                                            | hide_core::DeskThreadCommand::Reply { .. } => {
-                                                crate::desk_talk::send(
-                                                    &core,
-                                                    &attachments,
-                                                    &desk_calls,
-                                                    &cap.pane_id,
-                                                    command,
-                                                )
-                                            }
-                                            hide_core::DeskThreadCommand::Read { .. } => {
-                                                crate::desk_talk::read(
-                                                    &core,
-                                                    (&attachments, &desk_talk),
-                                                    (&cap.context.device_id, &cap.pane_id),
-                                                    command,
-                                                    (left, wait_seat),
-                                                )
-                                            }
-                                            command => core.desk_thread_command(
-                                                &cap.context.device_id,
-                                                &cap.pane_id,
-                                                command,
-                                            ),
-                                        }
+                                        crate::desk_talk::talk(
+                                            &core,
+                                            (&attachments, &desk_calls, &desk_talk),
+                                            (&cap.context.device_id, &cap.pane_id),
+                                            command,
+                                            crate::desk_talk::Road::Local {
+                                                left,
+                                                seat: wait_seat,
+                                            },
+                                        )
                                         .map_err(
                                             |code| {
                                                 let next = crate::desk_talk::next_action(&code);

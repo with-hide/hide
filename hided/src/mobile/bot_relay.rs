@@ -5,9 +5,10 @@
 //! the Tailscale direct door (`Road::Direct`), and never reaches the phone
 //! command set (`phone.rs`) or any core command outside `hide bot` talk.
 //!
-//! Each session takes one `BotClientMessage`, runs at most one authentication
-//! attempt and one command through the same `hide-core` / `desk_talk` code path
-//! local `hide bot` uses, answers with one `BotServerMessage`, and closes.
+//! Each session takes one `BotClientMessage`, has its key judged once by the
+//! core (`Call::Status`, the same answer a local `hide bot status` gets) and
+//! runs one command through the one talk entry both roads use
+//! (`desk_talk::talk`), answers with one `BotServerMessage`, and closes.
 //! Diagnostics record no credentials, codes, post text, bot names or rooms.
 
 use std::sync::Arc;
@@ -18,23 +19,74 @@ use hide_core::access::{Call, Mode, Need, admit, key_hash};
 use hide_core::workspace_control::access_caller_id;
 use hide_relay_protocol::Error;
 use hide_relay_protocol::bot::{
-    BotCall, BotClientMessage, BotRefusal, BotServerMessage, RELAY_WAIT_MAX_MS,
+    BotCall, BotClientMessage, BotRefusal, BotServerMessage, MAX_ERROR_MESSAGE_BYTES,
+    valid_error_code,
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use super::{BotSlotError, Mobile, phone};
+use crate::desk_talk::{Road, talk};
+
+/// Bot sessions at once over the relay, every connection together. A room
+/// has four peer seats (`MAX_PHONES_PER_ROOM`, `hide-relay/src/limits.rs`)
+/// and the phones need theirs: two leave an iPhone and an Android, or two
+/// phones, their seats.
+pub(super) const MAX_SESSIONS: usize = 2;
+/// Bot sessions at once of one connection: below [`MAX_SESSIONS`], so no one
+/// key takes every bot seat and another tool always gets in. A connection's
+/// commands run one after another, as a command line's do; a second one
+/// beside its own `read --wait` is told busy and runs once that wait ends,
+/// at most `RELAY_WAIT_MAX_MS` later.
+pub(super) const MAX_CONNECTION_SESSIONS: usize = 1;
 
 /// The most a bot session holds its relay seat after its final answer while
 /// the outside peer reads it and leaves. The outside command closes as soon
-/// as it has the answer, and the relay's `PeerLeft` ends this session at once
-/// (`send_and_drain`); this is only the cap for a peer that never leaves,
-/// after which `relay::serve` sends `ClientMessage::Close`, which preempts
-/// frames the peer has not read (`hide-relay/src/server.rs`).
+/// as it has the answer, and the relay's `PeerLeft` ends this session at once;
+/// this is only the cap for a peer that never leaves, after which
+/// `relay::serve` sends `ClientMessage::Close`, which preempts frames the
+/// peer has not read (`hide-relay/src/server.rs`).
 const ANSWER_CLOSE_GRACE: Duration = Duration::from_secs(3);
 /// The same cap for a refusal, shorter so an unadmitted peer cannot hold one
 /// of the room's four seats.
 const REFUSAL_CLOSE_GRACE: Duration = Duration::from_secs(1);
+
+/// Refused keys and codes that get a diagnostic line of their own in one
+/// window; past it they are only counted, so a flood from outside never
+/// fills the log. It refuses nothing: a live code is judged by the core
+/// whatever came before it, and a 128-bit code that lives ten minutes needs
+/// no guess limit.
+const REFUSALS_LOGGED: u32 = 30;
+const REFUSAL_WINDOW: Duration = Duration::from_secs(60);
+
+/// The refusals of the relay door since its window began.
+#[derive(Debug, Default)]
+pub(super) struct RefusalWindow {
+    began: Option<Instant>,
+    count: u32,
+}
+
+impl RefusalWindow {
+    /// Counts one refusal; the line to log for it, if it gets one: the
+    /// window's first ones, each, then one that says the rest are counted.
+    fn count(&mut self, now: Instant) -> Option<&'static str> {
+        if self
+            .began
+            .is_none_or(|began| now.saturating_duration_since(began) >= REFUSAL_WINDOW)
+        {
+            *self = Self {
+                began: Some(now),
+                count: 0,
+            };
+        }
+        self.count = self.count.saturating_add(1);
+        match self.count {
+            count if count <= REFUSALS_LOGGED => Some("unauthorized"),
+            count if count == REFUSALS_LOGGED + 1 => Some("more_counted_only"),
+            _ => None,
+        }
+    }
+}
 
 fn diagnostic(connection: u64, kind: &str, reason: &str) {
     hide_core::diagnostic!(json!({
@@ -43,6 +95,19 @@ fn diagnostic(connection: u64, kind: &str, reason: &str) {
         "connection": connection,
         "reason": reason,
     }));
+}
+
+/// A key or code the core does not let in, logged within the window's cap.
+fn refuse(mobile: &Mobile, connection: u64, kind: &str) -> BotServerMessage {
+    let line = mobile
+        .bot_refusals
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .count(Instant::now());
+    if let Some(reason) = line {
+        diagnostic(connection, kind, reason);
+    }
+    refused(BotRefusal::Unauthorized)
 }
 
 async fn send_message(
@@ -56,7 +121,7 @@ async fn send_message(
             diagnostic(connection, "bot_relay.answer_too_large", "size_limit");
             let fallback = BotServerMessage::Error {
                 code: "too_large".to_owned(),
-                message: "The answer exceeds the relay message size limit; read fewer items with --before or --after."
+                message: "The answer is larger than the relay limit; read with --after or --before"
                     .to_owned(),
             };
             match fallback.encode() {
@@ -76,122 +141,98 @@ async fn send_message(
     true
 }
 
-/// Sends one final `BotServerMessage`, then waits for the peer to leave: the
-/// relay's `PeerLeft` drops this session's inbound queue (or aborts its task),
-/// so `recv` returns as soon as the outside command has read the answer and
-/// closed. A frame from the peer instead also ends the wait, since a one-shot
-/// session takes nothing after its request. `grace` only caps a peer that
-/// never leaves.
-async fn send_and_drain(
-    socket: &mut phone::Socket,
-    connection: u64,
-    message: &BotServerMessage,
-    grace: Duration,
-) {
-    if send_message(socket, connection, message).await {
-        let _ = tokio::time::timeout(grace, socket.recv()).await;
-    }
-}
-
 fn refused(reason: BotRefusal) -> BotServerMessage {
     BotServerMessage::Refused { reason }
 }
 
+/// The wire's error for a refusal the core or the talk gave: its code
+/// without detail, and what to do about it. A key that ended while its
+/// command ran is refused as a key that never was one.
 fn error_message(raw_code: &str) -> BotServerMessage {
-    let base = hide_core::coordination::split_refusal(raw_code)
-        .0
-        .split_once(':')
-        .map_or(
-            hide_core::coordination::split_refusal(raw_code).0,
-            |(head, _)| head,
-        );
+    let code = hide_core::coordination::split_refusal(raw_code).0;
+    let code = code.split_once(':').map_or(code, |(head, _)| head);
     if matches!(
-        base,
+        code,
         "access_revoked" | "access_reapprove" | "access_bot_deleted"
     ) {
         return refused(BotRefusal::Unauthorized);
     }
-    let code = if !base.is_empty()
-        && base.len() <= 64
-        && base
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-    {
-        base.to_owned()
+    let code = if valid_error_code(code) {
+        code
     } else {
-        "access_unavailable".to_owned()
+        "access_unavailable"
     };
-    let next = crate::desk_talk::next_action(raw_code);
-    let mut message: String = next.chars().filter(|ch| !ch.is_control()).collect();
-    if message.len() > 1024 {
-        let mut end = 1024;
-        while !message.is_char_boundary(end) {
-            end -= 1;
-        }
-        message.truncate(end);
-    }
+    let mut message: String = crate::desk_talk::next_action(raw_code)
+        .chars()
+        .filter(|letter| !letter.is_control())
+        .collect();
+    message.truncate(message.floor_char_boundary(MAX_ERROR_MESSAGE_BYTES));
     if message.trim().is_empty() {
         message = "Retry; the reason is in Hide's diagnostic log".to_owned();
     }
-    BotServerMessage::Error { code, message }
+    BotServerMessage::Error {
+        code: code.to_owned(),
+        message,
+    }
 }
 
-/// Serves one Noise session whose first decrypted message named `client_kind: "bot"`.
-/// Always returns after queuing at most one `BotServerMessage` and waiting
-/// for the peer to leave (`send_and_drain`), so the routing close that
-/// `relay::serve` sends behind it never cuts off the answer.
+/// The connection of a `Status` or `Join` answer that stands with a bot it
+/// may talk with: its id. A converted key (`operator`), an unknown or an
+/// ended one is no bot connection here.
+fn standing(answer: &Value) -> Option<String> {
+    let mode: Mode = serde_json::from_value(answer["mode"].clone()).ok()?;
+    (answer["state"] == "connected" && admit(&mode, Need::Talk).is_ok())
+        .then(|| answer["id"].as_str().filter(|id| !id.is_empty()))
+        .flatten()
+        .map(str::to_owned)
+}
+
+/// Serves one Noise session whose first decrypted message named
+/// `client_kind: "bot"`: at most one answer, then the wait for the peer to
+/// leave. The relay's `PeerLeft` drops this session's inbound queue (or
+/// aborts its task), so `recv` returns as soon as the outside command has
+/// read the answer and closed, and the routing close `relay::serve` sends
+/// behind it never cuts the answer off; the grace only caps a peer that
+/// never leaves. A frame from the peer instead ends the wait too, since a
+/// one-shot session takes nothing after its request.
 pub(super) async fn serve_socket(
     mut socket: phone::Socket,
     first_text: String,
     mobile: Arc<Mobile>,
     connection: u64,
 ) {
-    let request = match BotClientMessage::decode(&first_text) {
-        Ok(request) => request,
+    let answer = match BotClientMessage::decode(&first_text) {
+        Ok(BotClientMessage::Join { code, key }) => {
+            Some(join(&mobile, connection, code, &key).await)
+        }
+        Ok(BotClientMessage::Call { key, call }) => {
+            run(&mut socket, &mobile, connection, &key, call).await
+        }
         Err(error) => {
             diagnostic(connection, "bot_relay.invalid_request", &error.to_string());
-            send_and_drain(
-                &mut socket,
-                connection,
-                &refused(BotRefusal::InvalidRequest),
-                REFUSAL_CLOSE_GRACE,
-            )
-            .await;
-            return;
+            Some(refused(BotRefusal::InvalidRequest))
         }
     };
-
-    match request {
-        BotClientMessage::Join { code, key } => {
-            handle_join(&mut socket, &mobile, connection, code, key).await;
-        }
-        BotClientMessage::Call { key, call } => {
-            handle_call(&mut socket, &mobile, connection, key, call).await;
-        }
+    // The peer left while its command ran: nobody is there to answer.
+    let Some(answer) = answer else { return };
+    let grace = match answer {
+        BotServerMessage::Refused { .. } => REFUSAL_CLOSE_GRACE,
+        _ => ANSWER_CLOSE_GRACE,
+    };
+    if send_message(&mut socket, connection, &answer).await {
+        let _ = tokio::time::timeout(grace, socket.recv()).await;
     }
 }
 
-async fn handle_join(
-    socket: &mut phone::Socket,
+/// `hide bot join` through the relay: the core judges the code, whatever
+/// this door refused before it.
+async fn join(
     mobile: &Arc<Mobile>,
     connection: u64,
     code: String,
-    key: String,
-) {
-    let now = Instant::now();
-    if !mobile.bot_join_allowed(now) {
-        diagnostic(connection, "bot_relay.join_rate_limited", "rate_limit");
-        send_and_drain(
-            socket,
-            connection,
-            &refused(BotRefusal::Unauthorized),
-            REFUSAL_CLOSE_GRACE,
-        )
-        .await;
-        return;
-    }
-    let key_sha256 = key_hash(&key);
-    drop(key);
+    key: &str,
+) -> BotServerMessage {
+    let key_sha256 = key_hash(key);
     let core = Arc::clone(&mobile.config.core);
     let joined = tokio::task::spawn_blocking(move || {
         core.access(Call::Join {
@@ -202,300 +243,126 @@ async fn handle_join(
     })
     .await;
     match joined {
-        Ok(Ok(value))
-            if value.get("state").and_then(Value::as_str) == Some("connected")
-                && value.is_object()
-                && matches!(
-                    serde_json::from_value::<Mode>(value["mode"].clone()),
-                    Ok(Mode::Bot { .. })
-                ) =>
-        {
-            send_and_drain(
-                socket,
-                connection,
-                &BotServerMessage::Answer { value },
-                ANSWER_CLOSE_GRACE,
-            )
-            .await;
-        }
-        _ => {
-            mobile.record_bot_join_failure(Instant::now());
-            diagnostic(connection, "bot_relay.join_refused", "unauthorized");
-            send_and_drain(
-                socket,
-                connection,
-                &refused(BotRefusal::Unauthorized),
-                REFUSAL_CLOSE_GRACE,
-            )
-            .await;
-        }
+        Ok(Ok(value)) if standing(&value).is_some() => BotServerMessage::Answer { value },
+        _ => refuse(mobile, connection, "bot_relay.join_refused"),
     }
 }
 
-async fn handle_call(
+/// One `hide bot` command of a key: none when the peer left before its answer.
+async fn run(
     socket: &mut phone::Socket,
     mobile: &Arc<Mobile>,
     connection: u64,
-    key: String,
+    key: &str,
     call: BotCall,
-) {
-    let key_sha256 = key_hash(&key);
-    drop(key);
+) -> Option<BotServerMessage> {
+    let key_sha256 = key_hash(key);
     let core = Arc::clone(&mobile.config.core);
-    let prove_hash = key_sha256.clone();
-    let proved = tokio::task::spawn_blocking(move || {
-        core.access(Call::Prove {
-            key_sha256: prove_hash,
-        })
+    let asked = key_sha256.clone();
+    let status = tokio::task::spawn_blocking(move || {
+        core.access(Call::Status { key_sha256: asked })
     })
     .await;
-    let Ok(Ok(proved)) = proved else {
-        diagnostic(connection, "bot_relay.auth_refused", "unauthorized");
-        send_and_drain(
-            socket,
-            connection,
-            &refused(BotRefusal::Unauthorized),
-            REFUSAL_CLOSE_GRACE,
-        )
-        .await;
-        return;
+    let status = match status {
+        Ok(Ok(status)) => status,
+        _ => return Some(refuse(mobile, connection, "bot_relay.auth_refused")),
     };
-    // Reject legacy converted ("operator") keys and anything without a standing Mode::Bot.
-    if proved.get("state").is_some() {
-        diagnostic(connection, "bot_relay.auth_refused", "non_bot_key");
-        send_and_drain(
-            socket,
-            connection,
-            &refused(BotRefusal::Unauthorized),
-            REFUSAL_CLOSE_GRACE,
-        )
-        .await;
-        return;
-    }
-    let Some(id) = proved
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
-    else {
-        send_and_drain(
-            socket,
-            connection,
-            &refused(BotRefusal::Unauthorized),
-            REFUSAL_CLOSE_GRACE,
-        )
-        .await;
-        return;
+    let Some(id) = standing(&status) else {
+        return Some(refuse(mobile, connection, "bot_relay.auth_refused"));
     };
-    let Ok(mode) = serde_json::from_value::<Mode>(proved["mode"].clone()) else {
-        send_and_drain(
-            socket,
-            connection,
-            &refused(BotRefusal::Unauthorized),
-            REFUSAL_CLOSE_GRACE,
-        )
-        .await;
-        return;
-    };
-    if admit(&mode, Need::Talk).is_err() {
-        send_and_drain(
-            socket,
-            connection,
-            &refused(BotRefusal::Unauthorized),
-            REFUSAL_CLOSE_GRACE,
-        )
-        .await;
-        return;
-    }
-
-    let (guard, mut revoked) = match mobile.register_bot(connection, id.clone()) {
+    let (seat, mut revoked) = match mobile.register_bot(connection, id.clone()) {
         Ok(registered) => registered,
         Err(BotSlotError::Unauthorized) => {
-            send_and_drain(
-                socket,
-                connection,
-                &refused(BotRefusal::Unauthorized),
-                REFUSAL_CLOSE_GRACE,
-            )
-            .await;
-            return;
+            return Some(refuse(mobile, connection, "bot_relay.auth_refused"));
         }
         Err(BotSlotError::Busy) => {
             diagnostic(connection, "bot_relay.busy", "session_limit");
-            send_and_drain(
-                socket,
-                connection,
-                &refused(BotRefusal::Busy),
-                REFUSAL_CLOSE_GRACE,
-            )
-            .await;
-            return;
+            return Some(refused(BotRefusal::Busy));
         }
     };
-
-    match call {
-        BotCall::Status {} => {
-            if *revoked.borrow() {
-                drop(guard);
-                send_and_drain(
-                    socket,
-                    connection,
-                    &refused(BotRefusal::Unauthorized),
-                    REFUSAL_CLOSE_GRACE,
-                )
-                .await;
-                return;
-            }
-            let value = json!({
-                "state": "connected",
-                "id": id,
-                "name": proved["name"],
-                "mode": proved["mode"],
-            });
-            drop(guard);
-            send_and_drain(
-                socket,
-                connection,
-                &BotServerMessage::Answer { value },
-                ANSWER_CLOSE_GRACE,
-            )
-            .await;
-        }
+    let command = match call {
+        BotCall::Status {} => return Some(BotServerMessage::Answer { value: status }),
         BotCall::Leave {} => {
             let core = Arc::clone(&mobile.config.core);
-            let answer =
+            let left =
                 tokio::task::spawn_blocking(move || core.access(Call::Leave { key_sha256 })).await;
-            let reply = match answer {
+            return Some(match left {
                 Ok(Ok(value)) if value.is_object() => BotServerMessage::Answer { value },
                 Ok(Err(code)) => error_message(&code),
                 _ => error_message("access_unavailable"),
-            };
-            drop(guard);
-            send_and_drain(socket, connection, &reply, ANSWER_CLOSE_GRACE).await;
-        }
-        talk_call => {
-            let (left_tx, left_rx) = watch::channel(false);
-            struct SignalOnDrop(watch::Sender<bool>);
-            impl Drop for SignalOnDrop {
-                fn drop(&mut self) {
-                    let _ = self.0.send(true);
-                }
-            }
-            let _signal = SignalOnDrop(left_tx.clone());
-
-            let core = Arc::clone(&mobile.config.core);
-            let attachments = Arc::clone(&mobile.config.attachments);
-            let desk_calls = Arc::clone(&mobile.config.desk_calls);
-            let desk_talk = Arc::clone(&mobile.config.desk_talk);
-            let check_id = id.clone();
-            let mut task = tokio::task::spawn_blocking(move || -> Result<Value, String> {
-                // Re-verify standing, check Hide Bot is on, and record last use.
-                core.access(Call::Check {
-                    id: check_id.clone(),
-                })?;
-                let caller = access_caller_id(&check_id, None);
-                let device = core.node().as_str().to_owned();
-                match talk_call {
-                    BotCall::List { bot: None, .. } => {
-                        core.desk_thread_command(&device, &caller, DeskThreadCommand::Bots {})
-                    }
-                    BotCall::List {
-                        bot: Some(bot),
-                        limit,
-                    } => {
-                        let mut value = core.desk_thread_command(
-                            &device,
-                            &caller,
-                            DeskThreadCommand::List {
-                                bot: Some(bot),
-                                limit,
-                            },
-                        )?;
-                        crate::desk_talk::scrub_list_paths(&mut value);
-                        Ok(value)
-                    }
-                    BotCall::Send { bot, body, intent } => crate::desk_talk::send(
-                        &core,
-                        &attachments,
-                        &desk_calls,
-                        &caller,
-                        DeskThreadCommand::Send {
-                            bot: Some(bot),
-                            text: body,
-                            files: Vec::new(),
-                            intent: Some(intent),
-                            from: None,
-                        },
-                    ),
-                    BotCall::Reply {
-                        thread,
-                        body,
-                        intent,
-                    } => crate::desk_talk::send(
-                        &core,
-                        &attachments,
-                        &desk_calls,
-                        &caller,
-                        DeskThreadCommand::Reply {
-                            thread,
-                            text: body,
-                            files: Vec::new(),
-                            intent: Some(intent),
-                            from: None,
-                        },
-                    ),
-                    BotCall::Read {
-                        thread,
-                        after,
-                        before,
-                        wait,
-                    } => crate::desk_talk::read_remote(
-                        &core,
-                        &desk_talk.waits,
-                        (&device, &caller),
-                        DeskThreadCommand::Read {
-                            thread,
-                            after,
-                            before,
-                            device: None,
-                            wait,
-                        },
-                        left_rx,
-                        Duration::from_millis(RELAY_WAIT_MAX_MS),
-                    ),
-                    BotCall::Status {} | BotCall::Leave {} => unreachable!(),
-                }
             });
-
-            let outcome = tokio::select! {
-                biased;
-                res = &mut task => Some(res),
-                _ = revoked.wait_for(|is_revoked| *is_revoked) => {
-                    let _ = left_tx.send(true);
-                    None
-                }
-                _ = socket.recv() => {
-                    // Peer closed or sent an illegal extra frame on a one-shot bot session.
-                    let _ = left_tx.send(true);
-                    return;
-                }
-            };
-
-            let (reply, grace) = match outcome {
-                None => (refused(BotRefusal::Unauthorized), REFUSAL_CLOSE_GRACE),
-                Some(_) if *revoked.borrow() => {
-                    (refused(BotRefusal::Unauthorized), REFUSAL_CLOSE_GRACE)
-                }
-                Some(Ok(Ok(value))) if value.is_object() => {
-                    (BotServerMessage::Answer { value }, ANSWER_CLOSE_GRACE)
-                }
-                Some(Ok(Err(code))) => (error_message(&code), ANSWER_CLOSE_GRACE),
-                Some(_) => (error_message("access_unavailable"), ANSWER_CLOSE_GRACE),
-            };
-            drop(guard);
-            send_and_drain(socket, connection, &reply, grace).await;
         }
-    }
+        BotCall::List { bot: None, .. } => DeskThreadCommand::Bots {},
+        BotCall::List { bot, limit } => DeskThreadCommand::List { bot, limit },
+        BotCall::Send { bot, body, intent } => DeskThreadCommand::Send {
+            bot: Some(bot),
+            text: body,
+            files: Vec::new(),
+            intent: Some(intent),
+            from: None,
+        },
+        BotCall::Reply {
+            thread,
+            body,
+            intent,
+        } => DeskThreadCommand::Reply {
+            thread,
+            text: body,
+            files: Vec::new(),
+            intent: Some(intent),
+            from: None,
+        },
+        BotCall::Read {
+            thread,
+            after,
+            before,
+            wait,
+        } => DeskThreadCommand::Read {
+            thread,
+            after,
+            before,
+            device: None,
+            wait,
+        },
+    };
+    // The wait's caller is here while this session holds the sender: gone,
+    // the wait ends (`desk_talk::read_waiting`).
+    let (here, left) = watch::channel(false);
+    let core = Arc::clone(&mobile.config.core);
+    let attachments = Arc::clone(&mobile.config.attachments);
+    let keyed = Arc::clone(&mobile.config.desk_calls);
+    let desk_talk = Arc::clone(&mobile.config.desk_talk);
+    let mut work = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        // The seat counts the work, not the peer: a send whose peer left is
+        // still running, and keeps its place until it is done.
+        let _seat = seat;
+        // The key stands, Hide Bot is on, and its last use is recorded.
+        core.access(Call::Check { id: id.clone() })?;
+        let device = core.node().as_str().to_owned();
+        talk(
+            &core,
+            (&attachments, &keyed, &desk_talk),
+            (&device, &access_caller_id(&id, None)),
+            command,
+            Road::Relay { left },
+        )
+    });
+    let outcome = tokio::select! {
+        biased;
+        outcome = &mut work => Some(outcome),
+        _ = revoked.wait_for(|revoked| *revoked) => None,
+        _ = socket.recv() => return None,
+    };
+    drop(here);
+    // A connection ended while its command ran gets nothing of its answer
+    // (끊기 closes its open sessions), whatever the command already did.
+    Some(match outcome {
+        Some(_) if *revoked.borrow() => refused(BotRefusal::Unauthorized),
+        None => refused(BotRefusal::Unauthorized),
+        Some(Ok(Ok(value))) if value.is_object() => BotServerMessage::Answer { value },
+        Some(Ok(Err(code))) => error_message(&code),
+        Some(_) => error_message("access_unavailable"),
+    })
 }
 
 #[cfg(test)]
@@ -570,6 +437,7 @@ mod tests {
             .unwrap();
         assert!(mobile.relay_needed());
         assert!(!mobile.wanted());
+        assert!(mobile.keep_alive(), "a live invite keeps Hide running");
 
         // Joining turns it into a standing bot connection; session caps and revoke work.
         let key = "a".repeat(64);
@@ -586,14 +454,43 @@ mod tests {
         assert!(!mobile.wanted());
 
         let (g1, mut r1) = mobile.register_bot(1, id.clone()).expect("first slot");
-        let (g2, mut r2) = mobile.register_bot(2, id.clone()).expect("second slot");
         assert!(matches!(
-            mobile.register_bot(3, id.clone()),
+            mobile.register_bot(2, id.clone()),
             Err(BotSlotError::Busy)
         ));
         assert!(matches!(
-            mobile.register_bot(4, "0000000000000099".into()),
+            mobile.register_bot(3, "0000000000000099".into()),
             Err(BotSlotError::Unauthorized)
+        ));
+        // A second connection gets in while the first holds all it may
+        // (security O2); a third is told busy, so phones keep their seats.
+        let others: Vec<String> = (0..2)
+            .map(|n| {
+                let code = crate::access::fresh_code().unwrap();
+                let id = crate::access::fresh_id().unwrap();
+                let core = &mobile.config.core;
+                core.access(Call::Invite {
+                    id: id.clone(),
+                    code: code.clone(),
+                    name: format!("other-{n}"),
+                    mode: Mode::Bot { bot: "hide".into() },
+                })
+                .unwrap();
+                core.access(Call::Join {
+                    code,
+                    key_sha256: key_hash(&format!("{n}").repeat(64)),
+                    program: None,
+                })
+                .unwrap();
+                id
+            })
+            .collect();
+        let (g2, mut r2) = mobile
+            .register_bot(4, others[0].clone())
+            .expect("another connection's slot");
+        assert!(matches!(
+            mobile.register_bot(5, others[1].clone()),
+            Err(BotSlotError::Busy)
         ));
 
         // Revoking via Leave drops relay demand and signals open sessions immediately.
@@ -608,27 +505,46 @@ mod tests {
             .await
             .expect("revoked r1")
             .unwrap();
-        tokio::time::timeout(Duration::from_secs(5), r2.wait_for(|v| *v))
-            .await
-            .expect("revoked r2")
-            .unwrap();
+        // Only the ended connection's session closes.
+        assert!(!*r2.borrow_and_update());
         drop((g1, g2));
+        assert!(mobile.relay_needed(), "the other connections still stand");
+        assert!(mobile.keep_alive(), "a standing connection keeps Hide running");
+        for (n, _) in others.iter().enumerate() {
+            mobile
+                .config
+                .core
+                .access(Call::Leave {
+                    key_sha256: key_hash(&format!("{n}").repeat(64)),
+                })
+                .unwrap();
+        }
         assert!(!mobile.relay_needed());
+        assert!(!mobile.keep_alive(), "with none left Hide may go idle");
         mobile.shutdown().await;
     }
 
-    #[tokio::test]
-    async fn failed_join_rate_window_caps_at_thirty_and_resets_after_a_minute() {
-        let dir = tempfile::tempdir().unwrap();
-        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
-        let mobile = super::super::test_mobile_from(dir.path(), &gate, false, Arc::default());
+    /// A page cut to the phone's budget, with a wait's end beside it, always
+    /// fits one answer, so a long thread is cut (`more`), never refused.
+    #[test]
+    fn the_longest_page_a_read_answers_fits_the_relay() {
+        let longest = hide_core::agent_state::phone::LIST_BUDGET;
+        let page = json!({
+            "text": "a".repeat(longest - r#"{"text":""}"#.len()),
+            "ended": hide_core::DeskWaitEnd::Disconnected,
+        });
+        assert!(BotServerMessage::Answer { value: page }.encode().is_ok());
+    }
+
+    #[test]
+    fn refusals_past_the_windows_cap_are_counted_without_a_line_of_their_own() {
+        let mut window = RefusalWindow::default();
         let start = Instant::now();
-        for _ in 0..hide_relay_protocol::bot::MAX_FAILED_JOINS_PER_MINUTE {
-            assert!(mobile.bot_join_allowed(start));
-            mobile.record_bot_join_failure(start);
+        for _ in 0..REFUSALS_LOGGED {
+            assert_eq!(window.count(start), Some("unauthorized"));
         }
-        assert!(!mobile.bot_join_allowed(start + Duration::from_secs(30)));
-        assert!(mobile.bot_join_allowed(start + Duration::from_secs(60)));
-        mobile.shutdown().await;
+        assert_eq!(window.count(start), Some("more_counted_only"));
+        assert_eq!(window.count(start + Duration::from_secs(59)), None);
+        assert_eq!(window.count(start + REFUSAL_WINDOW), Some("unauthorized"));
     }
 }

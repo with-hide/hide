@@ -1,6 +1,8 @@
 //! What a phone reads of one Hide Bot thread (PRD Hide Bot 2 B36, B37, B40,
-//! B46, B49): the page and the older rows `desk_thread_call` answers a
-//! window, read through private `Deserialize` copies that are the whitelist.
+//! B46, B49), and an outside bot connection through the relay too
+//! (mission-157): the page, the list and the older rows `desk_thread_call`
+//! answers a window, read through private `Deserialize` copies that are the
+//! whitelist of what of a thread leaves this Mac.
 //! A page keeps the words a thread shows (the operator's posts, the bot's
 //! replies and progress with the sessions and missions they name, a session's letters, what
 //! the bot answered in a session's prompt, the bot's question card, a
@@ -744,6 +746,34 @@ fn cut_to(text: &mut String, bytes: usize) -> bool {
         text.push('…');
     }
     true
+}
+
+/// A bot's newest threads (a `list` answer naming its bot) as they leave
+/// this Mac: each the row a phone's room draws (`PhoneThreadRow::of`), which
+/// keeps no path. An outside bot connection reads its list through it, as it
+/// reads a page through [`PhoneThreadPage`] (mission-157): what of a thread
+/// leaves this Mac is decided here, once, for the phone and the relay alike.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PhoneThreadList {
+    pub threads: Vec<PhoneThreadRow>,
+    /// Older threads exist past the list's limit.
+    pub more: bool,
+}
+
+impl PhoneThreadList {
+    /// The list from a `list` answer; an answer that is not one is refused.
+    pub fn of_wire(list: Value) -> Result<Self, serde_json::Error> {
+        #[derive(Deserialize)]
+        struct ListIn {
+            threads: Vec<DeskThreadRow>,
+            more: bool,
+        }
+        let list: ListIn = serde_json::from_value(list)?;
+        Ok(Self {
+            threads: list.threads.iter().map(PhoneThreadRow::of).collect(),
+            more: list.more,
+        })
+    }
 }
 
 /// Older rows from a `list` answer, oldest first, as a room's rows.

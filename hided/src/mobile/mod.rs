@@ -444,15 +444,6 @@ struct LiveBot {
     revoked: watch::Sender<bool>,
 }
 
-/// Fixed 60-second failure window for bot join attempts over the relay door.
-#[derive(Default)]
-struct JoinRateWindow {
-    started: Option<std::time::Instant>,
-    failures: usize,
-}
-
-const BOT_JOIN_WINDOW: Duration = Duration::from_secs(60);
-
 #[derive(Debug)]
 pub(super) enum BotSlotError {
     Unauthorized,
@@ -636,8 +627,9 @@ pub struct Mobile {
     live_bots: Mutex<HashMap<u64, LiveBot>>,
     /// Standing bot connections and pending invite deadline from the core.
     bot_relay: watch::Receiver<hide_core::access::RelayDemand>,
-    /// Failed join counter across the relay door (capped at 30 per 60 seconds).
-    bot_join_failures: Mutex<JoinRateWindow>,
+    /// The keys and codes the relay door refused lately, counted so a flood
+    /// of them never fills the log (`bot_relay::RefusalWindow`).
+    bot_refusals: Mutex<bot_relay::RefusalWindow>,
     /// The agents the core was last told the phones have open
     /// (`announce_viewing`); held while the core is told, so two changes
     /// reach it in the order they happened.
@@ -777,7 +769,7 @@ impl Mobile {
             live: Mutex::new(HashMap::new()),
             live_bots: Mutex::new(HashMap::new()),
             bot_relay,
-            bot_join_failures: Mutex::new(JoinRateWindow::default()),
+            bot_refusals: Mutex::default(),
             viewing_announced: Mutex::default(),
             vapid,
             wake: Notify::new(),
@@ -937,14 +929,14 @@ impl Mobile {
         if !self.bot_relay.borrow().stands(&connection_id) {
             return Err(BotSlotError::Unauthorized);
         }
-        if bots.len() >= hide_relay_protocol::bot::MAX_RELAY_SESSIONS {
+        if bots.len() >= bot_relay::MAX_SESSIONS {
             return Err(BotSlotError::Busy);
         }
         let for_connection = bots
             .values()
             .filter(|bot| bot.connection_id == connection_id)
             .count();
-        if for_connection >= hide_relay_protocol::bot::MAX_SESSIONS_PER_CONNECTION {
+        if for_connection >= bot_relay::MAX_CONNECTION_SESSIONS {
             return Err(BotSlotError::Busy);
         }
         let (revoked_tx, revoked_rx) = watch::channel(false);
@@ -973,37 +965,6 @@ impl Mobile {
             if !demand.stands(&bot.connection_id) {
                 let _ = bot.revoked.send(true);
             }
-        }
-    }
-
-    pub(super) fn bot_join_allowed(&self, now: std::time::Instant) -> bool {
-        let mut window = self
-            .bot_join_failures
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if window
-            .started
-            .is_some_and(|started| now.saturating_duration_since(started) >= BOT_JOIN_WINDOW)
-        {
-            window.started = None;
-            window.failures = 0;
-        }
-        window.failures < hide_relay_protocol::bot::MAX_FAILED_JOINS_PER_MINUTE
-    }
-
-    pub(super) fn record_bot_join_failure(&self, now: std::time::Instant) {
-        let mut window = self
-            .bot_join_failures
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if window
-            .started
-            .is_none_or(|started| now.saturating_duration_since(started) >= BOT_JOIN_WINDOW)
-        {
-            window.started = Some(now);
-            window.failures = 1;
-        } else {
-            window.failures = window.failures.saturating_add(1);
         }
     }
 
@@ -1129,8 +1090,15 @@ impl Mobile {
         }
     }
 
-    /// A phone that can connect keeps the daemon from its idle exit (D-10).
+    /// A phone that can connect keeps the daemon from its idle exit (D-10),
+    /// and so does a bot connection or a live bot invite, which an outside
+    /// tool reaches only while this daemon runs (ADR 0023).
     pub fn keep_alive(&self) -> bool {
+        self.phone_paired() || self.bot_relay_needed()
+    }
+
+    /// Whether a phone that can connect is paired.
+    fn phone_paired(&self) -> bool {
         !self.lock().phones.none_current()
     }
 
@@ -3128,7 +3096,7 @@ impl Mobile {
             &self.bots(),
             &self.own_asks.borrow(),
         );
-        let phone_on = self.keep_alive();
+        let phone_on = self.phone_paired();
         if !phone_on {
             self.withdraw_phones();
         }

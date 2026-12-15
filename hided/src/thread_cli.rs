@@ -252,9 +252,21 @@ pub fn next_action(code: &str) -> &'static str {
 /// Who opened a thread, read through the core's own type so the printed
 /// name follows its wire (review O4).
 fn opener(row: &Value) -> Option<&'static str> {
+    if row["opener"].is_null() {
+        return Some(sent_author(row).map_or("operator", |(kind, _)| kind));
+    }
     DeskThreadOpener::deserialize(&row["opener"])
         .ok()
         .map(|opener| opener.name())
+}
+
+/// The writer a page sent over the relay names (`PhoneThreadPage`, whose
+/// rows and posts keep an author as one name of its kind): an automation or
+/// a connection; none is the operator.
+fn sent_author(value: &Value) -> Option<(&'static str, &str)> {
+    ["automation", "connection"]
+        .into_iter()
+        .find_map(|kind| value[kind].as_str().map(|name| (kind, name)))
 }
 
 /// The newest threads first, one line each.
@@ -315,14 +327,14 @@ fn draw_read(page: &Value, thread: u64, now: u64, spelling: Spelling) -> String 
         text,
         "\n[{}] {} · {}",
         head["item"],
-        author(&row["opener"]),
+        author(&row, "opener"),
         age(now, &head["at_unix_ms"])
     );
     words(
         &mut text,
         head["text"].as_str().unwrap_or_default(),
         &head["mentions"],
-        &head["attachments"],
+        post_files(head),
     );
     if page["more"] == true
         && let Some(first) = page["items"].get(0).and_then(|item| item["id"].as_u64())
@@ -355,13 +367,13 @@ fn draw_read(page: &Value, thread: u64, now: u64, spelling: Spelling) -> String 
         let _ = writeln!(
             text,
             "\n{} · waiting to be sent",
-            author(&message["author"])
+            author(message, "author")
         );
         words(
             &mut text,
             message["text"].as_str().unwrap_or_default(),
             &message["mentions"],
-            &message["attachments"],
+            post_files(message),
         );
     }
     if let Some(ended) = page["ended"].as_str() {
@@ -370,10 +382,19 @@ fn draw_read(page: &Value, thread: u64, now: u64, spelling: Spelling) -> String 
     text
 }
 
-/// Who wrote a message, by the name it kept: the operator when unsaid, an
-/// automation or a connection by its name then (PRD external-connections
+/// Who wrote `value`, by the name `field` keeps: the operator when unsaid,
+/// an automation or a connection by its name then (PRD external-connections
 /// B11).
-fn author(author: &Value) -> String {
+fn author(value: &Value, field: &str) -> String {
+    let author = &value[field];
+    if author.is_null()
+        && let Some((kind, name)) = sent_author(value)
+    {
+        return format!(
+            "{kind} {}",
+            one_line(&json!(name)).as_str().unwrap_or("-")
+        );
+    }
     match author["kind"].as_str() {
         Some("automation" | "connection") => format!(
             "{} {}",
@@ -381,6 +402,16 @@ fn author(author: &Value) -> String {
             one_line(&author["name"]).as_str().unwrap_or("-")
         ),
         _ => "operator".to_owned(),
+    }
+}
+
+/// The names of the files a post carried: its `attachments`, or the names a
+/// page sent over the relay keeps in `files`.
+fn post_files(post: &Value) -> &Value {
+    if post["attachments"].is_null() {
+        &post["files"]
+    } else {
+        &post["attachments"]
     }
 }
 
@@ -416,14 +447,14 @@ fn item_text(text: &mut String, item: &Value, cards: &[Value], now: u64) {
                 text,
                 "\n[{}] {} · {}",
                 item["id"],
-                author(&item["author"]),
+                author(item, "author"),
                 age(now, &item["at_ms"])
             );
             words(
                 text,
                 item["text"].as_str().unwrap_or_default(),
                 &item["mentions"],
-                &item["attachments"],
+                post_files(item),
             );
         }
         Some("reply") => {

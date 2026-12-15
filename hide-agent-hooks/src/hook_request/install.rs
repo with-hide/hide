@@ -98,15 +98,12 @@ pub enum AccessAsk {
     /// A one-shot command outside Hide's panes, without a selected key.
     Local { folder: Option<String> },
     /// `hide bot join <code>`: the bot the operator made with this
-    /// one-time code becomes this key's connection. When `room` is set from a
-    /// copyable relay invite (`hb1-...`), a daemon of another room refuses
-    /// with `access_other_host` so the CLI dials the relay instead.
-    Join {
-        code: String,
-        key: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        room: Option<String>,
-    },
+    /// one-time code becomes this key's connection.
+    Join { code: String, key: String },
+    /// Is `room`, a bot invite's relay room, this machine's own? Asked
+    /// before its code is sent anywhere, so `hide bot join` sends it by one
+    /// road: here when it is, else over the relay (mission-157).
+    RelayRoom { room: String },
     /// Can a saved join still finish? This never spends the code.
     JoinStatus { code: String, key: String },
     /// `hide bot status`.

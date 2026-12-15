@@ -6,6 +6,13 @@
 //! encrypted `BotClientMessage`, receives one encrypted `BotServerMessage`, and
 //! closes. Never retries on a failed or tampered Noise session, and never puts
 //! credentials, codes or keys into error strings.
+//!
+//! What a failure says a caller to do is one of: the Mac's Hide is off
+//! (`hide_offline`), the relay or the network let go (`relay_unreachable`
+//! before the request went, `relay_answer_lost` after), no seat or turn now
+//! (`relay_busy`), the Mac no longer has the invite's key
+//! (`bot_invite_stale`), or the two ends do not read each other
+//! (`relay_version_mismatch`).
 
 use std::time::Duration;
 
@@ -55,6 +62,20 @@ impl RelayRefusal {
         }
     }
 
+    /// The relay or the network failed. Past the request itself, the Mac may
+    /// have run the command and only its answer was lost, which a post's
+    /// `--intent` makes safe to repeat.
+    fn lost(reached_mac: bool) -> Self {
+        Self::known(
+            if reached_mac {
+                "relay_answer_lost"
+            } else {
+                "relay_unreachable"
+            },
+            reached_mac,
+        )
+    }
+
     fn known(code: &str, reached_mac: bool) -> Self {
         let message = crate::access::next_action(code)
             .unwrap_or_else(|| crate::cli::request_next_action(code))
@@ -92,11 +113,7 @@ pub fn exchange(
         .enable_all()
         .build()
         .map_err(|_| {
-            RelayRefusal::custom(
-                "access_unavailable",
-                "Could not start the local network runtime.",
-                false,
-            )
+            RelayRefusal::lost(false)
         })?;
     let is_join = matches!(request, BotClientMessage::Join { .. });
     let answer_budget = match request {
@@ -131,18 +148,10 @@ async fn exchange_async(
     )
     .await
     .map_err(|_| {
-        RelayRefusal::custom(
-            "access_unavailable",
-            "Could not reach Hide's relay in time; check the network and try again.",
-            false,
-        )
+        RelayRefusal::lost(false)
     })?
     .map_err(|_| {
-        RelayRefusal::custom(
-            "access_unavailable",
-            "Could not reach Hide's relay; check the network and try again.",
-            false,
-        )
+        RelayRefusal::lost(false)
     })?;
 
     // 1. Join the Mac's room as a phone-shaped peer (D6).
@@ -161,18 +170,10 @@ async fn exchange_async(
     tokio::time::timeout(IO_DEADLINE, socket.send(Message::Text(join_text.into())))
         .await
         .map_err(|_| {
-            RelayRefusal::custom(
-                "access_unavailable",
-                "Timed out joining Hide's relay.",
-                false,
-            )
+            RelayRefusal::lost(false)
         })?
         .map_err(|_| {
-            RelayRefusal::custom(
-                "access_unavailable",
-                "Relay connection closed early.",
-                false,
-            )
+            RelayRefusal::lost(false)
         })?;
 
     let join_deadline = Instant::now() + IO_DEADLINE;
@@ -180,11 +181,7 @@ async fn exchange_async(
         let next = tokio::time::timeout_at(join_deadline, socket.next())
             .await
             .map_err(|_| {
-                RelayRefusal::custom(
-                    "access_unavailable",
-                    "Timed out waiting for Hide's relay to answer.",
-                    false,
-                )
+                RelayRefusal::lost(false)
             })?;
         match next {
             Some(Ok(Message::Text(text))) => match ServerMessage::decode(&text) {
@@ -193,11 +190,7 @@ async fn exchange_async(
                     return Err(map_relay_refusal(reason, false));
                 }
                 _ => {
-                    return Err(RelayRefusal::custom(
-                        "access_unavailable",
-                        "Unexpected answer from Hide's relay.",
-                        false,
-                    ));
+                    return Err(RelayRefusal::known("relay_version_mismatch", false));
                 }
             },
             Some(Ok(Message::Ping(payload))) => {
@@ -206,11 +199,7 @@ async fn exchange_async(
             }
             Some(Ok(Message::Pong(_))) => {}
             _ => {
-                return Err(RelayRefusal::custom(
-                    "access_unavailable",
-                    "Hide's relay closed the connection before joining.",
-                    false,
-                ));
+                return Err(RelayRefusal::lost(false));
             }
         }
     };
@@ -224,11 +213,7 @@ async fn exchange_async(
         )
     })?;
     let handshake_out = session.write_handshake().map_err(|_| {
-        RelayRefusal::custom(
-            "access_unavailable",
-            "Could not start the encrypted session.",
-            false,
-        )
+        RelayRefusal::lost(false)
     })?;
     let handshake_deadline = Instant::now() + HANDSHAKE_DEADLINE;
     tokio::time::timeout_at(
@@ -237,39 +222,23 @@ async fn exchange_async(
     )
     .await
     .map_err(|_| {
-        RelayRefusal::custom(
-            "access_unavailable",
-            "Timed out starting the encrypted session.",
-            false,
-        )
+        RelayRefusal::lost(false)
     })?
     .map_err(|_| {
-        RelayRefusal::custom(
-            "access_unavailable",
-            "Relay connection closed during handshake.",
-            false,
-        )
+        RelayRefusal::lost(false)
     })?;
 
     loop {
         let next = tokio::time::timeout_at(handshake_deadline, socket.next())
             .await
             .map_err(|_| {
-                RelayRefusal::custom(
-                    "access_unavailable",
-                    "Timed out waiting for Hide's encrypted handshake.",
-                    false,
-                )
+                RelayRefusal::lost(false)
             })?;
         match next {
             Some(Ok(Message::Binary(bytes))) => {
                 if session.read_handshake(&bytes).is_err() {
                     let _ = tokio::time::timeout(Duration::from_secs(1), socket.close(None)).await;
-                    return Err(RelayRefusal::custom(
-                        "access_unavailable",
-                        "Could not verify the encrypted session with Hide; check the invite code or key.",
-                        false,
-                    ));
+                    return Err(RelayRefusal::known("bot_invite_stale", false));
                 }
                 break;
             }
@@ -279,11 +248,7 @@ async fn exchange_async(
                 }
                 Ok(ServerMessage::PeerLeft { .. }) => return Err(RelayRefusal::offline(false)),
                 _ => {
-                    return Err(RelayRefusal::custom(
-                        "access_unavailable",
-                        "Unexpected relay control message during handshake.",
-                        false,
-                    ));
+                    return Err(RelayRefusal::known("relay_version_mismatch", false));
                 }
             },
             Some(Ok(Message::Ping(payload))) => {
@@ -294,7 +259,9 @@ async fn exchange_async(
                 .await;
             }
             Some(Ok(Message::Pong(_))) => {}
-            _ => return Err(RelayRefusal::offline(false)),
+            // The relay or the network let go of this socket; that says
+            // nothing about whether Hide runs.
+            _ => return Err(RelayRefusal::lost(false)),
         }
     }
 
@@ -302,29 +269,17 @@ async fn exchange_async(
     let frames = session
         .send_message(encoded_request.as_bytes())
         .map_err(|_| {
-            RelayRefusal::custom(
-                "access_unavailable",
-                "Could not encrypt the relay request.",
-                false,
-            )
+            RelayRefusal::lost(false)
         })?;
     let send_deadline = Instant::now() + IO_DEADLINE;
     for frame in frames {
         tokio::time::timeout_at(send_deadline, socket.send(Message::Binary(frame.into())))
             .await
             .map_err(|_| {
-                RelayRefusal::custom(
-                    "access_unavailable",
-                    "Timed out sending the request through Hide's relay.",
-                    true,
-                )
+                RelayRefusal::lost(true)
             })?
             .map_err(|_| {
-                RelayRefusal::custom(
-                    "access_unavailable",
-                    "Relay connection closed while sending the request.",
-                    true,
-                )
+                RelayRefusal::lost(true)
             })?;
     }
 
@@ -343,21 +298,13 @@ async fn exchange_async(
         let now = Instant::now();
         if now >= answer_deadline {
             let _ = tokio::time::timeout(Duration::from_secs(1), socket.close(None)).await;
-            return Err(RelayRefusal::custom(
-                "access_unavailable",
-                "Timed out waiting for Hide to answer over the relay.",
-                true,
-            ));
+            return Err(RelayRefusal::lost(true));
         }
         tokio::select! {
             incoming = tokio::time::timeout_at(answer_deadline, socket.next()) => {
                 let Ok(incoming) = incoming else {
                     let _ = tokio::time::timeout(Duration::from_secs(1), socket.close(None)).await;
-                    return Err(RelayRefusal::custom(
-                        "access_unavailable",
-                        "Timed out waiting for Hide to answer over the relay.",
-                        true,
-                    ));
+                    return Err(RelayRefusal::lost(true));
                 };
                 match incoming {
                     Some(Ok(Message::Binary(bytes))) => {
@@ -368,11 +315,7 @@ async fn exchange_async(
                             Err(_) => {
                                 // Never retry on cipher/tamper/replay failure; close immediately.
                                 let _ = tokio::time::timeout(Duration::from_secs(1), socket.close(None)).await;
-                                return Err(RelayRefusal::custom(
-                                    "access_unavailable",
-                                    "The encrypted relay session failed; try again.",
-                                    true,
-                                ));
+                                return Err(RelayRefusal::lost(true));
                             }
                         }
                     }
@@ -384,11 +327,7 @@ async fn exchange_async(
                             return Err(RelayRefusal::offline(true));
                         }
                         _ => {
-                            return Err(RelayRefusal::custom(
-                                "access_unavailable",
-                                "Unexpected control message from Hide's relay.",
-                                true,
-                            ));
+                            return Err(RelayRefusal::known("relay_version_mismatch", true));
                         }
                     },
                     Some(Ok(Message::Ping(payload))) => {
@@ -396,11 +335,7 @@ async fn exchange_async(
                     }
                     Some(Ok(Message::Pong(_))) => {}
                     _ => {
-                        return Err(RelayRefusal::custom(
-                            "access_unavailable",
-                            "Relay connection closed before Hide answered.",
-                            true,
-                        ));
+                        return Err(RelayRefusal::lost(true));
                     }
                 }
             }
@@ -409,22 +344,14 @@ async fn exchange_async(
                     .await
                     .is_err()
                 {
-                    return Err(RelayRefusal::custom(
-                        "access_unavailable",
-                        "Lost connection to Hide's relay while waiting.",
-                        true,
-                    ));
+                    return Err(RelayRefusal::lost(true));
                 }
             }
             _ = chunk_tick.tick() => {
                 let elapsed = clock.elapsed().as_millis() as u64;
                 if session.check_timeout(elapsed).is_err() {
                     let _ = tokio::time::timeout(Duration::from_secs(1), socket.close(None)).await;
-                    return Err(RelayRefusal::custom(
-                        "access_unavailable",
-                        "Incomplete encrypted answer timed out.",
-                        true,
-                    ));
+                    return Err(RelayRefusal::lost(true));
                 }
             }
         }
@@ -432,18 +359,10 @@ async fn exchange_async(
 
     let _ = tokio::time::timeout(Duration::from_secs(1), socket.close(None)).await;
     let text = String::from_utf8(reply_bytes).map_err(|_| {
-        RelayRefusal::custom(
-            "access_unavailable",
-            "Hide returned an unreadable relay answer.",
-            true,
-        )
+        RelayRefusal::known("relay_version_mismatch", true)
     })?;
     let server = BotServerMessage::decode(&text).map_err(|_| {
-        RelayRefusal::custom(
-            "access_unavailable",
-            "Hide returned an invalid relay answer.",
-            true,
-        )
+        RelayRefusal::known("relay_version_mismatch", true)
     })?;
     match server {
         BotServerMessage::Answer { value } => Ok(value),
@@ -464,34 +383,23 @@ async fn exchange_async(
         }
         BotServerMessage::Refused {
             reason: BotRefusal::Busy,
-        } => Err(RelayRefusal::known("access_in_flight", true)),
+        } => Err(RelayRefusal::known("relay_busy", true)),
         BotServerMessage::Refused {
             reason: BotRefusal::InvalidRequest,
-        } => Err(RelayRefusal::custom(
-            "invalid_request",
-            "Hide rejected the relay request as invalid.",
-            true,
-        )),
+        } => Err(RelayRefusal::known("relay_version_mismatch", true)),
     }
 }
 
+/// The relay's own refusal as the outside command's: the Mac is not there,
+/// the relay has no seat or turn for it now, or it cannot be served at all.
 fn map_relay_refusal(reason: Refusal, reached_mac: bool) -> RelayRefusal {
     match reason {
         Refusal::DeviceOffline => RelayRefusal::offline(reached_mac),
-        Refusal::RoomLimit | Refusal::ConnectionLimit => RelayRefusal::custom(
-            "access_in_flight",
-            "Hide's relay room is full; try again shortly.",
-            reached_mac,
-        ),
-        Refusal::DailyLimit | Refusal::RateLimit => RelayRefusal::custom(
-            "access_unavailable",
-            "Hide's relay rate or daily limit was reached; try again later.",
-            reached_mac,
-        ),
-        _ => RelayRefusal::custom(
-            "access_unavailable",
-            "Hide's relay refused the connection; try again.",
-            reached_mac,
-        ),
+        Refusal::RoomLimit
+        | Refusal::ConnectionLimit
+        | Refusal::DailyLimit
+        | Refusal::RateLimit => RelayRefusal::known("relay_busy", reached_mac),
+        Refusal::UnsupportedVersion => RelayRefusal::known("relay_version_mismatch", reached_mac),
+        _ => RelayRefusal::lost(reached_mac),
     }
 }
