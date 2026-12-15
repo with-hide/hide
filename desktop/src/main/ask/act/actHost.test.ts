@@ -2957,7 +2957,7 @@ describe("what an act tells of its app", () => {
 
   it("keeps no line while Ask with a hotkey is off", async () => {
     const harness = makeHarness({ on: false });
-    expect(await harness.act({ ...conversation, action: { kind: "note", text: "a line" } })).toMatchObject({ code: "feature_off" });
+    expect(await harness.act({ ...conversation, action: { kind: "note", text: "a line" } })).toMatchObject({ status: "refused", code: "host_unavailable" });
     expect(harness.noted).toEqual([]);
   });
 });
