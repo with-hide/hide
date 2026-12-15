@@ -17,7 +17,6 @@
 
 import type { LogFields } from "../../log";
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "../agentDesktop";
-import { addressOf } from "../bundle";
 import { holds } from "../rect";
 import { pickable, type PickWindow } from "../pick";
 import { stackWindows, type MacStack } from "../stack";
@@ -56,6 +55,7 @@ import {
   findSameNode,
   focusInSecure,
   inSecure,
+  pageAddress,
   inPage,
   isWhole,
   mayHideBox,
@@ -141,6 +141,9 @@ type ReadSession = {
   nodesByRef: Map<string, AdNode>;
 };
 
+/** A write inside a checked turn of the reader's line (`ActHost.checked`): it runs its commands through `run`, within `ms`. */
+type Write = (run: (args: readonly string[]) => Promise<unknown>, ms: number) => Promise<unknown>;
+
 /** A step's own test of the read after it: what it observed, or null. */
 type Judge = (after: ReadSession) => string | null | Promise<string | null>;
 
@@ -195,7 +198,10 @@ class PermissionDenied extends Error {}
  * is a password box or protected now, or what it holds could not be told.
  */
 class Guarded extends Error {
-  constructor(readonly why: "protected" | "unread") {
+  constructor(
+    readonly why: "protected" | "unread" | "readonly" | "moved" | "timed_out" | "refused",
+    readonly result?: ActResult,
+  ) {
     super(why);
   }
 }
@@ -203,10 +209,14 @@ class Guarded extends Error {
 /** Keys that move the caret or close something, and so write nothing into the box that has the focus. */
 const MOVING_KEYS: ReadonlySet<string> = new Set(["up", "down", "left", "right", "arrowup", "arrowdown", "arrowleft", "arrowright", "home", "end", "pageup", "pagedown", "escape", "esc"]);
 
-/** Whether a key types into, or takes out of, the box that has the focus: a plain key (Shift alone beside it) that moves nothing. */
+/**
+ * Whether a key may write into what has the focus: any key, with any
+ * modifiers (a paste, a word erased), but one that only moves the caret or
+ * closes something with no modifier beside Shift.
+ */
 const writesKey = (key: string): boolean => {
-  const parts = key.replace(/\s+/g, "").toLowerCase().split("+").filter((part) => part !== "shift");
-  return parts.length === 1 && !MOVING_KEYS.has(parts[0]!);
+  const parts = key.replace(/\s+/g, "").toLowerCase().split("+");
+  return !(parts.filter((part) => part !== "shift").length === 1 && MOVING_KEYS.has(parts[parts.length - 1]!));
 };
 
 /** A Windows fallback's answer other than success, as a step error. */
@@ -413,7 +423,7 @@ export class ActHost {
       return "attempts" in result ? { ...result, attempts: result.attempts.slice(0, ACT_MAX_ATTEMPTS) } : result;
     } catch (error) {
       if (isPermission(error)) return this.permissionRefusal();
-      if (error instanceof Guarded) return error.why === "protected" ? protectedField() : this.acted ? this.unreadAfter() : unreadBox();
+      if (error instanceof Guarded) return this.guarded(error);
       const classified = classifyError(error);
       // A step that may have acted and could not be read after: what it did is unknown, so it is never retried blind.
       if (this.acted) {
@@ -726,6 +736,26 @@ export class ActHost {
     return held.exact ? { node: box.node, held } : { refusal: this.acted ? this.unreadAfter() : unreadBox() };
   }
 
+  /** What a check right before a write that stopped it answers: nothing was written by that step. */
+  private guarded(error: Guarded): ActResult {
+    switch (error.why) {
+      case "protected":
+        return protectedField();
+      case "readonly":
+        return notABox();
+      case "moved":
+        return refused("not_focused", "The focus moved away from where the key was meant to go before it was pressed", "Run `hide app read` and press the key again only where the focus is now");
+      case "timed_out":
+        return this.acted
+          ? refused("unconfirmed", "A step ran, and no time was left to check the next write before it", "Run `hide app read` and check the box before writing more")
+          : refused("timed_out", "App action ran out of time before it wrote anything", "Run `hide app read` to check the window's current state");
+      case "refused":
+        return error.result!;
+      case "unread":
+        return this.acted ? this.unreadAfter() : unreadBox();
+    }
+  }
+
   private unreadAfter(): ActResult {
     return refused("unconfirmed", "A write was tried, and what the box holds now could not be read whole", "Run `hide app read` and check the box before writing more");
   }
@@ -875,7 +905,7 @@ export class ActHost {
 
   private window(after: ReadSession) {
     // The title whole, as the window has it, for a screen step to tell the same conversation (the read's is cut).
-    const address = addressOf(after.snapshot.tree);
+    const address = pageAddress(after.snapshot.tree);
     return { app: after.window.app_name, windowId: after.window.id, windowTitle: after.window.title, ...(address ? { address } : {}) };
   }
 
@@ -935,8 +965,6 @@ export class ActHost {
     const { session, node, held: first0 } = found;
     const { window } = session;
     const ref = node.ref_id!;
-    const full = this.lockWindow(request, window);
-    if (full) return full;
     const id = request.conversationId;
     const attempts: ActStepAttempt[] = [];
     // The field must still be there, no password box, and hold exactly the text as read now: a field gone, protected or read in part is never one that took it.
@@ -1234,8 +1262,6 @@ export class ActHost {
     }
     const targetRef = node.ref_id!;
     const { window } = session;
-    const full = this.lockWindow(request, window);
-    if (full) return full;
     const id = request.conversationId;
     const beforeText = normalizeFieldValue(readFieldText(node));
     const typed = normalizeFieldValue(text);
@@ -1317,7 +1343,8 @@ export class ActHost {
   private async heldIn(at: ReadSession, box: AdNode): Promise<BoxRead> {
     const words = this.wordsOf(at, box);
     if (words.exact || !at.snapshot.complete || !saysNothing(box)) return words;
-    // Asked with the write itself, in one turn of the reader's line (`written`).
+    // Before any write it is asked with the write itself, in one turn of the reader's line (`checked`); after one it is asked now, and one that does not answer an empty text may hold what was written.
+    if (this.acted && (await this.wordsNow(at, box)) !== "") return words;
     return { text: "", read: true, exact: true, asks: true };
   }
 
@@ -1329,8 +1356,8 @@ export class ActHost {
   private async wordsNow(at: ReadSession, node: AdNode): Promise<string | null> {
     const box = findSameNode(at.snapshot.tree, node);
     if (!box || inSecure(at.snapshot.tree, box)) return null;
-    // What the box itself shows whole is so, in a read that left other parts out too.
-    const words = readBox(box, inPage(at.snapshot.tree, box));
+    // Whether the read is whole comes first: a read that stopped short tells no box's words for sure, an empty one's neither.
+    const words = this.wordsOf(at, box);
     if (words.exact) return normalizeFieldValue(words.text);
     if (!at.snapshot.complete || !saysNothing(box) || !box.ref_id) return null;
     try {
@@ -1349,13 +1376,32 @@ export class ActHost {
    * unless it answers that it is empty; then `write`, with no other read of
    * this app between them (`Guarded` when the check stops it).
    */
-  private written(at: ReadSession, box: AdNode, held: BoxRead, write: (run: (args: readonly string[]) => Promise<unknown>, ms: number) => Promise<unknown>): (ms: number) => Promise<unknown> {
-    const ref = box.ref_id!;
-    return (ms) =>
-      this.deps.reader!.actUnit(at.homeDir, ms, async (run) => {
+  private written(at: ReadSession, box: AdNode, held: BoxRead, write: Write): (ms: number) => Promise<unknown> {
+    return this.checked(at, box, { asks: held.asks === true, lock: true, focused: false }, write);
+  }
+
+  /**
+   * A step that writes as one turn of the reader's line, within the act's
+   * time left as a whole (`ActReader.actUnit`): `node`'s own states read
+   * live and refused as a password box or protected, read-only or disabled,
+   * or, for a key (`focused`), no longer holding the focus; its words asked
+   * when the read said nothing of them (`asks`), refused unless it answers an
+   * empty text; the write lock taken (`lock`) only now that the write is
+   * tried; then `write`, with no other read of this app between them
+   * (`Guarded` when anything stops it, nothing written). The reader gives no
+   * check and write in one call, so an app that turns the box into a
+   * password box in the instant between the two is not caught.
+   */
+  private checked(at: ReadSession, node: AdNode, how: { asks: boolean; lock: boolean; focused: boolean }, write: Write): (ms: number) => Promise<unknown> {
+    const ref = node.ref_id!;
+    return (ms) => {
+      const end = this.now() + ms;
+      const left = (): number => end - this.now();
+      return this.deps.reader!.actUnit(at.homeDir, ms, async (run) => {
         const asked = async (property: string): Promise<unknown> => {
+          if (left() < MIN_STEP_MS) throw new Guarded("timed_out");
           try {
-            return ((await run(timed(["get", "--property", property], [ref], ms))) as { value?: unknown } | null)?.value;
+            return ((await run(timed(["get", "--property", property], [ref], left()))) as { value?: unknown } | null)?.value;
           } catch (error) {
             if (isPermission(error)) throw error;
             throw new Guarded("unread");
@@ -1363,13 +1409,20 @@ export class ActHost {
         };
         const states = await asked("states");
         if (!Array.isArray(states)) throw new Guarded("unread");
-        if (states.some((state) => SECRET_STATES.has(String(state)))) throw new Guarded("protected");
-        if (held.asks) {
+        const said = new Set(states.map(String));
+        if ([...SECRET_STATES].some((state) => said.has(state))) throw new Guarded("protected");
+        if (said.has("readonly") || said.has("disabled")) throw new Guarded("readonly");
+        if (how.focused && !said.has("focused")) throw new Guarded("moved");
+        if (how.asks) {
           const value = await asked("value");
           if (typeof value !== "string" || normalizeFieldValue(value) !== "") throw new Guarded("unread");
         }
-        return write(run, ms);
+        if (left() < MIN_STEP_MS) throw new Guarded("timed_out");
+        const full = how.lock ? this.lockWindow(this.request!, at.window) : null;
+        if (full) throw new Guarded("refused", full);
+        return write(run, left());
       });
+    };
   }
 
   private physicalType(attempts: ActStepAttempt[], after: ReadSession, node: AdNode, text: string): ActResult {
@@ -1415,14 +1468,16 @@ export class ActHost {
     if (pending !== "empty") return draftPending(pending);
     // With no focus read, the key's receiver is unknown: it is never pressed blind (principle 4).
     if (!node) return refused("not_focused", "No element with the focus could be read, so where the key would go is unknown", "Click the element the key is for first, or leave the key to the operator");
-    if (box) {
-      const full = this.lockWindow(request, session.window);
-      if (full) return full;
-    }
-    const pressKey = (run: (args: readonly string[]) => Promise<unknown>) => run(["press", "--window-id", session.window.id, "--", key]);
+    // A key that may write goes to what has the focus as one checked turn too: refused once the focus moved, or went into a password box.
+    const pressKey: Write = (run) => run(["press", "--window-id", session.window.id, "--", key]);
+    const step = box
+      ? this.checked(session, box.node, { asks: box.held.asks === true, lock: true, focused: box.node === node || isFocused(box.node) }, pressKey)
+      : writesKey(key) && node.ref_id
+        ? this.checked(session, node, { asks: false, lock: false, focused: true }, pressKey)
+        : (ms: number) => this.deps.reader!.actPress(key, session.homeDir, { windowId: session.window.id }, ms);
     const before = { tree: session.snapshot.tree, view: session.view };
     const pressed = await this.attempt(
-      box ? this.written(session, box.node, box.held, pressKey) : (ms) => this.deps.reader!.actPress(key, session.homeDir, { windowId: session.window.id }, ms),
+      step,
       session.window,
       request.conversationId,
       (after) => detectUiChange(before, { tree: after.snapshot.tree, view: after.view }, node),
