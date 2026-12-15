@@ -5,7 +5,7 @@ import type { StepOutcome, StopSignal } from "./step";
 import { MINI_DONE_MS } from "../../../../../web/src/ask/hostMini";
 import { ASKED_WAIT_MS, MAX_ASKING, MAX_OUTCOMES, Takeover } from "./takeover";
 
-const PHYSICAL: PhysicalAction = { kind: "click", app: "KakaoTalk", windowId: "w-1", windowTitle: "Friends", target: { pid: 11, frame: { x: 0, y: 0, width: 9, height: 9 }, parts: [{ role: "button", name: "Search" }], at: [[0]], around: "a", line: "l", bar: "r", beside: "b", complete: true }, label: "Search", point: { x: 1, y: 2, unit: "point" } };
+const PHYSICAL: PhysicalAction = { kind: "click", app: "KakaoTalk", windowId: "w-1", windowTitle: "Friends", target: { pid: 11, frame: { x: 0, y: 0, width: 9, height: 9 }, parts: [{ role: "button", name: "Search" }], at: [[0]], around: "a", line: "l", beside: "b", complete: true }, label: "Search", point: { x: 1, y: 2, unit: "point" } };
 const needsPhysical = (physical: PhysicalAction = PHYSICAL) => ({ status: "needs_physical", changed: false, reason: "no_background_action", message: "m", attempts: [], physical, read: {} });
 const ok = { status: "ok", changed: false, via: "read", observed: "", attempts: [], read: {} };
 

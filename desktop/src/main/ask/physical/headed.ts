@@ -71,6 +71,11 @@ export class HeadedAgentDesktop implements HeadedTool {
   }
 
 
+  async value(ref: string): Promise<string | null> {
+    const value = ((await this.run(["get", "--property", "value", "--timeout-ms", String(COMMAND_DEADLINE_MS), "--", ref])) as { value?: unknown } | null)?.value;
+    return typeof value === "string" ? value : null;
+  }
+
   async moveCursor(point: PhysicalPoint): Promise<void> {
     await this.run(["mouse-move", "--headed", xy(point)]);
   }

@@ -194,7 +194,7 @@ if (!app.requestSingleInstanceLock()) {
           run: (action, stop) =>
             runScreenStep(action, tool, {
               stop,
-              holds: (window, snapshot) => actHost.windowHolds(window, snapshot),
+              holds: (window, snapshot, target, ask) => actHost.reach(window, snapshot, target, ask),
               avoid: (point) => shownMini.avoid(point),
               cursor: () => {
                 const at = screen.getCursorScreenPoint();

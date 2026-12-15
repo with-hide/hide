@@ -1,0 +1,243 @@
+// Boxes that take text: which nodes are one, what one holds and whether that
+// was read exactly, and which one a message goes in.
+
+import type { AdNode, AdRect } from "../agentDesktop";
+import { isTextRole, nodeRole, ownText } from "../roles";
+import { isSendControl } from "./contract";
+import { insideFrame, isCut, isFocused, isNodeVisible, nodesWhere, PAGE_ROLES, readWhole } from "./find";
+import { PRESSED_ROLES } from "./press";
+import { LIST_ROLES } from "./scroll";
+
+/** Roles of a box whatever its read actions say (a composer, a form's box). */
+export const EDITABLE_ROLES: ReadonlySet<string> = new Set(["textfield", "textarea", "edit", "searchfield"]);
+
+/**
+ * Controls whose value is a setting (a position, a toggle, a date, a
+ * colour) and never words someone wrote, though they take `SetValue`; a
+ * table's cell is content, and the editor it opens in place is a box of
+ * its own.
+ */
+const SETTING_ROLES: ReadonlySet<string> = new Set([
+  "scrollbar",
+  "slider",
+  "incrementor",
+  "stepper",
+  "spinbutton",
+  "progressindicator",
+  "levelindicator",
+  "valueindicator",
+  "splitter",
+  "checkbox",
+  "radiobutton",
+  "switch",
+  "colorwell",
+  "datefield",
+  "timefield",
+  "cell",
+]);
+
+/**
+ * Whether `node` is a box a person can write into now, by what it takes:
+ * text typed in (`TypeText`) or a value written (`SetValue`), so an editable
+ * combobox or an editor of any role counts, or a box's own role; never a
+ * setting, a page itself (its boxes are inside it) or one read-only or
+ * disabled.
+ */
+export function isEditable(node: AdNode): boolean {
+  const states = node.states ?? [];
+  if (states.includes("readonly") || states.includes("disabled") || PAGE_ROLES.has(node.role) || SETTING_ROLES.has(node.role)) return false;
+  const actions = node.available_actions ?? [];
+  return EDITABLE_ROLES.has(node.role) || actions.includes("TypeText") || actions.includes("SetValue");
+}
+
+/** A password box: the reader says it is one and withholds its value, or gives a mask for it. */
+export const isSecure = (node: AdNode): boolean => (node.states ?? []).includes("secure");
+
+/**
+ * Whether Hide may write into `node` now: narrower than `isEditable`, which
+ * takes anything that could hold a draft. Never a password box. A text box, or a combobox that
+ * takes typed text and not only a choice (`TypeText`), is one whatever it is
+ * called ("Reply"); any other node that takes a value
+ * is one only when nothing says it is pressed (a role, a `Click`) or sends
+ * (its name or description), since typing a space there would press it.
+ */
+export function isWritable(node: AdNode): boolean {
+  if (!isEditable(node) || isSecure(node)) return false;
+  if (EDITABLE_ROLES.has(node.role)) return true;
+  if (node.role === "combobox") return (node.available_actions ?? []).includes("TypeText");
+  return !PRESSED_ROLES.has(node.role) && !(node.available_actions ?? []).includes("Click") && !isSendControl(node.name, node.description);
+}
+
+/** What a box holds as a read gave it. */
+export type BoxRead = {
+  text: string;
+  /** The box said what it holds: its value, or words inside it. */
+  read: boolean;
+  /** `text` is exactly all the box holds, so a write over the whole box can be built on it: its value, or text runs alone, with no part of it cut or withheld. */
+  exact: boolean;
+};
+
+export const withoutMarks = (text: string): string => text.replace(/[\u200b\ufeff]/g, "");
+
+export const hasWords = (text: string): boolean => withoutMarks(text).trim() !== "";
+
+/** Whether `text` holds anything a person typed, spaces that stand alone included; a line break alone is an editor's empty mark. */
+export const isFilled = (text: string): boolean => withoutMarks(text).replace(/[\r\n]/g, "") !== "";
+
+/** Whether everything inside `node` is a text run's own, each said once: what a box's runs joined rebuild exactly. */
+/** A box's own controls (a search box's magnifier, a clear button): what they are called is none of the box's words. */
+const CONTROL_ROLES: ReadonlySet<string> = new Set(["button", "menubutton"]);
+const words = (node: AdNode): AdNode[] => (node.children ?? []).filter((child) => !CONTROL_ROLES.has(child.role));
+
+/** The words inside a box as a bundle's lines show them (`innerText`), its own controls left out. */
+export const wordsIn = (node: AdNode): string => words(node).map((child) => ownText(child, nodeRole(child)) + wordsIn(child)).join("");
+
+function runsOnly(node: AdNode): boolean {
+  return words(node).every((child) => {
+    if (!isFilled(ownText(child, nodeRole(child)))) return runsOnly(child);
+    return isTextRole(nodeRole(child)) && !isFilled(wordsIn(child));
+  });
+}
+
+/**
+ * Whether a box's value and what is inside it say the same, character for
+ * character, but for line breaks only the value has (a text area gives a run
+ * for each line), or only the value speaks: a space that shows inside and
+ * not in the value is an edit the value does not have yet.
+ */
+function agrees(value: string, inside: string): boolean {
+  if (!isFilled(inside)) return true;
+  let at = 0;
+  for (const char of value) {
+    if (inside.startsWith(char, at)) at += char.length;
+    else if (char !== "\r" && char !== "\n") return false;
+  }
+  return at === inside.length;
+}
+
+/**
+ * What a box holds and whether that was read: its own `value`, or (for rich
+ * editors such as Slack/Chromium contenteditable) the words inside it, read
+ * by the one reader a bundle's lines use (`innerText`: nested runs and a
+ * link's name included), when the value holds none. `read` is false when
+ * neither gave words and the box has no value of its own to say it is
+ * empty, and for a password box with no value, which the reader withholds:
+ * such a box is unread, never taken for an empty one. `exact` is false when
+ * the words cannot be rebuilt as the box holds them (a link's name, a run
+ * said twice, a part the read left out, a value and insides that disagree,
+ * spaces included): nothing is written over the whole box then. A page hands each box's words as its value or what is inside,
+ * so a page's box (`inPage`) with neither is an empty one.
+ */
+export function readBox(node: AdNode | undefined, inPage = false): BoxRead {
+  if (!node) return { text: "", read: false, exact: false };
+  const { value } = node;
+  const inside = wordsIn(node);
+  // Where the words are: the value when it has any, else what is inside, spaces that stand alone included, else nothing.
+  const fromValue = value !== undefined && hasWords(value);
+  const fromInside = !fromValue && isFilled(inside);
+  const text = fromInside ? inside : (value ?? "");
+  const nothingHanded = value === undefined && !node.children?.length && !isCut(node);
+  const read = fromInside || (value !== undefined && (fromValue || !isSecure(node))) || (inPage && nothingHanded && !isSecure(node));
+  // One rule for all three: nothing withheld, nothing cut, and no words beside these.
+  // Spaces are words too: a value of spaces alone beside other words inside is an edit one of the two does not show yet.
+  const agreed = fromInside ? runsOnly(node) && (!isFilled(value ?? "") || agrees(value!, inside)) : agrees(text, inside);
+  const exact = read && !isSecure(node) && readWhole(node) && agreed;
+  return { text, read, exact };
+}
+
+/**
+ * Whether the read of a window says nothing of what `node` holds, and shows
+ * nothing in it but a button's own name (a search box's magnifier): a box
+ * an app's own window draws reads so when it is empty, and when its value
+ * was not given, so the box itself is asked (`ActHost.heldIn`).
+ */
+export const saysNothing = (node: AdNode): boolean => node.value === undefined && !isSecure(node) && readWhole(node) && !isFilled(wordsIn(node));
+
+/**
+ * Whether a box says the same in two reads in both ways a box says its
+ * words, its value and what is inside it, since an edit may show in one of
+ * them first; the marks of an empty one (nothing, a lone line break) are the
+ * same.
+ */
+export function sameBox(a: AdNode, b: AdNode): boolean {
+  const same = (one: string, other: string) => one === other || (normalizeFieldValue(one) === "" && normalizeFieldValue(other) === "");
+  return same(a.value ?? "", b.value ?? "") && same(wordsIn(a), wordsIn(b));
+}
+
+/** A box's text as `readBox` reads it. */
+export function readFieldText(node: AdNode | undefined): string {
+  return readBox(node).text;
+}
+
+/**
+ * Normalizes text for field value verification: removes zero-width characters
+ * and treats a bare trailing newline in rich text composers (report-round3-actions:
+ * Slack's empty box is `"\n"`) as empty when comparing against `""`.
+ */
+export function normalizeFieldValue(text: string): string {
+  const cleaned = text.replace(/[\u200b\ufeff]/g, "").replace(/\r\n/g, "\n");
+  if (cleaned === "\n") return "";
+  return cleaned;
+}
+
+/** Whether `observed` satisfies a fill of `expected`. */
+export function fieldValueMatches(observed: string, expected: string): boolean {
+  const a = normalizeFieldValue(observed);
+  const b = normalizeFieldValue(expected);
+  if (a === b) return true;
+  // Rich editors often keep a single trailing newline after text.
+  if (b.length > 0 && a === `${b}\n`) return true;
+  return false;
+}
+
+/**
+ * Whether a one-line field holds `expected` with its line breaks dropped or
+ * turned into spaces, as a browser's `<input>` and a native one-line field
+ * do: the write took, and the agent is told the field keeps one line.
+ */
+export function heldOnOneLine(observed: string, expected: string): boolean {
+  if (!/[\r\n\u2028\u2029]/.test(expected)) return false;
+  const seen = normalizeFieldValue(observed);
+  return [expected.replace(/\r\n|[\r\n\u2028\u2029]/g, ""), expected.replace(/\r\n|[\r\n\u2028\u2029]/g, " ")].some((one) => seen === normalizeFieldValue(one));
+}
+
+/** Whether the keyboard is in a password box: nothing is written then, and no other box is taken in its place. */
+export const focusInSecure = (tree: AdNode): boolean => nodesWhere(tree, (node) => isSecure(node) && nodesWhere(node, isFocused).length > 0).length > 0;
+
+/**
+ * Whether `read` may have left out a page or a box, so the one a message is
+ * written in cannot be picked from what it shows (`findComposer`): it
+ * stopped short, or cut a part other than a list's rows that are not loaded.
+ */
+export const mayHideBox = (read: { complete: boolean; tree: AdNode }): boolean =>
+  !read.complete || nodesWhere(read.tree, (node) => node.subtree_truncated === true || (isCut(node) && !LIST_ROLES.has(node.role))).length > 0;
+
+/**
+ * Where `type` with no ref looks for the message box: a window's pages when
+ * it shows any (never a browser's address bar), else the whole window.
+ */
+function boxRoots(tree: AdNode): AdNode[] {
+  const pages: AdNode[] = [];
+  const walk = (node: AdNode) => {
+    if (PAGE_ROLES.has(node.role)) pages.push(node);
+    else for (const child of node.children ?? []) walk(child);
+  };
+  walk(tree);
+  return pages.length > 0 ? pages : [tree];
+}
+
+/**
+ * The box a message is written in, looked for in the whole read tree (a
+ * read's element list stops at its cap), inside the window's frame and, in
+ * a window that shows a page, inside the page (`boxRoots`): the focused box
+ * Hide may write into (`isWritable`), else the one such box shown; with
+ * several shown and none focused, which is meant is not told, and every one
+ * is named back.
+ */
+export function findComposer(tree: AdNode, windowBounds: AdRect): { box: AdNode } | { boxes: AdNode[] } {
+  const boxes = boxRoots(tree).flatMap((root) => nodesWhere(root, (node) => Boolean(node.ref_id) && isWritable(node) && insideFrame(node, windowBounds)));
+  const focused = boxes.find(isFocused);
+  const shown = boxes.filter((node) => isNodeVisible(node, windowBounds));
+  if (focused) return { box: focused };
+  return shown.length === 1 ? { box: shown[0]! } : { boxes: shown };
+}

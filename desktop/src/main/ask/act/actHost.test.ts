@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWindow } from "../agentDesktop";
 import { ActHost, actHostCall, type ActReader } from "./actHost";
 import { isActResult, parseActRequest, type ActPicked, type ActReadView, type ActResult } from "./contract";
-import { buildReadView, findSameNode, findScrollContainer, findScrollbar, fitReadView, isWritable, listAround, nextScrollbarValue, readBox, resolveTargetWindow } from "./ladders";
+import { isWritable, readBox } from "./box";
+import { findSameNode } from "./find";
+import { findScrollbar, findScrollContainer, listAround, nextScrollbarValue } from "./scroll";
+import { resolveTargetWindow } from "./target";
+import { buildReadView, fitReadView } from "./view";
 import { runScreenStep, screenStep, type HeadedTool } from "../physical/step";
 import { msaaCommand, powershellArgs, wheelCommand, type WinBackgroundFallback } from "./winMsaa";
 
@@ -1310,19 +1314,21 @@ describe("ActHost after a write and around drafts", () => {
     expect(await harness.act({ ...conversation, turn: 8, action: { kind: "click", ref: refOf(next, "Emoji") } })).toMatchObject({ status: "ok" });
   });
 
-  it("tells a screen step what a window holds by the same judge its own presses use: the lock first, then the boxes", async () => {
+  it("tells a screen step what a press reaches by the same judge its own presses use: the box Hide wrote first, then the boxes", async () => {
     const harness = makeHarness();
     const slack = { id: "w-100", pid: 500 };
-    const snapshot = (value: string): AdSnapshot => ({ app: "Slack", snapshot_id: "s", complete: true, tree: { role: "window", children: [{ role: "textfield", value }] } });
-    expect([harness.host.windowHolds(slack, snapshot("")), harness.host.windowHolds(slack, snapshot("x"))]).toEqual(["empty", "text"]);
-    // The agent was asked about a click, then wrote: the click the operator allows meanwhile finds the window locked, though its box reads empty.
+    const snapshot = (value: string): AdSnapshot => buildSnapshot(makeWorld({ fieldValue: value }), "w-100");
+    const emoji = (at: AdSnapshot): AdNode => at.tree.children![2]!.children![1]!;
+    const reach = (window: { id: string; pid: number }, at: AdSnapshot) => harness.host.reach(window, at, emoji(at));
+    expect([await reach(slack, snapshot("")), await reach(slack, snapshot("x"))]).toEqual(["clear", "text"]);
+    // The agent was asked about a click, then wrote: the click the operator allows meanwhile finds the box locked, though it reads empty.
     await harness.act({ ...conversation, turn: 5, action: { kind: "type", text: "x" } });
     harness.world.fieldValue = "";
-    expect(harness.host.windowHolds(slack, snapshot(""))).toBe("written");
+    expect(await reach(slack, snapshot(""))).toBe("written");
     // Another app that took the window's number is another window.
-    expect(harness.host.windowHolds({ id: "w-100", pid: 999 }, snapshot(""))).toBe("empty");
+    expect(await reach({ id: "w-100", pid: 999 }, snapshot(""))).toBe("clear");
     ok(await harness.act({ ...conversation, turn: 6, action: { kind: "read" } }));
-    expect(harness.host.windowHolds(slack, snapshot(""))).toBe("empty");
+    expect(await reach(slack, snapshot(""))).toBe("clear");
   });
 
   it("keeps a lock through an earlier or no turn number, and a pane's for as long as its window is open", async () => {
@@ -2015,10 +2021,11 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
       },
       focusWindow: async () => undefined,
       moveCursor: async () => undefined,
+      value: async () => null,
       click: async (point) => void mouse.push([point.x, point.y]),
       wheel: async (point) => void mouse.push([point.x, point.y]),
     };
-    const outcome = await harness.host.exclusive(() => runScreenStep(step, tool, { holds: (at, snapshot) => harness.host.windowHolds(at, snapshot), cursor: () => ({ x: 2, y: 3, unit: "point" }), stop: { stopped: false, restoring: false } }));
+    const outcome = await harness.host.exclusive(() => runScreenStep(step, tool, { holds: (at, snapshot, target, ask) => harness.host.reach(at, snapshot, target, ask), cursor: () => ({ x: 2, y: 3, unit: "point" }), stop: { stopped: false, restoring: false } }));
     return { step, mouse, outcome };
   }
 

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { AdNode, AdSnapshot, AdWindow } from "../agentDesktop";
 import type { PhysicalAction, PhysicalPoint } from "../act/contract";
-import { boxesHold, nodesWhere } from "../act/ladders";
+import { nodesWhere } from "../act/find";
+import { reachOf } from "../act/reach";
 import { placeIn, sceneOf, type Scene } from "../act/scene";
 import { frontToBack, parseStanding } from "../stack";
 import { REFOCUS_LIMIT, runScreenStep, screenStep, type HeadedTool, type ScreenAction } from "./step";
@@ -108,6 +109,9 @@ function tool(w: World, stop: { stopped: boolean; restoring: boolean }): HeadedT
     async wheel(point, dx, dy) {
       step(`wheel ${point.x},${point.y} ${dx} ${dy}`);
     },
+    async value() {
+      return null;
+    },
     async moveCursor(point) {
       step(`move ${point.x},${point.y}${stop.restoring ? " restoring" : ""}`);
       if (!w.pointerStuck) w.cursor = point;
@@ -134,7 +138,7 @@ async function run(action: ScreenAction, w: World, stop = { stopped: false, rest
   return runScreenStep(action, tool(w, stop), {
     cursor: () => w.cursor,
     stop,
-    holds: (window, snapshot) => (w.written && window.id === TARGET.id && window.pid === TARGET.pid ? "written" : boxesHold(snapshot)),
+    holds: (window, snapshot, target, ask) => (w.written && window.id === TARGET.id && window.pid === TARGET.pid ? Promise.resolve("written" as const) : reachOf(snapshot, target, [], ask)),
     avoid: async () => {
       if (w.miniGivesFrontTo) w.front = w.miniGivesFrontTo;
     },
@@ -432,7 +436,7 @@ describe("a screen that is not the one the operator was asked about", () => {
         let looks = 0;
         // Only the last look before the click differs: the first notes the front, the second starts the read.
         const look = () => frontToBack(windows, parseStanding(JSON.stringify((looks += 1) >= 3 ? rows : [target]))!, [display]);
-        await runScreenStep({ ...click, windowId: "w-100" }, { ...tool(w, stop), windows: async () => look() }, { cursor: () => w.cursor, stop, holds: () => "empty" });
+        await runScreenStep({ ...click, windowId: "w-100" }, { ...tool(w, stop), windows: async () => look() }, { cursor: () => w.cursor, stop, holds: async () => "clear" });
         expect(acts(w)).toEqual(clicks ? ["click 470,130"] : []);
       });
     }

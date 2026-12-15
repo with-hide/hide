@@ -1,0 +1,105 @@
+// What a press or a key can send: the drafts of a window it reaches.
+//
+// A draft is a box that holds words, one whose words were not read, a box
+// Hide wrote into in a turn still under way, or a part a read left out. A
+// press reaches a draft unless the read shows the two apart: the box sits in
+// a part that is sent alone (a form, a search, a dialog, a sheet, a popover,
+// a menu) or in a row of a list, and the press is outside it; the press is in
+// a page the box is not in; or the two share nothing but the window, or a
+// page, as a whole, and the press is on a control that says what it is. A
+// press inside the box, on what holds it, or on a control with no name is
+// never apart. A key goes to what has the focus, and one with a modifier is
+// an app's shortcut, which may reach anything in the window.
+
+import type { AdNode, AdSnapshot } from "../agentDesktop";
+import { hiddenByState } from "../roles";
+import { hasWords, isEditable, normalizeFieldValue, readBox, saysNothing } from "./box";
+import { REGION_ROLES } from "./change";
+import { isCut, PAGE_ROLES, pathTo } from "./find";
+
+/** What a press reaches, worst first: a box Hide wrote into this turn, words, something not read, or nothing. */
+export type Reach = "written" | "text" | "unknown" | "clear";
+const RANK: Record<Reach, number> = { clear: 0, unknown: 1, text: 2, written: 3 };
+const worse = (a: Reach, b: Reach): Reach => (RANK[a] >= RANK[b] ? a : b);
+
+/** Parts a box is sent from alone: a form, a search, and what is drawn over the window. */
+const SENT_ALONE: ReadonlySet<string> = new Set([...REGION_ROLES, "search"]);
+/** One entry of a list, a table or an outline: a box in it is its own, as a row's name is. */
+const ENTRY_ROLES: ReadonlySet<string> = new Set(["listitem", "treeitem", "option", "row"]);
+
+/** Boxes a read says nothing of are asked themselves, at most this many for one press; past it they stay unread. */
+export const MAX_ASKED = 4;
+
+/** What one box answers when it is asked what it holds; null: nothing, or it could not be asked. */
+export type AskBox = (box: AdNode) => Promise<string | null>;
+
+const shown = (node: AdNode): AdNode[] => (node.children ?? []).filter((child) => !hiddenByState(child.states));
+
+/** Whether `line`, from the window down, is the window or a page as a whole: each part after the last page the one part shown in what holds it. */
+function whole(line: readonly AdNode[]): boolean {
+  let from = 0;
+  line.forEach((node, index) => void (PAGE_ROLES.has(node.role) && (from = index)));
+  return line.slice(from + 1).every((node, index) => shown(line[from + index]!).length === 1 && shown(line[from + index]!)[0] === node);
+}
+
+/** Whether the read shows a press at the end of `target` apart from the draft at the end of `box`, both lines from the window down. */
+export function apart(box: readonly AdNode[], target: readonly AdNode[]): boolean {
+  let shared = 0;
+  while (shared < box.length && shared < target.length && box[shared] === target[shared]) shared += 1;
+  // One holds the other, or they are not of one window.
+  if (shared === 0 || shared === box.length || shared === target.length) return false;
+  if (box.slice(shared).some((node) => SENT_ALONE.has(node.role) || ENTRY_ROLES.has(node.role))) return true;
+  if (target.slice(shared).some((node) => PAGE_ROLES.has(node.role))) return true;
+  const pressed = target[target.length - 1]!;
+  return whole(box.slice(0, shared)) && [pressed.name, pressed.description].some((words) => hasWords(words ?? ""));
+}
+
+type Draft = { line: AdNode[]; reach: Exclude<Reach, "clear">; ask?: AdNode };
+
+/** Every draft of a window's read, with its line from the window down. */
+function draftsIn(tree: AdNode): Draft[] {
+  const out: Draft[] = [];
+  const walk = (node: AdNode, line: AdNode[], page: boolean) => {
+    const here = [...line, node];
+    if (isEditable(node)) {
+      const read = readBox(node, page);
+      if (normalizeFieldValue(read.text) !== "") out.push({ line: here, reach: "text" });
+      else if (!read.read) out.push({ line: here, reach: "unknown", ...(saysNothing(node) && node.ref_id ? { ask: node } : {}) });
+    }
+    if (isCut(node)) out.push({ line: here, reach: "unknown" });
+    for (const child of node.children ?? []) walk(child, here, page || PAGE_ROLES.has(node.role));
+  };
+  walk(tree, [], false);
+  return out;
+}
+
+/**
+ * What a press on `target` of `snapshot` reaches, or a key with a modifier
+ * when `target` is null. `written` are the boxes Hide wrote into in this
+ * turn as the read has them; null when one of them is not found for sure, so
+ * every press in the window reaches it. A read that stopped short may hide a
+ * draft anywhere.
+ */
+export async function reachOf(snapshot: AdSnapshot, target: AdNode | null, written: readonly AdNode[] | null, ask?: AskBox): Promise<Reach> {
+  const { tree } = snapshot;
+  const at = target ? pathTo(tree, target) : null;
+  const reaches = (line: readonly AdNode[] | null): boolean => !at || !line || !apart(line, at);
+  if (written === null || written.some((box) => reaches(pathTo(tree, box)))) return "written";
+  let reach: Reach = snapshot.complete ? "clear" : "unknown";
+  const asked: AdNode[] = [];
+  for (const draft of draftsIn(tree)) {
+    if (!reaches(draft.line)) continue;
+    if (draft.ask && ask && asked.length < MAX_ASKED) asked.push(draft.ask);
+    else reach = worse(reach, draft.reach);
+  }
+  if (reach === "text") return reach;
+  for (const box of asked) {
+    const value = await ask!(box);
+    reach = worse(reach, value === null ? "unknown" : normalizeFieldValue(value) === "" ? "clear" : "text");
+  }
+  return reach;
+}
+
+/** Whether a key is plain, and so goes to what has the focus alone: Shift is the only modifier it may have. */
+export const plainKey = (key: string): boolean => key.replace(/\s+/g, "").toLowerCase().split("+").filter((part) => part !== "shift").length === 1;
+
