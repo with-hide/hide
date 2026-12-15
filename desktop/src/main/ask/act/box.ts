@@ -14,9 +14,10 @@ export const EDITABLE_ROLES: ReadonlySet<string> = new Set(["textfield", "textar
 
 /**
  * Controls whose value is a setting (a position, a toggle, a date, a
- * colour) and never words someone wrote, though they take `SetValue`; a
- * table's cell is content, and the editor it opens in place is a box of
- * its own.
+ * colour, what is chosen in a list) and never words someone wrote, though
+ * they take `SetValue`; a table's cell is content, and the editor it opens
+ * in place is a box of its own. Chromium on Windows says a web `listbox` and
+ * a `grid` take a value and typed text, and gives a value for neither.
  */
 const SETTING_ROLES: ReadonlySet<string> = new Set([
   "scrollbar",
@@ -35,6 +36,8 @@ const SETTING_ROLES: ReadonlySet<string> = new Set([
   "datefield",
   "timefield",
   "cell",
+  "listbox",
+  "grid",
 ]);
 
 /**

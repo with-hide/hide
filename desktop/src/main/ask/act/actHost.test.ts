@@ -1267,6 +1267,14 @@ describe("ActHost", () => {
       for (const part of ["dialog", "form", "search"]) for (const ref of ["@x:apply", "@x:drawn"]) expect(await finding(ref, part), `${part} ${ref}`).toEqual(["draft_pending", 0]);
     });
 
+    it("takes no list or table for a box, whatever it says it takes: its entries and the buttons beside it are pressed", async () => {
+      // As a web listbox and a grid read on Windows (measured): they take a value and typed text, and hold none.
+      for (const [list, entry] of [["listbox", "option"], ["grid", "cell"]] as const) {
+        const page: AdNode = { role: "document", bounds: at(0, 0, 800, 600), children: [{ ref_id: "@x:list", role: list, name: "결과", available_actions: ["Select", "SetValue", "TypeText", "ScrollTo"], bounds: at(0, 50, 600, 200), children: [{ ref_id: "@x:one", role: entry, name: "하나", available_actions: ["Click", "Select", "ScrollTo"], bounds: at(0, 50, 600, 30) }] }, { ref_id: "@x:more", role: "button", name: "더 보기", available_actions: ["Click"], bounds: at(0, 300, 100, 30) }] };
+        for (const ref of ["@x:one", "@x:more"]) expect(await pressing({}, [page], ref), `${list} ${ref}`).toMatchObject({ code: "pressed" });
+      }
+    });
+
     it("presses no link inside the box a draft is in", async () => {
       const box: AdNode = { ref_id: "@x:q", role: "textfield", name: "Message", value: "초안 링크", available_actions: ["SetValue", "TypeText"], bounds: at(20, 500, 600, 40), children: [{ ref_id: "@x:in", role: "link", name: "링크", available_actions: ["Click"], bounds: at(60, 505, 60, 20) }] };
       expect(await pressing({}, [box], "@x:in")).toMatchObject({ code: "draft_pending", presses: 0 });
