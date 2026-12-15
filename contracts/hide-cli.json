@@ -4930,14 +4930,14 @@
         "refusals": {
             "bot_ambiguous": "This home keeps several tools' keys; set HIDE_BOT=<name> to choose one",
             "bot_approval_operator_only": "Only the operator answers a card that allows a command or an edit, in Hide; wait for it with hide bot read <n> --wait, which ends once it is answered",
-            "bot_code_invalid": "The code is unknown, expired or used. On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>.",
+            "bot_code_invalid": "Copy the code again from the bot overview and run hide bot join <code>.",
             "bot_core_only": "Run the tool on the machine where Hide's core runs",
             "bot_deleted": "The bot was deleted. Run hide bot leave to remove its key, then run hide directly or join another bot from its overview.",
             "bot_files_unsupported": "Sending files over the relay is not supported yet; omit --file and send text only.",
             "bot_from_pane": "An agent in a Hide pane acts as itself and reads Hide Bot's threads with hide thread; run hide bot from the tool, outside Hide's panes",
             "bot_in_flight": "The post or wait limit has been reached. Try again after a turn or wait ends.",
             "bot_invite_stale": "That computer's Hide no longer holds this connection's relay key; get a new code from the bot overview and run hide bot join <code>",
-            "bot_join_pending": "This home has a join that did not finish; run the hide bot join command it names again to finish it, then run this one",
+            "bot_join_pending": "This home has a join that did not finish; run hide bot join with that invite again to finish it, then run this one",
             "bot_key_exists": "This home already keeps another key under the bot's name; if that bot is no longer used run HIDE_BOT=<name> hide bot leave, or join from another home, then run the same hide bot join again",
             "bot_key_unreadable": "This key file cannot be read. Restore the account's private key file or disconnect in the bot overview and join from a clean home.",
             "bot_limit": "All 16 places are taken. Disconnect a connection in its bot overview or run hide bot leave from its home.",
@@ -14022,7 +14022,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:a3748dd5542d8b6181d600667f7a2fc55c7ded9db50ad9abef9c0580019770c6",
+    "digest": "sha256:a53cbfabb33bae82bbb52313ac15e20ee2492297d8df14f93ca61dd4014b0c7b",
     "envelopes": {
         "access": {
             "answer": "value",
