@@ -318,10 +318,10 @@ describe("screen control asks before anything moves", () => {
 });
 
 const CONFIRM: ActConfirm = {
-  kind: "send", press: { kind: "click" }, control: { role: "button", name: "전송" }, label: "전송", texts: [{ name: "메시지", text: "내일 봐요" }], whole: true, about: "", item: null,
+  kind: "send", press: { kind: "click" }, control: { role: "button", name: "전송" }, label: "전송", texts: [{ name: "메시지", text: "내일 봐요" }], whole: true, missing: null, near: "", about: "", item: null,
   facts: { window: "w", room: "r", text: "t", control: "c", around: "" }, app: "KakaoTalk", windowId: "w-1", windowTitle: "나와의 채팅", pid: 11, said: false,
 };
-const needsConfirm = (over: Partial<ActConfirm> = {}, carried = false) => ({ status: "needs_confirm", changed: false, message: "m", confirm: { ...CONFIRM, ...over }, ...(carried ? { carried: true } : {}), read: {} });
+const needsConfirm = (over: Partial<ActConfirm> = {}) => ({ status: "needs_confirm", changed: false, message: "m", confirm: { ...CONFIRM, ...over }, read: {} });
 const sent: FinalOutcome = { outcome: "done", did: "done once, and the words show as a new line" };
 type Told = { status: string; confirm: Record<string, unknown>; takeover?: { id: string; line: string; confirm: unknown }; screen?: { id: string; outcome: string; did: string } };
 
@@ -394,18 +394,17 @@ describe("a step that is hard to undo is confirmed once", () => {
     expect((await asks(h)).takeover!.id).not.toBe(id);
   });
 
-  it("makes the app's own question about a confirmed step without asking again, and shows nothing between the two", async () => {
-    const h = harness([needsConfirm({ kind: "delete" }), needsConfirm({ kind: "delete" }, true)]);
+  it("asks anew for a step after the app's own question was left to the person", async () => {
+    const h = harness([needsConfirm({ kind: "delete" }), needsConfirm({ kind: "delete" })]);
     const { id } = (await asks(h)).takeover!;
     h.takeover.note(answer(id, true));
     await tick();
     h.finals[0]!.finish({ outcome: "unconfirmed", code: "opened", did: "the app asks" });
     await h.idle();
-    expect(h.shown.at(-1)).toEqual({ kind: "idle" });
-    const next = await asks(h);
-    expect([next.takeover, next.screen?.outcome]).toEqual([undefined, "running"]);
+    expect(h.shown.at(-1)).toMatchObject({ kind: "done", outcome: "unconfirmed", why: "opened" });
+    expect((await asks(h)).takeover!.id).not.toBe(id);
     await tick();
-    expect(h.finals).toHaveLength(2);
+    expect(h.finals).toHaveLength(1);
   });
 
   it("after a restart in the middle says it is not known, whatever answer still comes, and makes it no more", async () => {

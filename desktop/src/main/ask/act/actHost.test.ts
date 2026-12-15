@@ -132,6 +132,8 @@ type FakeWorld = {
   noisyStrip: boolean;
   /** A chat that gets a new message on every read, as a live conversation does. */
   incoming: boolean;
+  /** Words the window draws against the list's right edge, as a chat draws what the person said. */
+  mine?: string;
   /** How long each read and each act child take on the act's clock, and what each child was given. */
   readCost: number;
   actCost: number;
@@ -241,7 +243,7 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
       bounds: world.listSwapped ? { x: 20, y: 40, width: 300, height: 200 } : world.pageScrolls ? { x: 20, y: 40 - world.scrollTop, width: 700, height: 1200 } : { x: 20, y: 40, width: 700, height: 420 },
       available_actions: ["Scroll"],
       children: [
-        ...world.messages.map((text, index) => ({ role: "statictext", value: text, bounds: { x: 40, y: 60 + index * 40 - world.scrollTop, width: 500, height: 30 } })),
+        ...world.messages.map((text, index) => ({ role: "statictext", value: text, bounds: text === world.mine ? { x: 560, y: 60 + index * 40 - world.scrollTop, width: 140, height: 30 } : { x: 40, y: 60 + index * 40 - world.scrollTop, width: 500, height: 30 } })),
         ...(world.rowOutsideList ? [] : [{ ref_id: `@${s}:e9`, role: "link", name: "Old Message", states: itemY > 430 || itemY < 40 ? ["offscreen"] : [], bounds: { x: 40, y: itemY, width: 500, height: 30 } }]),
         { ref_id: `@${s}:sb1`, role: "scrollbar", name: "Vertical", value: world.scrollbarValue, bounds: { x: 700, y: 40, width: 16, height: 420 }, available_actions: ["SetValue"] },
       ],
@@ -481,6 +483,10 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
               return raw.actClear(words[0]!, "", ms);
             case "type":
               return raw.actType(words[0]!, words[1]!, "", ms);
+            case "list-windows":
+              return { windows: world.windows };
+            case "snapshot":
+              return raw.actSnapshot(args[2]!, "", ms);
             case "click":
               return raw.actClick(words[0]!, "", ms);
             case "press":
@@ -1383,8 +1389,11 @@ describe("ActHost", () => {
       const note = structuredClone(loose);
       note.children![0]!.children![0]!.children![0]!.role = "textarea";
       expect(await pressing({}, [header, note], "@x:go")).toMatchObject({ code: "asks", presses: 0 });
-      // The same two in a plain group share only the window: a button called by a sign is apart.
-      expect(await pressing({}, [form("group")], "@x:go")).toMatchObject({ code: "pressed" });
+      // The same two in a plain group share only the window: a button that says what it does is apart, a sign is not.
+      const apart = form("group");
+      expect(await pressing({}, [apart], "@x:go")).toMatchObject({ code: "asks" });
+      apart.children![1]!.name = "도구";
+      expect(await pressing({}, [apart], "@x:go")).toMatchObject({ code: "pressed" });
     });
   });
 
@@ -3015,7 +3024,7 @@ it("tells words put in at one place from any other change", () => {
 // What a confirmed step does to a fake app that counts every message it received.
 describe("a step the operator confirmed", () => {
   const conversation = { conversationId: "thread:1" };
-  const chat = (over: Partial<FakeWorld> = {}, platform: NodeJS.Platform = "darwin") => makeHarness({ fieldValue: "내일 봐요", ownValue: "words", sendName: "전송", rowOutsideList: true, ...over }, platform);
+  const chat = (over: Partial<FakeWorld> = {}, platform: NodeJS.Platform = "darwin") => makeHarness({ fieldValue: "내일 봐요", mine: over.fieldValue ?? "내일 봐요", ownValue: "words", sendName: "전송", rowOutsideList: true, ...over }, platform);
   const asks = async (harness: Harness, action: (view: ActReadView) => object = (view) => ({ kind: "click", ref: refOf(view, "전송") })): Promise<ActConfirm> => {
     const { read } = ok(await harness.act({ ...conversation, action: { kind: "read" } }));
     const result = await harness.act({ ...conversation, action: action(read) });
@@ -3064,13 +3073,24 @@ describe("a step the operator confirmed", () => {
   it("presses nothing when the box says other words at the last moment, or the start could not be written down", async () => {
     const late = chat();
     const asked = await asks(late);
-    // The read right before it still has the words; the box itself, asked in the same turn as the press, has others.
+    // The read right before it still has the words; the one in the same turn as the press has others.
     late.world.change = () => void (late.world.fieldValue = "그 사이 고친 글");
     expect(await confirmed(late, asked)).toMatchObject({ outcome: "failed", code: "text" });
-    const silent = chat();
-    const unsaid = await asks(silent);
-    silent.world.ownValue = "nothing";
-    expect(await confirmed(silent, unsaid)).toMatchObject({ outcome: "failed", code: "unread" });
+    // So has the fifth box of a form, and one whose words are only in what is inside it.
+    for (const inside of [false, true]) {
+      const values = ["하나", "둘", "셋", "넷", "다섯"];
+      let reads = 0;
+      const form: Harness = makeHarness({ focus: "none", change: (snapshot) => {
+        reads += 1;
+        // Two reads before the operator is asked, one right before the press, then the one in its own turn.
+        const now = reads > 3 ? [...values.slice(0, 4), "여섯"] : values;
+        snapshot.tree.children = [{ role: "form", bounds: { x: 0, y: 0, width: 600, height: 500 }, children: [...now.map((value, n): AdNode => ({ ref_id: `@x:b${n}`, role: "textfield", name: `칸 ${n}`, ...(inside && n === 4 ? { children: [{ role: "statictext", value }] } : { value }), available_actions: ["SetValue", "TypeText"], bounds: { x: 0, y: n * 40, width: 300, height: 30 } })), { ref_id: "@x:go", role: "button", name: "제출", available_actions: ["Click"], bounds: { x: 0, y: 300, width: 80, height: 30 } }] }];
+      } });
+      const card = await asks(form, () => ({ kind: "click", ref: "@x:go" }));
+      expect(card.texts.map((one) => one.text)).toEqual(values);
+      expect(await confirmed(form, card), String(inside)).toMatchObject({ outcome: "failed", code: "text" });
+      expect(form.world.clickCalls).toEqual([]);
+    }
     const unwritten = chat();
     expect(await confirmed(unwritten, await asks(unwritten), () => false)).toMatchObject({ outcome: "failed", code: "unrecorded" });
     expect([received(late), received(unwritten)]).toEqual([0, 0]);
@@ -3080,6 +3100,8 @@ describe("a step the operator confirmed", () => {
     const cases: Record<string, [Partial<FakeWorld>, (world: FakeWorld) => void]> = {
       "an old line": [{ messages: ["hello", "내일 봐요"] }, (world) => void (world.fieldValue = "")],
       "someone else's line": [{}, (world) => void ((world.fieldValue = ""), world.messages.push("네 알겠어요"))],
+      "the same words said by someone else meanwhile": [{ mine: "다른 글" }, (world) => void ((world.fieldValue = ""), world.messages.push("내일 봐요"))],
+      "two new lines of the same words": [{}, (world) => void ((world.fieldValue = ""), world.messages.push("내일 봐요", "내일 봐요"))],
       "an empty box": [{}, (world) => void (world.fieldValue = "")],
       "the line is there but the draft stays too": [{}, (world) => void world.messages.push("내일 봐요")],
       // The list moved: the old line came into view over others that stood there before.
@@ -3116,33 +3138,92 @@ describe("a step the operator confirmed", () => {
     expect([posted.world.posted.length, starts]).toEqual([1, 1]);
   });
 
-  it("answers the app's own question about a confirmed delete without asking again, once, and tells it by the item that is gone", async () => {
+  it("goes by the window's title of each moment: a room that changed with its title alone gets no second way and is no proof", async () => {
+    const other = [{ ...WINDOW_SLACK, title: "다른 사람" }, WINDOW_CALENDAR];
+    const refusedFirst = chat({ clickMode: "unsupported", postMode: "took" }, "win32");
+    const asked = await asks(refusedFirst);
+    refusedFirst.world.change = () => void (refusedFirst.world.clickCalls.length > 0 && (refusedFirst.world.windows = other));
+    expect(await confirmed(refusedFirst, asked)).toMatchObject({ outcome: "failed", code: "room" });
+    expect(refusedFirst.world.posted).toEqual([]);
+    const moved = chat();
+    const card = await asks(moved);
+    moved.world.change = () => void (moved.world.clickCalls.length > 0 && (moved.world.windows = other));
+    expect(await confirmed(moved, card)).toMatchObject({ outcome: "unconfirmed" });
+    expect(received(moved)).toBe(1);
+  });
+
+  it("keeps nothing of a conversation whose words were sent", async () => {
+    const harness = chat({ fieldValue: "" });
+    for (let n = 0; n < 3; n += 1) {
+      harness.world.mine = `글 ${n}`;
+      const by = { conversationId: `thread:${n + 10}`, turn: 1 };
+      const { read } = ok(await harness.act({ ...by, action: { kind: "read" } }));
+      ok(await harness.act({ ...by, action: { kind: "fill", ref: refOf(read, "Message"), text: `글 ${n}` } }));
+      const now = ok(await harness.act({ ...by, action: { kind: "read" } })).read;
+      const result = await harness.act({ ...by, action: { kind: "click", ref: refOf(now, "전송") } });
+      if (result.status !== "needs_confirm") throw new Error(result.status);
+      expect(await harness.host.exclusive(() => harness.host.confirmed(result.confirm, by.conversationId, () => true))).toMatchObject({ outcome: "done" });
+    }
+    expect((harness.host as unknown as { locks: Map<string, unknown> }).locks.size).toBe(0);
+  });
+
+  describe("when the app asks something of its own first", () => {
     const at = (y: number, x = 20, width = 500): AdRect => ({ x, y, width, height: 30 });
-    let state: "list" | "asks" | "gone" = "list";
-    const harness = makeHarness({
-      focus: "none",
-      change: (snapshot) => {
-        const { clickCalls } = harness.world;
-        if (clickCalls.length > 0) state = clickCalls.length > 1 ? "gone" : "asks";
-        const row = (name: string, n: number): AdNode => ({ role: "row", bounds: at(40 + n * 40), children: [{ role: "statictext", value: name, bounds: at(40 + n * 40) }, { ref_id: `@x:del${n}`, role: "button", name: "삭제", available_actions: ["Click"], bounds: at(40 + n * 40, 540, 60) }] });
-        const names = state === "gone" ? ["사진 1", "사진 3"] : ["사진 1", "사진 2", "사진 3"];
-        snapshot.tree.children = [{ role: "table", name: "사진", bounds: at(40), children: names.map(row) }];
-        if (state === "asks") snapshot.tree.children.push({ role: "sheet", bounds: { x: 200, y: 200, width: 300, height: 200 }, children: [{ role: "statictext", value: "정말 삭제할까요?", bounds: at(210, 210, 200) }, { ref_id: "@x:yes", role: "button", name: "확인", available_actions: ["Click"], bounds: at(300, 220, 80) }, { ref_id: "@x:no", role: "button", name: "취소", available_actions: ["Click"], bounds: at(300, 320, 80) }] });
-      },
+    type Asking = { says?: string[]; buttons?: string[]; change?: (dialog: AdNode, reads: number) => void };
+    const deleting = ({ says = ["정말 삭제할까요?"], buttons = ["확인", "취소"], change }: Asking = {}) => {
+      let shown = 0;
+      const harness: Harness = makeHarness({
+        focus: "none",
+        change: (snapshot) => {
+          const { clickCalls } = harness.world;
+          const gone = clickCalls.includes("@x:yes0");
+          const row = (name: string, n: number): AdNode => ({ role: "row", bounds: at(40 + n * 40), children: [{ role: "statictext", value: name, bounds: at(40 + n * 40) }, { ref_id: `@x:del${n}`, role: "button", name: "삭제", available_actions: ["Click"], bounds: at(40 + n * 40, 540, 60) }] });
+          snapshot.tree.children = [{ role: "table", name: "사진", bounds: { x: 0, y: 0, width: 640, height: 190 }, children: (gone ? ["사진 1", "사진 3"] : ["사진 1", "사진 2", "사진 3"]).map(row) }];
+          if (clickCalls.length === 0 || gone) return;
+          shown += 1;
+          const dialog: AdNode = { role: "sheet", bounds: { x: 200, y: 200, width: 300, height: 200 }, children: [...says.map((value, n) => ({ role: "statictext", value, bounds: at(210 + n * 30, 210, 200) })), ...buttons.map((name, n) => ({ ref_id: `@x:yes${n}`, role: "button", name, available_actions: ["Click"], bounds: at(330, 210 + n * 100, 80) }))] };
+          change?.(dialog, shown);
+          snapshot.tree.children.push(dialog);
+        },
+      });
+      return harness;
+    };
+    const run = async (asking?: Asking) => {
+      const harness = deleting(asking);
+      const card = await asks(harness, () => ({ kind: "click", ref: "@x:del1" }));
+      expect(card).toMatchObject({ kind: "delete", about: "사진 2", whole: true, texts: [] });
+      return { harness, card, outcome: await confirmed(harness, card) };
+    };
+
+    it("answers it once as part of the same step, and tells the step by the item that is gone", async () => {
+      for (const says of [["정말 삭제할까요?"], ["‘사진 2’를 삭제할까요?", "되돌릴 수 없어요."]]) {
+        const { harness, outcome } = await run({ says });
+        expect(outcome, says[0]).toMatchObject({ outcome: "done", did: expect.stringContaining("no longer in its list") });
+        expect(harness.world.clickCalls).toEqual(["@x:del1", "@x:yes0"]);
+      }
     });
-    const asked = await asks(harness, () => ({ kind: "click", ref: "@x:del1" }));
-    expect(asked).toMatchObject({ kind: "delete", about: expect.stringContaining("사진 2"), whole: true, texts: [] });
-    expect(await confirmed(harness, asked)).toMatchObject({ outcome: "unconfirmed", code: "opened" });
-    ok(await harness.act({ ...conversation, action: { kind: "read" } }));
-    // Another conversation's press on that answer is its own, and is asked about.
-    const yes = { kind: "click", ref: "@x:yes" };
-    const next = await harness.act({ ...conversation, action: yes });
-    if (next.status !== "needs_confirm") throw new Error(next.status);
-    expect(next.carried).toBe(true);
-    const again = await harness.act({ ...conversation, action: { kind: "read" } });
-    expect(again.status).toBe("ok");
-    expect(await harness.act({ ...conversation, action: yes })).not.toHaveProperty("carried");
-    expect(await confirmed(harness, next.confirm)).toMatchObject({ outcome: "done", did: expect.stringContaining("no longer in its list") });
-    expect(harness.world.clickCalls).toEqual(["@x:del1", "@x:yes"]);
+
+    it("answers none that names another item, has no one yes, asks about something else, or is not the same by the time of the press", async () => {
+      const others: Record<string, Asking> = {
+        "another item of the list": { says: ["사진 3을 삭제할까요?"] },
+        "a name that stands nowhere else": { says: ["‘가족 앨범’을 삭제할까요?"] },
+        "two that say yes": { buttons: ["확인", "계속"] },
+        "no yes": { buttons: ["도움말", "취소"] },
+        "something else": { says: ["12,000원을 결제할까요?"] },
+        "everything": { says: ["모든 사진을 삭제할까요?"] },
+        "more than the one": { says: ["사진 12장을 삭제할까요?"] },
+        "other words by then": { change: (dialog, reads) => void (reads > 2 && (dialog.children![0]!.value = "삭제할까요?")) },
+      };
+      for (const [what, asking] of Object.entries(others)) {
+        const { harness, outcome } = await run(asking);
+        expect(outcome, what).toMatchObject({ outcome: "unconfirmed", code: "opened" });
+        expect(harness.world.clickCalls, what).toEqual(["@x:del1"]);
+        // A press on its yes later is a step of its own, asked anew.
+        if (what === "another item of the list") {
+          ok(await harness.act({ ...conversation, action: { kind: "read" } }));
+          expect(await harness.act({ ...conversation, action: { kind: "click", ref: "@x:yes0" } })).toMatchObject({ status: "needs_confirm", confirm: { about: expect.stringContaining("사진 3") } });
+        }
+      }
+    });
   });
 });

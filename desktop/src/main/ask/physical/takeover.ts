@@ -160,7 +160,7 @@ export class Takeover {
     return { ...answer, physical: { ...step, target: undefined }, takeover: { id: request.id, line: request.line } };
   }
 
-  /** A hard-to-undo step: asked once, or, for the app's own question about one already confirmed, made without asking again. */
+  /** A hard-to-undo step: asked once. */
   private confirm(conversationId: string, threadId: number | null, result: Extract<ActResult, { status: "needs_confirm" }>, answer: object): unknown {
     const { confirm } = result;
     const { line, ...words } = this.deps.confirmWords(confirm);
@@ -171,12 +171,10 @@ export class Takeover {
       ({ conversationId: of, wanted }) => of === conversationId && wanted.kind === "final" && wanted.confirm.windowId === confirm.windowId && wanted.confirm.kind === confirm.kind && changedFact(wanted.confirm.facts, confirm.facts) === null,
     );
     if (waits) return told;
-    const full = result.carried ? null : this.full();
+    const full = this.full();
     if (full) return full;
-    const request = this.open(conversationId, threadId, { kind: "final", confirm, words }, line, result.carried === true);
-    if (!result.carried) return { ...told, takeover: { id: request.id, line: request.line, confirm: words } };
-    this.settle(request, true, "choice");
-    return { ...told, screen: this.standing(conversationId) };
+    const request = this.open(conversationId, threadId, { kind: "final", confirm, words }, line);
+    return { ...told, takeover: { id: request.id, line: request.line, confirm: words } };
   }
 
   private full(): ActResult | null {
@@ -367,8 +365,7 @@ export class Takeover {
     this.refresh();
   }
 
-  /** `answered`: nobody is asked, so no screen shows it and no wait starts. */
-  private open(conversationId: string, threadId: number | null, wanted: Wanted, line: string, answered = false): Request {
+  private open(conversationId: string, threadId: number | null, wanted: Wanted, line: string): Request {
     this.seq += 1;
     const request: Request = {
       id: `s-${this.deps.ownPid}-${Date.now().toString(36)}${this.seq}`.slice(0, SCREEN_ID_MAX),
@@ -382,7 +379,6 @@ export class Takeover {
       asked: "pending",
     };
     this.asking.push(request);
-    if (answered) return request;
     // `hided` says where it asked once it has; past the wait no screen decides in its place.
     this.askedTimers.set(
       request.id,
@@ -417,8 +413,7 @@ export class Takeover {
     this.deps.journal.end(request.conversationId, outcome);
     if (this.quitting) return;
     this.keepFor(request.conversationId, outcome);
-    // The app's own question comes next, which the agent answers as part of this step: there is nothing to say yet.
-    if (ended.code !== "opened") this.finish({ kind: "done", id: request.id, threadId: request.threadId, line: request.line, outcome: ended.outcome, action: confirm.kind, label: confirm.label, ...(ended.code ? { why: ended.code } : {}) }, ended.outcome === "done" ? MINI_DONE_MS : CHECK_MS);
+    this.finish({ kind: "done", id: request.id, threadId: request.threadId, line: request.line, outcome: ended.outcome, action: confirm.kind, label: confirm.label, ...(ended.code ? { why: ended.code } : {}) }, ended.outcome === "done" ? MINI_DONE_MS : CHECK_MS);
     this.refresh();
   }
 

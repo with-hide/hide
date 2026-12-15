@@ -15,16 +15,18 @@
 // - the box is the one-line box of a row of an app's own list, as its name
 //   is, and the press is outside that row;
 // - or the two share nothing but the window, or a page, as a whole, and the
-//   press is on a control that says what it is, but not that it sends.
+//   press is on a control that says what it does, but not that it sends
+//   (`tellsItself`).
 //
 // A press inside the box, on anything else that holds it, or on a control
-// with no name is never apart. A key goes to what has the focus, and one with
+// that does not say what it does is never apart. A key goes to what has the focus, and one with
 // a modifier is an app's shortcut, which may reach anything in the window.
 
 import type { AdNode, AdSnapshot } from "../agentDesktop";
 import { hiddenByState } from "../roles";
-import { hasWords, isEditable, isRowsOwn, normalizeFieldValue, readBox, saysNothing, searches } from "./box";
+import { isEditable, isRowsOwn, normalizeFieldValue, readBox, saysNothing, searches } from "./box";
 import { ENTRY_ROLES, isCut, PAGE_ROLES, pathTo, SENT_ALONE } from "./find";
+import { tellsItself } from "./press";
 
 /** What a press reaches, worst first: a box Hide wrote into this turn, words, something not read, or nothing. */
 export type Reach = "written" | "text" | "unknown" | "clear";
@@ -71,7 +73,7 @@ export function apart(box: readonly AdNode[], target: readonly AdNode[], sends =
   if (box.slice(shared).some((node) => SENT_ALONE.has(node.role))) return true;
   if (target.slice(shared).some((node) => PAGE_ROLES.has(node.role))) return true;
   if (rowsName && box.slice(shared).some((node) => ENTRY_ROLES.has(node.role))) return true;
-  return !sends && whole(box.slice(0, shared)) && [pressed.name, pressed.description].some((words) => hasWords(words ?? ""));
+  return !sends && whole(box.slice(0, shared)) && [pressed.name, pressed.description].some((words) => tellsItself(words ?? ""));
 }
 
 type Draft = { line: AdNode[]; reach: Exclude<Reach, "clear">; ask?: AdNode };

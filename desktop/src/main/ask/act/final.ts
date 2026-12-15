@@ -21,12 +21,11 @@ import { hiddenByState, innerText, ownText, nodeRole, repeatsInnerText } from ".
 import type { PickWindow } from "../pick";
 import { hasWords, isEditable, isSecure, isSetting, normalizeFieldValue, pageAddress, readBox, searches } from "./box";
 import { isActivatingKey, isSendKey, normalizeKeyCombo, type ElementIdentity } from "./contract";
-import { entriesIn, entryAround, nodesWhere, PAGE_ROLES, pathTo } from "./find";
-import { namedBeside, namedIn, saysYes, type FinalKind } from "./finalWords";
-import { namedAct, namedFinal, opens, takesPress } from "./press";
+import { entriesIn, entryAround, nodesWhere, PAGE_ROLES, pathTo, ROWS_ROLES } from "./find";
+import { namedIn, saysAmount, saysYes, type FinalKind } from "./finalWords";
+import { actOf, besideOf, namedFinal, opens, takesPress, tellsItself } from "./press";
 import { apart, plainKey, sharedParts, type Reached, type ReachedBox } from "./reach";
 import { digest, shownIn } from "./scene";
-import { LIST_ROLES } from "./scroll";
 
 /** How the step is made: a press on the control, or a key into what has the focus. */
 export type FinalPress = { kind: "click" } | { kind: "press"; key: string };
@@ -44,17 +43,24 @@ const DELETE_KEYS: ReadonlySet<string> = new Set(["delete", "backspace", "forwar
 const EDITING_KEYS: ReadonlySet<string> = new Set(["a", "b", "c", "f", "i", "k", "s", "u", "v", "x", "y", "z", "up", "down", "left", "right", "home", "end", "pageup", "pagedown", "tab", "escape", "esc", "backspace", "delete"]);
 
 const called = (node: AdNode): string => (hasWords(node.name ?? "") ? node.name! : (node.description ?? "")).replace(/\s+/g, " ").trim();
-const sayBeside = (node: AdNode): FinalKind | null => namedBeside(node.name) ?? namedBeside(node.description);
-/** What a control that sends what is beside it would do, by its name. */
-const sendsBeside = (node: AdNode): FinalKind | null => (takesPress(node) && !opens(node) ? (namedAct(node) ?? sayBeside(node)) : null);
 
-/** The control that says it sends the box at the end of `box`, the nearest one, when one does. */
+/**
+ * The button a Return in the box at the end of `box` is known to be the same
+ * as: the one called by a send in the part the two share, or the only button
+ * of a part that submits, where that part holds no other box. A field that
+ * has a button of its own kind beside others (a coupon in an order) keeps its
+ * Return, since what the app takes it for is not told.
+ */
 function submitOf(tree: AdNode, box: readonly AdNode[]): AdNode | undefined {
-  const near = nodesWhere(tree, (node) => !hiddenByState(node.states) && sendsBeside(node) !== null)
-    .map((node) => ({ node, line: pathTo(tree, node)! }))
-    .filter(({ node, line }) => !apart(box, line, namedAct(node) !== null))
-    .map(({ node, line }) => ({ node, shared: sharedParts(box, line) }));
-  return near.sort((a, b) => b.shared - a.shared)[0]?.node;
+  const own = box.at(-1)!;
+  const buttons = nodesWhere(tree, (node) => takesPress(node) && !isEditable(node) && !hiddenByState(node.states)).map((node) => ({ node, line: pathTo(tree, node)!, kind: actOf(node) }));
+  const near = buttons.filter(({ kind, line }) => (kind === "send" || kind === "submit") && !apart(box, line, true)).sort((x, y) => sharedParts(box, y.line) - sharedParts(box, x.line));
+  const [first] = near;
+  if (!first || (near[1] && sharedParts(box, near[1].line) === sharedParts(box, first.line))) return undefined;
+  const part = box[sharedParts(box, first.line) - 1]!;
+  if (nodesWhere(part, (node) => node !== own && isEditable(node) && !searches(pathTo(tree, node)!) && !hiddenByState(node.states)).length > 0) return undefined;
+  const others = buttons.filter(({ node, line }) => node !== first.node && line.includes(part));
+  return first.kind === "send" || others.length === 0 ? first.node : undefined;
 }
 
 /** Every word in `node` once, its own name, what its boxes are called and hold, and `but` left out. */
@@ -63,12 +69,42 @@ const wordsOf = (node: AdNode, but?: AdNode): string[] =>
     .filter((child) => child !== but && !isEditable(child))
     .flatMap((child) => (repeatsInnerText(child, child.name ?? "") ? wordsOf(child, but) : [ownText(child, nodeRole(child)), ...wordsOf(child, but)]));
 
+/** What `dialog` asks about, when that is hard to undo. */
+const asksAbout = (dialog: AdNode): FinalKind | null => [dialog.name, dialog.description, ...wordsOf(dialog)].map(namedIn).find((kind) => kind !== null) ?? null;
+
 /** What a dialog around the end of `line` asks about, when that is hard to undo. */
-function askedAbout(line: readonly AdNode[]): FinalKind | null {
-  const dialog = [...line].reverse().find((node) => ASKING_ROLES.has(node.role));
-  if (!dialog) return null;
-  return [dialog.name, dialog.description, ...wordsOf(dialog)].map(namedIn).find((kind) => kind !== null) ?? null;
+const askedAbout = (line: readonly AdNode[]): FinalKind | null => {
+  const dialog = line.filter((node) => ASKING_ROLES.has(node.role)).at(-1);
+  return dialog ? asksAbout(dialog) : null;
+};
+
+/** Words that make a step reach more than one thing. */
+const MANY = /모든|모두|전체|전부|[2-9]\d* ?(개|건|장|명|곳)|1\d+ ?(개|건|장|명|곳)|(^|[^a-z])(all|every|everything|([2-9]\d*|1\d+) (items|files|messages|photos|people))([^a-z]|$)|すべて|全て|全部|所有/i;
+/** Words a dialog puts in quotes: what it asks about, by name. */
+const quoted = (words: string): string[] => [...words.matchAll(/[‘“"'「『]([^’”"'」』]+)[’”"'」』]/g)].map((match) => squash(match[1]!)).filter(Boolean);
+
+/**
+ * The yes of `dialog`, which an app put up right as it was told to do the
+ * step of `card`: its one control that says yes or is called by that act, in
+ * a dialog that asks about the same act and names nothing else. Null when
+ * any of that is not told, such as another entry of the list, another name
+ * in quotes, or more than the one thing in its words.
+ */
+export function yesOf(dialog: AdNode, card: FinalCard, before: AdNode): AdNode | null {
+  const about = asksAbout(dialog);
+  const yes = nodesWhere(dialog, (node) => takesPress(node) && Boolean(node.ref_id) && !hiddenByState(node.states) && !(node.states ?? []).includes("disabled") && (saysYes(node.name) || actOf(node) === card.kind));
+  if (yes.length !== 1 || !(about === card.kind || (about === null && actOf(yes[0]!) === card.kind))) return null;
+  const words = [dialog.name ?? "", dialog.description ?? "", ...wordsOf(dialog)].join(" ");
+  const asked = [card.about, card.item ?? "", card.label, ...card.texts.map((one) => one.text ?? "")].join(" ");
+  const told = squash(asked);
+  // "삭제할까요?" about one thing is no yes to all of them.
+  const more = !saysAmount(words) && MANY.test(words) && !MANY.test(asked);
+  const others = entriesIn(before).map((entry) => squash(entryName(entry))).filter((name) => /\p{L}/u.test(name) && name.length > 1 && !told.includes(name));
+  return !more && quoted(words).every((name) => told.includes(name)) && !others.some((name) => squash(words).includes(name)) ? yes[0]! : null;
 }
+
+/** A dialog as it stands, all that shows in it, so its answer goes to that very one. */
+export const dialogFact = (window: PickWindow, dialog: AdNode): string => digest(shownIn(window.bounds, dialog));
 
 /** What a press on `control` does when that is hard to undo, else null. */
 async function ofControl(tree: AdNode, control: AdNode, reaching: Reaching): Promise<Omit<Final, "press"> | null> {
@@ -81,9 +117,9 @@ async function ofControl(tree: AdNode, control: AdNode, reaching: Reaching): Pro
     const { boxes, more } = await reaching(control, true);
     return { kind: named.kind, control, label: called(named.node) || label, boxes, more };
   }
-  const beside = sayBeside(control);
-  // A sign ("↑", "➤") is no name: what it does is not told. An entry with none of its own is told by the words in it.
-  if (beside || !/\p{L}/u.test(label || wordsOf(control).join(""))) {
+  const beside = besideOf(control);
+  // An entry with no name of its own is told by the words in it.
+  if (beside || !tellsItself(label || wordsOf(control).join(" "))) {
     const { reach, boxes, more } = await reaching(control, false);
     if (reach !== "clear") return { kind: beside ?? "submit", control, label, boxes, more };
   }
@@ -110,7 +146,7 @@ async function ofKey(tree: AdNode, key: string, control: AdNode, reaching: Reach
     if (pressed) return pressed;
     // In a dialog Return presses its default button, whatever has the focus.
     const dialog = [...line].reverse().find((node) => ASKING_ROLES.has(node.role));
-    const button = dialog && nodesWhere(dialog, (node) => takesPress(node) && namedAct(node) !== null)[0];
+    const button = dialog && nodesWhere(dialog, (node) => takesPress(node) && actOf(node) !== null)[0];
     return button ? ofControl(tree, button, reaching) : null;
   }
   if (isActivatingKey(key)) return inBox >= 0 ? null : ofControl(tree, control, reaching);
@@ -132,6 +168,11 @@ export async function finalOf(tree: AdNode, press: FinalPress, control: AdNode, 
 
 /** The most of the boxes' words one card carries, in characters; what is past it is said, never left out unsaid. */
 export const FINAL_TEXT_MAX = 16_000;
+/** The most of a box's name a card shows, and what stands between two boxes there. */
+const BOX_NAME_MAX = 80;
+const BOX_MARKS = 16;
+/** The most shown of what stands in the window beside its title. */
+const NEAR_MAX = 120;
 /** The most shown of what a delete or a payment is about. */
 const ABOUT_MAX = 300;
 
@@ -145,7 +186,7 @@ export type FinalText = { name: string; text: string | null };
  */
 export type FinalFacts = {
   window: string;
-  /** The room or the document: the window's title, its page's address, its headings and the entries picked in its lists. */
+  /** The room or the document: the window's title, its page's address, what stands in it as its name or its recipients (`standing`), and the entries picked in its lists. */
   room: string;
   /** Each box and every word in it. */
   text: string;
@@ -162,16 +203,22 @@ export type FinalCard = {
   control: ElementIdentity;
   label: string;
   texts: FinalText[];
-  /** Every word that goes with the step is in `texts`. */
+  /** Everything that goes with the step is on the card. */
   whole: boolean;
-  /** The words of the row or the dialog the step is about. */
+  /** What the card needs and the read did not give: the words sent, what is paid, or what is deleted. */
+  missing: "text" | "amount" | "item" | null;
+  /** The words of the row, the dialog or the part around the control a delete or a payment is about. */
   about: string;
+  /** What stands in the window that its title does not say, such as a recipient's name; cut when it is long. */
+  near: string;
   /** The entry of a list that a delete takes away, as its words alone. */
   item: string | null;
   facts: FinalFacts;
 };
 
 export const squash = (text: string): string => text.replace(/[\u200b\ufeff\s]/g, "");
+const worded = (all: readonly string[]): string[] => all.filter((one) => /[\p{L}\p{N}]/u.test(one));
+const clipped = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}…` : text);
 /** An entry of a list as its words say it. */
 export const entryWords = (node: AdNode): string => {
   const inside = innerText(node);
@@ -184,20 +231,45 @@ const identityOf = ({ role, name, description, bounds }: AdNode): ElementIdentit
 /** The entries of the window's lists that are picked. */
 const picked = (tree: AdNode): AdNode[] => entriesIn(tree).filter((node) => (node.states ?? []).includes("selected"));
 
-/** What tells the room or the document a window shows: its headings outside its lists, whose own come and go with what is said there. */
-function headings(tree: AdNode): string[] {
-  if (LIST_ROLES.has(tree.role) && tree.role !== "scrollarea") return [];
-  return [...(nodeRole(tree) === "heading" ? [entryWords(tree)] : []), ...(tree.children ?? []).flatMap(headings)];
+const RECIPIENT = /^(to|cc|bcc|recipients?|send to|받는 ?(사람|이|분)|수신(인|자)?|참조|보낼 ?(곳|사람)|宛先|送信先|收件人|发送给)\s*:?$|^(to|받는 ?사람|宛先|收件人)\s*:/i;
+const own = (node: AdNode): string[] => [node.name, node.description, ownText(node, nodeRole(node))].map((one) => (one ?? "").replace(/\s+/g, " ").trim()).filter(Boolean);
+
+/**
+ * What tells the room, the person or the document a window shows beside its
+ * title, and nothing of what is said in it: its headings outside lists and
+ * dialogs, everything beside a label that names recipients (a list of chips
+ * too), and the first words of the page or the window, where an app puts a
+ * name with no heading. The history, a status line and a page's answer are
+ * none of these.
+ */
+function standing(tree: AdNode): string[] {
+  const root = nodesWhere(tree, (node) => PAGE_ROLES.has(node.role) && wordsOf(node).length > 0)[0] ?? tree;
+  const headings = (node: AdNode): string[] => (ROWS_ROLES.has(node.role) || ASKING_ROLES.has(node.role) || isEditable(node) || hiddenByState(node.states) ? [] : [...(nodeRole(node) === "heading" ? [entryWords(node)] : []), ...(node.children ?? []).flatMap(headings)]);
+  const recipients = (node: AdNode): string[] => {
+    if (ASKING_ROLES.has(node.role) && node !== root && asksAbout(node) !== null) return [];
+    const children = (node.children ?? []).filter((child) => !hiddenByState(child.states));
+    const labelled = children.some((child) => !isEditable(child) && own(child).some((one) => RECIPIENT.test(one)));
+    return labelled ? children.flatMap((child) => [...own(child), ...nodesWhere(child, () => true).slice(1).flatMap(own)]) : children.flatMap(recipients);
+  };
+  const first = (node: AdNode): string[] => {
+    const said = (node.children ?? []).filter((child) => !hiddenByState(child.states) && !isEditable(child) && !isSetting(child) && !takesPress(child) && worded([ownText(child, nodeRole(child)), ...wordsOf(child)]).length > 0);
+    const [head] = said;
+    if (!head || ROWS_ROLES.has(head.role) || ASKING_ROLES.has(head.role)) return [];
+    return said.length === 1 && wordsOf(head).length > 0 ? first(head) : worded([ownText(head, nodeRole(head)), ...wordsOf(head)]).slice(0, HEAD_WORDS);
+  };
+  return [...headings(tree), ...recipients(root), ...first(root)].map((one) => one.replace(/\s+/g, " ").trim());
 }
+/** The most words the head of a page is told by; more is a part of its text. */
+const HEAD_WORDS = 4;
 
 /**
  * Whether two reads of a window show the same room or document after a step
- * in it: its title, its page, the entries picked and its headings, but for
- * the counts in them, which the step itself moves.
+ * in it: its title, its page, the entries picked and what stands in it, but
+ * for the counts among them, which the step itself moves.
  */
 export function sameRoom(a: { title: string; tree: AdNode }, b: { title: string; tree: AdNode }): boolean {
-  const said = ({ title, tree }: { title: string; tree: AdNode }) => [title, ...headings(tree), ...picked(tree).map(entryName)].map((one) => one.replace(/\d+/g, ""));
-  return pageAddress(a.tree) === pageAddress(b.tree) && isDeepStrictEqual(said(a), said(b));
+  const told = ({ title, tree }: { title: string; tree: AdNode }) => [title, ...standing(tree), ...picked(tree).map(entryName)].map((one) => one.replace(/\d+/g, ""));
+  return pageAddress(a.tree) === pageAddress(b.tree) && isDeepStrictEqual(told(a), told(b));
 }
 
 /** The card and the facts of `final` in the read it was found in. */
@@ -216,10 +288,13 @@ export function cardOf(window: PickWindow, snapshot: AdSnapshot, final: Final): 
   for (const { node, text } of boxes) {
     // What a delete takes away is not what is written beside it.
     if (text === "" || final.kind === "delete") continue;
+    // Each box takes its name and the marks around it too, so the whole card stays within what every screen shows.
+    const name = called(node).slice(0, BOX_NAME_MAX);
+    room -= name.length + BOX_MARKS;
     const shown = text === null ? null : text.slice(0, Math.max(0, room));
-    if (text !== null && shown !== text) cut = true;
+    if (room <= 0 || (text !== null && shown !== text)) cut = true;
     if (text !== null) room -= text.length;
-    if (shown !== "") texts.push({ name: called(node), text: shown });
+    if (shown !== "" && (shown !== null || room > 0)) texts.push({ name, text: shown });
   }
   const entry = entryAround(line);
   const asking = line.filter((node) => ASKING_ROLES.has(node.role)).at(-1);
@@ -227,7 +302,14 @@ export function cardOf(window: PickWindow, snapshot: AdSnapshot, final: Final): 
   const chosen = picked(tree);
   const item = entry ?? (chosen.length === 1 ? chosen[0] : undefined);
   const byWords = (final.kind === "send" || final.kind === "submit") && texts.length > 0;
-  const about = byWords ? "" : (held ? wordsOf(held, final.control) : item ? wordsOf(item) : []).filter((one) => /[\p{L}\p{N}]/u.test(one)).join(" ").replace(/\s+/g, " ").trim();
+  // With no row and no dialog around it, what it is about is the nearest part that says anything beside the control.
+  const around = [...line].slice(0, -1).reverse();
+  const part = held ?? (item ? undefined : ((final.kind === "pay" ? around.find((node) => saysAmount(wordsOf(node, final.control).join(" "))) : undefined) ?? around.find((node) => worded(wordsOf(node, final.control)).length > 0)));
+  const about = byWords ? "" : worded(part ? wordsOf(part, final.control) : item ? wordsOf(item) : []).join(" ").replace(/\s+/g, " ").trim();
+  // What a person must see before they say yes, and this read does not give.
+  const missing = final.kind === "send" || final.kind === "submit" ? (texts.length > 0 ? null : "text") : final.kind === "pay" ? (saysAmount(`${about.slice(0, ABOUT_MAX)} ${final.label}`) ? null : "amount") : final.kind === "delete" && about === "" ? "item" : null;
+  const title = window.title.replace(/\s+/g, " ");
+  const near = [...new Set(standing(tree))].filter((one) => !title.includes(one) && !about.includes(one)).join(" · ");
   const page = line.find((node) => PAGE_ROLES.has(node.role)) ?? tree;
   return {
     kind: final.kind,
@@ -235,12 +317,14 @@ export function cardOf(window: PickWindow, snapshot: AdSnapshot, final: Final): 
     control: identityOf(final.control),
     label: final.label.slice(0, 60),
     texts,
-    whole: final.kind === "delete" || (!cut && !final.more && boxes.every((box) => box.exact) && (texts.length > 0 || final.kind === "pay" || final.kind === "step")),
-    about: about.length > ABOUT_MAX ? `${about.slice(0, ABOUT_MAX)}…` : about,
+    whole: !cut && missing === null && (final.kind === "delete" || (!final.more && boxes.every((box) => box.exact))),
+    missing,
+    about: clipped(about, ABOUT_MAX),
+    near: byWords ? clipped(near, NEAR_MAX) : "",
     item: final.kind === "delete" && item && !(asking && held === asking) ? squash(entryWords(item)) : null,
     facts: {
       window: digest([window.id, window.pid]),
-      room: digest([window.title, pageAddress(tree), headings(tree), chosen.map(entryName)]),
+      room: digest([window.title, pageAddress(tree), standing(tree), chosen.map(entryName)]),
       // Where a box or the control stands is told by finding it again (`findSameNode`): a new message may move both a little.
       text: digest(boxes.map(({ node, text }) => [node.role, node.name, node.description, text ?? (node.value ?? "").length])),
       control: digest([final.control.role, final.control.name, final.control.description, (final.control.states ?? []).includes("disabled"), final.kind, final.label]),

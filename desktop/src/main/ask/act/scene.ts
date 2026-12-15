@@ -14,7 +14,7 @@ import { hiddenByState } from "../roles";
 import { holds, intersect } from "../rect";
 import type { PhysicalPoint, PhysicalTarget } from "./contract";
 import { alike, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, shownWhole } from "./find";
-import { namedAct, namedFinal, takesPress } from "./press";
+import { actOf, namedFinal, takesPress } from "./press";
 import { scrolls, scrollsOnly } from "./scroll";
 import { isSecure } from "./box";
 
@@ -171,7 +171,7 @@ export function sceneOf(read: SceneRead, kind: "click" | "confirmed" | "scroll",
   if (kind !== "scroll") {
     const inside = new Set(nodesWhere(first!, () => true));
     // The press reaches what it is drawn in (`namedFinal`), and what is drawn at the point, in it or over it; one in it whose place is not known may be there.
-    const reached = (node: AdNode): boolean => !line.includes(node) && takesPress(node) && namedAct(node) !== null && !hiddenByState(node.states) && (standing.includes(node) || (inside.has(node) && !node.bounds));
+    const reached = (node: AdNode): boolean => !line.includes(node) && takesPress(node) && actOf(node) !== null && !hiddenByState(node.states) && (standing.includes(node) || (inside.has(node) && !node.bounds));
     if (kind === "click" && namedFinal(line)) return "sends";
     if (nodesWhere(tree, reached).length > 0) return "sends";
     // Another control at the same point, not inside the one asked about: which of the two a click reaches is not known.

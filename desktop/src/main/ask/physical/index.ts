@@ -6,6 +6,7 @@
 import type { TFunction } from "i18next";
 import { shownAppName } from "../../../../../web/src/hostAsk";
 import type { ActConfirm, ConfirmWords } from "../act/contract";
+import { saysAmount } from "../act/finalWords";
 import type { ScreenAction } from "./step";
 
 export { Takeover, MAX_ASKING, SCREEN_PATH, type TakeoverDeps } from "./takeover";
@@ -40,13 +41,15 @@ export function confirmWords(confirm: ActConfirm, t: TFunction<"translation">): 
   const values = { place: placeOf(confirm, t), label: confirm.label.slice(0, 40) };
   const said = (text: string | null): string => text ?? t("native.ask.final.secret");
   const written = texts.length === 1 && texts[0]!.text !== null && kind === "send" ? texts[0]!.text : texts.map(({ name, text }) => (name ? `${name}: ${said(text)}` : said(text))).join("\n");
+  // A payment's button may be the one place that says how much.
+  const amount = kind === "pay" && saysAmount(confirm.label);
   const line =
     kind === "send" ? t(texts.length > 0 ? "native.ask.final.send" : "native.ask.final.sendBare", values)
     : kind === "submit" ? t(values.label ? "native.ask.final.submitBy" : "native.ask.final.submit", values)
     : kind === "delete" ? t("native.ask.final.delete", values)
-    : kind === "pay" ? t("native.ask.final.pay", values)
+    : kind === "pay" ? t(amount ? "native.ask.final.payBy" : "native.ask.final.pay", values)
     : t("native.ask.final.step", values);
-  const text = [confirm.about, written].filter((part) => part.trim() !== "").join("\n");
-  const note = confirm.whole ? "" : t(texts.length > 0 ? "native.ask.final.partial" : "native.ask.final.unread");
+  const text = [confirm.near && t("native.ask.final.near", { words: confirm.near }), confirm.about, written].filter((part) => part.trim() !== "").join("\n");
+  const note = confirm.whole ? "" : t(confirm.missing === null ? "native.ask.final.partial" : confirm.missing === "amount" ? "native.ask.final.noAmount" : confirm.missing === "item" ? "native.ask.final.noItem" : "native.ask.final.unread");
   return { line, text, note, yes: t(`native.ask.final.yes.${kind}`) };
 }

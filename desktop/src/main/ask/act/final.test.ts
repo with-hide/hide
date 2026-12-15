@@ -3,6 +3,8 @@ import type { AdNode, AdRect, AdSnapshot } from "../agentDesktop";
 import { cardOf, changedFact, finalOf, type Final, type FinalPress } from "./final";
 import { reachOf } from "./reach";
 import { openedOver, receiptOf } from "./receipt";
+import { confirmWords } from "../physical";
+import { MINI_TEXT_MAX } from "../../../../../web/src/ask/hostMini";
 
 const WINDOW = { id: "w-1", pid: 7, title: "나와의 채팅", app_name: "KakaoTalk", bounds: { x: 0, y: 0, width: 800, height: 600 }, is_focused: false };
 let place = 0;
@@ -12,6 +14,7 @@ const button = (name: string, more: Partial<AdNode> = {}): AdNode => node("butto
 const box = (name: string, value: string, more: Partial<AdNode> = {}): AdNode => node("textfield", name, [], { value, available_actions: ["SetValue", "TypeText"], ...more });
 const text = (value: string): AdNode => ({ role: "statictext", value, bounds: at() });
 const page = (...children: AdNode[]): AdNode => ({ role: "window", name: "", bounds: WINDOW.bounds, children: [{ role: "webarea", bounds: WINDOW.bounds, children }] });
+const nodesOf = (tree: AdNode, role: string): AdNode[] => [...(tree.role === role ? [tree] : []), ...(tree.children ?? []).flatMap((child) => nodesOf(child, role))];
 const named = (tree: AdNode, name: string): AdNode => {
   const all = (one: AdNode): AdNode[] => [one, ...(one.children ?? []).flatMap(all)];
   return all(tree).find((one) => one.name === name && one.ref_id)!;
@@ -45,6 +48,31 @@ describe("which steps are hard to undo", () => {
     expect(await kindOf(page(button("↑", { description: "Send message" })), "↑")).toBe("send");
     expect(await kindOf(page(button("전송", { children: [node("image", "비행기")] })), "비행기")).toBe("send");
     for (const name of ["Sender", "Posts", "Postpone", "답장", "Reply", "다음", "로그인", "저장", "보낸 편지함"]) expect(await kindOf(page(button(name)), name), name).toBeNull();
+  });
+
+  it("tells an act from a place that is called after one, by the same rule for a button as for a link", async () => {
+    for (const role of ["button", "link", "menuitem", "group"]) {
+      const on = (name: string) => kindOf(page(node(role, name, [], { available_actions: ["Click"] })), name);
+      for (const name of ["게시판 목록", "결제 내역", "결제 수단", "삭제된 항목", "대화를 삭제하는 방법", "Post history", "New post", "Purchase history"]) expect(await on(name), `${role} ${name}`).toBeNull();
+      for (const [name, kind] of [["결제 10,000원", "pay"], ["10,000원 결제하기", "pay"], ["Pay $10", "pay"], ["Confirm and pay", "pay"], ["전송 ⌘↩", "send"], ["Delete", "delete"], ["Post now", "submit"], ["선택한 파일 삭제", "delete"]] as const) expect(await on(name), `${role} ${name}`).toBe(kind);
+    }
+  });
+
+  it("asks for a sign and for a name that could mean anything though only the page holds both it and what is written", async () => {
+    for (const name of ["➤", "OK", "확인"]) expect(await kindOf(page(box("", "쓴 글", { role: "textarea" }), button(name)), name), name).toBe("submit");
+    expect(await kindOf(page(box("", "쓴 글", { role: "textarea" }), button("도구")), "도구")).toBeNull();
+  });
+
+  it("presses a button in a Return's place only where the two are known to be one", async () => {
+    const back = async (...children: AdNode[]) => {
+      const final = await judge(page({ role: "form", bounds: WINDOW.bounds, children: [box("본문", "글", { role: "textarea" }), ...children] }), "본문", RETURN);
+      return [final!.press.kind, final!.control.name, final!.kind];
+    };
+    expect(await back(button("제출"))).toEqual(["click", "제출", "submit"]);
+    expect(await back(button("굵게"), button("전송"))).toEqual(["click", "전송", "send"]);
+    // A delete beside it, a reply, another box's own button, two that send, or an order's one payment button: the key itself.
+    for (const children of [[button("삭제")], [button("답장")], [button("확인")], [button("적용"), button("제출")], [box("쿠폰", ""), button("제출")], [button("전송"), button("모두에게 보내기")], [button("결제하기")]]) expect((await back(...children)).slice(0, 2), JSON.stringify(children.map((one) => one.name))).toEqual(["press", "본문"]);
+    expect(await back(button("삭제"), button("전송"))).toEqual(["click", "전송", "send"]);
   });
 
   it("takes what only opens something for none: a menu, a part it folds, a dialog an ellipsis promises, a compose box", async () => {
@@ -135,7 +163,7 @@ describe("what the card holds", () => {
   it("names the row a delete is for, and holds the same button of another row for another screen", async () => {
     const list = (...names: string[]) => ((place = 0), page(node("list", "파일", names.map((name, n) => node("listitem", "", [text(name), button("삭제", { bounds: { x: 300, y: 40 + n * 40, width: 60, height: 30 } })], { bounds: { x: 0, y: 40 + n * 40, width: 400, height: 30 } })))));
     const asked = await cardFor(list("사진 1", "사진 2"), "삭제");
-    expect(asked).toMatchObject({ kind: "delete", about: "사진 1", item: "사진1삭제", whole: true });
+    expect(asked).toMatchObject({ kind: "delete", about: "사진 1", missing: null, item: "사진1삭제", whole: true });
     const same = await cardFor(list("사진 1", "사진 2"), "삭제");
     const other = await cardFor(list("사진 2", "사진 1"), "삭제");
     expect([changedFact(asked.facts, same.facts), changedFact(asked.facts, other.facts)]).toEqual([null, "around"]);
@@ -163,6 +191,41 @@ describe("what the card holds", () => {
   });
 });
 
+describe("who and how much a card is about", () => {
+  const cardFor = async (tree: AdNode, control: string) => cardOf(WINDOW, snapshot(tree), (await judge(tree, control))!);
+  const letter = (...head: AdNode[]) => ((place = 0), page(...head, node("list", "대화", [node("listitem", "", [text("하나")])]), { role: "group", bounds: WINDOW.bounds, children: [box("메시지", "안녕"), button("전송")] }));
+
+  it("shows and holds whoever it goes to where the window's title does not say so: plain words, a labelled chip, a list of chips", async () => {
+    const chips = (...names: string[]) => node("group", "", [text("받는 사람"), node("list", "", names.map((name) => node("listitem", name, [text(name)])))]);
+    for (const [one, other] of [[text("김하나"), text("박둘")], [chips("김하나"), chips("박둘")], [chips("김하나"), chips("김하나", "박둘")], [node("group", "", [text("받는 사람"), button("김하나")]), node("group", "", [text("받는 사람"), button("박둘")])]] as const) {
+      const asked = await cardFor(letter(one), "전송");
+      expect(asked.near).toContain("김하나");
+      expect(changedFact(asked.facts, (await cardFor(letter(one), "전송")).facts)).toBeNull();
+      expect(changedFact(asked.facts, (await cardFor(letter(other), "전송")).facts)).toBe("room");
+    }
+    // A new message is no other room, in a history drawn as plain groups too.
+    const plain = (...said: string[]) => ((place = 0), page(node("heading", "김하나"), node("group", "", said.map((one) => node("group", "", [text(one)]))), box("메시지", "안녕"), button("전송")));
+    expect(changedFact((await cardFor(plain("하나", "둘"), "전송")).facts, (await cardFor(plain("하나", "둘", "셋"), "전송")).facts)).toBeNull();
+  });
+
+  it("says how much a payment is, beside the button or on it, and says so when it could not read it", async () => {
+    const order = (...more: AdNode[]) => page(node("heading", "주문서"), node("group", "", [text("합계"), text("59,000원")]), node("group", "", [text("결제 수단"), button("결제하기")]), ...more);
+    expect(await cardFor(order(), "결제하기")).toMatchObject({ about: expect.stringContaining("59,000원"), whole: true, missing: null });
+    expect(await cardFor(page(button("59,000원 결제")), "59,000원 결제")).toMatchObject({ label: "59,000원 결제", whole: true });
+    expect(await cardFor(page(text("결제 수단"), button("결제하기")), "결제하기")).toMatchObject({ whole: false, missing: "amount" });
+    expect(await cardFor(page(button("삭제")), "삭제")).toMatchObject({ whole: false, missing: "item" });
+    expect(await cardFor(page(node("group", "", [text("여행 계획"), button("삭제")])), "삭제")).toMatchObject({ about: "여행 계획", whole: true });
+  });
+
+  it("keeps a form of many boxes within what every screen shows, names and all, and says it was cut", async () => {
+    const boxes = Array.from({ length: 100 }, (_, n) => box(`이름이 긴 칸 번호 ${n} ${"가".repeat(40)}`, "나".repeat(160)));
+    const card = await cardFor(page({ role: "form", bounds: WINDOW.bounds, children: [...boxes, button("제출")] }), "제출");
+    const words = confirmWords({ ...card, app: "A", windowId: "w", windowTitle: "양식", pid: 1, said: false }, ((key: string) => key) as never);
+    expect(words.text.length).toBeLessThanOrEqual(MINI_TEXT_MAX);
+    expect([card.whole, words.note]).toEqual([false, "native.ask.final.partial"]);
+  });
+});
+
 describe("whether it was seen to be done", () => {
   const form = (...more: AdNode[]) => page({ role: "form", bounds: WINDOW.bounds, children: [box("내용", "문의해요", { bounds: { x: 0, y: 0, width: 300, height: 30 } }), button("제출")] }, ...more);
   const seen = async (before: AdNode, control: string, after: AdNode, room = true) => {
@@ -179,6 +242,38 @@ describe("whether it was seen to be done", () => {
     expect(await seen(form(text("접수 완료")), "제출", page(text("접수 완료")))).toBeNull();
   });
 
+  it("believes no words that take it back or say it still goes", async () => {
+    const pay = page(text("59,000원"), button("결제하기"));
+    for (const words of ["Not paid", "Unpaid", "Payment pending", "결제가 취소되었습니다", "미결제", "결제 완료 전입니다. 잠시 대기해 주세요", "주문 내역", "Thank you for visiting"]) expect(await seen(pay, "결제하기", page(text(words))), words).toBeNull();
+    for (const words of ["Payment successful", "Order confirmed", "결제 완료", "주문이 완료되었습니다"]) expect(await seen(pay, "결제하기", page(text(words))), words).toContain("received");
+  });
+
+  // Who said a new line of the very words sent: told by a room of one, a name marked as one's own, or the side a chat draws it on.
+  it("believes a message only by a new line that is the person's own and did not fail", async () => {
+    const list: AdRect = { x: 0, y: 40, width: 600, height: 400 };
+    const line = (side: "left" | "right", said: string, ...beside: AdNode[]): AdNode => node("listitem", "", [{ role: "statictext", value: said, bounds: { x: side === "right" ? 450 : 10, y: 60, width: 140, height: 20 } }, ...beside]);
+    const room = (value: string, ...rows: AdNode[]) => page(text("김하나 (나)"), node("list", "대화", [line("left", "안녕하세요"), ...rows], { bounds: list }), box("메시지", value, { bounds: { x: 0, y: 460, width: 500, height: 30 } }), button("전송", { bounds: { x: 520, y: 460, width: 60, height: 30 } }));
+    const ends = async (after: AdNode) => seen(room("내일 봐요"), "전송", after);
+    expect(await ends(room("", line("right", "내일 봐요", text("오후 3:12"))))).toContain("own");
+    expect(await ends(room("", line("left", "내일 봐요", text("김하나"), text("오후 3:12"))))).toContain("own");
+    for (const [what, row] of Object.entries({
+      "failed": line("right", "내일 봐요", text("전송 실패")),
+      "still going": line("right", "내일 봐요", text("보내는 중")),
+      "someone else's, by name": line("left", "내일 봐요", text("박둘")),
+      "not told whose": line("left", "내일 봐요"),
+    })) expect(await ends(room("", row)), what).toBeNull();
+    // A list that leaves rows out may have held the line all along.
+    const cut = room("", line("right", "내일 봐요"));
+    nodesOf(cut, "list")[0]!.children_count = 9;
+    expect(await ends(cut)).toBeNull();
+    // A chat with oneself holds no one else.
+    const alone = (value: string, ...rows: AdNode[]) => page(node("list", "대화", rows, { bounds: list }), box("메시지", value), button("전송"));
+    const final = (await judge(alone("내일 봐요"), "전송"))!;
+    const card = cardOf(WINDOW, snapshot(alone("내일 봐요")), final);
+    expect(receiptOf(card, [], alone("내일 봐요"), alone("", line("left", "내일 봐요")), true, "나와의 채팅")).toContain("own");
+    expect(receiptOf(card, [], alone("내일 봐요"), alone("", line("left", "내일 봐요")), true, "김하나")).toBeNull();
+  });
+
   it("believes a payment only by the page's words, and a step only the agent called final by nothing", async () => {
     expect(await seen(page(button("결제하기")), "결제하기", page(text("결제가 완료되었습니다")))).toContain("received");
     expect(await seen(page(button("결제하기")), "결제하기", page())).toBeNull();
@@ -187,7 +282,10 @@ describe("whether it was seen to be done", () => {
   it("believes a delete by the one item gone, while the others are still there", async () => {
     const list = (...names: string[]) => page(node("list", "파일", names.map((name) => node("listitem", "", [text(name), button("삭제")]))));
     expect(await seen(list("가", "나", "다"), "삭제", list("나", "다"))).toContain("no longer");
-    for (const after of [list("가", "나", "다"), list("다"), list(), page()]) expect(await seen(list("가", "나", "다"), "삭제", after)).toBeNull();
+    // Rows the list says it has and the read does not give are not gone.
+    const part = list("나", "다");
+    nodesOf(part, "list")[0]!.children_count = 3;
+    for (const after of [list("가", "나", "다"), list("다"), list(), page(), part]) expect(await seen(list("가", "나", "다"), "삭제", after)).toBeNull();
   });
 
   it("finds the app's own question that came up, and none that stood there before", () => {

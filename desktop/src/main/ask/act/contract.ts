@@ -344,8 +344,6 @@ export type ActResult =
       changed: false;
       message: string;
       confirm: ActConfirm;
-      /** The app's own question about the step the operator already said yes to: it is not asked again. */
-      carried?: true;
       read: ActReadView;
       takeover?: ActTakeover;
     }
