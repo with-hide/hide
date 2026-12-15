@@ -32,6 +32,7 @@ import { findArea, locateDisplay } from "./areaLayout";
 import { DeskExpandButton, DeskPairButton, DeskWideButton, PairOthers } from "./DeskPairControls";
 import { DESK_SCREEN, type DeskWorkspace } from "./deskDesk";
 import { drawnPair, pairFolds } from "./pairView";
+import { stripToClose } from "./stripClose";
 import { workspaceViewOf } from "./workspace";
 
 /**
@@ -204,7 +205,7 @@ function ViewTree({ layout, deviceId, path, actions, desk = null }: { layout: Vi
     ),
     empty: () => <AreaEmpty state="no-view" text={t("documents.view.empty")} />,
     floating: (display) => <>{displayMark(display)}<span className={`truncate ${display.preview ? "italic" : ""}`}>{tabLabel(display, t)}</span></>,
-    menu: (id, geometry, sizes) => [{ id: "new_tab", icon: "add", label: t("panes.area.newTab"), unavailable: null }, ...displayMenu(layout, geometry, sizes, id, { host: revealHost(), device: workspace.device_id, node: windowDeviceId(useShellStore.getState().rest?.navigator?.devices) })],
+    menu: (id, geometry, sizes) => [{ id: "new_tab", icon: "add", label: t("panes.area.newTab"), unavailable: null }, ...displayMenu(layout, geometry, sizes, id, { host: revealHost(), device: workspace.device_id, node: windowDeviceId(useShellStore.getState().rest?.navigator?.devices) }, stripToClose({ workspace, layout }, id))],
     runMenu: (id, displayId) => id === "new_tab" ? actions.openBrowser("", workspace, locateDisplay(layout.root, displayId)?.area.id) : actions.runViewMenu(id as ViewMenuId, displayId),
     focus: actions.focusView,
     focusArea: actions.focusViewArea,

@@ -108,6 +108,7 @@ import { clearFromList, forgetFromList, showViews, toggleLeft, closeSide as clos
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
+import { stripToClose } from "./stripClose";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
 import { visitSessionTerminal } from "./sessionDrafts";
 import { comeToBot, type DeskRoomSide } from "./deskSides";
@@ -1386,6 +1387,21 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   };
 
   /**
+   * Close all views (with-hide/hide issue 3988): the strip's tabs close in one
+   * event. Documents with unsaved work are not named, and the core keeps any
+   * it knows of, so nothing here is saved, dropped or asked about.
+   */
+  const closeAllViews = (displayId: string) => {
+    const frame = frameFor("close_many");
+    if (!frame) return;
+    const { ids, unavailable } = stripToClose(frame, displayId);
+    if (unavailable !== null) return diagnostic(`view_layout close_many: ${unavailable}`);
+    const front = locateDisplay(frame.layout.root, displayId)?.area.active;
+    followViewClose(frame, ids.find((id) => id === front) ?? ids[0]!);
+    if (viewLayout(frame, { action: "close_many", display_ids: ids }) === false) stopCloseFocus?.();
+  };
+
+  /**
    * The operator's explicit Don't save (contract 4.1): the view closes, and
    * with it its document without the unsaved text, on the Workspace the
    * close was asked on. A copy stored in this browser stays a recovery item.
@@ -1441,6 +1457,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     if (id === "select_in_tree") return revealInExplorer(located.display.path);
     if (id === "reveal_external") return revealExternal(located.display.path);
     if (id === "close_view") return closeView(displayId);
+    if (id === "close_all_views") return closeAllViews(displayId);
     if (!edge) return;
     if (id.startsWith("split_")) return splitView(displayId, located.area.id, edge);
     const target = findArea(frame.layout.root, neighbourArea(frame.layout.root, located.area.id, edge) ?? "");

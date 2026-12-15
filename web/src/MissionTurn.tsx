@@ -6,6 +6,7 @@ import { AttentionChoices } from "./components/mission-attention";
 import { useElapsed } from "./components/elapsed";
 import { HumanTurnDone, HumanTurnLine } from "./components/human-turn";
 import { MissionPrMark } from "./components/mission-pr";
+import { MissionPutAway } from "./components/mission-put-away";
 import { repoName } from "./missionRepos";
 import { HeldRowMenu, NetHandBack } from "./components/safety-net-choices";
 import { StatusMark } from "./components/status-mark";
@@ -44,7 +45,12 @@ export function MissionTurn({ mission, device, actions, onSelect }: { mission: M
   const owed = listed ? items.filter(awaitsOperator).length : 0;
   return (
     <section aria-label={owed > 0 ? t("mission.turn", { count: owed }) : undefined} className="flex min-w-0 flex-col gap-xs px-md pb-sm" data-mission-turn={items.map((item) => item.kind).join(" ")}>
-      {owed > 0 ? <h3 className="text-caption font-semibold text-mission-hold" data-mission-turn-head="turn">{t("mission.turn", { count: owed })}</h3> : null}
+      {owed > 0 ? (
+        <div className="flex min-w-0 items-center gap-sm">
+          <h3 className="text-caption font-semibold text-mission-hold" data-mission-turn-head="turn">{t("mission.turn", { count: owed })}</h3>
+          <MissionPutAway mission={mission} actions={actions} />
+        </div>
+      ) : null}
       {items.map((item, index) => <MissionTurnItem key={`${item.kind}-${index}`} item={item} mission={mission} device={device} actions={actions} onSelect={onSelect} />)}
     </section>
   );

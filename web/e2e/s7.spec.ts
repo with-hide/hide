@@ -909,18 +909,16 @@ test("splits, moves, resizes, focus and closes run from the tab menu, area comma
     await expect(divider).toHaveCount(0);
     await expect.poll(async () => Math.round((await boxOf(area(page, 0))).width)).toBe(Math.round(views.width));
 
-    // Closing the last view leaves the tree beside the desk's empty place, as
+    // Close all views takes both views left in one event (issue 3988), and
+    // closing the last ones leaves the tree beside the desk's empty place, as
     // part of the close (PRD lane-two-columns B12; mission-152).
     const laneEvents = () => stack.events.filter((event) => event.kind === "workspace_view").length;
     const laneBefore = laneEvents();
     await page.locator('[data-lane-divider="lane"]').focus();
     await tabTo(page, tab(page, "c.txt"), "Tab");
-    await menuByKeyboard(page, "close_view");
-    await expect.poll(() => shape(page)).toBe("@(>a.txt)");
-    await page.locator('[data-lane-divider="lane"]').focus();
-    await tabTo(page, tab(page, "a.txt"), "Tab");
-    await menuByKeyboard(page, "close_view");
+    await menuByKeyboard(page, "close_all_views");
     await expect(page.locator("[data-view-area-id]")).toHaveCount(0);
+    expect(count("view_layout.close_many")).toBe(1);
     await expect(page.locator('[data-lane="tree"] [data-explorer]')).toBeVisible();
     await expect(workspace.locator('[data-area-empty="pick"]')).toBeVisible();
     expect(laneEvents()).toBe(laneBefore);
@@ -1030,13 +1028,13 @@ test("a preview alone in its area offers its menu without the splits it cannot m
   const stack = await startCaps(page, "s7-caps-menu");
   try {
     // New tab, Keep open, four splits that cannot land (with the reason), the
-    // path, Select in File Tree and Close view (a browser tab has no OS file
-    // manager to reveal in); no Move without a neighbour and never a file
+    // path, Select in File Tree, Close view and Close all views (a browser
+    // tab has no OS file manager to reveal in); no Move without a neighbour and never a file
     // deletion (B11).
     const sentBefore = layoutEvents(stack);
     const alone = await tabMenuRows(page, page, "f01.txt");
-    expect(alone.map((row) => row.id)).toEqual(["new_tab", "keep_open", "split", "copy_path", "select_in_tree", "close_view"]);
-    expect(alone.map((row) => row.label)).toEqual(["New tab", "Keep open", "Split", "Copy path", "Select in File Tree", "Close view"]);
+    expect(alone.map((row) => row.id)).toEqual(["new_tab", "keep_open", "split", "copy_path", "select_in_tree", "close_view", "close_all_views"]);
+    expect(alone.map((row) => row.label)).toEqual(["New tab", "Keep open", "Split", "Copy path", "Select in File Tree", "Close view", "Close all views"]);
     expect(alone.find((row) => row.id === "split")).toMatchObject({ disabled: true, reason: "This is the only view in its area." });
     expect(layoutEvents(stack)).toBe(sentBefore);
     await tab(page, "f01.txt").click({ button: "right" });
@@ -1060,10 +1058,10 @@ test("a pinned view has no Keep open and, beside another area, can move there", 
     await tabMenu(page, page, "f04.txt", "split_right");
     await expect.poll(() => shape(page)).toBe("(f02.txt >f03.txt) | @(>f04.txt)");
     const left = await tabMenuRows(page, area(page, 0), "f02.txt");
-    expect(left.map((row) => row.id)).toEqual(["new_tab", ...SPLITS, "move_right", "copy_path", "select_in_tree", "close_view"]);
+    expect(left.map((row) => row.id)).toEqual(["new_tab", ...SPLITS, "move_right", "copy_path", "select_in_tree", "close_view", "close_all_views"]);
     expect(left.every((row) => !row.disabled)).toBe(true);
     const right = await tabMenuRows(page, area(page, 1), "f04.txt");
-    expect(right.map((row) => row.id)).toEqual(["new_tab", "split", "move_left", "copy_path", "select_in_tree", "close_view"]);
+    expect(right.map((row) => row.id)).toEqual(["new_tab", "split", "move_left", "copy_path", "select_in_tree", "close_view", "close_all_views"]);
     expect(right.find((row) => row.id === "split")).toMatchObject({ disabled: true, reason: "This is the only view in its area." });
   } finally { stopStack(stack); }
 });
