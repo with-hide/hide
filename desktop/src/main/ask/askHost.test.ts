@@ -173,7 +173,7 @@ describe("a press", () => {
     await host.press();
     expect([ask().visible, ask().focused, ask().opacity, ask().ignoring]).toEqual([true, true, 0, [true, { forward: true }]]);
     expect(updates()).toEqual([expect.objectContaining({ state: "choosing", folded: true, picking: true, target: null, pick: 0 })]);
-    expect(drawn()[0]).toMatchObject({ choosing: true, target: null, pointer: { x: 300, y: 250 } });
+    expect(drawn().at(-1)).toMatchObject({ choosing: true, target: null, pointer: { x: 300, y: 250 } });
     // Nothing is read before the operator points at it.
     expect(order).toEqual([]);
     pageDrew("an earlier press");
@@ -183,31 +183,37 @@ describe("a press", () => {
     host.cool();
   });
 
-  it("pictures the screen before the face shows on macOS, and shows the face before the picture on Windows", async () => {
-    for (const [platform, first] of [["darwin", "capture:screen"], ["win32", "overlay"]] as const) {
+  it("on macOS takes the mouse first and draws the face only after the screen's picture began; on Windows draws the face before the picture", async () => {
+    for (const platform of ["darwin", "win32"] as const) {
       await onPlatform(platform, async () => {
-        world.windows.length = 0;
-        world.ipc.clear();
         const { host } = setup();
         host.warm();
+        await flush();
         world.steps = [];
+        const overlay = world.windows.find((window) => window.options.focusable === false)!;
+        const send = overlay.webContents as { send: (channel: string, payload: unknown) => void };
+        const sent = send.send;
+        send.send = (channel, payload) => (channel === PICK_STATE_CHANNEL && (payload as { choosing?: boolean } | null)?.choosing && world.steps.push("face"), sent(channel, payload));
         await host.press();
-        const shown = world.steps.indexOf("overlay"), captured = world.steps.indexOf("capture:screen");
-        expect([platform, shown >= 0 && captured >= 0, world.steps.find((step) => step === "overlay" || step === "capture:screen")]).toEqual([platform, true, first]);
+        const order = world.steps.filter((step) => ["overlay", "capture:screen", "face"].includes(step));
+        expect([platform, order.slice(0, 3)]).toEqual([platform, platform === "darwin" ? ["overlay", "capture:screen", "face"] : ["face", "overlay", "capture:screen"]]);
         host.cool();
       });
     }
   });
 
-  it("keeps Windows' overlay shown outside every display between presses and moves it onto its display at the press", async () => {
+  it("keeps Windows' overlay on its display between presses, unseen and letting every mouse event through, and has it take them at the press", async () => {
     await onPlatform("win32", async () => {
-      const { host } = setup();
+      const { host, closePick } = setup();
       host.warm();
       await flush();
       const made = world.windows.find((window) => window.options.focusable === false)!;
-      expect([made.visible, made.bounds.x + made.bounds.width <= 0]).toEqual([true, true]);
+      expect([made.visible, made.opacity, made.ignoring, made.bounds]).toEqual([true, 0, [true], { x: 0, y: 0, width: 1728, height: 1117 }]);
       await host.press();
-      expect(made.bounds).toMatchObject({ x: 0, y: 0, width: 1728, height: 1117 });
+      expect([made.opacity, made.ignoring]).toEqual([1, [false]]);
+      closePick();
+      world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: made.webContents }, "cleared", 0, 0);
+      expect([made.visible, made.opacity, made.ignoring]).toEqual([true, 0, [true]]);
       host.cool();
     });
   });

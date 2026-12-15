@@ -18,10 +18,11 @@
 //   any -> idle        Escape, the small window's close, its endPicking,
 //                      the switch going off, quit, or a part failing to show
 //
-// The order at the press is the system's. macOS pictures the screen first and
-// the face follows `FACE_AFTER_CAPTURE_MS` later, since the newest macOS
-// pictures a window that asked to be left out. On Windows a capture holds the
-// app for about 0.1 s, so the face goes first, in a window that is left out.
+// The order at the press is the system's. On macOS the overlay takes the mouse
+// at once, drawing nothing, then the screen's picture begins, and the face
+// follows `FACE_AFTER_CAPTURE_MS` later, since the newest macOS pictures a
+// window that asked to be left out. On Windows a capture holds the app for
+// about 0.1 s, so the face goes first, in a window that is left out.
 //
 // Every end of a pick bumps `generation`: a read, a capture or a press still
 // running for an earlier one finds its generation gone and does nothing.
@@ -114,6 +115,8 @@ type Session = {
   outlined: { window: string; element: string | null } | null;
   /** A click made before the window list was in: the window under it is picked once the list says which it is. */
   clickedAt: Point | null;
+  /** Hide's face may show: on macOS once the screen's picture has begun (`FACE_AFTER_CAPTURE_MS`), at once on Windows. */
+  face: boolean;
   /** A drag is under way: the card folds so nothing of it covers what is dragged over. */
   dragging: boolean;
   /** Where the card stands for this pick; null while it has not unfolded. */
@@ -291,7 +294,7 @@ export class AskHost {
     const session: Session = {
       id: `ask-${capturedAt}-${(sessions += 1)}`, generation: this.generation, capturedAt, coords, pointer: screen.getCursorScreenPoint(),
       windows: null, listed: new Map(), shots: none, pictures: none, icons: new Map(), frames: null, displays: displays.map((display) => coords.toNative(display.bounds)),
-      target: null, outlined: null, clickedAt: null, dragging: false, place: null, voided: false, pick: 0, reads: new Map(), snapshots: new Map(), elements: new Map(),
+      target: null, outlined: null, clickedAt: null, face: false, dragging: false, place: null, voided: false, pick: 0, reads: new Map(), snapshots: new Map(), elements: new Map(),
     };
     this.session = session;
     try {
@@ -315,12 +318,17 @@ export class AskHost {
         await wait(FACE_AFTER_CAPTURE_MS);
         if (!current()) return;
       }
-      picture();
-      const shown = wait(FACE_AFTER_CAPTURE_MS);
+      // The overlay takes the mouse at once, drawing nothing yet; the face shows once the screen's picture has begun.
       this.holdKeyboard(session, url);
-      await shown;
-      if (current()) await this.showOverlays(session);
+      await this.showOverlays(session);
+      if (!current()) return;
+      picture();
+      await wait(FACE_AFTER_CAPTURE_MS);
+      if (!current()) return;
+      session.face = true;
+      this.drawOverlays(session);
     } else {
+      session.face = true;
       this.holdKeyboard(session, url);
       await this.showOverlays(session);
       if (current()) picture();
@@ -940,7 +948,7 @@ export class AskHost {
         platform: process.platform,
         coords: session.coords,
         pointer: session.pointer,
-        choosing: session.place === null,
+        choosing: session.place === null && session.face,
         windows: session.windows ?? [],
         elementsByWindow: session.elements,
         target: session.target,
