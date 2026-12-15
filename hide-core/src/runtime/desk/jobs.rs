@@ -249,7 +249,7 @@ impl Runtime {
                     })
                     .unwrap_or_else(|| key.clone());
                 crate::model::DeskItem::Handed {
-                    thread: None,
+                    thread: observed.actor.desk_thread_number(),
                     id: 0,
                     agent_id,
                     pane_id: observed.actor.pane_id.clone(),

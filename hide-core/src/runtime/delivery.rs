@@ -2349,6 +2349,7 @@ impl Runtime {
                 },
         } = &mut command
         {
+            self.desk_require_work_thread(&actor)?;
             // A plan's child and a mission's worker or checker start no
             // agents, and a step's spawn takes the intent the core makes for
             // its attempt (PRD hide-plan-delegate B1, B7, B8).
@@ -2548,6 +2549,13 @@ impl Runtime {
         // read again.
         let named = match &command {
             Command::Send { target, .. }
+                if let Some(recipient) = self.desk_letter_to_work(&actor, target)? =>
+            {
+                Some(Target::Observed(Box::new(
+                    super::agent_sleep::letters::asleep_observation(recipient),
+                )))
+            }
+            Command::Send { target, .. }
             | Command::WatchStart { target, .. }
             | Command::WatchAssign {
                 observer: target, ..
@@ -2618,6 +2626,15 @@ impl Runtime {
             }
             _ => None,
         };
+        // Judge the resolved recipient, including a registered alias.
+        // A retry of a stored letter starts no new work.
+        if !repeated
+            && let Command::Send { kind, .. } = &command
+            && kind == "request"
+            && let Some(recipient) = &target
+        {
+            self.desk_check_work_request(device, caller, &actor, &recipient.actor)?;
+        }
         // A report names the Views its sender opened, so the agent that
         // answers for its work finds them (PRD unseen-agent-views D-21); the
         // letter keeps how much of it the sender wrote (`Letter::written`).

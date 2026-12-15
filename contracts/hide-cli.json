@@ -6761,6 +6761,7 @@
                 "actor_identity_conflict",
                 "device_unavailable",
                 "pane_close_failed",
+                "desk_open_thread",
                 "spawn_busy"
             ],
             "repeats_at_most": null,
@@ -9250,6 +9251,8 @@
             "refusals": [
                 "composer_not_empty",
                 "composer_unconfirmed",
+                "desk_conversation_only",
+                "desk_not_running",
                 "force_target_asleep",
                 "device_not_permitted",
                 "no_parent",
@@ -9329,6 +9332,8 @@
             "refusals": [
                 "composer_not_empty",
                 "composer_unconfirmed",
+                "desk_conversation_only",
+                "desk_not_running",
                 "force_target_asleep",
                 "device_not_permitted",
                 "no_parent",
@@ -9757,6 +9762,7 @@
                 "mission_full",
                 "mission_projects_loading",
                 "mission_project_unknown",
+                "desk_open_thread",
                 "mission_thread_project_unknown",
                 "mission_thread_session",
                 "mission_cap_out_of_range"
@@ -13442,6 +13448,81 @@
         },
         {
             "answers": [],
+            "arguments": [],
+            "command": "thread open",
+            "options": [
+                {
+                    "name": "--brief",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "name": "--intent",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "desk_conversation_only",
+                "desk_not_running",
+                "no_agent",
+                "agent_not_ready",
+                "desk_threads_unreadable",
+                "desk_conversation_unreadable",
+                "item_not_found",
+                "intent_conflict",
+                "desk_bot_posts_full",
+                "desk_command_left_out",
+                "message_size",
+                "desk_posts_full",
+                "desk_thread_unsaved"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "thread",
+                    "value": {
+                        "type": "thread"
+                    }
+                }
+            ],
+            "command": "thread stop",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "desk_conversation_only",
+                "desk_not_running",
+                "desk_thread_unsaved",
+                "thread_not_found",
+                "desk_thread_taken"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
             "arguments": [
                 {
                     "name": "question",
@@ -14036,7 +14117,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:1d0103cae0f6cf30a19f19bd43e07855f4d641590a783a8f391c8f62ca117498",
+    "digest": "sha256:5315a575bb583e1f975f48815c892197fa0e604f0e95c9cd85b6a2c6c350f63d",
     "envelopes": {
         "access": {
             "answer": "value",

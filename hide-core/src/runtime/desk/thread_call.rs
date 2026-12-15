@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::super::Runtime;
 use super::jobs::item_panes;
-use super::threads::{self, Facts};
+use super::threads::Facts;
 use super::{DeskCleared, refused};
 use crate::desk::thread_store::{ThreadBody, ThreadLine, archive::Window};
 use crate::model::{
@@ -706,16 +706,8 @@ impl Runtime {
             if left_out {
                 return Err("desk_command_left_out");
             }
-            let waiting = self
-                .desk
-                .threads
-                .lines()
-                .filter(|line| line.line_since_ms.is_some() && line.last_reply.is_none())
-                .count();
-            if source != Some(crate::model::DeskThreadSource::Conversation)
-                && waiting >= threads::POSTS_WAITING_MAX
-            {
-                return Err("desk_posts_full");
+            if source != Some(crate::model::DeskThreadSource::Conversation) {
+                self.desk.threads.admit_post(false)?;
             }
         }
         Ok(())
@@ -781,12 +773,13 @@ impl Runtime {
     /// lock first.
     pub(crate) fn desk_thread_command_target(command: &DeskThreadCommand) -> Option<u64> {
         match command {
-            DeskThreadCommand::Read { thread, .. } | DeskThreadCommand::Reply { thread, .. } => {
-                Some(*thread)
-            }
+            DeskThreadCommand::Stop { thread }
+            | DeskThreadCommand::Read { thread, .. }
+            | DeskThreadCommand::Reply { thread, .. } => Some(*thread),
             DeskThreadCommand::List { .. }
             | DeskThreadCommand::Bots {}
             | DeskThreadCommand::Send { .. }
+            | DeskThreadCommand::Open { .. }
             | DeskThreadCommand::Ask { .. } => None,
         }
     }
@@ -904,7 +897,9 @@ impl Runtime {
             }
             // Changes, run by `Core::desk_thread_ask` and
             // `Core::desk_thread_talk` with their caller.
-            DeskThreadCommand::Ask { .. }
+            DeskThreadCommand::Open { .. }
+            | DeskThreadCommand::Stop { .. }
+            | DeskThreadCommand::Ask { .. }
             | DeskThreadCommand::Send { .. }
             | DeskThreadCommand::Reply { .. }
             | DeskThreadCommand::Bots {} => return Err("invalid_request".into()),
@@ -1253,7 +1248,10 @@ impl Runtime {
         Ok(stopped)
     }
 
-    fn desk_thread_cancel(&mut self, thread: u64) -> Result<DeskThreadCancelled, String> {
+    pub(super) fn desk_thread_cancel(
+        &mut self,
+        thread: u64,
+    ) -> Result<DeskThreadCancelled, String> {
         let waits = !self
             .desk
             .threads
@@ -1468,6 +1466,7 @@ pub(in crate::runtime) fn desk_body_hits(
 
 #[cfg(test)]
 pub(super) mod tests {
+    use super::super::threads;
     use std::path::Path;
     use std::sync::mpsc::Receiver;
 
@@ -2584,12 +2583,19 @@ pub(super) mod tests {
             error: hide_desk::session::OpenError::Login,
             turn: sent_before.tag,
         });
+        let blocked = runtime.snapshot.desk_threads.as_ref().unwrap().asks.clone();
+        assert_eq!(blocked.len(), 1);
+        assert_eq!(blocked[0].thread, 1);
         let after = json!({"send":{"thread":1,"text":"after","intent":"after"}});
         let mut check = after.clone();
         check["send"]["check"] = json!(true);
         assert!(call(&mut runtime, check).is_ok());
         call(&mut runtime, after.clone()).unwrap();
         call(&mut runtime, after).unwrap();
+        assert_eq!(
+            runtime.snapshot.desk_threads.as_ref().unwrap().asks[0].id,
+            blocked[0].id
+        );
         assert!(
             received
                 .try_iter()
@@ -2597,6 +2603,15 @@ pub(super) mod tests {
         );
         assert_eq!(call(&mut runtime, choose.clone()), Ok(json!({"thread":1})));
         let resumed = sent(&received);
+        assert!(
+            runtime
+                .snapshot
+                .desk_threads
+                .as_ref()
+                .unwrap()
+                .asks
+                .is_empty()
+        );
         assert_eq!(
             (resumed.adapter, resumed.text.as_str()),
             (AdapterId::PI, "waiting")
@@ -3009,7 +3024,7 @@ pub(super) mod tests {
         let (mut runtime, received) = started(root.path());
         call(&mut runtime, json!({"send": {"text": "runs"}})).unwrap();
         sent(&received);
-        for at in 0..super::threads::POSTS_WAITING_MAX as u64 {
+        for at in 0..threads::POSTS_WAITING_MAX as u64 {
             let post = json!({"send": {"text": format!("p{at}")}});
             assert_eq!(call(&mut runtime, post), Ok(json!({"thread": at + 2})));
         }
@@ -3017,7 +3032,7 @@ pub(super) mod tests {
             let post = json!({"send": {"text": "one more", "check": check}});
             assert_eq!(call(&mut runtime, post), Err("desk_posts_full".into()));
         }
-        assert_eq!(rows(&runtime).len(), super::threads::POSTS_WAITING_MAX + 1);
+        assert_eq!(rows(&runtime).len(), threads::POSTS_WAITING_MAX + 1);
         let reply = json!({"send": {"thread": 2, "text": "and this"}});
         assert_eq!(call(&mut runtime, reply), Ok(json!({"thread": 2})));
     }
@@ -3249,7 +3264,7 @@ pub(super) mod tests {
         );
         let taken = taken.unwrap()["thread"].clone();
         call(&mut runtime, json!({"cancel": {"thread": taken}})).unwrap();
-        for at in 0..super::threads::POSTS_WAITING_MAX {
+        for at in 0..threads::POSTS_WAITING_MAX {
             call(&mut runtime, json!({"send": {"text": format!("p{at}")}})).unwrap();
         }
 
@@ -4707,7 +4722,7 @@ pub(super) mod tests {
                     "thread {thread}"
                 );
                 assert_eq!(notices(&mut runtime, thread, "resume_failed"), 0);
-                assert_eq!(row(&runtime, thread)["state"], "stopped");
+                assert_eq!(row(&runtime, thread)["state"], "asking");
             }
 
             // The operator signs in and posts again: that answered turn says
@@ -4812,7 +4827,7 @@ pub(super) mod tests {
                         1,
                         "{agent:?}, thread {thread}"
                     );
-                    assert_eq!(row(&runtime, thread)["state"], "stopped");
+                    assert_eq!(row(&runtime, thread)["state"], "asking");
                     assert_eq!(row(&runtime, thread)["blocked"], "signed_out", "{agent:?}");
                 }
 

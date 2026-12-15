@@ -892,9 +892,25 @@ pub(crate) struct Initial {
     pub carried: Option<String>,
 }
 
+/// A durable receipt for a single completed turn. The result itself stays
+/// pending until a conversation turn ends normally. After the first attempt
+/// it rides an ordinary turn, without generating another wake.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadResult {
+    pub thread: u64,
+    pub reply: u64,
+    pub item: u64,
+    pub text: Option<String>,
+    pub attempted: bool,
+}
+
 /// The conversation as Desk keeps it.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Conversation {
+    /// A conversation's received results. A present key with no text is a
+    /// receipt, kept across paging until the originating thread is removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<ThreadResult>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initial: Option<String>,
     pub generation: u64,
@@ -919,6 +935,8 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
     #[derive(Deserialize)]
     struct Loose {
         #[serde(default)]
+        results: Vec<ThreadResult>,
+        #[serde(default)]
         initial: Option<String>,
         generation: u64,
         items: Vec<serde_json::Value>,
@@ -931,6 +949,7 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
     }
     let loose = Loose::deserialize(deserializer)?;
     Ok(Conversation {
+        results: loose.results,
         initial: loose.initial,
         generation: loose.generation,
         items: decode_items(loose.items),

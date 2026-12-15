@@ -398,6 +398,7 @@ struct SeatWorker {
 
 /// A message for the seat's process, as the runtime starts its turn.
 pub(super) struct Send {
+    pub receipt: Option<crate::latest_file::Written>,
     pub tag: u64,
     /// The thread the message is in: a process runs one thread's session,
     /// so a message of another thread ends it first (D-08).
@@ -891,6 +892,18 @@ impl SeatWorker {
 
     fn send(&mut self, send: Send) {
         if self.given_up(send.ends) {
+            return;
+        }
+        if let Some(receipt) = &send.receipt
+            && let Err(reason) = receipt.wait(crate::latest_file::DISK_WAIT)
+        {
+            crate::diagnostic!(serde_json::json!({
+                "component":"desk", "kind":"desk.result_unsaved", "thread":send.thread, "code":reason
+            }));
+            self.tell(SeatReport::TurnEnded {
+                tag: send.tag,
+                outcome: TurnOutcome::Failed(None),
+            });
             return;
         }
         if !send.files.is_empty() && files_gone(send.node.as_ref(), &send.files) {

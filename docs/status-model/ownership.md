@@ -59,6 +59,25 @@ A question Hide read from the words of a session's turn that already reached the
 An ask raised to a root from a session it delegated is read as that session's, by its own pane and title, and a person's step there is the operator's at once; a device that is not connected asks nothing until it is again.
 A letter is handed to one turn and is the thread's intake once that turn ended done: no later turn reads it while the ledger's confirmation is on its way, a turn that failed leaves it to the next, and a request handed to a turn calls the operator at rest whether its intake was recorded yet or not.
 While the thread's own question about a session waits for the operator, that session's prompt wakes the thread no more.
+
+A shortcut, a thread the bot opens or a request the conversation sends to an existing thread owes one result ([delegation commands](../delivery/identities-and-views.md#delegating-from-the-conversation)).
+The core waits for the thread and its children to finish.
+An idle conversation allows one second from the change to Done to gather nearby ends.
+The conversation saves the letter and a receipt keyed by thread and finished reply together, so an older sending index cannot repeat the letter.
+The thread counts as read and the next conversation turn takes pending results together, including those received during an earlier answer.
+Only a completed conversation turn clears those results.
+After failure, interruption or restart the same letters ride the next ordinary turn without waking the bot again on their own.
+A refused sign-in leaves the turn waiting for login or a change of agent, even when only a summary waits.
+Deleting the thread withdraws its pending result.
+Other changes to state or last reply ride an ordinary prompt as context, newest 20 first with a count of any omitted.
+On restart the restored state supplies the baseline for these changes.
+An automation run, a draft and subsequent work requested inside a thread leave their answers there.
+
+Questions and permissions use the thread's single call for the operator.
+A missing, disabled or signed-out agent with waiting work also calls once until the agent returns or the operator chooses a replacement.
+A failed turn leaves its notice unread even if it produced no words.
+Stopping work cancels its result.
+A process exit leaves the result due when work resumes.
 Regression owners: `a_bot_threads_session_reaches_none_of_the_operators_lists`, `a_thread_at_work_stands_for_its_sessions_only_while_hide_bot_is_on` in `runtime/desk/threads/parent_rule_tests.rs`, `a_bot_threads_session_in_a_tab_of_its_bot_group_is_drawn_in_the_tree_alone` and `a_bot_sessions_delegated_child_never_reaches_the_operators_lists` in `runtime/tests/tool_work.rs`, the tests of `runtime/desk/parent.rs` (`a_session_that_takes_a_mission_leaves_the_threads_work_with_its_workers`, `a_thread_that_left_keeps_no_work`, `a_letter_a_done_turn_took_is_read_by_no_later_turn_and_calls_the_operator_at_rest`, `a_session_that_reported_its_turn_wakes_its_thread_once_whatever_hide_reads_in_its_words` and `a_report_before_the_core_saw_its_turn_begin_holds_a_question_read_after_it`, `a_silent_turn_reaches_its_thread_once_by_its_end_line_or_its_question` and `a_prompt_a_session_shows_after_its_reported_turn_still_wakes_its_thread` among them), `a_reply_takes_in_the_letter_it_answers` in `delivery/mailbox.rs`, and `a_session_a_desk_thread_started_is_its_child_and_not_hide_ai_work` and `a_threads_start_is_its_work_before_the_agent_shows_a_session` in `coordination/started.rs`.
 
 ## A mission a thread started

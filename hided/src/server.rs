@@ -1751,6 +1751,12 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "intent_conflict" => {
             "Use a new --intent for each new spawn; spawn again with this intent only to repeat the same spawn"
         }
+        "desk_conversation_only" => {
+            "Wait for the operator's next message to request work, or use --kind report for a note"
+        }
+        "desk_open_thread" => {
+            "Open a thread for it with hide thread open --brief <text> --intent <key>"
+        }
         "desk_intent_taken" => {
             "Another Hide Bot thread already started a session with this intent; spawn again with an intent of your own"
         }
@@ -1976,6 +1982,13 @@ fn refusal_answer(reason: String, next_action: &'static str) -> (String, String)
         return (reason, next_action.to_owned());
     }
     match hide_core::coordination::split_refusal(&reason) {
+        (code @ "intent_conflict", Some(number)) if number.parse::<u64>().is_ok() => (
+            code.to_owned(),
+            format!(
+                "Thread #{number} already has this key. Read it with `hide thread read {number}`. {}",
+                crate::thread_cli::next_action(code)
+            ),
+        ),
         (code @ "shell_starting", detail) => {
             let (seconds, screen) =
                 hide_core::coordination::shell_starting_detail(detail.unwrap_or_default());
@@ -7767,6 +7780,13 @@ mod tests {
             );
         }
         assert!(read(json!({"pane_id": "w1:p1", "bytes_base64": "YQ1i", "paste": "yes"})).is_err());
+    }
+
+    #[test]
+    fn a_desk_intent_conflict_names_the_existing_thread_and_keeps_the_code() {
+        let (code, next) = refusal_answer("intent_conflict\u{1f}42".into(), "retry");
+        assert_eq!(code, "intent_conflict");
+        assert!(next.contains("hide thread read 42") && next.contains("new --intent"));
     }
 
     /// A spawn or a pane send that stopped partway answers its code and its

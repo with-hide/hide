@@ -275,7 +275,10 @@ hide session read <id> --request <n> | --from <n> [--events <n>] [--json]
 hide session rename <id> (<name> | --clear) [--json]
 hide session fold-ask <id> --reason <text> [--json]
 hide thread list [--limit <n>] [--json]
-hide thread read <n> [--before <item>] [--json]
+hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]
+hide thread open --brief <text> --intent <key> [--json]
+hide thread stop <n> [--json]
+hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]
 ```
 
 - When the operator asks you to look through past work, narrow it in three steps instead of opening session files: `list` to scan one line per session (the last 7 days and 50 sessions unless you ask for more, 200 at most), `show` to read the one you picked as its session record shows it, and `read` only for the few requests whose exact words or tool output you need.
@@ -287,7 +290,13 @@ hide thread read <n> [--before <item>] [--json]
 - `fold-ask` folds a question your own session asked, as your prompt's open questions list it, out of the operator's Needs You.
 - `hide thread list` prints the lasting conversation first when present, then the newest threads (20 unless you ask, 100 at most), one line each with its number, state, who opened it, its agent, replies, sessions and title.
 - `hide thread read <n>` (or `#<n>`) prints the first post, then the replies up to 64 KiB with a line for each session, letter and question; when earlier replies were left out it names the `--before <item>` that reads them.
-- Who may run `hide thread` is who may run `hide session`, refused the same way, and it changes nothing either.
+- Reads have the same scope as `hide session` and leave the operator's screen alone.
+- Only the bot in its conversation opens work under its current reply or stops one of its threads.
+  Reuse the opening intent on retry. Use a fresh key for another task or turn. If four bot threads or eight threads in total are waiting, tell the operator and try again when one starts.
+  Send new instructions with `hide letter send hide:thread:<n> --kind request --intent <key> --body <text>`.
+  Request work only when answering an operator message. A request returns its result. Use `--kind report` to leave a note without calling the conversation back.
+  Stopping a thread stops a waiting start or the current turn. Its sessions run on.
+  Start sessions and missions in the work thread. Use `hide thread ask` there to ask the operator.
 
 ## Where to go next
 

@@ -1,4 +1,4 @@
-//! `hide thread list|read|ask` (PRD hide-bot-threads D-05, B40-B42; PRD
+//! `hide thread list|read|open|stop|ask` (PRD hide-bot-threads D-05, B40-B42; PRD
 //! Hide Bot 2 B18): Hide Bot's threads as the core answers them
 //! (`hide_core::DeskThreadCommand`), drawn as text for an agent to read or
 //! printed with `--json`. Both forms carry the same threads and items; a
@@ -17,6 +17,8 @@ use crate::session_cli::{age, one_line};
 
 pub const USAGE: &str = "hide thread list [--limit <n>] [--json]\n\
      hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]\n\
+     hide thread open --brief <text> --intent <key> [--json]\n\
+     hide thread stop <n> [--json]\n\
      hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]";
 
 #[derive(Debug, Eq, PartialEq)]
@@ -38,12 +40,13 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 let value = args.next().filter(|value| text(value)).ok_or(USAGE)?;
                 offered.push(value.clone());
             }
-            name @ ("--limit" | "--before" | "--after" | "--pane" | "--device") => {
+            name @ ("--limit" | "--before" | "--after" | "--pane" | "--device" | "--brief"
+            | "--intent") => {
                 if options.iter().any(|(seen, _)| *seen == name) {
                     return Err(USAGE.to_owned());
                 }
                 let value = args.next().ok_or(USAGE)?;
-                if matches!(name, "--pane" | "--device") && !text(value) {
+                if matches!(name, "--pane" | "--device" | "--intent") && !text(value) {
                     return Err(USAGE.to_owned());
                 }
                 options.push((name, value.as_str()));
@@ -63,6 +66,19 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             && (offered.is_empty() || names.contains(&"--option"))
     };
     let command = match (verb, words.as_slice()) {
+        ("open", []) if allowed(&["--brief", "--intent"]) => {
+            let command = DeskThreadCommand::Open {
+                brief: option("--brief").ok_or(USAGE)?.to_owned(),
+                intent: option("--intent").ok_or(USAGE)?.to_owned(),
+            };
+            if !command.valid() {
+                return Err(USAGE.to_owned());
+            }
+            command
+        }
+        ("stop", [number]) if allowed(&[]) => DeskThreadCommand::Stop {
+            thread: thread_number(number).ok_or(USAGE)?,
+        },
         ("ask", [question]) if allowed(&["--option", "--pane"]) && !question.trim().is_empty() => {
             DeskThreadCommand::Ask {
                 question: (*question).to_owned(),
@@ -191,6 +207,8 @@ pub(crate) fn draw(
             draw_list(&one_line(value), now, &more)
         }
         DeskThreadCommand::Read { thread, .. } => draw_read(value, *thread, now, spelling),
+        DeskThreadCommand::Open { .. } => format!("opened thread #{}\n", value["thread"]),
+        DeskThreadCommand::Stop { .. } => format!("stopped thread #{}\n", value["thread"]),
         DeskThreadCommand::Ask { .. } => format!(
             "asked the operator in thread #{}; end your turn, their answer comes as your next message\n",
             value["thread"]
@@ -236,6 +254,18 @@ pub fn next_action(code: &str) -> &'static str {
         "invalid_request" => {
             "Check hide thread arguments: --limit 1-100, a thread number above 0, a question of at most 2 KiB with at most 6 options of 200 bytes"
         }
+        "desk_conversation_only" => {
+            "Open work when the operator next writes in this bot's conversation, or stop work from there"
+        }
+        "intent_conflict" => "Choose a new --intent for a different task or turn",
+        "desk_bot_posts_full" => {
+            "Tell the operator four bot threads are waiting and try again after one starts"
+        }
+        "desk_posts_full" => {
+            "Tell the operator eight threads are waiting and try again when a seat opens"
+        }
+        "desk_thread_taken" => "Read the thread with hide thread read <n> to see its current work",
+        "desk_thread_unsaved" => "Check storage and retry the same intent",
         "desk_ask_not_bot" => {
             "Only a Hide Bot thread's agent asks with hide thread ask; a session asks its parent with hide letter send"
         }
@@ -625,6 +655,52 @@ mod tests {
     }
 
     #[test]
+    fn opening_and_stopping_work_name_the_thread_and_refusals_name_the_next_step() {
+        let open =
+            parse(args(&["open", "--intent", "edit-4", "--brief", "change the file"]).iter())
+                .unwrap();
+        assert_eq!(
+            open.command,
+            DeskThreadCommand::Open {
+                brief: "change the file".into(),
+                intent: "edit-4".into()
+            }
+        );
+        let stop = parse(args(&["stop", "#7", "--json"]).iter()).unwrap();
+        assert!(stop.json);
+        assert_eq!(stop.command, DeskThreadCommand::Stop { thread: 7 });
+        for (command, expected) in [
+            (open.command, "opened thread #7"),
+            (stop.command, "stopped thread #7"),
+        ] {
+            assert_eq!(
+                draw(&command, &json!({"thread":7}), Spelling::Thread, 0).trim(),
+                expected
+            );
+        }
+        for invalid in [
+            &["open", "--brief", "a", "--intent", "-x"][..],
+            &["stop", "0"],
+            &["stop", "3", "--device", "other"],
+        ] {
+            assert!(parse(args(invalid).iter()).is_err());
+        }
+        for hint in [
+            crate::server::delivery_next_action("desk_open_thread"),
+            hide_core::missions::next_action("desk_open_thread"),
+        ] {
+            assert!(hint.contains("hide thread open --brief"));
+        }
+        assert!(
+            crate::server::delivery_next_action("desk_conversation_only").contains("--kind report")
+        );
+        assert!(next_action("desk_bot_posts_full").contains("four bot threads"));
+        assert!(next_action("intent_conflict").contains("new --intent"));
+        assert!(next_action("desk_conversation_only").contains("operator next writes"));
+        assert!(crate::desk_talk::next_action("desk_posts_full").contains("eight threads"));
+    }
+
+    #[test]
     fn a_thread_is_named_bare_or_with_its_mark_and_a_wrong_form_is_the_usage() {
         for number in ["12", "#12"] {
             let cli = parse(args(&["read", number, "--before", "40", "--json"]).iter()).unwrap();
@@ -695,7 +771,24 @@ mod tests {
                 pane: Some("w1:p4".into()),
             }
         );
+        assert_eq!(
+            parse(args(&["open", "--intent", "job", "--brief", "fix it"]).iter())
+                .unwrap()
+                .command,
+            DeskThreadCommand::Open {
+                brief: "fix it".into(),
+                intent: "job".into()
+            }
+        );
+        assert_eq!(
+            parse(args(&["stop", "#3"]).iter()).unwrap().command,
+            DeskThreadCommand::Stop { thread: 3 }
+        );
         for wrong in [
+            &["open", "--brief", "hi"][..],
+            &["open", "--brief", " ", "--intent", "a"],
+            &["stop", "0"],
+            &["stop", "1", "--intent", "k"],
             &["ask"][..],
             &["ask", "a", "b"],
             &["ask", "a", "--pane", "w1:p1", "--pane", "w1:p2"],

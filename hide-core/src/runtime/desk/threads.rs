@@ -36,6 +36,8 @@ use crate::model::{
 /// New posts that may wait for a seat; the next is refused
 /// `desk_posts_full` and stays in the box (B23).
 pub(super) const POSTS_WAITING_MAX: usize = 8;
+/// Across all bots, leave half the line for direct posts and automations.
+const BOT_POSTS_WAITING_MAX: usize = POSTS_WAITING_MAX / 2;
 
 /// What Hide lists of the projects threads record, as the catalog said at
 /// its last move ([`Runtime::desk_projects_moved`]): the one judge of
@@ -107,6 +109,11 @@ pub(super) struct Threads {
     /// restart.
     revs: HashMap<u64, u64>,
     next_rev: u64,
+    /// A result captured early by a follow-up keeps the same gathering
+    /// deadline. Only the delay is volatile, never the letter.
+    pub(super) settling: HashMap<u64, u64>,
+    pub(super) results_due: HashMap<u64, u64>,
+    pub(super) told_state: HashMap<u64, (DeskThreadState, Option<u64>)>,
     /// Moves when the sweep deletes threads.
     sweep_rev: u64,
     /// What the sessions each thread started do, as the last pass of
@@ -227,6 +234,9 @@ impl Default for Threads {
             unreadable: None,
             revs: HashMap::new(),
             next_rev: 0,
+            settling: HashMap::new(),
+            results_due: HashMap::new(),
+            told_state: HashMap::new(),
             sweep_rev: 0,
             spawned: BTreeMap::new(),
             made: BTreeMap::new(),
@@ -325,6 +335,26 @@ impl Threads {
 
     pub(super) fn bodies_mut(&mut self) -> impl Iterator<Item = &mut ThreadBody> {
         self.bodies.values_mut()
+    }
+
+    pub(super) fn admit_post(&self, by_bot: bool) -> Result<(), &'static str> {
+        let mut waiting = 0;
+        let mut bots = 0;
+        for line in self.lines().filter(|line| {
+            !line.is_conversation() && line.line_since_ms.is_some() && line.last_reply.is_none()
+        }) {
+            waiting += 1;
+            if matches!(line.opener, crate::model::DeskThreadOpener::Bot { .. }) {
+                bots += 1;
+            }
+        }
+        if waiting >= POSTS_WAITING_MAX {
+            Err("desk_posts_full")
+        } else if by_bot && bots >= BOT_POSTS_WAITING_MAX {
+            Err("desk_bot_posts_full")
+        } else {
+            Ok(())
+        }
     }
 
     pub(super) fn newest(&self) -> Option<u64> {
@@ -565,7 +595,7 @@ impl Threads {
     /// Takes a pass's read of what each thread's sessions do; a thread whose
     /// read moved moves its `rev`, so a window holding it reads its tabs
     /// again (review S2). Whether any moved.
-    fn read_spawned(&mut self, read: BTreeMap<u64, SpawnedFacts>) -> bool {
+    pub(super) fn read_spawned(&mut self, read: BTreeMap<u64, SpawnedFacts>) -> bool {
         if read == self.spawned {
             return false;
         }
@@ -693,7 +723,7 @@ impl Threads {
     }
 
     /// [`Self::save_index`], with the wait for it to reach the disk.
-    fn save_index_written(&self) -> Option<crate::latest_file::Written> {
+    pub(super) fn save_index_written(&self) -> Option<crate::latest_file::Written> {
         if self.unreadable.is_some() {
             return None;
         }
@@ -769,9 +799,23 @@ impl Threads {
     /// Removing a line also changes the page under its starting message,
     /// even if a more recent row already has the highest revision.
     fn forget(&mut self, number: u64) -> Option<()> {
-        if let Some(origin) = self.lines.remove(&number)?.origin {
-            self.moved(origin.conversation);
+        let removed = self.lines.remove(&number)?;
+        if !removed.is_conversation()
+            && let Ok(owner) = super::conversation::number(removed.bot.as_deref())
+        {
+            self.moved(owner);
+            if let Some(room) = self.body_mut(owner) {
+                let results = &mut room.conversation.results;
+                let before = results.len();
+                results.retain(|result| result.thread != number);
+                if before != results.len() {
+                    self.save_body(owner);
+                }
+            }
         }
+        self.told_state.remove(&number);
+        self.results_due.remove(&number);
+        self.settling.remove(&number);
         self.revs.remove(&number);
         self.spawned.remove(&number);
         self.context.remove(&number);
@@ -1202,6 +1246,42 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
     }
 }
 
+fn blocked_words(
+    reason: DeskThreadBlocked,
+    language: crate::model::InterfaceLanguage,
+) -> Option<&'static str> {
+    use crate::model::InterfaceLanguage::{English, Japanese, Korean, SimplifiedChinese};
+    let words = match reason {
+        DeskThreadBlocked::SignedOut => [
+            "Sign in to continue",
+            "로그인하면 이어서 진행합니다",
+            "ログインすると再開します",
+            "登录后继续",
+        ],
+        DeskThreadBlocked::NotInstalled => [
+            "Install the agent to continue",
+            "에이전트를 설치하면 이어서 진행합니다",
+            "エージェントをインストールすると再開します",
+            "安装代理后继续",
+        ],
+        DeskThreadBlocked::AgentOff => [
+            "Enable the agent to continue",
+            "에이전트를 켜면 이어서 진행합니다",
+            "エージェントを有効にすると再開します",
+            "启用代理后继续",
+        ],
+        DeskThreadBlocked::NodeMissing | DeskThreadBlocked::InstallFailed => return None,
+    };
+    Some(
+        words[match language {
+            English => 0,
+            Korean => 1,
+            Japanese => 2,
+            SimplifiedChinese => 3,
+        }],
+    )
+}
+
 /// Whether thread `row` is a line to read (mission-132 bot-reads): a session
 /// whose parent is its bot, it stands there as a session's finished turn
 /// does, with a reply no window has read while it asks nothing and nothing
@@ -1300,6 +1380,8 @@ impl Runtime {
             if known.is_none()
                 && line.ask.is_none()
                 && line.verdict.is_none()
+                && line.queued == 0
+                && self.desk_pending_result(line).is_none()
                 && line.missions.is_empty()
             {
                 continue;
@@ -2110,6 +2192,24 @@ impl Runtime {
             unreadable: threads.unreadable(),
             bots,
         };
+        // Arm a deadline only on the transition to a finished row. A
+        // child's work may last much longer than its parent's last words.
+        let now = crate::links::now_ms();
+        let threads = &mut self.desk.threads;
+        for &(number, state) in &states {
+            if state == DeskThreadState::Done
+                && threads.line(number).is_some_and(|line| {
+                    line.reporting && line.last_reply.is_some() && !line.last_reply_cut
+                })
+            {
+                threads
+                    .results_due
+                    .entry(number)
+                    .or_insert_with(|| now.saturating_add(super::results::SETTLE_MS));
+            } else {
+                threads.results_due.remove(&number);
+            }
+        }
         if self.snapshot.desk_threads.as_deref() != Some(&section) {
             self.snapshot.desk_threads = Some(Arc::new(section));
             // The `@` menu's threads follow the section, not the next
@@ -2132,11 +2232,11 @@ impl Runtime {
             self.desk
                 .writing
                 .holds(&super::preload::DeskBox::Thread(number))
-                || self
-                    .desk
-                    .threads
-                    .line(number)
-                    .is_some_and(|line| line.is_conversation() || has_work(line, fact(number)))
+                || self.desk.threads.line(number).is_some_and(|line| {
+                    line.is_conversation()
+                        || (line.reporting && line.last_reply.is_some())
+                        || has_work(line, fact(number))
+                })
         };
         let kept: Vec<u64> = self
             .desk
@@ -2354,6 +2454,25 @@ impl Runtime {
             };
             return Some((
                 self.desk_thread_ask_line(line, facts, approval.item, approval.since_ms, kind),
+                None,
+            ));
+        }
+        if (line.queued > 0 || self.desk_pending_result(line).is_some() || self.desk_owes(line))
+            && let Some(blocked) = self.desk_thread_blocked(line)
+            && let Some(words) = blocked_words(blocked, self.interface_language())
+        {
+            // Keep the first waiting message's key as further words queue.
+            let item = self
+                .desk
+                .threads
+                .body(line.number)
+                .and_then(|b| b.queued.first())
+                .map(|m| m.id)
+                .or_else(|| self.desk_pending_result(line))
+                .unwrap_or(line.at_ms);
+            let kind = DeskThreadAskKind::Bot { line: words.into() };
+            return Some((
+                self.desk_thread_ask_line(line, facts, item, line.at_ms, kind),
                 None,
             ));
         }
@@ -3004,9 +3123,10 @@ impl Runtime {
     pub(super) fn desk_threads_sweep(&mut self) {
         let facts = self.desk_all_thread_facts();
         let none = Facts::default();
-        self.desk
-            .threads
-            .sweep(|line| has_work(line, facts.get(&line.number).unwrap_or(&none)));
+        self.desk.threads.sweep(|line| {
+            (line.reporting && line.last_reply.is_some())
+                || has_work(line, facts.get(&line.number).unwrap_or(&none))
+        });
     }
 
     /// The `@` menu's threads (D-14): each bot's newest
@@ -3322,6 +3442,7 @@ mod tests {
             source: None,
             continued: None,
             origin: None,
+            reporting: false,
             head_is_start: false,
             moving: false,
             head_item: None,
