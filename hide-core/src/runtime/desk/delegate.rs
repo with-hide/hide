@@ -125,14 +125,60 @@ impl Runtime {
         })
     }
 
+    /// Called only after admission. Save the room before the new thread
+    /// and its index, just as for an operator's direct post.
+    pub(super) fn desk_work_anchor(&mut self, room: u64) -> Result<u64, &'static str> {
+        let seat = self.desk.seats.of(room).ok_or("desk_not_running")?;
+        let turn = self
+            .desk
+            .seats
+            .get_mut(seat)
+            .and_then(|seat| seat.turn.as_mut())
+            .ok_or("desk_not_running")?;
+        if let Some(id) = turn.anchor {
+            return Ok(id);
+        }
+        let agent = turn.agent;
+        let at_ms = turn.started_at_ms;
+        // Even if this process ends before the first word, the
+        // origin has a real address in the conversation.
+        let body = self
+            .desk
+            .threads
+            .body_mut(room)
+            .ok_or("desk_conversation_unreadable")?;
+        let anchor = body.conversation.next_id();
+        turn.anchor = Some(anchor);
+        body.conversation.push(DeskItem::Reply {
+            id: anchor,
+            agent,
+            text: String::new(),
+            at_ms,
+            state: DeskReplyState::Stopped,
+            mission_wake: false,
+            thought_ms: None,
+            end: None,
+            lines: vec![],
+            lines_cut: 0,
+            compactions: vec![],
+            steps: OldSteps,
+            mentions: vec![],
+            missions: vec![],
+            automations: vec![],
+            files: vec![],
+        });
+        self.desk.threads.save_body(room);
+        Ok(anchor)
+    }
+
     pub(crate) fn desk_apply_work(
         &mut self,
         device: &str,
         caller: &str,
         command: &DeskThreadCommand,
-        (tag, mut initial): (u64, Initial),
+        (tag, initial): (u64, Initial),
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
-        let (seat, turn) = self.work_turn(device, caller)?;
+        let (_, turn) = self.work_turn(device, caller)?;
         if turn.tag != tag {
             return Err("desk_not_running".into());
         }
@@ -152,21 +198,7 @@ impl Runtime {
                     ));
                 }
                 let selection = self.desk_post_selection(&bot, None);
-                let old = turn.anchor;
-                let agent = turn.agent;
-                let at_ms = turn.started_at_ms;
-                let anchor = match old {
-                    Some(id) => id,
-                    None => self
-                        .desk
-                        .threads
-                        .body_mut(room)
-                        .ok_or("desk_conversation_unreadable")?
-                        .conversation
-                        .next_id(),
-                };
-                initial.start = Some(anchor);
-                let thread = self.desk_thread_from_post(super::Post {
+                self.desk_thread_from_post(super::Post {
                     initial: Some(Box::new(initial)),
                     bot: &bot,
                     text: brief,
@@ -178,43 +210,7 @@ impl Runtime {
                     to_agent: None,
                     source: None,
                     surface: None,
-                })?;
-                if old.is_none() {
-                    let turn = self
-                        .desk
-                        .seats
-                        .get_mut(seat)
-                        .and_then(|held| held.turn.as_mut())
-                        .ok_or("desk_not_running")?;
-                    turn.anchor = Some(anchor);
-                    // Even if this process ends before the first word, the
-                    // origin has a real address in the conversation.
-                    self.desk
-                        .threads
-                        .body_mut(room)
-                        .ok_or("desk_conversation_unreadable")?
-                        .conversation
-                        .push(DeskItem::Reply {
-                            id: anchor,
-                            agent,
-                            text: String::new(),
-                            at_ms,
-                            state: DeskReplyState::Stopped,
-                            mission_wake: false,
-                            thought_ms: None,
-                            end: None,
-                            lines: vec![],
-                            lines_cut: 0,
-                            compactions: vec![],
-                            steps: OldSteps,
-                            mentions: vec![],
-                            missions: vec![],
-                            automations: vec![],
-                            files: vec![],
-                        });
-                    self.desk.threads.save_body(room);
-                }
-                thread
+                })?
             }
             DeskThreadCommand::Stop { thread } => {
                 self.own_work(room, *thread)?;

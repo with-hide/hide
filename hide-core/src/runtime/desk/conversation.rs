@@ -227,14 +227,14 @@ impl Runtime {
         let room = number(line.bot.as_deref())?;
         let automation = line.opener.automation().is_some();
         let (item, asked_in) = if let Some(item) = initial.start {
-            (
-                item,
-                if matches!(line.opener, DeskThreadOpener::Bot { .. }) {
-                    DeskThreadAskedIn::Conversation
-                } else {
-                    DeskThreadAskedIn::Thread
-                },
-            )
+            if matches!(line.opener, DeskThreadOpener::Bot { .. }) {
+                (
+                    self.desk_work_anchor(room)?,
+                    DeskThreadAskedIn::Conversation,
+                )
+            } else {
+                (item, DeskThreadAskedIn::Thread)
+            }
         } else {
             if self.desk.threads.line(room).is_none() {
                 let name = self.desk_bot_name(&bot).ok_or("desk_bot_unknown")?;
