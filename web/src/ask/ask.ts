@@ -34,9 +34,10 @@ const clipSnippet = (text: string): string => {
 
 /**
  * The chip's words (Doop ②): `<app> · 창`, `<app> · 고른 영역`, or `<app> · <요소>` (I4), then what was read of it, or
- * that nothing was; and why, when the operator can do something about it (Accessibility), for the line under the words.
+ * that nothing was; and why, for the line under the words, with what the operator can do about it (`next`): macOS's
+ * settings when Accessibility is missing, or dragging an area of an app that gave nothing.
  */
-export function targetWords(update: AskUpdate, t: TFunction<"translation">): { name: string; detail: string; failed?: true; reason?: string } {
+export function targetWords(update: AskUpdate, t: TFunction<"translation">): { name: string; detail: string; failed?: true; reason?: string; next?: "settings" | "drag" } {
   let name: string;
   if (update.target.kind === "element" && update.target.element) {
     name = t("ask.target.element", { app: shownAppName(update.target.app), element: askElementLabel(update.target.element, t) });
@@ -45,9 +46,10 @@ export function targetWords(update: AskUpdate, t: TFunction<"translation">): { n
   }
   if (update.state === "reading") return { name, detail: t("ask.target.reading") };
   if (update.state === "failed" || !update.bundle) {
-    if (update.failure === "permission") return { name, detail: t("ask.target.failed"), failed: true, reason: t("ask.target.permission") };
+    if (update.failure === "permission") return { name, detail: t("ask.target.failed"), failed: true, reason: t("ask.target.permission"), next: "settings" };
     // The element pointed at left the window's list before it was picked: the chip asks to pick again.
-    return { name, detail: t(update.failure === "gone" ? "ask.target.gone" : "ask.target.failed"), failed: true };
+    if (update.failure === "gone") return { name, detail: t("ask.target.gone"), failed: true };
+    return { name, detail: t("ask.target.failed"), failed: true, reason: t("ask.target.noText"), next: "drag" };
   }
   // The text could not be read: the picture stands for the window, and with none either nothing was read (review S8).
   if (update.bundle.completeness.text === "unavailable") return update.bundle.image ? { name, detail: t("ask.target.pictureOnly") } : { name, detail: t("ask.target.failed"), failed: true };

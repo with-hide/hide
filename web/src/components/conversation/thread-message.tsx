@@ -6,7 +6,8 @@
 import { useState, type ReactNode } from "react";
 import { groupsWith } from "../../deskThreads";
 import { cn } from "../../lib/utils";
-import { ThreadClock } from "../desk/thread-clock";
+import { useInterfaceTranslation } from "../../i18n/translator";
+import { DayClock, ThreadClock } from "../desk/thread-clock";
 
 /**
  * Who writes a row and when: `key` tells writers apart (`me`, a bot, an agent); a row with no time of its own is null.
@@ -95,6 +96,22 @@ const PHONE_MESSAGE = "flex min-w-0 flex-col px-lg [--md-list-step:calc(var(--sp
 const PHONE_FACE = "flex shrink-0 [--size-control:var(--size-control-lg)]";
 
 /**
+ * The small ask window's head row (Doop 리디자인 ②): the bot's small face, its name and when it answered on one caption line
+ * over its words, `방금` while the answer has no time yet, and no column beside them. The operator's own message has no head: it
+ * is a bubble at the right (`DeskUserMessage`).
+ */
+function WindowHead({ face, name, at }: { face: ReactNode; name: ReactNode; at: number | null }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <div className="flex min-w-0 items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))] text-caption" data-desk-message-head="true">
+      {face}
+      <b className="min-w-0 truncate font-semibold text-foreground">{name}</b>
+      {at === null ? <span className="shrink-0 text-muted-foreground">{t("common.now")}</span> : <DayClock at={at} />}
+    </div>
+  );
+}
+
+/**
  * A message: `face` in the face column, then `name` and `at` over `children`. `grouped`, it joins the message before it:
  * no face or head, `room` above it inside the message (the joined room, a turn's part gap, none along a run's rail), so
  * the message lights unbroken, and its time in the face column on hover only when `timed`. `lit`, the pointer is
@@ -115,10 +132,21 @@ export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed 
   lit?: boolean;
   onHover?: (on: boolean) => void;
   tools?: ReactNode;
-  /** `phone`: the face beside the name on the head row, both a step larger, and no face column, the words from the screen's inset (`PHONE_MESSAGE`). */
-  size?: "phone";
+  /**
+   * `phone`: the face beside the name on the head row, both a step larger, and no face column, the words from the screen's inset
+   * (`PHONE_MESSAGE`). `window`: the small ask window's (`WindowHead`); a message given no `face` is the operator's, at the right.
+   */
+  size?: "phone" | "window";
   children: ReactNode;
 } & Record<`data-${string}`, string | undefined>) {
+  if (size === "window") {
+    return (
+      <div className={cn("flex min-w-0 flex-col gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]", face === null && "items-end")} data-desk-message-grouped={grouped ? "true" : undefined} {...data}>
+        {face === null || grouped ? null : <WindowHead face={face} name={name} at={at} />}
+        {children}
+      </div>
+    );
+  }
   const phone = size === "phone";
   const head = grouped ? null : (
     <div className={cn("flex min-w-0 gap-sm", phone ? "items-center" : "items-baseline")} data-desk-message-head="true">

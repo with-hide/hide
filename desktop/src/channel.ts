@@ -225,6 +225,7 @@ export const ASK_END_PICKING_CHANNEL = "hide-ask:end-picking";
 export const ASK_CLOSE_CHANNEL = "hide-ask:close";
 export const ASK_HEIGHT_CHANNEL = "hide-ask:height";
 export const ASK_OPEN_HIDE_CHANNEL = "hide-ask:open-hide";
+export const ASK_OPEN_SETTINGS_CHANNEL = "hide-ask:open-settings";
 
 /**
  * The screen mini (`web/src/ask/hostMini.ts`, mission-156 takeover): what it

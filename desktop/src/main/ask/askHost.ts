@@ -26,7 +26,7 @@
 import path from "node:path";
 import { BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, shell, systemPreferences, type IpcMainEvent, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
-import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import { ASK_WINDOW, type AskImage, type AskTarget, type AskUpdate } from "../../../../web/src/hostAsk";
 import { loadFailureFields, type LogFields } from "../log";
 import { staticFile } from "../statusPage";
@@ -61,7 +61,6 @@ export type AskHostDeps = {
   /** `dist/`, where the preloads are; the overlay page is in its `static/`. */
   distDir: string;
   chord: string;
-  background: string;
   /** Under the e2e switch nothing takes the keyboard. */
   showInactive: boolean;
 };
@@ -137,7 +136,7 @@ export class AskHost {
   private generation = 0;
   private pressing = false;
   private ask: BrowserWindow | null = null;
-  /** The height the small window's page last asked for: kept here, never read back from the window, whose size a scaled display rounds. */
+  /** The height the small window's page last asked for its card: kept here, never read back from the window, whose size a scaled display rounds. */
   private askHeight: number = ASK_WINDOW.initialHeight;
   private askUrl: string | null = null;
   /**
@@ -169,11 +168,17 @@ export class AskHost {
     ipcMain.on(ASK_OPEN_HIDE_CHANNEL, (event) => {
       if (this.fromAsk(event)) this.deps.openHide();
     });
+    ipcMain.on(ASK_OPEN_SETTINGS_CHANNEL, (event) => {
+      if (!this.fromAsk(event) || process.platform !== "darwin") return;
+      // The overlay stands over every window, the settings among them.
+      this.endPicking("settings");
+      this.openPrivacy("accessibility");
+    });
     ipcMain.on(ASK_HEIGHT_CHANNEL, (event, height: unknown) => {
       if (!this.fromAsk(event) || !this.ask) return;
       const bounds = askWindowResized(this.ask.getBounds(), height, screen.getDisplayMatching(this.ask.getBounds()).workArea);
       if (!bounds) return;
-      this.askHeight = bounds.height;
+      this.askHeight = height as number;
       this.ask.setBounds(bounds);
     });
     ipcMain.on(PICK_POINTER_CHANNEL, (event, kind: unknown, x: unknown, y: unknown, x2: unknown, y2: unknown) => {
@@ -534,7 +539,7 @@ export class AskHost {
    * while the hotkey stays on, Escape is released; the small window stays for
    * the answer (`sent`) or goes too (`close`).
    */
-  private endPicking(why: "sent" | "escape" | "page" | "closed" | "quit" | "failed" | "load_failed"): void {
+  private endPicking(why: "sent" | "escape" | "page" | "settings" | "closed" | "quit" | "failed" | "load_failed"): void {
     const session = this.session;
     this.session = null;
     this.generation += 1;
@@ -693,6 +698,11 @@ export class AskHost {
         ...bounds,
         show: false,
         frame: false,
+        // See-through around the card, whose corners, edge and shadow the page draws (`ASK_WINDOW.shadow`).
+        transparent: true,
+        hasShadow: false,
+        // macOS would push a window whose shadow reaches under the menu bar down, and the card with it.
+        enableLargerThanScreen: true,
         resizable: false,
         minimizable: false,
         maximizable: false,
@@ -701,7 +711,6 @@ export class AskHost {
         // On macOS a panel takes the keyboard without making the app active, so the app the operator was in is still
         // active and gets the keyboard back when the panel hides.
         ...(process.platform === "darwin" ? { type: "panel" as const } : {}),
-        backgroundColor: this.deps.background,
         webPreferences: { preload: path.join(this.deps.distDir, "ask-preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: false },
       });
       const origin = new URL(url).origin;
@@ -778,6 +787,10 @@ export class AskHost {
     return missing;
   }
 
+  private openPrivacy(missing: Missing): void {
+    shell.openExternal(PRIVACY_PANES[missing]).catch((error: unknown) => this.deps.log.event("ask.settings_open_failed", { detail: String(error) }));
+  }
+
   /** Says what is missing; the first such press of a launch asks macOS for both at once, a later one opens the setting. */
   private askPermissions(missing: Missing[], t: TFunction<"translation">): void {
     this.deps.log.event("ask.permission_missing", { missing: missing.join(","), asked: this.asked });
@@ -788,7 +801,7 @@ export class AskHost {
       if (missing.includes("screenRecording")) void captureScreens(screen.getAllDisplays()).catch(() => null);
     } else if (process.platform === "darwin") {
       // macOS asks once; after that a press opens the setting itself, which shows even where notifications are off.
-      shell.openExternal(PRIVACY_PANES[missing[0]!]).catch((error: unknown) => this.deps.log.event("ask.settings_open_failed", { detail: String(error) }));
+      this.openPrivacy(missing[0]!);
     }
     const names = new Intl.ListFormat(this.deps.language().code, { type: "conjunction" }).format(missing.map((name) => t(`native.ask.${name}`)));
     this.deps.notify("ask-permission", t("native.ask.permissionTitle"), t("native.ask.permission", { missing: names, chord: this.deps.chord }));

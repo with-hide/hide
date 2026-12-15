@@ -9,6 +9,7 @@ import { clientI18n } from "../i18n/translator";
 import { isInterfaceLanguage } from "../i18n/locale";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { MiniApp } from "./MiniApp";
+import { seeThrough } from "./page";
 
 export function mountMini(root: Root, params: URLSearchParams) {
   const language = params.get("lang");
@@ -16,8 +17,7 @@ export function mountMini(root: Root, params: URLSearchParams) {
     void clientI18n.changeLanguage(language);
     document.documentElement.lang = language;
   }
-  document.documentElement.style.background = "transparent";
-  document.body.style.background = "transparent";
+  seeThrough();
   root.render(
     <StrictMode>
       <TooltipProvider>

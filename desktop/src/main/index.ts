@@ -222,7 +222,6 @@ if (!app.requestSingleInstanceLock()) {
           windowsChanged: lastWindowCheck,
           distDir: __dirname,
           chord,
-          background: __HIDE_BACKGROUND__,
           showInactive,
         });
         hotkey = new AskHotkey(globalShortcut, askAccelerator(process.platform), askHotkeyFile(app.getPath("userData")), log, () => void ask?.press());

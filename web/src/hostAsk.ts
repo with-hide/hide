@@ -314,12 +314,18 @@ export type HideAskBridge = {
    * makes it) and showing Hide Bot's room, where the conversation the small window asked in is kept (⌘Enter).
    */
   openHide(): void;
-  /** The height the page's content needs, in CSS pixels; the host keeps it within `ASK_WINDOW`'s heights and on the screen. */
+  /** macOS's Accessibility settings, for a pick that could not be read for want of it; the pick ends, since its overlay stands over every window. */
+  openSettings(): void;
+  /** The height the page's card needs, in CSS pixels; the host keeps it within `ASK_WINDOW`'s heights and on the screen. */
   setHeight(height: number): void;
 };
 
-/** The small window's width and the heights it takes, in CSS pixels (Doop ①: input with a chip, then the answer under it). */
-export const ASK_WINDOW = { width: 380, minHeight: 120, initialHeight: 176, maxHeight: 640 } as const;
+/**
+ * The small window's card: its width, its edge included, and the heights it takes, in CSS pixels (Doop 리디자인 ②).
+ * The system window is see-through and larger than the card by `shadow` on each side, where the page draws the card's
+ * shadow: the one the system draws comes with a black line around the card on macOS and not at all on Windows.
+ */
+export const ASK_WINDOW = { width: 382, minHeight: 60, initialHeight: 128, maxHeight: 640, shadow: { top: 12, side: 20, bottom: 28 } } as const;
 
 declare global {
   interface Window {

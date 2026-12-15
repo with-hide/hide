@@ -18,6 +18,12 @@ export function ThreadClock({ at, className }: { at: number; className?: string 
   return <time className={cn("shrink-0 font-mono text-micro tabular-nums text-muted-foreground", className)} dateTime={new Date(at).toISOString()}>{useClockWords(at)}</time>;
 }
 
+/** A clock time as the operator's language says it aloud, `오후 2:14`, in the face around it: the small ask window's (Doop 리디자인 ②). */
+export function DayClock({ at }: { at: number }) {
+  const { i18n } = useInterfaceTranslation();
+  return <time className="shrink-0 text-muted-foreground" dateTime={new Date(at).toISOString()}>{formatDateTime(requireInterfaceLanguage(i18n.language), at, { hour: "numeric", minute: "2-digit" })}</time>;
+}
+
 /**
  * A clock time in the words around it, in their face and colour: a rail node's time (`· 답장 · 06:15`), which reads as
  * part of its line rather than a column of figures.
