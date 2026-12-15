@@ -734,7 +734,7 @@ describe("ActHost", () => {
     expect(ok(await local.act({ conversationId: "thread:11", action: { kind: "click", ref: refOf(served.read, "Emoji") } }))).toMatchObject({ status: "ok" });
   });
 
-  // As Windows' Aside reads (measured): an empty document where the page stands, ahead of it, others of no size, and an address bar of no size.
+  // As Windows' Aside reads (measured at 150%): an empty document where the page stands, a pixel taller, ahead of it, others of no size, and an address bar of no size.
   it("takes an empty document handed where the page stands for no second page: a press goes through, a draft in the page or a write stops it", async () => {
     const none = { x: 0, y: 0, width: 0, height: 0 };
     const aside = (inShell: AdNode[] = []) => (snapshot: AdSnapshot) => {
@@ -742,7 +742,7 @@ describe("ActHost", () => {
       bar!.children![0]!.bounds = none;
       Object.assign(page!, { role: "document", value: "http://127.0.0.1:8765/index.html" });
       const empty = (bounds: AdRect, inside: AdNode[]): AdNode => ({ role: "document", available_actions: ["ScrollTo"], bounds, children: [{ role: "group", available_actions: ["ScrollTo"], bounds, children: inside }] });
-      snapshot.tree.children!.splice(1, 0, empty(page!.bounds!, inShell));
+      snapshot.tree.children!.splice(1, 0, empty({ ...page!.bounds!, height: page!.bounds!.height + 1 }, inShell));
       snapshot.tree.children!.push(...Array.from({ length: 4 }, () => empty(none, [])));
     };
     const pressing = async (world: Partial<FakeWorld>, first?: (harness: Harness) => Promise<void>) => {
