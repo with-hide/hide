@@ -271,7 +271,7 @@ fn admitted(args: &[String], lines: &str) -> Result<(), String> {
 }
 
 /// What `hide bot --help` says of a bot before it points at the guide.
-const ACCESS_NOTE: &str = "Outside Hide's panes on this computer, run hide directly as the operator. Add --from <name> to send or reply to show the program's name. To connect to just one bot, get a code from the bot overview and run hide bot join <code>. The old request command only prints guidance.";
+const ACCESS_NOTE: &str = "Outside Hide's panes on this computer, run hide directly as the operator. Add --from <name> to send or reply to show the program's name. To connect to one bot from this computer or another computer through Hide's relay, get a code from the bot overview and run hide bot join <code>. The old request command only prints guidance.";
 
 /// Where `hide bot --help` sends a connection for what each kind may do;
 /// the guide holds `access_cli::USAGE` itself, so the pointer is added here.

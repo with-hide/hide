@@ -531,10 +531,10 @@ async fn outside_hide_cli_joins_talks_and_stays_inside_its_one_bot_through_the_r
         read.out
     );
     let read_value = &read.json()["value"];
-    assert_eq!(read_value["head"]["text"], "check @secret-repo please");
-    assert!(read_value["head"]["attachments"][0].get("path").is_none());
+    assert_eq!(read_value["items"][0]["text"], "check @secret-repo please");
+    assert!(read_value["items"][0]["attachments"][0].get("path").is_none());
     assert_eq!(
-        read_value["items"][0]["files"][0],
+        read_value["items"][1]["files"][0],
         json!({"name": "summary.md", "error": "bot_files_unsupported"})
     );
 
@@ -676,9 +676,11 @@ async fn offline_mac_fails_immediately_with_hide_offline_and_same_mac_stays_loca
         .unwrap()
         .to_owned();
 
-    // Stop the Mac's Hide daemon and wait for the relay to drop its room.
+    // Stop the Mac's Hide daemon (as `supervisor::stop_core` does) and wait for the relay to drop its room.
     drop(window);
+    running.mobile.shutdown().await;
     running.stop();
+    drop(running);
     relay.wait_room(&parsed.room, false).await;
 
     // Outside commands fail immediately with `hide_offline` (D3).
@@ -869,7 +871,7 @@ async fn relay_door_enforces_uniform_auth_refusals_closes_live_wait_and_rejects_
             }
         );
     }
-    window.send("mobile_code_open", json!({})).await;
+    window.send("mobile_show_code", json!({})).await;
     // Wait until the direct door opens for phone pairing, then prove it rejects `client_kind: "bot"`.
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -922,10 +924,10 @@ async fn relay_door_enforces_uniform_auth_refusals_closes_live_wait_and_rejects_
             assert_eq!(reply, None, "direct door must reject bot sessions");
             break;
         }
-        assert!(Instant::now() < deadline, "direct door did not open for mobile_code_open");
-        tokio::time::sleep(Duration::from_millis(50)).await; // wait-ok: mobile_code_open reaching core
+        assert!(Instant::now() < deadline, "direct door did not open for mobile_show_code");
+        tokio::time::sleep(Duration::from_millis(50)).await; // wait-ok: mobile_show_code reaching core
     }
-    window.send("mobile_code_close", json!({})).await;
+    window.send("mobile_hide_code", json!({})).await;
 
     // Open a live `read --wait` session over the relay, then revoke the connection
     // (`끊기`) and verify the open session receives `Unauthorized` and closes at once.
