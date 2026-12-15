@@ -68,7 +68,10 @@ fn refused(reason: BotRefusal) -> BotServerMessage {
 }
 
 fn error_message(raw_code: &str) -> BotServerMessage {
-    let (base, _) = hide_core::coordination::split_refusal(raw_code);
+    let base = hide_core::coordination::split_refusal(raw_code)
+        .0
+        .split_once(':')
+        .map_or(hide_core::coordination::split_refusal(raw_code).0, |(head, _)| head);
     if matches!(
         base,
         "access_revoked" | "access_reapprove" | "access_bot_deleted"

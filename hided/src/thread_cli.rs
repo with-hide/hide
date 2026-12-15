@@ -169,7 +169,7 @@ pub fn run_command(
 }
 
 /// The answer to `command` as text.
-fn draw(command: &DeskThreadCommand, value: &Value, spelling: Spelling, now: u64) -> String {
+pub(crate) fn draw(command: &DeskThreadCommand, value: &Value, spelling: Spelling, now: u64) -> String {
     match command {
         DeskThreadCommand::List { bot, .. } => {
             let more = match (spelling, bot) {

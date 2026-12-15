@@ -10,6 +10,7 @@ pub mod attachments;
 pub mod automation_cli;
 mod automation_screen;
 pub mod backoff;
+pub mod bot_relay_cli;
 pub mod boundary;
 mod browser_assets;
 pub mod browser_cli;
