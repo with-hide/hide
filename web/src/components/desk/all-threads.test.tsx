@@ -282,7 +282,8 @@ it("reaches every thread with the words once, whatever moves while a thousand ar
   await section([]);
   await render();
   await type("본문에만 있는 말");
-  for (let turns = 0; turns < 200; turns += 1) {
+  for (let turns = 0, last = 0; turns < 200 && last !== asked; turns += 1) {
+    last = asked;
     await settle();
     document.body.querySelector("[data-desk-glance-page-scroll]")!.dispatchEvent(new Event("scroll", { bubbles: true }));
   }
