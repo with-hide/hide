@@ -350,6 +350,42 @@ describe("a press", () => {
     }
   });
 
+  // The same strip with nothing seen behind it, and a keyboard the operator took elsewhere meanwhile.
+  it("takes an early click back when Windows' frames leave it on no window, and moves the keyboard for neither", async () => {
+    const frame = new Map([["w-1", { x: 109, y: 100, width: 582, height: 391 }]]);
+    const behind = win("w-3", "Behind", { x: 400, y: 100, width: 700, height: 400 });
+    for (const before of ["nothing", "region", "behind"] as const) {
+      world.windows.length = 0;
+      world.ipc.clear();
+      world.screenSources = Promise.resolve([{ display_id: "1", id: "screen:1:0", thumbnail: picture("screen") }]);
+      const listing = deferred<AdWindow[]>();
+      const { host, ask, reads, frames, updates, drawn, drag, click } = setup({ list: listing.promise, focus: true });
+      const pressing = host.press();
+      await shown();
+      if (before === "region") drag(900, 200, 1000, 300);
+      const place = ask().bounds;
+      click(695, 160);
+      listing.resolve(before === "behind" ? [CHAT, behind] : [CHAT, BROWSER]);
+      await pressing;
+      expect(updates().at(-1)!.target!.app).toBe("Chat");
+      ask().focused = false;
+      frames.resolve(frame);
+      await flush();
+      for (const read of reads.values()) read.resolve(tree("hi"));
+      await flush();
+      await flush();
+      const last = updates().at(-1)!;
+      expect([before, last.state, last.target?.kind ?? null, last.target?.app ?? null]).toEqual({
+        nothing: [before, "choosing", null, null],
+        region: [before, "ready", "region", "Browser"],
+        behind: [before, "ready", "window", "Behind"],
+      }[before]);
+      expect([before, ask().focused, drawn().at(-1)!.target?.windowId ?? null]).toEqual([before, false, { nothing: null, region: "w-2", behind: "w-3" }[before]]);
+      if (before === "region") expect(ask().bounds).toEqual(place);
+      host.cool();
+    }
+  });
+
   it("ends a pick whole when the displays change under it, and not for the work area alone", async () => {
     const { host, ask, updates } = setup({ focus: true });
     host.warm();
