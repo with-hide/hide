@@ -15,30 +15,31 @@ This record holds the core side: the store, the seat a thread runs in, the one p
 
 ### The room conversation
 
-Each bot has one lasting conversation on its computer, a thread with `source: conversation` named after the bot.
-The first message creates it.
-Only deleting its bot removes it.
-A window sends to that source to continue, or sends `start: "new"` to place the words once and open a thread in the same call.
-A post from a window or phone without either field takes the latter path too.
-A draft sends `start: {conversation, item}` and an intent on its first send.
-Only a message or reply of that bot's conversation qualifies.
-A retry gets the same thread.
-Its `origin` names the message, opener and place of the request, the conversation for a shortcut, the thread for a draft.
-A page links the lines under its items and a thread reads its starting words even after they move to a part.
-Every adapter receives the same text handover, up to 64 KiB of the latest words through that message in placement order, with a read command when earlier words were left out.
-A draft omits current previews that could reveal later words.
-If a session opened while the operator was typing, its first prompt takes the handover at send time.
-Only a blocked conversation can continue on another ready agent by explicit choice, keeping its queue and marking the switch like a profile change.
+The first message creates a thread named for the bot with `source: conversation`.
+It lasts until the bot is deleted.
+Send to that source to continue, or use `start: "new"` to place a message and open a thread together.
+A window or phone post without either field also opens a thread.
+A draft sends `start: {conversation, item}` and an intent with its first words.
+Only a message or reply in that bot's conversation qualifies.
+Retries return the same thread.
+Its `origin` records the item, opener and request location (conversation for a shortcut, thread for a draft).
+Pages link items to threads, which can quote a start even after it moves to a part.
+Every adapter gets the latest 64 KiB of text through that message in placement order, with a read command if cut.
+A draft omits previews that could reveal later words.
+A session opened while typing gets this handover with its first prompt.
+If the agent signs out, is disabled or goes missing, the operator can choose another ready agent for that conversation or thread alone.
+This marks the switch like a profile change and carries the text and queue.
+An empty `continue_with` send resumes waiting work once per intent.
+New words go behind it.
 Agent and profile defaults govern new threads, while a compatible model and effort follow the bot.
-The conversation includes the bot's words, default project and enabled Memory in the existing guide digest.
-The next ordinary turn gives a changed guide even on a running session.
-A completed turn records the version it actually took, so an edit during an answer waits for the following message.
+The conversation's guide digest includes the bot's words, default project and enabled Memory.
+A turn records the guide it used, so even mid-turn edits reach the next ordinary prompt on a running session.
 Only a question card or permission calls the operator from the conversation.
 The bot's unread dot and mark-all-read include it, as does weekly cost, outside thread counts.
 
 ### Threads on disk
 
-A thread is a number, its first post, its conversation and its waiting messages, and it keeps the agent it started with to its end (D-10).
+A thread is a number, its first post, its conversation and its waiting messages, and it keeps the agent it started with until an explicit choice on a blocked thread (D-10).
 Its line keeps who opened it (`opener`), the operator, a connection, a bot or an automation with its id, name and day then, whose thread is titled `<name> · <MM-DD>` with its task as the first post and is named by the automation in the room, the thread and the phone (PRD bot-automation D-16, B9, [ADR 0031, Bot automations](0031-automations.md#bot-automations)).
 They live in `~/.hide/state/desk/threads/` (`hide_kit::layout::desk_threads_dir`), beside `desk.json` and outside it, so an older Hide neither reads nor removes them (B44).
 `index.json` holds the next number, the mark of the move from `desk.json`, and one line per thread (`ThreadLine`), which carries every fact the thread's state, counts and unread are read from: the stop cause, a paused line, its agent session, Hide AI's verdict, the reply the operator last read, the last reply, and the sessions it started (at most 64, D-28), each with the session identity its row last ran once a row was seen.
@@ -94,7 +95,11 @@ The room uses a reserved read address from 2^52 and `room-<n>` filenames so an o
 `rooms.json` keeps the lines and links an older build cannot retain, written after bodies and before the post index by the same writer.
 On restore, `thread_store/rooms.rs` joins these into one index, keeps the original index as `posts.before-rooms.json` and reserves destination item ids before copying unlinked posts.
 Restart resumes at the first missing item, including posts made on a downgrade.
-The next post number in that file distinguishes a removed link from a later post written by an older build.
+Every post has a link, including a hotkey conversation whose source an older host can omit.
+The last published next number distinguishes a removed link from a number an older host could still allocate after an interrupted write.
+A post removed during the move leaves its reserved id empty.
+Even a lost tail cannot give a new message a surviving link's id.
+If the entire link file was lost, a surviving conversation with messages is adopted without replaying the old posts or guessing their origins.
 A shortcut keeps its intent on the placed message so a retry after the body write can complete the link.
 An unreadable or missing old post contributes its saved title and keeps its original file if present.
 An unreadable room retains its file and pending placements until the next start after repair.
@@ -170,7 +175,11 @@ The log names each step by seat and thread (D-23): `desk.preload_started`, `desk
 `desk_dispatch` runs after every event and every report and is the only start path (D-09).
 A refusal due to its agent goes first, in its own seat; then for each thread that can go (`ThreadLine::can_go`, the one predicate the wanting list, a seat's keep and the waiting state read), oldest in the seat line first, its next message goes once nothing stands before it: no turn or refusal in its seat, its agent ready and Hide Bot on.
 A thread can go while it is not held (a `Process` or `SignIn` stop) and has a message marked `once`, or waiting messages on a line that is not paused.
-A hold ends only by the operator (a reply to the thread, `보내기` on its message, `다시 시작`) or, for a `SignIn` hold, once its account is signed in (`desk_signed_in`: a message turn answered in any thread of that agent and profile, or `다시 시작` on any thread of them, B35; each profile is its own account, mission-132); a session that opens frees nothing, since claude-agent-acp opens one signed out and refuses only the prompt, and two threads that freed each other at every open repeated the sign-in notice with no one pressing anything (mission-130 login-loop).
+A reply releases a process hold.
+While its agent is unavailable, a conversation message or a reply waits in the same bounded queue.
+A sign-in hold ends when that account reports a checked sign-in, a message succeeds in the same account or the operator restarts a thread on that account (`desk_signed_in`, B35).
+A session opening alone proves nothing, since an agent can ask for sign-in only on its first prompt (mission-130 login-loop).
+A different agent chosen for one blocked thread releases that thread alone.
 A reply to a paused thread, and `보내기` on one of its stopped messages, mark that message `once`: it goes ahead of the line alone, in a seat it has or the next one free, and the rest stay stopped; `보내기` is refused while the thread's own turn runs (PRD desk-queue B16).
 Each kind has its own cap of eight, so a full stopped line never refuses the reply that would go, and the check hided makes before committing files reads the same rule.
 A thread in a seat starts it there; one without takes a free or quiet seat, or stands in the line, where it reads `대기 중 · n번째`, and leaves the line once it can no longer go.

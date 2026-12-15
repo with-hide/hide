@@ -269,6 +269,23 @@ struct CatalogAgent {
     runs: BTreeMap<String, String>,
 }
 
+impl CatalogAgent {
+    /// Accounts this read explicitly confirmed. An unknown state proves no sign-in.
+    fn signed_in_accounts(&self) -> impl Iterator<Item = (AdapterId, Option<&str>)> {
+        self.signed_in
+            .filter(|yes| *yes)
+            .map(|_| (self.id, None))
+            .into_iter()
+            .chain(
+                self.profiles
+                    .iter()
+                    .flatten()
+                    .filter(|p| p.signed_in && p.refused.is_none())
+                    .map(|p| (self.id, Some(p.id.as_str()))),
+            )
+    }
+}
+
 /// What of the catalog decides which agents' commands are read and when:
 /// the agents switched on, and those the operator is signed out of.
 fn reading(catalog: &[CatalogAgent]) -> (BTreeSet<AdapterId>, BTreeSet<AdapterId>) {
@@ -1600,18 +1617,12 @@ impl Runtime {
         }
         let centre = source == Some(crate::model::DeskThreadSource::Conversation);
         let agent = selection.agent.ok_or("no_agent")?;
-        // A profile a bot cannot take refuses the post with why, never
-        // falling back to another (mission-132).
-        if let Some(refusal) = self.desk_profile_refusal(agent, selection.profile.as_deref()) {
-            return Err(refusal.code());
-        }
-        // An automation's post may wait for its agent to be read or set up
-        // (`desk_automation_post`); the operator's and a connection's go to
-        // one that is ready, or whose adapter they fetch (B44).
-        if opener.automation().is_none() && !Self::desk_takes_message(self.desk_agent_state(agent))
-        {
-            return Err("agent_not_ready");
-        }
+        let stopped = self.desk_message_agent(
+            agent,
+            selection.profile.as_deref(),
+            centre,
+            opener.automation().is_some(),
+        )?;
         // A command Hide Bot keeps from this agent never goes (B32).
         if hide_desk::commands::kind(agent, self.agent_commands_of(agent), text)
             == hide_desk::commands::Kind::LeftOut
@@ -1677,6 +1688,7 @@ impl Runtime {
             // post sent again read no body (D-29).
             opener: opener.clone(),
             source,
+            stopped,
             head_item: Some(id),
             model: selection.model,
             effort: selection.effort,
@@ -1807,14 +1819,7 @@ impl Runtime {
         // box's on its first reply once the reply is admitted, and keeps it.
         let agent = line.agent.or(selected).ok_or("no_agent")?;
         let profile = line.profile.clone();
-        if !Self::desk_takes_message(self.desk_agent_state(agent)) {
-            return Err("agent_not_ready");
-        }
-        // A reply's turn is judged as a post's: a thread whose profile
-        // turned unfit opens no process in it (mission-132).
-        if let Some(refusal) = self.desk_profile_refusal(agent, profile.as_deref()) {
-            return Err(refusal.code());
-        }
+        let stopped = self.desk_message_agent(agent, profile.as_deref(), true, false)?;
         let kind = hide_desk::commands::kind(agent, self.agent_commands_of(agent), text);
         // A reply pressed on the question card is its answer whatever its
         // words, folded or not; one from the box answers the waiting
@@ -1833,10 +1838,10 @@ impl Runtime {
             return Err("desk_queued_full");
         }
         line.agent = Some(agent);
-        // A reply answers a stop only the operator answers; the whole line
-        // then goes in its order.
-        if line.held() {
-            line.stopped = None;
+        // A reply can release a process stop, but words alone cannot
+        // prove that the account signed in again.
+        if stopped.is_some() || line.held() && line.stopped != Some(ThreadStopped::SignIn) {
+            line.stopped = stopped;
         }
         // A command Hide Bot keeps from this agent never goes: the message
         // stays in the conversation with the notice that says so.
@@ -2669,8 +2674,8 @@ impl Runtime {
     }
 
     /// Agent `agent`'s account in `profile` (none for its built-in one) is
-    /// signed in as far as Desk can tell: a message turn in it was answered,
-    /// or the operator restarted a thread in it (B35). The one place a
+    /// signed in as far as Desk can tell: a checked sign-in, an answered
+    /// message or the operator restarting a thread in it (B35). The one place a
     /// sign-in refusal ends: that account no longer reads signed out, and
     /// every thread its sign-in held waits again; another profile's threads
     /// stay as they are, since each profile is its own account (mission-132). A session that
@@ -4373,6 +4378,10 @@ impl Runtime {
         // again: the reader reads only the agents switched on, and a sign-in
         // reads again a list its sign-out left unread.
         let moved = reading(&catalog) != reading(&self.desk.catalog);
+        let signed_in = self.desk_resume_accounts(&catalog);
+        if (moved || signed_in) && self.desk_dispatch() {
+            self.save_desk();
+        }
         self.compose_desk();
         self.compose_agent_commands();
         if moved && self.desk.stored.settings.enabled {
@@ -7168,6 +7177,37 @@ mod tests {
     }
 
     #[test]
+    fn replies_wait_while_the_agent_is_off_and_leave_once_when_it_returns() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        event(&mut runtime, "desk_select", json!({"agent":"pi"}));
+        assert!(say(&mut runtime, json!({"text":"first"})));
+        let first = sent(&received);
+        opened(&mut runtime, AdapterId::PI);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Done,
+        });
+        kit_on(&mut runtime, &["claude-code"]);
+        for _ in 0..2 {
+            assert!(say(&mut runtime, json!({"text":"held","intent":"once"})));
+        }
+        assert_eq!(page(&runtime).queued.len(), 1);
+        assert!(
+            received
+                .try_iter()
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_))))
+        );
+        kit_on(&mut runtime, &["claude-code", "pi"]);
+        let resumed = sent(&received);
+        assert_eq!(
+            (resumed.adapter, resumed.text.as_str()),
+            (AdapterId::PI, "held")
+        );
+        assert!(page(&runtime).queued.is_empty());
+    }
+
+    #[test]
     fn the_chosen_agent_switched_off_stays_named_and_is_not_sent_to() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
@@ -7490,6 +7530,12 @@ mod tests {
             Some(DeskHostState::Idle)
         );
         assert!(say(&mut runtime, json!({"text": "hello"})));
+        assert!(
+            received
+                .try_iter()
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_))))
+        );
+        assert!(event(&mut runtime, "desk_restart", json!({"thread": 1})));
         assert_eq!(sent(&received).text, "hello");
     }
 
@@ -7741,6 +7787,12 @@ mod tests {
         no_send(&received);
 
         assert!(say(&mut runtime, json!({"text": "signed in"})));
+        assert!(
+            received
+                .try_iter()
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_))))
+        );
+        assert!(event(&mut runtime, "desk_restart", json!({"thread": 1})));
         let again = sent(&received);
         assert_eq!(again.text, format!("\"{}\" look", shot.display()));
         assert_eq!(again.files, [shot.display().to_string()]);
@@ -7954,6 +8006,12 @@ mod tests {
         });
         no_send(&received);
         assert!(say(&mut runtime, json!({"text": "after sign-in"})));
+        assert!(
+            received
+                .try_iter()
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_))))
+        );
+        assert!(event(&mut runtime, "desk_restart", json!({"thread": 1})));
         // The one the agent never took goes first, kept by the core.
         assert_eq!(sent(&received).text, "kept");
         assert_eq!(
@@ -8096,6 +8154,12 @@ mod tests {
         );
         assert_eq!(sends(&received), Vec::<String>::new());
         say(&mut runtime, json!({"text": "C"}));
+        assert!(
+            received
+                .try_iter()
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_))))
+        );
+        assert!(event(&mut runtime, "desk_restart", json!({"thread": 1})));
         let again = sent(&received);
         assert_eq!(again.text, "A");
         // The process does not open again: back as the head, ahead of B and C.
@@ -8113,7 +8177,7 @@ mod tests {
     /// until a message turn of that agent is answered: a session that opens
     /// proves nothing, since Claude's adapter opens one signed out.
     #[test]
-    fn an_agent_that_refused_for_its_sign_in_reads_signed_out_until_a_turn_is_answered() {
+    fn a_sign_in_hold_keeps_replies_until_the_account_reports_a_checked_login() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         runtime.ingest_background_ai(read(&[("codex", "ready", true)]));
@@ -8138,14 +8202,25 @@ mod tests {
             turn: first.tag,
         });
         assert_eq!(word(&runtime), Some(false));
-        say(&mut runtime, json!({"text": "after codex login"}));
-        let second = sent(&received);
-        opened(&mut runtime, AdapterId::CODEX);
+        assert!(say(&mut runtime, json!({"text": "after codex login"})));
+        runtime.ingest_background_ai(read(&[("codex", "needs_login", true)]));
+        runtime.ingest_background_ai(read(&[("codex", "ready", false)]));
         assert_eq!(word(&runtime), Some(false));
+        assert!(
+            received
+                .try_iter()
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_))))
+        );
+        runtime.ingest_background_ai(read(&[("codex", "ready", true)]));
+        let second = sent(&received);
+        assert_eq!(second.text, "hi");
+        opened(&mut runtime, AdapterId::CODEX);
+        assert_eq!(word(&runtime), Some(true));
         runtime.test_seat_report(SeatReport::TurnEnded {
             tag: second.tag,
             outcome: TurnOutcome::Done,
         });
+        assert_eq!(sent(&received).text, "after codex login");
         assert_eq!(word(&runtime), Some(true));
     }
 

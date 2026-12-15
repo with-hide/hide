@@ -16,14 +16,79 @@ pub(super) fn number(bot: Option<&str>) -> Result<u64, &'static str> {
 }
 
 impl Runtime {
-    /// Switching a blocked room reuses the queue, including the message the
+    pub(super) fn desk_login_blocked(&self, agent: AdapterId, profile: Option<&str>) -> bool {
+        self.desk
+            .sign_in_refused
+            .contains(&(agent, profile.map(str::to_owned)))
+            || match profile {
+                Some(_) => {
+                    self.desk_profile_refusal(agent, profile)
+                        == Some(crate::model::DeskProfileRefusal::SignedOut)
+                }
+                None => {
+                    self.catalog_provider(agent.catalog().id)
+                        .and_then(super::signed_in)
+                        == Some(false)
+                }
+            }
+    }
+
+    /// Both the admission check before committing attachments and the send
+    /// itself keep a blocked box writable. No process starts for a hold.
+    pub(super) fn desk_message_agent(
+        &self,
+        agent: AdapterId,
+        profile: Option<&str>,
+        waits: bool,
+        automation: bool,
+    ) -> Result<Option<crate::desk::thread_store::ThreadStopped>, &'static str> {
+        let state = self.desk_agent_state(agent);
+        if !automation
+            && !Self::desk_takes_message(state)
+            && !(waits && matches!(state, DeskAgentState::Off | DeskAgentState::CliMissing))
+        {
+            return Err("agent_not_ready");
+        }
+        if let Some(refusal) = self.desk_profile_refusal(agent, profile)
+            && !(waits && refusal == crate::model::DeskProfileRefusal::SignedOut)
+        {
+            return Err(refusal.code());
+        }
+        Ok((waits && self.desk_login_blocked(agent, profile))
+            .then_some(crate::desk::thread_store::ThreadStopped::SignIn))
+    }
+
+    /// A positive sign-in change releases only that account's waiting
+    /// messages. An unrelated catalog refresh or an open session is no proof.
+    pub(super) fn desk_resume_accounts(&mut self, catalog: &[super::CatalogAgent]) -> bool {
+        let confirmed: Vec<_> = catalog
+            .iter()
+            .flat_map(super::CatalogAgent::signed_in_accounts)
+            .filter(|account| {
+                !self
+                    .desk
+                    .catalog
+                    .iter()
+                    .flat_map(super::CatalogAgent::signed_in_accounts)
+                    .any(|old| old == *account)
+            })
+            .collect();
+        for &(agent, profile) in &confirmed {
+            self.desk_signed_in(agent, profile);
+        }
+        !confirmed.is_empty()
+    }
+
+    /// Switching a blocked thread reuses the queue, including the message the
     /// previous process could not take. A seat cannot speak for both agents.
-    pub(super) fn desk_continue_conversation(
+    pub(super) fn desk_continue_thread(
         &mut self,
         send: &DeskThreadSend,
         agent: AdapterId,
     ) -> Result<Option<DeskThreadSent>, &'static str> {
-        if send.source != Some(DeskThreadSource::Conversation)
+        if send
+            .source
+            .is_some_and(|source| source != DeskThreadSource::Conversation)
             || send.ask.is_some()
             || send.again.is_some()
         {
@@ -31,18 +96,16 @@ impl Runtime {
         }
         let thread = send.thread.ok_or("thread_not_found")?;
         let (line, body) = self.desk.threads.parts(thread).ok_or("thread_not_found")?;
-        if !line.is_conversation()
-            || !matches!(
-                self.desk_thread_blocked(line),
-                Some(
-                    DeskThreadBlocked::AgentOff
-                        | DeskThreadBlocked::NotInstalled
-                        | DeskThreadBlocked::SignedOut
-                )
+        if !matches!(
+            self.desk_thread_blocked(line),
+            Some(
+                DeskThreadBlocked::AgentOff
+                    | DeskThreadBlocked::NotInstalled
+                    | DeskThreadBlocked::SignedOut
             )
-            || line.agent == Some(agent)
+        ) || line.agent == Some(agent)
             || self.desk_agent_state(agent) != DeskAgentState::Ready
-            || self.desk.sign_in_refused.contains(&(agent, None))
+            || self.desk_login_blocked(agent, None)
         {
             return Err("agent_not_ready");
         }
@@ -107,7 +170,7 @@ impl Runtime {
             self.desk_changed();
             return Ok(Some(DeskThreadSent {
                 thread,
-                item: waiting,
+                item: waiting.filter(|_| send.source.is_some()),
             }));
         }
         Ok(None)
@@ -302,6 +365,10 @@ mod tests {
         std::fs::write(&path, b"{").unwrap();
         for turn in 1..=2 {
             let (mut runtime, _received) = started(root.path());
+            assert_eq!(
+                call(&mut runtime, json!({"read":{"thread":room}})),
+                Err("desk_conversation_unreadable".into())
+            );
             for send in [
                 json!({"text":"here","source":"conversation"}),
                 json!({"text":"direct","start":"new"}),

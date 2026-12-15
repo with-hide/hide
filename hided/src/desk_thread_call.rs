@@ -879,7 +879,12 @@ mod tests {
             send["text"] = json!("send");
             answer(&event(json!({"send":send})), &core);
         }
-        assert_eq!(core.calls.lock().unwrap().len(), 5);
+        let frame = answer(
+            &event(json!({"send":{"thread":2,"text":"","intent":"resume","continue_with":"pi"}})),
+            &core,
+        );
+        assert_eq!(frame["payload"]["ok"], true, "{frame}");
+        assert_eq!(core.calls.lock().unwrap().len(), 6);
 
         let settings = json!({"name": "Painter", "look": {"animal": "fox", "color": "teal"},
             "photo": "face.png", "agent": "codex", "model": null, "effort": null,

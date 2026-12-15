@@ -435,7 +435,7 @@ impl Runtime {
             return Err("attachments");
         }
         if let Some(agent) = send.continue_with
-            && let Some(sent) = self.desk_continue_conversation(&send, agent)?
+            && let Some(sent) = self.desk_continue_thread(&send, agent)?
         {
             return Ok(sent);
         }
@@ -686,17 +686,12 @@ impl Runtime {
             }
         };
         let agent = agent.ok_or("no_agent")?;
-        // The same states a post and a reply take: an agent whose adapter
-        // is not in place yet fetches it with this message (PRD
-        // external-connections D-42).
-        if !Self::desk_takes_message(self.desk_agent_state(agent)) {
-            return Err("agent_not_ready");
-        }
-        // The one judgment of a profile a bot cannot take, as the send
-        // itself asks it (mission-132).
-        if let Some(refusal) = self.desk_profile_refusal(agent, profile.as_deref()) {
-            return Err(refusal.code());
-        }
+        self.desk_message_agent(
+            agent,
+            profile.as_deref(),
+            thread.is_some() || source == Some(DeskThreadSource::Conversation),
+            false,
+        )?;
         let left_out = hide_desk::commands::kind(agent, self.agent_commands_of(agent), text)
             == hide_desk::commands::Kind::LeftOut;
         // The reply's own rule ([`ThreadBody::reply_room`]), as it is
@@ -933,7 +928,15 @@ impl Runtime {
             })
             .ok_or("thread_not_found")?;
         let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
-        let body = self.desk.threads.body(thread).ok_or("thread_not_found")?;
+        let body = self
+            .desk
+            .threads
+            .body(thread)
+            .ok_or(if line.is_conversation() {
+                "desk_conversation_unreadable"
+            } else {
+                "thread_not_found"
+            })?;
         let facts = self.desk_thread_facts_of(thread);
         let Window {
             start,
@@ -2539,8 +2542,14 @@ pub(super) mod tests {
             error: hide_desk::session::OpenError::Login,
             turn: send.tag,
         });
-        // The next message starts the line again, from the one put back.
+        // The next message waits behind the refused turn until restart.
         call(&mut runtime, json!({"send": {"thread": 1, "text": "다시"}})).unwrap();
+        assert!(
+            received
+                .try_iter()
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_))))
+        );
+        assert!(event(&mut runtime, "desk_restart", json!({"thread": 1})));
         assert!(sent(&received).text.contains("써줘"));
         let grant = opened(&mut runtime, AdapterId::CLAUDE);
         assert_eq!(
@@ -2548,6 +2557,75 @@ pub(super) mod tests {
             Some(turn),
             "its next start is the same turn"
         );
+    }
+
+    #[test]
+    fn a_blocked_thread_hands_over_to_a_ready_agent_once_without_changing_its_room() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send":{"text":"initial"}})).unwrap();
+        let first = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Done,
+        });
+        let choose = json!({"send":{"thread":1,"continue_with":"pi","intent":"choice","text":""}});
+        assert_eq!(
+            call(&mut runtime, choose.clone()),
+            Err("agent_not_ready".into())
+        );
+        let room = layout::DESK_CONVERSATION_BASE;
+        let reply = json!({"send":{"thread":1,"text":"waiting","intent":"held"}});
+        call(&mut runtime, reply).unwrap();
+        let sent_before = sent(&received);
+        runtime.test_seat_report(SeatReport::OpenFailed {
+            adapter: AdapterId::CLAUDE,
+            error: hide_desk::session::OpenError::Login,
+            turn: sent_before.tag,
+        });
+        let after = json!({"send":{"thread":1,"text":"after","intent":"after"}});
+        let mut check = after.clone();
+        check["send"]["check"] = json!(true);
+        assert!(call(&mut runtime, check).is_ok());
+        call(&mut runtime, after.clone()).unwrap();
+        call(&mut runtime, after).unwrap();
+        assert!(
+            received
+                .try_iter()
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_))))
+        );
+        assert_eq!(call(&mut runtime, choose.clone()), Ok(json!({"thread":1})));
+        let resumed = sent(&received);
+        assert_eq!(
+            (resumed.adapter, resumed.text.as_str()),
+            (AdapterId::PI, "waiting")
+        );
+        assert!(resumed.carried.as_deref().unwrap().contains("initial"));
+        assert_eq!(call(&mut runtime, choose), Ok(json!({"thread":1})));
+        opened(&mut runtime, AdapterId::PI);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: resumed.tag,
+            outcome: TurnOutcome::Done,
+        });
+        let next = sent(&received);
+        assert_eq!((next.adapter, next.text.as_str()), (AdapterId::PI, "after"));
+        let page = call(&mut runtime, json!({"read":{"thread":1}})).unwrap();
+        assert_eq!(
+            page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["agent"] == "pi" && item["kind"] == "profile")
+                .count(),
+            1
+        );
+        assert_eq!(
+            runtime.desk.threads.line(room).unwrap().agent,
+            Some(AdapterId::CLAUDE)
+        );
+        assert_eq!(runtime.desk.stored.selection.agent, Some(AdapterId::CLAUDE));
+        assert!(page["queued"].as_array().unwrap().is_empty());
     }
 
     #[test]
