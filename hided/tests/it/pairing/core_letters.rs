@@ -397,12 +397,18 @@ async fn agents_of_two_paired_hides_write_read_and_report_across() {
 
     // The same route, this time without a project and without a branch.
     let notes = mini_env.home.join("notes");
-    std::fs::create_dir(&notes).unwrap();
     let spawn = format!(
         "agent spawn --device {MINI} --name notes --intent notes-1 --kind claude --repo {}",
         quote(&notes)
     );
-    let (child, _) = start_there(&mut mac, &mini, &spawn, "notes", "fixture-notes-session");
+    assert_eq!(refusal(&mac.asks(&spawn)), "spawn_folder_missing");
+    assert!(!notes.exists());
+    std::fs::create_dir(&notes).unwrap();
+    let (child, pane) = start_there(&mut mac, &mini, &spawn, "notes", "fixture-notes-session");
+    assert_eq!(
+        mini.agent.run_in(&pane, "pwd -P").unwrap().stdout.trim(),
+        notes.to_string_lossy()
+    );
     assert_eq!(child["project"], notes.to_string_lossy().as_ref());
     assert_eq!(mac.asks(&spawn).value().unwrap()["id"], child["id"]);
     wait_within("the temporary project in the host's list", WITHIN, || {

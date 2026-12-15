@@ -49,6 +49,11 @@ impl NodeLink for Node {
                         "no such folder",
                     )));
                 }
+                "/home/me" => {
+                    return Err(LinkError::Refused(
+                        hide_node_link::HostError::home_needs_confirmation("home"),
+                    ));
+                }
                 "C:/ci-runner" => {
                     return Err(LinkError::Refused(
                         hide_node_link::HostError::needs_confirmation(None, "outside home"),
@@ -1530,6 +1535,31 @@ fn a_device_caller_cannot_probe_another_machines_folder() {
 }
 
 #[test]
+fn unlisted_folder_starts_share_the_open_limit_even_when_a_read_fails() {
+    let spawner = local_spawner();
+    let open = || {
+        crate::runtime::spawn_folder::prepare(
+            &spawner.runtime,
+            crate::node::TEST_NODE,
+            "/home/me/notes",
+            true,
+            Duration::from_secs(1),
+        )
+    };
+    let first = open().unwrap().unwrap();
+    assert_eq!(open().err().as_deref(), Some("project_open_busy"));
+    drop(first);
+    for _ in 1..6 {
+        assert_eq!(
+            spawner.spawn_in_folder("missing", false, None, Some("/somewhere/else")),
+            Err("spawn_folder_missing".into())
+        );
+    }
+    assert_eq!(open().err().as_deref(), Some("project_open_rate_limited"));
+    assert!(spawner.ledger().spawns.is_empty());
+}
+
+#[test]
 fn a_refused_folder_or_failed_start_adds_no_project() {
     let spawner = local_spawner();
     let before = spawner
@@ -1542,6 +1572,7 @@ fn a_refused_folder_or_failed_start_adds_no_project() {
         .clone();
     let start = |path: &str| spawner.spawn_in_folder("notes", false, None, Some(path));
     assert_eq!(start("/somewhere/else"), Err("spawn_folder_missing".into()));
+    assert_eq!(start("/home/me"), Err("spawn_home_confirmation".into()));
     let desk = hide_kit::layout::desk_dir(&spawner._root.path().join("state"));
     assert_eq!(
         start(&hide_platform::path::to_wire(&desk).unwrap()),
@@ -1810,8 +1841,37 @@ fn a_paired_folder_is_kept_only_by_the_host_and_only_after_a_start() {
         "panes":[{"id":"guest:laptop:pane:w2:p1","pane":"w2:p1","since_unix_ms":1,"folder":PATH}]
     }]))
     .unwrap();
+    // A late session binds the real child while its host is unreachable.
+    // The original intent still owes the host the folder, never another start.
+    use crate::coordination::identity_wait::{self, Step};
+    spawner.device.lock().unwrap().late_session = true;
+    assert_eq!(
+        crate::coordination::split_refusal(&start().unwrap_err()).0,
+        "native_identity_unavailable"
+    );
+    let wait = spawner.ledger().identity_waits[0].id.clone();
+    let agent = fake::session(json!({"agents":[child_row()]}))
+        .agents
+        .remove(0);
+    *silent.lock().unwrap() = Some("machine_unavailable");
+    assert_eq!(
+        identity_wait::settle(
+            &Arc::downgrade(&spawner.runtime),
+            DEVICE,
+            &wait,
+            Step::Bind(Box::new(agent))
+        ),
+        Err("machine_unavailable".into())
+    );
+    let bound = spawner.ledger().spawns[0].clone();
+    assert!(!bound.completed);
+    assert!(!registered(&host));
+    *silent.lock().unwrap() = None;
+    spawner.device.lock().unwrap().late_session = false;
     let child = start().unwrap();
+    assert_eq!(child["id"], bound.child.unwrap());
     assert_eq!(child["id"], start().unwrap()["id"]);
+    assert_eq!(spawner.count("start_agent"), 1);
     assert_temporary(&host, crate::node::TEST_NODE, PATH);
     assert!(!registered(&spawner.runtime));
     assert_eq!(spawner.device.lock().unwrap().launched.len(), 1);

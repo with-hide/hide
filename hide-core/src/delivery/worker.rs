@@ -450,6 +450,12 @@ pub(crate) enum Effect {
         work: Box<crate::coordination::naming::Work>,
         names: crate::coordination::naming::Names,
     },
+    /// A late child has its folder on the host now. Only this receipt can
+    /// finish the start whose registration the writer already bound.
+    OpenedSpawn {
+        spawn: String,
+        child: String,
+    },
     HumanClaim,
     /// Settles a registration that waited for its agent's session, as the
     /// lineage writer found it (`coordination::identity_wait`).
@@ -985,6 +991,10 @@ fn apply(
         }
         Effect::IdentityWait { id, settle } => {
             return crate::coordination::identity_wait::apply(ledger, id, settle, now, holds)
+                .map(|value| (value, true));
+        }
+        Effect::OpenedSpawn { spawn, child } => {
+            return crate::coordination::identity_wait::opened(ledger, spawn, child, now, holds)
                 .map(|value| (value, true));
         }
         Effect::HumanClaim => {

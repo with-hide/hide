@@ -752,7 +752,13 @@ fn a_plain_folder_start_is_temporary_here_and_over_ssh() -> Result<()> {
             let (output, pane) = spawn_in_account(fixture, &command, name, remote)?;
             let child = output.value()?;
             let id = child["id"].as_str().context("child registration")?;
-            pane.context("the stand-in's pane")?;
+            let pane = pane.context("the stand-in's pane")?;
+            let actual = account.run_in(&account.core_pane(&pane), "pwd -P")?;
+            ensure!(
+                actual.stdout.trim() == folder,
+                "the child ran in {} instead of {folder}",
+                actual.stdout
+            );
             ensure!(
                 child["project"] == folder.as_ref(),
                 "wrong project: {child}"
