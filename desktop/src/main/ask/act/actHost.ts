@@ -17,7 +17,6 @@
 
 import type { LogFields } from "../../log";
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "../agentDesktop";
-import { addressOf } from "../bundle";
 import { holds } from "../rect";
 import { pickable, type PickWindow } from "../pick";
 import { stackWindows, type MacStack } from "../stack";
@@ -54,6 +53,8 @@ import {
   boxesHold,
   findComposer,
   findSameNode,
+  inSecure,
+  pageAddress,
   inPage,
   isWhole,
   mayHideBox,
@@ -79,6 +80,7 @@ import {
   readFieldText,
   resolveTargetWindow,
   sameBox,
+  saysNothing,
   scrollsOnly,
   shownWhole,
   type PickedTarget,
@@ -99,13 +101,13 @@ export type ActReader = Pick<
   | "actListWindows"
   | "actSnapshot"
   | "actSetValue"
-  | "actClear"
   | "actClick"
   | "actFocus"
   | "actScroll"
   | "actScrollTo"
-  | "actType"
   | "actPress"
+  | "actValue"
+  | "actUnit"
 >;
 
 export type ActHostDeps = {
@@ -135,6 +137,12 @@ type ReadSession = {
   view: ReturnType<typeof buildReadView>;
   nodesByRef: Map<string, AdNode>;
 };
+
+/** A write inside a checked turn of the reader's line (`ActHost.checked`): it runs its commands through `run`, within `ms`. */
+type Write = (run: (args: readonly string[]) => Promise<unknown>, ms: number) => Promise<unknown>;
+
+/** A step's own test of the read after it: what it observed, or null. */
+type Judge = (after: ReadSession) => string | null | Promise<string | null>;
 
 type Classified = { outcome: Exclude<ActStepOutcome, "verified" | "unchanged">; detail: string };
 
@@ -169,6 +177,9 @@ const windowKey = (window: { id: string; pid: number }): string => `${window.id}
 const defaultSleep = (ms: number): Promise<void> =>
   ms <= 0 ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, ms));
 
+/** One act verb's arguments with its own deadline (at most a step's) before its words. */
+const timed = (verb: readonly string[], words: readonly string[], ms: number): string[] => [...verb, "--timeout-ms", String(Math.max(250, Math.min(Math.floor(ms), STEP_MS))), "--", ...words];
+
 function refused(code: ActRefusalCode, message: string, nextAction: string): ActResult {
   return { status: "refused", changed: false, code, message, nextAction };
 }
@@ -178,6 +189,35 @@ const waitsIfRan = (error: Classified | null): readonly number[] => (error?.outc
 
 /** The system refused the reader: nothing was done, and no later step can do better. */
 class PermissionDenied extends Error {}
+
+/**
+ * A write the check right before it stopped, with nothing written: the box
+ * is a password box or protected now, or what it holds could not be told.
+ */
+class Guarded extends Error {
+  constructor(
+    readonly why: "unread" | "readonly" | "moved" | "timed_out" | "refused",
+    readonly result?: ActResult,
+  ) {
+    super(why);
+  }
+}
+
+/** Keys that move the caret or close something, and so write nothing into the box that has the focus. */
+const MOVING_KEYS: ReadonlySet<string> = new Set(["up", "down", "left", "right", "arrowup", "arrowdown", "arrowleft", "arrowright", "home", "end", "pageup", "pagedown", "escape", "esc"]);
+
+/**
+ * Whether a key may write into what has the focus: any key, with any
+ * modifiers (a paste, a word erased), but one that only moves the caret or
+ * closes something with no modifier beside Shift.
+ */
+const writesKey = (key: string): boolean => {
+  const parts = key.replace(/\s+/g, "").toLowerCase().split("+");
+  return !(parts.filter((part) => part !== "shift").length === 1 && MOVING_KEYS.has(parts[parts.length - 1]!));
+};
+
+/** What a write into a password box answers: it ran, and is not read back, since such a box shows nothing of what it holds. */
+const SECRET_WRITTEN = "written into a password box, which shows nothing of what it holds, so it was not read back";
 
 /** A Windows fallback's answer other than success, as a step error. */
 class StepFailure extends Error {
@@ -252,6 +292,9 @@ const outOfFrame = (): ActResult =>
 
 const notABox = (): ActResult =>
   refused("element_not_found", "The element is not a box that takes text: Hide writes only into a box", "Run `hide app read` and pass the ref of an input field");
+
+const unreadBox = (): ActResult =>
+  refused("read_failed", "What the box holds could not be read whole, such as a link in it or a part left out, so Hide writes nothing over it", "Run `hide app read` once more; if the box still reads in part, ask the operator to write there themselves");
 
 const twoAlike = (): ActResult =>
   refused("element_not_found", "Another of the same name shows in the window too, so a screen step cannot be told which one is meant", "Ask the operator to do this step themselves");
@@ -376,6 +419,7 @@ export class ActHost {
       return "attempts" in result ? { ...result, attempts: result.attempts.slice(0, ACT_MAX_ATTEMPTS) } : result;
     } catch (error) {
       if (isPermission(error)) return this.permissionRefusal();
+      if (error instanceof Guarded) return this.guarded(error);
       const classified = classifyError(error);
       // A step that may have acted and could not be read after: what it did is unknown, so it is never retried blind.
       if (this.acted) {
@@ -410,10 +454,10 @@ export class ActHost {
    * in a turn still under way (the write lock, whichever conversation wrote)
    * nor beside a draft its boxes hold or may hold (`boxesHold`).
    */
-  windowHolds(window: { id: string; pid: number }, snapshot: AdSnapshot): WindowHolds {
+  windowHolds(window: { id: string; pid: number }, snapshot: AdSnapshot, writing?: AdNode): WindowHolds {
     const key = windowKey(window);
     for (const held of this.locks.values()) if (held.windows.has(key)) return "written";
-    return boxesHold(snapshot);
+    return boxesHold(snapshot, writing);
   }
 
   /**
@@ -658,24 +702,55 @@ export class ActHost {
    * read the ref came from and in the window read now (`boxNow`). Anything
    * else is refused before anything is written.
    */
-  private async freshBox(found: { session: ReadSession; node: AdNode; window: PickWindow }, request: ActRequest): Promise<{ session: ReadSession; node: AdNode } | { refusal: ActResult }> {
-    const named = this.boxNow(found.session, found.node);
+  private async freshBox(found: { session: ReadSession; node: AdNode; window: PickWindow }, request: ActRequest): Promise<{ session: ReadSession; node: AdNode; held: BoxRead } | { refusal: ActResult }> {
+    const named = this.boxAt(found.session, found.node);
     if ("refusal" in named) return named;
     if (named.node !== found.node) return { refusal: notOneBox() };
     const session = await this.readWindow(found.window, request.conversationId);
-    const now = this.boxNow(session, found.node);
-    return "refusal" in now ? now : { session, node: now.node };
+    const now = await this.boxNow(session, found.node);
+    return "refusal" in now ? now : { session, node: now.node, held: now.held };
+  }
+
+  /** The box written into, in the latest read: `node` found again for sure, inside the window's frame, no password box, and one that takes text now. */
+  private boxAt(after: ReadSession, node: AdNode): { node: AdNode } | { refusal: ActResult } {
+    const same = findSameNode(after.snapshot.tree, node, after.window.bounds);
+    if (!same?.ref_id) return { refusal: this.missed(after, node, notOneBox()) };
+    return isWritable(same) ? { node: same } : { refusal: notABox() };
   }
 
   /**
    * The one rule of what may be written into, asked of the latest read
-   * before every write and every point handed for one: `node` found again
-   * for sure, inside the window's frame, and a box that takes text now.
+   * before every write, the first included, and every point handed for one:
+   * the box (`boxAt`), and every word it holds read exactly (`heldIn`).
+   * Once a step ran, a box that no longer reads so may hold what it wrote.
    */
-  private boxNow(after: ReadSession, node: AdNode): { node: AdNode } | { refusal: ActResult } {
-    const same = findSameNode(after.snapshot.tree, node, after.window.bounds);
-    if (!same?.ref_id) return { refusal: this.missed(after, node, notOneBox()) };
-    return isWritable(same) ? { node: same } : { refusal: notABox() };
+  private async boxNow(after: ReadSession, node: AdNode): Promise<{ node: AdNode; held: BoxRead } | { refusal: ActResult }> {
+    const box = this.boxAt(after, node);
+    if ("refusal" in box) return box;
+    const held = await this.heldIn(after, box.node);
+    return held.exact ? { node: box.node, held } : { refusal: this.acted ? this.unreadAfter() : unreadBox() };
+  }
+
+  /** What a check right before a write that stopped it answers: nothing was written by that step. */
+  private guarded(error: Guarded): ActResult {
+    switch (error.why) {
+      case "readonly":
+        return notABox();
+      case "moved":
+        return refused("not_focused", "The focus moved away from where the key was meant to go before it was pressed", "Run `hide app read` and press the key again only where the focus is now");
+      case "timed_out":
+        return this.acted
+          ? refused("unconfirmed", "A step ran, and no time was left to check the next write before it", "Run `hide app read` and check the box before writing more")
+          : refused("timed_out", "App action ran out of time before it wrote anything", "Run `hide app read` to check the window's current state");
+      case "refused":
+        return error.result!;
+      case "unread":
+        return this.acted ? this.unreadAfter() : unreadBox();
+    }
+  }
+
+  private unreadAfter(): ActResult {
+    return refused("unconfirmed", "A write was tried, and what the box holds now could not be read whole", "Run `hide app read` and check the box before writing more");
   }
 
   /**
@@ -696,7 +771,7 @@ export class ActHost {
    * read always runs: without it the step's result is unknown, and the act
    * ends `unconfirmed`.
    */
-  private async pollVerify(window: PickWindow, conversationId: string, judge: (after: ReadSession) => string | null, waits: readonly number[]): Promise<{ observed: string | null; after: ReadSession }> {
+  private async pollVerify(window: PickWindow, conversationId: string, judge: Judge, waits: readonly number[]): Promise<{ observed: string | null; after: ReadSession }> {
     const pollEnd = Math.min(this.deadline, this.now() + VERIFY_BUDGET_MS);
     let last: ReadSession | null = null;
     for (const wait of waits) {
@@ -706,7 +781,7 @@ export class ActHost {
         if (!this.timeFor()) break;
       }
       last = await this.readWindow(window, conversationId);
-      const observed = judge(last);
+      const observed = await judge(last);
       if (observed !== null) return { observed, after: last };
     }
     return { observed: null, after: last! };
@@ -722,7 +797,7 @@ export class ActHost {
     run: (ms: number) => Promise<unknown>,
     window: PickWindow,
     conversationId: string,
-    judge: (after: ReadSession) => string | null,
+    judge: Judge,
     waits: (error: Classified | null) => readonly number[] = () => VERIFY_POLL_DELAYS_MS,
   ): Promise<Attempted> {
     const ms = this.stepMs();
@@ -733,6 +808,11 @@ export class ActHost {
       await run(ms);
     } catch (caught) {
       if (isPermission(caught)) throw new PermissionDenied();
+      // The check before the write stopped it: nothing was written.
+      if (caught instanceof Guarded) {
+        this.acted = actedBefore;
+        throw caught;
+      }
       // Its time ran out while it waited behind a pick's reads: it never started, so this step did nothing.
       if (caught instanceof AgentDesktopError && caught.code === "not_started") {
         this.acted = actedBefore;
@@ -746,11 +826,12 @@ export class ActHost {
   }
 
   /** A Windows MSAA write as a step: anything but `ok` is the step's error. */
-  private msaaRun(windowId: string, bounds: AdRect, text: string): (ms: number) => Promise<void> {
-    return async () => {
-      const outcome: MsaaOutcome = await this.deps.winFallback!.setMsaaValue(windowId, bounds, text);
+  private msaaRun(at: ReadSession, box: AdNode, held: BoxRead, text: string): (ms: number) => Promise<unknown> {
+    return this.written(at, box, held, async (_run, ms) => {
+      const outcome: MsaaOutcome = await this.deps.winFallback!.setMsaaValue(at.window.id, box.bounds!, text, ms);
+      if (outcome === "refused") throw new Guarded("unread");
       if (outcome !== "ok") throw new StepFailure({ outcome: outcome === "no_match" ? "unsupported" : "failed", detail: outcome });
-    };
+    });
   }
 
   private ok(via: string, changed: boolean, observed: string, attempts: ActStepAttempt[], after: ReadSession): ActResult {
@@ -816,7 +897,7 @@ export class ActHost {
 
   private window(after: ReadSession) {
     // The title whole, as the window has it, for a screen step to tell the same conversation (the read's is cut).
-    const address = addressOf(after.snapshot.tree);
+    const address = pageAddress(after.snapshot.tree);
     return { app: after.window.app_name, windowId: after.window.id, windowTitle: after.window.title, ...(address ? { address } : {}) };
   }
 
@@ -858,9 +939,10 @@ export class ActHost {
    * focus that was denied (as Windows denies one from behind) is not waited
    * on (`waitsIfRan`).
    */
-  private async settle(tried: Attempted, node: AdNode, window: PickWindow, conversationId: string, judge: (after: ReadSession) => string | null): Promise<Attempted> {
+  private async settle(tried: Attempted, node: AdNode, window: PickWindow, conversationId: string, judge: Judge): Promise<Attempted> {
     if (tried.observed || !this.timeFor()) return tried;
-    const fresh = this.boxNow(tried.after, node);
+    // A focus writes nothing, and a value its page shows late is what it waits for, so the words need not be read whole here.
+    const fresh = this.boxAt(tried.after, node);
     if ("refusal" in fresh || !inPage(tried.after.snapshot.tree, fresh.node)) return tried;
     const homeDir = tried.after.homeDir;
     const focused = await this.attempt((ms) => this.deps.reader!.actFocus(fresh.node.ref_id!, homeDir, ms), window, conversationId, judge, waitsIfRan);
@@ -872,27 +954,30 @@ export class ActHost {
     if ("refusal" in named) return named.refusal;
     const found = await this.freshBox(named, request);
     if ("refusal" in found) return found.refusal;
-    const { session, node } = found;
+    const { session, node, held: first0 } = found;
     const { window } = session;
     const ref = node.ref_id!;
-    const full = this.lockWindow(request, window);
-    if (full) return full;
     const id = request.conversationId;
     const attempts: ActStepAttempt[] = [];
-    // The field must still be there and hold exactly the text: a field gone is never an empty one.
-    const judge = (after: ReadSession): string | null => {
-      const matched = findSameNode(after.snapshot.tree, node);
-      if (!matched) return null;
-      const held = readFieldText(matched);
+    // The field must still be there, no password box, and hold exactly the text as read now: a field gone, protected or read in part is never one that took it.
+    const judge = async (after: ReadSession): Promise<string | null> => {
+      const held = await this.wordsNow(after, node);
+      if (held === null) return null;
       if (fieldValueMatches(held, text)) return "field value verified";
       return heldOnOneLine(held, text) ? "field value verified on one line: the field keeps no line breaks" : null;
     };
     const changed = !fieldValueMatches(readFieldText(node), text);
+    if (first0.secret) {
+      return this.secretWrite(session, node, request, [
+        { step: text === "" ? "clear" : "set_value", fits: () => true, run: (at, box) => this.written(at, box.node, box.held, (run, ms) => run(text === "" ? timed(["clear"], [box.node.ref_id!], ms) : timed(["set-value"], [box.node.ref_id!, text], ms))) },
+        { step: "msaa_value", fits: () => this.deps.platform === "win32" && this.deps.winFallback !== null && this.fallbackFits(), run: (at, box) => this.msaaRun(at, box.node, box.held, text) },
+      ], { kind: "fill", text });
+    }
 
     const step1 = text === "" ? "clear" : "set_value";
     const first = await this.settle(
       await this.attempt(
-        (ms) => (text === "" ? this.deps.reader!.actClear(ref, session.homeDir, ms) : this.deps.reader!.actSetValue(ref, text, session.homeDir, ms)),
+        this.written(session, node, first0, (run, ms) => run(text === "" ? timed(["clear"], [ref], ms) : timed(["set-value"], [ref, text], ms))),
         window,
         id,
         judge,
@@ -907,27 +992,26 @@ export class ActHost {
     let after = first.after;
 
     // Every later write goes to the same box, told apart for sure and still taking text in the read right before it.
-    let box = this.boxNow(after, node);
+    let box = await this.boxNow(after, node);
     if ("refusal" in box) return box.refusal;
     // A `clear` that left text: an explicit empty set-value on the fresh ref.
     if (text === "" && this.timeFor()) {
-      const homeDir = after.homeDir;
-      const fresh = box.node;
-      const second = await this.settle(await this.attempt((ms) => this.deps.reader!.actSetValue(fresh.ref_id!, "", homeDir, ms), window, id, judge), node, window, id, judge);
+      const fresh = box;
+      const second = await this.settle(await this.attempt(this.written(after, fresh.node, fresh.held, (run, ms) => run(timed(["set-value"], [fresh.node.ref_id!, ""], ms))), window, id, judge), node, window, id, judge);
       attempts.push(attemptOf("set_value_empty", second, "reported success but the field still holds text"));
       if (second.observed) return this.ok("set_value_empty", changed, second.observed, attempts, second.after);
       after = second.after;
-      box = this.boxNow(after, node);
+      box = await this.boxNow(after, node);
       if ("refusal" in box) return box.refusal;
     }
 
     // Windows: MSAA IAccessible.accValue for apps that ignore UIA (KakaoTalk), at the field's place in the latest read.
     if (this.deps.platform === "win32" && this.deps.winFallback && this.fallbackFits()) {
-      const msaa = await this.attempt(this.msaaRun(window.id, box.node.bounds!, text), window, id, judge, waitsIfRan);
+      const msaa = await this.attempt(this.msaaRun(after, box.node, box.held, text), window, id, judge, waitsIfRan);
       attempts.push(attemptOf("msaa_value", msaa, "value unchanged after MSAA write"));
       if (msaa.observed) return this.ok("msaa_value", changed, msaa.observed, attempts, msaa.after);
       after = msaa.after;
-      box = this.boxNow(after, node);
+      box = await this.boxNow(after, node);
       if ("refusal" in box) return box.refusal;
     }
 
@@ -936,7 +1020,7 @@ export class ActHost {
     return this.needsPhysical(
       "Background value write did not update the field; physical keyboard input is needed",
       attempts,
-      { kind: "fill", ...this.window(after), ...at.at, label: elementLabel(node, "input field"), text },
+      { kind: "fill", ...this.window(after), ...at.at, label: this.labelOf(after, node, "input field"), text },
       after,
     );
   }
@@ -983,7 +1067,7 @@ export class ActHost {
     return this.needsPhysical(
       "Background accessibility press did not activate the element; physical click is needed",
       attempts,
-      { kind: "click", ...this.window(pressed.after), ...at.at, ...asked, label: elementLabel(node, "button") },
+      { kind: "click", ...this.window(pressed.after), ...at.at, ...asked, label: this.labelOf(pressed.after, node, "button") },
       pressed.after,
     );
   }
@@ -1127,7 +1211,7 @@ export class ActHost {
         ...this.window(current),
         ...asked,
         ...(container?.ref_id ? { ref: container.ref_id } : {}),
-        label: elementLabel(container ?? target, `${direction} scroll`),
+        label: container ?? target ? this.labelOf(current, (container ?? target)!, `${direction} scroll`) : `${direction} scroll`,
         direction,
         amount,
         ...(container ? {} : { whole: true as const }),
@@ -1150,12 +1234,14 @@ export class ActHost {
   private async runType(text: string, ref: string | undefined, request: ActRequest): Promise<ActResult> {
     let session: ReadSession;
     let node: AdNode;
+    // A write over the whole field is built on the field's own words as first read, never on their form for comparing; an editor's empty mark is no words.
+    let held: BoxRead;
     if (ref) {
       const named = await this.requireLatestRef(ref, request);
       if ("refusal" in named) return named.refusal;
       const found = await this.freshBox(named, request);
       if ("refusal" in found) return found.refusal;
-      ({ session, node } = found);
+      ({ session, node, held } = found);
     } else {
       const base = await this.baseline(request);
       if ("refusal" in base) return base.refusal;
@@ -1167,67 +1253,59 @@ export class ActHost {
       if (!composer?.ref_id) {
         return refused("element_not_found", "No focused or writable input field found in the window", "Run `hide app read` and pass `--ref <@ref>`");
       }
-      const box = this.boxNow(session, composer);
+      const box = await this.boxNow(session, composer);
       if ("refusal" in box) return box.refusal;
-      node = box.node;
+      ({ node, held } = box);
     }
     const targetRef = node.ref_id!;
+    if (held.secret) {
+      // What a password box holds is never rebuilt, so typed text goes by typing alone.
+      return this.secretWrite(session, node, request, [{ step: "type_text", fits: () => true, run: (at, box) => this.written(at, box.node, box.held, (run, ms) => run(timed(["type"], [box.node.ref_id!, text], ms))) }], { kind: "type", text });
+    }
     const { window } = session;
-    const full = this.lockWindow(request, window);
-    if (full) return full;
     const id = request.conversationId;
     const beforeText = normalizeFieldValue(readFieldText(node));
     const typed = normalizeFieldValue(text);
     const attempts: ActStepAttempt[] = [];
-    const fieldText = (after: ReadSession): string | null => {
-      const matched = findSameNode(after.snapshot.tree, node);
-      return matched ? normalizeFieldValue(readFieldText(matched)) : null;
-    };
-
-    const typedJudge = (after: ReadSession): string | null => {
-      const now = fieldText(after);
+    const typedJudge = async (after: ReadSession): Promise<string | null> => {
+      const now = await this.wordsNow(after, node);
       return now !== null && now !== beforeText && now.includes(typed) ? "typed text verified" : null;
     };
-    const first = await this.settle(await this.attempt((ms) => this.deps.reader!.actType(targetRef, text, session.homeDir, ms), window, id, typedJudge), node, window, id, typedJudge);
+    const first = await this.settle(await this.attempt(this.written(session, node, held, (run, ms) => run(timed(["type"], [targetRef, text], ms))), window, id, typedJudge), node, window, id, typedJudge);
     attempts.push(attemptOf("type_text", first, "reported success but the field did not change"));
     if (first.observed) return this.ok("type_text", true, first.observed, attempts, first.after);
     let after = first.after;
 
-    // A write over the whole field is built on the field's own words as first read, never on their form for comparing; an editor's empty mark is no words.
-    const held = this.wordsOf(session, node);
     const combined = `${beforeText === "" ? "" : held.text}${text}`;
-    const judge = (next: ReadSession): string | null => {
-      const matched = findSameNode(next.snapshot.tree, node);
-      return matched && fieldValueMatches(readFieldText(matched), combined) ? "field value updated" : null;
+    const judge = async (next: ReadSession): Promise<string | null> => {
+      const now = await this.wordsNow(next, node);
+      return now !== null && fieldValueMatches(now, combined) ? "field value updated" : null;
     };
-    const writes: { step: string; fits: () => boolean; run: (box: AdNode) => (ms: number) => Promise<unknown>; waits?: typeof waitsIfRan }[] = [
+    const writes: { step: string; fits: () => boolean; run: (box: { node: AdNode; held: BoxRead }) => (ms: number) => Promise<unknown>; waits?: typeof waitsIfRan }[] = [
       {
         step: "set_value",
         fits: () => this.timeFor(),
-        run: (box) => {
-          const { homeDir } = after;
-          return (ms) => this.deps.reader!.actSetValue(box.ref_id!, combined, homeDir, ms);
-        },
+        run: (box) => this.written(after, box.node, box.held, (run, ms) => run(timed(["set-value"], [box.node.ref_id!, combined], ms))),
       },
       {
         step: "msaa_value",
         fits: () => this.deps.platform === "win32" && this.deps.winFallback !== null && this.fallbackFits(),
-        run: (box) => this.msaaRun(window.id, box.bounds!, combined),
+        run: (box) => this.msaaRun(after, box.node, box.held, combined),
         waits: waitsIfRan,
       },
     ];
     for (const write of writes) {
       // Each goes only while the box is the same, takes text, and still holds every word the write is built on, in the read right before it (review S7).
-      const box = this.untouched(after, node, held, attempts, text);
+      const box = await this.untouched(after, node, held, attempts, text);
       if ("stop" in box) return box.stop;
       if (!write.fits()) continue;
-      const ran = await this.attempt(write.run(box.node), window, id, judge, write.waits);
+      const ran = await this.attempt(write.run(box), window, id, judge, write.waits);
       const tried = write.step === "set_value" ? await this.settle(ran, node, window, id, judge) : ran;
       attempts.push(attemptOf(write.step, tried, "reported success but the field did not change"));
       if (tried.observed) return this.ok(write.step, true, tried.observed, attempts, tried.after);
       after = tried.after;
     }
-    const left = this.untouched(after, node, held, attempts, text);
+    const left = await this.untouched(after, node, held, attempts, text);
     return "stop" in left ? left.stop : this.physicalType(attempts, after, node, text);
   }
 
@@ -1240,15 +1318,15 @@ export class ActHost {
    * edit one of the two does not show yet), are never written over, and the
    * keyboard would add to them instead.
    */
-  private untouched(after: ReadSession, node: AdNode, held: BoxRead, attempts: ActStepAttempt[], text: string): { node: AdNode } | { stop: ActResult } {
-    const box = this.boxNow(after, node);
+  private async untouched(after: ReadSession, node: AdNode, held: BoxRead, attempts: ActStepAttempt[], text: string): Promise<{ node: AdNode; held: BoxRead } | { stop: ActResult }> {
+    const box = await this.boxNow(after, node);
     if ("refusal" in box) return { stop: box.refusal };
-    const now = this.wordsOf(after, box.node);
+    const now = box.held;
     const blank = normalizeFieldValue(now.text) === "" && normalizeFieldValue(held.text) === "";
     if (now.text !== held.text && !blank) {
       return { stop: refused("unconfirmed", "The field changed while typing and does not hold the text", "Run `hide app read` and check the field before writing more") };
     }
-    return held.exact && now.exact && sameBox(box.node, node) ? { node: box.node } : { stop: this.physicalType(attempts, after, node, text) };
+    return sameBox(box.node, node) ? { node: box.node, held: now } : { stop: this.physicalType(attempts, after, node, text) };
   }
 
   /** What a box holds in one read; a read that stopped short may have left words of it out, whatever the box itself says, so none of its words are exact. */
@@ -1257,13 +1335,149 @@ export class ActHost {
     return { ...words, exact: words.exact && at.snapshot.complete };
   }
 
+  /**
+   * What a box holds, with the box itself asked when the window's read says
+   * nothing of it (`saysNothing`): an empty one answers an empty text, one
+   * that gives no value or fails stays unread, and one that answers words
+   * the read did not have has changed since.
+   */
+  private async heldIn(at: ReadSession, box: AdNode): Promise<BoxRead> {
+    // A password box shows nothing of what it holds: a write there goes on what is written alone, and is never read back (`secretWrite`).
+    // Once a write ran, a box that is a password box now may hold it, and that is not known.
+    if (inSecure(at.snapshot.tree, box)) return this.acted ? { text: "", read: false, exact: false } : { text: "", read: true, exact: true, secret: true };
+    const words = this.wordsOf(at, box);
+    if (words.exact || !at.snapshot.complete || !saysNothing(box)) return words;
+    // Before any write it is asked with the write itself, in one turn of the reader's line (`checked`); after one it is asked now, and one that does not answer an empty text may hold what was written.
+    if (this.acted && (await this.wordsNow(at, box)) !== "") return words;
+    return { text: "", read: true, exact: true, asks: true };
+  }
+
+  /**
+   * What the box `node` names in `at` holds now, for judging a step: its
+   * words read exactly, or, when the read says nothing of them, what the box
+   * answers asked itself; null for a password box or one not told.
+   */
+  private async wordsNow(at: ReadSession, node: AdNode): Promise<string | null> {
+    const box = findSameNode(at.snapshot.tree, node);
+    if (!box || inSecure(at.snapshot.tree, box)) return null;
+    // Whether the read is whole comes first: a read that stopped short tells no box's words for sure, an empty one's neither.
+    const words = this.wordsOf(at, box);
+    if (words.exact) return normalizeFieldValue(words.text);
+    if (!at.snapshot.complete || !saysNothing(box) || !box.ref_id) return null;
+    try {
+      const value = await this.deps.reader!.actValue(box.ref_id, at.homeDir, this.stepMs());
+      return value === null ? null : normalizeFieldValue(value);
+    } catch (error) {
+      if (isPermission(error)) throw error;
+      return null;
+    }
+  }
+
+  /**
+   * One write as one turn of the reader's line (`ActReader.actUnit`): the
+   * box's own states read live, refused as a password box or protected; its
+   * words asked when the read said nothing of them (`BoxRead.asks`), refused
+   * unless it answers that it is empty; then `write`, with no other read of
+   * this app between them (`Guarded` when the check stops it).
+   */
+  private written(at: ReadSession, box: AdNode, held: BoxRead, write: Write): (ms: number) => Promise<unknown> {
+    return this.checked(at, box, { asks: held.asks === true, lock: true }, write);
+  }
+
+  /**
+   * A step that writes as one turn of the reader's line, within the act's
+   * time left as a whole (`ActReader.actUnit`): `node`'s own states read
+   * live and refused as a password box or protected, read-only or disabled,
+   * and, for a key, its very receiver (`receiver`) refused once it no longer
+   * holds the focus or is a password box; its words asked
+   * when the read said nothing of them (`asks`), refused unless it answers an
+   * empty text; the write lock taken (`lock`) only now that the write is
+   * tried; then `write`, with no other read of this app between them
+   * (`Guarded` when anything stops it, nothing written). The reader gives no
+   * check and write in one call, so an app that turns the box into a
+   * password box in the instant between the two is not caught.
+   */
+  private checked(at: ReadSession, node: AdNode, how: { asks: boolean; lock: boolean; receiver?: AdNode }, write: Write): (ms: number) => Promise<unknown> {
+    return (ms) => {
+      const end = this.now() + ms;
+      const left = (): number => end - this.now();
+      return this.deps.reader!.actUnit(at.homeDir, ms, async (run) => {
+        const asked = async (of: AdNode, property: string): Promise<unknown> => {
+          if (left() < MIN_STEP_MS) throw new Guarded("timed_out");
+          try {
+            return ((await run(timed(["get", "--property", property], [of.ref_id!], left()))) as { value?: unknown } | null)?.value;
+          } catch (error) {
+            if (isPermission(error)) throw error;
+            throw new Guarded("unread");
+          }
+        };
+        const statesOf = async (of: AdNode): Promise<Set<string>> => {
+          const states = await asked(of, "states");
+          if (!Array.isArray(states)) throw new Guarded("unread");
+          const said = new Set(states.map(String));
+          return said;
+        };
+        // A key's own receiver, the very element with the focus, first: it must still have it and be no password box.
+        let receiver: Set<string> | null = null;
+        if (how.receiver) {
+          if (!how.receiver.ref_id) throw new Guarded("moved");
+          receiver = await statesOf(how.receiver);
+          if (!receiver.has("focused")) throw new Guarded("moved");
+        }
+        // The box itself goes through every check too, when it is the receiver as when it holds it.
+        const said = how.receiver === node && receiver ? receiver : await statesOf(node);
+        if (said.has("readonly") || said.has("disabled")) throw new Guarded("readonly");
+        if (how.asks) {
+          const value = await asked(node, "value");
+          if (typeof value !== "string" || normalizeFieldValue(value) !== "") throw new Guarded("unread");
+        }
+        if (left() < MIN_STEP_MS) throw new Guarded("timed_out");
+        const full = how.lock ? this.lockWindow(this.request!, at.window) : null;
+        if (full) throw new Guarded("refused", full);
+        return write(run, left());
+      });
+    };
+  }
+
+  /** How an element is named in an answer: its own name, but a password box or a part of one by what it is alone (`fallback`). */
+  private labelOf(_at: ReadSession, node: AdNode, fallback: string): string {
+    return elementLabel(node, fallback);
+  }
+
+  /**
+   * A write into a password box, which shows nothing of what it holds: each
+   * way runs only while the one before it did not run at all (the app
+   * refused it); one that ran ends the act, written but not read back, and
+   * one whose run is not known ends it `unconfirmed`, never tried twice. With
+   * no way left, the operator types it.
+   */
+  private async secretWrite(session: ReadSession, node: AdNode, request: ActRequest, ways: { step: string; fits: () => boolean; run: (at: ReadSession, box: { node: AdNode; held: BoxRead }) => (ms: number) => Promise<unknown> }[], physical: { kind: "fill" | "type"; text: string }): Promise<ActResult> {
+    const attempts: ActStepAttempt[] = [];
+    let at = session;
+    for (const way of ways) {
+      if (!way.fits()) continue;
+      // A way before it that the app refused wrote nothing: the same box, found again, goes on as a password box.
+      const found = this.boxAt(at, node);
+      if ("refusal" in found) return found.refusal;
+      const box = { node: found.node, held: { text: "", read: true, exact: true, secret: true } as BoxRead };
+      const tried = await this.attempt(way.run(at, box), at.window, request.conversationId, () => null, () => [0]);
+      attempts.push(tried.error ? { step: way.step, outcome: tried.error.outcome, detail: tried.error.detail } : { step: way.step, outcome: "verified", detail: "a password box shows nothing of what it holds" });
+      if (!tried.error) return this.ok(way.step, true, SECRET_WRITTEN, attempts, tried.after);
+      if (tried.error.outcome === "failed") return refused("unconfirmed", "A write into a password box ran, and whether it took is not known: a password box shows nothing of what it holds", "Ask the operator to check the box; never write into it again by yourself");
+      at = tried.after;
+    }
+    const spot = this.locate(at, node);
+    if ("refusal" in spot) return spot.refusal;
+    return this.needsPhysical("No background way could write into the password box; the operator types it", attempts, { ...physical, ...this.window(at), ...spot.at, label: this.labelOf(at, node, "input field") }, at);
+  }
+
   private physicalType(attempts: ActStepAttempt[], after: ReadSession, node: AdNode, text: string): ActResult {
     const at = this.locate(after, node);
     if ("refusal" in at) return at.refusal;
     return this.needsPhysical(
       "Background typing did not update the field; physical keyboard input is needed",
       attempts,
-      { kind: "type", ...this.window(after), ...at.at, label: elementLabel(node, "input field"), text },
+      { kind: "type", ...this.window(after), ...at.at, label: this.labelOf(after, node, "input field"), text },
       after,
     );
   }
@@ -1285,26 +1499,54 @@ export class ActHost {
     if (node && isActivatingKey(key) && this.sends(session, node)) {
       return sendByUser("That key presses the control that sends, which has the focus");
     }
-    // A window Hide wrote into this turn, or one whose boxes hold a draft, takes no key, wherever the focus is or whether it was read.
-    const pending = this.windowHolds(session.window, session.snapshot);
+    // A key that types into the box with the focus, or takes from it, is a write: it goes through the same check as `fill` and `type` first, and locks the window.
+    const into = node && writesKey(key) ? (pathTo(session.snapshot.tree, node) ?? [node]).reverse().find((part) => isWritable(part)) : undefined;
+    let box: { node: AdNode; held: BoxRead } | null = null;
+    if (into) {
+      const fresh = await this.boxNow(session, into);
+      if ("refusal" in fresh) return fresh.refusal;
+      box = fresh;
+    }
+    // A window Hide wrote into this turn, or one whose boxes hold a draft, takes no key, wherever the focus is or whether it was read; a password box a key writes into shows nothing of what it holds, so it is judged as the write it is, never as a draft that cannot be read.
+    const pending = this.windowHolds(session.window, session.snapshot, box?.held.secret ? box.node : undefined);
     if (pending !== "empty") return draftPending(pending);
     // With no focus read, the key's receiver is unknown: it is never pressed blind (principle 4).
     if (!node) return refused("not_focused", "No element with the focus could be read, so where the key would go is unknown", "Click the element the key is for first, or leave the key to the operator");
+    // A key that may write goes to what has the focus as one checked turn too: refused once the focus moved, or went into a password box.
+    const pressKey: Write = (run) => run(["press", "--window-id", session.window.id, "--", key]);
+    const step = box
+      ? this.checked(session, box.node, { asks: box.held.asks === true, lock: true, receiver: node }, pressKey)
+      : writesKey(key)
+        ? this.checked(session, node, { asks: false, lock: false, receiver: node }, pressKey)
+        : (ms: number) => this.deps.reader!.actPress(key, session.homeDir, { windowId: session.window.id }, ms);
     const before = { tree: session.snapshot.tree, view: session.view };
+    // A key into a box is judged as a write is: by what the box holds in a whole read after it.
+    const words = box ? normalizeFieldValue(box.held.text) : null;
     const pressed = await this.attempt(
-      (ms) => this.deps.reader!.actPress(key, session.homeDir, { windowId: session.window.id }, ms),
+      step,
       session.window,
       request.conversationId,
-      (after) => detectUiChange(before, { tree: after.snapshot.tree, view: after.view }, node),
+      box
+        ? async (after) => {
+            const now = await this.wordsNow(after, box.node);
+            return now !== null && now !== words ? "the box's text changed" : null;
+          }
+        : (after) => detectUiChange(before, { tree: after.snapshot.tree, view: after.view }, node),
     );
     const attempts = [attemptOf("press", pressed, "reported success but nothing the key reaches changed")];
     if (pressed.observed) return this.ok("press", true, pressed.observed, attempts, pressed.after);
     if (this.effectUnseen(pressed)) return this.readInPart();
+    // A key into a password box is never read back: one that went is done, and is not pressed again.
+    if (box?.held.secret && !pressed.error) return this.ok("press", true, SECRET_WRITTEN, attempts, pressed.after);
+    // A key that went into a box with nothing known of what it did may have written: never handed to the keyboard to be typed again.
+    if (box && (!pressed.error || pressed.error.outcome === "failed")) {
+      return refused("unconfirmed", "The key went into the box, and what the box holds now is not known to have changed", "Run `hide app read` and check the box before pressing again");
+    }
     const at = this.locate(pressed.after, node);
     return this.needsPhysical(
       "Background key press did not take effect; physical keyboard input is needed",
       attempts,
-      { kind: "press", ...this.window(pressed.after), ...("refusal" in at ? {} : at.at), label: elementLabel(node, key), key },
+      { kind: "press", ...this.window(pressed.after), ...("refusal" in at ? {} : at.at), label: this.labelOf(pressed.after, node, key), key },
       pressed.after,
     );
   }
