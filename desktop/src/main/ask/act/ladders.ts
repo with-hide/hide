@@ -454,7 +454,9 @@ export function followList(afterTree: AdNode, pin: PinnedList): { pin: PinnedLis
   const found = candidates(afterTree, pin.node);
   const twins = pin.twins || found.length > 1;
   const node = twins ? findSameNode(afterTree, pin.node) : found[0];
-  return { pin: { node: node ?? pin.node, twins }, here: node !== undefined };
+  // A list that had a place and has none now is not told for sure either.
+  const here = node !== undefined && (node.bounds !== undefined || pin.node.bounds === undefined);
+  return { pin: { node: node ?? pin.node, twins }, here };
 }
 
 /**
@@ -721,10 +723,11 @@ const scrolls = (node: AdNode): boolean => (node.available_actions ?? []).includ
 const isScrollContainer = (node: AdNode): boolean => Boolean(node.ref_id) && scrolls(node);
 
 /**
- * Whether `pane` scrolls `list` and nothing else: no other part that scrolls
- * is inside `pane` beside `list` (what is inside `list` is its own).
+ * Whether `pane` scrolls `list` and nothing else: `list` is it or inside it,
+ * and no other part that scrolls is inside `pane` beside `list` (what is inside `list` is its own).
  */
-function scrollsOnly(pane: AdNode, list: AdNode): boolean {
+export function scrollsOnly(pane: AdNode, list: AdNode): boolean {
+  if (pane !== list && pathTo(pane, list) === null) return false;
   const another = (node: AdNode): boolean => node !== list && ((scrolls(node) && pathTo(node, list) === null) || (node.children ?? []).some(another));
   return !(pane.children ?? []).some(another);
 }

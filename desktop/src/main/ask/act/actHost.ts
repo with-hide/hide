@@ -76,8 +76,10 @@ import {
   readBox,
   readFieldText,
   resolveTargetWindow,
+  scrollsOnly,
   shownWhole,
   type PickedTarget,
+  type BoxRead,
   type PinnedList,
   type WindowHolds,
 } from "./ladders";
@@ -742,10 +744,10 @@ export class ActHost {
     return { ...(matched.ref_id ? { ref: matched.ref_id } : {}), point: centerOf(matched.bounds, this.unit()) };
   }
 
-  /** The middle of the part of `list` that shows in the window now (the window's own middle with no list), or null when none of it does or where it stands is not known. */
-  private middleOf(at: ReadSession, list: AdNode | null): PhysicalPoint | null {
-    if (list && !list.bounds) return null;
-    const shown = list?.bounds ? intersect(list.bounds, at.window.bounds) : at.window.bounds;
+  /** The middle of what shows in the window of every one of `lists` at once (the list, and the pane scrolled for it; the window's own middle with none), or null when nothing does or where one stands is not known. */
+  private middleOf(at: ReadSession, lists: readonly AdNode[]): PhysicalPoint | null {
+    let shown: AdRect | null = at.window.bounds;
+    for (const list of lists) shown = shown && list.bounds ? intersect(list.bounds, shown) : null;
     return shown ? centerOf(shown, this.unit()) : null;
   }
 
@@ -940,6 +942,9 @@ export class ActHost {
         lost ||= !found.here;
         return found.pin;
       });
+      // A pane stands for the list only while it holds that list and scrolls nothing else.
+      const [moved, list] = pins;
+      if (moved && list) lost ||= !scrollsOnly(moved.node, list.node);
     };
     const scrolledNode = (): AdNode | undefined => pins[0]?.node;
 
@@ -998,8 +1003,8 @@ export class ActHost {
       // Windows: a background WM_MOUSEWHEEL / WM_MOUSEHWHEEL at the container's place.
       rungs.push({
         step: "win_wheel",
-        run: (at, box) => {
-          const point = this.middleOf(at, box);
+        run: (at) => {
+          const point = this.middleOf(at, pins.map((pin) => pin.node));
           return point && this.fallbackFits()
             ? async () => {
                 if (!(await this.deps.winFallback!.postWheel(at.window.id, point, direction, amount))) {
@@ -1045,7 +1050,7 @@ export class ActHost {
 
     const container = scrolledNode() ?? null;
     // A screen step scrolls the whole window only when no list stood there from the start (`whole` below): one that went meanwhile ended the act above (review S9).
-    const point = this.middleOf(current, container);
+    const point = this.middleOf(current, pins.map((pin) => pin.node));
     if (!point) return listGone();
     const reason: ActPhysicalReason = attempts.length === 0 ? "no_scrollable_container" : physicalReasonFrom(attempts);
     return this.needsPhysical(
@@ -1120,8 +1125,8 @@ export class ActHost {
     let after = first.after;
 
     // A write over the whole field is built on the field's own words as first read, never on their form for comparing; an editor's empty mark is no words.
-    const held = readBox(node, inPage(session.snapshot.tree, node)).text;
-    const combined = `${beforeText === "" ? "" : held}${text}`;
+    const held = this.wordsOf(session, node);
+    const combined = `${beforeText === "" ? "" : held.text}${text}`;
     const judge = (next: ReadSession): string | null => {
       const matched = findSameNode(next.snapshot.tree, node);
       return matched && fieldValueMatches(readFieldText(matched), combined) ? "field value updated" : null;
@@ -1159,20 +1164,25 @@ export class ActHost {
   /**
    * The box typed text goes into, while it can be written over whole: the
    * same box (`boxNow`), holding exactly the words it held before, all of
-   * them read. Words another hand changed stop the act; words that cannot be
+   * them read both times. Words another hand changed stop the act; words that cannot be
    * rebuilt (a link's name, a part cut from the read) are never written
    * over, and the keyboard would add to them instead.
    */
-  private untouched(after: ReadSession, node: AdNode, held: string, attempts: ActStepAttempt[], text: string): { node: AdNode } | { stop: ActResult } {
+  private untouched(after: ReadSession, node: AdNode, held: BoxRead, attempts: ActStepAttempt[], text: string): { node: AdNode } | { stop: ActResult } {
     const box = this.boxNow(after, node);
     if ("refusal" in box) return { stop: box.refusal };
-    const now = readBox(box.node, inPage(after.snapshot.tree, box.node));
-    const blank = normalizeFieldValue(now.text) === "" && normalizeFieldValue(held) === "";
-    if (now.text !== held && !blank) {
+    const now = this.wordsOf(after, box.node);
+    const blank = normalizeFieldValue(now.text) === "" && normalizeFieldValue(held.text) === "";
+    if (now.text !== held.text && !blank) {
       return { stop: refused("unconfirmed", "The field changed while typing and does not hold the text", "Run `hide app read` and check the field before writing more") };
     }
-    // A read that stopped short may have left words of the box out, whatever the box itself says.
-    return now.exact && after.snapshot.complete ? { node: box.node } : { stop: this.physicalType(attempts, after, node, text) };
+    return held.exact && now.exact ? { node: box.node } : { stop: this.physicalType(attempts, after, node, text) };
+  }
+
+  /** What a box holds in one read; a read that stopped short may have left words of it out, whatever the box itself says, so none of its words are exact. */
+  private wordsOf(at: ReadSession, box: AdNode): BoxRead {
+    const words = readBox(box, inPage(at.snapshot.tree, box));
+    return { ...words, exact: words.exact && at.snapshot.complete };
   }
 
   private physicalType(attempts: ActStepAttempt[], after: ReadSession, node: AdNode, text: string): ActResult {

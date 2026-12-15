@@ -1477,6 +1477,19 @@ describe("ActHost after a write and around drafts", () => {
     }
   });
 
+  it("writes over no box whose first read was short, though the later ones are whole and say the same", async () => {
+    for (const short of [(snapshot: AdSnapshot) => void (snapshot.complete = false), (snapshot: AdSnapshot) => void (composer(snapshot).subtree_truncated = true)]) {
+      const harness = makeHarness({
+        ...typesUnsupported,
+        change: (snapshot) => {
+          if (harness.world.typeRefs.length === 0) short(snapshot);
+        },
+      });
+      expect(await typeInto(harness)).toMatchObject({ status: "needs_physical" });
+      expect([harness.world.writes, harness.world.fieldValue]).toEqual([[], "ab"]);
+    }
+  });
+
   const scrollFar = async (change: (snapshot: AdSnapshot) => void, platform: NodeJS.Platform = "darwin") => {
     const harness = makeHarness({ scrollToMode: "unsupported", scrollContainerMode: "unsupported", change }, platform);
     await readNow(harness);
@@ -1508,6 +1521,26 @@ describe("ActHost after a write and around drafts", () => {
     });
     expect(result).toMatchObject({ status: "refused", code: "element_not_found" });
     expect([world.scrolls, world.writes]).toEqual([[], []]);
+  });
+
+  it("ends a scroll when its list left the pane, the pane came to scroll another too, or the list lost its place", async () => {
+    for (const platform of ["darwin", "win32"] as const) {
+      for (const change of [
+        (pane: AdNode, list: AdNode, root: AdNode) => void (pane.children!.splice(0, 1), root.children!.push(list)),
+        (pane: AdNode) => void pane.children!.push({ role: "table", name: "Second", bounds: { x: 20, y: 200, width: 300, height: 100 } }),
+        (_pane: AdNode, list: AdNode) => void delete list.bounds,
+      ]) {
+        const { result, world } = await scrollFar((snapshot) => {
+          const [messages] = snapshot.tree.children as [AdNode];
+          const list: AdNode = { ...messages, ref_id: undefined, children: messages.children!.filter((node) => node.role !== "scrollbar") };
+          const pane: AdNode = { ref_id: `@${snapshot.snapshot_id}:pane`, role: "scrollarea", name: "viewport", bounds: messages.bounds, children: [list] };
+          snapshot.tree.children!.splice(0, 2, pane);
+          if (snapshot.snapshot_id !== "s1") change(pane, list, snapshot.tree);
+        }, platform);
+        expect(result).toMatchObject({ status: "refused", code: "element_not_found" });
+        expect([world.scrolls, world.writes, world.wheelPoints]).toEqual([[], [], []]);
+      }
+    }
   });
 
   it("sends no wheel and no point to the window's middle for a list whose place is not known", async () => {
