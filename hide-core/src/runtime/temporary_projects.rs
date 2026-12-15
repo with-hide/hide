@@ -95,7 +95,10 @@ impl Runtime {
             let Some(temporary) = &registration.temporary else {
                 continue;
             };
-            if temporary.guest && !self.guests_resumed {
+            // A guest may have joined a project opened by any agent here.
+            // Only this machine's rows need the daemon's complete first
+            // list. A device has its own session and no guest panes here.
+            if !self.guests_resumed && registration.device_id == self.node.as_str() {
                 continue;
             }
             let Some(workspace) = self

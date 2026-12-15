@@ -7071,11 +7071,6 @@ pub struct WorkspaceRegistration {
 /// What keeps a temporary project listed before an agent works in it.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct TemporaryProject {
-    /// The child works in a guest's node here. After a restart the core
-    /// waits for the daemon's complete list of saved guest panes before
-    /// judging this project by the ordinary in-use rule.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub guest: bool,
     /// The registration of the agent that added the project, until an agent
     /// is first registered working there: until then the project stays
     /// while that registration lives, and after it the project leaves once
