@@ -3,10 +3,9 @@
 # Works in Windows PowerShell 5.1 and PowerShell 7+.
 #
 # Environment overrides (for tests and release candidates):
-#   HIDE_CLI_DIR         destination folder (default: %LOCALAPPDATA%\hide\bin)
-#   HIDE_CLI_VERSION     release version to install (e.g. 1.4.3 or v1.4.3)
-#   HIDE_CLI_BUNDLE_DIR  local folder with device-bundles.json and the bundle archive
-#   HIDE_CLI_BASE_URL    release host base URL (default: https://github.com/with-hide/hide)
+#   HIDE_GET_DIR         destination folder (default: %LOCALAPPDATA%\hide\bin)
+#   HIDE_GET_VERSION     release version to install (e.g. 1.4.3 or v1.4.3)
+#   HIDE_GET_BUNDLE_DIR  local folder with device-bundles.json and the bundle archive
 
 & {
     $ErrorActionPreference = 'Stop'
@@ -16,7 +15,7 @@
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     }
 
-    $DefaultBaseUrl = 'https://github.com/with-hide/hide'
+    $BaseUrl = 'https://github.com/with-hide/hide'
     $ManifestName = 'device-bundles.json'
     $ManifestFormat = 4
     $BinaryName = 'hide.exe'
@@ -62,19 +61,89 @@
         return (Get-FileHash -Algorithm SHA256 -LiteralPath $FilePath).Hash.ToLowerInvariant()
     }
 
-    function Download-File([string]$Url, [string]$DestPath, [bool]$AllowHttp) {
-        if ($Url -match '^https://') {
-            # ok
-        } elseif ($AllowHttp -and $Url -match '^http://') {
-            # allowed for explicit HIDE_CLI_BASE_URL overrides
-        } else {
-            Fail "refusing download URL: $Url"
+    function Download-File([string]$Url, [string]$DestPath) {
+        $current = [Uri]$Url
+        $deadline = [System.Diagnostics.Stopwatch]::StartNew()
+        $maxWholeSec = 1800
+        $stallMs = 30000
+        $maxRedirects = 10
+
+        for ($hop = 0; $hop -le $maxRedirects; $hop++) {
+            if ($current.Scheme -ne 'https') {
+                Fail "refusing non-HTTPS download URL: $($current.AbsoluteUri)"
+            }
+            if ($deadline.Elapsed.TotalSeconds -ge $maxWholeSec) {
+                Fail "download timed out after ${maxWholeSec}s: $Url"
+            }
+
+            $req = [System.Net.HttpWebRequest]::Create($current)
+            $req.Method = 'GET'
+            $req.AllowAutoRedirect = $false
+            $req.Timeout = $stallMs
+            $req.ReadWriteTimeout = $stallMs
+            $req.UserAgent = 'hide-cli-installer'
+
+            $resp = $null
+            try {
+                try {
+                    $resp = [System.Net.HttpWebResponse]$req.GetResponse()
+                } catch [System.Net.WebException] {
+                    if ($_.Exception.Response -is [System.Net.HttpWebResponse]) {
+                        $resp = [System.Net.HttpWebResponse]$_.Exception.Response
+                    } else {
+                        Fail "download failed ($($current.AbsoluteUri)): $($_.Exception.Message)"
+                    }
+                }
+
+                $code = [int]$resp.StatusCode
+                if ($code -in @(301, 302, 303, 307, 308)) {
+                    $loc = $resp.Headers['Location']
+                    if ([string]::IsNullOrWhiteSpace($loc)) {
+                        Fail "redirect without Location header from $($current.AbsoluteUri)"
+                    }
+                    $nextUri = $null
+                    if (-not [Uri]::TryCreate($current, $loc, [ref]$nextUri)) {
+                        Fail "invalid redirect URL: $loc"
+                    }
+                    if ($nextUri.Scheme -ne 'https') {
+                        Fail "refusing redirect to non-HTTPS URL: $($nextUri.AbsoluteUri)"
+                    }
+                    $current = $nextUri
+                    continue
+                }
+
+                if ($code -lt 200 -or $code -ge 300) {
+                    Fail "download failed ($($current.AbsoluteUri)): HTTP $code"
+                }
+
+                $inStream = $resp.GetResponseStream()
+                if ($inStream.CanTimeout) {
+                    $inStream.ReadTimeout = $stallMs
+                }
+                $outStream = [System.IO.File]::Open($DestPath, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+                try {
+                    $buffer = New-Object byte[] 65536
+                    while ($true) {
+                        if ($deadline.Elapsed.TotalSeconds -ge $maxWholeSec) {
+                            Fail "download timed out after ${maxWholeSec}s: $Url"
+                        }
+                        $read = $inStream.Read($buffer, 0, $buffer.Length)
+                        if ($read -le 0) { break }
+                        $outStream.Write($buffer, 0, $read)
+                    }
+                } finally {
+                    $outStream.Dispose()
+                    $inStream.Dispose()
+                }
+                return
+            } catch {
+                if ($_.Exception.Message -like 'hide install:*') { throw }
+                Fail "download failed ($($current.AbsoluteUri)): $($_.Exception.Message)"
+            } finally {
+                if ($null -ne $resp) { $resp.Dispose() }
+            }
         }
-        try {
-            Invoke-WebRequest -Uri $Url -OutFile $DestPath -UseBasicParsing -TimeoutSec 600
-        } catch {
-            Fail "download failed ($Url): $($_.Exception.Message)"
-        }
+        Fail "too many redirects downloading $Url"
     }
 
     function Find-Tar {
@@ -111,6 +180,16 @@
         return $false
     }
 
+    function Print-PathHint([string]$Dir, [string]$BinPath) {
+        Write-Output ''
+        Write-Output "$Dir is not on your PATH."
+        Write-Output 'For this terminal:'
+        Write-Output "  `$env:Path = `"$Dir;`$env:Path`""
+        Write-Output 'To keep it in new terminals, add that folder to your user Path in "Edit environment variables for your account".'
+        Write-Output 'Or run it directly:'
+        Write-Output "  `"$BinPath`""
+    }
+
     $workDir = $null
     $stagedBin = $null
 
@@ -118,24 +197,43 @@
         $platform = Detect-Platform
         $tarExe = Find-Tar
 
-        $installDir = if ($env:HIDE_CLI_DIR) {
-            $env:HIDE_CLI_DIR
+        if (-not $env:HIDE_GET_DIR) {
+            $userHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+            if ($userHome) {
+                $kitShim = Join-Path $userHome '.local\bin\hide.cmd'
+                if (Test-Path -LiteralPath $kitShim -PathType Leaf) {
+                    Write-Output "hide is already installed at $kitShim (managed by Hide); leaving it unchanged."
+                    Write-Output "If Hide was removed from this computer, delete `"$kitShim`" and run this command again."
+                    $kitDir = Split-Path -Parent $kitShim
+                    if (-not (Test-DirInPath $kitDir)) {
+                        Print-PathHint $kitDir $kitShim
+                    }
+                    return
+                }
+            }
+        }
+
+        $installDir = if ($env:HIDE_GET_DIR) {
+            $env:HIDE_GET_DIR
         } else {
             if (-not $env:LOCALAPPDATA) {
-                Fail 'LOCALAPPDATA is not set; set LOCALAPPDATA or HIDE_CLI_DIR'
+                Fail 'LOCALAPPDATA is not set; set LOCALAPPDATA or HIDE_GET_DIR'
             }
             Join-Path $env:LOCALAPPDATA 'hide\bin'
         }
 
+        $destBin = Join-Path $installDir $BinaryName
+        if (Test-Path -LiteralPath $destBin -PathType Container) {
+            Fail "$destBin is a directory; choose another folder with HIDE_GET_DIR"
+        }
+
         $reqVersion = $null
-        if ($env:HIDE_CLI_VERSION) {
-            $reqVersion = $env:HIDE_CLI_VERSION -replace '^v', ''
+        if ($env:HIDE_GET_VERSION) {
+            $reqVersion = $env:HIDE_GET_VERSION -replace '^v', ''
             Validate-Version $reqVersion $false
         }
 
-        $bundleDir = $env:HIDE_CLI_BUNDLE_DIR
-        $allowHttp = [bool]$env:HIDE_CLI_BASE_URL
-        $baseUrl = if ($env:HIDE_CLI_BASE_URL) { $env:HIDE_CLI_BASE_URL.TrimEnd('/') } else { $DefaultBaseUrl }
+        $bundleDir = $env:HIDE_GET_BUNDLE_DIR
 
         $workDir = Join-Path ([System.IO.Path]::GetTempPath()) ('hide-install-' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Force -Path $workDir | Out-Null
@@ -149,11 +247,11 @@
             Copy-Item -LiteralPath $localManifest -Destination $manifestPath -Force
         } else {
             $manifestUrl = if ($reqVersion) {
-                "$baseUrl/releases/download/v$reqVersion/$ManifestName"
+                "$BaseUrl/releases/download/v$reqVersion/$ManifestName"
             } else {
-                "$baseUrl/releases/latest/download/$ManifestName"
+                "$BaseUrl/releases/latest/download/$ManifestName"
             }
-            Download-File $manifestUrl $manifestPath $allowHttp
+            Download-File $manifestUrl $manifestPath
         }
 
         try {
@@ -180,22 +278,10 @@
         }
         $platEntry = $platProp.Value
 
-        $expectedAsset = "hide-device-$platform-$manifestVersion.tar.gz"
-        $assetName = [string]$platEntry.asset
-        if ($assetName -ne $expectedAsset) {
-            Fail "unexpected bundle filename in $ManifestName`: $assetName (expected $expectedAsset)"
-        }
-
         $expectedArchiveSha = [string]$platEntry.sha256
         Assert-Sha256Hex $expectedArchiveSha 'archive sha256'
 
-        $binProp = if ($platEntry.files) { $platEntry.files.PSObject.Properties[$BinaryName] } else { $null }
-        if ($null -eq $binProp -or $null -eq $binProp.Value) {
-            Fail "$BinaryName entry missing in $ManifestName for $platform"
-        }
-        $expectedBinSha = [string]$binProp.Value.sha256
-        Assert-Sha256Hex $expectedBinSha "$BinaryName sha256"
-
+        $assetName = "hide-device-$platform-$manifestVersion.tar.gz"
         $archiveWorkPath = Join-Path $workDir $assetName
         if ($bundleDir) {
             $localArchive = Join-Path $bundleDir $assetName
@@ -204,8 +290,8 @@
             }
             $archiveCheckPath = $localArchive
         } else {
-            $archiveUrl = "$baseUrl/releases/download/v$manifestVersion/$assetName"
-            Download-File $archiveUrl $archiveWorkPath $allowHttp
+            $archiveUrl = "$BaseUrl/releases/download/v$manifestVersion/$assetName"
+            Download-File $archiveUrl $archiveWorkPath
             $archiveCheckPath = $archiveWorkPath
         }
 
@@ -241,26 +327,15 @@
             Fail "extracted $BinaryName is not a regular file"
         }
 
-        $actualBinSha = Get-Sha256Hex $extractedBin
-        if ($actualBinSha -ne $expectedBinSha) {
-            Fail "checksum mismatch for extracted $BinaryName (expected $expectedBinSha, got $actualBinSha)"
-        }
-
         New-Item -ItemType Directory -Force -Path $installDir | Out-Null
         $stagedBin = Join-Path $installDir ('.hide.exe.tmp.' + [guid]::NewGuid().ToString('N'))
         Copy-Item -LiteralPath $extractedBin -Destination $stagedBin -Force
-        $destBin = Join-Path $installDir $BinaryName
         Move-Item -LiteralPath $stagedBin -Destination $destBin -Force
         $stagedBin = $null
 
         Write-Output "Installed hide $manifestVersion to $destBin"
         if (-not (Test-DirInPath $installDir)) {
-            Write-Output ''
-            Write-Output "$installDir is not on your PATH."
-            Write-Output 'For this terminal:'
-            Write-Output "  `$env:Path = `"$installDir;`$env:Path`""
-            Write-Output 'To keep it in new terminals, add that folder to your user Path in "Edit environment variables for your account", or run:'
-            Write-Output "  [Environment]::SetEnvironmentVariable('Path', `"$installDir;`" + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')"
+            Print-PathHint $installDir $destBin
         }
     } finally {
         if ($stagedBin -and (Test-Path -LiteralPath $stagedBin)) {

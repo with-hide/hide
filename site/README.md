@@ -69,7 +69,9 @@ Vercel is not linked to GitHub; the operator alone says when production changes,
 3. In the scratch folder, link it to the `withhide` project under team `yansfils-projects` (`vercel link --yes --project withhide --scope yansfils-projects`).
 4. A preview is `vercel deploy`, which gives a unique URL and moves no domain; production is `vercel deploy --prod`, run only when the operator says.
 5. Delete the `.vercel/` and `.env.local` the link wrote, and the scratch folder.
-6. Open `/`, `/docs/`, `/docs/reference/cli/` and `/embed/docs-embed.html?part=task-row` on the deployment.
+6. Open `/`, `/docs/`, `/docs/reference/cli/`, `/embed/docs-embed.html?part=task-row`, `/cli` and `/cli.ps1` on the deployment.
+
+When shipping a release whose connect sentence points at `/cli` and `/cli.ps1`, publish the GitHub release first, then deploy the site so `/cli` and `/cli.ps1` serve a release that carries the bot relay road, and never ship a release whose connect sentence lands on a 404 on `withhide.dev`.
 
 Vercel's own build does not run: the project has no framework preset and serves the files as uploaded.
 Web Analytics records the landing as before; the docs pages load no analytics script.

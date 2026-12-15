@@ -473,3 +473,7 @@ jobs:
         if: ${{ !cancelled() && steps.web-deps.outcome == 'success' && matrix.shard == 1 }}
         timeout-minutes: 10
         run: bash scripts/verify-web.sh desktop test
+      - name: Windows CLI install script tests
+        if: ${{ !cancelled() && matrix.shard == 1 }}
+        timeout-minutes: 5
+        run: node --test site/tests/cli-install.test.mjs

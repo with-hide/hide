@@ -142,7 +142,7 @@ Then `hide .` in any folder opens it as a project in Hide, adding it first when 
 
 A computer that only needs to reach a bot in Hide on another Mac, Windows or Linux computer can install just the `hide` CLI without the app, daemon or `sudo`:
 
-- macOS (Apple Silicon) and Linux (`x86_64`, `aarch64`):
+- macOS (Apple Silicon) and Linux (`x86_64`, `aarch64`, glibc):
 
 ```sh
 curl -fsSL https://withhide.dev/cli | sh
@@ -154,9 +154,19 @@ curl -fsSL https://withhide.dev/cli | sh
 irm https://withhide.dev/cli.ps1 | iex
 ```
 
-The script fetches `device-bundles.json` from the newest stable release of `with-hide/hide`, downloads this system's `hide-device-<platform>-<version>.tar.gz` (Intel Macs and Windows ARM are refused with a clear message), checks the archive's SHA-256 before extracting, extracts only `hide` (`hide.exe` on Windows), checks the binary's SHA-256, and moves it into place.
-It installs into `~/.local/bin/hide` on macOS and Linux and `%LOCALAPPDATA%\hide\bin\hide.exe` on Windows, starts no app, daemon or service, and never modifies `PATH` (printing how to add the folder to `PATH` when it is missing).
-Any failed download or checksum stops with an error and leaves nothing half-installed.
+The script fetches `device-bundles.json` over HTTPS from the newest stable release of `with-hide/hide`, downloads this system's `hide-device-<platform>-<version>.tar.gz` pinned to that version (Intel Macs, Windows ARM and non-glibc/musl Linux distributions are refused with a clear message), checks the archive's SHA-256 before extracting, extracts only `hide` (`hide.exe` on Windows), and moves it into place.
+It installs into `~/.local/bin/hide` on macOS and Linux and `%LOCALAPPDATA%\hide\bin\hide.exe` on Windows, starts no app, daemon or service, and never modifies `PATH` (printing how to add the folder to `PATH` and the full path to run directly when it is missing).
+Any failed download, interrupted signal or checksum mismatch stops with an error and leaves nothing half-installed.
+
+If Hide is already installed on that computer, the script leaves Hide's own command untouched: on macOS and Linux an existing live symlink at `~/.local/bin/hide` stays in place with its path printed (a dangling symlink left after uninstalling Hide stops with a message to remove it first), and on Windows an existing `%USERPROFILE%\.local\bin\hide.cmd` stays in place with its path printed.
+Conversely, if you later install the full Hide app or connect that computer as a device on macOS or Linux, remove the standalone `~/.local/bin/hide` file first so Hide's install kit can place its managed symlink there.
+
+To update a CLI-only install, run the same install command again; it replaces the standalone `hide` file in place.
+To remove it, delete `~/.local/bin/hide` on macOS or Linux, or `%LOCALAPPDATA%\hide\bin\hide.exe` (and its folder) on Windows; delete `~/.hide/bot` as well if you want to clear saved bot credentials ([Uninstall](update-uninstall.md#uninstall)).
+
+Verification and trust boundary: the SHA-256 digest comes from the same GitHub release as the archive, so it catches download corruption and mismatched files, not a compromised release (anyone who can replace release assets can replace both).
+Piping from `withhide.dev` also makes the site a trust root that the desktop app's own updater does not use, and on macOS the script checks no Developer ID signature (unlike the signed, notarized `.dmg` and app updates).
+The script enforces HTTPS (TLS 1.2+, refusing HTTPS-to-HTTP redirects), pins the archive URL to the version read from the manifest, runs no `eval` on downloaded data, and requires no `sudo`.
 
 To use `hide` from that computer, make a bot connection in the bot's overview inside Hide on your Mac, Windows or Linux computer, then run `hide bot join <code>` and follow `hide guide bots`.
 
@@ -164,10 +174,9 @@ Environment overrides (for tests and release candidates before a release is publ
 
 | Variable | Effect |
 | --- | --- |
-| `HIDE_CLI_DIR` | Destination folder instead of `~/.local/bin` or `%LOCALAPPDATA%\hide\bin` |
-| `HIDE_CLI_VERSION` | Specific release version (e.g. `1.4.3` or `v1.4.3`) instead of the newest stable release |
-| `HIDE_CLI_BUNDLE_DIR` | Local folder containing `device-bundles.json` and the platform's `.tar.gz` bundle (no network requests) |
-| `HIDE_CLI_BASE_URL` | Release host base URL instead of `https://github.com/with-hide/hide` |
+| `HIDE_GET_DIR` | Destination folder instead of `~/.local/bin` or `%LOCALAPPDATA%\hide\bin` |
+| `HIDE_GET_VERSION` | Specific release version (e.g. `1.4.3` or `v1.4.3`) instead of the newest stable release |
+| `HIDE_GET_BUNDLE_DIR` | Local folder containing `device-bundles.json` and the platform's `.tar.gz` bundle (no network requests) |
 
 ## Build and install from source
 
