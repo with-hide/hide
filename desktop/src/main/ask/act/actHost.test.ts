@@ -895,6 +895,11 @@ describe("ActHost", () => {
       const result = await harness.act({ conversationId: "thread:12", action: { kind: "click", ref: refOf(read.read, "Emoji") } });
       return [result.status === "refused" ? result.code : result.status, harness.world.clickCalls.length];
     };
+    const key = async (part: AdNode) => {
+      const harness = makeHarness({ change: (snapshot) => void snapshot.tree.children!.push(structuredClone(part)) });
+      const result = await harness.act({ conversationId: "thread:12", action: { kind: "press", key: "tab" } });
+      return [result.status === "refused" ? result.code : result.status, harness.world.pressCalls.length];
+    };
 
     it("presses beside row names no one is editing and an empty search box", async () => {
       expect(await pressing(outline(cell(nameBox())), { role: "toolbar", children: [search()] })).toEqual(["ok", 1]);
@@ -919,6 +924,18 @@ describe("ActHost", () => {
     for (const [what, part] of Object.entries(drafts)) {
       it(`presses nothing beside ${what}`, async () => {
         expect(await pressing(part)).toEqual(["draft_pending", 0]);
+        expect(await key(part)).toEqual(["draft_pending", 0]);
+      });
+    }
+
+    // A form and a dialog are parts of their own to the last thing in them, whichever of it and a row holds the other.
+    for (const region of ["form", "dialog", "alertdialog", "sheet", "alert", "popover", "menu"]) {
+      it(`presses nothing beside words in a row of a ${region}`, async () => {
+        const link = nameBox({ value: "https://draft.test/item" });
+        const within = (role: string, child: AdNode): AdNode => ({ role, children: [child] });
+        for (const part of [within(region, cell(link)), within(region, within("row", link)), within(region, outline(cell(link))), outline(cell(within(region, link))), outline(cell(within(region, within("group", cell(link)))))]) {
+          expect([await pressing(part), await key(part)], JSON.stringify(part)).toEqual([["draft_pending", 0], ["draft_pending", 0]]);
+        }
       });
     }
 
@@ -1033,6 +1050,19 @@ describe("ActHost", () => {
         expect((await acting({}, 1, cut, fill)).answer).toBe("ok");
       });
     }
+
+    it("takes a box for gone from no read with a part cut, wherever that part says it stands", async () => {
+      // The group the box was in, now of no size and cut: its place says nothing of what is in it.
+      const nowhere = (snapshot: AdSnapshot) => {
+        const row = snapshot.tree.children!.find((node) => node.role === "webarea")!.children!.find((node) => node.name === "Composer")!;
+        Object.assign(row, { bounds: { x: 0, y: 0, width: 0, height: 0 }, children: [], subtree_truncated: true });
+      };
+      const before = await acting({}, 1, nowhere, fill);
+      expect([before.answer, before.world.writes]).toEqual(["read_failed", []]);
+      expect((await acting({ setValueMode: "silent_noop" }, 2, nowhere, fill)).answer).toBe("unconfirmed");
+      const typed = await acting({ typeMode: "unsupported" }, 2, nowhere, (read) => ({ kind: "type", ref: refOf(read, "Message"), text: "글" }));
+      expect([typed.answer, typed.world.writes]).toEqual(["unconfirmed", []]);
+    });
 
     it("still picks the message box beside a list whose rows are not all loaded", async () => {
       expect((await acting({}, 1, (snapshot) => void (snapshot.tree.children!.find((node) => node.role === "webarea")!.children![0]!.children_count = 500), type)).answer).toBe("ok");

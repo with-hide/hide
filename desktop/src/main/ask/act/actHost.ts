@@ -56,7 +56,6 @@ import {
   findSameNode,
   inPage,
   isWhole,
-  mayHide,
   mayHideBox,
   insideFrame,
   isEditable,
@@ -775,7 +774,7 @@ export class ActHost {
   /** Why `node` is not found for sure in the read `after`: it does not stand in the window's frame, the read may have left it out, or else `otherwise`. */
   private missed(after: ReadSession, node: AdNode, otherwise: ActResult): ActResult {
     if (this.outOfView(after, node)) return outOfFrame();
-    return mayHide(after.snapshot, node.bounds) ? this.readInPart() : otherwise;
+    return isWhole(after.snapshot) ? otherwise : this.readInPart();
   }
 
   /** The window was read only in part, and what the act goes by is not in that part: whether it is gone, or what a step that ran did, is not known. */
@@ -1003,14 +1002,15 @@ export class ActHost {
     // Every read is followed: once one of them is gone from a read, or cannot be told from another, the act ends with this answer, whatever stands there later.
     let lost: ActResult | null = null;
     const follow = (after: ReadSession): void => {
+      const ending = (): ActResult => (isWhole(after.snapshot) ? listGone() : this.readInPart());
       pins = pins.map((pin) => {
         const found = followList(after.snapshot.tree, pin);
-        if (!found.here) lost ??= mayHide(after.snapshot, pin.node.bounds) ? this.readInPart() : listGone();
+        if (!found.here) lost ??= ending();
         return found.pin;
       });
       // A pane stands for the list only while it holds that list and scrolls nothing else.
       const [moved, list] = pins;
-      if (moved && list && !scrollsOnly(moved.node, list.node)) lost ??= listGone();
+      if (moved && list && !scrollsOnly(moved.node, list.node)) lost ??= ending();
     };
     const scrolledNode = (): AdNode | undefined => pins[0]?.node;
 

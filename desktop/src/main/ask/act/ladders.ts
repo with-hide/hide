@@ -251,14 +251,10 @@ const readWhole = (node: AdNode): boolean => !isCut(node) && (node.children ?? [
 /**
  * Whether a read of a window is all of it. One that is not, whatever cut it
  * (its time, its depth limit, rows not loaded), only leaves things out: what
- * it shows is so, and what it does not show is not known to be gone.
+ * it shows is so, and what it does not show is not known to be gone, wherever
+ * the cut part says it stands, since a part need not hold all that is in it.
  */
 export const isWhole = (read: { complete: boolean; tree: AdNode }): boolean => read.complete && readWhole(read.tree);
-
-/** Whether what stood at `place` may be in a part `read` left out: the read stopped short, or a part it cut covers that place (any cut part, when a place is not known). */
-export function mayHide(read: { complete: boolean; tree: AdNode }, place: AdRect | undefined): boolean {
-  return !read.complete || nodesWhere(read.tree, isCut).some(({ bounds }) => !place || !bounds || intersect(bounds, place) !== null);
-}
 
 /**
  * What a box holds and whether that was read: its own `value`, or (for rich
@@ -744,16 +740,23 @@ function shownPages(tree: AdNode): AdNode[] {
 /** Roles of one entry of a list, a table or an outline, and of a cell in it. */
 const ROW_ROLES: ReadonlySet<string> = new Set([...ENTRY_ROLES, "row", "cell"]);
 
-/** Whether what `node` holds is in a row the app itself draws, its own list's or outline's: never in a page, whose form may stand in any list, nor in a form or a dialog, which is a part of its own. */
-const inAppRow = (node: AdNode, above: boolean): boolean => !PAGE_ROLES.has(node.role) && !REGION_ROLES.has(node.role) && (above || ROW_ROLES.has(node.role));
+/** Where a part of a window stands for what its boxes are (`standingIn`): in a row the app itself draws in its own list, in a part of its own, or in neither. */
+type Standing = "row" | "apart" | null;
+
+/**
+ * Where what `node` holds stands, given where `node` does. A page, whose form
+ * may stand in any list, a form and a dialog are parts of their own to the
+ * last thing in them, so a row in one is none of the app's list's.
+ */
+const standingIn = (node: AdNode, at: Standing): Standing => (at === "apart" || PAGE_ROLES.has(node.role) || REGION_ROLES.has(node.role) ? "apart" : at === "row" || ROW_ROLES.has(node.role) ? "row" : null);
 
 /**
  * Whether a box is the name a row of the app's own list goes by (a calendar
  * in Calendar's sidebar, a file in a list), which the app lets be edited in
- * place: a one-line box in such a row (`inAppRow`) is one, and is no draft,
+ * place: a one-line box in such a row (`standingIn`) is one, and is no draft,
  * but while the keyboard is in it.
  */
-const isRowName = (node: AdNode, inRow: boolean): boolean => inRow && node.role === "textfield" && !isSecure(node) && nodesWhere(node, isFocused).length === 0;
+const isRowName = (node: AdNode, at: Standing): boolean => at === "row" && node.role === "textfield" && !isSecure(node) && nodesWhere(node, isFocused).length === 0;
 
 /**
  * Whether a box is an app's own search box with nothing typed in it: one
@@ -832,10 +835,10 @@ export function boxesHold(snapshot: AdSnapshot): BoxesHold {
     if (place === "tab" || node.role === "tab") return "tab";
     return place === "bar" || node === frame.toolbar || isTabRow(node, frame) ? "bar" : null;
   };
-  const walk = (node: AdNode, place: Place, inRow: boolean) => {
+  const walk = (node: AdNode, place: Place, at: Standing) => {
     if (held === "text") return;
     if (isCut(node)) held = "unknown";
-    if (isEditable(node) && node !== frame?.address && !isRowName(node, inRow) && !(place !== "page" && isEmptySearch(node))) {
+    if (isEditable(node) && node !== frame?.address && !isRowName(node, at) && !(place !== "page" && isEmptySearch(node))) {
       const box = readBox(node, place === "page");
       const wordless = node.value === undefined && !node.children?.length && !isSecure(node);
       const sizeless = node.bounds !== undefined && node.bounds.width <= 0 && node.bounds.height <= 0;
@@ -844,9 +847,9 @@ export function boxesHold(snapshot: AdSnapshot): BoxesHold {
       else if (!box.read && !known) held = "unknown";
     }
     const within = placeOf(node, place);
-    for (const child of node.children ?? []) walk(child, within, within !== "page" && inAppRow(node, inRow));
+    for (const child of node.children ?? []) walk(child, within, standingIn(node, at));
   };
-  walk(snapshot.tree, null, false);
+  walk(snapshot.tree, null, null);
   return held;
 }
 
@@ -871,14 +874,14 @@ export const isFocused = (node: AdNode): boolean => (node.states ?? []).includes
 export function findComposer(tree: AdNode, windowBounds: AdRect): AdNode | null {
   let focused: AdNode | null = null;
   let bottom: AdNode | null = null;
-  const walk = (node: AdNode, page: boolean, inRow: boolean) => {
-    if (node.ref_id && isWritable(node) && insideFrame(node, windowBounds) && !isRowName(node, inRow)) {
+  const walk = (node: AdNode, at: Standing) => {
+    if (node.ref_id && isWritable(node) && insideFrame(node, windowBounds) && !isRowName(node, at)) {
       if (isFocused(node) && !focused) focused = node;
       if (isNodeVisible(node, windowBounds) && (!bottom || (node.bounds?.y ?? 0) >= (bottom.bounds?.y ?? 0))) bottom = node;
     }
-    for (const child of node.children ?? []) walk(child, page, !page && inAppRow(node, inRow));
+    for (const child of node.children ?? []) walk(child, standingIn(node, at));
   };
-  for (const root of boxRoots(tree)) walk(root, PAGE_ROLES.has(root.role), false);
+  for (const root of boxRoots(tree)) walk(root, null);
   return focused ?? bottom;
 }
 
