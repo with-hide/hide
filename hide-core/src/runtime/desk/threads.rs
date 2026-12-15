@@ -405,18 +405,21 @@ impl Threads {
             .is_none_or(|store| !store.body_pending(number) && !store.index_pending())
     }
 
-    /// Retry a stalled writer on admission, keeping the refusal until
-    /// there is room for another turn without losing any pending part.
     pub(super) fn history_full(&self, number: u64) -> bool {
-        if let Some(body) = self.body(number)
-            && body.conversation.archive.full()
-        {
-            if let Some(store) = &self.store {
-                store.save_body(body.clone());
-            }
-            return true;
+        self.body(number)
+            .is_some_and(|body| body.conversation.archive.full())
+    }
+
+    /// Retry a stalled writer on admission. Leave the caller's message
+    /// with its owner until the pending batches have been acknowledged.
+    pub(super) fn retry_full_history(&self, number: u64) -> bool {
+        if !self.history_full(number) {
+            return false;
         }
-        false
+        if let (Some(store), Some(body)) = (&self.store, self.body(number)) {
+            store.save_body(body.clone());
+        }
+        true
     }
 
     /// Lets go of thread `number`'s body once it is on disk.

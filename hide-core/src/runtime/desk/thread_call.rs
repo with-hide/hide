@@ -75,6 +75,7 @@ impl Runtime {
             thread,
             before,
             after,
+            wait,
             ..
         } = command
         else {
@@ -85,6 +86,21 @@ impl Runtime {
         }
         if let Some(talker) = self.desk_talker(caller).ok()? {
             self.desk_talk_thread(&talker, *thread).ok()?;
+        }
+        // Most pending waits name the live turn. An unrelated notification
+        // need not copy its body or build a page. Reserved cards occupy an
+        // earlier position, so they still need the archive's placement.
+        if *wait
+            && after.is_none_or(|id| {
+                self.desk.threads.body(*thread).is_some_and(|body| {
+                    !body.conversation.archive.reserved(id) && body.placed_after(id).is_some()
+                })
+            })
+            && self
+                .desk_wait_end_with_history(*thread, *after, None)
+                .is_none()
+        {
+            return None;
         }
         let read = DeskThreadRead {
             thread: Some(*thread),
@@ -345,7 +361,7 @@ impl Runtime {
             return Ok(sent);
         }
         if let Some(thread) = send.thread
-            && self.desk.threads.history_full(thread)
+            && self.desk.threads.retry_full_history(thread)
         {
             return Err("desk_thread_unsaved");
         }
@@ -1715,8 +1731,9 @@ pub(super) mod tests {
         assert!(event(
             &mut runtime,
             "desk_thread_seen",
-            json!({"thread": 1, "through": through})
+            json!({"thread": 1, "through": (1_u64 << 53) - 3})
         ));
+        assert_eq!(runtime.desk.threads.line(1).unwrap().seen, through);
         assert_eq!(rows(&runtime)[0]["unread"], false);
         drop((runtime, received));
 
@@ -3179,6 +3196,18 @@ pub(super) mod tests {
             }
         }
         assert_eq!(read_back, ids);
+        let wait = DeskThreadCommand::Read {
+            thread: 1,
+            before: None,
+            after: Some(after),
+            wait: true,
+            device: None,
+        };
+        assert!(runtime.desk_command_history("", &wait).is_none());
+        assert_eq!(
+            runtime.desk_thread_command("", &wait).unwrap(),
+            json!({"waiting":true})
+        );
         runtime.desk_thread_let_go(loaded);
 
         // An empty term ends it, and a session's section shows again.

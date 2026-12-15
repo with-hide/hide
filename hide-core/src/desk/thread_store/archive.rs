@@ -40,6 +40,11 @@ pub(crate) struct Archive {
     replies: u32,
     pub(super) last_reply_part: u64,
     first_user: Option<u64>,
+    // A stale index must never recreate an already archived question.
+    #[serde(default)]
+    pub(super) closed_ask: u64,
+    #[serde(skip)]
+    pub(super) recovered: bool,
     // An open question/approval remains in the live body. Reserve its
     // position as a one-item part until the answer can be written whole.
     pins: Vec<(u64, u64)>,
@@ -102,6 +107,10 @@ impl Archive {
         self.parts == 0
     }
 
+    pub(crate) fn reserved(&self, id: u64) -> bool {
+        self.pins.iter().any(|&(held, _)| held == id)
+    }
+
     pub(crate) fn full(&self) -> bool {
         self.pending
             .iter()
@@ -118,6 +127,10 @@ impl Archive {
     fn stage(&mut self, number: u64, items: Vec<DeskItem>) {
         for item in &items {
             match item {
+                DeskItem::Ask { id, .. } => {
+                    self.closed_ask = self.closed_ask.max(*id);
+                    continue;
+                }
                 DeskItem::User { id, .. } => {
                     self.first_user.get_or_insert(*id);
                 }
@@ -220,23 +233,30 @@ impl Archive {
                     "thread {thread} part {number} exceeds the read limit"
                 ));
             }
-            // Only an uncommitted part can already exist here, after a
-            // stop or retry. Never replace bytes we couldn't read.
-            if let Some(previous) = read_capped(&path, PART_BYTES)? {
-                decode_part(&previous, thread, number)?;
+            // An interrupted save can leave an unpublished file here.
+            // A retry of the same batch never adds a second file.
+            match read_capped(&path, PART_BYTES) {
+                Ok(Some(previous)) if previous == bytes => {}
+                previous => {
+                    if !matches!(previous, Ok(None)) {
+                        preserve(&path, thread)?;
+                    }
+                    durable(&path, &bytes)?;
+                }
             }
-            durable(&path, &bytes)?;
             let mut pages = BTreeMap::new();
             for item in part.items.iter() {
                 let id = item.id();
                 let page = id / IDS;
                 if let std::collections::btree_map::Entry::Vacant(slot) = pages.entry(page) {
-                    // Both copies have to be readable before we can replace
-                    // either. A damaged map still permits paging via its peer.
-                    let mut entries = locations(&folder, page, false)?;
-                    let spare = locations(&folder, page, true)?;
-                    if entries.is_empty() {
-                        entries = spare;
+                    // A bad copy cannot hold up this thread or the store's
+                    // other leaves. Preserve it before rebuilding from its peer.
+                    let mut entries = Locations::new();
+                    for spare in [true, false] {
+                        match locations(&folder, page, spare) {
+                            Ok(found) => entries.extend(found),
+                            Err(_) => preserve(&map_path(&folder, page, spare), thread)?,
+                        }
                     }
                     slot.insert(entries);
                 }
@@ -251,10 +271,87 @@ impl Archive {
                 durable(&map_path(&folder, page, false), &bytes)?;
                 durable(&map_path(&folder, page, true), &bytes)?;
             }
-            let _ = part.saved.set(());
         }
         Ok(())
     }
+}
+
+pub(super) fn committed(file: &ThreadFile) {
+    if let ThreadFile::Body(body) = file {
+        for part in &body.conversation.archive.pending {
+            let _ = part.saved.set(());
+        }
+    }
+}
+
+fn preserve(path: &Path, thread: u64) -> Result<(), String> {
+    let kept = crate::latest_file::set_aside(path, crate::links::now_ms())?;
+    crate::diagnostic!(serde_json::json!({
+        "component": "desk", "kind": "desk.history_file_preserved",
+        "thread": thread, "file": kept.file_name().and_then(|name| name.to_str()),
+    }));
+    Ok(())
+}
+
+// A directory listing cannot give the complete post, reserved question
+// positions or the ids already assigned in the tail. Keep one reduced
+// body beside the parts, using the same codec and limits. It is never
+// consulted in place of a present but unreadable body.
+const RECOVERY: &str = "recovery.json";
+
+fn save_recovery(dir: &Path, body: &ThreadBody) -> Result<(), String> {
+    let live = &body.conversation;
+    if live.archive.empty() {
+        return Ok(());
+    }
+    let thread = body.number;
+    let path = folder(dir, thread, true)?.join(RECOVERY);
+    let reduced = ThreadBody {
+        number: thread,
+        bot: body.bot.clone(),
+        head: body.head.clone(),
+        conversation: super::Conversation {
+            generation: live.generation,
+            next_id: live.next_id,
+            turns: live.turns,
+            dropped: live.dropped,
+            archive: live.archive.clone(),
+            items: live.items[..live.archive.pins.len()].to_vec(),
+        },
+        queued: Vec::new(),
+        settled_ask: body.settled_ask,
+    };
+    let bytes = super::encode(&ThreadFile::Body(Box::new(reduced)))?;
+    match read_capped(&path, super::BODY_READ_CAP) {
+        Ok(None) => {}
+        Ok(Some(previous)) if previous == bytes => return Ok(()),
+        Ok(Some(previous)) if super::decode_body(&previous, thread).is_ok() => {}
+        _ => preserve(&path, thread)?,
+    }
+    durable(&path, &bytes)
+}
+
+pub(super) fn recover(dir: &Path, thread: u64) -> Result<Option<ThreadBody>, String> {
+    let Some(folder) =
+        below::dir_below(dir, &[&hide_kit::layout::desk_thread_parts(thread)], false)
+            .map_err(|error| format!("thread {thread} history folder: {error}"))?
+    else {
+        return Ok(None);
+    };
+    let bytes = read_capped(&folder.join(RECOVERY), super::BODY_READ_CAP)?
+        .ok_or("missing body and history recovery file")?;
+    let mut body = super::decode_body(&bytes, thread)?;
+    let live = &mut body.conversation;
+    if live.archive.empty() || live.items.len() != live.archive.pins.len() {
+        return Err("invalid thread history recovery file".into());
+    }
+    live.archive.recovered = true;
+    let id = live.next_id();
+    live.items.push(gap(id));
+    crate::diagnostic!(serde_json::json!({
+        "component":"desk", "kind":"desk.thread_body_lost", "thread":thread, "parts":live.archive.parts,
+    }));
+    Ok(Some(body))
 }
 
 fn durable(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -277,7 +374,10 @@ pub(super) fn remove(dir: &Path, thread: u64) -> Result<(), String> {
 pub(super) fn companions(path: &Path, file: Option<&ThreadFile>) -> Result<(), String> {
     let dir = path.parent().ok_or("thread store has no parent")?;
     match file {
-        Some(ThreadFile::Body(body)) => body.conversation.archive.save(dir, body.number),
+        Some(ThreadFile::Body(body)) => {
+            body.conversation.archive.save(dir, body.number)?;
+            save_recovery(dir, body)
+        }
         Some(_) => Ok(()),
         None => {
             let number = path
@@ -312,7 +412,7 @@ fn locations(folder: &Path, page: u64, spare: bool) -> Result<Locations, String>
 }
 
 fn decode_part(bytes: &[u8], thread: u64, number: u64) -> Result<Vec<DeskItem>, String> {
-    let part: Part<Vec<DeskItem>> =
+    let part: Part<Vec<serde_json::Value>> =
         serde_json::from_slice(bytes).map_err(|_| "invalid history part")?;
     if part.thread != thread
         || part.number != number
@@ -321,13 +421,27 @@ fn decode_part(bytes: &[u8], thread: u64, number: u64) -> Result<Vec<DeskItem>, 
     {
         return Err("wrong or incomplete history part".into());
     }
-    Ok(part.items)
+    let items = crate::desk::decode_items(part.items);
+    if items.is_empty() {
+        return Err("no readable items in history part".into());
+    }
+    Ok(items)
 }
 
 // Gap cursors are distinct from the monotonically allocated item ids and
 // exactly representable by a JS reader. They never enter the conversation.
 const GAP_TOP: u64 = (1 << 53) - 1;
+/// Maximum ranges visited in a page, including the anchor and live tail.
 const READ_PARTS: u64 = 6;
+
+fn gap(id: u64) -> DeskItem {
+    DeskItem::Notice {
+        id,
+        notice: DeskNotice::HistoryGap,
+        agent: None,
+        detail: None,
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Window {
@@ -411,12 +525,7 @@ impl ThreadBody {
                 crate::diagnostic!(
                     serde_json::json!({"component":"desk","kind":"desk.history_gap","thread":thread,"part":number,"reason":reason})
                 );
-                Cow::Owned(vec![DeskItem::Notice {
-                    id: GAP_TOP - number,
-                    notice: DeskNotice::HistoryGap,
-                    agent: None,
-                    detail: None,
-                }])
+                Cow::Owned(vec![gap(GAP_TOP - number)])
             }
         }
     }
@@ -467,16 +576,18 @@ impl ThreadBody {
                         && (number > 1
                             || slice[..at].iter().any(|item| item.id() != self.head.item));
                     slice = &slice[at + usize::from(read.after.is_some())..];
-                    let reply = |item: &DeskItem| {
-                        matches!(item, DeskItem::Reply { .. }) && !item.holds_only_its_end()
-                    };
-                    out.has_reply = archive.last_reply_part > start
-                        || slice.iter().any(reply)
-                        || (start < tail && self.conversation.items.iter().any(reply));
                 } else {
                     out.newer = true;
                     slice = &slice[..at];
                 }
+            }
+            if forward && number == start {
+                let reply = |item: &DeskItem| {
+                    matches!(item, DeskItem::Reply { .. }) && !item.holds_only_its_end()
+                };
+                out.has_reply = archive.last_reply_part > start
+                    || slice.iter().any(reply)
+                    || (start < tail && self.conversation.items.iter().any(reply));
             }
             for index in 0..slice.len() {
                 let item = &slice[if forward {

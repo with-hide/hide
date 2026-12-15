@@ -1031,11 +1031,7 @@ impl Runtime {
     pub(super) fn desk_goes(&self, line: &ThreadLine) -> bool {
         // Keep unplaced messages and letters in their owners while a
         // stalled archive is full. A turn already admitted can finish.
-        !self
-            .desk
-            .threads
-            .body(line.number)
-            .is_some_and(|body| body.conversation.archive.full())
+        !self.desk.threads.history_full(line.number)
             && (line.can_go() || (self.desk_owes(line) && self.desk_thread_can_move(line)))
     }
 

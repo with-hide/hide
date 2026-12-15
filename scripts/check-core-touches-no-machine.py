@@ -110,11 +110,11 @@ STORES = {
         "and committed shelf eviction also deletes its owned history",
     ),
     "hide-core/src/latest_file.rs": (
-        8,
+        9,
         "the write and read of a core store that keeps only its latest value "
         "(the saved GitHub answers, the panes held as a draft, the automations), "
         "the one copy a store keeps of the file a schema conversion read, "
-        "the file a store could not read set aside beside it, "
+        "the file a store could not read set aside beside it after checking for collisions, "
         "and the file a store of many files removes after what was handed before it",
     ),
     "hide-core/src/desk/thread_store.rs": (

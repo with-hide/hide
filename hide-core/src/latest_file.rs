@@ -244,6 +244,7 @@ fn write_latest<T>(
 /// waits again, in the same tiers.
 pub(crate) struct LatestFiles<T: Send + 'static> {
     companions: Companions<T>,
+    committed: fn(&T),
     thread: &'static str,
     component: &'static str,
     subject: &'static str,
@@ -473,6 +474,7 @@ impl<T: Send + 'static> LatestFiles<T> {
             subject,
             encode,
             companions: |_, _| Ok(()),
+            committed: |_| {},
             shared: Arc::new(KeyedShared {
                 keyed: Mutex::new(Keyed {
                     queue: Vec::new(),
@@ -488,7 +490,9 @@ impl<T: Send + 'static> LatestFiles<T> {
         }
     }
 
-    pub(crate) fn with_companions(mut self, companions: Companions<T>) -> Self {
+    /// Acknowledge the companion work only after the owning file is replaced.
+    pub(crate) fn with_companions(mut self, companions: Companions<T>, committed: fn(&T)) -> Self {
+        self.committed = committed;
         self.companions = companions;
         self
     }
@@ -566,6 +570,7 @@ impl<T: Send + 'static> LatestFiles<T> {
         }
         let shared = Arc::clone(&self.shared);
         let companions = self.companions;
+        let committed = self.committed;
         let (component, subject, encode) = (self.component, self.subject, self.encode);
         #[cfg(test)]
         let refused = self.refuse_start.load(std::sync::atomic::Ordering::Relaxed);
@@ -576,7 +581,9 @@ impl<T: Send + 'static> LatestFiles<T> {
         } else {
             std::thread::Builder::new()
                 .name(self.thread.to_owned())
-                .spawn(move || write_each(&shared, component, subject, encode, companions))
+                .spawn(move || {
+                    write_each(&shared, component, subject, encode, companions, committed)
+                })
         };
         match started {
             Ok(handle) => {
@@ -623,6 +630,7 @@ fn write_each<T>(
     subject: &str,
     encode: fn(&T) -> Result<Vec<u8>, String>,
     companions: Companions<T>,
+    committed: fn(&T),
 ) {
     loop {
         let waiting = {
@@ -642,7 +650,7 @@ fn write_each<T>(
         };
         let path = &waiting.path;
         let done = companions(path, waiting.value.as_ref()).and_then(|()| match &waiting.value {
-            Some(value) => write(path, value, encode),
+            Some(value) => write(path, value, encode).map(|()| committed(value)),
             None => match std::fs::remove_file(path) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                     Err(format!("could not be removed: {error}"))
@@ -725,6 +733,9 @@ pub(crate) fn set_aside(path: &Path, now_unix_ms: u64) -> Result<PathBuf, String
         .and_then(|name| name.to_str())
         .ok_or("has no file name")?;
     let aside = path.with_file_name(format!("{name}.unreadable-{now_unix_ms}"));
+    if aside.try_exists().map_err(|error| error.to_string())? {
+        return Err("a preserved file already has this name".into());
+    }
     std::fs::rename(path, &aside).map_err(|error| format!("could not be set aside: {error}"))?;
     Ok(aside)
 }

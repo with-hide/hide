@@ -1088,9 +1088,17 @@ impl Runtime {
     /// `seen` of a thread moves forward to `through` (D-16): its unread dot
     /// and a question's Needs You row leave.
     fn desk_thread_seen(&mut self, thread: u64, through: u64) -> bool {
+        // Older phones report the largest visible id, including synthetic
+        // gap cursors. Never let one mark any future reply read.
+        let allocated = self
+            .desk
+            .threads
+            .body(thread)
+            .map(|body| body.conversation.next_id);
         let Some(line) = self.desk.threads.line_mut(thread) else {
             return refused("thread_not_found");
         };
+        let through = through.min(allocated.max(line.newest_read()).unwrap_or(0));
         let ends = line.read_mission_ends();
         if through <= line.seen && !ends {
             return false;

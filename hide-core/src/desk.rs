@@ -918,9 +918,20 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
         turns: u64,
     }
     let loose = Loose::deserialize(deserializer)?;
-    let total = loose.items.len();
-    let items: Vec<DeskItem> = loose
-        .items
+    Ok(Conversation {
+        generation: loose.generation,
+        items: decode_items(loose.items),
+        dropped: loose.dropped,
+        archive: loose.archive,
+        next_id: loose.next_id,
+        turns: loose.turns,
+    })
+}
+
+/// The live tail and older parts tolerate the same future item kinds.
+fn decode_items(values: Vec<serde_json::Value>) -> Vec<DeskItem> {
+    let total = values.len();
+    let items: Vec<DeskItem> = values
         .into_iter()
         .filter_map(|item| serde_json::from_value(item).ok())
         .collect();
@@ -930,14 +941,7 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
             "dropped": total - items.len(),
         }));
     }
-    Ok(Conversation {
-        generation: loose.generation,
-        items,
-        dropped: loose.dropped,
-        archive: loose.archive,
-        next_id: loose.next_id,
-        turns: loose.turns,
-    })
+    items
 }
 
 impl Conversation {

@@ -989,12 +989,13 @@ impl ThreadLine {
     /// its ask never reached the index. Whether either changed (review
     /// round 2, S3).
     pub(crate) fn settle_ask(&mut self, body: &mut ThreadBody) -> bool {
-        let mut changed = false;
-        if self
-            .ask
-            .as_ref()
-            .is_some_and(|ask| ask.item <= body.settled_ask)
-        {
+        let mut changed = std::mem::take(&mut body.conversation.archive.recovered);
+        if changed {
+            self.summarize(body);
+            self.line_since_ms = None;
+        }
+        let settled = body.settled_ask.max(body.conversation.archive.closed_ask);
+        if self.ask.as_ref().is_some_and(|ask| ask.item <= settled) {
             self.ask = None;
             changed = true;
         }
@@ -1289,7 +1290,7 @@ impl ThreadStore {
             dir,
             bots,
             files: LatestFiles::new("hide-desk-threads-save", "desk", "desk_threads", encode)
-                .with_companions(archive::companions),
+                .with_companions(archive::companions, archive::committed),
         }
     }
 
@@ -1370,9 +1371,13 @@ impl ThreadStore {
 pub(crate) fn read_body(dir: &Path, number: u64) -> Result<Option<ThreadBody>, String> {
     let path = hide_kit::layout::desk_thread_file(dir, number);
     let Some(bytes) = read_capped(&path, BODY_READ_CAP)? else {
-        return Ok(None);
+        return archive::recover(dir, number);
     };
-    let file: File<ThreadBody> = serde_json::from_slice(&bytes)
+    decode_body(&bytes, number).map(Some)
+}
+
+fn decode_body(bytes: &[u8], number: u64) -> Result<ThreadBody, String> {
+    let file: File<ThreadBody> = serde_json::from_slice(bytes)
         .map_err(|error| format!("could not decode thread {number}: {error}"))?;
     if !matches!(file.schema_version, SCHEMA_VERSION | PAGED_BODY) {
         return Err(format!("unknown thread schema {}", file.schema_version));
@@ -1387,7 +1392,7 @@ pub(crate) fn read_body(dir: &Path, number: u64) -> Result<Option<ThreadBody>, S
     if body.number != number {
         return Err(format!("holds thread {} instead", body.number));
     }
-    Ok(Some(body))
+    Ok(body)
 }
 
 impl ThreadBody {
@@ -1780,7 +1785,7 @@ fn write(path: &Path, file: &ThreadFile) -> Result<(), String> {
     archive::companions(path, Some(file))?;
     let bytes = encode(file)?;
     hide_platform::fs::atomic::write_file(path, &bytes, hide_platform::fs::Access::Private)
-        .map(|_| ())
+        .map(|_| archive::committed(file))
         .map_err(|error| format!("{} could not be written: {error}", path.display()))
 }
 
