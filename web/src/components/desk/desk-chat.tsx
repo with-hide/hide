@@ -280,7 +280,7 @@ const WINDOW_BUBBLE = "max-w-[calc(var(--size-control)*10)] rounded-dialog round
  */
 export function PickedPicture({ src }: { src: string }) {
   return (
-    <span className="relative block max-h-[calc(var(--size-control)*4)] w-[calc(var(--size-control)*6)] max-w-full overflow-hidden rounded-md bg-card mask-b-from-60%" data-ask-picture="true">
+    <span className="relative block max-h-[calc(var(--size-control)*4)] w-[calc(var(--size-control)*6)] max-w-full overflow-hidden rounded-md bg-card mask-b-from-70%" data-ask-picture="true">
       <img src={src} alt="" className="block min-h-(--size-control) w-full object-cover object-left-top" />
       <span aria-hidden="true" className="absolute inset-0 rounded-md inset-ring inset-ring-border" />
     </span>
