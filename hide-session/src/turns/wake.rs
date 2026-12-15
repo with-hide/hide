@@ -452,13 +452,7 @@ pub(crate) fn antigravity(step: &Value) -> Result<Option<TurnMark>, SkipReason> 
             }),
         );
     }
-    if step.get("type").and_then(Value::as_str) == Some("SYSTEM_MESSAGE")
-        && step.get("source").and_then(Value::as_str) == Some("SYSTEM")
-        && let Some((sender, content)) = step
-            .get("content")
-            .and_then(Value::as_str)
-            .and_then(agy_message)
-    {
+    if let Some((sender, content)) = agy_message(step) {
         match sender {
             AGY_SYSTEM if content.starts_with(AGY_ALL_STOPPED) => {
                 push(&mut marks, Some(WakeMark::Boot));
@@ -484,9 +478,17 @@ fn agy_expiry(step: &Value, description: &str) -> Option<Option<u64>> {
     Some(Some(at.saturating_add(ms)))
 }
 
-/// The sender and the text of the message a system step carries, from the
-/// line that opens with `[Message]`.
-fn agy_message(content: &str) -> Option<(&str, &str)> {
+/// The sender and the text of the message agy hands the agent in a system
+/// step it wrote itself, from the line that opens with `[Message]`: the one
+/// reading of a message, which the wait and the conversation's end line both
+/// take. A step a hook injected (`SYSTEM_SDK`) that quotes one says nothing.
+pub(crate) fn agy_message(step: &Value) -> Option<(&str, &str)> {
+    if step.get("type").and_then(Value::as_str) != Some("SYSTEM_MESSAGE")
+        || step.get("source").and_then(Value::as_str) != Some("SYSTEM")
+    {
+        return None;
+    }
+    let content = step.get("content").and_then(Value::as_str)?;
     let (at, _) = content
         .match_indices(AGY_MESSAGE)
         .find(|(at, _)| *at == 0 || content[..*at].ends_with('\n'))?;
