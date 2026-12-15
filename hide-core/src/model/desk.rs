@@ -1181,6 +1181,11 @@ pub struct DeskQueuedMessage {
     /// along (review N1, N3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hotkey: Option<DeskHotkeyAsk>,
+    /// Its turn's place in the order its conversation's turns started, for
+    /// a message put back in line because its agent never took it: its next
+    /// start is that same turn. None for one that never started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<u64>,
 }
 
 /// What a hotkey message carries for `hide app` (`DeskQueuedMessage::hotkey`).
@@ -3069,6 +3074,18 @@ pub struct DeskPicked {
     pub pid: i64,
     pub window_id: String,
     pub title: String,
+}
+
+/// What `hide app` acts for when a Desk seat calls it (mission-156
+/// round 2): the seat's thread, the window its conversation was last asked
+/// over (the default target), and the place of the turn under way in the
+/// order the conversation's turns started, when an operator's message began
+/// it: reads and the write lock are bound to that turn until a later one.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DeskCallerConversation {
+    pub thread: u64,
+    pub picked: Option<DeskPicked>,
+    pub turn: Option<u64>,
 }
 
 /// The most of one [`DeskPicked`] field, in bytes.

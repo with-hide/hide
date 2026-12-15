@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWindow } from "../agentDesktop";
 import { ActHost, actHostCall, type ActReader } from "./actHost";
-import { isActResult, type ActPicked, type ActReadView, type ActResult } from "./contract";
-import { findScrollContainer, findScrollbar, fitReadView, nextScrollbarValue, resolveTargetWindow } from "./ladders";
+import { isActResult, parseActRequest, type ActPicked, type ActReadView, type ActResult } from "./contract";
+import { buildReadView, findSameNode, findScrollContainer, findScrollbar, fitReadView, isWritable, listAround, nextScrollbarValue, readBox, resolveTargetWindow } from "./ladders";
+import { runScreenStep, screenStep, type HeadedTool } from "../physical/step";
 import { msaaCommand, powershellArgs, wheelCommand, type WinBackgroundFallback } from "./winMsaa";
 
 const WINDOW_SLACK: AdWindow = { id: "w-100", title: "Self DM", app_name: "Slack", pid: 500, bounds: { x: 0, y: 0, width: 800, height: 600 }, is_focused: false, visible: true };
@@ -12,6 +13,15 @@ const SLACK_PICKED: ActPicked = { app: "Slack", pid: 500, windowId: "w-100", tit
 type Mode = "ok" | "silent_noop" | "unsupported";
 
 type FakeWorld = {
+  /** Reshapes each read as an app draws it (a nested editor, a combobox, a cut part). */
+  change?: (snapshot: AdSnapshot) => void;
+  /** The refs every value write and every scroll went to. */
+  writes: string[];
+  scrolls: string[];
+  /** Where each background wheel went. */
+  wheelPoints: { x: number; y: number }[];
+  /** Focusing a box fails, as on an app that refuses it. */
+  failFocus: boolean;
   windows: AdWindow[];
   /** macOS window order front to back, or null when it could not be read. */
   stack: number[] | null;
@@ -163,6 +173,10 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     readCost: 0,
     actCost: 0,
     childBudgets: [],
+    writes: [],
+    scrolls: [],
+    wheelPoints: [],
+    failFocus: false,
     ...overrides,
   };
 }
@@ -266,10 +280,13 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
     actSnapshot: async (windowId, _home, ms) => {
       world.childBudgets.push({ at: clock.now, ms: ms ?? Number.POSITIVE_INFINITY });
       clock.now += world.readCost;
-      return buildSnapshot(world, windowId);
+      const snapshot = buildSnapshot(world, windowId);
+      world.change?.(snapshot);
+      return snapshot;
     },
     actSetValue: async (ref, value, _home, ms) => {
       await acting(ms ?? 0);
+      world.writes.push(ref);
       if (ref.endsWith(":sb1")) {
         if (world.scrollbarMode === "unsupported") throw new AgentDesktopError("read", "ACTION_NOT_SUPPORTED");
         world.scrollbarValue = value;
@@ -320,6 +337,7 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
     actFocus: async (ref, _home, ms) => {
       await acting(ms ?? 0);
       world.focusCalls.push(ref);
+      if (world.failFocus) throw new AgentDesktopError("read", "ACTION_NOT_SUPPORTED");
       world.lagShown = undefined;
       if (ref.endsWith(":e2")) world.focus = "field";
       return {};
@@ -330,7 +348,8 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
       world.itemShown = true;
       return {};
     },
-    actScroll: async (_ref, _direction, _amount, _home, ms) => {
+    actScroll: async (ref, _direction, _amount, _home, ms) => {
+      world.scrolls.push(ref);
       await acting(ms ?? 0);
       if (world.scrollContainerMode === "unsupported") throw new AgentDesktopError("read", "ACTION_NOT_SUPPORTED");
       world.scrollTop += world.pageScrolls ? 700 : 100;
@@ -366,7 +385,8 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
             if (world.msaaMode === "ok") world.fieldValue = value;
             return "ok";
           },
-          postWheel: async () => {
+          postWheel: async (_windowId, point) => {
+            world.wheelPoints.push(point);
             if (world.wheelMode === "ok") world.scrollTop += 90;
             return true;
           },
@@ -600,20 +620,24 @@ describe("ActHost", () => {
     }
   });
 
-  it("presses nothing in a window while a draft Hide wrote waits in its box: an unlabelled send button, a key, until the box is emptied", async () => {
+  it("presses nothing in a window while a draft Hide wrote waits in its box: an unlabelled send button, a key, until the operator's next message with the box emptied", async () => {
     const { act, world } = makeHarness({ sendName: "↑" });
-    const read = ok(await act({ conversationId: "thread:9", action: { kind: "read" } }));
-    ok(await act({ conversationId: "thread:9", action: { kind: "fill", ref: refOf(read.read, "Message"), text: "초안" } }));
-    const fresh = ok(await act({ conversationId: "thread:9", action: { kind: "read" } }));
-    expect(await act({ conversationId: "thread:9", action: { kind: "click", ref: refOf(fresh.read, "↑") } })).toMatchObject({ status: "refused", code: "draft_pending" });
-    expect(await act({ conversationId: "thread:9", action: { kind: "press", key: "space" } })).toMatchObject({ status: "refused", code: "draft_pending" });
+    const turn = { conversationId: "thread:9", turn: 1 };
+    const read = ok(await act({ ...turn, action: { kind: "read" } }));
+    ok(await act({ ...turn, action: { kind: "fill", ref: refOf(read.read, "Message"), text: "초안" } }));
+    const fresh = ok(await act({ ...turn, action: { kind: "read" } }));
+    expect(await act({ ...turn, action: { kind: "click", ref: refOf(fresh.read, "↑") } })).toMatchObject({ status: "refused", code: "draft_pending" });
+    expect(await act({ ...turn, action: { kind: "press", key: "space" } })).toMatchObject({ status: "refused", code: "draft_pending" });
     expect(world.clickCalls).toEqual([]);
     expect(world.pressCalls).toEqual([]);
     expect(world.messages).toEqual(["hello"]);
-    // The operator sent it themselves: the window is free again.
+    // The operator sent it themselves: the same turn still presses nothing there, their next message frees the window.
     world.fieldValue = "";
-    const after = ok(await act({ conversationId: "thread:9", action: { kind: "read" } }));
-    expect(ok(await act({ conversationId: "thread:9", action: { kind: "click", ref: refOf(after.read, "Emoji") } }))).toMatchObject({ via: "ax_press" });
+    const same = ok(await act({ ...turn, action: { kind: "read" } }));
+    expect(await act({ ...turn, action: { kind: "click", ref: refOf(same.read, "Emoji") } })).toMatchObject({ status: "refused", code: "draft_pending" });
+    const next = { conversationId: "thread:9", turn: 2 };
+    const after = ok(await act({ ...next, action: { kind: "read" } }));
+    expect(ok(await act({ ...next, action: { kind: "click", ref: refOf(after.read, "Emoji") } }))).toMatchObject({ via: "ax_press" });
   });
 
   it("presses nothing in a window whose box holds text now, whoever wrote it and however it got there, or whose box cannot be read", async () => {
@@ -886,4 +910,796 @@ describe("ActHost", () => {
     expect(cut.dropped.bytes).toBe(400 - cut.pieces.length);
     expect(fitReadView(view, 10_000_000)).toBe(view);
   });
+});
+
+// Mission-156 round 2, act-recheck c1 on main after #3981: each case below
+// failed there (a fake app counts every send, write, scroll and key) and
+// holds the class it stands for, not the one shape found.
+describe("ActHost after a write and around drafts", () => {
+  const conversation = { conversationId: "thread:1" };
+  const readNow = async (harness: Harness): Promise<ActReadView> => ok(await harness.act({ ...conversation, action: { kind: "read" } })).read;
+  /** The composer box in a read, inside the page when the window shows one. */
+  const composer = (snapshot: AdSnapshot): AdNode => {
+    const root = snapshot.tree.children!.find((node) => node.role === "webarea" || node.role === "document") ?? snapshot.tree;
+    return root.children!.find((node) => node.name === "Composer")!.children![0]!;
+  };
+  const presses = (world: FakeWorld) => world.clickCalls.length + world.pressCalls.length;
+
+  // Anything not positively empty, or not read whole, stops a press and a key in the window.
+  const unknownOrDraft: Record<string, (snapshot: AdSnapshot) => void> = {
+    "an incomplete read": (snapshot) => {
+      snapshot.complete = false;
+    },
+    "a box cut at the depth limit": (snapshot) => {
+      composer(snapshot).subtree_truncated = true;
+    },
+    "a box with rows not loaded": (snapshot) => {
+      composer(snapshot).children = [{ role: "group", children_count: 1 }];
+    },
+    "a box with no value and an empty group": (snapshot) => {
+      composer(snapshot).children = [{ role: "group" }];
+    },
+    "a box with words": (snapshot) => {
+      composer(snapshot).value = "x";
+    },
+    "words in a group under a blank value": (snapshot) => {
+      Object.assign(composer(snapshot), { value: " \n ", children: [{ role: "group", children: [{ role: "statictext", name: "x" }] }] });
+    },
+    "a page cut at the depth limit": (snapshot) => {
+      snapshot.tree.children![1]!.subtree_truncated = true;
+    },
+  };
+  for (const [shape, change] of Object.entries(unknownOrDraft)) {
+    for (const kind of ["press", "click"] as const) {
+      it(`refuses a ${kind} beside ${shape}`, async () => {
+        const harness = makeHarness({ browser: true, change });
+        await readNow(harness);
+        const result = await harness.act({ ...conversation, action: kind === "press" ? { kind, key: "space" } : { kind, ref: "@s1:e3" } });
+        expect([result.status, result.status === "refused" && result.code, presses(harness.world)]).toEqual(["refused", "draft_pending", 0]);
+      });
+    }
+  }
+
+  it("reads a box's runs as written, spaces and all, and knows which words it cannot rebuild", () => {
+    expect(readBox({ role: "edit", value: " \n ", children: ["a", " ", "  ", "b"].map((value) => ({ role: "text", value })) })).toEqual({ text: "a   b", read: true, exact: true });
+    expect(readBox({ role: "edit", value: "\n", children: [{ role: "text", children: [{ role: "statictext", value: "x" }] }] })).toEqual({ text: "x", read: true, exact: true });
+    expect(readBox({ role: "edit", value: "\n", children: [{ role: "link", name: "x" }] })).toEqual({ text: "x", read: true, exact: false });
+  });
+
+  // An unlabelled send button beside a draft the read shows, in each shape an editor hands it.
+  const drafts: Record<string, (box: AdNode) => void> = {
+    "a run inside a run": (box) => {
+      box.value = "\n";
+      box.children = [{ role: "text", children: [{ role: "statictext", value: "x" }] }];
+    },
+    "a link's name": (box) => {
+      box.value = "\n";
+      box.children = [{ role: "link", name: "x" }];
+    },
+    "an editable combobox": (box) => {
+      box.role = "combobox";
+    },
+  };
+  for (const [shape, draft] of Object.entries(drafts)) {
+    it(`never presses an unlabelled send button beside a draft in ${shape}`, async () => {
+      const harness = makeHarness({ browser: true, fieldValue: "x", sendName: "↑", change: (snapshot) => draft(composer(snapshot)) });
+      const view = await readNow(harness);
+      expect(view.pieces.some((piece) => piece.text === "x" || piece.value === "x")).toBe(true);
+      const result = await harness.act({ ...conversation, action: { kind: "click", ref: "@s1:e4" } });
+      expect([harness.world.clickCalls.length, harness.world.messages.length, result.status, result.status === "refused" && result.code]).toEqual([0, 1, "refused", "draft_pending"]);
+    });
+  }
+
+  it("refuses a key beside a fresh draft in an editable combobox of a Windows page", async () => {
+    const harness = makeHarness(
+      {
+        browser: true,
+        fieldValue: "x",
+        change: (snapshot) => {
+          composer(snapshot).role = "combobox";
+          snapshot.tree.children![1]!.role = "document";
+        },
+      },
+      "win32",
+    );
+    const result = await harness.act({ ...conversation, action: { kind: "press", key: "space" } });
+    expect([harness.world.pressCalls.length, result.status, result.status === "refused" && result.code]).toEqual([0, "refused", "draft_pending"]);
+  });
+
+  it("locks the window it wrote into for the turn, whatever a read shows after: a late page and a failed focus", async () => {
+    const harness = makeHarness({ browser: true, sendName: "↑", pageLags: true, failFocus: true, focus: "none" });
+    ok(await harness.act({ ...conversation, turn: 7, action: { kind: "read" } }));
+    const written = await harness.act({ ...conversation, turn: 7, action: { kind: "fill", ref: "@s1:e2", text: "x" } });
+    // The box holds the text, but the page still shows it empty and the box could not be focused.
+    expect([written.status, harness.world.fieldValue, harness.world.focusCalls.length]).toEqual(["needs_physical", "x", 1]);
+    const later = ok(await harness.act({ ...conversation, turn: 7, action: { kind: "read" } })).read;
+    for (const action of [{ kind: "click", ref: refOf(later, "↑") }, { kind: "press", key: "escape" }]) {
+      expect(await harness.act({ ...conversation, turn: 7, action })).toMatchObject({ status: "refused", code: "draft_pending" });
+    }
+    // Another conversation is held off that window too, and scrolling and reading go on.
+    expect(await harness.act({ conversationId: "thread:2", action: { kind: "press", key: "escape" } })).toMatchObject({ status: "refused", code: "draft_pending" });
+    expect(await harness.act({ ...conversation, turn: 7, action: { kind: "scroll", direction: "down" } })).not.toMatchObject({ status: "refused" });
+    expect([harness.world.clickCalls, harness.world.pressCalls, harness.world.messages]).toEqual([[], [], ["hello"]]);
+    // The operator's next message ends the turn and its lock; the window is judged as it reads then.
+    harness.world.fieldValue = "";
+    harness.world.lagShown = undefined;
+    const next = ok(await harness.act({ ...conversation, turn: 8, action: { kind: "read" } })).read;
+    expect(await harness.act({ ...conversation, turn: 8, action: { kind: "click", ref: refOf(next, "Emoji") } })).toMatchObject({ status: "ok" });
+  });
+
+  it("tells a screen step what a window holds by the same judge its own presses use: the lock first, then the boxes", async () => {
+    const harness = makeHarness();
+    const slack = { id: "w-100", pid: 500 };
+    const snapshot = (value: string): AdSnapshot => ({ app: "Slack", snapshot_id: "s", complete: true, tree: { role: "window", children: [{ role: "textfield", value }] } });
+    expect([harness.host.windowHolds(slack, snapshot("")), harness.host.windowHolds(slack, snapshot("x"))]).toEqual(["empty", "text"]);
+    // The agent was asked about a click, then wrote: the click the operator allows meanwhile finds the window locked, though its box reads empty.
+    await harness.act({ ...conversation, turn: 5, action: { kind: "type", text: "x" } });
+    harness.world.fieldValue = "";
+    expect(harness.host.windowHolds(slack, snapshot(""))).toBe("written");
+    // Another app that took the window's number is another window.
+    expect(harness.host.windowHolds({ id: "w-100", pid: 999 }, snapshot(""))).toBe("empty");
+    ok(await harness.act({ ...conversation, turn: 6, action: { kind: "read" } }));
+    expect(harness.host.windowHolds(slack, snapshot(""))).toBe("empty");
+  });
+
+  it("keeps a lock through an earlier or no turn number, and a pane's for as long as its window is open", async () => {
+    const harness = makeHarness();
+    await harness.act({ ...conversation, turn: 9, action: { kind: "type", text: "x" } });
+    // The box reads empty again (the operator cleared it): the lock holds all the same.
+    harness.world.fieldValue = "";
+    for (const turn of [9, 3, undefined]) {
+      expect(await harness.act({ ...conversation, turn, action: { kind: "press", key: "escape" } }), String(turn)).toMatchObject({ status: "refused", code: "draft_pending" });
+    }
+    const pane = makeHarness();
+    await pane.act({ conversationId: "pane:h1:p1", action: { kind: "type", text: "x" } });
+    pane.world.fieldValue = "";
+    expect(await pane.act({ conversationId: "pane:h1:p1", action: { kind: "press", key: "escape" } })).toMatchObject({ status: "refused", code: "draft_pending" });
+  });
+
+  it("refuses a write past the lock cap rather than letting a lock go, and lets go of the locks of closed windows", async () => {
+    const harness = makeHarness({ stack: null });
+    const windows = Array.from({ length: 64 }, (_, index) => ({ ...WINDOW_SLACK, id: `w-${1000 + index}`, pid: 2000 + index }));
+    for (const window of windows) {
+      harness.world.windows = [window];
+      const picked: ActPicked = { app: "Slack", pid: window.pid, windowId: window.id, title: window.title };
+      expect(await harness.act({ conversationId: "pane:h1:p1", picked, action: { kind: "type", text: "x" } })).toMatchObject({ status: "ok" });
+    }
+    const extra = { ...WINDOW_SLACK, id: "w-3000", pid: 4000 };
+    harness.world.windows = [...windows, extra];
+    const fresh: ActPicked = { app: "Slack", pid: extra.pid, windowId: extra.id, title: extra.title };
+    expect(await harness.act({ conversationId: "pane:h1:p2", picked: fresh, action: { kind: "type", text: "x" } })).toMatchObject({ status: "refused", code: "busy" });
+    expect(harness.events.some((event) => event.name === "ask.act.locks_full")).toBe(true);
+    // One locked window closed: its lock goes, and the write finds room.
+    harness.world.windows = [...windows.slice(1), extra];
+    expect(await harness.act({ conversationId: "pane:h1:p2", picked: fresh, action: { kind: "type", text: "x" } })).toMatchObject({ status: "ok" });
+  });
+
+  for (const kind of ["fill", "type"] as const) {
+    it(`writes nothing first when the ${kind} ref's box cannot be told from another`, async () => {
+      const harness = makeHarness({ twin: true });
+      await readNow(harness);
+      const result = await harness.act({ ...conversation, action: { kind, ref: "@s1:e2", text: "x" } });
+      expect([result.status, harness.world.writes.length + harness.world.typeRefs.length]).toEqual(["refused", 0]);
+    });
+  }
+
+  it("types and fills only into a box: never into a send control or a button", async () => {
+    const harness = makeHarness({ focus: "send", fieldValue: "x", typeMode: "unsupported", setValueMode: "unsupported" });
+    await readNow(harness);
+    for (const action of [{ kind: "type", ref: "@s1:e4", text: " " }, { kind: "fill", ref: "@s1:e3", text: "x" }]) {
+      expect(await harness.act({ ...conversation, action })).toMatchObject({ status: "refused", code: "element_not_found" });
+    }
+    expect([harness.world.typeRefs.length, harness.world.writes.length, harness.world.clickCalls.length]).toEqual([0, 0, 0]);
+  });
+
+  it("writes typed text over the whole box only when it can rebuild the box's words", async () => {
+    const nested = makeHarness({
+      browser: true,
+      fieldValue: "x",
+      typeMode: "unsupported",
+      change: (snapshot) => {
+        const box = composer(snapshot);
+        box.children = [{ role: "text", children: [{ role: "statictext", value: box.value }] }];
+        box.value = "\n";
+      },
+    });
+    await readNow(nested);
+    await nested.act({ ...conversation, action: { kind: "type", ref: "@s1:e2", text: "y" } });
+    expect(nested.world.fieldValue).toBe("xy");
+    const linked = makeHarness({
+      browser: true,
+      fieldValue: "x",
+      typeMode: "unsupported",
+      change: (snapshot) => {
+        const box = composer(snapshot);
+        box.children = [{ role: "link", name: box.value }];
+        box.value = "\n";
+      },
+    });
+    await readNow(linked);
+    expect(await linked.act({ ...conversation, action: { kind: "type", ref: "@s1:e2", text: "y" } })).toMatchObject({ status: "needs_physical", physical: { kind: "type" } });
+    expect([linked.world.fieldValue, linked.world.writes]).toEqual(["x", []]);
+  });
+
+  it("stops before a write when the box's description changed, and never hands a point for it", async () => {
+    const harness = makeHarness(
+      {
+        setValueMode: "unsupported",
+        change: (snapshot) => {
+          composer(snapshot).description = snapshot.snapshot_id === "s1" ? "a" : "b";
+        },
+      },
+      "win32",
+    );
+    await readNow(harness);
+    expect(await harness.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "x" } })).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect([harness.world.msaaBounds.length, harness.world.writes.length]).toEqual([0, 0]);
+  });
+
+  it("never scrolls a list's twin when the list it pinned is gone", async () => {
+    const harness = makeHarness({
+      scrollToMode: "unsupported",
+      change: (snapshot) => {
+        const [messages, channels] = snapshot.tree.children!;
+        messages!.name = channels!.name = "";
+        if (snapshot.snapshot_id !== "s1") snapshot.tree.children!.shift();
+      },
+    });
+    await readNow(harness);
+    expect(await harness.act({ ...conversation, action: { kind: "scroll", ref: "@s1:e9" } })).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect([harness.world.scrolls, harness.world.writes]).toEqual([[], []]);
+  });
+
+  it("never scrolls another list for a page's element that sits in no list", async () => {
+    const harness = makeHarness({ browser: true, rowOutsideList: true, scrollToMode: "unsupported", scrollContainerMode: "unsupported" });
+    await readNow(harness);
+    expect(await harness.act({ ...conversation, action: { kind: "scroll", ref: "@s1:e9" } })).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect([harness.world.scrolls, harness.world.writes]).toEqual([[], []]);
+  });
+
+  it("stops before another scroll when the list it scrolled was replaced by one of another name", async () => {
+    const harness = makeHarness({ scrollToMode: "unsupported", listSwapAfterAct: true });
+    await readNow(harness);
+    expect(await harness.act({ ...conversation, action: { kind: "scroll", ref: "@s1:e9" } })).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect(harness.world.scrolls).toEqual([]);
+  });
+
+  for (const kind of ["click", "fill", "press", "type"] as const) {
+    it(`refuses a ${kind} by ref once the window's number belongs to another app`, async () => {
+      const harness = makeHarness();
+      await readNow(harness);
+      harness.world.windows[0] = { ...WINDOW_SLACK, pid: 999, app_name: "Another" };
+      const action = kind === "click" ? { kind, ref: "@s1:e3" } : kind === "press" ? { kind, ref: "@s1:e2", key: "space" } : { kind, ref: "@s1:e2", text: "x" };
+      const result = await harness.act({ ...conversation, action });
+      const world = harness.world;
+      expect([world.writes.length + world.clickCalls.length + world.typeRefs.length + world.pressCalls.length, result.status]).toEqual([0, "refused"]);
+    });
+  }
+
+  it("binds a read's refs to its turn and to the window the conversation was asked over then", async () => {
+    const harness = makeHarness();
+    ok(await harness.act({ ...conversation, turn: 4, action: { kind: "read" } }));
+    // The next message asked over Calendar: Slack's refs are the earlier turn's.
+    const calendar: ActPicked = { app: "Calendar", pid: 600, windowId: "w-200", title: "Calendar" };
+    expect(await harness.act({ ...conversation, picked: calendar, action: { kind: "fill", ref: "@s1:e2", text: "x" } })).toMatchObject({ status: "refused", code: "stale_ref" });
+    ok(await harness.act({ ...conversation, turn: 4, action: { kind: "read" } }));
+    expect(await harness.act({ ...conversation, turn: 5, action: { kind: "fill", ref: "@s2:e2", text: "x" } })).toMatchObject({ status: "refused", code: "stale_ref" });
+    expect(harness.world.writes).toEqual([]);
+    // A window named by app keeps its refs whatever the conversation's own window.
+    ok(await harness.act({ ...conversation, turn: 5, target: { app: "Slack" }, action: { kind: "read" } }));
+    expect(await harness.act({ ...conversation, turn: 5, picked: calendar, action: { kind: "fill", ref: "@s3:e2", text: "x" } })).toMatchObject({ status: "ok" });
+  });
+
+  it("acts by default on each turn's own window, and on none once a turn carries none", async () => {
+    const harness = makeHarness();
+    const a = await readNow(harness);
+    const b = ok(await harness.act({ ...conversation, picked: { app: "Calendar", pid: 600, windowId: "w-200", title: "Calendar" }, action: { kind: "read" } }));
+    const none = await harness.act({ ...conversation, picked: null, action: { kind: "read" } });
+    expect([a.window.id, b.read.window.id, none.status === "refused" && none.code]).toEqual(["w-100", "w-200", "no_target"]);
+  });
+
+  it("refuses a fresh read once the window's number belongs to another process", async () => {
+    const harness = makeHarness();
+    harness.world.windows[0] = { ...WINDOW_SLACK, pid: 999 };
+    expect(await harness.act({ ...conversation, action: { kind: "read" } })).toMatchObject({ status: "refused", code: "window_not_found" });
+  });
+
+  it("takes text up to 16000 bytes and a turn number only as a whole number", () => {
+    for (const kind of ["fill", "type"] as const) {
+      const text = `${"가".repeat(5333)}x`;
+      const accepts = (body: string) => parseActRequest({ ...conversation, action: { kind, ref: "@a", text: body } }) !== null;
+      expect([Buffer.byteLength(text), accepts(text), accepts(`${text}x`)]).toEqual([16_000, true, false]);
+    }
+    expect(parseActRequest({ ...conversation, turn: 12, action: { kind: "read" } })).toMatchObject({ turn: 12 });
+    for (const turn of [-1, 1.5, "12"]) expect(parseActRequest({ ...conversation, turn, action: { kind: "read" } })).toBeNull();
+  });
+
+  it("keeps a read within its byte cap counting every byte, the count of what was cut included", () => {
+    const max = 256 * 1024;
+    const window = { ...WINDOW_SLACK, bounds: WINDOW_SLACK.bounds! };
+    const runs = Array.from({ length: 6000 }, () => ({ role: "statictext", value: "a" }));
+    const snapshot: AdSnapshot = { app: "a", snapshot_id: "s", complete: true, tree: { role: "window", children: runs } };
+    const view = () => buildReadView({ snapshot, window, unit: "point", readAt: 1, readId: "r-1", displays: [window.bounds] });
+    const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+    // Grow the last run until the read sits just under the cap before its count of cuts is added.
+    const room = max - 1 - bytes({ ...fitReadView(view(), max), dropped: {} });
+    expect(room).toBeGreaterThanOrEqual(0);
+    runs.at(-1)!.value += "a".repeat(room);
+    const cut = fitReadView(view(), max);
+    expect(cut.dropped.bytes).toBeGreaterThan(0);
+    expect(bytes(cut)).toBeLessThanOrEqual(max);
+  });
+
+  // Round 1 of #3993's review: each stands for one way a write, a scroll or a lock still missed.
+  const typesUnsupported = { fieldValue: "ab", typeMode: "unsupported" as const };
+  const typeInto = async (harness: Harness, ref = "@s1:e2", text = "z") => {
+    await readNow(harness);
+    return harness.act({ ...conversation, action: { kind: "type", ref, text } });
+  };
+
+  it("never writes over a box whose read left a part of it out", async () => {
+    for (const cut of [{ subtree_truncated: true }, { children_count: 2 }]) {
+      const harness = makeHarness({
+        ...typesUnsupported,
+        change: (snapshot) => {
+          const box = composer(snapshot);
+          Object.assign(box, { children: [{ role: "statictext", value: box.value!.slice(0, 1) }], value: "\n", ...cut });
+        },
+      });
+      expect(await typeInto(harness)).toMatchObject({ status: "needs_physical", physical: { kind: "type" } });
+      expect([harness.world.writes, harness.world.fieldValue]).toEqual([[], "ab"]);
+    }
+    // Nor one in a read that stopped short, its own words given or not, at the first write over it or at the next.
+    for (const from of ["typeRefs", "writes"] as const) {
+      const harness = makeHarness(
+        {
+          ...typesUnsupported,
+          setValueMode: "unsupported",
+          change: (snapshot) => {
+            snapshot.complete = harness.world[from].length === 0;
+          },
+        },
+        "win32",
+      );
+      expect(await typeInto(harness)).toMatchObject({ status: "needs_physical" });
+      expect([harness.world.writes.length, harness.world.msaaBounds.length, harness.world.fieldValue]).toEqual([from === "writes" ? 1 : 0, 0, "ab"]);
+    }
+    // Nor one cut deeper, under a run the read did give.
+    expect(readBox({ role: "edit", value: "\n", children: [{ role: "group", subtree_truncated: true, children: [{ role: "text", value: "a" }] }] })).toEqual({ text: "a", read: true, exact: false });
+  });
+
+  it("checks the box again before each later write: one turned read-only, or whose words became a link, is not written over", async () => {
+    const readonly = makeHarness({
+      ...typesUnsupported,
+      change: (snapshot) => {
+        if (readonly.world.typeRefs.length > 0) composer(snapshot).states = ["readonly"];
+      },
+    });
+    expect(await typeInto(readonly)).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect([readonly.world.writes, readonly.world.fieldValue]).toEqual([[], "ab"]);
+    const linked = makeHarness(
+      {
+        ...typesUnsupported,
+        setValueMode: "unsupported",
+        change: (snapshot) => {
+          const box = composer(snapshot);
+          if (linked.world.writes.length > 0) Object.assign(box, { children: [{ role: "link", name: box.value }], value: "\n" });
+        },
+      },
+      "win32",
+    );
+    expect(await typeInto(linked)).toMatchObject({ status: "needs_physical" });
+    expect(linked.world.msaaBounds).toEqual([]);
+    // A fill's fallback too.
+    const filled = makeHarness(
+      {
+        setValueMode: "unsupported",
+        change: (snapshot) => {
+          if (filled.world.writes.length > 0) composer(snapshot).states = ["readonly"];
+        },
+      },
+      "win32",
+    );
+    await readNow(filled);
+    expect(await filled.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "x" } })).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect(filled.world.msaaBounds).toEqual([]);
+  });
+
+  it("adds typed text to the box's own words, hidden characters and all, and to a page's empty box", async () => {
+    const hidden = makeHarness({ fieldValue: "a\u200bb", typeMode: "unsupported" });
+    expect(await typeInto(hidden)).toMatchObject({ status: "ok", via: "set_value" });
+    expect(hidden.world.fieldValue).toBe("a\u200bbz");
+    const empty = makeHarness({ browser: true, typeMode: "unsupported" });
+    expect(await typeInto(empty)).toMatchObject({ status: "ok", via: "set_value" });
+    expect(empty.world.fieldValue).toBe("z");
+  });
+
+  it("takes a password box the reader withholds for an unread one, never an empty one", async () => {
+    const harness = makeHarness({
+      browser: true,
+      typeMode: "unsupported",
+      change: (snapshot) => {
+        composer(snapshot).states = ["secure"];
+      },
+    });
+    expect(await harness.act({ ...conversation, action: { kind: "press", key: "space" } })).toMatchObject({ status: "refused" });
+    await readNow(harness);
+    expect(await harness.act({ ...conversation, action: { kind: "click", ref: "@s2:e3" } })).toMatchObject({ status: "refused", code: "draft_pending" });
+    expect(await harness.act({ ...conversation, action: { kind: "type", ref: `@s${harness.world.snapshotSeq}:e2`, text: "z" } })).toMatchObject({ status: "needs_physical" });
+    expect([harness.world.clickCalls, harness.world.writes]).toEqual([[], []]);
+  });
+
+  it("never writes into or points at a button that also takes a value, named or found by itself", async () => {
+    const pressable = (snapshot: AdSnapshot) => {
+      const row = snapshot.tree.children!.find((node) => node.name === "Composer")!;
+      row.children!.find((node) => node.ref_id?.endsWith(":e4"))!.available_actions = ["Click", "SetValue", "TypeText"];
+    };
+    for (const action of [{ kind: "type", ref: "@s1:e4", text: " " }, { kind: "fill", ref: "@s1:e4", text: " " }]) {
+      const harness = makeHarness({ focus: "send", fieldValue: "x", typeMode: "unsupported", setValueMode: "unsupported", change: pressable }, "win32");
+      await readNow(harness);
+      expect(await harness.act({ ...conversation, action })).toMatchObject({ status: "refused", code: "element_not_found" });
+      expect([harness.world.typeRefs, harness.world.writes, harness.world.msaaBounds]).toEqual([[], [], []]);
+    }
+    const focused = makeHarness({ focus: "send", change: pressable }, "win32");
+    expect(await focused.act({ ...conversation, action: { kind: "type", text: "글" } })).toMatchObject({ status: "ok" });
+    expect(focused.world.typeRefs).toEqual(["@s1:e2"]);
+    // A text box is one whatever it is called; a control of no text role that sends is not.
+    expect(isWritable({ role: "textfield", name: "Reply" })).toBe(true);
+    expect(isWritable({ role: "combobox", available_actions: ["SetValue", "TypeText"] })).toBe(true);
+    expect(isWritable({ role: "combobox", available_actions: ["Click", "SetValue"] })).toBe(false);
+    expect(isWritable({ role: "group", name: "Send", available_actions: ["SetValue"] })).toBe(false);
+  });
+
+  for (const shape of ["a neighbour's bar under the same parent", "a bar of a list nested without a ref", "a twin that showed up later and stayed"]) {
+    it(`never moves ${shape}`, async () => {
+      const harness = makeHarness({
+        scrollToMode: "unsupported",
+        scrollContainerMode: "unsupported",
+        change: (snapshot) => {
+          const children = snapshot.tree.children!;
+          const [messages, channels] = children as [AdNode, AdNode];
+          if (shape.startsWith("a twin")) {
+            channels.name = messages.name;
+            if (snapshot.snapshot_id === "s1") children.splice(1, 1);
+            else if (harness.world.scrolls.length > 0) children.shift();
+            return;
+          }
+          messages.children = messages.children!.filter((node) => node.role !== "scrollbar");
+          if (shape.startsWith("a neighbour")) children.push(channels.children!.pop()!);
+          else {
+            messages.children.push({ ...channels, ref_id: undefined });
+            children.splice(1, 1);
+          }
+        },
+      });
+      await readNow(harness);
+      await harness.act({ ...conversation, action: { kind: "scroll", ref: "@s1:e9" } });
+      expect(harness.world.writes).toEqual([]);
+    });
+  }
+
+  it("still scrolls a list by the bar of the pane it alone fills", () => {
+    const list: AdNode = { role: "table", name: "Rows", bounds: { x: 0, y: 0, width: 300, height: 400 }, children: [{ role: "row", name: "far" }] };
+    const bar: AdNode = { ref_id: "@s1:bar", role: "scrollbar", value: "0.0", bounds: { x: 290, y: 0, width: 10, height: 400 } };
+    const pane: AdNode = { role: "scrollarea", ref_id: "@s1:pane", bounds: { x: 0, y: 0, width: 300, height: 400 }, children: [list, bar] };
+    const tree: AdNode = { role: "window", children: [pane, { role: "list", name: "Other", bounds: { x: 400, y: 0, width: 100, height: 400 } }] };
+    expect(findScrollbar(tree, list, "down")).toBe(bar);
+    // The list has no ref of its own: its pane, which scrolls nothing else, is the one to scroll.
+    expect(listAround(tree, list.children![0]!)).toEqual({ list, moved: pane });
+    pane.children!.push({ role: "list", name: "Second", bounds: { x: 0, y: 200, width: 300, height: 200 } });
+    expect(findScrollbar(tree, list, "down")).toBeNull();
+    expect(listAround(tree, list.children![0]!)).toEqual({ list, moved: list });
+  });
+
+  it("writes and points only inside the window's frame as it is now, and tells a page's copy outside it apart", async () => {
+    const away = makeHarness(
+      {
+        setValueMode: "unsupported",
+        msaaMode: "no_match",
+        change: (snapshot) => {
+          composer(snapshot).bounds!.x = 1000;
+        },
+      },
+      "win32",
+    );
+    await readNow(away);
+    for (const action of [{ kind: "fill", ref: "@s1:e2", text: "x" }, { kind: "type", ref: `@s1:e2`, text: "x" }]) {
+      expect(await away.act({ ...conversation, action })).toMatchObject({ status: "refused" });
+    }
+    expect([away.world.writes, away.world.typeRefs, away.world.msaaBounds]).toEqual([[], [], []]);
+    // The window shrank since the read: the box the read placed inside it no longer is.
+    const shrunk = makeHarness();
+    await readNow(shrunk);
+    shrunk.world.windows[0] = { ...WINDOW_SLACK, bounds: { x: 0, y: 0, width: 800, height: 520 } };
+    expect(await shrunk.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "x" } })).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect(shrunk.world.writes).toEqual([]);
+    // A control out of view, or a copy of one beside the window, is not pressed in the background either: it is scrolled to first.
+    const button = (snapshot: AdSnapshot) => {
+      snapshot.tree.children!.find((node) => node.name === "Composer")!.children![1]!.bounds!.y = 700;
+    };
+    const out = makeHarness({ change: button });
+    await readNow(out);
+    expect(await out.act({ ...conversation, action: { kind: "click", ref: "@s1:e3" } })).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect(out.world.clickCalls).toEqual([]);
+    const box: AdNode = { ref_id: "@s1:a", role: "textfield", name: "Message", bounds: { x: 10, y: 10, width: 100, height: 20 } };
+    const copy: AdNode = { ...box, ref_id: "@s1:b", bounds: { x: -10, y: 5, width: 100, height: 20 } };
+    const frame = { x: 0, y: 0, width: 400, height: 400 };
+    expect(findSameNode({ role: "window", children: [copy, box] }, box)).toBeUndefined();
+    expect(findSameNode({ role: "window", children: [copy, box] }, box, frame)).toBe(box);
+  });
+
+  it("reaches what Chrome leaves as a sliver on the window's edge by its ref alone, and never points a screen step at it", async () => {
+    // Measured in Chrome: a box scrolled past the top reads 1 high on the page's edge, unmarked; one below the view 0 high and `offscreen`.
+    const sliver = (height: number, states: string[]) => (snapshot: AdSnapshot) => {
+      for (const node of snapshot.tree.children!.find((part) => part.name === "Composer")!.children!) Object.assign(node, { bounds: { x: 20, y: 40, width: 147, height }, states });
+    };
+    for (const [over, height, answer, writes] of [
+      [{}, 1, { status: "ok", via: "set_value" }, 1],
+      [{ setValueMode: "unsupported" as const }, 1, { status: "refused", code: "element_not_found" }, 1],
+      [{}, 0, { status: "refused", code: "element_not_found" }, 0],
+    ] as const) {
+      const harness = makeHarness({ ...over, change: sliver(height, height === 0 ? ["offscreen"] : []) });
+      await readNow(harness);
+      const result = await harness.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "x" } });
+      expect(result).toMatchObject(answer);
+      expect(harness.world.writes).toHaveLength(writes);
+      if (result.status === "refused") expect(result.nextAction).toContain("hide app scroll");
+    }
+  });
+
+  // Round 2 of the review: one rule for every way a box gives its words, and for every read of a scroll.
+  it("rebuilds a box only when its value, its insides and the read agree on all of it", () => {
+    const run = (value: string): AdNode => ({ role: "statictext", value });
+    for (const [box, read] of [
+      [{ role: "edit", value: "a", children: [run("a")], children_count: 2, subtree_truncated: true }, { text: "a", read: true, exact: false }],
+      // Whole, but the insides say more than the value does.
+      [{ role: "edit", value: "a", children: [run("a"), run("b")] }, { text: "a", read: true, exact: false }],
+      [{ role: "edit", value: "••", states: ["secure"] }, { text: "••", read: true, exact: false }],
+      [{ role: "edit", value: "", states: ["secure"] }, { text: "", read: false, exact: false }],
+      [{ role: "edit", value: "\n", children: [run("   ")] }, { text: "   ", read: true, exact: true }],
+      [{ role: "edit", value: "ab", children: [run("a  b")] }, { text: "ab", read: true, exact: false }],
+      [{ role: "edit", value: "a b", children: [run("ab")] }, { text: "a b", read: true, exact: false }],
+      [{ role: "edit", value: "a b", children: [run("a b")] }, { text: "a b", read: true, exact: true }],
+      // A text area's value with its line breaks, its insides one run a line.
+      [{ role: "textarea", value: "one\ntwo", children: [run("one"), run("two")] }, { text: "one\ntwo", read: true, exact: true }],
+      [{ role: "edit", value: "\n", children: [run("\n")] }, { text: "\n", read: true, exact: true }],
+    ] as [AdNode, ReturnType<typeof readBox>][]) {
+      expect(readBox(box), JSON.stringify(box)).toEqual(read);
+    }
+  });
+
+  it("writes over no box that gave only its first words or a mask, and keeps spaces that stand alone", async () => {
+    const shapes: [string, (box: AdNode) => void, string, number][] = [
+      ["ab", (box) => Object.assign(box, { value: "a", children: [{ role: "statictext", value: "a" }], children_count: 2, subtree_truncated: true }), "ab", 0],
+      ["ab", (box) => Object.assign(box, { value: "••", states: ["focused", "secure"] }), "ab", 0],
+      ["   ", (box) => Object.assign(box, { children: [{ role: "statictext", value: box.value }], value: "\n" }), "   z", 1],
+    ];
+    for (const [fieldValue, shape, after, writes] of shapes) {
+      const harness = makeHarness({ fieldValue, typeMode: "unsupported", change: (snapshot) => shape(composer(snapshot)) });
+      await typeInto(harness);
+      expect([harness.world.fieldValue, harness.world.writes.length]).toEqual([after, writes]);
+    }
+  });
+
+  it("writes over no box whose insides show spaces its value does not have yet", async () => {
+    const harness = makeHarness({
+      ...typesUnsupported,
+      change: (snapshot) => {
+        // The operator adds two spaces once the typing failed: the page's runs show them, its value still the old words.
+        if (harness.world.typeRefs.length > 0 && harness.world.writes.length === 0) harness.world.fieldValue = "a  b";
+        Object.assign(composer(snapshot), { value: "ab", children: [{ role: "statictext", value: harness.world.fieldValue }] });
+      },
+    });
+    await typeInto(harness);
+    expect([harness.world.writes, harness.world.fieldValue]).toEqual([[], "a  b"]);
+  });
+
+  it("writes over no box whose first read was short, though the later ones are whole and say the same", async () => {
+    for (const short of [(snapshot: AdSnapshot) => void (snapshot.complete = false), (snapshot: AdSnapshot) => void (composer(snapshot).subtree_truncated = true)]) {
+      const harness = makeHarness({
+        ...typesUnsupported,
+        change: (snapshot) => {
+          if (harness.world.typeRefs.length === 0) short(snapshot);
+        },
+      });
+      expect(await typeInto(harness)).toMatchObject({ status: "needs_physical" });
+      expect([harness.world.writes, harness.world.fieldValue]).toEqual([[], "ab"]);
+    }
+  });
+
+  const scrollFar = async (change: (snapshot: AdSnapshot) => void, platform: NodeJS.Platform = "darwin") => {
+    const harness = makeHarness({ scrollToMode: "unsupported", scrollContainerMode: "unsupported", change }, platform);
+    await readNow(harness);
+    const result = await harness.act({ ...conversation, action: { kind: "scroll", ref: "@s1:e9" } });
+    return { result, world: harness.world };
+  };
+
+  it("ends a scroll once any read lost its list, even when a list of its name stands there after", async () => {
+    const { result, world } = await scrollFar((snapshot) => {
+      const children = snapshot.tree.children!;
+      const [messages, channels] = children as [AdNode, AdNode];
+      if (snapshot.snapshot_id === "s1") children.splice(1, 1);
+      else if (snapshot.snapshot_id === "s2") children.splice(0, 2);
+      else {
+        channels.name = messages.name;
+        children.shift();
+      }
+    });
+    expect(result).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect([world.scrolls, world.writes]).toEqual([[], []]);
+  });
+
+  it("ends a scroll when the list in its pane was replaced, though the pane still stands", async () => {
+    const { result, world } = await scrollFar((snapshot) => {
+      const [messages, channels] = snapshot.tree.children as [AdNode, AdNode];
+      const inside = snapshot.snapshot_id === "s1" ? messages : channels;
+      const pane: AdNode = { ref_id: `@${snapshot.snapshot_id}:pane`, role: "scrollarea", name: "viewport", bounds: messages.bounds, children: [{ ...inside, ref_id: undefined, bounds: messages.bounds }] };
+      snapshot.tree.children!.splice(0, 2, pane);
+    });
+    expect(result).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect([world.scrolls, world.writes]).toEqual([[], []]);
+  });
+
+  it("ends a scroll when its list left the pane, the pane came to scroll another too, or the list lost its place", async () => {
+    for (const platform of ["darwin", "win32"] as const) {
+      for (const change of [
+        (pane: AdNode, list: AdNode, root: AdNode) => void (pane.children!.splice(0, 1), root.children!.push(list)),
+        (pane: AdNode) => void pane.children!.push({ role: "table", name: "Second", bounds: { x: 20, y: 200, width: 300, height: 100 } }),
+        (_pane: AdNode, list: AdNode) => void delete list.bounds,
+      ]) {
+        const { result, world } = await scrollFar((snapshot) => {
+          const [messages] = snapshot.tree.children as [AdNode];
+          const list: AdNode = { ...messages, ref_id: undefined, children: messages.children!.filter((node) => node.role !== "scrollbar") };
+          const pane: AdNode = { ref_id: `@${snapshot.snapshot_id}:pane`, role: "scrollarea", name: "viewport", bounds: messages.bounds, children: [list] };
+          snapshot.tree.children!.splice(0, 2, pane);
+          if (snapshot.snapshot_id !== "s1") change(pane, list, snapshot.tree);
+        }, platform);
+        expect(result).toMatchObject({ status: "refused", code: "element_not_found" });
+        expect([world.scrolls, world.writes, world.wheelPoints]).toEqual([[], [], []]);
+      }
+    }
+  });
+
+  it("sends no wheel and no point to the window's middle for a list whose place is not known", async () => {
+    const { result, world } = await scrollFar((snapshot) => {
+      const [messages] = snapshot.tree.children as [AdNode];
+      messages.children = messages.children!.filter((node) => node.role !== "scrollbar");
+      if (snapshot.snapshot_id !== "s1") delete messages.bounds;
+    }, "win32");
+    expect(result).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect(world.wheelPoints).toEqual([]);
+  });
+
+  it("says a press that ran without a visible effect is unconfirmed when no screen step can be pointed, so it is not pressed twice", async () => {
+    const sliver = (snapshot: AdSnapshot) => {
+      snapshot.tree.children!.find((part) => part.name === "Composer")!.children![1]!.bounds = { x: 640, y: 599, width: 40, height: 1 };
+    };
+    for (const [clickMode, code, clicks] of [["silent_noop", "unconfirmed", 1], ["unsupported", "element_not_found", 1]] as const) {
+      const harness = makeHarness({ clickMode, change: sliver });
+      await readNow(harness);
+      expect(await harness.act({ ...conversation, action: { kind: "click", ref: "@s1:e3" } })).toMatchObject({ status: "refused", code });
+      expect(harness.world.clickCalls).toHaveLength(clicks);
+    }
+  });
+
+  it("types with no ref only into a page's box, never the browser's address bar", async () => {
+    const harness = makeHarness({
+      browser: true,
+      focus: "none",
+      change: (snapshot) => {
+        composer(snapshot).bounds = { x: 20, y: 40, width: 147, height: 0 };
+      },
+    });
+    expect(await harness.act({ ...conversation, action: { kind: "type", text: "글" } })).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect(harness.world.typeRefs).toEqual([]);
+  });
+
+  it("keeps a read within its cap when the window's own address alone would pass it, and says it was cut", async () => {
+    const harness = makeHarness({
+      browser: true,
+      change: (snapshot) => {
+        snapshot.app = "a".repeat(300_000);
+        snapshot.tree.children![1]!.value = `https://a.test/${"x".repeat(262_144)}`;
+      },
+    });
+    const view = await readNow(harness);
+    expect(Buffer.byteLength(JSON.stringify(view))).toBeLessThanOrEqual(256 * 1024);
+    expect(view.window.url).toMatch(/^https:\/\/a\.test\/x+…$/);
+    expect(view.dropped.cut).toBeGreaterThanOrEqual(2);
+    // A description past the cap by itself is an error, never an answer over it.
+    expect(() => fitReadView({ ...view, readId: "r".repeat(300_000) }, 256 * 1024)).toThrow(AgentDesktopError);
+    // What is in the window is still there: only the long words went.
+    expect(view.elements.some((element) => element.name === "Message")).toBe(true);
+  });
+});
+
+// Round 3 of #3993's review: what the operator allowed is what the real mouse acts on. The act host's own answer goes
+// through the screen step on a fake desktop, and only the points handed to the mouse count.
+describe("ActHost's request, run by the screen step the operator allowed", () => {
+  const conversation = { conversationId: "thread:1" };
+  const composerRow = (snapshot: AdSnapshot) => snapshot.tree.children!.find((node) => node.name === "Composer")!;
+
+  /** Asks for `action`, lets the operator allow it, and runs it on the window as `change` left it meanwhile: the request, where the mouse acted and how it ended. */
+  async function allowed(harness: Harness, action: Record<string, unknown>, change: (snapshot: AdSnapshot) => void = () => undefined, window: Partial<AdWindow> = {}) {
+    ok(await harness.act({ ...conversation, action: { kind: "read" } }));
+    const asked = await harness.act({ ...conversation, action });
+    if (asked.status !== "needs_physical") throw new Error(`no screen request: ${JSON.stringify(asked).slice(0, 200)}`);
+    const step = screenStep(asked.physical)!;
+    const mouse: number[][] = [];
+    const tool: HeadedTool = {
+      windows: async () => [{ ...WINDOW_SLACK, ...window, is_focused: true }],
+      snapshot: async (id) => {
+        const snapshot = buildSnapshot(harness.world, id);
+        harness.world.change?.(snapshot);
+        change(snapshot);
+        return snapshot;
+      },
+      focusWindow: async () => undefined,
+      moveCursor: async () => undefined,
+      click: async (point) => void mouse.push([point.x, point.y]),
+      wheel: async (point) => void mouse.push([point.x, point.y]),
+    };
+    const outcome = await harness.host.exclusive(() => runScreenStep(step, tool, { holds: (at, snapshot) => harness.host.windowHolds(at, snapshot), cursor: () => ({ x: 2, y: 3, unit: "point" }), stop: { stopped: false, restoring: false } }));
+    return { step, mouse, outcome };
+  }
+
+  const click = { kind: "click", ref: "@s1:e3" };
+  const clickable = () => makeHarness({ clickMode: "unsupported" });
+
+  it("clicks the control it asked about once, where it stands now", async () => {
+    expect(await allowed(clickable(), click)).toMatchObject({ mouse: [[660, 520]], outcome: { outcome: "unconfirmed" } });
+    // The window moved a little with everything in it.
+    const moved = await allowed(clickable(), click, (snapshot) => {
+      for (const node of composerRow(snapshot).children!) node.bounds = { ...node.bounds!, x: node.bounds!.x + 20 };
+    }, { bounds: { x: 20, y: 0, width: 800, height: 600 } });
+    expect(moved.mouse).toEqual([[680, 520]]);
+  });
+
+  const others: Record<string, [(snapshot: AdSnapshot) => void, Partial<AdWindow>?]> = {
+    "the window's number is another app's": [() => undefined, { pid: 999 }],
+    "a link of its name took its place": [(snapshot) => Object.assign(composerRow(snapshot).children![1]!, { role: "link", description: "Open another page" })],
+    "its description changed": [(snapshot) => Object.assign(composerRow(snapshot).children![1]!, { description: "Delete" })],
+    "it went out of view and a link of its name stands there": [
+      (snapshot) => {
+        const row = composerRow(snapshot).children!;
+        const button = row[1]!;
+        row.push({ ...button, ref_id: "@s9:e88", role: "link", description: "Open another page" });
+        Object.assign(button, { bounds: { ...button.bounds!, y: 599, height: 1 }, states: ["offscreen"] });
+      },
+    ],
+    "it is gone and one of its kind stands elsewhere": [(snapshot) => Object.assign(composerRow(snapshot).children![1]!, { bounds: { x: 600, y: 520, width: 40, height: 40 } })],
+  };
+  for (const [what, [change, window]] of Object.entries(others)) {
+    it(`clicks nothing when ${what} by the time it is allowed`, async () => {
+      expect(await allowed(clickable(), click, change, window)).toMatchObject({ mouse: [], outcome: { outcome: "failed", code: "target_moved" } });
+    });
+  }
+
+  /** The far row's list, which no ref names and fills the left of its pane alone. */
+  const inPane = (snapshot: AdSnapshot) => {
+    const [messages] = snapshot.tree.children as [AdNode];
+    const list: AdNode = { ...messages, ref_id: undefined, bounds: { x: 20, y: 40, width: 220, height: 420 }, children: messages.children!.filter((node) => node.role !== "scrollbar") };
+    snapshot.tree.children!.splice(0, 2, { ref_id: `@${snapshot.snapshot_id}:pane`, role: "scrollarea", name: "Viewport", bounds: messages.bounds, children: [list] });
+  };
+  const scrollable = () => makeHarness({ scrollToMode: "unsupported", scrollContainerMode: "unsupported", change: inPane });
+  const scroll = { kind: "scroll", ref: "@s1:e9" };
+  const paneOf = (snapshot: AdSnapshot) => snapshot.tree.children![0]!;
+
+  it("turns the wheel over the list itself, not the middle of the pane around it", async () => {
+    const { step, mouse } = await allowed(scrollable(), scroll);
+    expect(step.point).toMatchObject({ x: 130, y: 250 });
+    expect(mouse).toEqual([[130, 250]]);
+  });
+
+  const otherLists: Record<string, (snapshot: AdSnapshot) => void> = {
+    "another list took the list's place in its pane": (snapshot: AdSnapshot) => void (paneOf(snapshot).children![0]!.name = "Channels"),
+    "the list left its pane": (snapshot: AdSnapshot) => void snapshot.tree.children!.push(paneOf(snapshot).children!.pop()!),
+    "the pane came to scroll another list too": (snapshot: AdSnapshot) => void paneOf(snapshot).children!.push({ role: "table", name: "Second", bounds: { x: 300, y: 40, width: 200, height: 400 } }),
+    "where the list stands is not known": (snapshot: AdSnapshot) => void delete paneOf(snapshot).children![0]!.bounds,
+  };
+  for (const [what, change] of Object.entries(otherLists)) {
+    it(`turns no wheel when ${what} by the time it is allowed`, async () => {
+      expect(await allowed(scrollable(), scroll, change)).toMatchObject({ mouse: [], outcome: { outcome: "failed", code: "target_moved" } });
+    });
+  }
 });

@@ -232,6 +232,27 @@ impl Socket {
             _ => Err(()),
         }
     }
+    /// Encrypts `text` as one Noise application message and queues every
+    /// resulting envelope on the carrier channel within `SEND_LIMIT`.
+    pub(super) async fn send_encrypted_text(&mut self, text: &str) -> bool {
+        let Ok(frames) = self.session.send_message(text.as_bytes()) else {
+            return false;
+        };
+        for bytes in frames {
+            let sent = tokio::time::timeout(
+                SEND_LIMIT,
+                self.outgoing.send(super::relay::Output::Frame {
+                    connection: self.connection,
+                    bytes,
+                }),
+            )
+            .await;
+            if !matches!(sent, Ok(Ok(()))) {
+                return false;
+            }
+        }
+        true
+    }
     pub(super) async fn recv(&mut self) -> Option<Result<Message, ()>> {
         loop {
             let result = tokio::select! {

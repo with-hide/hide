@@ -27,6 +27,8 @@ const STRUCTURE = new Set(["list", "table", "grid", "outline", "toolbar", "tabli
 const ROW_LISTS = new Set(["list", "table", "grid", "outline", "feed"]);
 /** An address as an address field shows one: a scheme, or a host with a dot, then anything. */
 const URL_SHAPE = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/i;
+/** An address longer than this is cut (a page may carry its whole state in one). */
+const URL_CHARS = 2_048;
 /** A web list shorter than this fits on the screen and is not worth a note; a longer one may have loaded only part of its rows. */
 const LOADED_LIST_ROWS = 10;
 /** Lists noted at most, the longest first; the rest are counted in `dropped.lists`. */
@@ -226,14 +228,15 @@ export function buildBundle(input: BundleInput): AskBundle {
   // A list the app reported its total for is noted before a web list, then the longest first.
   const noted = [...lists].sort((a, b) => Number(b.total !== null) - Number(a.total !== null) || b.shown - a.shown);
   if (noted.length > NOTED_LISTS) drop("lists", noted.length - NOTED_LISTS);
+  const address = addressOf(input.snapshot.tree);
   const bundle: AskBundle = {
     v: ASK_BUNDLE_VERSION,
     kind: input.kind,
     unit: input.unit,
     capturedAt: input.capturedAt,
     readAt: input.readAt,
-    app: { name: input.snapshot.app || input.window.app_name, pid: input.window.pid },
-    window: { id: input.window.id, title: cut(clean(input.window.title), ASK_LIMITS.nameChars), bounds: rect(win), frame: input.frame, url: addressOf(input.snapshot.tree) },
+    app: { name: cut(input.snapshot.app || input.window.app_name, ASK_LIMITS.nameChars), pid: input.window.pid },
+    window: { id: input.window.id, title: cut(clean(input.window.title), ASK_LIMITS.nameChars), bounds: rect(win), frame: input.frame, url: address === null ? null : cut(address, URL_CHARS) },
     focus,
     pieces: kept.map(published),
     elements: shownElements,

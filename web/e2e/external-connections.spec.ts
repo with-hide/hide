@@ -73,7 +73,7 @@ test("a bot's overview connects the bot, the program joins with the sentence's c
     await dialog.locator("[data-access-create-submit]").click();
     const sentence = page.locator("[data-access-sentence-text]");
     await expect(sentence).toContainText("hide guide bots");
-    const code = /hide bot join ([A-Za-z0-9-]+)/.exec((await sentence.textContent()) ?? "")?.[1];
+    const code = /hide bot join ([A-Za-z0-9_-]+)/.exec((await sentence.textContent()) ?? "")?.[1];
     expect(code, "the sentence names a code").toBeTruthy();
     await page.locator("[data-access-sentence-close]").click();
     await expect(part.locator("[data-access-invite]")).toContainText("Waiting to connect");
