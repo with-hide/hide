@@ -8,9 +8,9 @@ import type { AdNode } from "../agentDesktop";
 import { hiddenByState, nodeRole, ownText } from "../roles";
 import { hasWords, isEditable, readFieldText } from "./box";
 import type { ElementIdentity } from "./contract";
-import { alike, ENTRY_ROLES, entriesIn, findSameNode, nodesWhere, pathTo, readWhole, ROWS_ROLES } from "./find";
+import { alike, entriesIn, findSameNode, nodesWhere, pathTo, readWhole, ROWS_ROLES } from "./find";
 import { entryWords, squash, type FinalCard } from "./final";
-import { saysDone, saysNot } from "./finalWords";
+import { saysNot } from "./finalWords";
 
 /** Parts drawn over a window that ask something, which an app may open before it does a step. */
 const ASKS_ROLES: ReadonlySet<string> = new Set(["dialog", "alertdialog", "alert", "sheet"]);
@@ -118,20 +118,6 @@ function newLine(card: FinalCard, boxes: readonly ElementIdentity[], title: stri
   return isNew ? "the words show as a new line of the operator's own" : null;
 }
 
-/** Words of the page itself, with what its lists hold left out: those are people's, or other items'. */
-const ownWords = (tree: AdNode): string[] =>
-  shown(tree, (node) => ROWS_ROLES.has(node.role) || ENTRY_ROLES.has(node.role)).map((node) => ownText(node, nodeRole(node)).trim()).filter(hasWords);
-
-/** The page says, in words it did not say before, that it took it, and the words are no longer in their boxes. */
-function taken(card: FinalCard, boxes: readonly ElementIdentity[], before: AdNode, after: AdNode): string | null {
-  const still = boxes.some((box) => {
-    const text = squash(readFieldText(findSameNode(after, box)));
-    return text !== "" && card.texts.some((one) => squash(one.text ?? "") === text);
-  });
-  if (still || openedOver(before, after)) return null;
-  return saysDone(card.kind, added(ownWords(before), ownWords(after))) ? "the page says it was received" : null;
-}
-
 const entries = (tree: AdNode): string[] => entriesIn(tree).filter((node) => !hiddenByState(node.states) && !isBar(node)).map((node) => squash(entryWords(node))).filter(Boolean);
 
 /** Whether every list of `tree` was read whole: one that leaves rows out tells none of them gone. */
@@ -153,17 +139,15 @@ export function openedOver(before: AdNode, after: AdNode): AdNode | null {
   return asks(after).find((part) => alike(before, part).length === 0) ?? null;
 }
 
-/** What in `after` shows that the step of `card` was done, or null: not known. `boxes` are the ones its words were in; `room`: both reads show the same room, without which a line in the last row may be another room's; `title`: the window's now. */
+/**
+ * What in `after` shows that the step of `card` was done, or null: not
+ * known. Only the person's own new line or the one item gone tells it; a
+ * page's words about a form or a payment are the person's to read. `boxes`
+ * are the ones its words were in; `room`: both reads show the same room,
+ * without which a line in the last row may be another room's; `title`: the
+ * window's now.
+ */
 export function receiptOf(card: FinalCard, boxes: readonly ElementIdentity[], before: AdNode, after: AdNode, room: boolean, title = ""): string | null {
-  switch (card.kind) {
-    case "send":
-    case "submit":
-      return (room ? newLine(card, boxes, title, before, after) : null) ?? taken(card, boxes, before, after);
-    case "delete":
-      return itemGone(card, before, after) ?? taken(card, boxes, before, after);
-    case "pay":
-      return taken(card, boxes, before, after);
-    case "step":
-      return null;
-  }
+  if (card.kind === "delete") return itemGone(card, before, after);
+  return room && (card.kind === "send" || card.kind === "submit") ? newLine(card, boxes, title, before, after) : null;
 }

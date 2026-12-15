@@ -123,8 +123,14 @@ export function parseWindows(data: unknown): AdWindow[] {
 export function parseSnapshot(data: unknown): AdSnapshot {
   const value = data as Partial<AdSnapshot> | null;
   if (!value || typeof value.tree !== "object" || value.tree === null || typeof value.tree.role !== "string") throw new AgentDesktopError("read", "snapshot_shape");
-  return { app: typeof value.app === "string" ? value.app : "", snapshot_id: typeof value.snapshot_id === "string" ? value.snapshot_id : "", complete: value.complete === true, tree: value.tree };
+  return { app: typeof value.app === "string" ? value.app : "", snapshot_id: typeof value.snapshot_id === "string" ? value.snapshot_id : "", complete: value.complete === true, tree: dialogsIn(value.tree, false) };
 }
+
+/** Windows reads a page's dialog as a window of its own inside the page: called a dialog, as macOS reads it, so one rule tells it on both. */
+const dialogsIn = (node: AdNode, inPage: boolean): AdNode => {
+  const inside = inPage || node.role === "document" || node.role === "webarea";
+  return { ...node, ...(inPage && node.role === "window" ? { role: "dialog" } : {}), ...(node.children ? { children: node.children.map((child) => dialogsIn(child, inside)) } : {}) };
+};
 
 /** What of the app's environment the reader gets: where programs and the account's folders are, and the language; nothing of Hide's own or of another tool's. */
 const READER_KEYS = ["PATH", "HOME", "USERPROFILE", "SystemRoot", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "APPDATA", "LOCALAPPDATA"];

@@ -999,7 +999,8 @@ export class ActHost {
    * person's. Run inside the host's queue (`exclusive`).
    */
   async confirmed(asked: ActConfirm, conversationId: string, begin: () => boolean): Promise<FinalOutcome> {
-    if (this.stopped || !this.deps.on()) return { outcome: "failed", code: "off", did: "nothing was pressed: Ask with a hotkey is off, or the app is quitting" };
+    const off: FinalOutcome = { outcome: "failed", code: "off", did: "nothing was pressed: Ask with a hotkey is off, or the app is quitting" };
+    if (this.isOff()) return off;
     this.picked = null;
     this.request = { conversationId, action: { kind: "read" } };
     this.open = null;
@@ -1012,6 +1013,7 @@ export class ActHost {
       outcome = await this.makeFinal(asked, conversationId, begin);
     } catch (error) {
       if (this.acted) outcome = { outcome: "unconfirmed", did: "it was pressed, or may have been, and the window could not be read after it: read the window and ask the operator to check; never press it again" };
+      else if (this.isOff()) outcome = off;
       else if (isPermission(error)) outcome = { outcome: "failed", code: "denied", did: "nothing was pressed: the system refused Hide access to the window" };
       else outcome = error instanceof Guarded && error.why === "refused" ? { outcome: "failed", code: "unrecorded", did: "nothing was pressed: Hide could not write down that the step starts" } : dropped(error instanceof Dropped ? error.part : "unread");
     }
@@ -1019,11 +1021,16 @@ export class ActHost {
     return outcome;
   }
 
+  /** Turned off or quitting: an approval given before it presses nothing more. */
+  private isOff(): boolean {
+    return this.stopped || !this.deps.on();
+  }
+
   private async makeFinal(asked: ActConfirm, conversationId: string, begin: () => boolean): Promise<FinalOutcome> {
     const ways: ("ax" | "window_event")[] = asked.press.kind === "click" && this.deps.platform === "win32" && this.deps.winFallback ? ["ax", "window_event"] : ["ax"];
     let begun = false;
     const start = () => {
-      if (!begun && !begin()) throw new Guarded("refused");
+      if (this.isOff() || (!begun && !begin())) throw new Guarded("refused");
       begun = true;
     };
     for (const way of ways) {
@@ -1097,7 +1104,7 @@ export class ActHost {
       this.finalTurn(opened, ms, async (now, press) => {
         const standing = findSameNode(now.snapshot.tree, dialog);
         const answer = standing && findSameNode(standing, yes);
-        if (!standing || !answer?.ref_id || !now.snapshot.complete || dialogFact(now.window, standing) !== fact || now.window.title !== opened.window.title) throw new Guarded("changed");
+        if (!standing || !answer?.ref_id || !now.snapshot.complete || dialogFact(now.window, standing) !== fact || now.window.title !== opened.window.title || this.isOff()) throw new Guarded("changed");
         return press(["click"], [answer.ref_id]);
       });
     let pressed: Attempted;

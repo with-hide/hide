@@ -24,14 +24,7 @@ const BESIDE: readonly (readonly [FinalKind, RegExp])[] = [
 /** A label that says yes to what a dialog asks. */
 const YES = /^(ok|okay|yes|confirm|continue|proceed|확인|예|네|계속|계속하기|はい|確認|続ける|是|确定|確定|确认|继续)$/;
 
-/** What a page says when it took a step of each kind, and nothing else says it. */
-const DONE: Record<Exclude<FinalKind, "step">, RegExp> = {
-  send: words("sent|delivered|posted|received|thank you", "전송(되|했|됐| ?완료)|보냈|발송(되|했|됐| ?완료)|접수|등록(되|했|됐| ?완료)|게시(되|했|됐| ?완료)|送信(しました|されました|完了)|已发送|发送成功"),
-  submit: words("submitted|received|sent|posted|published|registered|saved|thank you|thanks", "접수|제출(되|했|됐| ?완료)|등록(되|했|됐| ?완료)|게시(되|했|됐| ?완료)|신청(되|했|됐| ?완료| ?이 완료)|작성(되|했|됐| ?완료)|전송(되|했|됐| ?완료)|완료(되|했|됐)|감사합니다|受け付け|送信(しました|されました|完了)|登録(しました|されました|完了)|ありがとう|已提交|提交成功|已收到|已发布|感谢"),
-  delete: words("deleted|removed|erased", "삭제(되|했|됐| ?완료)|지웠|지워졌|削除(しました|されました)|已删除|已刪除|删除成功"),
-  pay: words("paid|payment (received|complete|completed|successful)|order (placed|confirmed|complete|completed)|purchase complete|thank you for your (order|purchase)", "(결제|주문|구매|송금|이체)(가|이)? ?(완료|되었|됐|했)|支払いが?完了|ご?注文(ありがとう|が?確定|完了)|購入(しました|完了)|支付成功|已支付|付款成功|下单成功"),
-};
-/** Words beside those that take them back, or say it is still going on: any of them leaves it not known. */
+/** Words beside a new line that say it did not go, or still goes: any of them leaves it not known. */
 const NOT = words("not|no|never|cannot|can't|won't|didn't|isn't|wasn't|couldn't|unable|unpaid|unsent|undelivered|error|fail|failed|failure|invalid|required|retry|try again|denied|declined|rejected|cancel|canceled|cancelled|pending|sending|waiting|processing", "오류|실패|못했|못 했|못하|않|없습니다|안 ?(됐|되|돼)|미(결제|발송|전송|제출|완료|접수)|다시 시도|재전송|재시도|입력해|필수|대기|취소|거절|보내는 중|전송 ?중|처리 ?중|エラー|失敗|できません|ません|もう一度|再送|キャンセル|送信中|错误|失败|重试|重发|无法|取消|未(支付|发送|提交)|发送中");
 
 export const plain = (label: string | undefined): string => (label ?? "").replace(/[\u200b\ufeff]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
@@ -93,6 +86,3 @@ export const saysYes = (label: string | undefined): boolean => YES.test(plain(la
 
 /** Whether `said` takes back or leaves open that a step was done: a failure, a wait, a no. */
 export const saysNot = (said: readonly string[]): boolean => said.some((one) => NOT.test(plain(one)));
-
-/** Whether a page's new words say a step of `kind` was done, and none of them takes that back. */
-export const saysDone = (kind: FinalKind, said: readonly string[]): boolean => kind !== "step" && said.some((one) => DONE[kind].test(plain(one))) && !saysNot(said);

@@ -3039,10 +3039,10 @@ describe("a step the operator confirmed", () => {
     for (const action of [undefined, () => ({ kind: "press", key: "return" })]) {
       const harness = chat();
       const asked = await asks(harness, action);
-      expect(asked).toMatchObject({ kind: "send", label: "전송", texts: [{ name: "Message", text: "내일 봐요" }], whole: true, windowTitle: "Self DM" });
+      expect(asked).toMatchObject({ kind: "send", press: action ? action() : { kind: "click" }, texts: [{ name: "Message", text: "내일 봐요" }], whole: true, windowTitle: "Self DM" });
       const began: string[] = [];
       expect(await confirmed(harness, asked, () => (began.push(`${harness.world.clickCalls.length + harness.world.pressCalls.length} pressed`), true))).toMatchObject({ outcome: "done", did: expect.stringContaining("new line") });
-      expect([received(harness), began]).toEqual([1, ["0 pressed"]]);
+      expect([received(harness), harness.world.clickCalls.length, harness.world.pressCalls.length, began]).toEqual([1, action ? 0 : 1, action ? 1 : 0, ["0 pressed"]]);
       // What Hide was told to send is gone, so nothing there is held back any more.
       expect(JSON.stringify(harness.events)).not.toContain("내일 봐요");
     }
@@ -3201,6 +3201,17 @@ describe("a step the operator confirmed", () => {
         expect(outcome, says[0]).toMatchObject({ outcome: "done", did: expect.stringContaining("no longer in its list") });
         expect(harness.world.clickCalls).toEqual(["@x:del1", "@x:yes0"]);
       }
+    });
+
+    it("answers none once Ask with a hotkey is off, and presses nothing that was allowed before it", async () => {
+      const harness: Harness = deleting({ change: () => void (harness.world.on = false) });
+      expect(await confirmed(harness, await asks(harness, () => ({ kind: "click", ref: "@x:del1" })))).toMatchObject({ outcome: "unconfirmed" });
+      expect(harness.world.clickCalls).toEqual(["@x:del1"]);
+      const early = chat();
+      const asked = await asks(early);
+      early.world.change = () => void (early.world.on = false);
+      expect(await confirmed(early, asked)).toMatchObject({ outcome: "failed", code: "off" });
+      expect(received(early)).toBe(0);
     });
 
     it("answers none that names another item, has no one yes, asks about something else, or is not the same by the time of the press", async () => {

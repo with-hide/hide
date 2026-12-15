@@ -63,16 +63,13 @@ describe("which steps are hard to undo", () => {
     expect(await kindOf(page(box("", "쓴 글", { role: "textarea" }), button("도구")), "도구")).toBeNull();
   });
 
-  it("presses a button in a Return's place only where the two are known to be one", async () => {
+  it("keeps a Return the key itself, called by what the one kind of button beside it does", async () => {
     const back = async (...children: AdNode[]) => {
       const final = await judge(page({ role: "form", bounds: WINDOW.bounds, children: [box("본문", "글", { role: "textarea" }), ...children] }), "본문", RETURN);
-      return [final!.press.kind, final!.control.name, final!.kind];
+      expect([final!.press, final!.control.name]).toEqual([RETURN, "본문"]);
+      return final!.kind;
     };
-    expect(await back(button("제출"))).toEqual(["click", "제출", "submit"]);
-    expect(await back(button("굵게"), button("전송"))).toEqual(["click", "전송", "send"]);
-    // A delete beside it, a reply, another box's own button, two that send, or an order's one payment button: the key itself.
-    for (const children of [[button("삭제")], [button("답장")], [button("확인")], [button("적용"), button("제출")], [box("쿠폰", ""), button("제출")], [button("전송"), button("모두에게 보내기")], [button("결제하기")]]) expect((await back(...children)).slice(0, 2), JSON.stringify(children.map((one) => one.name))).toEqual(["press", "본문"]);
-    expect(await back(button("삭제"), button("전송"))).toEqual(["click", "전송", "send"]);
+    for (const [children, kind] of [[[button("제출")], "submit"], [[button("굵게"), button("전송")], "send"], [[button("결제하기")], "pay"], [[button("삭제")], "submit"], [[button("전송"), button("결제하기")], "submit"], [[box("쿠폰", ""), button("적용")], "submit"]] as const) expect(await back(...children), JSON.stringify(children.map((one) => one.name))).toBe(kind);
   });
 
   it("takes what only opens something for none: a menu, a part it folds, a dialog an ellipsis promises, a compose box", async () => {
@@ -118,13 +115,16 @@ describe("which steps are hard to undo", () => {
     expect(await kindOf(dialog("정말 삭제할까요?"), "확인")).toBe("delete");
     expect(await kindOf(dialog("정말 삭제할까요?"), "취소")).toBeNull();
     expect(await kindOf(dialog("새 버전이 있어요"), "확인")).toBeNull();
+    // An app's own question may be a window of its own; a window that holds a list or a page is none.
+    const own = (...more: AdNode[]): AdNode => ({ role: "window", bounds: WINDOW.bounds, children: [text("파일을 삭제할까요?"), ...more, button("예"), button("아니요")] });
+    expect([await kindOf(own(), "예"), await kindOf(own(), "아니요"), await kindOf(own(node("list", "파일", [node("row", "사진 1")])), "예")]).toEqual(["delete", null, null]);
   });
 
   it("takes Return in a box for what the button beside it does, a search for none, and Delete on an item for a delete", async () => {
     const chat = page({ role: "group", bounds: WINDOW.bounds, children: [box("메시지", "안녕"), button("전송")] });
-    for (const key of ["return", "shift+enter", "cmd+return"]) expect(await judge(chat, "메시지", { kind: "press", key }), key).toMatchObject({ kind: "send", label: "전송", press: { kind: "click" }, control: { name: "전송" } });
+    for (const key of ["return", "shift+enter", "cmd+return"]) expect(await judge(chat, "메시지", { kind: "press", key }), key).toMatchObject({ kind: "send", press: { kind: "press", key }, control: { name: "메시지" } });
     const form = page({ role: "form", bounds: WINDOW.bounds, children: [box("이름", "김"), button("등록")] });
-    expect(await judge(form, "이름", RETURN)).toMatchObject({ kind: "submit", label: "등록" });
+    expect(await judge(form, "이름", RETURN)).toMatchObject({ kind: "submit", control: { name: "이름" } });
     const search = page({ role: "search", bounds: WINDOW.bounds, children: [box("q", "단축키"), button(" ")] }, box("검색", "단축키"));
     for (const name of ["q", "검색"]) expect(await kindOf(search, name, RETURN), name).toBeNull();
     expect(await kindOf(search, " ")).toBeNull();
@@ -155,9 +155,8 @@ describe("what the card holds", () => {
     expect(secret.texts.at(-1)).toEqual({ name: "비밀번호", text: null });
     expect(JSON.stringify(secret)).not.toContain("••••");
     expect((await cardFor(form(box("링크", "", { value: undefined, children: [node("group", "")] })), "제출")).whole).toBe(false);
-    expect((await cardFor(form(box("긴 글", "가".repeat(17_000))), "제출")).whole).toBe(false);
     // Nothing to read beside a send: said, not left out, and nothing of what others said is shown in its place.
-    expect(await cardFor(page(node("list", "대화", [node("listitem", "", [text("어제 한 말")])]), button("전송")), "전송")).toMatchObject({ texts: [], about: "", whole: false, missing: "text" });
+    expect(await cardFor(page(node("list", "대화", [node("listitem", "", [text("어제 한 말")])]), button("전송")), "전송")).toMatchObject({ texts: [], about: "", whole: false, missing: true });
     // A form's button goes with that form's boxes alone.
     const two = page(box("내 글", "따로 쓴 글"), { role: "form", bounds: WINDOW.bounds, children: [box("초안", "양식의 글"), button("➤")] });
     expect((await cardFor(two, "➤")).texts).toEqual([{ name: "초안", text: "양식의 글" }]);
@@ -167,7 +166,7 @@ describe("what the card holds", () => {
   it("names the row a delete is for, and holds the same button of another row for another screen", async () => {
     const list = (...names: string[]) => ((place = 0), page(node("list", "파일", names.map((name, n) => node("listitem", "", [text(name), button("삭제", { bounds: { x: 300, y: 40 + n * 40, width: 60, height: 30 } })], { bounds: { x: 0, y: 40 + n * 40, width: 400, height: 30 } })))));
     const asked = await cardFor(list("사진 1", "사진 2"), "삭제");
-    expect(asked).toMatchObject({ kind: "delete", about: "사진 1", missing: null, item: "사진1삭제", whole: true });
+    expect(asked).toMatchObject({ kind: "delete", about: "사진 1", missing: false, item: "사진1삭제", whole: true });
     const same = await cardFor(list("사진 1", "사진 2"), "삭제");
     const other = await cardFor(list("사진 2", "사진 1"), "삭제");
     expect([changedFact(asked.facts, same.facts), changedFact(asked.facts, other.facts)]).toEqual([null, "around"]);
@@ -216,10 +215,10 @@ describe("who and how much a card is about", () => {
 
   it("says how much a payment is, beside the button or on it, and says so when it could not read it", async () => {
     const order = (...more: AdNode[]) => page(node("heading", "주문서"), node("group", "", [text("합계"), text("59,000원")]), node("group", "", [text("결제 수단"), button("결제하기")]), ...more);
-    expect(await cardFor(order(), "결제하기")).toMatchObject({ about: expect.stringContaining("59,000원"), whole: true, missing: null });
+    expect(await cardFor(order(), "결제하기")).toMatchObject({ about: expect.stringContaining("59,000원"), whole: true, missing: false });
     expect(await cardFor(page(button("59,000원 결제")), "59,000원 결제")).toMatchObject({ label: "59,000원 결제", whole: true });
-    expect(await cardFor(page(text("결제 수단"), button("결제하기")), "결제하기")).toMatchObject({ whole: false, missing: "amount" });
-    expect(await cardFor(page(button("삭제")), "삭제")).toMatchObject({ whole: false, missing: "item" });
+    expect(await cardFor(page(text("결제 수단"), button("결제하기")), "결제하기")).toMatchObject({ whole: false, missing: true });
+    expect(await cardFor(page(button("삭제")), "삭제")).toMatchObject({ whole: false, missing: true });
     expect(await cardFor(page(node("group", "", [text("여행 계획"), button("삭제")])), "삭제")).toMatchObject({ about: "여행 계획", whole: true });
   });
 
@@ -228,7 +227,10 @@ describe("who and how much a card is about", () => {
     const card = await cardFor(page({ role: "form", bounds: WINDOW.bounds, children: [...boxes, button("제출")] }), "제출");
     const words = confirmWords({ ...card, app: "A", windowId: "w", windowTitle: "양식", pid: 1, said: false }, ((key: string) => key) as never);
     expect(words.text.length).toBeLessThanOrEqual(MINI_TEXT_MAX);
-    expect([card.whole, words.note]).toEqual([false, "native.ask.final.partial"]);
+    expect([words.note, words.yes]).toEqual(["native.ask.final.partial", "native.ask.final.yes.submit"]);
+    // A key is asked for as that key, since the agent asked for no button.
+    const byKey = confirmWords({ ...card, press: RETURN, app: "A", windowId: "w", windowTitle: "양식", pid: 1, said: false }, ((key: string, values?: object) => (values ? `${key} ${JSON.stringify(values)}` : key)) as never);
+    expect(byKey.yes).toBe(`native.ask.final.byKey {"act":"native.ask.final.yes.submit","key":"${process.platform === "darwin" ? "Return" : "Enter"}"}`);
   });
 });
 
@@ -239,19 +241,9 @@ describe("whether it was seen to be done", () => {
     return receiptOf(cardOf(WINDOW, snapshot(before), final), final.boxes.map((one) => one.line.at(-1)!), before, after, room);
   };
 
-  it("believes a page's own new words that it was received, and no error, no words of a list and none that stood there before", async () => {
-    expect(await seen(form(), "제출", page(node("heading", "접수되었습니다")))).toContain("received");
-    expect(await seen(form(), "제출", page(text("Thank you! We received your request.")))).toContain("received");
-    for (const after of [page(text("제출하지 못했습니다")), page(text("완료")  , text("오류가 났습니다")), form(text("접수되었습니다")), page(), page(node("list", "대화", [node("listitem", "", [text("접수되었습니다")])])), page({ role: "dialog", bounds: at(), children: [text("제출 완료할까요?"), button("확인")] })]) {
-      expect(await seen(form(), "제출", after), JSON.stringify(after).slice(0, 160)).toBeNull();
-    }
-    expect(await seen(form(text("접수 완료")), "제출", page(text("접수 완료")))).toBeNull();
-  });
-
-  it("believes no words that take it back or say it still goes", async () => {
-    const pay = page(text("59,000원"), button("결제하기"));
-    for (const words of ["Not paid", "Unpaid", "Payment pending", "결제가 취소되었습니다", "미결제", "결제 완료 전입니다. 잠시 대기해 주세요", "주문 내역", "Thank you for visiting"]) expect(await seen(pay, "결제하기", page(text(words))), words).toBeNull();
-    for (const words of ["Payment successful", "Order confirmed", "결제 완료", "주문이 완료되었습니다"]) expect(await seen(pay, "결제하기", page(text(words))), words).toContain("received");
+  it("leaves a form, a payment and a step only the agent called final to the person, whatever the page says then", async () => {
+    for (const words of ["접수되었습니다", "Thank you! We received your request.", "제출하지 못했습니다"]) expect(await seen(form(), "제출", page(text(words))), words).toBeNull();
+    for (const words of ["Payment successful", "결제가 완료되었습니다", "Not paid"]) expect(await seen(page(text("59,000원"), button("결제하기")), "결제하기", page(text(words))), words).toBeNull();
   });
 
   // Who said a new line of the very words sent: told by a room of one, a name marked as one's own, or the side a chat draws it on.
@@ -278,11 +270,6 @@ describe("whether it was seen to be done", () => {
     const card = cardOf(WINDOW, snapshot(alone("내일 봐요")), final);
     expect(receiptOf(card, [], alone("내일 봐요"), alone("", line("left", "내일 봐요")), true, "나와의 채팅")).toContain("own");
     expect(receiptOf(card, [], alone("내일 봐요"), alone("", line("left", "내일 봐요")), true, "김하나")).toBeNull();
-  });
-
-  it("believes a payment only by the page's words, and a step only the agent called final by nothing", async () => {
-    expect(await seen(page(button("결제하기")), "결제하기", page(text("결제가 완료되었습니다")))).toContain("received");
-    expect(await seen(page(button("결제하기")), "결제하기", page())).toBeNull();
   });
 
   it("believes a delete by the one item gone, while the others are still there", async () => {

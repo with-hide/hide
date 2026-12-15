@@ -1,6 +1,6 @@
 // The one place that decides whether a step is hard to undo: sending,
 // submitting, deleting or paying. Such a step is put to the operator once,
-// as one card, before anything is pressed (`ActHost.askFinal`); every other
+// as one card, before anything is pressed (`ActHost.needsConfirm`); every other
 // step is done without asking.
 //
 // It is told from what the press would do: a control called by the act itself
@@ -45,22 +45,17 @@ const EDITING_KEYS: ReadonlySet<string> = new Set(["a", "b", "c", "f", "i", "k",
 const called = (node: AdNode): string => (hasWords(node.name ?? "") ? node.name! : (node.description ?? "")).replace(/\s+/g, " ").trim();
 
 /**
- * The button a Return in the box at the end of `box` is known to be the same
- * as: the one called by a send in the part the two share, or the only button
- * of a part that submits, where that part holds no other box. A field that
- * has a button of its own kind beside others (a coupon in an order) keeps its
- * Return, since what the app takes it for is not told.
+ * What a Return in the box at the end of `box` does, told by the buttons of
+ * the nearest part that holds one sending, submitting or paying; with none
+ * or with more than one kind there, a form is submitted and the rest is sent.
  */
-function submitOf(tree: AdNode, box: readonly AdNode[]): AdNode | undefined {
-  const own = box.at(-1)!;
-  const buttons = nodesWhere(tree, (node) => takesPress(node) && !isEditable(node) && !hiddenByState(node.states)).map((node) => ({ node, line: pathTo(tree, node)!, kind: actOf(node) }));
-  const near = buttons.filter(({ kind, line }) => (kind === "send" || kind === "submit") && !apart(box, line, true)).sort((x, y) => sharedParts(box, y.line) - sharedParts(box, x.line));
-  const [first] = near;
-  if (!first || (near[1] && sharedParts(box, near[1].line) === sharedParts(box, first.line))) return undefined;
-  const part = box[sharedParts(box, first.line) - 1]!;
-  if (nodesWhere(part, (node) => node !== own && isEditable(node) && !searches(pathTo(tree, node)!) && !hiddenByState(node.states)).length > 0) return undefined;
-  const others = buttons.filter(({ node, line }) => node !== first.node && line.includes(part));
-  return first.kind === "send" || others.length === 0 ? first.node : undefined;
+function byReturn(tree: AdNode, box: readonly AdNode[]): FinalKind {
+  const buttons = nodesWhere(tree, (node) => takesPress(node) && !isEditable(node) && !hiddenByState(node.states))
+    .map((node) => ({ kind: actOf(node), line: pathTo(tree, node)! }))
+    .filter(({ kind, line }) => (kind === "send" || kind === "submit" || kind === "pay") && !apart(box, line, true));
+  const nearest = Math.max(0, ...buttons.map(({ line }) => sharedParts(box, line)));
+  const kinds = new Set(buttons.filter(({ line }) => sharedParts(box, line) === nearest).map(({ kind }) => kind!));
+  return kinds.size === 1 ? [...kinds][0]! : box.some((node) => node.role === "form") ? "submit" : "send";
 }
 
 /** Every word in `node` once, its own name, what its boxes are called and hold, and `but` left out. */
@@ -72,9 +67,12 @@ const wordsOf = (node: AdNode, but?: AdNode): string[] =>
 /** What `dialog` asks about, when that is hard to undo. */
 const asksAbout = (dialog: AdNode): FinalKind | null => [dialog.name, dialog.description, ...wordsOf(dialog)].map(namedIn).find((kind) => kind !== null) ?? null;
 
-/** What a dialog around the end of `line` asks about, when that is hard to undo. */
+/** Whether a whole window is a question of its own, as an app's native one is: words and buttons, and no page, list or box. */
+const isQuestion = (window: AdNode): boolean => nodesWhere(window, (node) => PAGE_ROLES.has(node.role) || ROWS_ROLES.has(node.role) || isEditable(node)).length === 0;
+
+/** What a dialog around the end of `line`, or a window that is one, asks about, when that is hard to undo. */
 const askedAbout = (line: readonly AdNode[]): FinalKind | null => {
-  const dialog = line.filter((node) => ASKING_ROLES.has(node.role)).at(-1);
+  const dialog = line.filter((node) => ASKING_ROLES.has(node.role)).at(-1) ?? (isQuestion(line[0]!) ? line[0] : undefined);
   return dialog ? asksAbout(dialog) : null;
 };
 
@@ -127,7 +125,7 @@ async function ofControl(tree: AdNode, control: AdNode, reaching: Reaching): Pro
   return asked ? { kind: asked, control, label, boxes: [], more: false } : null;
 }
 
-async function ofKey(tree: AdNode, key: string, control: AdNode, reaching: Reaching): Promise<(Omit<Final, "press"> & { press?: FinalPress }) | null> {
+async function ofKey(tree: AdNode, key: string, control: AdNode, reaching: Reaching): Promise<Omit<Final, "press"> | null> {
   const line = pathTo(tree, control) ?? [control];
   const inBox = line.findIndex((node) => isEditable(node));
   const last = normalizeKeyCombo(key).split("+").at(-1)!;
@@ -135,19 +133,16 @@ async function ofKey(tree: AdNode, key: string, control: AdNode, reaching: Reach
     if (inBox >= 0) {
       const box = line.slice(0, inBox + 1);
       if (searches(box)) return null;
-      // The button that does the same is pressed in its place: a key sent to a window behind others may go nowhere.
-      const button = submitOf(tree, box);
-      const pressed = button?.ref_id && !(button.states ?? []).includes("disabled") ? await ofControl(tree, button, reaching) : null;
-      if (pressed) return { ...pressed, press: { kind: "click" } };
       const { boxes, more } = await reaching(box.at(-1)!, false);
-      return { kind: box.some((node) => node.role === "form") ? "submit" : "send", control, label: "", boxes, more };
+      return { kind: byReturn(tree, box), control, label: "", boxes, more };
     }
     const pressed = await ofControl(tree, control, reaching);
     if (pressed) return pressed;
     // In a dialog Return presses its default button, whatever has the focus.
     const dialog = [...line].reverse().find((node) => ASKING_ROLES.has(node.role));
     const button = dialog && nodesWhere(dialog, (node) => takesPress(node) && actOf(node) !== null)[0];
-    return button ? ofControl(tree, button, reaching) : null;
+    const asked = button ? await ofControl(tree, button, reaching) : null;
+    return asked && { ...asked, control };
   }
   if (isActivatingKey(key)) return inBox >= 0 ? null : ofControl(tree, control, reaching);
   if (DELETE_KEYS.has(last) && inBox < 0) return { kind: "delete", control, label: "", boxes: [], more: false };
@@ -166,11 +161,6 @@ export async function finalOf(tree: AdNode, press: FinalPress, control: AdNode, 
   return { kind: boxes.length > 0 ? "submit" : "step", press, control, label: called(control) || (press.kind === "press" ? press.key : ""), boxes, more };
 }
 
-/** The most of the boxes' words one card carries, in characters; what is past it is said, never left out unsaid. */
-export const FINAL_TEXT_MAX = 16_000;
-/** The most of a box's name a card shows, and what stands between two boxes there. */
-const BOX_NAME_MAX = 80;
-const BOX_MARKS = 16;
 /** The most shown of what stands in the window beside its title. */
 const NEAR_MAX = 120;
 /** The most shown of what a delete or a payment is about. */
@@ -205,8 +195,8 @@ export type FinalCard = {
   texts: FinalText[];
   /** Everything that goes with the step is on the card. */
   whole: boolean;
-  /** What the card needs and the read did not give: the words sent, what is paid, or what is deleted. */
-  missing: "text" | "amount" | "item" | null;
+  /** The read did not give what the card is for: the words sent, how much is paid, or what is deleted. */
+  missing: boolean;
   /** The words of the row, the dialog or the part around the control a delete or a payment is about. */
   about: string;
   /** What stands in the window that its title does not say, such as a recipient's name; cut when it is long. */
@@ -284,20 +274,8 @@ export function cardOf(window: PickWindow, snapshot: AdSnapshot, final: Final): 
     const read = readBox(node, box.some((part) => part !== node && PAGE_ROLES.has(part.role)));
     return { node, text: normalizeFieldValue(answered ?? read.text), exact: answered !== undefined || (read.exact && isEditable(node)) };
   });
-  let room = FINAL_TEXT_MAX;
-  const texts: FinalText[] = [];
-  let cut = false;
-  for (const { node, text } of boxes) {
-    // What a delete takes away is not what is written beside it.
-    if (text === "" || final.kind === "delete") continue;
-    // Each box takes its name and the marks around it too, so the whole card stays within what every screen shows.
-    const name = called(node).slice(0, BOX_NAME_MAX);
-    room -= name.length + BOX_MARKS;
-    const shown = text === null ? null : text.slice(0, Math.max(0, room));
-    if (room <= 0 || (text !== null && shown !== text)) cut = true;
-    if (text !== null) room -= text.length;
-    if (shown !== "" && (shown !== null || room > 0)) texts.push({ name, text: shown });
-  }
+  // What a delete takes away is not what is written beside it.
+  const texts: FinalText[] = final.kind === "delete" ? [] : boxes.filter(({ text }) => text !== "").map(({ node, text }) => ({ name: called(node), text }));
   const entry = entryAround(line);
   const asking = line.filter((node) => ASKING_ROLES.has(node.role)).at(-1);
   const held = entry && asking ? (line.indexOf(entry) > line.indexOf(asking) ? entry : asking) : (entry ?? asking);
@@ -310,7 +288,7 @@ export function cardOf(window: PickWindow, snapshot: AdSnapshot, final: Final): 
   // A send or a submit with no words to show is told as such, never by what is said around it.
   const about = final.kind === "send" || final.kind === "submit" ? "" : worded(part ? wordsOf(part, final.control) : item ? wordsOf(item) : []).join(" ").replace(/\s+/g, " ").trim();
   // What a person must see before they say yes, and this read does not give.
-  const missing = final.kind === "send" || final.kind === "submit" ? (texts.length > 0 ? null : "text") : final.kind === "pay" ? (saysAmount(`${about.slice(0, ABOUT_MAX)} ${final.label}`) ? null : "amount") : final.kind === "delete" && about === "" ? "item" : null;
+  const missing = final.kind === "send" || final.kind === "submit" ? texts.length === 0 : final.kind === "pay" ? !saysAmount(`${about.slice(0, ABOUT_MAX)} ${final.label}`) : final.kind === "delete" && about === "";
   const title = window.title.replace(/\s+/g, " ");
   const near = [...new Set(standing(tree))].filter((one) => !title.includes(one) && !about.includes(one)).join(" · ");
   const page = line.find((node) => PAGE_ROLES.has(node.role)) ?? tree;
@@ -320,7 +298,7 @@ export function cardOf(window: PickWindow, snapshot: AdSnapshot, final: Final): 
     control: identityOf(final.control),
     label: final.label.slice(0, 60),
     texts,
-    whole: !cut && missing === null && (final.kind === "delete" || (!final.more && boxes.every((box) => box.exact))),
+    whole: !missing && (final.kind === "delete" || (!final.more && boxes.every((box) => box.exact))),
     missing,
     about: clipped(about, ABOUT_MAX),
     near: byWords ? clipped(near, NEAR_MAX) : "",

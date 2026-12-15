@@ -23,6 +23,13 @@ export function screenLine(action: ScreenAction, t: TFunction<"translation">): s
   return t(action.mayHaveRun ? "native.ask.screen.clickAgain" : "native.ask.screen.click", { app, label });
 }
 
+/** The most one card carries, in characters; what is past it is said, never left out unsaid. */
+const FINAL_TEXT_MAX = 16_000;
+
+/** A key as its keyboard names it. */
+const keyName = (key: string): string =>
+  key.split("+").map((part) => (part.toLowerCase() === "return" || part.toLowerCase() === "enter" ? (process.platform === "darwin" ? "Return" : "Enter") : `${part.charAt(0).toUpperCase()}${part.slice(1)}`)).join("+");
+
 /** The app and the room or document as its window names it. */
 function placeOf(confirm: ActConfirm, t: TFunction<"translation">): string {
   const app = (shownAppName(confirm.app) || confirm.windowTitle).slice(0, 40);
@@ -49,7 +56,8 @@ export function confirmWords(confirm: ActConfirm, t: TFunction<"translation">): 
     : kind === "delete" ? t("native.ask.final.delete", values)
     : kind === "pay" ? t(amount ? "native.ask.final.payBy" : "native.ask.final.pay", values)
     : t("native.ask.final.step", values);
-  const text = [confirm.near && t("native.ask.final.near", { words: confirm.near }), confirm.about, written].filter((part) => part.trim() !== "").join("\n");
-  const note = confirm.whole ? "" : t(confirm.missing === null ? "native.ask.final.partial" : confirm.missing === "amount" ? "native.ask.final.noAmount" : confirm.missing === "item" ? "native.ask.final.noItem" : "native.ask.final.unread");
-  return { line, text, note, yes: t(`native.ask.final.yes.${kind}`) };
+  const all = [confirm.near && t("native.ask.final.near", { words: confirm.near }), confirm.about, written].filter((part) => part.trim() !== "").join("\n");
+  const note = confirm.missing ? t("native.ask.final.unread") : confirm.whole && all.length <= FINAL_TEXT_MAX ? "" : t("native.ask.final.partial");
+  const act = t(`native.ask.final.yes.${kind}`);
+  return { line, text: all.slice(0, FINAL_TEXT_MAX), note, yes: confirm.press.kind === "click" ? act : t("native.ask.final.byKey", { act, key: keyName(confirm.press.key) }) };
 }
