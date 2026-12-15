@@ -140,9 +140,15 @@ function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<voi
   return { host, reads, order, frames, updates, drawn, hover, click, drag, typed, pageDrew, endPicking, closePick, openSettings, card, ask, logged };
 }
 
-// A test that ends early still leaves the real clock to the next.
-afterEach(() => void vi.useRealTimers());
+const machine = process.platform;
+afterEach(() => {
+  // A test that ends early still leaves the real clock to the next.
+  vi.useRealTimers();
+  Object.defineProperty(process, "platform", { value: machine });
+});
 beforeEach(() => {
+  // The windows are put away in each system's own way: macOS unless a test names another (`onPlatform`), on every machine.
+  Object.defineProperty(process, "platform", { value: "darwin" });
   world.displays = 1;
   world.overlayFailsAt = 0;
   world.overlaysMade = 0;
