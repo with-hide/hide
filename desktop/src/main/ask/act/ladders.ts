@@ -249,6 +249,14 @@ const isCut = (node: AdNode): boolean => node.subtree_truncated === true || (nod
 const readWhole = (node: AdNode): boolean => !isCut(node) && (node.children ?? []).every(readWhole);
 
 /**
+ * Whether a read of a window is all of it. One that is not, whatever cut it
+ * (its time, its depth limit, rows not loaded), only leaves things out: what
+ * it shows is so, and what it does not show is not known to be gone, wherever
+ * the cut part says it stands, since a part need not hold all that is in it.
+ */
+export const isWhole = (read: { complete: boolean; tree: AdNode }): boolean => read.complete && readWhole(read.tree);
+
+/**
  * What a box holds and whether that was read: its own `value`, or (for rich
  * editors such as Slack/Chromium contenteditable) the words inside it, read
  * by the one reader a bundle's lines use (`innerText`: nested runs and a
@@ -507,7 +515,10 @@ const focusKey = (view: ActReadView): string => (view.focus ? `${view.focus.role
  * what was acted on: the window's title or address, a sheet or popup opening
  * or closing, the focus, and, with an element, the element itself (gone, its
  * state, its value) and the content of the container it sits in
- * (`effectScope`). Nothing else in the window counts.
+ * (`effectScope`). Nothing else in the window counts. The read before is
+ * always whole, since nothing is pressed in a window read in part
+ * (`boxesHold`); after a read that is not (`isWhole`), only what it shows
+ * counts (`shownChange`).
  */
 export function detectUiChange(
   before: { tree: AdNode; view: ActReadView },
@@ -516,6 +527,7 @@ export function detectUiChange(
   options: { focus: boolean } = { focus: true },
 ): string | null {
   if (before.view.window.title !== after.view.window.title) return "window title changed";
+  if (!isWhole({ complete: after.view.complete, tree: after.tree })) return beforeNode ? shownChange(before.tree, after.tree, beforeNode, options.focus) : null;
   if (before.view.window.url !== after.view.window.url) return "window url changed";
   if (topLevel(before.tree) !== topLevel(after.tree)) return "a sheet or popup opened or closed";
   if (options.focus && focusKey(before.view) !== focusKey(after.view)) return "focus changed";
@@ -529,6 +541,29 @@ export function detectUiChange(
   if (normalizeFieldValue(readFieldText(beforeNode)) !== normalizeFieldValue(readFieldText(afterNode))) return "element value changed";
   if (contentOf(scope, options.focus) !== contentOf(afterScope, options.focus)) return "content changed around the element";
   return null;
+}
+
+/** Whether `now` could be `then` with part of what it says left out: the same role, and no word or state `then` did not have. */
+const saysNoMore = (now: AdNode, then: AdNode, focus: boolean): boolean =>
+  now.role === then.role &&
+  (then.name ?? "").includes((now.name ?? "").trim()) &&
+  (then.value ?? "").includes(now.value ?? "") &&
+  (now.states ?? []).every((state) => (!focus && state === "focused") || (then.states ?? []).includes(state));
+
+/**
+ * What `detectUiChange` sees in a read after that left a part out: in the
+ * element acted on, or else in its container, each found again for sure, a
+ * node that says something none there said in the whole read before. What is
+ * missing, moved up in order or cut short says nothing.
+ */
+function shownChange(before: AdNode, after: AdNode, beforeNode: AdNode, focus: boolean): string | null {
+  const adds = (part: AdNode): boolean => {
+    const now = part === before ? after : findSameNode(before, part) === part ? findSameNode(after, part) : undefined;
+    const said = nodesWhere(part, () => true);
+    return now !== undefined && nodesWhere(now, (node) => !said.some((then) => saysNoMore(node, then, focus))).length > 0;
+  };
+  if (adds(beforeNode)) return "element state changed";
+  return adds(effectScope(before, beforeNode)) ? "content changed around the element" : null;
 }
 
 /** Roles of a box whatever its read actions say (a composer, a form's box). */
@@ -674,7 +709,22 @@ const showsAddress = (shown: string | undefined, own: string | undefined): boole
  */
 type BrowserFrame = { address: AdNode; toolbar: AdNode; above: (node: AdNode) => boolean };
 
-/** The pages a window shows, each whole: not a frame inside another, nor one that is hidden (another tab's), has no area or lies beside the window. */
+/** Whether a node only holds others: a page or a group with no words, nothing to act on it by but being scrolled to, and no ref. */
+const isBlank = (node: AdNode): boolean =>
+  (PAGE_ROLES.has(node.role) || node.role === "group") && !node.ref_id && !(node.available_actions ?? []).some((action) => action !== "ScrollTo") && ![node.name, node.value, node.description].some((text) => hasWords(text ?? ""));
+
+/** Whether a page's document holds nothing at any depth, in a read that cut none of it. */
+const isShell = (page: AdNode): boolean => readWhole(page) && nodesWhere(page, (node) => !isBlank(node)).length === 0;
+
+/**
+ * The pages a window shows, each whole: not a frame inside another, nor one
+ * that is hidden (another tab's), has no area or lies beside the window.
+ * Windows' Aside hands an empty document (`isShell`) where the page itself
+ * stands, its bounds a pixel off at a fractional scale: one that covers the
+ * same place as the one page that holds something is that page's, not
+ * another. Two that both hold something stay two, as does an empty one in a
+ * place of its own (a side panel still loading).
+ */
 function shownPages(tree: AdNode): AdNode[] {
   const walk = (node: AdNode): AdNode[] => {
     if (hiddenByState(node.states)) return [];
@@ -682,8 +732,43 @@ function shownPages(tree: AdNode): AdNode[] {
     const { bounds } = node;
     return !bounds || (bounds.width > 1 && bounds.height > 1 && (!tree.bounds || intersect(bounds, tree.bounds))) ? [node] : [];
   };
-  return walk(tree);
+  const shown = walk(tree);
+  const [page, another] = shown.filter((one) => !isShell(one));
+  return page && !another ? shown.filter((one) => one === page || !samePlace(one.bounds, page.bounds)) : shown;
 }
+
+/** Roles of one entry of a list, a table or an outline, and of a cell in it. */
+const ROW_ROLES: ReadonlySet<string> = new Set([...ENTRY_ROLES, "row", "cell"]);
+
+/** Where a part of a window stands for what its boxes are (`standingIn`): in a row the app itself draws in its own list, in a part of its own, or in neither. */
+type Standing = "row" | "apart" | null;
+
+/**
+ * Where what `node` holds stands, given where `node` does. A page, whose form
+ * may stand in any list, a form and a dialog are parts of their own to the
+ * last thing in them, so a row in one is none of the app's list's.
+ */
+const standingIn = (node: AdNode, at: Standing): Standing => (at === "apart" || PAGE_ROLES.has(node.role) || REGION_ROLES.has(node.role) ? "apart" : at === "row" || ROW_ROLES.has(node.role) ? "row" : null);
+
+/**
+ * Whether a box is the name a row of the app's own list goes by (a calendar
+ * in Calendar's sidebar, a file in a list), which the app lets be edited in
+ * place: a one-line box in such a row (`standingIn`) is one, and is no draft,
+ * but while the keyboard is in it.
+ */
+const isRowName = (node: AdNode, at: Standing): boolean => at === "row" && node.role === "textfield" && !isSecure(node) && nodesWhere(node, isFocused).length === 0;
+
+/**
+ * Whether a box is an app's own search box with nothing typed in it: one
+ * line that hands no value and holds only the button it is searched by,
+ * which goes by the box's own name (as macOS draws one). That name is the
+ * button's, never words typed there, and what is typed is the box's value.
+ */
+const isEmptySearch = (node: AdNode): boolean => {
+  const inside = node.children ?? [];
+  const searches = (child: AdNode): boolean => child.role === "button" && !child.children?.length && hasWords(child.name ?? "") && (child.name ?? "").trim() === (node.name ?? "").trim();
+  return node.role === "textfield" && node.value === undefined && !isSecure(node) && !isCut(node) && inside.length === 1 && inside.every(searches);
+};
 
 /** The address a browser's own bar shows in this read (`browserFrame`), or null. */
 export const barAddress = (tree: AdNode): string | null => browserFrame(tree)?.address.value ?? null;
@@ -728,8 +813,10 @@ function isTabRow(node: AdNode, frame: BrowserFrame): boolean {
  * be no draft, in a browser's window alone (`browserFrame`): its address
  * bar, and of the boxes that hand no words at all a menu in that bar's own
  * toolbar or in the row of tabs (`isMenu`, `isTabRow`), and a tab's name,
- * which has no size in the tab it is of (as Windows' Aside lists it). A
- * form or a dialog is a part of its own, wherever it is drawn, and any other
+ * which has no size in the tab it is of (as Windows' Aside lists it). In any
+ * app's window the name of a row of its own list is none either
+ * (`isRowName`), and its own search box with nothing typed in it is empty
+ * (`isEmptySearch`). A form or a dialog is a part of its own, wherever it is drawn, and any other
  * box that cannot be read counts. A page hands each box's words as its value
  * or its text runs, so a page's box with neither and nothing inside is an
  * empty one (review S2 of round 3). While a box holds a
@@ -748,10 +835,10 @@ export function boxesHold(snapshot: AdSnapshot): BoxesHold {
     if (place === "tab" || node.role === "tab") return "tab";
     return place === "bar" || node === frame.toolbar || isTabRow(node, frame) ? "bar" : null;
   };
-  const walk = (node: AdNode, place: Place) => {
+  const walk = (node: AdNode, place: Place, at: Standing) => {
     if (held === "text") return;
     if (isCut(node)) held = "unknown";
-    if (isEditable(node) && node !== frame?.address) {
+    if (isEditable(node) && node !== frame?.address && !isRowName(node, at) && !(place !== "page" && isEmptySearch(node))) {
       const box = readBox(node, place === "page");
       const wordless = node.value === undefined && !node.children?.length && !isSecure(node);
       const sizeless = node.bounds !== undefined && node.bounds.width <= 0 && node.bounds.height <= 0;
@@ -760,11 +847,19 @@ export function boxesHold(snapshot: AdSnapshot): BoxesHold {
       else if (!box.read && !known) held = "unknown";
     }
     const within = placeOf(node, place);
-    for (const child of node.children ?? []) walk(child, within);
+    for (const child of node.children ?? []) walk(child, within, standingIn(node, at));
   };
-  walk(snapshot.tree, null);
+  walk(snapshot.tree, null, null);
   return held;
 }
+
+/**
+ * Whether `read` may have left out a page or a box, so the one a message is
+ * written in cannot be picked from what it shows (`findComposer`): it
+ * stopped short, or cut a part other than a list's rows that are not loaded.
+ */
+export const mayHideBox = (read: { complete: boolean; tree: AdNode }): boolean =>
+  !read.complete || nodesWhere(read.tree, (node) => node.subtree_truncated === true || (isCut(node) && !LIST_ROLES.has(node.role))).length > 0;
 
 /** Whether `node` has the keyboard focus in the read it is from. */
 export const isFocused = (node: AdNode): boolean => (node.states ?? []).includes("focused");
@@ -774,19 +869,19 @@ export const isFocused = (node: AdNode): boolean => (node.states ?? []).includes
  * read's element list stops at its cap): the focused box Hide may write
  * into (`isWritable`), inside the window's frame and, in a window that shows
  * a page, inside the page (`boxRoots`), else the
- * bottom-most one shown.
+ * bottom-most one shown; never the name of a row (`isRowName`).
  */
 export function findComposer(tree: AdNode, windowBounds: AdRect): AdNode | null {
   let focused: AdNode | null = null;
   let bottom: AdNode | null = null;
-  const walk = (node: AdNode) => {
-    if (node.ref_id && isWritable(node) && insideFrame(node, windowBounds)) {
+  const walk = (node: AdNode, at: Standing) => {
+    if (node.ref_id && isWritable(node) && insideFrame(node, windowBounds) && !isRowName(node, at)) {
       if (isFocused(node) && !focused) focused = node;
       if (isNodeVisible(node, windowBounds) && (!bottom || (node.bounds?.y ?? 0) >= (bottom.bounds?.y ?? 0))) bottom = node;
     }
-    for (const child of node.children ?? []) walk(child);
+    for (const child of node.children ?? []) walk(child, standingIn(node, at));
   };
-  boxRoots(tree).forEach(walk);
+  for (const root of boxRoots(tree)) walk(root, null);
   return focused ?? bottom;
 }
 
