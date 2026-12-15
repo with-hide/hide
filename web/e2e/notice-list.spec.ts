@@ -83,8 +83,8 @@ test("a mission put away leaves the Missions screen's 내 차례 and its pane ch
     await expect(page.locator('[data-mission-group="turn"]')).toHaveCount(0);
     await screenshot(page, "notice-list-put-away-after");
 
-    // The chip keeps the mission, without its `!`.
-    await enterWorkspace(page, "fixture");
+    // Back on its Conductor, the chip keeps the mission, without its `!`.
+    await page.locator(`nav[data-sidebar] [data-pane="${fixture.panes[0]}"] [data-agent-open]`).first().click();
     await expect(chip).toBeVisible();
     await expect(chip).not.toHaveAttribute("data-mission-chip-state", "turn");
   } finally {
