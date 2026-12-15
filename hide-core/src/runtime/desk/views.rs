@@ -39,7 +39,7 @@ use crate::runtime::mission_views::KeptOpenRefusal;
 use crate::runtime::view_areas::LayoutRefusal;
 use crate::runtime::workspace_view::WorkspaceKey;
 use crate::view_layout::{
-    DisplayKind, ExternalFile, ExternalKind, Layout, LayoutError, ViewOrigin,
+    DisplayKind, ExternalFile, ExternalKind, Layout, LayoutError, MAX_VIEW_DISPLAYS, ViewOrigin,
 };
 use crate::workspace_views::Place;
 
@@ -291,7 +291,22 @@ impl Runtime {
                 return Err(error);
             }
         };
+        let closed = layout.display_count() < before.display_count();
         if let Some(thread) = thread {
+            // A full conversation can take the next shared tab as soon as
+            // one closes, even if the operator never changes rooms.
+            if closed
+                && self.desk.front == slot
+                && self.desk.stored.views.display_count() > 0
+                && self
+                    .desk
+                    .threads
+                    .line(thread)
+                    .is_some_and(|line| line.is_conversation())
+                && self.take_shared_tabs(thread)
+            {
+                self.restore_desk_views();
+            }
             // The list is kept in the order the desks changed, the one
             // changed last at the end.
             let desks = &mut self.desk.stored.thread_views;
@@ -505,29 +520,61 @@ impl Runtime {
     }
 
     /// The lasting conversation of `bot` whose desk is its room's: none for
-    /// a bot no longer kept and before the conversation has a line. The tabs
-    /// still on the desk every bot's room once shared, from before
-    /// conversations or opened before this one's first message, come along
-    /// to the first conversation shown without a desk, so none is left where
-    /// no room shows it.
+    /// a bot no longer kept and before the conversation has a line.
     fn conversation_with_desk(&mut self, bot: &str) -> Option<u64> {
         self.desk.bots.live(Some(bot)).ok()?;
         let room = super::conversation::number(Some(bot)).ok()?;
         self.desk.threads.line(room)?;
-        if self.desk.stored.views.display_count() > 0
-            && self.desk_layout(DeskSlot::Thread(room)).is_none()
-        {
-            let views = std::mem::take(&mut self.desk.stored.views);
-            self.desk.opened_on.remove(&DeskSlot::Room);
-            self.desk.stored.thread_views.push(ThreadDesk {
-                thread: room,
-                used_ms: crate::runtime::unix_milliseconds(),
-                views,
-            });
-            self.hold_thread_desks(room);
+        if self.take_shared_tabs(room) {
             self.desk_views_changed(true);
+            if self.desk.front == DeskSlot::Thread(room) {
+                self.restore_desk_views();
+            }
         }
         Some(room)
+    }
+
+    /// Tabs left on the old shared desk join the first conversation shown
+    /// with room for them. Move the displays themselves, including bindings
+    /// to unsaved documents. Only their ids belong to the old layout.
+    fn take_shared_tabs(&mut self, room: u64) -> bool {
+        let stored = &mut self.desk.stored;
+        if stored.views.display_count() == 0 {
+            return false;
+        }
+        let desks = &mut stored.thread_views;
+        let views = if let Some(at) = desks.iter().position(|desk| desk.thread == room) {
+            let free = MAX_VIEW_DISPLAYS.saturating_sub(desks[at].views.display_count());
+            if free == 0 {
+                return false;
+            }
+            let mut views = desks.remove(at).views;
+            let area = views.active_area().id.clone();
+            let ids: Vec<_> = stored
+                .views
+                .displays()
+                .take(free)
+                .map(|tab| tab.id.clone())
+                .collect();
+            for id in ids {
+                let mut tab = stored.views.remove(&id).expect("listed shared tab");
+                tab.id = views.mint('d');
+                views.append(&area, tab).expect("space in the active area");
+            }
+            views
+        } else {
+            std::mem::take(&mut stored.views)
+        };
+        if stored.views.display_count() == 0 {
+            self.desk.opened_on.remove(&DeskSlot::Room);
+        }
+        desks.push(ThreadDesk {
+            thread: room,
+            used_ms: crate::runtime::unix_milliseconds(),
+            views,
+        });
+        self.hold_thread_desks(room);
+        true
     }
 
     /// Brings the desk `slot` in front, a thread that has left refused, and
@@ -1486,6 +1533,139 @@ mod tests {
         assert_eq!(runtime.desk.front, DeskSlot::Thread(room));
         let carried = runtime.desk_layout(DeskSlot::Thread(room)).unwrap();
         assert_eq!(carried.display_count(), 1);
+        assert_eq!(runtime.desk.stored.views.display_count(), 0);
+    }
+
+    /// Both desks can already have a display named d1 before the operator
+    /// comes back. The editor document belongs to the tab, not its display.
+    #[test]
+    fn an_existing_conversation_desk_takes_the_shared_tabs_once() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        runtime.workspace_views = Some(
+            crate::runtime::WorkspaceViewStore::open(
+                root.path().join("views.json"),
+                Default::default(),
+            )
+            .0,
+        );
+        call(
+            &mut runtime,
+            json!({"send": {"source": "conversation", "text": "hello"}}),
+        )
+        .unwrap();
+        let room = sent(&received).thread;
+        let slot = DeskSlot::Thread(room);
+        let key = runtime.desk_key(slot);
+        let shared = runtime.room_desk_for_test();
+        let area = shared.active_area().id.clone();
+        let mut tab = shared.new_display("/p/edit.md", super::DisplayKind::File, None, false);
+        tab.tab_id = Some("draft".into());
+        tab.origin = Some(super::ViewOrigin {
+            device_id: "other".into(),
+            path: "/p".into(),
+        });
+        let before = tab.clone();
+        shared.append(&area, tab).unwrap();
+        runtime
+            .snapshot
+            .editor
+            .tabs
+            .push(crate::model::EditorTabSnapshot {
+                id: "draft".into(),
+                device_id: Default::default(),
+                workspace_id: "project".into(),
+                checkout_id: "checkout".into(),
+                path: before.path.clone(),
+                label: "edit.md".into(),
+                kind: crate::model::EditorTabKind::File,
+                diff_committed: None,
+                markdown_live: false,
+                wrap: false,
+                dirty: true,
+                preview: false,
+                unavailable_reason: None,
+            });
+        runtime
+            .change_desk_views(&key, |views, _| {
+                let area = views.active_area().id.clone();
+                let tab = views.new_display("/p/own.md", super::DisplayKind::File, None, false);
+                assert_eq!(tab.id, before.id);
+                views.append(&area, tab)?;
+                Ok(((), true))
+            })
+            .unwrap();
+        for _ in 0..2 {
+            front(&mut runtime, json!({"bot": "hide", "thread": null}));
+        }
+        let joined = runtime.desk_layout(slot).unwrap();
+        assert_eq!(joined.display_count(), 2);
+        assert_eq!(joined.active_area().active.as_ref(), Some(&before.id));
+        let moved = joined.displays().nth(1).unwrap();
+        assert_ne!(moved.id, before.id);
+        assert_eq!(moved.tab_id, before.tab_id);
+        assert_eq!(moved.origin, before.origin);
+        assert!(runtime.desk_holds_tab("draft"));
+        assert!(
+            runtime
+                .snapshot
+                .editor
+                .tabs
+                .iter()
+                .any(|tab| tab.id == "draft" && tab.dirty)
+        );
+        assert_eq!(runtime.desk.stored.views.display_count(), 0);
+    }
+
+    #[test]
+    fn a_full_conversation_desk_takes_the_next_shared_tab_when_one_closes() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        runtime.workspace_views = Some(
+            crate::runtime::WorkspaceViewStore::open(
+                root.path().join("views.json"),
+                Default::default(),
+            )
+            .0,
+        );
+        call(
+            &mut runtime,
+            json!({"send": {"source": "conversation", "text": "hello"}}),
+        )
+        .unwrap();
+        let room = sent(&received).thread;
+        let slot = DeskSlot::Thread(room);
+        let key = runtime.desk_key(slot);
+        let cap = crate::view_layout::MAX_VIEW_DISPLAYS;
+        runtime
+            .change_desk_views(&key, |views, _| {
+                let area = views.active_area().id.clone();
+                for n in 1..cap {
+                    let path = format!("/p/{n}.md");
+                    let file = views.new_display(&path, super::DisplayKind::File, None, false);
+                    views.append(&area, file)?;
+                }
+                Ok(((), true))
+            })
+            .unwrap();
+        let shared = runtime.room_desk_for_test();
+        let area = shared.active_area().id.clone();
+        for path in ["/p/a.md", "/p/b.md"] {
+            let file = shared.new_display(path, super::DisplayKind::File, None, false);
+            shared.append(&area, file).unwrap();
+        }
+        front(&mut runtime, json!({"bot": "hide", "thread": null}));
+        let views = runtime.desk_layout(slot).unwrap();
+        assert_eq!(views.display_count(), cap);
+        assert_eq!(views.displays().last().unwrap().path, "/p/a.md");
+        assert_eq!(runtime.desk.stored.views.display_count(), 1);
+        let close = views.displays().next().unwrap().id.clone();
+        runtime
+            .change_desk_views(&key, |views, _| Ok(((), views.remove(&close).is_some())))
+            .unwrap();
+        let views = runtime.desk_layout(slot).unwrap();
+        assert_eq!(views.display_count(), cap);
+        assert_eq!(views.displays().last().unwrap().path, "/p/b.md");
         assert_eq!(runtime.desk.stored.views.display_count(), 0);
     }
 }
