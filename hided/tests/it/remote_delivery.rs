@@ -740,6 +740,21 @@ fn a_plain_folder_start_is_temporary_here_and_over_ssh() -> Result<()> {
             } else {
                 &fixture.local
             };
+            // A link that starts under home must reach the node as such.
+            // Resolving it in the caller would offer to add its outside target.
+            let outside = tempfile::tempdir()?;
+            let link = account.environment.home.join("link-out");
+            std::os::unix::fs::symlink(outside.path(), &link)?;
+            let refused = fixture.local.run_in_pane(&format!(
+                "{} agent spawn --parent here {target} --name {name} --intent {name} --kind claude --repo {}",
+                quote(&fixture.hide),
+                quote(&link)
+            ))?;
+            let answer: Value = serde_json::from_str(&refused.stdout)?;
+            ensure!(
+                refused.status != 0 && answer["error"]["code"] == "spawn_folder_unreadable",
+                "link out of home on {name}: {answer}"
+            );
             let path = account.environment.home.join("notes");
             std::fs::create_dir(&path)?;
             let path = hide_platform::fs::identity::canonical(&path)?;

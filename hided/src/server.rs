@@ -7867,10 +7867,18 @@ mod tests {
             "{next}"
         );
         assert!(!delivery_next_action("spawn_project_loading").contains("already started"));
+        for code in ["spawn_outside_home", "spawn_home_confirmation"] {
+            let next = delivery_next_action(code);
+            assert!(
+                next.contains("select this computer") && next.contains("same intent"),
+                "{next}"
+            );
+        }
         for (host, action) in [("paired", "Hide screen"), ("ssh", "select that SSH device")] {
             let reason = format!("spawn_outside_home\u{1f}{host}");
             let (code, next) = refusal_answer(reason, delivery_next_action("spawn_outside_home"));
             assert_eq!(code, "spawn_outside_home");
+            assert!(!next.contains("in this window"), "{next}");
             assert!(
                 next.contains(action) && next.contains("same intent"),
                 "{next}"
