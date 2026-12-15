@@ -245,11 +245,25 @@ impl Runtime {
             || send.again.is_some()
             || send.ask.is_some()
             || send.way.is_some()
+            || send.start.is_some()
+            || send.source.is_some()
+            || send.continue_with.is_some()
+            || send.open
+            || send.context.is_some()
+            || send.picked.is_some()
         {
             return Err("invalid_request".into());
         }
         match send.thread {
-            Some(thread) => self.desk_talk_thread(&talker, thread)?,
+            Some(thread) => {
+                self.desk_talk_thread(&talker, thread)?;
+                let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
+                if line.is_conversation()
+                    || (!local && line.opener.connection() != Some(talker.id.as_str()))
+                {
+                    return Err(BOT_TALK_ONLY.into());
+                }
+            }
             None => {
                 send.bot = Some(
                     match self.desk_talk_bot(Some(&talker), send.bot.as_deref())? {
@@ -427,7 +441,7 @@ mod tests {
     }
 
     /// B6-B9, D-19, D-26: a bot connection lists, reads, posts to and
-    /// replies in its own bot's threads, the operator's among them, and is
+    /// replies in its own posts, reads the operator's too, and is
     /// refused another bot's with one code; the operator talks with
     /// every bot.
     #[test]
@@ -445,7 +459,11 @@ mod tests {
         let tool = bot_connection(&mut runtime, "hide");
 
         let listed = command(&mut runtime, &tool, json!({"list": {"limit": null}})).unwrap();
-        assert_eq!(numbers(&listed), [1], "its own bot's threads alone");
+        assert_eq!(
+            numbers(&listed),
+            [hide_kit::layout::DESK_CONVERSATION_BASE, 1],
+            "its own bot's threads alone"
+        );
         let bots = command(&mut runtime, &tool, json!({"bots": {}})).unwrap();
         assert_eq!(bots["bots"].as_array().unwrap().len(), 1);
         assert_eq!(bots["bots"][0]["id"], "hide");
@@ -473,16 +491,26 @@ mod tests {
         ] {
             assert_eq!(refused, Err(BOT_TALK_ONLY.into()));
         }
-        // The operator's thread of its bot takes its reply (D-26), and its
-        // post opens a thread there, each naming it as their author.
-        let replied = talk(&mut runtime, &tool, json!({"text": "more", "thread": 1})).unwrap();
+        let room = hide_kit::layout::DESK_CONVERSATION_BASE;
+        for number in [room, 1] {
+            assert!(command(&mut runtime, &tool, json!({"read":{"thread": number}})).is_ok());
+            assert_eq!(
+                talk(&mut runtime, &tool, json!({"text":"more","thread":number})),
+                Err(BOT_TALK_ONLY.into())
+            );
+        }
         let posted = talk(&mut runtime, &tool, json!({"text": "new"})).unwrap();
         assert_eq!(posted["thread"], 3);
         let id = tool.trim_start_matches("access:").to_owned();
         let line = runtime.desk.threads.line(3).unwrap();
         assert_eq!(line.opener, hermes(&id));
         assert_eq!(runtime.desk.bots.owner(line.bot.as_deref()), "hide");
-        let queued = &runtime.desk.threads.body(1).unwrap().queued;
+        assert_eq!(
+            line.source,
+            Some(crate::model::DeskThreadSource::Connection)
+        );
+        let replied = talk(&mut runtime, &tool, json!({"text": "more", "thread": 3})).unwrap();
+        let queued = &runtime.desk.threads.body(3).unwrap().queued;
         let reply = queued
             .iter()
             .find(|message| Some(message.id) == replied["item"].as_u64())
@@ -495,7 +523,11 @@ mod tests {
 
         let local = access_caller_id(crate::access::LOCAL, None);
         let listed = command(&mut runtime, &local, json!({"list": {"limit": null}})).unwrap();
-        assert_eq!(numbers(&listed), [3, 2, 1]);
+        assert_eq!(numbers(&listed), [room + 1, room, 3, 2, 1]);
+        assert_eq!(
+            talk(&mut runtime, &local, json!({"text":"more","thread":room})),
+            Err(BOT_TALK_ONLY.into())
+        );
         assert!(talk(&mut runtime, &local, json!({"text": "hi", "bot": "Writer"})).is_ok());
     }
 

@@ -3374,8 +3374,15 @@ impl Runtime {
                     .threads
                     .lines()
                     .rev()
+                    .filter(|line| runs(line.number))
+                    .max_by_key(|line| {
+                        (
+                            line.has_own_work(),
+                            line.last_at_ms,
+                            !line.is_conversation(),
+                        )
+                    })
                     .map(|line| line.number)
-                    .find(|thread| runs(*thread))
             })
     }
 
@@ -8372,7 +8379,7 @@ mod tests {
         let send = sent(&received);
         assert_eq!(send.adapter, AdapterId::PI);
         assert_ne!(send.thread, first.thread, "a new thread, a new session");
-        assert_eq!(send.carried, None);
+        assert!(send.carried.unwrap().contains("Operator: hello"));
         let first_line = runtime.desk.threads.line(first.thread).unwrap();
         assert_eq!(first_line.agent, Some(AdapterId::CLAUDE));
     }

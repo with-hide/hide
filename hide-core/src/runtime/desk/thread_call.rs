@@ -18,8 +18,8 @@ use crate::model::{
     DESK_THREAD_READ_BYTES, DESK_THREAD_ROWS, DeskAttachment, DeskItem, DeskMentionKind,
     DeskQueuedMessage, DeskThreadCall, DeskThreadCancelled, DeskThreadCommand,
     DeskThreadHeadSnapshot, DeskThreadListCall, DeskThreadListPage, DeskThreadNewest,
-    DeskThreadPage, DeskThreadRead, DeskThreadSend, DeskThreadSent, DeskThreadSpawnedSnapshot,
-    DeskThreadStopped,
+    DeskThreadPage, DeskThreadRead, DeskThreadSend, DeskThreadSent, DeskThreadSource,
+    DeskThreadSpawnedSnapshot, DeskThreadStopped,
 };
 use crate::product_analytics::ActiveSurface;
 
@@ -469,9 +469,21 @@ impl Runtime {
                     send.intent,
                     super::PostFrom {
                         initial: send.initial,
+                        source: if surface.is_none() {
+                            Some(match &send.author {
+                                crate::model::DeskThreadOpener::Connection { .. } => {
+                                    DeskThreadSource::Connection
+                                }
+                                crate::model::DeskThreadOpener::Operator { from: Some(_) } => {
+                                    DeskThreadSource::Program
+                                }
+                                _ => DeskThreadSource::Terminal,
+                            })
+                        } else {
+                            source
+                        },
                         opener: send.author,
                         surface,
-                        source,
                         context: send.context.as_deref(),
                     },
                 )?;
@@ -517,15 +529,7 @@ impl Runtime {
         };
         // A source message is not the room box's: the seat the box opened
         // ahead stays the box's next post's (review S3).
-        if source.is_none()
-            && (send.thread.is_some()
-                || self.desk.threads.body(thread).is_none_or(|body| {
-                    body.conversation
-                        .initial
-                        .as_ref()
-                        .is_none_or(|initial| initial.carried.is_none())
-                }))
-        {
+        if source.is_none() && surface.is_some() {
             self.desk_preload_sent(from, thread);
         }
         self.desk_kept_files(&send.kept, false)?;
@@ -1324,7 +1328,7 @@ impl Runtime {
                     .rev()
                     .filter(|line| self.desk.bots.owner(line.bot.as_deref()) == bot)
                     // The room's find holds what its list holds (review S6).
-                    .filter(|line| line.source.is_none())
+                    .filter(|line| !line.lasting())
                     .filter(|line| passes_filter(line, filter))
                     .filter_map(|line| {
                         let whole = if line.text_cut {
@@ -2172,7 +2176,7 @@ pub(super) mod tests {
             bot: None,
         };
         assert_eq!(
-            runtime.desk_thread_command("", &most).unwrap()["threads"][0]["number"],
+            runtime.desk_thread_command("", &most).unwrap()["threads"][1]["number"],
             1
         );
     }
@@ -2538,7 +2542,8 @@ pub(super) mod tests {
         assert_eq!(row.title, "Hide");
         assert_eq!(row.number, room);
         let page = call(&mut runtime, json!({"read":{"thread":room}})).unwrap();
-        assert_eq!(page["items"][0]["text"], "first");
+        assert_eq!(page["items"][0]["text"], "busy");
+        assert_eq!(page["items"][1]["text"], "first");
         assert_eq!(
             call(&mut runtime, json!({"delete":{"thread":room}})),
             Err("invalid_request".into())
@@ -3020,7 +3025,11 @@ pub(super) mod tests {
         let b = sent(&received);
         assert_eq!(b.thread, 2);
         let told: Vec<u64> = b.recent.threads.iter().map(|told| told.number).collect();
-        assert_eq!(told, vec![1], "a new session is told of the others");
+        assert_eq!(
+            told,
+            vec![hide_kit::layout::DESK_CONVERSATION_BASE, 1],
+            "a new session is told of the others"
+        );
         opened(&mut runtime, AdapterId::CLAUDE);
         runtime.test_seat_report(SeatReport::Ended {
             grant: first,

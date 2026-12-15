@@ -2127,7 +2127,7 @@ impl Runtime {
                     .desk
                     .threads
                     .line(number)
-                    .is_some_and(|line| has_work(line, fact(number)))
+                    .is_some_and(|line| line.is_conversation() || has_work(line, fact(number)))
         };
         let kept: Vec<u64> = self
             .desk
@@ -2171,7 +2171,13 @@ impl Runtime {
         };
         let (carried, resume, retell, known) = match line {
             Some((line, body)) => (
-                body.conversation.carried(),
+                if line.is_conversation() {
+                    let mut carry = crate::desk::Carry::default();
+                    carry.take(&body.conversation.items);
+                    carry.finish(Some(line.number))
+                } else {
+                    body.conversation.carried()
+                },
                 line.session.clone(),
                 line.session.is_some()
                     && line.guide.as_deref() != Some(hide_desk::instructions_digest().as_str()),

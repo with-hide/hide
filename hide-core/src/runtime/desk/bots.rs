@@ -1393,7 +1393,12 @@ impl Runtime {
     /// The bots as `desk.bots` shows them, the default first.
     pub(super) fn desk_bots_snapshot(&self) -> Vec<DeskBotSnapshot> {
         let mut threads = std::collections::HashMap::<&str, u32>::new();
-        for line in self.desk.threads.lines() {
+        for line in self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| !line.is_conversation())
+        {
             *threads
                 .entry(self.desk.bots.owner(line.bot.as_deref()))
                 .or_default() += 1;
