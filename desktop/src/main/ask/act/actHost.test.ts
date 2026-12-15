@@ -8,7 +8,7 @@ import { findScrollbar, findScrollContainer, listAround, nextScrollbarValue } fr
 import { resolveTargetWindow } from "./target";
 import { buildReadView, fitReadView } from "./view";
 import { runScreenStep, screenStep, type HeadedTool } from "../physical/step";
-import { msaaCommand, powershellArgs, wheelCommand, type WinBackgroundFallback } from "./winMsaa";
+import { clickCommand, msaaCommand, powershellArgs, wheelCommand, type WinBackgroundFallback } from "./winMsaa";
 
 const WINDOW_SLACK: AdWindow = { id: "w-100", title: "Self DM", app_name: "Slack", pid: 500, bounds: { x: 0, y: 0, width: 800, height: 600 }, is_focused: false, visible: true };
 const WINDOW_CALENDAR: AdWindow = { id: "w-200", title: "Calendar", app_name: "Calendar", pid: 600, bounds: { x: 100, y: 50, width: 900, height: 700 }, is_focused: false, visible: true };
@@ -26,6 +26,9 @@ type FakeWorld = {
   liveStates: string[] | "fails";
   /** How long a check inside a write's turn takes on the act's clock. */
   getCost: number;
+  /** What a click posted to the window's own queue does: the window's kind takes none, it presses, or it is taken and shows nothing. */
+  postMode: "kind" | "took" | "silent";
+  posted: { x: number; y: number }[];
   /** Turns of the reader's line a write took, and the commands in them. */
   units: number;
   unitSteps: string[];
@@ -195,6 +198,8 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     ownValue: "nothing",
     liveStates: ["focused"],
     getCost: 0,
+    postMode: "kind",
+    posted: [],
     units: 0,
     unitSteps: [],
     asked: [],
@@ -474,6 +479,12 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
             if (world.msaaMode === "ok") world.fieldValue = value;
             return "ok";
           },
+          postClick: async (_windowId, point) => {
+            world.posted.push(point);
+            if (world.postMode === "kind") return "kind";
+            if (world.postMode === "took") world.buttonPressed = true;
+            return "sent";
+          },
           postWheel: async (_windowId, point) => {
             world.wheelPoints.push(point);
             if (world.wheelMode === "ok") world.scrollTop += 90;
@@ -596,12 +607,48 @@ describe("ActHost", () => {
     });
   });
 
+  it("never presses again another way once a press may have run, its effect late or unseen", async () => {
+    for (const platform of ["darwin", "win32"] as const) {
+      const late = makeHarness({ clickMode: "silent_noop", postMode: "took" }, platform);
+      const read = ok(await late.act({ conversationId: "thread:13", action: { kind: "read" } }));
+      expect(await late.act({ conversationId: "thread:13", action: { kind: "click", ref: refOf(read.read, "Emoji") } })).toMatchObject({ status: "refused", code: "unconfirmed" });
+      expect([late.world.clickCalls.length, late.world.posted, late.events.filter((event) => event.fields.status === "needs_physical")]).toEqual([1, [], []]);
+    }
+  });
+
+  it("goes to the window's own event only after the app refused the press, then to the real mouse only when that went nowhere", async () => {
+    const press = async (postMode: FakeWorld["postMode"]) => {
+      const harness = makeHarness({ clickMode: "unsupported", postMode }, "win32");
+      const read = ok(await harness.act({ conversationId: "thread:13", action: { kind: "read" } }));
+      const result = await harness.act({ conversationId: "thread:13", action: { kind: "click", ref: refOf(read.read, "Emoji") } });
+      return { result, posted: harness.world.posted.length, pressed: harness.world.buttonPressed };
+    };
+    expect(await press("took")).toMatchObject({ result: { status: "ok", via: "window_event" }, posted: 1, pressed: true });
+    // Taken and nothing seen: it may have run, so the real mouse is not asked for.
+    expect(await press("silent")).toMatchObject({ result: { status: "refused", code: "unconfirmed" }, posted: 1 });
+    // A window of a kind not known to take one gets nothing, and the real mouse is asked for.
+    expect(await press("kind")).toMatchObject({ result: { status: "needs_physical", physical: { kind: "click" } }, posted: 1, pressed: false });
+    // macOS has no such way yet: the real mouse comes next.
+    const mac = makeHarness({ clickMode: "unsupported" });
+    const read = ok(await mac.act({ conversationId: "thread:13", action: { kind: "read" } }));
+    expect(await mac.act({ conversationId: "thread:13", action: { kind: "click", ref: refOf(read.read, "Emoji") } })).toMatchObject({ status: "needs_physical" });
+  });
+
+  it("posts a click only to a window kind the table passed, at the point in that window's own coordinates", () => {
+    const script = Buffer.from(powershellArgs(clickCommand("42", { x: 10.4, y: 20.6 })).at(-1)!, "base64").toString("utf16le");
+    expect(script).toContain("} 42 10 21");
+    expect(script).toContain("$taken = ($kind -eq 'Button') -or ($kind -eq 'Chrome_RenderWidgetHostHWND')");
+    expect(script.indexOf("if (-not $taken)")).toBeLessThan(script.indexOf("PostMessage($here, 0x0201"));
+    expect(() => clickCommand("4; rm", { x: 0, y: 0 })).toThrow();
+  });
+
   it("does not count a change elsewhere in the window as a press: a browser's tab strip or a new chat message", async () => {
     for (const noise of [{ noisyStrip: true }, { incoming: true }]) {
       const { act, world } = makeHarness({ ...noise, clickMode: "silent_noop" });
       const read = ok(await act({ conversationId: "thread:13", action: { kind: "read" } }));
       const result = await act({ conversationId: "thread:13", action: { kind: "click", ref: refOf(read.read, "Emoji") } });
-      expect(result, JSON.stringify(noise)).toMatchObject({ status: "needs_physical", reason: "unchanged_after_background", physical: { kind: "click" } });
+      // The press went and nothing it reaches changed: it may still take effect, and is not pressed again another way.
+      expect(result, JSON.stringify(noise)).toMatchObject({ status: "refused", code: "unconfirmed" });
       expect(world.buttonPressed).toBe(false);
     }
   });
@@ -975,7 +1022,8 @@ describe("ActHost", () => {
       const harness = makeHarness({ focus: "none", clickMode: "silent_noop", ...world, change: (snapshot) => void (snapshot.tree.children = structuredClone(children)) });
       ok(await harness.act({ conversationId: "thread:12", action: { kind: "read" } }));
       const result = await harness.act({ conversationId: "thread:12", action: action === "click" ? { kind: "click", ref } : { kind: "press", key: action } });
-      return { code: result.status === "refused" ? result.code : "pressed", asked: harness.world.asked.length, presses: harness.world.clickCalls.length + harness.world.pressCalls.length };
+      // A press that went with nothing seen of it (`unconfirmed`) was pressed all the same.
+      return { code: result.status === "refused" && result.code !== "unconfirmed" ? result.code : "pressed", asked: harness.world.asked.length, presses: harness.world.clickCalls.length + harness.world.pressCalls.length };
     };
 
     it("presses Calendar's add button beside a calendar's name and an empty search box, asking the search box once", async () => {
@@ -1083,7 +1131,7 @@ describe("ActHost", () => {
     expect(back.result).toMatchObject({ status: "needs_physical", physical: { kind: "fill" } });
     // A focus that was denied moved nothing: one read after it, no wait.
     expect([back.world.focusCalls.length, back.ms]).toEqual([1, 10_600]);
-    expect((await late({ clickMode: "silent_noop", actCost: 6_000 }, press)).result).toMatchObject({ status: "needs_physical" });
+    expect((await late({ clickMode: "silent_noop", actCost: 6_000 }, press)).result).toMatchObject({ status: "refused", code: "unconfirmed" });
     // With no time for a whole read after the press, what it did is unknown.
     expect((await late({ clickMode: "silent_noop", actCost: 9_000 }, press)).result).toMatchObject({ status: "refused", code: "unconfirmed" });
   });

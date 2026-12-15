@@ -272,6 +272,10 @@ const coveredOver = (): ActResult =>
 const noListAround = (): ActResult =>
   refused("element_not_found", "No list around the element scrolled it into view, and no other list is guessed", "Run `hide app read` and scroll the list it is in by direction");
 
+/** A press that went, or may have, with nothing seen of it: it is never made again, by this way or another. */
+const mayHaveRun = (): ActResult =>
+  refused("unconfirmed", "The press went, but nothing it reaches changed in the read after it; it may still take effect", "Run `hide app read` and check what changed; never press it again, by any way, until you know it did not run");
+
 const listGone = (): ActResult => refused("element_not_found", "The list it scrolled is no longer in the window", "Run `hide app read` and scroll by a fresh ref");
 
 export class ActHost {
@@ -1063,19 +1067,42 @@ export class ActHost {
       return this.ok("ax_press", false, "the field has the focus", attempts, pressed.after);
     }
     if (this.effectUnseen(pressed)) return this.readInPart();
-    const at = this.locate(pressed.after, node);
-    const asked = "refusal" in at ? at : this.askAbout(pressed.after, "click", [at.node]);
-    // Unless the app refused it, the press may have run: with nowhere to point a screen step, what it did is unknown, never "not done", so it is not pressed twice (principle 11).
-    if ("refusal" in at || "refusal" in asked) {
-      return pressed.error && pressed.error.outcome !== "failed" && "refusal" in asked
-        ? asked.refusal
-        : refused("unconfirmed", "The press ran, but its effect did not show, and the element does not show whole and alone where a screen step could go", "Run `hide app read` and check what changed before pressing again");
+    // Unless the app refused it, the press went, and an effect may come late: it is never made again another way (principle 11).
+    if (!pressed.error || pressed.error.outcome === "failed") return mayHaveRun();
+    // The app refused it, so nothing ran: the next way may go, the window's own event first where its kind is known to take one.
+    let latest = pressed.after;
+    const at = this.locate(latest, node);
+    if ("refusal" in at) return at.refusal;
+    const asked = this.askAbout(latest, "click", [at.node]);
+    if ("refusal" in asked) return asked.refusal;
+    if (this.deps.platform === "win32" && this.deps.winFallback && this.fallbackFits()) {
+      const point = asked.point;
+      const before2 = { tree: latest.snapshot.tree, view: latest.view };
+      const posted = await this.attempt(
+        async () => {
+          const sent = await this.deps.winFallback!.postClick(latest.window.id, point);
+          if (sent !== "sent") throw new StepFailure({ outcome: "unsupported", detail: sent });
+        },
+        latest.window,
+        request.conversationId,
+        (after) => detectUiChange(before2, { tree: after.snapshot.tree, view: after.view }, at.node),
+        waitsIfRan,
+      );
+      attempts.push(attemptOf("window_event", posted, "the window took the click and nothing around the element changed"));
+      if (posted.observed) return this.ok("window_event", true, posted.observed, attempts, posted.after);
+      if (this.effectUnseen(posted)) return this.readInPart();
+      if (!posted.error || posted.error.outcome === "failed") return mayHaveRun();
+      latest = posted.after;
     }
+    const again = this.locate(latest, node);
+    if ("refusal" in again) return again.refusal;
+    const scene = this.askAbout(latest, "click", [again.node]);
+    if ("refusal" in scene) return scene.refusal;
     return this.needsPhysical(
-      "Background accessibility press did not activate the element; physical click is needed",
+      "No background way could press the element; physical click is needed",
       attempts,
-      { kind: "click", ...this.window(pressed.after), ...at.at, ...asked, label: elementLabel(node, "button") },
-      pressed.after,
+      { kind: "click", ...this.window(latest), ...again.at, ...scene, label: elementLabel(node, "button") },
+      latest,
     );
   }
 

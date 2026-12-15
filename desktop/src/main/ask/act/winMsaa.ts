@@ -140,6 +140,31 @@ const WHEEL_SCRIPT = [
   "if ($ok) { Write-Output 'ok' } else { Write-Output 'failed' }",
 ].join("; ");
 
+/**
+ * A left click posted to the deepest window of `hwnd` at a screen point,
+ * only where its kind took one in the measured table (Chromium's page,
+ * a standard button): mouse move, down and up in that window's own
+ * coordinates, never to its parent too; the pointer and the front window
+ * are not touched. Any other kind (WPF and UWP among them) gets nothing.
+ */
+const CLICK_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  "Add-Type -Namespace HideAct -Name Click -MemberDefinition '[StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; } [DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware(); [DllImport(\"user32.dll\")] public static extern bool ScreenToClient(System.IntPtr h, ref POINT p); [DllImport(\"user32.dll\")] public static extern System.IntPtr ChildWindowFromPointEx(System.IntPtr h, POINT p, uint f); [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern int GetClassName(System.IntPtr h, System.Text.StringBuilder s, int n); [DllImport(\"user32.dll\")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l); [DllImport(\"user32.dll\")] public static extern bool IsWindow(System.IntPtr h);'",
+  "[HideAct.Click]::SetProcessDPIAware() | Out-Null",
+  "$top = [System.IntPtr][long]$args[0]",
+  "if (-not [HideAct.Click]::IsWindow($top)) { Write-Output 'nowhere'; exit }",
+  "function cls($h) { $s = New-Object System.Text.StringBuilder 128; [HideAct.Click]::GetClassName($h, $s, 128) | Out-Null; $s.ToString() }",
+  "$here = $top",
+  "for ($i = 0; $i -lt 16; $i++) { $p = New-Object HideAct.Click+POINT; $p.X = [int]$args[1]; $p.Y = [int]$args[2]; [HideAct.Click]::ScreenToClient($here, [ref]$p) | Out-Null; $next = [HideAct.Click]::ChildWindowFromPointEx($here, $p, 7); if ($next -eq [System.IntPtr]::Zero -or $next -eq $here) { break }; $here = $next }",
+  "$topKind = cls $top; $kind = cls $here",
+  "$taken = ($kind -eq 'Button') -or ($kind -eq 'Chrome_RenderWidgetHostHWND') -or (($here -eq $top) -and ($topKind -like 'Chrome_WidgetWin_*'))",
+  "if (-not $taken) { Write-Output 'kind'; exit }",
+  "$p = New-Object HideAct.Click+POINT; $p.X = [int]$args[1]; $p.Y = [int]$args[2]; [HideAct.Click]::ScreenToClient($here, [ref]$p) | Out-Null",
+  "$l = [System.IntPtr][long]((($p.Y -band 0xFFFF) -shl 16) -bor ($p.X -band 0xFFFF))",
+  "$ok = [HideAct.Click]::PostMessage($here, 0x0200, [System.IntPtr]::Zero, $l) -and [HideAct.Click]::PostMessage($here, 0x0201, [System.IntPtr]1, $l) -and [HideAct.Click]::PostMessage($here, 0x0202, [System.IntPtr]::Zero, $l)",
+  "if ($ok) { Write-Output 'sent' } else { Write-Output 'failed' }",
+].join("; ");
+
 const WM_MOUSEWHEEL = 0x020a;
 const WM_MOUSEHWHEEL = 0x020e;
 
@@ -152,9 +177,13 @@ const WM_MOUSEHWHEEL = 0x020e;
 export type MsaaOutcome = "ok" | "no_match" | "ambiguous" | "protected" | "refused" | "failed";
 
 /** What a failed helper run leaves in the log: its exit, whether it timed out, and how much it wrote to stderr, never the text. */
-type FallbackLog = (fields: { helper: "msaa" | "wheel"; code: number | null; timed_out: boolean; stderr_bytes: number; answer: string }) => void;
+type FallbackLog = (fields: { helper: "msaa" | "wheel" | "click"; code: number | null; timed_out: boolean; stderr_bytes: number; answer: string }) => void;
+
+/** A click posted to a window's own message queue: sent, or why none was (`kind`: not a window kind known to take one; `nowhere`: no window of it at the point). */
+export type PostedClick = "sent" | "kind" | "nowhere" | "failed";
 
 export type WinBackgroundFallback = {
+  postClick(windowId: string, point: { x: number; y: number }): Promise<PostedClick>;
   setMsaaValue(windowId: string, bounds: AdRect, value: string): Promise<MsaaOutcome>;
   postWheel(windowId: string, point: { x: number; y: number }, direction: ActDirection, amount: number): Promise<boolean>;
   stop(): Promise<void>;
@@ -181,6 +210,11 @@ export function wheelCommand(handle: string, point: { x: number; y: number }, di
   return `& { ${WHEEL_SCRIPT} } ${handle} ${msg} ${delta} ${Math.round(point.x)} ${Math.round(point.y)}`;
 }
 
+export function clickCommand(handle: string, point: { x: number; y: number }): string {
+  if (!/^\d+$/.test(handle)) throw new Error("a window handle is digits only");
+  return `& { ${CLICK_SCRIPT} } ${handle} ${Math.round(point.x)} ${Math.round(point.y)}`;
+}
+
 export class WinMsaaFallback implements WinBackgroundFallback {
   private readonly child = new SerialChild();
   private readonly env: () => Record<string, string | undefined>;
@@ -192,7 +226,7 @@ export class WinMsaaFallback implements WinBackgroundFallback {
   }
 
   /** Logs a helper run that did not answer as expected (principle 10): the detail stays in the log, the act gets its outcome. */
-  private note(helper: "msaa" | "wheel", result: { code: number | null; timedOut: boolean; stdout: string; stderr: string } | null): void {
+  private note(helper: "msaa" | "wheel" | "click", result: { code: number | null; timedOut: boolean; stdout: string; stderr: string } | null): void {
     this.failed({
       helper,
       code: result?.code ?? null,
@@ -218,6 +252,16 @@ export class WinMsaaFallback implements WinBackgroundFallback {
     const out = result && result.code === 0 && !result.timedOut ? result.stdout.trim() : "";
     if (out === "ok" || out === "no_match" || out === "ambiguous" || out === "protected" || out === "refused") return out;
     this.note("msaa", result);
+    return "failed";
+  }
+
+  async postClick(windowId: string, point: { x: number; y: number }): Promise<PostedClick> {
+    const handle = handleOf(windowId);
+    if (!handle) return "nowhere";
+    const result = await this.child.run("powershell.exe", powershellArgs(clickCommand(handle, point)), WIN_ACT_DEADLINE_MS, this.env, false).catch(() => null);
+    const out = result && result.code === 0 && !result.timedOut ? result.stdout.trim() : "";
+    if (out === "sent" || out === "kind" || out === "nowhere") return out;
+    this.note("click", result);
     return "failed";
   }
 
