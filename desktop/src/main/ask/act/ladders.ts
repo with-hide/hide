@@ -595,9 +595,8 @@ export function isWritable(node: AdNode): boolean {
 export const PAGE_ROLES: ReadonlySet<string> = new Set(["webarea", "document"]);
 
 /**
- * The parts of a window its message boxes are in: its pages when it shows
- * any (a browser's own boxes, its address bar first, are no message), else
- * the whole window.
+ * Where `type` with no ref looks for the message box: a window's pages when
+ * it shows any (never a browser's address bar), else the whole window.
  */
 function boxRoots(tree: AdNode): AdNode[] {
   const pages: AdNode[] = [];

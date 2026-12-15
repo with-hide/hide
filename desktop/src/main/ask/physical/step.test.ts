@@ -245,6 +245,9 @@ describe("what a screen step never does", () => {
       [{ gone: true }, click, "target_moved"],
       [{ twin: true }, click, "target_ambiguous"],
       [{ windows: [{ ...TARGET, title: "Another chat" }, OTHER] }, click, "target_changed"],
+      // One that had no title, or no address, when it was asked about.
+      [{}, { ...click, windowTitle: "" }, "target_changed"],
+      [{ address: "https://example.test/b" }, click, "target_changed"],
       [{ address: "https://example.test/b" }, { ...click, address: "https://example.test/a" }, "target_changed"],
     ] as const) {
       const w = world(overrides as Partial<World>);

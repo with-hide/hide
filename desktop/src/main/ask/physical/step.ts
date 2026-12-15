@@ -130,7 +130,7 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
     if (!window) throw new Halt("window_gone");
     // Its number may be another app's by now: told before anything is brought forward.
     if (window.pid !== asked.pid) throw new Halt("target_moved", "process");
-    if (action.windowTitle && window.title !== action.windowTitle) throw new Halt("target_changed", "title");
+    if (window.title !== action.windowTitle) throw new Halt("target_changed", "title");
     if (!isDeepStrictEqual(window.bounds, asked.frame)) throw new Halt("target_moved", "frame");
     return { window, ready: window.is_focused && !coveredBy(windows, window, point) };
   };
@@ -138,10 +138,10 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
   const unchanged = async (window: AdWindow) => {
     check();
     const snapshot = await tool.snapshot(action.windowId);
-    if (action.address !== undefined && addressOf(snapshot.tree) !== action.address) throw new Halt("target_changed", "address");
     // A click goes by the act's own rule too (review S1, round 4): never in a window Hide wrote into in a turn still
     // under way, or while a box of it holds a draft, or that cannot be told (`holds`).
     if (action.kind === "click" && options.holds(window, snapshot) !== "empty") throw new Halt("draft_pending");
+    if (addressOf(snapshot.tree) !== (action.address ?? null)) throw new Halt("target_changed", "address");
     const now = sceneOf({ window, snapshot }, action.kind, asked.at, point.unit);
     if (now === "sends") throw new Halt("send_by_user");
     if (now === "ambiguous") throw new Halt("target_ambiguous");
