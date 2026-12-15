@@ -72,6 +72,8 @@ describe("act contract", () => {
     // The cap counts UTF-8 bytes, as `hided` does: 6,000 Korean characters are 18,000 bytes, past it.
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "x".repeat(ACT_MAX_TEXT_BYTES + 1) } })).toBeNull();
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "가".repeat(6_000) } })).toBeNull();
+    expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "x", replace: true } })?.action).toEqual({ kind: "fill", ref: "@e1", text: "x", replace: true });
+    expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "x", replace: "yes" } })).toBeNull();
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "가".repeat(5_000) } })).not.toBeNull();
     // A field keeps line breaks and tabs; other control characters are refused.
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "a\n\tb" } })).not.toBeNull();

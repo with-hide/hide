@@ -573,7 +573,7 @@ describe("ActHost", () => {
     const read = ok(await act({ conversationId: "thread:1", action: { kind: "read" } }));
     // The operator changed the field after the agent's read; the agent's request still writes and reads it back.
     world.fieldValue = "바뀐 글";
-    expect(ok(await act({ conversationId: "thread:1", action: { kind: "fill", ref: refOf(read.read, "Message"), text: "같은 글" } }))).toMatchObject({ via: "set_value" });
+    expect(ok(await act({ conversationId: "thread:1", action: { kind: "fill", ref: refOf(read.read, "Message"), text: "같은 글", replace: true } }))).toMatchObject({ via: "set_value" });
     expect(world.fieldValue).toBe("같은 글");
   });
 
@@ -604,7 +604,33 @@ describe("ActHost", () => {
   it("never takes a field that is gone for an emptied one", async () => {
     const { act } = makeHarness({ fieldValue: "지울 글", clearRemovesField: true });
     const read = ok(await act({ conversationId: "thread:1", action: { kind: "read" } }));
-    expect(await act({ conversationId: "thread:1", action: { kind: "fill", ref: refOf(read.read, "Message"), text: "" } })).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect(await act({ conversationId: "thread:1", action: { kind: "fill", ref: refOf(read.read, "Message"), text: "", replace: true } })).toMatchObject({ status: "refused", code: "element_not_found" });
+  });
+
+  // One question, only where the operator can tell the difference: their own words being replaced.
+  it("replaces words it did not write only when the operator means it, and its own without asking, in a later turn too", async () => {
+    const filling = async (harness: Harness, text: string, more: Record<string, unknown> = {}, turn = 1) => {
+      const view = ok(await harness.act({ conversationId: "thread:1", turn, action: { kind: "read" } })).read;
+      return harness.act({ conversationId: "thread:1", turn, action: { kind: "fill", ref: refOf(view, "Message"), text, ...more } });
+    };
+    for (const text of ["새 글", ""]) {
+      const theirs = makeHarness({ fieldValue: "사람이 쓴 글" });
+      expect(await filling(theirs, text)).toMatchObject({ status: "refused", code: "replaces_text" });
+      expect([theirs.world.fieldValue, theirs.world.units]).toEqual(["사람이 쓴 글", 0]);
+      expect(ok(await filling(theirs, text, { replace: true })).changed).toBe(true);
+    }
+    // The same words again replace nothing.
+    expect((await filling(makeHarness({ fieldValue: "같은 글" }), "같은 글")).status).toBe("ok");
+    const own = makeHarness();
+    ok(await filling(own, "초안 하나"));
+    ok(await filling(own, "초안 둘", {}, 2));
+    // The operator edited it meanwhile: theirs now.
+    own.world.fieldValue = "초안 둘, 고침";
+    expect(await filling(own, "초안 셋", {}, 3)).toMatchObject({ code: "replaces_text" });
+    // Words Hide typed after the operator's own leave the box theirs.
+    const mixed = makeHarness({ fieldValue: "사람 글 " });
+    ok(await mixed.act({ conversationId: "thread:1", turn: 1, action: { kind: "type", text: "덧붙임" } }));
+    expect(await filling(mixed, "새 글")).toMatchObject({ code: "replaces_text" });
   });
 
   it("handles click: confirms UNVERIFIED when re-read changed, and returns needs_physical when AXPress is missing", async () => {
@@ -1140,8 +1166,12 @@ describe("ActHost", () => {
     it("never picks a box for a message from several none has the keyboard in, and names each", async () => {
       const harness = makeHarness({ composerGone: true, focus: "none", change: (snapshot) => void snapshot.tree.children!.push(...calendar({ rows: [{}, {}] })[1]!.children!) });
       const result = await harness.act({ conversationId: "thread:12", action: { kind: "type", text: "글" } });
-      expect(result).toMatchObject({ status: "refused", code: "element_not_found" });
-      expect(result.status === "refused" && result.nextAction).toContain("@x:name1");
+      expect(result).toMatchObject({ status: "refused", code: "ambiguous_target" });
+      expect(result.status === "refused" && result.nextAction).toMatch(/ask them once which.*@x:name1/);
+      // Two a person could not tell apart by name are no question: the operator shows which themselves.
+      const alike = makeHarness({ composerGone: true, focus: "none", change: (snapshot) => void snapshot.tree.children!.push(...calendar({ rows: [{ name: "메모" }, { name: "메모" }] })[1]!.children!) });
+      const shown = await alike.act({ conversationId: "thread:12", action: { kind: "type", text: "글" } });
+      expect(shown.status === "refused" && shown.nextAction).toMatch(/do not ask which: ask the operator to click/);
       expect(harness.world.typeRefs).toEqual([]);
     });
   });
@@ -1943,7 +1973,7 @@ describe("ActHost after a write and around drafts", () => {
       expect(await secured.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "x" } })).toMatchObject({ status: "refused", code: "unconfirmed" });
       const cut: Harness = makeHarness({ fieldValue: "ab", change: (snapshot) => void (cut.world.clears.length > 0 && Object.assign(composer(snapshot), { subtree_truncated: true, children: [{ role: "group" }] })) });
       await readNow(cut);
-      expect(await cut.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "" } })).toMatchObject({ status: "refused", code: "unconfirmed" });
+      expect(await cut.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "", replace: true } })).toMatchObject({ status: "refused", code: "unconfirmed" });
     });
 
     it("hands an agent nothing of what a password box holds, its mask and length included", async () => {

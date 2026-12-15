@@ -17,6 +17,7 @@
 
 import type { LogFields } from "../../log";
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "../agentDesktop";
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { holds } from "../rect";
 import { pickable, type PickWindow } from "../pick";
@@ -138,6 +139,8 @@ const MAX_HELD_FOLDERS = 16;
  * no room is refused, since dropping a lock would let a press send a draft.
  */
 const MAX_WRITE_LOCKS = 64;
+/** Texts of its own Hide remembers having written, as digests (`ActHost.keepMine`). */
+const MAX_WROTE = 64;
 
 /** A window as a lock and a ref name it: its id and its app's process, so an id another app reuses is another window. */
 const windowKey = (window: { id: string; pid: number }): string => `${window.id}:${window.pid}`;
@@ -253,6 +256,29 @@ const writeLocked = (): ActResult =>
     "Tell the operator the text is in the box and ask them to send it themselves; Hide presses nothing that could send it until their next message",
   );
 
+/** At most this many boxes are named back when which one is meant is not told. */
+const NAMED_BOXES = 12;
+
+/**
+ * How the agent settles which of several is meant: from what the operator
+ * already said, else by one question, only where a person could tell them
+ * apart by `names`; where they share a name or have none, the operator shows
+ * it themselves (`instead`).
+ */
+function askWhich(names: readonly string[], what: string, instead: string): string {
+  const told = names.map((name) => name.trim());
+  if (told.some((name) => name === "") || new Set(told).size < told.length) return `Their names do not tell them apart, so do not ask which: ask the operator to ${instead}.`;
+  return `Use the ${what} the operator's words already name; if they name none, ask them once which, with these names as the choices (\`hide thread ask\` with one \`--option\` each in a Hide Bot thread), and never ask the same again.`;
+}
+
+/** The box holds words Hide did not write: replacing them is the operator's to say, once. */
+const replacesText = (): ActResult =>
+  refused(
+    "replaces_text",
+    "The box already holds words that Hide did not write, and this would replace them",
+    "If what the operator asked already means replacing what is there (a new search, an address, \"change it to\"), run the same fill with `--replace`; otherwise ask them once whether to replace it (`hide thread ask` with `--option` answers in a Hide Bot thread) and add `--replace` only when they agree; `hide app type` adds after the words instead",
+  );
+
 const notOneBox = (): ActResult =>
   refused("element_not_found", "The box is gone, or another of the same name stands where it is, so which one to write is not certain", "Run `hide app read` and pass the ref of the one box");
 
@@ -294,6 +320,8 @@ export class ActHost {
   private readonly locks = new Map<string, { turn: number | undefined; windows: Map<string, ElementIdentity[]> }>();
   /** The windows open at this act's latest list of them (`windowKey`), which tells a lock whose window closed. */
   private open: Set<string> | null = null;
+  /** Digests of the words Hide itself put in a box, by conversation and window (`mine`), newest last: they are no one else's to ask about. */
+  private readonly wrote = new Set<string>();
   private readSeq = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private waiting = 0;
@@ -418,6 +446,24 @@ export class ActHost {
     let count = 0;
     for (const held of this.locks.values()) count += held.windows.size;
     return count;
+  }
+
+  /** What stands for `text` in `window` as this conversation's own words: a digest, so no text is kept. */
+  private mine(request: ActRequest, window: PickWindow, text: string): string {
+    return createHash("sha256").update(JSON.stringify([request.conversationId, windowKey(window), normalizeFieldValue(text)])).digest("hex");
+  }
+
+  /** Notes `text` as Hide's own words in `window`; past `MAX_WROTE` the oldest go, and replacing those asks. */
+  private keepMine(request: ActRequest, window: PickWindow, text: string): void {
+    const key = this.mine(request, window, text);
+    this.wrote.delete(key);
+    this.wrote.add(key);
+    if (this.wrote.size > MAX_WROTE) this.wrote.delete(this.wrote.values().next().value!);
+  }
+
+  /** As `keepMine` for typed text, which is Hide's alone only where the box was empty or held Hide's own words before. */
+  private keepTyped(request: ActRequest, window: PickWindow, before: string, now: string): void {
+    if (before === "" || this.wrote.has(this.mine(request, window, before))) this.keepMine(request, window, now);
   }
 
   /** Locks `box` of `window` for the conversation's turn before a write into it runs (`lockWindow`). */
@@ -646,7 +692,7 @@ export class ActHost {
           refusal: refused(
             "ambiguous_target",
             "More than one window matches and which is in front is unknown",
-            `Pass \`--window <id>\` for one of: ${resolved.candidates.map((c) => `${c.id} (${c.app}: ${JSON.stringify(c.title)})`).join(", ")}`,
+            `${askWhich(resolved.candidates.map((c) => c.title), "window", "bring the one they mean to the front")} Then pass \`--window <id>\` for it: ${resolved.candidates.map((c) => `${c.id} (${c.app}: ${JSON.stringify(c.title)})`).join(", ")}`,
           ),
         };
       case "window_not_found":
@@ -974,7 +1020,7 @@ export class ActHost {
       case "read":
         return this.runRead(request);
       case "fill":
-        return this.runFill(action.ref, action.text, request);
+        return this.runFill(action.ref, action.text, action.replace === true, request);
       case "click":
         return this.runClick(action.ref, request);
       case "scroll":
@@ -1016,7 +1062,7 @@ export class ActHost {
     return focused.observed ? focused : { ...tried, after: focused.after };
   }
 
-  private async runFill(given: string, text: string, request: ActRequest): Promise<ActResult> {
+  private async runFill(given: string, text: string, replace: boolean, request: ActRequest): Promise<ActResult> {
     const named = await this.requireLatestRef(given, request);
     if ("refusal" in named) return named.refusal;
     const found = await this.freshBox(named, request);
@@ -1030,10 +1076,14 @@ export class ActHost {
     const judge = async (after: ReadSession): Promise<string | null> => {
       const held = await this.wordsNow(after, node);
       if (held === null) return null;
-      if (fieldValueMatches(held, text)) return "field value verified";
-      return heldOnOneLine(held, text) ? "field value verified on one line: the field keeps no line breaks" : null;
+      const exact = fieldValueMatches(held, text);
+      if (!exact && !heldOnOneLine(held, text)) return null;
+      this.keepMine(request, window, held);
+      return exact ? "field value verified" : "field value verified on one line: the field keeps no line breaks";
     };
     const changed = !fieldValueMatches(readFieldText(node), text);
+    // Words someone else put there go only when the operator means them to: asked once, unless what they asked already says so.
+    if (changed && !replace && normalizeFieldValue(first0.text) !== "" && !this.wrote.has(this.mine(request, window, first0.text))) return replacesText();
     if (first0.secret) {
       return this.secretWrite(session, node, request, [
         { step: text === "" ? "clear" : "set_value", fits: () => true, run: (at, box) => this.written(at, box.node, box.held, (run, ms) => run(text === "" ? timed(["clear"], [box.node.ref_id!], ms) : timed(["set-value"], [box.node.ref_id!, text], ms))) },
@@ -1349,7 +1399,12 @@ export class ActHost {
       const composer = findComposer(session.snapshot.tree, session.window.bounds);
       if ("boxes" in composer) {
         if (composer.boxes.length === 0) return refused("element_not_found", "No focused or writable input field found in the window", "Run `hide app read` and pass `--ref <@ref>`");
-        return refused("element_not_found", "More than one box takes text here and none has the keyboard, so which one is meant is not told", `Pass \`--ref\` for one of: ${composer.boxes.slice(0, 12).map((box) => `${box.ref_id} (${JSON.stringify(elementLabel(box, "input field"))})`).join(", ")}`);
+        const boxes = composer.boxes.slice(0, NAMED_BOXES);
+        return refused(
+          "ambiguous_target",
+          "More than one box takes text here and none has the keyboard, so which one is meant is not told",
+          `${askWhich(boxes.map((box) => elementLabel(box, "")), "box", "click the one they mean")} Then run \`hide app read\` and pass \`--ref\` for that box: ${boxes.map((box) => `${box.ref_id} (${JSON.stringify(elementLabel(box, "input field"))})`).join(", ")}`,
+        );
       }
       const box = await this.boxNow(session, composer.box);
       if ("refusal" in box) return box.refusal;
@@ -1367,7 +1422,9 @@ export class ActHost {
     const attempts: ActStepAttempt[] = [];
     const typedJudge = async (after: ReadSession): Promise<string | null> => {
       const now = await this.wordsNow(after, node);
-      return now !== null && now !== beforeText && now.includes(typed) ? "typed text verified" : null;
+      if (now === null || now === beforeText || !now.includes(typed)) return null;
+      this.keepTyped(request, window, beforeText, now);
+      return "typed text verified";
     };
     const first = await this.settle(await this.attempt(this.written(session, node, held, (run, ms) => run(timed(["type"], [targetRef, text], ms))), window, id, typedJudge), node, window, id, typedJudge);
     attempts.push(attemptOf("type_text", first, "reported success but the field did not change"));
@@ -1377,7 +1434,9 @@ export class ActHost {
     const combined = `${beforeText === "" ? "" : held.text}${text}`;
     const judge = async (next: ReadSession): Promise<string | null> => {
       const now = await this.wordsNow(next, node);
-      return now !== null && fieldValueMatches(now, combined) ? "field value updated" : null;
+      if (now === null || !fieldValueMatches(now, combined)) return null;
+      this.keepTyped(request, window, beforeText, now);
+      return "field value updated";
     };
     const writes: { step: string; fits: () => boolean; run: (box: { node: AdNode; held: BoxRead }) => (ms: number) => Promise<unknown>; waits?: typeof waitsIfRan }[] = [
       {

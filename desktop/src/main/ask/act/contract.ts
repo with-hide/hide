@@ -110,7 +110,8 @@ export type ActTargetSelector = {
 
 export type ActAction =
   | { kind: "read" }
-  | { kind: "fill"; ref: string; text: string }
+  /** `replace`: the operator asked for the words in the box to be replaced, or agreed to it. */
+  | { kind: "fill"; ref: string; text: string; replace?: true }
   | { kind: "click"; ref: string }
   | { kind: "scroll"; direction?: ActDirection; ref?: string; amount?: number }
   | { kind: "type"; text: string; ref?: string }
@@ -303,6 +304,7 @@ export type ActRefusalCode =
   | "element_not_found"
   | "send_by_user"
   | "draft_pending"
+  | "replaces_text"
   | "use_fill"
   | "permission_denied"
   | "unsupported_os"
@@ -357,6 +359,7 @@ export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
   "element_not_found",
   "send_by_user",
   "draft_pending",
+  "replaces_text",
   "use_fill",
   "permission_denied",
   "unsupported_os",
@@ -445,7 +448,8 @@ function parseAction(value: unknown): ActAction | null {
       return { kind: "read" };
     case "fill":
       if (!isActRef(value.ref) || typeof value.text !== "string" || utf8Bytes(value.text) > ACT_MAX_TEXT_BYTES || hasStrayControl(value.text)) return null;
-      return { kind: "fill", ref: value.ref, text: value.text };
+      if (value.replace !== undefined && typeof value.replace !== "boolean") return null;
+      return { kind: "fill", ref: value.ref, text: value.text, ...(value.replace === true ? { replace: true as const } : {}) };
     case "click":
       if (!isActRef(value.ref)) return null;
       return { kind: "click", ref: value.ref };
