@@ -252,13 +252,15 @@ function standing(tree: AdNode): string[] {
     return labelled ? children.flatMap((child) => [...own(child), ...nodesWhere(child, () => true).slice(1).flatMap(own)]) : children.flatMap(recipients);
   };
   const first = (node: AdNode): string[] => {
-    const said = (node.children ?? []).filter((child) => !hiddenByState(child.states) && !isEditable(child) && !isSetting(child) && !takesPress(child) && worded([ownText(child, nodeRole(child)), ...wordsOf(child)]).length > 0);
+    const said = (node.children ?? []).filter((child) => !hiddenByState(child.states) && !ASIDE_ROLES.has(child.role) && !isEditable(child) && !isSetting(child) && !takesPress(child) && worded([ownText(child, nodeRole(child)), ...wordsOf(child)]).length > 0);
     const [head] = said;
     if (!head || ROWS_ROLES.has(head.role) || ASKING_ROLES.has(head.role)) return [];
     return said.length === 1 && wordsOf(head).length > 0 ? first(head) : worded([ownText(head, nodeRole(head)), ...wordsOf(head)]).slice(0, HEAD_WORDS);
   };
   return [...headings(tree), ...recipients(root), ...first(root)].map((one) => one.replace(/\s+/g, " ").trim());
 }
+/** Parts at the head of a page that name no one: what finds something, or leads elsewhere. */
+const ASIDE_ROLES: ReadonlySet<string> = new Set(["search", "navigation", "toolbar", "menu", "tablist"]);
 /** The most words the head of a page is told by; more is a part of its text. */
 const HEAD_WORDS = 4;
 

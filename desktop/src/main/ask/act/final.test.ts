@@ -207,6 +207,8 @@ describe("who and how much a card is about", () => {
       expect(changedFact(asked.facts, (await cardFor(letter(one), "전송")).facts)).toBeNull();
       expect(changedFact(asked.facts, (await cardFor(letter(other), "전송")).facts)).toBe("room");
     }
+    // A search or a menu at the head of a page names no one.
+    expect((await cardFor(letter({ role: "search", bounds: at(), children: [box("q", ""), node("group", "", [text("검색")])] }, text("김하나")), "전송")).near).toBe("김하나");
     // A new message is no other room, in a history drawn as plain groups too.
     const plain = (...said: string[]) => ((place = 0), page(node("heading", "김하나"), node("group", "", said.map((one) => node("group", "", [text(one)]))), box("메시지", "안녕"), button("전송")));
     expect(changedFact((await cardFor(plain("하나", "둘"), "전송")).facts, (await cardFor(plain("하나", "둘", "셋"), "전송")).facts)).toBeNull();
